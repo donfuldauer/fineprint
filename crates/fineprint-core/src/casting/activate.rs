@@ -1,0 +1,1239 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Activating an ability (REQ-CAST-001, REQ-DSL-007; CR 602.1a-602.1b, 602.2, 602.2a-602.2b,
+//! 602.5, 602.5a-602.5e, 606.3-606.6, 302.6, 118, 734).
+//!
+//! # The procedure
+//!
+//! [`activate`] runs the whole activation as one deterministic, suspendable procedure (a
+//! [`ChoiceSession`](crate::choice::ChoiceSession) procedure) written against the narrow,
+//! card-agnostic host seam [`ActivateState`] (R4):
+//!
+//! 1. **Restrictions** (CR 602.2, 602.5, 602.5a-602.5e, 606.3, 302.6): [`check_activation`] on the
+//!    host's [`ActivationFacts`]. A refusal changes nothing ([`ActivateOutcome::Refused`]).
+//! 2. **Checkpoint** (CR 734): one whole-activation checkpoint, taken on a local copy of the
+//!    state; nothing touches the caller's state before the end.
+//! 3. **Steps 0-5** (CR 602.2a, 602.2b, 601.2a-601.2e): [`announce`]. A begin-check refusal
+//!    (CR 601.3) is [`ActivateOutcome::NotStarted`]; an illegal step reverses the activation.
+//! 4. **Step 6** (CR 602.2b, 601.2f): [`determine_total_cost`] on the activation cost as the
+//!    analog of a mana cost.
+//! 5. **Loyalty** (CR 606.5, 606.6): the LOYALTY items of the locked cost are combined into one
+//!    net change; a negative net larger than the permanent's loyalty counters reverses the
+//!    activation.
+//! 6. **Steps 7-9** (CR 601.2g-601.2i): [`pay_total_cost`]; on commit the host records the use
+//!    ([`ActivateState::record_activation`]).
+//!
+//! Any reversal leaves the state hash equal to the hash before the call, except for the durable
+//! library-touching sub-transactions, and keeps the priority player (CR 734.1, 734.2).
+//!
+//! # Cost nodes
+//!
+//! [`pay_cost_node`] pays one non-mana `CostAST` node through the host seam [`CostHost`]
+//! (REQ-DSL-007; CR 601.2h, 118.3). The selection is deterministic: the payer has no
+//! [`ChoiceContext`], so "pick k" takes the `k` lowest [`ObjectId`]s of the eligible objects
+//! (see `docs/DECISIONS.md`, "#56 FP-054"). [`cost_node_is_late`] classifies a node into the
+//! second group of CR 601.2h.
+//!
+//! # Determinism
+//!
+//! Only `Vec`; object lists are sorted ascending; the only randomness is
+//! [`CostHost::choose_random`], which draws from the state's PRNG; integer arithmetic only,
+//! checked (R3).
+
+use fineprint_base::hash::Digest;
+use fineprint_base::ids::{ObjectId, PlayerId};
+use fineprint_dsl::ability::{ActivationLimit, ActivationTiming, CostAST};
+use fineprint_dsl::expr::{ObjectSelectorAST, ValueExpressionAST, Zone};
+
+use super::{
+    AnnounceOutcome, CastKind, CastRequest, CastState, CastStep, CostBasis, LockedCost,
+    ManaActivation, ManaComponent, ManaPart, PayError, PayOutcome, PayState, PayStopReason,
+    Proposal, ReductionStep, StopReason, announce, determine_total_cost, pay_total_cost,
+};
+use crate::actions::TimingContext;
+use crate::choice::{ChoiceContext, ChoiceError, Interrupt};
+use crate::layers::CostStages;
+use crate::mana::{
+    ManaPool, ManaRider, ManaUnit, PaymentMethodOffer, SpendPurpose, plan_payment, spend,
+};
+use crate::memory::SpellHistory;
+use crate::txn::{Transactional, Transactions, TxnError, TxnId};
+
+/// Facts about the ability and the moment, supplied by the host (all card-agnostic;
+/// REQ-CAST-001).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActivationFacts {
+    /// The ability's controller (its owner if it has no controller); only they may activate
+    /// (CR 602.2).
+    pub controller: PlayerId,
+    /// The ability's timing restriction; `None` means `INSTANT`.
+    pub timing: Option<ActivationTiming>,
+    /// The ability's per-turn / per-game limits (CR 602.5b).
+    pub limits: Option<ActivationLimit>,
+    /// Activations of THIS ability instance so far this turn (counted at commit, CR 601.2i,
+    /// 602.5b-c).
+    pub uses_this_turn: u32,
+    /// Activations of THIS ability instance so far this game (counted at commit, CR 601.2i,
+    /// 602.5b-c).
+    pub uses_this_game: u32,
+    /// The host-evaluated "activate only if" condition holds (CR 602.1b).
+    pub only_if_met: bool,
+    /// The ability is a loyalty ability (CR 606.2).
+    pub is_loyalty: bool,
+    /// Some player already activated a loyalty ability of this permanent this turn (CR 606.3).
+    pub loyalty_activated_this_turn: bool,
+    /// The activation cost contains {T} or {Q} (`TAP_SOURCE` / `UNTAP_SOURCE`).
+    pub requires_tap_symbol: bool,
+    /// The source is currently a creature (current characteristics).
+    pub is_creature: bool,
+    /// The source has haste (CR 702.10c).
+    pub has_haste: bool,
+    /// Continuous-control tracking (CR 302.6): the turn number since which the source has been
+    /// under its controller's continuous control (`Permanent::controlled_since_turn`).
+    pub controlled_since_turn: u64,
+    /// The turn number of the controller's most recent turn (the current turn when it is their
+    /// turn).
+    pub controller_turn: u64,
+    /// The timing facts for the player activating.
+    pub timing_context: TimingContext,
+}
+
+/// Why an activation was refused before anything changed (CR 602.2, 602.5, 606.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ActivationRefusal {
+    /// The activating player is not the ability's controller (CR 602.2).
+    NotController,
+    /// The ability's own timing restriction fails (CR 602.5d, 602.5e, 307.5, 117.1a).
+    Timing(ActivationTiming),
+    /// A loyalty ability outside sorcery timing (CR 606.3).
+    LoyaltyTiming,
+    /// A loyalty ability of this permanent was already activated this turn (CR 606.3).
+    LoyaltyAlreadyUsed,
+    /// `uses_this_turn >= per_turn` (CR 602.5b).
+    LimitPerTurn,
+    /// `uses_this_game >= per_game` (CR 602.5b).
+    LimitPerGame,
+    /// "Activate only if" fails (CR 602.1b).
+    OnlyIfNotMet,
+    /// {T}/{Q} on a creature not continuously controlled since the start of its controller's
+    /// most recent turn and without haste (CR 602.5a, 302.6, 702.10c).
+    SummoningSick,
+}
+
+/// Why the activation was reversed after it began (CR 734.1, 734.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivateStopReason {
+    /// Announce (steps 0-5) was illegal at `step`.
+    Announce {
+        /// The step that failed.
+        step: CastStep,
+        /// Why.
+        reason: StopReason,
+    },
+    /// `determine_total_cost` returned an error.
+    CostCalculation,
+    /// The locked cost's mana part is unpayable (`PayStopReason::UnpayableCost`, CR 118.6).
+    UnpayableCost,
+    /// Mana, Phyrexian life, a non-mana cost node or a payment method could not be paid in full
+    /// (`PayStopReason::UnpayableMana`, CR 601.2h, 118.3).
+    UnpayableMana,
+    /// The combined loyalty cost is negative and exceeds the permanent's loyalty counters
+    /// (CR 606.5, 606.6).
+    LoyaltyUnpayable,
+    /// The player cancelled (`CANCEL_AND_ROLLBACK`).
+    Cancelled,
+}
+
+/// A reversed activation (CR 734.1, 734.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActivateRolledBack {
+    /// Why.
+    pub reason: ActivateStopReason,
+    /// The hash before the call (durable library-touching sub-transactions carried over, as in
+    /// `PayRolledBack`).
+    pub state_hash: Digest,
+    /// The player with priority before the call (CR 734.2).
+    pub priority_player: Option<PlayerId>,
+}
+
+/// The result of [`activate`] (REQ-CAST-001).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ActivateOutcome {
+    /// Refused before anything changed; the state is untouched.
+    Refused {
+        /// Why.
+        reason: ActivationRefusal,
+    },
+    /// The announce begin check (CR 601.3, a `PROHIBITION` on `"ACTIVATE"`) refused; the state
+    /// is untouched.
+    NotStarted {
+        /// Why.
+        reason: StopReason,
+    },
+    /// The ability is on the stack, its cost paid (CR 601.2i).
+    Activated {
+        /// The ability on the stack.
+        stack_object: ObjectId,
+        /// The fully specified proposal.
+        proposal: Proposal,
+        /// The mana units spent, in pool order.
+        spent: Vec<ManaUnit>,
+        /// One rider list per spent unit, parallel to `spent`.
+        riders_fired: Vec<Vec<ManaRider>>,
+    },
+    /// An illegal step; the whole activation was reversed.
+    RolledBack(ActivateRolledBack),
+}
+
+/// What a non-mana cost node does to one or more objects (REQ-DSL-007).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CostAction {
+    /// Tap (CR 701.26a).
+    Tap,
+    /// Untap (CR 701.26b).
+    Untap,
+    /// Sacrifice (CR 701.21a).
+    Sacrifice,
+    /// Discard (CR 701.9a-b).
+    Discard {
+        /// Chosen at random (CR 701.9b).
+        random: bool,
+    },
+    /// Exile from `zone` (CR 701.13a).
+    Exile {
+        /// The zone exiled from.
+        zone: Zone,
+    },
+    /// Remove counters (CR 122.1).
+    RemoveCounters {
+        /// The counter kind.
+        kind: String,
+        /// How many.
+        amount: u64,
+    },
+    /// Put counters (CR 122.1).
+    PutCounters {
+        /// The counter kind.
+        kind: String,
+        /// How many.
+        amount: u64,
+    },
+    /// Return to its owner's hand (CR 400.3).
+    ReturnToHand,
+    /// Reveal (CR 701.20a-b).
+    Reveal,
+}
+
+/// A resource of a player or of the ability's source (REQ-DSL-007).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CostResource {
+    /// The paying player's life total.
+    Life,
+    /// The paying player's energy counters.
+    Energy,
+    /// Loyalty counters on the ability's source.
+    Loyalty,
+}
+
+/// Host seam for paying cost nodes (REQ-DSL-007). Card-agnostic (R4). All lists ascending by
+/// [`ObjectId`].
+pub trait CostHost {
+    /// Evaluates a cost amount; `None` when it cannot be evaluated. The result may be negative
+    /// (loyalty deltas); every other node treats a negative or `None` amount as unpayable.
+    fn amount(&self, player: PlayerId, source: ObjectId, expr: &ValueExpressionAST) -> Option<i64>;
+
+    /// The objects `action` can be performed on now, for `player`, that match `selector` (the
+    /// host applies "can be tapped / sacrificed / discarded / exiled / returned / revealed" and
+    /// "has at least `amount` counters of `kind`" for `RemoveCounters`). `selector: None` means:
+    /// for `Tap`/`Untap`, the source itself (listed iff it can be tapped / untapped); for
+    /// `Exile { zone: Graveyard }`, every card in the paying player's graveyard (collect
+    /// evidence, forage); for other actions, nothing.
+    fn eligible(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+        action: &CostAction,
+        selector: Option<&ObjectSelectorAST>,
+    ) -> Vec<ObjectId>;
+
+    /// The mana value of an object (for `minTotalMV` and collect evidence).
+    fn mana_value(&self, object: ObjectId) -> u64;
+
+    /// The untapped artifacts and creatures `player` controls (waterbend, CR 701.67a).
+    fn waterbend_tappers(&self, player: PlayerId) -> Vec<ObjectId>;
+
+    /// The Food permanents `player` controls (forage, CR 701.61a).
+    fn foods(&self, player: PlayerId) -> Vec<ObjectId>;
+
+    /// Picks `count` DISTINCT objects of `eligible` at random from the state's PRNG (random
+    /// discard, CR 701.9b). Returns `min(count, eligible.len())` objects.
+    fn choose_random(
+        &mut self,
+        player: PlayerId,
+        source: ObjectId,
+        eligible: &[ObjectId],
+        count: u64,
+    ) -> Vec<ObjectId>;
+
+    /// The current amount of `res` (life total clamped at 0 from below; counters).
+    fn resource(&self, player: PlayerId, source: ObjectId, res: CostResource) -> i64;
+
+    /// Whether `player` can lose life (CR 119.8).
+    fn can_lose_life(&self, player: PlayerId) -> bool;
+
+    /// Performs `action` on `objects` (all taken from a prior `eligible` list).
+    ///
+    /// # Errors
+    /// [`PayError`] if it cannot be done; the state must then be unchanged.
+    fn apply(
+        &mut self,
+        player: PlayerId,
+        source: ObjectId,
+        action: &CostAction,
+        objects: &[ObjectId],
+    ) -> Result<ManaActivation, PayError>;
+
+    /// Adds `delta` to `res` (negative pays).
+    ///
+    /// # Errors
+    /// [`PayError`] if it cannot be done; the state must then be unchanged.
+    fn adjust_resource(
+        &mut self,
+        player: PlayerId,
+        source: ObjectId,
+        res: CostResource,
+        delta: i64,
+    ) -> Result<(), PayError>;
+}
+
+/// Host seam of the whole activation: every seam of the three procedures plus the activation's
+/// own facts (REQ-CAST-001).
+pub trait ActivateState: CastState + PayState + CostHost {
+    /// The activation facts for `request` (`request.kind` is `CastKind::Ability`).
+    fn activation_facts(&self, request: &CastRequest) -> ActivationFacts;
+
+    /// CR 602.2b, 601.2f: the activation cost as the analog of a mana cost, once the proposal
+    /// is announced.
+    fn cost_basis(
+        &self,
+        request: &CastRequest,
+        stack_object: ObjectId,
+        proposal: &Proposal,
+    ) -> CostBasis;
+
+    /// The additional costs chosen (CR 601.2b, 601.2f).
+    fn additional_cost_bases(
+        &self,
+        request: &CastRequest,
+        stack_object: ObjectId,
+        proposal: &Proposal,
+    ) -> Vec<CostBasis>;
+
+    /// The cost-effect stages of the rule set (`COST_INCREASE` / `COST_REDUCTION` /
+    /// `COST_MINIMUM` / `COST_SET`).
+    fn cost_stages(&self) -> &CostStages;
+
+    /// The player's chosen order of cost reductions (CR 601.2f).
+    fn reduction_order(
+        &self,
+        request: &CastRequest,
+        stack_object: ObjectId,
+        proposal: &Proposal,
+    ) -> Vec<ReductionStep>;
+
+    /// The spell-history base (X, additional costs, ...) for the activation.
+    fn base_history(
+        &self,
+        request: &CastRequest,
+        stack_object: ObjectId,
+        proposal: &Proposal,
+    ) -> SpellHistory;
+
+    /// Called once, after the activation committed (CR 601.2i): increment `uses_this_turn` /
+    /// `uses_this_game` of this ability instance and, for a loyalty ability, mark the
+    /// permanent's loyalty ability as used this turn.
+    fn record_activation(&mut self, request: &CastRequest, stack_object: ObjectId);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Restrictions
+// ---------------------------------------------------------------------------------------------
+
+/// Checks the restrictions of CR 602.2, 602.5, 606.3 against `facts`; `None` means activation
+/// may begin (REQ-CAST-001). Pure. Check order (first failing wins): `NotController`, `Timing`,
+/// `LoyaltyTiming`, `LoyaltyAlreadyUsed`, `LimitPerTurn`, `LimitPerGame`, `OnlyIfNotMet`,
+/// `SummoningSick`.
+#[must_use]
+pub fn check_activation(
+    request: &CastRequest,
+    facts: &ActivationFacts,
+) -> Option<ActivationRefusal> {
+    // CR 602.2: only the object's controller (or its owner) can activate its abilities.
+    if request.caster != facts.controller {
+        return Some(ActivationRefusal::NotController);
+    }
+    // CR 602.1b, 602.5d, 602.5e, 307.5, 117.1a: the ability's own timing restriction.
+    let ctx = &facts.timing_context;
+    let timing = facts.timing.unwrap_or(ActivationTiming::Instant);
+    if !timing_allows(timing, ctx) {
+        return Some(ActivationRefusal::Timing(timing));
+    }
+    // CR 606.3: a loyalty ability only at sorcery timing ...
+    if facts.is_loyalty && !ctx.sorcery_timing() {
+        return Some(ActivationRefusal::LoyaltyTiming);
+    }
+    // ... and only if no player activated a loyalty ability of this permanent this turn.
+    if facts.is_loyalty && facts.loyalty_activated_this_turn {
+        return Some(ActivationRefusal::LoyaltyAlreadyUsed);
+    }
+    // CR 602.5b: the limits stay with the object even if its controller changes.
+    if let Some(limits) = facts.limits {
+        if limits.per_turn.is_some_and(|n| facts.uses_this_turn >= n) {
+            return Some(ActivationRefusal::LimitPerTurn);
+        }
+        if limits.per_game.is_some_and(|n| facts.uses_this_game >= n) {
+            return Some(ActivationRefusal::LimitPerGame);
+        }
+    }
+    // CR 602.1b: "activate only if".
+    if !facts.only_if_met {
+        return Some(ActivationRefusal::OnlyIfNotMet);
+    }
+    // CR 602.5a, 302.6, 702.10c: {T}/{Q} on a creature needs continuous control or haste.
+    if summoning_sick(facts) {
+        return Some(ActivationRefusal::SummoningSick);
+    }
+    None
+}
+
+/// Whether `timing` allows activating now (CR 602.5d, 602.5e, 307.5, 117.1a).
+fn timing_allows(timing: ActivationTiming, ctx: &TimingContext) -> bool {
+    match timing {
+        // CR 602.5e, 117.1a: any time the player has priority.
+        ActivationTiming::Instant => true,
+        // CR 602.5d, 307.5: own turn, main phase, empty stack.
+        ActivationTiming::Sorcery => ctx.sorcery_timing(),
+        ActivationTiming::YourTurn => ctx.is_own_turn(),
+        ActivationTiming::OpponentTurn => !ctx.is_own_turn(),
+        ActivationTiming::CombatOnly => ctx.in_combat(),
+    }
+}
+
+/// CR 602.5a, 302.6, 702.10c: a creature's {T}/{Q} ability can't be activated unless the creature
+/// has been under its controller's control continuously since their most recent turn began
+/// (strictly before it: `Permanent::controlled_continuously_since_start_of`), unless it has
+/// haste.
+fn summoning_sick(facts: &ActivationFacts) -> bool {
+    facts.requires_tap_symbol
+        && facts.is_creature
+        && !facts.has_haste
+        && facts.controlled_since_turn >= facts.controller_turn
+}
+
+// ---------------------------------------------------------------------------------------------
+// The activation procedure
+// ---------------------------------------------------------------------------------------------
+
+/// Runs the whole activation, steps 0-9 (REQ-CAST-001; CR 602.2, 602.2a, 602.2b, 601.2a-601.2i,
+/// 606.5, 606.6, 734.1, 734.2); a [`ChoiceSession`](crate::choice::ChoiceSession) procedure.
+///
+/// Nothing changes `*state` before the end: a suspended run ([`Interrupt::Pending`]) leaves it
+/// untouched, so a replay reaches the same final state. On [`ActivateOutcome::Activated`]
+/// `*state` holds the ability on the stack with its cost paid, and
+/// [`ActivateState::record_activation`] has been called once. On
+/// [`ActivateOutcome::RolledBack`] `*state` is the state before the call with the durable
+/// library-touching sub-transactions carried over (CR 734.1).
+///
+/// # Errors
+/// [`Interrupt::Pending`] when a player must decide (propagate it), and [`Interrupt::Error`] for
+/// a protocol error: `request.kind` is not [`CastKind::Ability`], an answer of the wrong shape,
+/// or a malformed host spec. `*state` is unchanged on error.
+pub fn activate<S: ActivateState>(
+    state: &mut S,
+    ctx: &mut ChoiceContext<'_>,
+    request: &CastRequest,
+) -> Result<ActivateOutcome, Interrupt> {
+    if !matches!(request.kind, CastKind::Ability { .. }) {
+        return Err(procedure_error(
+            "activate: the request is not an ability activation".to_owned(),
+        ));
+    }
+    // CR 602.2, 602.5, 606.3: the restrictions, before anything changes.
+    let facts = state.activation_facts(request);
+    if let Some(reason) = check_activation(request, &facts) {
+        return Ok(ActivateOutcome::Refused { reason });
+    }
+    let player = request.caster;
+    let source = request.object;
+
+    // CR 734: the whole-activation checkpoint, on a local copy.
+    let mut txn = Transactions::new(LoyaltyMerge::new(state.clone(), source));
+    let cp = txn.checkpoint();
+
+    // CR 602.2a, 602.2b, 601.2a-601.2e: steps 0-5.
+    let (stack_object, proposal) = match announce(&mut txn.state_mut().inner, ctx, request)? {
+        AnnounceOutcome::NotStarted { reason } => {
+            return Ok(ActivateOutcome::NotStarted { reason });
+        }
+        AnnounceOutcome::RolledBack(rb) => {
+            txn.rollback(cp).map_err(txn_error)?;
+            *state = txn.into_state().map_err(txn_error)?.inner;
+            return Ok(ActivateOutcome::RolledBack(ActivateRolledBack {
+                reason: ActivateStopReason::Announce {
+                    step: rb.step,
+                    reason: rb.reason,
+                },
+                state_hash: rb.state_hash,
+                priority_player: rb.priority_player,
+            }));
+        }
+        AnnounceOutcome::Announced {
+            stack_object,
+            proposal,
+        } => (stack_object, proposal),
+    };
+
+    // CR 602.2b, 601.2f: step 6, the activation cost is the analog of the mana cost.
+    let live = &txn.state().inner;
+    let basis = live.cost_basis(request, stack_object, &proposal);
+    let additional = live.additional_cost_bases(request, stack_object, &proposal);
+    let order = live.reduction_order(request, stack_object, &proposal);
+    let Ok(locked) = determine_total_cost(&basis, &additional, live.cost_stages(), &order) else {
+        return reversed(state, txn, cp, ActivateStopReason::CostCalculation);
+    };
+
+    // CR 606.5: the loyalty costs combine into one; CR 606.6: a negative net needs that many
+    // loyalty counters.
+    let net = loyalty_net(&txn.state().inner, player, source, locked.other());
+    if facts.is_loyalty && !net_loyalty_payable(&txn.state().inner, player, source, net) {
+        return reversed(state, txn, cp, ActivateStopReason::LoyaltyUnpayable);
+    }
+    txn.state_mut().net = net;
+
+    // CR 601.2g-601.2i: steps 7-9.
+    let base = txn
+        .state()
+        .inner
+        .base_history(request, stack_object, &proposal);
+    let outcome = pay_total_cost(&mut txn, cp, ctx, player, stack_object, &locked, base)?;
+    let after = txn.into_state().map_err(txn_error)?.inner;
+    match outcome {
+        PayOutcome::Committed {
+            spent,
+            riders_fired,
+        } => {
+            *state = after;
+            // CR 601.2i, 602.5b: the use counts once the ability is activated.
+            state.record_activation(request, stack_object);
+            Ok(ActivateOutcome::Activated {
+                stack_object,
+                proposal,
+                spent,
+                riders_fired,
+            })
+        }
+        PayOutcome::RolledBack(p) | PayOutcome::Cancelled(p) => {
+            *state = after;
+            let reason = match p.reason {
+                PayStopReason::UnpayableCost => ActivateStopReason::UnpayableCost,
+                PayStopReason::UnpayableMana => ActivateStopReason::UnpayableMana,
+                PayStopReason::Cancelled => ActivateStopReason::Cancelled,
+            };
+            Ok(ActivateOutcome::RolledBack(ActivateRolledBack {
+                reason,
+                state_hash: p.state_hash,
+                priority_player: p.priority_player,
+            }))
+        }
+    }
+}
+
+/// CR 734.1, 734.2: reverses the activation at `cp`, stores the restored state in `*state` and
+/// reports it.
+fn reversed<S: ActivateState>(
+    state: &mut S,
+    mut txn: Transactions<LoyaltyMerge<S>>,
+    cp: TxnId,
+    reason: ActivateStopReason,
+) -> Result<ActivateOutcome, Interrupt> {
+    let report = txn.rollback(cp).map_err(txn_error)?;
+    *state = txn.into_state().map_err(txn_error)?.inner;
+    Ok(ActivateOutcome::RolledBack(ActivateRolledBack {
+        reason,
+        state_hash: report.state_hash,
+        priority_player: report.priority_player,
+    }))
+}
+
+/// CR 606.6: whether the combined loyalty change `net` can be paid (`None`: it can't be
+/// evaluated, so it can't be paid).
+fn net_loyalty_payable<H: CostHost>(
+    host: &H,
+    player: PlayerId,
+    source: ObjectId,
+    net: Option<i64>,
+) -> bool {
+    match net {
+        None => false,
+        Some(n) if n >= 0 => true,
+        Some(n) => n
+            .checked_neg()
+            .is_some_and(|need| host.resource(player, source, CostResource::Loyalty) >= need),
+    }
+}
+
+/// CR 606.5: the sum of every LOYALTY delta in `items`, recursing into COMPOSITE; `Some(0)` when
+/// there is none; `None` if a delta can't be evaluated or the sum overflows.
+fn loyalty_net<H: CostHost>(
+    host: &H,
+    player: PlayerId,
+    source: ObjectId,
+    items: &[CostAST],
+) -> Option<i64> {
+    items.iter().try_fold(0i64, |acc, item| match item {
+        CostAST::Loyalty { delta } => acc.checked_add(host.amount(player, source, delta)?),
+        CostAST::Composite { costs } => acc.checked_add(loyalty_net(host, player, source, costs)?),
+        _ => Some(acc),
+    })
+}
+
+/// Whether `node` is or contains a LOYALTY node.
+fn has_loyalty(node: &CostAST) -> bool {
+    match node {
+        CostAST::Loyalty { .. } => true,
+        CostAST::Composite { costs } => costs.iter().any(has_loyalty),
+        _ => false,
+    }
+}
+
+/// `node` without its LOYALTY parts (recursively); `None` when nothing is left.
+fn strip_loyalty(node: &CostAST) -> Option<CostAST> {
+    match node {
+        CostAST::Loyalty { .. } => None,
+        CostAST::Composite { costs } => {
+            let rest: Vec<CostAST> = costs.iter().filter_map(strip_loyalty).collect();
+            if rest.is_empty() {
+                None
+            } else {
+                Some(CostAST::Composite { costs: rest })
+            }
+        }
+        other => Some(other.clone()),
+    }
+}
+
+/// CR 606.5: the payment wrapper that makes every LOYALTY item of the locked cost one combined
+/// cost. The first item containing a LOYALTY node pays the net change of all of them; the
+/// LOYALTY parts of every later item count as already paid. Everything else is delegated.
+#[derive(Clone, Debug)]
+struct LoyaltyMerge<S> {
+    /// The host state.
+    inner: S,
+    /// The ability's source.
+    source: ObjectId,
+    /// The combined loyalty change; `None` when it can't be evaluated.
+    net: Option<i64>,
+    /// Whether the combined change has been paid.
+    paid: bool,
+}
+
+impl<S> LoyaltyMerge<S> {
+    fn new(inner: S, source: ObjectId) -> Self {
+        LoyaltyMerge {
+            inner,
+            source,
+            net: Some(0),
+            paid: false,
+        }
+    }
+}
+
+impl<S: Transactional> Transactional for LoyaltyMerge<S> {
+    fn state_hash(&self) -> Digest {
+        self.inner.state_hash()
+    }
+
+    fn priority_player(&self) -> Option<PlayerId> {
+        self.inner.priority_player()
+    }
+
+    fn carry_durable(restored: Self, before: &Self, after: &Self) -> Self {
+        LoyaltyMerge {
+            inner: S::carry_durable(restored.inner, &before.inner, &after.inner),
+            source: restored.source,
+            net: restored.net,
+            paid: restored.paid || (after.paid && !before.paid),
+        }
+    }
+}
+
+impl<S: PayState + CostHost> PayState for LoyaltyMerge<S> {
+    fn mana_pool(&self, player: PlayerId) -> &ManaPool {
+        self.inner.mana_pool(player)
+    }
+
+    fn mana_pool_mut(&mut self, player: PlayerId) -> &mut ManaPool {
+        self.inner.mana_pool_mut(player)
+    }
+
+    fn available_mana_abilities(&self, player: PlayerId) -> Vec<(ObjectId, String)> {
+        self.inner.available_mana_abilities(player)
+    }
+
+    fn activate_mana_ability(
+        &mut self,
+        player: PlayerId,
+        source: ObjectId,
+        ability_id: &str,
+    ) -> Result<ManaActivation, PayError> {
+        self.inner.activate_mana_ability(player, source, ability_id)
+    }
+
+    fn cost_is_late(&self, player: PlayerId, item: &CostAST) -> bool {
+        self.inner.cost_is_late(player, item)
+    }
+
+    fn pay_cost_item(
+        &mut self,
+        player: PlayerId,
+        stack_object: ObjectId,
+        item: &CostAST,
+    ) -> Result<ManaActivation, PayError> {
+        if !has_loyalty(item) {
+            return self.inner.pay_cost_item(player, stack_object, item);
+        }
+        let saved = self.clone();
+        let result = self.pay_merged(player, stack_object, item);
+        if result.is_err() {
+            *self = saved;
+        }
+        result
+    }
+
+    fn pay_life(&mut self, player: PlayerId, amount: u64) -> Result<(), PayError> {
+        self.inner.pay_life(player, amount)
+    }
+
+    fn payment_methods(
+        &self,
+        player: PlayerId,
+        stack_object: ObjectId,
+        cost: &LockedCost,
+    ) -> Vec<PaymentMethodOffer> {
+        self.inner.payment_methods(player, stack_object, cost)
+    }
+
+    fn apply_payment_method(
+        &mut self,
+        player: PlayerId,
+        stack_object: ObjectId,
+        offer: &PaymentMethodOffer,
+        objects: &[ObjectId],
+        remaining: &ManaComponent,
+    ) -> Result<ManaComponent, PayError> {
+        self.inner
+            .apply_payment_method(player, stack_object, offer, objects, remaining)
+    }
+
+    fn record_cast(&mut self, player: PlayerId, stack_object: ObjectId, history: SpellHistory) {
+        self.inner.record_cast(player, stack_object, history);
+    }
+
+    fn queue_cast_triggers(&mut self, player: PlayerId, stack_object: ObjectId) {
+        self.inner.queue_cast_triggers(player, stack_object);
+    }
+
+    fn purpose(&self, player: PlayerId, stack_object: ObjectId) -> SpendPurpose {
+        self.inner.purpose(player, stack_object)
+    }
+}
+
+impl<S: PayState + CostHost> LoyaltyMerge<S> {
+    /// CR 606.5: pays an item containing LOYALTY: the combined change once, then the rest.
+    fn pay_merged(
+        &mut self,
+        player: PlayerId,
+        stack_object: ObjectId,
+        item: &CostAST,
+    ) -> Result<ManaActivation, PayError> {
+        if !self.paid {
+            let net = self.net.ok_or(PayError::Unpayable)?;
+            pay_loyalty(&mut self.inner, player, self.source, net)?;
+            self.paid = true;
+        }
+        match strip_loyalty(item) {
+            Some(rest) => self.inner.pay_cost_item(player, stack_object, &rest),
+            None => Ok(ManaActivation::default()),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cost nodes
+// ---------------------------------------------------------------------------------------------
+
+/// Whether `node` belongs to the SECOND group of CR 601.2h (REQ-DSL-007): random elements
+/// (`DISCARD` with `random == Some(true)`, CR 701.9b) or moving objects from a library to a
+/// public zone (`EXILE_FROM_ZONE` with zone `LIBRARY`); `COMPOSITE`: true iff any part is. Pure.
+#[must_use]
+pub fn cost_node_is_late(node: &CostAST) -> bool {
+    match node {
+        CostAST::Discard { random, .. } => *random == Some(true),
+        CostAST::ExileFromZone { zone, .. } => *zone == Zone::Library,
+        CostAST::Composite { costs } => costs.iter().any(cost_node_is_late),
+        _ => false,
+    }
+}
+
+/// Pays ONE non-mana cost node (REQ-DSL-007; CR 601.2h, 118.3). The host's
+/// [`PayState::pay_cost_item`] delegates here. Object selection is deterministic: "pick k"
+/// takes the `k` lowest ids of [`CostHost::eligible`]. Zero amounts are payable and do nothing
+/// (CR 118.5, 118.3b).
+///
+/// # Errors
+/// [`PayError::Unpayable`] when the node cannot be paid in full (CR 118.3);
+/// [`PayError::Illegal`] for `PAY_MANA` (the calculator folds it into the mana part; it never
+/// reaches a payer). On `Err` the state is exactly as before the call (atomic, also for
+/// `COMPOSITE`).
+pub fn pay_cost_node<S: CostHost + PayState>(
+    state: &mut S,
+    player: PlayerId,
+    source: ObjectId,
+    node: &CostAST,
+) -> Result<ManaActivation, PayError> {
+    let saved = state.clone();
+    let result = pay_node(state, player, source, node);
+    if result.is_err() {
+        *state = saved;
+    }
+    result
+}
+
+/// The payment of one node, without the restore-on-error wrapper.
+fn pay_node<S: CostHost + PayState>(
+    state: &mut S,
+    player: PlayerId,
+    source: ObjectId,
+    node: &CostAST,
+) -> Result<ManaActivation, PayError> {
+    let done = ManaActivation::default();
+    match node {
+        CostAST::PayMana { .. } => Err(PayError::Illegal(
+            "PAY_MANA is part of the mana cost and is never paid as a cost node".to_owned(),
+        )),
+        // CR 118.3b, 119.4, 119.8: life.
+        CostAST::PayLife { amount } => {
+            let a = signed_amount(state, player, source, amount)?;
+            if a == 0 {
+                return Ok(done);
+            }
+            if state.resource(player, source, CostResource::Life) < a
+                || !state.can_lose_life(player)
+            {
+                return Err(PayError::Unpayable);
+            }
+            adjust(state, player, source, CostResource::Life, -a)?;
+            Ok(done)
+        }
+        // CR 107.14, 118.3: energy.
+        CostAST::PayEnergy { amount } => {
+            let a = signed_amount(state, player, source, amount)?;
+            if a == 0 {
+                return Ok(done);
+            }
+            if state.resource(player, source, CostResource::Energy) < a {
+                return Err(PayError::Unpayable);
+            }
+            adjust(state, player, source, CostResource::Energy, -a)?;
+            Ok(done)
+        }
+        // CR 107.5, 701.26a: {T}.
+        CostAST::TapSource => source_action(state, player, source, &CostAction::Tap),
+        // CR 107.6, 701.26b: {Q}.
+        CostAST::UntapSource => source_action(state, player, source, &CostAction::Untap),
+        // CR 701.26a, 118.3 (302.6 does not restrict tapping other objects).
+        CostAST::TapObjects { selector, count } => {
+            let k = count_amount(state, player, source, count)?;
+            pick_and_apply(state, player, source, &CostAction::Tap, selector, k)
+        }
+        // CR 701.21a.
+        CostAST::Sacrifice { selector, count } => {
+            let k = count_amount(state, player, source, count)?;
+            pick_and_apply(state, player, source, &CostAction::Sacrifice, selector, k)
+        }
+        // CR 701.9a-b.
+        CostAST::Discard {
+            selector,
+            count,
+            random,
+        } => {
+            let k = count_amount(state, player, source, count)?;
+            let random = *random == Some(true);
+            let action = CostAction::Discard { random };
+            if !random {
+                return pick_and_apply(state, player, source, &action, selector, k);
+            }
+            if k == 0 {
+                return Ok(done);
+            }
+            let eligible = sorted(state.eligible(player, source, &action, Some(selector)));
+            if usize_to_u64(eligible.len()) < k {
+                return Err(PayError::Unpayable);
+            }
+            // CR 701.9b: a random discard draws from the state's PRNG.
+            let chosen = state.choose_random(player, source, &eligible, k);
+            let distinct = sorted(chosen.clone());
+            if usize_to_u64(distinct.len()) != k
+                || chosen.len() != distinct.len()
+                || !distinct.iter().all(|c| eligible.binary_search(c).is_ok())
+            {
+                return Err(PayError::Unpayable);
+            }
+            apply(state, player, source, &action, &chosen)
+        }
+        // CR 701.13a, 118.3: exile a count or a minimum total mana value.
+        CostAST::ExileFromZone {
+            zone,
+            selector,
+            count,
+            min_total_mv,
+        } => {
+            let action = CostAction::Exile { zone: *zone };
+            let mut paid = match (count, min_total_mv) {
+                (Some(c), None) => {
+                    let k = count_amount(state, player, source, c)?;
+                    pick_and_apply(state, player, source, &action, selector, k)?
+                }
+                (None, Some(mv)) => {
+                    let n = count_amount(state, player, source, mv)?;
+                    let eligible = state.eligible(player, source, &action, Some(selector));
+                    exile_total_mv(state, player, source, &action, eligible, n)?
+                }
+                _ => return Err(PayError::Unpayable),
+            };
+            // CR 734.1: moving cards from a library is not reversed.
+            paid.library_touching |= *zone == Zone::Library;
+            Ok(paid)
+        }
+        // CR 122.1, 118.3: one object with at least `amount` counters of `kind`.
+        CostAST::RemoveCounters { from, kind, amount } => {
+            let a = count_amount(state, player, source, amount)?;
+            if a == 0 {
+                return Ok(done);
+            }
+            let action = CostAction::RemoveCounters {
+                kind: kind.clone(),
+                amount: a,
+            };
+            pick_and_apply(state, player, source, &action, from, 1)
+        }
+        // CR 122.1.
+        CostAST::PutCounters { on, kind, amount } => {
+            let a = count_amount(state, player, source, amount)?;
+            if a == 0 {
+                return Ok(done);
+            }
+            let action = CostAction::PutCounters {
+                kind: kind.clone(),
+                amount: a,
+            };
+            pick_and_apply(state, player, source, &action, on, 1)
+        }
+        // CR 400.3: to its owner's hand.
+        CostAST::ReturnToHand { selector } => pick_and_apply(
+            state,
+            player,
+            source,
+            &CostAction::ReturnToHand,
+            selector,
+            1,
+        ),
+        // CR 701.20a-b: the card stays where it is.
+        CostAST::Reveal { selector } => {
+            pick_and_apply(state, player, source, &CostAction::Reveal, selector, 1)
+        }
+        // CR 701.59a-b: exile cards from the graveyard with total mana value n or greater.
+        CostAST::CollectEvidence { n } => {
+            let n = count_amount(state, player, source, n)?;
+            let action = CostAction::Exile {
+                zone: Zone::Graveyard,
+            };
+            let eligible = state.eligible(player, source, &action, None);
+            exile_total_mv(state, player, source, &action, eligible, n)
+        }
+        // CR 701.61a: exile three cards from the graveyard or sacrifice a Food.
+        CostAST::Forage => {
+            let action = CostAction::Exile {
+                zone: Zone::Graveyard,
+            };
+            let graveyard = sorted(state.eligible(player, source, &action, None));
+            if let Some(three) = graveyard.get(..3) {
+                return apply(state, player, source, &action, three);
+            }
+            match sorted(state.foods(player)).first() {
+                Some(food) => apply(state, player, source, &CostAction::Sacrifice, &[*food]),
+                None => Err(PayError::Unpayable),
+            }
+        }
+        // CR 701.67a-b.
+        CostAST::Waterbend { mana } => {
+            let component = CostBasis::from_mana_cost(Some(mana), None, &[], Vec::new())
+                .ok()
+                .and_then(|b| match b.mana {
+                    ManaPart::Payable(c) if b.phyrexian_life == 0 => Some(c),
+                    _ => None,
+                })
+                .ok_or(PayError::Unpayable)?;
+            waterbend(state, player, source, &component)
+        }
+        // CR 606.4, 606.6.
+        CostAST::Loyalty { delta } => {
+            let d = state
+                .amount(player, source, delta)
+                .ok_or(PayError::Unpayable)?;
+            pay_loyalty(state, player, source, d)?;
+            Ok(done)
+        }
+        // CR 601.2h, 606.5, 118.3: all or nothing.
+        CostAST::Composite { costs } => pay_composite(state, player, source, costs),
+    }
+}
+
+/// One part of a COMPOSITE in payment order.
+enum Part {
+    /// The combined loyalty change (CR 606.5).
+    LoyaltyNet(i64),
+    /// A node, its LOYALTY parts removed.
+    Node(CostAST),
+}
+
+/// CR 601.2h, 606.5: pays the parts of a COMPOSITE. Every LOYALTY part (also inside nested
+/// COMPOSITE parts) is combined into one net change, paid at the position of the first part
+/// containing one; then group 1 in list order, then group 2 in list order. Each part sees the
+/// effect of the earlier ones.
+fn pay_composite<S: CostHost + PayState>(
+    state: &mut S,
+    player: PlayerId,
+    source: ObjectId,
+    costs: &[CostAST],
+) -> Result<ManaActivation, PayError> {
+    let net = loyalty_net(state, player, source, costs).ok_or(PayError::Unpayable)?;
+    let first_loyalty = costs.iter().position(has_loyalty);
+    let mut first: Vec<Part> = Vec::new();
+    let mut late: Vec<Part> = Vec::new();
+    for (i, part) in costs.iter().enumerate() {
+        if first_loyalty == Some(i) {
+            first.push(Part::LoyaltyNet(net));
+        }
+        if let Some(rest) = strip_loyalty(part) {
+            if cost_node_is_late(&rest) {
+                late.push(Part::Node(rest));
+            } else {
+                first.push(Part::Node(rest));
+            }
+        }
+    }
+    let mut done = ManaActivation::default();
+    for part in first.iter().chain(late.iter()) {
+        match part {
+            Part::LoyaltyNet(d) => pay_loyalty(state, player, source, *d)?,
+            Part::Node(node) => {
+                let paid = pay_node(state, player, source, node)?;
+                done.library_touching |= paid.library_touching;
+            }
+        }
+    }
+    Ok(done)
+}
+
+/// CR 606.4, 606.6: adds `d` loyalty counters to the source (a negative `d` removes them, which
+/// needs at least `-d` counters).
+fn pay_loyalty<S: CostHost>(
+    state: &mut S,
+    player: PlayerId,
+    source: ObjectId,
+    d: i64,
+) -> Result<(), PayError> {
+    if d == 0 {
+        return Ok(());
+    }
+    if d < 0 {
+        let need = d.checked_neg().ok_or(PayError::Unpayable)?;
+        if state.resource(player, source, CostResource::Loyalty) < need {
+            return Err(PayError::Unpayable);
+        }
+    }
+    adjust(state, player, source, CostResource::Loyalty, d)
+}
+
+/// CR 701.67a-b: the pool pays as much as it can; each generic mana it can't pay is paid by
+/// tapping an untapped artifact or creature (lowest ids first). Colored, colorless and snow mana
+/// can never be paid by tapping.
+fn waterbend<S: CostHost + PayState>(
+    state: &mut S,
+    player: PlayerId,
+    source: ObjectId,
+    component: &ManaComponent,
+) -> Result<ManaActivation, PayError> {
+    let purpose = state.purpose(player, source);
+    let tappers = sorted(state.waterbend_tappers(player));
+    let max_taps = component.generic.min(usize_to_u64(tappers.len()));
+    let mut taps: u64 = 0;
+    let plan = loop {
+        let mut rest = *component;
+        rest.generic = component.generic.saturating_sub(taps);
+        if let Some(plan) = plan_payment(state.mana_pool(player), &rest, &purpose) {
+            break plan;
+        }
+        if taps >= max_taps {
+            return Err(PayError::Unpayable);
+        }
+        taps = taps.saturating_add(1);
+    };
+    spend(state.mana_pool_mut(player), &plan);
+    let tapped = tappers
+        .get(..u64_to_usize(taps)?)
+        .ok_or(PayError::Unpayable)?;
+    if tapped.is_empty() {
+        return Ok(ManaActivation::default());
+    }
+    apply(state, player, source, &CostAction::Tap, tapped)
+}
+
+/// CR 118.3, 701.13a, 701.59a-b: takes the lowest ids one by one until the summed mana value
+/// reaches `n` and performs `action` on them; unpayable if the whole list sums below `n`.
+fn exile_total_mv<S: CostHost>(
+    state: &mut S,
+    player: PlayerId,
+    source: ObjectId,
+    action: &CostAction,
+    eligible: Vec<ObjectId>,
+    n: u64,
+) -> Result<ManaActivation, PayError> {
+    if n == 0 {
+        return Ok(ManaActivation::default());
+    }
+    let mut chosen = Vec::new();
+    let mut total: u64 = 0;
+    for object in sorted(eligible) {
+        if total >= n {
+            break;
+        }
+        total = total.saturating_add(state.mana_value(object));
+        chosen.push(object);
+    }
+    if total < n {
+        return Err(PayError::Unpayable);
+    }
+    apply(state, player, source, action, &chosen)
+}
+
+/// CR 107.5, 107.6, 701.26a-b: {T} / {Q} on the source itself.
+fn source_action<S: CostHost>(
+    state: &mut S,
+    player: PlayerId,
+    source: ObjectId,
+    action: &CostAction,
+) -> Result<ManaActivation, PayError> {
+    if !state
+        .eligible(player, source, action, None)
+        .contains(&source)
+    {
+        return Err(PayError::Unpayable);
+    }
+    apply(state, player, source, action, &[source])
+}
+
+/// CR 118.3: performs `action` on the `k` lowest eligible ids; unpayable if fewer are eligible.
+fn pick_and_apply<S: CostHost>(
+    state: &mut S,
+    player: PlayerId,
+    source: ObjectId,
+    action: &CostAction,
+    selector: &ObjectSelectorAST,
+    k: u64,
+) -> Result<ManaActivation, PayError> {
+    if k == 0 {
+        return Ok(ManaActivation::default());
+    }
+    let eligible = sorted(state.eligible(player, source, action, Some(selector)));
+    let chosen = eligible
+        .get(..u64_to_usize(k)?)
+        .ok_or(PayError::Unpayable)?;
+    apply(state, player, source, action, chosen)
+}
+
+/// [`CostHost::apply`], every host error made [`PayError::Unpayable`].
+fn apply<S: CostHost>(
+    state: &mut S,
+    player: PlayerId,
+    source: ObjectId,
+    action: &CostAction,
+    objects: &[ObjectId],
+) -> Result<ManaActivation, PayError> {
+    state
+        .apply(player, source, action, objects)
+        .map_err(|_| PayError::Unpayable)
+}
+
+/// [`CostHost::adjust_resource`], every host error made [`PayError::Unpayable`].
+fn adjust<S: CostHost>(
+    state: &mut S,
+    player: PlayerId,
+    source: ObjectId,
+    res: CostResource,
+    delta: i64,
+) -> Result<(), PayError> {
+    state
+        .adjust_resource(player, source, res, delta)
+        .map_err(|_| PayError::Unpayable)
+}
+
+/// A non-negative amount as `i64`; `None` or negative is unpayable.
+fn signed_amount<S: CostHost>(
+    state: &S,
+    player: PlayerId,
+    source: ObjectId,
+    expr: &ValueExpressionAST,
+) -> Result<i64, PayError> {
+    match state.amount(player, source, expr) {
+        Some(a) if a >= 0 => Ok(a),
+        _ => Err(PayError::Unpayable),
+    }
+}
+
+/// A non-negative amount as `u64`; `None` or negative is unpayable.
+fn count_amount<S: CostHost>(
+    state: &S,
+    player: PlayerId,
+    source: ObjectId,
+    expr: &ValueExpressionAST,
+) -> Result<u64, PayError> {
+    signed_amount(state, player, source, expr)
+        .and_then(|a| u64::try_from(a).map_err(|_| PayError::Unpayable))
+}
+
+/// Ascending, without duplicates (R3: a stable order, whatever the host returned).
+fn sorted(mut ids: Vec<ObjectId>) -> Vec<ObjectId> {
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+fn usize_to_u64(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
+}
+
+fn u64_to_usize(n: u64) -> Result<usize, PayError> {
+    usize::try_from(n).map_err(|_| PayError::Unpayable)
+}
+
+fn procedure_error(text: String) -> Interrupt {
+    Interrupt::Error(ChoiceError::Procedure(text))
+}
+
+fn txn_error(e: TxnError) -> Interrupt {
+    procedure_error(format!("transaction error: {e}"))
+}
