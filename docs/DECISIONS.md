@@ -11755,3 +11755,184 @@ inputs inside the exact range only.
 **Rationale.** Inside the exact range, the result is the reference list truncated to
 `min(n, 32)` (requirement 10), so a short list must already be complete.
 **Alternatives.** Asserting the prefix relation alone.
+
+## #56 FP-054 tester — No `.pzl` scenarios; session-driven fake host
+
+**Decision.** The activation spec tests drive `casting::activate` directly through a
+`ChoiceSession` over one fake host type that implements `CastState`, `PayState`, `CostHost` and
+`ActivateState`. There are no `.pzl` scenarios. The fake keeps every object's owner, controller,
+zone, tapped and revealed flags, counters, mana value, a Food flag and an artifact-or-creature
+flag in a `BTreeMap`. It hashes its whole `Debug` text and logs every mutating `CostHost` call in
+the state. `eligible` is the selector's scripted set (selectors compared by value) filtered by
+what the action needs. Its PRNG is an LCG kept in the state. `carry_durable` carries only objects
+that left a library (CR 734.1). Loyalty is a counter on the source.
+**Rationale.** The brief says the reference host does not run activation yet. It follows the
+precedent "#52 FP-050 tester — No `.pzl` scenarios; session-driven direct harness". Logging the
+calls in the state makes "the state is unchanged" also mean "no mutating host call survived".
+**Alternatives.** Reusing the announce or pay test fakes, which lack the cost-node seams.
+
+## #56 FP-054 tester — PAY_MANA payment test is the activation's mana part
+
+**Decision.** Requirement 3 asks for a payment test for each of the 18 nodes. S3 pins
+`pay_cost_node(PAY_MANA)` to `Illegal`. So the PAY_MANA failure test asserts `Illegal` with the
+state unchanged. The PAY_MANA payment test is an activation whose cost is `{1}`, paid from the
+pool after the PAY_MANA_AND_COSTS ask (CR 602.2b, 601.2g-h).
+**Rationale.** In the pinned design, mana is paid only through the locked mana part.
+**Alternatives.** Expecting `pay_cost_node` to spend mana, which contradicts S3.
+
+## #56 FP-054 tester — `CostCalculation` provoked two ways
+
+**Decision.** `ActivateStopReason::CostCalculation` is provoked in two ways. One is an
+additional cost basis with an unpayable mana part (`CostError::UnpayableAdditional`). The other
+is a reduction order that names an effect id not in the cost stages
+(`CostError::BadReductionOrder`).
+**Rationale.** These are the documented error cases of `determine_total_cost` that need no rule
+entries.
+**Alternatives.** Building `COST_REDUCTION` entries with mismatched hybrid halves, which is more
+setup for the same branch.
+
+## #56 FP-054 tester — Zero amounts assert full state equality
+
+**Decision.** For "a zero count / amount is payable and does nothing" (S3), the tests assert
+that the fake equals its earlier value, call log included. This applies to PAY_LIFE 0,
+PAY_ENERGY 0, TAP_OBJECTS 0, REMOVE_COUNTERS 0 and COLLECT_EVIDENCE 0. LOYALTY 0 asserts only
+that the counters are unchanged, because S3 pins "d >= 0: adjust_resource(Loyalty, +d)".
+**Rationale.** "Does nothing" is read literally. The LOYALTY rule is written for `d >= 0`
+without a zero exception.
+**Alternatives.** Allowing a zero-delta host call for every node.
+
+## #56 FP-054 tester — Huge and negative amounts
+
+**Decision.** For amounts of `i64::MAX`, `i64::MAX - 1` and `2^53`, the tests assert no panic
+and an unchanged state on `Err`. They also assert `Unpayable` for every node except LOYALTY
+(a positive delta adds counters) and PUT_COUNTERS (adding counters needs no resource).
+Negative amounts are `Unpayable` for every node except LOYALTY. There, -1 and -2 with 3 counters
+are payable and `i64::MIN` is not.
+**Rationale.** S3 and R12. PUT_COUNTERS and a positive LOYALTY delta cost no resource, so the
+brief does not settle a huge value either way.
+**Alternatives.** Requiring an upper bound on counters put, which the brief does not state.
+
+## #56 FP-054 tester — COMPOSITE order property: exact claim
+
+**Decision.** The property test builds COMPOSITE nodes whose parts are each a different kind
+and use pairwise disjoint resources or objects. The parts are drawn from PAY_LIFE, PAY_ENERGY,
+TAP_OBJECTS, SACRIFICE, non-random DISCARD, EXILE_FROM_ZONE from the graveyard, LOYALTY and
+TAP_SOURCE, over four disjoint selectors. It asserts that payability is the same for every
+one of the first 24 orderings of the first five parts. It also asserts that a successful
+payment leaves the same objects, life, energy and loyalty; only the call-log order may differ.
+**Rationale.** Brief requirement 7 asks for the claim to be stated. Random and library parts
+are excluded, because group ordering and the PRNG make them order-sensitive by design.
+**Alternatives.** All permutations of up to eight parts, which costs too much run time.
+
+## #56 FP-054 — activation seam design
+
+**Decision.** `casting::activate` is written against `ActivateState: CastState + PayState +
+CostHost`. `CostHost` is a separate card-agnostic seam for the cost-node payer
+`pay_cost_node`. A host's `PayState::pay_cost_item` delegates to `pay_cost_node`, and its
+`PayState::cost_is_late` delegates to `cost_node_is_late`. The restrictions are a pure function
+`check_activation` of host-supplied `ActivationFacts`. `activate` takes one whole-activation
+checkpoint on a local copy of the state and writes `*state` only at the end. So a suspended run
+(`Interrupt::Pending`) or an error changes nothing, and a `ChoiceSession` replay reaches the
+same state. `announce`, `determine_total_cost` and `pay_total_cost` are reused unchanged.
+`PayState::purpose` is called with the source id for waterbend, because `pay_cost_node` gets
+the source, not the stack object.
+**Rationale.** These are the pinned API and semantics of the brief (S2, S3). No existing API
+changes, because the brief forbids edits to `announce.rs`, `cost.rs` and `pay.rs`.
+**Alternatives.** Adding cost-node methods to `PayState`, which is a breaking change of a
+contract owned by #54.
+
+## #56 FP-054 — deterministic object selection in cost nodes
+
+**Decision.** `pay_cost_node` makes no interactive choice. "Pick k" sorts and de-duplicates
+`CostHost::eligible` and takes the `k` lowest `ObjectId`s. EXILE_FROM_ZONE with `minTotalMV`
+and COLLECT_EVIDENCE take the lowest ids one by one until the summed mana value reaches `N`.
+FORAGE exiles the three lowest graveyard ids when there are three, else sacrifices the
+lowest-id Food. A random discard uses `CostHost::choose_random`; an answer with too few
+objects, a repeated object, or an object that was not eligible is unpayable (R12). Every
+host error is reported as `PayError::Unpayable`, and the state is restored from a copy taken
+when the node starts.
+**Rationale.** `PayState::pay_cost_item` has no `ChoiceContext`, so no player choice is
+possible there. Lowest-id order is the engine's stable key (R3).
+**Alternatives.** Asking the player through a new `PayState` method with a `ChoiceContext`,
+which changes the #54 contract. That is left for a later unit if needed.
+
+## #56 FP-054 — REMOVE_COUNTERS / PUT_COUNTERS / RETURN_TO_HAND / REVEAL act on one object
+
+**Decision.** REMOVE_COUNTERS, PUT_COUNTERS, RETURN_TO_HAND and REVEAL pick ONE object, the
+lowest id of `eligible`. For REMOVE_COUNTERS the host lists only objects with at least
+`amount` counters of `kind`, so the whole amount comes from that one object. A zero amount is
+payable and makes no host call. A negative or unevaluable amount is unpayable.
+**Rationale.** The DSL nodes have no `count` member. Splitting a removal across objects would
+need a player choice the payer cannot ask (see the previous entry).
+**Alternatives.** Spreading the counters over several objects.
+
+## #56 FP-054 — waterbend pays from the pool first
+
+**Decision.** WATERBEND converts its mana cost to a `ManaComponent` (a cost with `{X}`, a
+hybrid or a Phyrexian symbol is unpayable here). It then looks for the smallest number `t` of
+taps, from 0 up to `min(generic, tappers)`, such that the pool can pay the cost with `t` less
+generic mana (`plan_payment` with `PayState::purpose`). It spends that plan and taps the `t`
+lowest-id untapped artifacts and creatures from `CostHost::waterbend_tappers` (CR 701.67a).
+Colored, colorless and snow mana are never paid by tapping (CR 701.67b). If no `t` works, the
+node is unpayable.
+**Rationale.** The order is deterministic and keeps permanents untapped when the pool can pay,
+as the brief asks.
+**Alternatives.** Tap first, then the pool; or asking the player for the split.
+
+## #56 FP-054 — activation uses are counted at commit (ENGINE DECISION)
+
+**Decision.** The per-turn and per-game use counters, and the "a loyalty ability of this
+permanent was activated this turn" mark, are updated by `ActivateState::record_activation`. It
+is called once, right after the activation commits (CR 601.2i), not when the ability resolves.
+A countered ability does not refund the use. A reversed activation does not count. The counter
+belongs to the ability instance on the object, and a control change does not reset it
+(CR 602.5b). An ability acquired from another object counts separately from an identically
+worded one (CR 602.5c). The host supplies the counts in `ActivationFacts`.
+**Rationale.** The CR has no text on when a use is counted beyond 602.1b and 602.5b-c. The
+ability is activated at 601.2i, and a reversed activation was never activated (CR 734.1).
+**Alternatives.** Counting at resolution, which would let an ability on the stack be activated
+again past its limit.
+
+## #56 FP-054 — loyalty costs combine: the payment wrapper
+
+**Decision.** CR 606.5 applies to the whole locked cost. Before payment, `activate` sums the
+`delta` of every LOYALTY node of `locked.other()`, recursing into COMPOSITE. For a loyalty
+ability, an unevaluable delta or a negative net larger than `CostHost::resource(Loyalty)`
+reverses the activation with `LoyaltyUnpayable` (CR 606.6). Payment runs over a private
+`PayState` wrapper (`LoyaltyMerge`) around the host state. Items without LOYALTY are delegated
+unchanged. The first item that contains a LOYALTY node pays the whole net change once, then its
+LOYALTY-free rest through the host's `pay_cost_item`. Later items pay only their LOYALTY-free
+rest; an item that is only LOYALTY pays nothing more. The wrapper restores itself if the item
+fails. `pay_total_cost` still writes one `costs_paid` entry per item, so two LOYALTY items give
+`"loyalty"` twice. Inside `pay_cost_node`, a COMPOSITE merges its LOYALTY parts (nested ones
+too) into one net change paid at the position of the first part that contains one, in group 1.
+For a non-loyalty ability whose cost has LOYALTY nodes, the merge still applies, but there is
+no pre-check; a failure is `UnpayableMana`.
+**Rationale.** Brief S2e and S2g. The wrapper lets `pay_total_cost` stay unchanged and keeps
+the history entries as it produces them. The wrapper's flag is part of the transactional state,
+so a nested rollback also undoes it.
+**Alternatives.** Rebuilding the locked cost with one merged LOYALTY item. That is impossible
+without changing `LockedCost`, and it would change the history entries.
+
+## #56 FP-054 — loyalty limits are unconditional (SRS 7.1 hedge)
+
+**Decision.** SRS 7.1 says loyalty abilities are limited to sorcery timing and once per turn
+per permanent "unless rules modifications say otherwise". CR 606.3 has no such exception. The
+engine implements the unconditional rule: `check_activation` refuses with `LoyaltyTiming` and
+`LoyaltyAlreadyUsed`. An effect that changes this would have to change the facts the host
+supplies (`timing_context`, `loyalty_activated_this_turn`).
+**Rationale.** The rules researcher's CR text (606.3) is authoritative, and R6 forbids inventing
+rule text.
+**Alternatives.** A host flag that switches the loyalty checks off, which has no CR basis.
+
+## #56 FP-054 — casting/mod.rs wiring and the extra owned path
+
+**Decision.** The only edits to `crates/fineprint-core/src/casting/mod.rs` are `mod activate;`,
+`#[cfg(test)] mod activate_tests;`, and one `pub use activate::{...}` after the last existing
+`pub use`. That `pub use` is set off by a blank line so that `cargo fmt` does not move it before
+the other `pub use` items. The unit tests live in `crates/fineprint-core/src/casting/activate_tests.rs`
+(precedent `announce_tests.rs`).
+**Rationale.** The brief's edit rule, which keeps the merge with open PR #279 conflict-free. The
+precedents are "#53 FP-051 — casting/mod.rs wiring outside the issue's owned-paths list" and
+"#54 FP-052 — wiring outside the issue's owned-paths list".
+**Alternatives.** Inline tests in `activate.rs`, which makes a long file longer.
