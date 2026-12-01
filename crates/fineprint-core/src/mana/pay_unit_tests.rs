@@ -106,6 +106,33 @@ struct Table {
     report_removed: bool,
     /// The pool indices the last activation removed (transient; not in the state hash).
     last_removed: Option<Vec<usize>>,
+    /// The pool record of the last activation (transient; not in the state hash), used by
+    /// `carry_durable` to restore a durable step in recorded order (CR 734.1).
+    last_step: Option<PoolStep>,
+    /// How many activations this host has run (transient; not in the state hash): tells the
+    /// record of a step apart from a stale one.
+    activations: u64,
+}
+
+/// What one activation did to one pool: the pool before it, the units it removed (by value) and
+/// the units it added, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PoolStep {
+    seq: u64,
+    slot: usize,
+    before: Vec<ManaUnit>,
+    removed: Vec<ManaUnit>,
+    added: Vec<ManaUnit>,
+}
+
+impl PoolStep {
+    /// `pool` without the earliest equal unit of each removed unit, then the added units in
+    /// order after the survivors.
+    fn apply(&self, pool: &[ManaUnit]) -> Vec<ManaUnit> {
+        let (mut kept, _) = without(pool, &self.removed);
+        kept.extend(self.added.iter().cloned());
+        kept
+    }
 }
 
 fn slot(player: PlayerId) -> usize {
@@ -134,6 +161,8 @@ impl Table {
             payable_only: false,
             report_removed: false,
             last_removed: None,
+            last_step: None,
+            activations: 0,
         }
     }
 
@@ -307,6 +336,8 @@ impl Transactional for Table {
     }
 
     /// CR 734.1: carries the library, graveyard, tapped set and pool changes of a durable step.
+    /// The pool change is the step's own record (its removed units, then its added units in
+    /// order), so a durable step that spends a unit and appends an equal one keeps the order.
     fn carry_durable(mut restored: Table, before: &Table, after: &Table) -> Table {
         if before.library != after.library {
             restored.library = after.library.clone();
@@ -320,13 +351,30 @@ impl Transactional for Table {
         for t in before.tapped.difference(&after.tapped) {
             restored.tapped.remove(t);
         }
+        let fresh = after
+            .last_step
+            .as_ref()
+            .filter(|s| before.last_step.as_ref().is_none_or(|b| b.seq != s.seq));
         for i in 0..2 {
-            // added = after - before; gone = before - after (multisets).
-            let (added, _) = without(after.pools[i].units(), before.pools[i].units());
-            let (gone, _) = without(before.pools[i].units(), after.pools[i].units());
-            let (kept, _) = without(restored.pools[i].units(), &gone);
+            let step = fresh.filter(|s| {
+                s.slot == i
+                    && s.before == before.pools[i].units()
+                    && s.apply(before.pools[i].units()) == after.pools[i].units()
+            });
+            let units = match step {
+                Some(step) => step.apply(restored.pools[i].units()),
+                None => {
+                    // Every pool change of this host is an activation, which records itself.
+                    assert_eq!(
+                        before.pools[i].units(),
+                        after.pools[i].units(),
+                        "a durable pool change without its record"
+                    );
+                    continue;
+                }
+            };
             let mut pool = ManaPool::new();
-            for u in kept.into_iter().chain(added) {
+            for u in units {
                 pool.add(u);
             }
             restored.pools[i] = pool;
@@ -382,6 +430,8 @@ impl PayState for Table {
         let Some(plan) = plan_payment(self.mana_pool(player), &a.cost, &purpose) else {
             return Err(PayError::Unpayable);
         };
+        let pool_before = self.mana_pool(player).units().to_vec();
+        let removed: Vec<ManaUnit> = plan.spent.iter().map(|&i| pool_before[i].clone()).collect();
         spend(self.mana_pool_mut(player), &plan);
         if a.taps {
             self.tapped.insert(a.source);
@@ -393,6 +443,14 @@ impl PayState for Table {
         for u in &a.produces {
             self.mana_pool_mut(player).add(u.clone());
         }
+        self.activations += 1;
+        self.last_step = Some(PoolStep {
+            seq: self.activations,
+            slot: slot(player),
+            before: pool_before,
+            removed,
+            added: a.produces.clone(),
+        });
         // CR 605.4a: the triggered mana ability resolves immediately.
         self.mill(a.mills);
         self.log.push(format!("activate {}", a.id));
@@ -1550,8 +1608,29 @@ fn req_cast_001_window_auto_pay_in_second_request() {
     assert_eq!(s.log, vec!["activate tap_red"]);
 }
 
-/// REQ-CAST-001, REQ-CORE-005, CR 734.1 (CR-015): cancelling in the second request restores the
-/// exact pre-cast state.
+/// The cancelled outcome's reversal report.
+fn cancelled(out: &PayOutcome) -> PayRolledBack {
+    match out {
+        PayOutcome::Cancelled(r) => *r,
+        other => panic!("not cancelled: {other:?}"),
+    }
+}
+
+/// Asserts that the spell was not cast: no stack object, no cast history, no queued cast
+/// trigger. (The cast checkpoint is closed: `procedure` turns an open transaction into an error,
+/// so the session would not be done.)
+fn not_cast(s: &Table) {
+    assert!(s.stack.is_empty());
+    assert!(s.history.is_none());
+    assert!(!s.cast);
+    assert!(s.queued.is_empty());
+}
+
+/// REQ-CAST-001, REQ-CORE-005, CR 734.1, CR 601.2g, SRS 2.5(b) (thread 4761871975, CR-017): a
+/// cancel in the second request, after a round that listed the library-touching `dig`, keeps
+/// dig's activation (its mill, its tap and its mana) and reverses the cast; the result is the
+/// same state as the reversal at step 8 of the same cast with the same activation (path A: a
+/// plain answer in round 2, `UnpayableMana`).
 #[test]
 fn req_core_005_window_cancel_in_second_request() {
     let t = Table::new().with(tap_red()).with(dig());
@@ -1564,13 +1643,98 @@ fn req_core_005_window_cancel_in_second_request() {
             ChoiceResponse::CancelAndRollback,
         ],
     );
-    let PayOutcome::Cancelled(r) = out else {
-        panic!("not cancelled: {out:?}");
-    };
+    let r = cancelled(&out);
+    assert_eq!(r.reason, PayStopReason::Cancelled);
+    assert_eq!(r.priority_player, Some(p(1)));
+    assert_eq!(r.state_hash, s.state_hash());
+    assert_ne!(s.state_hash(), t.state_hash());
+    // CR 734.1: the card dig milled stays milled; dig's tap and mana stay.
+    assert_eq!(s.graveyard, vec![4]);
+    assert_eq!(s.library, vec![1, 2, 3]);
+    assert_eq!(s.tapped, BTreeSet::from([12]));
+    assert_eq!(s.pool().units(), &[black(12)]);
+    not_cast(&s);
+    // Path A: the same activation reversed at step 8 gives the same state.
+    let (a, out_a) = run(&t, &cost, &[pay(&[(12, "dig")], Vec::new()), plain()]);
+    let ra = rolled(&out_a);
+    assert_eq!(ra.reason, PayStopReason::UnpayableMana);
+    assert_eq!(a.state_hash(), s.state_hash());
+    assert_eq!(ra.state_hash, r.state_hash);
+}
+
+/// REQ-CAST-001, REQ-CORE-005, CR 734.1, CR 601.2g (CR-017): a cancel after a round that listed
+/// only a non-library ability restores the exact pre-cast state (the activation is reversed).
+#[test]
+fn req_core_005_window_cancel_after_plain_round_is_exact() {
+    let t = Table::new().with(tap_red()).with(dig());
+    let cost = locked(mana(|c| c.red = 1), 0, Vec::new());
+    let (s, out) = run(
+        &t,
+        &cost,
+        &[
+            pay(&[(10, "tap_red")], Vec::new()),
+            ChoiceResponse::CancelAndRollback,
+        ],
+    );
+    let r = cancelled(&out);
     assert_eq!(r.reason, PayStopReason::Cancelled);
     assert_eq!(r.state_hash, t.state_hash());
     assert_eq!(s.state_hash(), t.state_hash());
-    assert_eq!(s.graveyard, Vec::<u64>::new());
+    assert!(s.tapped.is_empty());
+    assert!(s.pool().is_empty());
+    not_cast(&s);
+}
+
+/// REQ-CAST-001, REQ-CORE-005, CR 734.1, CR 601.2g (CR-017): round 1 `[tap_red]`, round 2
+/// `[dig]`, cancel in round 3: dig's effect stays (source 12 tapped, the milled card in the
+/// graveyard, its black unit in the pool) and tap_red is reversed (source 10 untapped, no red).
+#[test]
+fn req_core_005_window_cancel_third_request_mixed() {
+    let t = Table::new().with(tap_red()).with(dig());
+    let cost = locked(mana(|c| c.red = 1), 0, Vec::new());
+    let (s, out) = run(
+        &t,
+        &cost,
+        &[
+            pay(&[(10, "tap_red")], Vec::new()),
+            pay(&[(12, "dig")], Vec::new()),
+            ChoiceResponse::CancelAndRollback,
+        ],
+    );
+    let r = cancelled(&out);
+    assert_eq!(r.reason, PayStopReason::Cancelled);
+    assert_eq!(r.state_hash, s.state_hash());
+    assert_eq!(s.tapped, BTreeSet::from([12]));
+    assert!(!s.tapped.contains(&10));
+    assert_eq!(s.graveyard, vec![4]);
+    assert_eq!(s.pool().units(), &[black(12)]);
+    not_cast(&s);
+}
+
+/// REQ-CAST-001, REQ-CORE-005, CR 734.1, CR 601.2g, SRS 2.5(a) (CR-017): round 1 `[tap_red]`,
+/// round 2 `[convert]` (spends tap_red's red, library-touching), then cancel: tap_red is kept
+/// as well, with the values of `req_core_005_removal_attribution_equal_units`, case C.
+#[test]
+fn req_core_005_window_cancel_keeps_dependency() {
+    for report in [false, true] {
+        let mut t = Table::new().with(tap_red()).with(convert());
+        t.report_removed = report;
+        let cost = locked(mana(|c| c.red = 1), 0, Vec::new());
+        let (s, out) = run(
+            &t,
+            &cost,
+            &[
+                pay(&[(10, "tap_red")], Vec::new()),
+                pay(&[(13, "convert")], Vec::new()),
+                ChoiceResponse::CancelAndRollback,
+            ],
+        );
+        assert_eq!(cancelled(&out).reason, PayStopReason::Cancelled);
+        assert_eq!(s.tapped, BTreeSet::from([10, 13]), "report {report}");
+        assert_eq!(s.pool().units(), &[green(13)], "report {report}");
+        assert_eq!(s.graveyard, vec![4], "report {report}");
+        not_cast(&s);
+    }
 }
 
 /// REQ-CAST-001, CR 601.2g (CR-015): at most 256 requests per window; with an ability that is
@@ -1787,4 +1951,20 @@ fn req_core_005_follow_units_provenance() {
         follow_units(&[], &[red(1)], &[], Some(&[]), 3),
         (vec![], vec![Some(3)])
     );
+}
+
+/// REQ-CORE-005, CR 734.1 (thread 4761872040, test host): a durable step is restored in its
+/// recorded order. `recycle` spends the red at index 0 of `[red(10), blue(2)]` and appends an
+/// equal red, so the pool after it is `[blue(2), red(10)]`; the rollback keeps that order (a
+/// multiset restore would keep `[red(10), blue(2)]`).
+#[test]
+fn req_core_005_durable_restore_keeps_pool_order() {
+    let mut t = Table::new().with(recycle());
+    t.pools[0].add(red(10));
+    t.pools[0].add(blue(2));
+    let cost = locked(mana(|c| c.generic = 9), 0, Vec::new());
+    let (s, out) = run(&t, &cost, &[pay(&[(10, "recycle")], Vec::new()), plain()]);
+    assert_eq!(rolled(&out).reason, PayStopReason::UnpayableMana);
+    assert_eq!(s.graveyard, vec![4]);
+    assert_eq!(s.pool().units(), &[blue(2), red(10)]);
 }

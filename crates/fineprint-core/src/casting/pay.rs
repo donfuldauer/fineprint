@@ -24,9 +24,13 @@
 //!    new request; its payment methods and its auto-pay flag are discarded. The window ends with
 //!    the first answer that is auto-pay, lists no ability, or lists abilities none of which was
 //!    activated; that answer's payment methods are used. At most 256 requests are asked: the
-//!    256th lists no ability, so it ends the window. `CANCEL_AND_ROLLBACK` reverses the cast (CR 734.1). An unpayable mana part
-//!    (CR 118.6) makes the attempt illegal without an ask. Nothing in the real state changes
-//!    while the window is open: the rounds are simulated on a scratch copy of the state, and
+//!    256th lists no ability, so it ends the window. `CANCEL_AND_ROLLBACK` reverses the cast
+//!    (CR 734.1): in the first request it is an exact rollback; in a later request (contract
+//!    CR-017) the abilities listed by the earlier answers are first activated for real, as when
+//!    the window ends, and then the cast is reversed, so the durable (library-touching and
+//!    dependent) activations stay, exactly as in a reversal at step 8 (SRS 2.5(b)). An
+//!    unpayable mana part (CR 118.6) makes the attempt illegal without an ask. Nothing in the
+//!    real state changes while the window is open: the rounds are simulated on a scratch copy of the state, and
 //!    when the window has ended the concatenation of every listed ability is activated for real,
 //!    in order, without the stack (CR 605.3b, 605.4a, 405.6c), exactly as if one answer had
 //!    listed them all. Activating mana abilities is optional (CR 118.3c): an activation that is
@@ -257,7 +261,8 @@ pub enum PayStopReason {
     /// be paid (CR 118.3b); a non-mana item can't be paid; or a payment method the host refused
     /// could not be completed.
     UnpayableMana,
-    /// The player cancelled the cast (`CANCEL_AND_ROLLBACK`, CR 734.1).
+    /// The player cancelled the cast (`CANCEL_AND_ROLLBACK`, CR 734.1). A cancel after an
+    /// activating round of the window keeps the durable activations (contract CR-017).
     Cancelled,
 }
 
@@ -286,7 +291,9 @@ pub enum PayOutcome {
     },
     /// The cost could not be paid; the cast was reversed (CR 601.2h, 734.1).
     RolledBack(PayRolledBack),
-    /// The player cancelled; the cast was reversed (CR 734.1).
+    /// The player cancelled; the cast was reversed (CR 734.1). The state hash is the
+    /// checkpoint's with the durable activations of the earlier rounds of the window carried
+    /// over (contract CR-017); a cancel in the first request restores the checkpoint exactly.
     Cancelled(PayRolledBack),
 }
 
@@ -419,8 +426,16 @@ pub fn pay_total_cost<S: PayState>(
                     // CR 605.3a: something was activated, so the player may activate more; this
                     // answer's methods are discarded.
                 }
-                // CR 734.1: the player cancels the cast; nothing has changed yet.
+                // CR 734.1, SRS 2.5(b) (contract CR-017): the player cancels the cast, which
+                // is reversed. The abilities listed by the earlier answers of this window have
+                // already resolved (CR 605.3b), so they are first activated for real, exactly as
+                // when the window ends; then the rollback reverses the spell and the
+                // non-durable activations, while "Mana abilities in category (b) SHALL be
+                // committed as their own sub-transactions, so that rolling back the outer
+                // action leaves them in place" (with the activations whose mana they spent).
+                // A cancel in the first request lists nothing: an exact rollback.
                 ChoiceResponse::CancelAndRollback => {
+                    activate_all(txn, player, &listed)?;
                     return rolled_back(txn, cast_checkpoint, PayStopReason::Cancelled)
                         .map(PayOutcome::Cancelled);
                 }
