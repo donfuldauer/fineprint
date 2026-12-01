@@ -275,8 +275,15 @@ P7 failure policy. Three failed attempts plus one tier-up attempt → mark the i
        unfixed security issue (including any redaction or forking leak) or a verified unfixed
        correctness defect.
      - Batch fix commits, push once per round, re-run `work-verifier`, then post
-       `@coderabbitai review` on the review PR; at most two more asks if it does not review the
-       head, then the RUN_LOG row of P6 "Gate reviews" step 5.
+       `@coderabbitai review` on the review PR; at most one re-ask per head if it does not
+       review it.
+     - **CodeRabbit rate-limited or unavailable** (it reports a rate, review, usage or plan limit,
+       or a paused, skipped or failed review, or it has not reviewed the head 15 minutes after the
+       push and one re-ask): ask at most once per head and never after a rate-limit notice; do not
+       wait out the quota, sleep-poll or schedule check-ins for it, and never stop or ask a person.
+       Disposition and resolve the threads it already posted, then merge the gate as `unreviewed`
+       (P6 "Gate reviews" step 6, "Unreviewed gate"; the RUN_LOG row records the reason) and
+       no `reviewed/<gate>` tag, so the next gate's review covers it.
      - When CodeRabbit's approval is all that is missing, post `@coderabbitai approve`.
   4. Commit the gate's `docs/RUN_LOG.md` row (review PR links, rounds, deferred issues) before
      the final verifier run.
@@ -286,7 +293,8 @@ P7 failure policy. Three failed attempts plus one tier-up attempt → mark the i
 When every P6 merge condition holds on the head commit (required checks green; branch up to date
 with `main`; last work-verifier result `pass` for the head; for a gate issue, `coderabbitai` has an
 effective `APPROVED` review covering the head on every review PR of the gate, with every thread
-replied to and resolved, and the P5 phase gate holds; on a split gate each area PR's approval
+replied to and resolved (for an `unreviewed` gate: every posted thread resolved, approval waived),
+and the P5 phase gate holds; on a split gate each area PR's approval
 covers that area branch's current head, rebuilt from the current gate head after the last push,
 and the area paths cover every changed path of `git diff --name-only <base> <gate head>`, deletions
 included):

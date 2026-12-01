@@ -50,12 +50,14 @@ documents `.pzl` scenario conventions.
   repository guards, differential layer checks and `work-verifier` (`pass`) with no CodeRabbit
   review. When an issue is the last open `work-unit` issue of its phase or milestone (or is
   labelled `review:gate`), it is a gate issue: open a review-only gate review PR (gate branch →
-  `review-base/<gate>`, cumulative since the last `reviewed/*` tag), request
-  `@coderabbitai full review`, give every finding a disposition reply, resolve every thread
-  yourself when justified (never leave one for a person; never resolve an unfixed security issue
-  or a verified unfixed correctness defect), and merge the gate issue's PR once CodeRabbit
-  approves and the P6 gate merge conditions hold; then close the review PR unmerged and tag
-  `reviewed/<gate>`. Watch every PR (Claude Code: `subscribe_pr_activity` or `send_later`;
+  `review-base/<gate>`, cumulative since the last `reviewed/*` tag), request `@coderabbitai full
+  review`, give every finding a disposition reply, resolve every thread yourself when justified
+  (never leave one for a person; never resolve an unfixed security issue or a verified unfixed
+  correctness defect), and merge the gate issue's PR once CodeRabbit approves and the P6 gate
+  merge conditions hold (if CodeRabbit is rate-limited or otherwise unavailable, ask at most once,
+  never wait on its quota, and merge as an `unreviewed` gate on the other P6 conditions; the next
+  gate's review covers it); then close the review PR unmerged and tag `reviewed/<gate>` (not for
+  an `unreviewed` gate). Watch every PR (Claude Code: `subscribe_pr_activity` or `send_later`;
   Gemini / Antigravity: `pr-watch` in `.agents/skills/pr-watch/SKILL.md`; never sleep-poll) and
   merge without waiting for a person.
 - **GitHub (P1).** Use the official `gh` CLI (`gh issue`, `gh pr`, `gh run`, `gh api`, with
