@@ -12420,6 +12420,8 @@ model the payment seam does not expose).
 
 ## #55 FP-053 — auto-tap rank key
 
+**Superseded in part (gate 06-turn round 8).** The last sentence of the Rationale below ("Requiring the exact `plan_payment` result guarantees acceptance by `casting::pay_total_cost`.") overstates the guarantee. A solution is always a VALID preview (`plan_payment` pays the cost from `pool_after`); that submitting its activations is accepted and spends exactly `plan.spent` holds only under the conditions of "gate 06-turn round 8 - preview_auto_tap: the submission guarantee is limited to what payment can realise" (CR-018): one output per used entry, activations that add exactly their output, availability that changes only through the modelled `{T}` conflict (no listed activation, nor any triggered mana ability it causes, makes another listed ability unavailable by other means), no extra mana. Outside them payment may skip an unavailable activation and the cast rolls back (CR 734.1) or spend other units.
+
 **Decision.** Ascending by K1 activations, K2 produced-but-unspent units, K3 the sum over used
 entries of the distinct mana types across all their outputs, K4 the `(index, output)` sequence.
 Validity requires `plan_payment` to pay from the pool with the produced units appended and every
@@ -12475,6 +12477,8 @@ candidate rules (each entry at most once, one output per entry) never produce.
 **Alternatives.** Asserting non-strict order (`<=`), which would let duplicates through.
 
 ## #55 FP-053 tester — Fake host for the acceptance property
+
+**Superseded in part (gate 06-turn round 8).** The Decision below scripts each activation's units "taken from the solution". That let the acceptance property pass for a multi-output entry by loading the solution's chosen output into the host before each submission, which `PAY_COSTS` cannot do. The host now derives each activation's units and `{T}` flag from `(source, ability_id)` only; see "gate 06-turn round 8 - preview_auto_tap: the submission guarantee is limited to what payment can realise" (CR-018).
 
 **Decision.** The `pay_total_cost` fake host in `spec_mana_autotap_property.rs` scripts, per
 `(source, ability_id)`, a queue of activations taken from the solution in order (the units of
@@ -12543,6 +12547,8 @@ the required targets, 601.2c, 601.2h); a host legality hook (rejected, as in rou
 
 ## gate 06-turn round 7 - Mana-ability window re-asked; removal provenance (CR 601.2g, 605.3a, 734.1)
 
+**Superseded in part (gate 06-turn round 8).** The statement that the window ends "on ... a cancel" without a further effect, and CR-015's "nothing has changed in the real state" for a cancel, hold only for a cancel in the FIRST request. A cancel after an activating round first activates the listed abilities for real and then reverses the cast, keeping the durable activations (CR-017; "gate 06-turn round 8 - CANCEL_AND_ROLLBACK after an activating round keeps the durable activations").
+
 Work item gate7-implp, threads 4720021419 and 4720021426 (and CodeRabbit comment 4720082538).
 Supersedes two statements of "#54 FP-052" (the `casting::pay` module doc and "SRS 2.5 category
 (b) vs CR 605.1a and 734.1"): "one ask, before anything changes" and "a removed unit is matched
@@ -12578,3 +12584,112 @@ CodeRabbit comment 4720082538: relies on an unstated host invariant); a `consume
 `ManaActivation` (rejected: breaking). Note: the finding's literal example (B spends the red A
 produces) reproduces only on hosts that leave out abilities they cannot pay for yet; the untap
 case reproduces on any host.
+
+## gate 06-turn round 8 - CANCEL_AND_ROLLBACK after an activating round keeps the durable activations (CR 734.1, SRS 2.5(b); CR-017)
+
+Work item gate8-implp, thread 4761871975. Supersedes the statement of the round-7 entry "gate 06-turn
+round 7 - Mana-ability window re-asked; removal provenance" and of CR-015 that a cancel in the window
+leaves "nothing changed in the real state".
+
+**Decision.** A CANCEL_AND_ROLLBACK in a later request of the step-7 window first activates for real
+the abilities listed by the earlier answers (the unchanged `activate_all`, which keeps checking
+availability and runs the CR 734.1 dependent-activation probe over the whole list) and then reverses
+the cast: the spell and the non-durable activations are reversed, library-touching activations and
+the activations whose mana they spent stay. A cancel in the first request, before any activation, is
+still an exact rollback.
+**Rationale.** SRS 2.5(b): "Mana abilities in category (b) SHALL be committed as their own
+sub-transactions, so that rolling back the outer action leaves them in place."; CR 734.1, last
+sentence: "Players may not reverse actions that moved cards to a library, moved cards from a library
+to any zone other than the stack, caused a library to be shuffled, or caused cards from a library to
+be revealed." The CR has no player-initiated cancel of a cast; the engine models CANCEL_AND_ROLLBACK as
+a CR 734.1 reversal (module doc of `casting::pay`, `PayStopReason::Cancelled`), so it applies the
+whole of CR 734.1, including its last sentence. Mana abilities resolve immediately (CR 605.3b), so the
+library action has happened. The same activation survived a reversal at step 8 or 9 but not a cancel
+in the window; the outcome must not depend on how the cast is reversed. The unit test
+`req_core_005_window_cancel_in_second_request` encoded the old behaviour and is corrected.
+**Alternatives.** Keeping the cancel an exact rollback (violates an SRS SHALL); forbidding a cancel after an
+activating round (removes an answer the SRS table lists for every request); activating each round for
+real (nested open checkpoints, rejected in "#54 FP-052 - SRS 2.5 category (b) vs CR 605.1a and 734.1").
+
+## gate 06-turn round 8 - preview_auto_tap: the submission guarantee is limited to what payment can realise (CR-018)
+
+Work item gate8-impltap and gate8-testertap, threads 4761871993, 4761872017, 4761872082 and 4761872158.
+Supersedes, in part, "#55 FP-053 - auto-tap rank key" (its last sentence) and "#55 FP-053 tester - Fake
+host for the acceptance property".
+
+**Decision.** `preview_auto_tap` results stay VALID previews (`plan_payment` pays the cost from
+`pool_after`, every activation contributes a spent unit). That the same activations, answered in order
+as `mana_abilities` of one PAY_MANA_AND_COSTS request followed by the CR-015 follow-up answer, are
+accepted and spend exactly `plan.spent` is guaranteed only when (a) every used entry has one output,
+(b) the host's activation adds exactly that output and costs only the optional `{T}`, (c) the
+availability of the listed abilities changes only through the modelled `{T}` conflict (no listed
+activation, and no triggered mana ability it causes, makes another listed ability unavailable by other
+means), (d) no extra mana is added. Outside these the payment procedure may skip an activation that is
+no longer available (CR 118.3c) and the cast rolls back (CR 734.1), or spend other units. Host
+conventions: an ability with a player-selected output is one `ManaSource` per output with its own
+ability id (shared `{T}` through `uses_tap`); an ability "only while its source is untapped" is listed
+with `uses_tap = true` or at a lower index than the `{T}` entries of the same object. An answer that
+activates an ability is followed by a CR-015 request that a plain or auto-pay answer closes. The
+acceptance test host derives each activation's units from `(source, ability_id)` only (never from the
+solution); regressions show the limits (two previews that differ only in the output of one entry give
+the identical answer; an untapped-only ability after the `{T}` ability; a triggered mana ability that
+taps another listed source) and the supported encodings.
+**Rationale.** Payment checks availability at each activation on the state the earlier ones left (CR 602.5,
+118.3, 605.3b, 605.4a); the solver models only the `{T}` conflict, as "#55 FP-053 - auto-tap scope"
+already says for other costs. `PAY_COSTS` carries `(source, ability_id)` and
+`PayState::activate_mana_ability` has no output parameter, so the output of a multi-output entry cannot
+be told apart by the answer (the previous acceptance test hid this by loading the solution's output into
+the host before each submission). The false claim was the defect and is removed; the capability that
+would make it true (the chosen output carried through payment: a breaking `PayCosts` or protocol change,
+and a state-checked preview) is a separate work-unit issue, "Mana payment: carry a chosen mana-ability
+output through PAY_MANA_AND_COSTS and add a state-checked auto-tap preview", not a precondition of this
+gate: no production host or caller of `preview_auto_tap` exists, the SRS does not say how the choice
+travels, and a wire change has very-high blast radius. Not a P6 deferral of a defect, because nothing the
+engine promises is unmet after the narrowing.
+**Alternatives.** An output field in `PayCosts` or a follow-up choice request now (breaking or sequence
+change, large; the issue); a `requires_untapped` field on `ManaSource` (breaking: public fields); a
+state-checked `preview_auto_tap_on<S: PayState>` now (additive, but it needs a rank and prefix rule for
+the filtered list; the issue); dropping multi-output entries from the preview (changes the exact,
+reference-checked results and hides legitimate previews).
+
+## gate 06-turn round 8 - Bounded candidate retention in the auto-tap search (R12)
+
+Work item gate8-impltap, thread 4761872005. Supersedes the statement in "#55 FP-053 - auto-tap limits and
+budget" that "the valid candidates found so far are returned" without bounding what is retained.
+
+**Decision.** The search keeps, per level, at most `limit` (= the effective result limit, at most
+`MAX_SOLUTIONS`) valid candidates, in a `Vec` kept sorted ascending by the rank key (wasted, flex,
+`(index, output)` pairs); a new candidate that is not better than the worst of a full `Vec` is dropped,
+otherwise it is inserted by binary search and the worst is removed. The evaluation counter, the budget,
+the pruning and the results are unchanged.
+**Rationale.** R12 bounded work on untrusted input. With 64 independent entries each producing one red and
+many green units and a cost of five red, every one of the 200,000 evaluated five-entry candidates is valid
+and was retained with its produced units (measured about 78 MB of peak memory per produced unit per entry
+in a release build: 263 MB at 1 unit, 3.3 GB at 40). The rank key is a strict total order on a level's
+candidates (the `(index, output)` sequences are distinct), so the best `limit` of a level do not depend on
+the order of insertion and equal the first `limit` of the fully sorted list; the result is the
+concatenation of the levels truncated to `limit`, so at most `limit` candidates of any level can reach
+it, and the stop test `result.len() >= limit` gives the same decision. The result and the prefix property
+are therefore identical to before.
+**Alternatives.** A `BinaryHeap` (needs a final sort and a total `Ord` on `Scored`); keeping `limit` minus
+the length of the result so far (also exact, but a smaller gain); capping produced units or lowering the
+budget (changes results). CPU per evaluation still grows with the produced units and is not budgeted; a
+produced-unit budget is a possible follow-up.
+
+## gate 06-turn round 8 - Test hosts restore a durable step from its recorded removals and additions (threads 4761872040, 4761872101)
+
+Work item gate8-implp and gate8-testerp (pool order), gate8-testertap (generator).
+
+**Decision.** The durable-step restore of the test hosts (`FakeState` in `tests/spec_casting_pay.rs`, `Table` in
+`src/mana/pay_unit_tests.rs`) applies the step's own record: the units it removed (by value, the earliest
+equal unit of the restored pool) and the units it added, in order, appended after the survivors; it no
+longer restores by multiset difference. A recycle fixture with a surviving unit asserts the position.
+In `tests/spec_mana_autotap_support.rs` the `{T}` flag of a fresh entry is a function of its
+`(source, ability_id)` key, so one ability never has two different costs in one input.
+**Rationale.** A durable activation can spend the first unit of `[R, U]` and append an equal red unit; the pool is
+then `[U, R]` while the multiset differences are empty both ways, so the old restore kept `[R, U]` (a test
+host limitation, not evidence of a production host failure). A fake host that queues activations per key
+and checks only the front entry admitted a pair whose first entry taps and whose second does not, which a
+host with one fixed cost per ability refuses.
+**Alternatives.** Keeping the multiset restore and a comment (hides the order); tagging every pool unit with
+an id (changes `ManaUnit`, a contract).
