@@ -13,13 +13,13 @@
 #[path = "spec_mana_autotap_support.rs"]
 mod support;
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_base::hash::{Digest, leaf_digest};
 use fineprint_base::ids::{ObjectId, PlayerId};
 use fineprint_core::casting::{
     CostBasis, LockedCost, ManaActivation, ManaComponent, ManaPart, PayError, PayOutcome, PayState,
-    PaymentMethodOffer, determine_total_cost, pay_total_cost,
+    PayStopReason, PaymentMethodOffer, determine_total_cost, pay_total_cost,
 };
 use fineprint_core::choice::{ChoiceContext, ChoiceResponse, ChoiceSession, Interrupt, Status};
 use fineprint_core::layers::CostStages;
@@ -149,56 +149,119 @@ fn req_api_002_property_prefix() {
 // Requirement 11: acceptance by the payment procedure
 // ---------------------------------------------------------------------------------------------
 
-/// One scripted activation: the units it adds and whether its cost includes `{T}`.
-type Scripted = (Vec<ManaUnit>, bool);
+/// One mana ability of the fake host, fixed per `(source, ability id)` key: the units each
+/// activation adds, whether its cost includes `{T}`, whether it can be activated only while its
+/// source is untapped (without a `{T}` cost), and another source its activation (or a triggered
+/// mana ability it causes, CR 605.4a) also taps.
+#[derive(Clone, Debug)]
+struct Ability {
+    units: Vec<ManaUnit>,
+    taps: bool,
+    requires_untapped: bool,
+    taps_also: Option<ObjectId>,
+}
 
-/// The fake host: one player's pool, the spend purpose, and per `(source, ability id)` a queue
-/// of scripted activations (the units it adds, whether its cost includes `{T}`), consumed in
-/// order so a repeated listing can add a different chosen output each time.
+/// The fake host: one player's pool, the spend purpose, and one fixed [`Ability`] per
+/// `(source, ability id)` key. It is built from the source list only, never from a solution, so
+/// every solution is submitted from the identical starting state (CR-018 point 2 (b)).
 #[derive(Clone, Debug)]
 struct Host {
     pool: ManaPool,
     empty: ManaPool,
     purpose: SpendPurpose,
-    scripts: BTreeMap<(ObjectId, String), VecDeque<Scripted>>,
-    /// Sources tapped by a `{T}` activation (CR 118.3).
+    abilities: BTreeMap<(ObjectId, String), Ability>,
+    /// Tapped sources (CR 118.3).
     tapped: BTreeSet<ObjectId>,
     activated: Vec<(ObjectId, String)>,
     cast: bool,
 }
 
 impl Host {
-    fn new(pool: &ManaPool, purpose: &SpendPurpose) -> Host {
+    /// The host for `sources`: per key the first entry (in slice order) with at least one output
+    /// gives the ability: its first output's units and its `uses_tap`. Keys with no output are
+    /// not listed (they are never used). Independent of any solution.
+    fn new(pool: &ManaPool, purpose: &SpendPurpose, sources: &[ManaSource]) -> Host {
+        let mut abilities = BTreeMap::new();
+        for src in sources {
+            if src.outputs.is_empty() {
+                continue;
+            }
+            abilities
+                .entry((src.source, src.ability_id.clone()))
+                .or_insert_with(|| Ability {
+                    units: expected_units(src, 0),
+                    taps: src.uses_tap,
+                    requires_untapped: false,
+                    taps_also: None,
+                });
+        }
         Host {
             pool: pool.clone(),
             empty: ManaPool::default(),
             purpose: purpose.clone(),
-            scripts: BTreeMap::new(),
+            abilities,
             tapped: BTreeSet::new(),
             activated: Vec::new(),
             cast: false,
         }
     }
 
-    /// Scripts the solution's activations: each adds exactly the units its chosen output
-    /// describes.
-    fn scripted(mut self, sources: &[ManaSource], s: &AutoTapSolution) -> Host {
-        for a in &s.activations {
-            let src = &sources[a.index];
-            self.scripts
-                .entry((a.source, a.ability_id.clone()))
-                .or_default()
-                .push_back((expected_units(src, a.output), src.uses_tap));
-        }
+    fn ability_mut(&mut self, source: u64, id: &str) -> &mut Ability {
+        self.abilities
+            .get_mut(&(obj(source), id.to_owned()))
+            .expect("a listed key")
+    }
+
+    /// The real ability `(source, id)` has no `{T}` in its cost but can be activated only while
+    /// its source is untapped (CR 602.5, 118.3).
+    fn untapped_only(mut self, source: u64, id: &str) -> Host {
+        let a = self.ability_mut(source, id);
+        a.taps = false;
+        a.requires_untapped = true;
+        self
+    }
+
+    /// Activating `(source, id)` also taps `other` (a side effect, CR 605.4a).
+    fn taps_also(mut self, source: u64, id: &str, other: u64) -> Host {
+        self.ability_mut(source, id).taps_also = Some(obj(other));
         self
     }
 
     fn blocked(&self, key: &(ObjectId, String)) -> bool {
-        self.scripts
+        self.abilities
             .get(key)
-            .and_then(VecDeque::front)
-            .is_none_or(|(_, taps)| *taps && self.tapped.contains(&key.0))
+            .is_none_or(|a| (a.taps || a.requires_untapped) && self.tapped.contains(&key.0))
     }
+}
+
+/// The source list of the documented contract (CR-018 point 2 (a)) for the acceptance property:
+/// per `(source, ability id)` key the first entry (in slice order) with at least one output
+/// gives every entry of that key its `source_is_snow`, `uses_tap` and `outputs = [its first
+/// output]`; entries of a key with no output stay unchanged (they are never used).
+fn normalised(sources: &[ManaSource]) -> Vec<ManaSource> {
+    let mut first: BTreeMap<(ObjectId, String), &ManaSource> = BTreeMap::new();
+    for src in sources {
+        if !src.outputs.is_empty() {
+            first
+                .entry((src.source, src.ability_id.clone()))
+                .or_insert(src);
+        }
+    }
+    sources
+        .iter()
+        .map(
+            |src| match first.get(&(src.source, src.ability_id.clone())) {
+                Some(f) => ManaSource {
+                    source: src.source,
+                    ability_id: src.ability_id.clone(),
+                    source_is_snow: f.source_is_snow,
+                    uses_tap: f.uses_tap,
+                    outputs: vec![f.outputs[0].clone()],
+                },
+                None => src.clone(),
+            },
+        )
+        .collect()
 }
 
 impl Transactional for Host {
@@ -233,7 +296,7 @@ impl PayState for Host {
     }
 
     fn available_mana_abilities(&self, _player: PlayerId) -> Vec<(ObjectId, String)> {
-        self.scripts
+        self.abilities
             .keys()
             .filter(|k| !self.blocked(k))
             .cloned()
@@ -250,12 +313,16 @@ impl PayState for Host {
         if self.blocked(&key) {
             return Err(PayError::Unpayable);
         }
-        let Some((units, taps)) = self.scripts.get_mut(&key).and_then(VecDeque::pop_front) else {
+        let Some(a) = self.abilities.get(&key).cloned() else {
             return Err(PayError::Illegal("test: unknown mana ability".to_owned()));
         };
-        if taps {
+        if a.taps {
             self.tapped.insert(source);
         }
+        if let Some(other) = a.taps_also {
+            self.tapped.insert(other);
+        }
+        let units = a.units;
         self.activated.push(key);
         let pool = self.mana_pool_mut(player);
         for u in units {
@@ -353,17 +420,12 @@ fn locked(cost: &ManaComponent) -> LockedCost {
     lc
 }
 
-/// Submits `s` to `pay_total_cost` on a fresh fake host: activates the solution's mana abilities
-/// in order in one answer, then (CR-015) answers the follow-up request with a plain payment.
-/// Returns the outcome (`None` for a procedure error) and the final host.
-fn submit(
-    pool: &ManaPool,
-    sources: &[ManaSource],
-    cost: &ManaComponent,
-    purpose: &SpendPurpose,
-    s: &AutoTapSolution,
-) -> (Option<PayOutcome>, Host) {
-    let host = Host::new(pool, purpose).scripted(sources, s);
+/// Submits `s` to `pay_total_cost` on a clone of `start` (so every solution starts from the same
+/// host state): activates the solution's mana abilities in order in one answer, then (CR-015)
+/// answers the follow-up request with a plain payment. Returns the outcome (`None` for a
+/// procedure error) and the final host.
+fn submit(start: &Host, cost: &ManaComponent, s: &AutoTapSolution) -> (Option<PayOutcome>, Host) {
+    let host = start.clone();
     let lc = locked(cost);
     let procedure = move |st: &mut Host,
                           ctx: &mut ChoiceContext<'_>|
@@ -422,7 +484,9 @@ fn submit(
 /// plain units, random entries, mixed costs, random purposes), every returned solution, submitted
 /// to `pay_total_cost` by listing its activations in order, commits and spends exactly the units
 /// `plan.spent` names in `pool_after`, in that order (CR 601.2g, 601.2h, 605.3a, 605.3b, 605.3c,
-/// 118.3, 118.3a, 106.6, 106.6a).
+/// 118.3, 118.3a, 106.6, 106.6a). Tested for the documented contract of CR-018 point 2: the
+/// generated sources are normalised to single-output entries with one fixed behaviour per
+/// `(source, ability id)` key, and the host is built once from them, never from a solution.
 #[test]
 fn req_api_002_property_every_solution_accepted_when_submitted() {
     // CR 601.2g, CR 601.2h, CR 605.3a, CR 605.3b, CR 605.3c, CR 118.3, CR 118.3a, CR 106.6,
@@ -433,12 +497,15 @@ fn req_api_002_property_every_solution_accepted_when_submitted() {
         let mut g = Rng::new(seed ^ 0xacc);
         for case in 0..300 {
             let pool = g.pool();
-            let sources = g.sources(7);
+            // CR-018 point 2 (a), (b): single-output entries, one fixed ability per key.
+            let sources = normalised(&g.sources(7));
             let cost = g.cost();
             let p = g.purpose();
             let sols = solve(&pool, &sources, &cost, &p, MAX_SOLUTIONS);
+            // Built ONCE from the sources only: never from a solution.
+            let start = Host::new(&pool, &p, &sources);
             for s in &sols {
-                let (outcome, host) = submit(&pool, &sources, &cost, &p, s);
+                let (outcome, host) = submit(&start, &cost, s);
                 let after = s.pool_after(&pool);
                 let want: Vec<ManaUnit> = s
                     .plan
@@ -491,4 +558,270 @@ fn req_api_002_locked_cost_matches_component() {
     ] {
         let _ = locked(&c);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// CR-018: what the submission guarantee covers, and what it does not
+// ---------------------------------------------------------------------------------------------
+
+/// The answer a solution gives: its `(source, ability id)` list, in order.
+fn answer_of(s: &AutoTapSolution) -> Vec<(ObjectId, String)> {
+    s.activations
+        .iter()
+        .map(|a| (a.source, a.ability_id.clone()))
+        .collect()
+}
+
+/// The units `plan.spent` names in `pool_after`, in order.
+fn wanted_spend(pool: &ManaPool, s: &AutoTapSolution) -> Vec<ManaUnit> {
+    let after = s.pool_after(pool);
+    s.plan
+        .spent
+        .iter()
+        .map(|&i| after.units()[i].clone())
+        .collect()
+}
+
+/// Submits `s` from `start` and asserts it commits, spends exactly `wanted_spend`, activates
+/// exactly the solution's listed abilities and casts the spell.
+fn assert_commits(pool: &ManaPool, start: &Host, cost: &ManaComponent, s: &AutoTapSolution) {
+    let (outcome, host) = submit(start, cost, s);
+    match outcome {
+        Some(PayOutcome::Committed { spent, .. }) => {
+            assert_eq!(spent, wanted_spend(pool, s), "spent units of {s:?}");
+        }
+        other => panic!("not committed {other:?}: {s:?}"),
+    }
+    assert!(host.cast, "the spell became cast");
+    assert_eq!(
+        host.activated,
+        answer_of(s),
+        "each listed ability activated once"
+    );
+}
+
+/// Submits `s` from `start` and asserts it rolls back for unpayable mana with the state of the
+/// start (CR 118.3c, CR 734.1).
+fn assert_rolls_back_unpayable(start: &Host, cost: &ManaComponent, s: &AutoTapSolution) {
+    let (outcome, host) = submit(start, cost, s);
+    match outcome {
+        Some(PayOutcome::RolledBack(rb)) => {
+            assert!(
+                matches!(rb.reason, PayStopReason::UnpayableMana),
+                "{:?}",
+                rb.reason
+            );
+            assert_eq!(
+                rb.state_hash,
+                start.state_hash(),
+                "the reported hash is the start"
+            );
+        }
+        other => panic!("not rolled back {other:?}: {s:?}"),
+    }
+    assert_eq!(
+        host.state_hash(),
+        start.state_hash(),
+        "the state is the start"
+    );
+    assert!(!host.cast);
+}
+
+/// REQ-API-002, REQ-CAST-001 (CR-018 convention (i); thread 4761872082): an ability whose
+/// controller selects `{W}` or `{U}` is exposed as one entry per output, both `{T}` on one object.
+/// For cost `{1}` from an empty pool the two previews have distinct answers and, submitted from
+/// the identical starting host, both commit, spending the `{W}` unit and the `{U}` unit
+/// respectively (CR 605.3b, 608.2d, 118.3). `{W}{U}` is unpayable (one object, one `{T}`); a
+/// pool-only payment still commits.
+#[test]
+fn req_api_002_two_output_entries_one_per_output_commit_from_the_same_state() {
+    // CR 605.3b, CR 608.2d, CR 118.3, CR 601.2h
+    let sources = vec![
+        entry(1, "test.ability_w", &[W]).taps(),
+        entry(1, "test.ability_u", &[U]).taps(),
+    ];
+    let pool = ManaPool::default();
+    let p = any_purpose();
+    let one = mc(1, 0, 0, 0, 0, 0, 0, 0);
+    let sols = solve(&pool, &sources, &one, &p, MAX_SOLUTIONS);
+    assert_eq!(shape(&sols), vec![vec![(0, 0)], vec![(1, 0)]]);
+    assert_ne!(answer_of(&sols[0]), answer_of(&sols[1]), "distinct answers");
+    let start = Host::new(&pool, &p, &sources);
+    let spends: Vec<Vec<ManaUnit>> = sols.iter().map(|s| wanted_spend(&pool, s)).collect();
+    assert_eq!(spends[0], vec![ManaUnit::new(W, obj(1))]);
+    assert_eq!(spends[1], vec![ManaUnit::new(U, obj(1))]);
+    for s in &sols {
+        assert_commits(&pool, &start, &one, s);
+    }
+    // One object, one {T}: {W}{U} cannot be paid from these entries (CR 118.3).
+    assert!(
+        solve(
+            &pool,
+            &sources,
+            &mc(0, 1, 1, 0, 0, 0, 0, 0),
+            &p,
+            MAX_SOLUTIONS
+        )
+        .is_empty()
+    );
+    // A pool-only payment still commits, with no activation.
+    let rich = pool_of(&[ManaUnit::new(G, obj(1000))]);
+    let sols = solve(&rich, &sources, &one, &p, MAX_SOLUTIONS);
+    assert!(sols[0].activations.is_empty(), "pool-only first: {sols:?}");
+    let start = Host::new(&rich, &p, &sources);
+    assert_commits(&rich, &start, &one, &sols[0]);
+}
+
+/// REQ-API-002, REQ-CAST-001 (CR-018 convention (i), the documented limit; thread 4761872017):
+/// ONE entry with the alternative outputs `{W}` and `{U}` is PREVIEW-ONLY. The two previews for
+/// `{1}` differ only in `output` and in the produced and spent unit, but they give the IDENTICAL
+/// `mana_abilities` answer (`PAY_COSTS` carries no output), so from the same starting host both
+/// submissions realise the same output: here the host adds the first output, and both commit the
+/// first solution's spend (CR 608.2d: the output is chosen as the ability resolves). The
+/// follow-up work-unit issue "Mana payment: carry a chosen mana-ability output through
+/// PAY_MANA_AND_COSTS and add a state-checked auto-tap preview" will change this.
+#[test]
+fn req_api_002_multi_output_entry_is_preview_only() {
+    // CR 605.3b, CR 608.2d, CR 601.2h
+    let sources = vec![entry_alts(1, "test.ability_wu", &[&[W], &[U]]).taps()];
+    let pool = ManaPool::default();
+    let p = any_purpose();
+    let one = mc(1, 0, 0, 0, 0, 0, 0, 0);
+    let sols = solve(&pool, &sources, &one, &p, MAX_SOLUTIONS);
+    assert_eq!(shape(&sols), vec![vec![(0, 0)], vec![(0, 1)]]);
+    assert_eq!(
+        answer_of(&sols[0]),
+        answer_of(&sols[1]),
+        "identical answers"
+    );
+    assert_ne!(sols[0].produced, sols[1].produced, "produced units differ");
+    let first = wanted_spend(&pool, &sols[0]);
+    assert_eq!(first, vec![ManaUnit::new(W, obj(1))]);
+    assert_eq!(
+        wanted_spend(&pool, &sols[1]),
+        vec![ManaUnit::new(U, obj(1))]
+    );
+    // The host's activation adds the entry's first output.
+    let start = Host::new(&pool, &p, &sources);
+    for s in &sols {
+        let (outcome, host) = submit(&start, &one, s);
+        match outcome {
+            Some(PayOutcome::Committed { spent, .. }) => {
+                assert_eq!(spent, first, "the first solution's spend, for {s:?}");
+            }
+            other => panic!("not committed {other:?}: {s:?}"),
+        }
+        assert!(host.cast);
+    }
+}
+
+const ABILITY_R: &str = "test.ability_r";
+const ABILITY_U: &str = "test.ability_u";
+const ABILITY_G: &str = "test.ability_g";
+
+/// REQ-API-002, REQ-CAST-001 (CR-018 convention (ii), conservative encoding; thread
+/// 4761871993): source 1 has A = `{T}`: add `{R}` and B = add `{U}` with no `{T}` cost, only
+/// while the source is untapped, listed with `uses_tap = true`. `{R}{U}` has no preview (A and B
+/// share one `{T}`); `{U}` is `[B]`, `{R}` is `[A]`, and each commits (CR 602.5, 118.3).
+#[test]
+fn req_api_002_untapped_only_ability_conservative_encoding_is_accepted() {
+    // CR 602.5, CR 118.3, CR 605.3b
+    let sources = vec![
+        entry(1, ABILITY_R, &[R]).taps(),
+        entry(1, ABILITY_U, &[U]).taps(),
+    ];
+    let pool = ManaPool::default();
+    let p = any_purpose();
+    let start = Host::new(&pool, &p, &sources).untapped_only(1, ABILITY_U);
+    assert!(
+        solve(
+            &pool,
+            &sources,
+            &mc(0, 0, 1, 0, 1, 0, 0, 0),
+            &p,
+            MAX_SOLUTIONS
+        )
+        .is_empty()
+    );
+    for (cost, want) in [
+        (mc(0, 0, 1, 0, 0, 0, 0, 0), vec![vec![(1, 0)]]),
+        (reds(1), vec![vec![(0, 0)]]),
+    ] {
+        let sols = solve(&pool, &sources, &cost, &p, MAX_SOLUTIONS);
+        assert_eq!(shape(&sols), want, "cost {cost:?}");
+        assert_commits(&pool, &start, &cost, &sols[0]);
+    }
+}
+
+/// REQ-API-002, REQ-CAST-001 (CR-018 convention (ii), ordered encoding; thread 4761871993): the
+/// untapped-only B (no `{T}`, `uses_tap = false`) listed BEFORE the `{T}` ability A of the same
+/// source: `{R}{U}` previews `[(0, B), (1, A)]` (ascending index order) and it commits: B is
+/// activated while the source is untapped, then A taps it (CR 602.5, 118.3, 605.3b).
+#[test]
+fn req_api_002_untapped_only_ability_listed_first_is_accepted() {
+    // CR 602.5, CR 118.3, CR 605.3b
+    let sources = vec![entry(1, ABILITY_U, &[U]), entry(1, ABILITY_R, &[R]).taps()];
+    let pool = ManaPool::default();
+    let p = any_purpose();
+    let start = Host::new(&pool, &p, &sources).untapped_only(1, ABILITY_U);
+    let cost = mc(0, 0, 1, 0, 1, 0, 0, 0);
+    let sols = solve(&pool, &sources, &cost, &p, MAX_SOLUTIONS);
+    assert_eq!(shape(&sols), vec![vec![(0, 0), (1, 0)]]);
+    assert_commits(&pool, &start, &cost, &sols[0]);
+}
+
+/// REQ-API-002, REQ-CAST-001 (CR-018 point 2 (c) and convention (ii): this documents the limit;
+/// thread 4761871993): the untapped-only B listed AFTER the `{T}` ability A with
+/// `uses_tap = false` is the encoding CR-018 excludes. `{R}{U}` previews `[(0, A), (1, B)]`, a
+/// VALID preview, but submitting it rolls back: A taps the source, so B can no longer be
+/// activated and payment skips it (CR 602.5, 118.3, 118.3c), leaving `{U}` unpaid (CR 734.1).
+#[test]
+fn req_api_002_untapped_only_ability_after_tap_is_outside_the_guarantee() {
+    // CR 602.5, CR 118.3, CR 118.3c, CR 734.1
+    let sources = vec![entry(1, ABILITY_R, &[R]).taps(), entry(1, ABILITY_U, &[U])];
+    let pool = ManaPool::default();
+    let p = any_purpose();
+    let start = Host::new(&pool, &p, &sources).untapped_only(1, ABILITY_U);
+    let cost = mc(0, 0, 1, 0, 1, 0, 0, 0);
+    let sols = solve(&pool, &sources, &cost, &p, MAX_SOLUTIONS);
+    assert_eq!(shape(&sols), vec![vec![(0, 0), (1, 0)]]);
+    assert_rolls_back_unpayable(&start, &cost, &sols[0]);
+}
+
+/// REQ-API-002, REQ-CAST-001 (CR-018 point 2 (c) and convention (iii): this documents the
+/// limit; thread 4761872158): A (source 1, `{T}`: add `{R}`) whose activation also taps source 2
+/// (as a triggered mana ability would, CR 605.4a), and B (source 2, `{T}`: add `{U}`). `{U}{R}`
+/// previews `[(0, A), (1, B)]`, a VALID preview, but submitting it rolls back: B's source is
+/// already tapped (CR 118.3, 118.3c, 734.1).
+#[test]
+fn req_api_002_triggered_mana_ability_that_taps_another_source_is_outside_the_guarantee() {
+    // CR 605.4a, CR 118.3, CR 118.3c, CR 734.1
+    let sources = vec![
+        entry(1, ABILITY_R, &[R]).taps(),
+        entry(2, ABILITY_U, &[U]).taps(),
+    ];
+    let pool = ManaPool::default();
+    let p = any_purpose();
+    let start = Host::new(&pool, &p, &sources).taps_also(1, ABILITY_R, 2);
+    let cost = mc(0, 0, 1, 0, 1, 0, 0, 0);
+    let sols = solve(&pool, &sources, &cost, &p, MAX_SOLUTIONS);
+    assert_eq!(shape(&sols), vec![vec![(0, 0), (1, 0)]]);
+    assert_rolls_back_unpayable(&start, &cost, &sols[0]);
+}
+
+/// REQ-API-002, REQ-CAST-001 (CR-018 convention (ii), last sentence; thread 4761871993): a
+/// non-tap ability C that stays available on a tapped source is listed with `uses_tap = false`.
+/// With A (source 1, `{T}`: add `{R}`) before it, `{R}{G}` previews `[(0, A), (1, C)]` and it
+/// commits (CR 605.3b, 118.3).
+#[test]
+fn req_api_002_non_tap_ability_available_on_a_tapped_source_is_accepted() {
+    // CR 605.3b, CR 118.3
+    let sources = vec![entry(1, ABILITY_R, &[R]).taps(), entry(1, ABILITY_G, &[G])];
+    let pool = ManaPool::default();
+    let p = any_purpose();
+    let start = Host::new(&pool, &p, &sources);
+    let cost = mc(0, 0, 0, 0, 1, 1, 0, 0);
+    let sols = solve(&pool, &sources, &cost, &p, MAX_SOLUTIONS);
+    assert_eq!(shape(&sols), vec![vec![(0, 0), (1, 0)]]);
+    assert_commits(&pool, &start, &cost, &sols[0]);
 }
