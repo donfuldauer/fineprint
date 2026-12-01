@@ -1553,10 +1553,14 @@ fn req_dsl_007_untrusted_amounts() {
         // None: unpayable.
         let mut f = base();
         assert_unpayable(&mut f, &none());
+        // Branch on the node kind, not on the label (the label is for messages only).
+        let kind = none();
+        let is_loyalty = matches!(kind, CostAST::Loyalty { .. });
+        let may_succeed_when_huge = is_loyalty || matches!(kind, CostAST::PutCounters { .. });
         // Negative: unpayable, except a LOYALTY delta (a cost of -d needs d counters).
         for n in [-1i64, -2, i64::MIN] {
             let mut f = base();
-            if *name == "LOYALTY" {
+            if is_loyalty {
                 let before = f.clone();
                 let r = pay(&mut f, &make(n));
                 if n == i64::MIN {
@@ -1580,7 +1584,7 @@ fn req_dsl_007_untrusted_amounts() {
             if r.is_err() {
                 assert_eq!(f, before, "{name} {n}");
             }
-            if *name != "LOYALTY" && *name != "PUT_COUNTERS" {
+            if !may_succeed_when_huge {
                 assert_eq!(r, Err(PayError::Unpayable), "{name} {n}");
             }
         }
