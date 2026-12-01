@@ -400,3 +400,96 @@ blast radius); inference only (relies on host invariants the contract did not st
 Consumers affected: `casting::pay::probe_activations`; every `PayState` implementor (source-compatible: the
 method is provided; hosts that spend and reproduce equal units, or remove other than the lowest-index equal
 unit, must override it).
+
+## CR-017 — PAY_MANA_AND_COSTS (REQ-CAST-001, REQ-CORE-005): CANCEL_AND_ROLLBACK after an activating round keeps the durable activations (amends CR-015)
+Requested by: #50 gate 06-turn (round 8, CodeRabbit thread 4761871975)   Kind: additive   Status: open
+Change: no type, field, `ValidatorRule`, validator or canonical-encoding change; only the request
+SEQUENCE semantics of CANCEL_AND_ROLLBACK in the step-7 window of CR-015 change. CR-015 says that
+CANCEL_AND_ROLLBACK "reverses the cast; nothing has changed in the real state". That holds only for a
+cancel in the FIRST request of the window (no ability listed by an earlier answer): that cancel stays an
+exact rollback to the cast checkpoint. A cancel in a LATER request (at least one earlier answer of the
+window listed an ability) first activates for real the concatenation of the abilities listed by the
+earlier answers, in order, by the same procedure that ends a window without a cancel (availability
+checked at each activation, each activation in its own nested checkpoint, the CR 734.1
+dependent-activation probe over the whole concatenation), and then reverses the cast (CR 734.1): the
+spell and the non-durable activations are reversed with it; a library-touching activation, and every
+activation whose mana a kept activation spent, stays, exactly as when the cast is reversed at step 8 or
+step 9. The outcome is unchanged (`PayOutcome::Cancelled`, `PayStopReason::Cancelled`); its state hash
+is the checkpoint's with the durable activations carried over. The 256-request cap, the membership
+check and the rest of CR-015 are unchanged.
+Why: REQ-CORE-005, SRS 2.5(b): "Mana abilities in category (b) SHALL be committed as their own
+sub-transactions, so that rolling back the outer action leaves them in place." and CR 734.1 (last
+sentence): "Players may not reverse actions that moved cards to a library, moved cards from a library to
+any zone other than the stack, caused a library to be shuffled, or caused cards from a library to be
+revealed." The engine models CANCEL_AND_ROLLBACK as a CR 734.1 reversal (SRS 11 lists it as an answer of
+PAY_MANA_AND_COSTS; the CR itself has no player-initiated cancel of a cast, so the SRS routing decides).
+Mana abilities resolve immediately (CR 605.3b: "...it resolves immediately after it is activated."), so
+the library action of an earlier round has already happened when the player backs out. Before this
+change the same library-touching activation survived when the cast was reversed at step 8 (not payable)
+but was lost when the player cancelled in a later request of the window: the outcome depended on how the
+cast was reversed. Alternatives rejected: activating each round for real (nested open checkpoints,
+rejected in docs/DECISIONS.md "#54 FP-052 - SRS 2.5 category (b)..."); forbidding a cancel after an
+activating round (removes an answer the SRS table lists for every request); leaving the cancel as an
+exact rollback (violates the SRS 2.5(b) SHALL). Gate 06-turn round 8.
+Consumers affected: `casting::pay` and its unit and spec tests (`req_core_005_window_cancel_in_second_request`
+encoded the old behaviour); every client of PAY_MANA_AND_COSTS (no integrating host and no replay with
+such a request exists yet).
+
+## CR-018 — mana::preview_auto_tap (REQ-API-002, REQ-CAST-001): the submission guarantee and the input contract (documentation narrowing; amends the FP-053 docs)
+Requested by: #50 gate 06-turn (round 8, CodeRabbit threads 4761871993, 4761872017, 4761872082, 4761872158)   Kind: additive (documentation only: no signature, type or behaviour changes; it removes a guarantee the code never met, and no production caller or host exists)   Status: open
+Change: `preview_auto_tap`, `ManaSource`, `AutoTapActivation`, `AutoTapSolution` and every result are
+unchanged. The documented guarantee "every solution is accepted when its activations are answered, in
+order, as the `mana_abilities` of PAY_MANA_AND_COSTS" is replaced by the following (in the docs of
+`preview_auto_tap`, `ManaSource`, `AutoTapActivation::output` and the `mana` module).
+1. VALIDITY (unchanged, always true): a returned solution is one for which `plan_payment` pays the cost
+   from `AutoTapSolution::pool_after`, and every activation contributes a spent unit. The solution is a
+   preview.
+2. SUBMISSION (conditional): when the activations are answered, in order, as the `mana_abilities` of one
+   PAY_MANA_AND_COSTS request, followed by the follow-up request of CR-015 (an answer that activates an
+   ability is followed by a new request; the plain or auto-pay answer to it closes the window and pays),
+   `casting::pay_total_cost` commits and spends exactly the units `plan.spent` names in `pool_after`,
+   PROVIDED all of these hold: (a) every used entry has exactly one output (`outputs.len() == 1`);
+   (b) the host's activation adds exactly the units of that output and has no other cost than the
+   optional `{T}` that `uses_tap` says; (c) the availability of every listed ability changes during the
+   sequence only through the modelled `{T}` conflict: no listed activation, and no triggered mana
+   ability it causes, makes another listed ability unavailable (or newly available) by any other means;
+   (d) no activation or triggered mana ability adds mana beyond its output. When a condition fails the
+   solution is still VALID (point 1) but payment may skip an activation that is no longer available
+   (CR 118.3c) so the cast rolls back (CR 734.1), or spend other units.
+3. HOST CONVENTIONS. (i) An ability whose controller selects one of several outputs is exposed as one
+   `ManaSource` per selectable output, each with its own ability id and one output; entries that share
+   one `{T}` (one object) set `uses_tap` on each, so one solution never uses two of them. An entry with
+   more than one output is PREVIEW-ONLY: `PAY_COSTS` carries `(source, ability_id)` and no output, and
+   `PayState::activate_mana_ability(player, source, ability_id)` has no output parameter, so two
+   solutions that differ only in the chosen output give the identical answer and at most one of them can
+   be realised. (ii) An ability that "can be activated only while its source is untapped" but has no
+   `{T}` in its cost is listed with `uses_tap = true` (conservative: it is never paired with a `{T}`
+   entry of the same object, so the guarantee holds; only the order "that ability first, then the `{T}`
+   ability" is lost), or is listed at a lower index than the `{T}` entries of the same object (entries
+   are activated in ascending index order). A non-tap ability that stays available on a tapped source
+   is still listed with `uses_tap = false`. (iii) An ability whose activation (or whose triggered mana
+   abilities) taps, untaps or otherwise changes another listed source, or adds extra mana, is outside
+   point 2.
+Why: REQ-API-002, REQ-CAST-001 (SRS 7.1 step 7). Activations are separate (CR 605.3b: "...it resolves
+immediately after it is activated."; CR 605.4a: "...it resolves immediately after the mana ability that
+triggered it, without waiting for priority."), so each is checked against the state the earlier ones
+left: CR 602.5 "A player can’t begin to activate an ability that’s prohibited from being activated." and
+CR 118.3 "...a permanent that’s already tapped can’t be tapped to pay a cost.". The solver models only
+the `{T}` conflict between listed entries (docs/DECISIONS.md "#55 FP-053 - auto-tap scope" already
+excludes other activation costs). The choice among alternative outputs is the controller's, made as the
+mana ability resolves, immediately after activation (CR 608.2d, first sentence: "If an effect of a spell
+or ability offers any choices other than choices already made as part of casting the spell, activating
+the ability, or otherwise putting the spell or ability on the stack, the player announces these while
+applying the effect."); the CR does not say how that choice travels in the payment protocol, so this is a
+protocol gap, not a CR violation. Alternatives rejected for this gate, filed as the work-unit issue #292 (FP-182) "Mana
+payment: carry a chosen mana-ability output through PAY_MANA_AND_COSTS and add a state-checked auto-tap
+preview" (non-blocking; its first deliverable is the contract entry): (1) an output field in
+`ChoiceResponse::PayCosts` (breaking: canonical and wire encoding, validator, every binding; between
+phases only) or a follow-up CHOOSE_OPTION_OR_VALUE request per multi-output activation (sequence change
+plus new `PayState` methods); (2) a `requires_untapped`-style field on `ManaSource` (breaking: public-field
+struct); (3) an additive `preview_auto_tap_on<S: PayState>` that simulates each solution on a clone of the
+host state and keeps only those that commit. Gate 06-turn round 8.
+Consumers affected: none in the tree (no production `PayState` host and no production caller of
+`preview_auto_tap` exist; the facade unit FP-080 maps the session onto it later). The acceptance property
+test host (`spec_mana_autotap_property.rs`) now derives each activation's units from `(source,
+ability_id)` only.

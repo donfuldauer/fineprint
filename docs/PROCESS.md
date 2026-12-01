@@ -373,11 +373,19 @@ the previous gate review:
 5. **Re-review.** Batch fix commits locally and push once per round, then post
    `@coderabbitai review` on the review PR. Merging `main` into the gate branch (to stay up to
    date) brings in whatever else merged meanwhile, which CodeRabbit then reviews too. If
-   CodeRabbit has not reviewed the head commit (paused or rate-limited), ask once more, wait as
-   long as it says, and ask at most twice more; if it still has not reviewed, both PRs stay open,
-   a `docs/RUN_LOG.md` row records it, and the run continues with independent work. When every
+   CodeRabbit has not reviewed the head commit, follow "CodeRabbit unavailable" below. When every
    other condition holds and CodeRabbit's approval is all that is missing, post
    `@coderabbitai approve`.
+
+   **CodeRabbit unavailable.** CodeRabbit is never waited on past its limits. It is
+   unavailable for the head when it reports a rate limit, a review, usage or plan limit, or that
+   the review was paused, skipped or failed (and has not reviewed that head since), or when it has
+   not reviewed the head 15 minutes after the push and one re-ask. Ask at most once per head
+   (`@coderabbitai review`), and not at all after a rate-limit notice (asking only spends quota);
+   never wait out a quota reset, sleep-poll or schedule check-ins for it. Disposition and resolve
+   every thread it already posted as step 4 says (a thread that is never resolved still blocks),
+   and the gate merges as `unreviewed` (step 6). This is never a reason to stop the run or ask a
+   person.
 6. **Gate merge conditions**, on the shared head commit: the routine merge conditions above;
    `coderabbitai` has an effective `APPROVED` review on every review PR of the gate covering that
    review PR's current head (the shared gate head for a single review PR; for a split gate, each
@@ -386,8 +394,17 @@ the previous gate review:
    gate head) (not superseded by a later `CHANGES_REQUESTED` or `DISMISSED` review), with no actionable
    comment unanswered and every thread dispositioned and resolved (except types that cannot be
    resolved); and the P5 phase gate (and, for a milestone, its acceptance criteria) holds.
+
+   **Unreviewed gate:** when CodeRabbit is unavailable (step 5), the gate merges on every other
+   condition of this step (the routine merge conditions, every thread CodeRabbit did post
+   dispositioned and resolved with none of the never-resolved kind open, and the P5 phase gate);
+   the approval condition is waived. Its `docs/RUN_LOG.md` row records
+   `unreviewed (<rate limit | review limit | no review after 15 min>)`, and step 7 does **not**
+   tag the merge commit `reviewed/<gate>` (the `phase-<NN>-green` tag is still applied), so the
+   next gate review's base stays the last `reviewed/*` tag and that review covers this gate's
+   changes too. The run continues without waiting.
 7. **Close out.** Merge the gate issue's PR into `main`. Close every review PR **without
-   merging**, with a comment linking the merge commit. Tag the merge commit `reviewed/<gate>` (and
+   merging**, with a comment linking the merge commit. Tag the merge commit `reviewed/<gate>` (not for an `unreviewed` gate, step 6) (and
    `phase-<NN>-green` for a phase gate), delete the `review-base/<gate>` and any
    `review/<gate>-*` branches, and unblock dependents. The gate's `docs/RUN_LOG.md` row (review
    PRs, rounds, deferred issues) is committed on the gate branch before the final verifier run,
