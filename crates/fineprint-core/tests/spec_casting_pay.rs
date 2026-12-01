@@ -129,6 +129,18 @@ struct FakeState {
     /// CR-016 transient bookkeeping of the last successful activation: the indices it removed.
     /// Excluded from `state_hash`.
     last_removed: Option<Vec<usize>>,
+    /// Transient bookkeeping, excluded from `state_hash` (as `last_removed` is): one record per
+    /// successful activation, in order, of the units it removed from the pool (by value) and the
+    /// units it added (in order). `carry_durable` replays the records of the carried step.
+    step_records: Vec<StepRecord>,
+}
+
+/// What one activation did to the pool: the units it removed (by value) and the units it added,
+/// in order.
+#[derive(Clone, Debug, Default)]
+struct StepRecord {
+    removed: Vec<ManaUnit>,
+    added: Vec<ManaUnit>,
 }
 
 impl FakeState {
@@ -160,6 +172,7 @@ impl FakeState {
             carry_mana: false,
             report: Report::Off,
             last_removed: None,
+            step_records: Vec::new(),
         }
     }
 
@@ -228,18 +241,15 @@ fn remove_at(pool: &mut ManaPool, k: usize) {
     *pool = rebuilt;
 }
 
-/// The multiset difference `a - b` (by unit equality).
-fn minus(a: &[ManaUnit], b: &[ManaUnit]) -> Vec<ManaUnit> {
-    let mut rest: Vec<Option<&ManaUnit>> = b.iter().map(Some).collect();
-    let mut out = Vec::new();
-    for u in a {
-        if let Some(slot) = rest.iter_mut().find(|s| s.is_some_and(|x| x == u)) {
-            *slot = None;
-        } else {
-            out.push(u.clone());
+/// Removes the earliest unit of `pool` equal to `unit`; false when there is none.
+fn remove_equal(pool: &mut ManaPool, unit: &ManaUnit) -> bool {
+    match pool.units().iter().position(|u| u == unit) {
+        Some(k) => {
+            remove_at(pool, k);
+            true
         }
+        None => false,
     }
-    out
 }
 
 impl Transactional for FakeState {
@@ -247,6 +257,7 @@ impl Transactional for FakeState {
         // CR-016: the removal report is transient bookkeeping, outside the hash.
         let mut s = self.clone();
         s.last_removed = None;
+        s.step_records.clear();
         leaf_digest(format!("{s:?}").as_bytes())
     }
 
@@ -275,16 +286,31 @@ impl Transactional for FakeState {
                     *restored.activations.entry(k.clone()).or_insert(0) += delta;
                 }
             }
-            let b = before.pool().units().to_vec();
-            let a = after.pool().units().to_vec();
+            // The step's own record, not a multiset difference: an activation that spends a unit
+            // and adds an equal one moves it to the end of the pool. The removed units go first
+            // (the earliest equal unit of the restored pool each), then the additions are
+            // appended in recorded order after the survivors. A record whose spent unit is not
+            // in the restored pool (it came from an activation that was reversed, which only a
+            // host breaking CR-016 lets happen) leaves the pool unchanged: mana is never created
+            // from a spend that cannot be replayed.
+            let records = after
+                .step_records
+                .get(before.step_records.len()..)
+                .unwrap_or_default();
             let pool = restored.pools.entry(P1).or_default();
-            for gone in minus(&b, &a) {
-                if let Some(k) = pool.units().iter().position(|u| *u == gone) {
-                    remove_at(pool, k);
+            for record in records {
+                let mut trial = pool.clone();
+                let mut complete = true;
+                for gone in &record.removed {
+                    complete &= remove_equal(&mut trial, gone);
                 }
-            }
-            for new in minus(&a, &b) {
-                pool.add(new);
+                if !complete {
+                    continue;
+                }
+                for new in &record.added {
+                    trial.add(new.clone());
+                }
+                *pool = trial;
             }
         }
         restored
@@ -326,9 +352,15 @@ impl PayState for FakeState {
             return Err(PayError::Unpayable);
         }
         let mut removed = Vec::new();
+        let mut record = StepRecord::default();
         if let Some(t) = script.costs {
-            match remove_one(self.pools.entry(player).or_default(), t) {
-                Some(k) => removed.push(k),
+            let pool = self.pools.entry(player).or_default();
+            let unit = pool.units().iter().find(|u| u.mana_type == t).cloned();
+            match remove_one(pool, t) {
+                Some(k) => {
+                    removed.push(k);
+                    record.removed.extend(unit);
+                }
                 None => return Err(PayError::Unpayable),
             }
         }
@@ -350,8 +382,10 @@ impl PayState for FakeState {
         self.library_mills += script.mills;
         let pool = self.pools.entry(player).or_default();
         for u in script.adds {
+            record.added.push(u.clone());
             pool.add(u);
         }
+        self.step_records.push(record);
         Ok(ManaActivation {
             library_touching: script.library_touching,
         })
@@ -1822,10 +1856,14 @@ fn repeatable_red() -> FakeState {
 }
 
 /// REQ-CAST-001 (CR-015): an answer whose listed abilities none was activated ends the window
-/// (no further request) and activates nothing (CR 601.2g, 605.3a).
+/// (no further request) and activates nothing; the window still pays the cost: the submission
+/// succeeds and the cast commits spending exactly the red already in the pool (CR 601.2g, 605.3a,
+/// 118.3c).
 #[test]
 fn req_cast_001_window_ends_when_nothing_activates() {
-    // CR 601.2g, CR 605.3a
+    // CR 601.2g "If the total cost includes a mana payment, the player then has a chance to
+    // activate mana abilities", CR 605.3a, CR 118.3c "Activating mana abilities is not
+    // mandatory, even if paying a cost is."
     let st = FakeState::new().with_units(&[red(1)]).with_ability(
         6,
         "test.ability_refused",
@@ -1842,28 +1880,36 @@ fn req_cast_001_window_ends_when_nothing_activates() {
         ask_of(&r1).mana_abilities,
         vec![ability(6, "test.ability_refused")]
     );
-    let answered = s.submit(r1.request_id, pay_with(&[(6, "test.ability_refused")]));
-    if answered.is_err() {
-        assert_eq!(s.pending().map(|r| r.request_id), Some(r1.request_id));
-        assert_eq!(s.state_hash(), st.state_hash());
-        return;
-    }
+    s.submit(r1.request_id, pay_with(&[(6, "test.ability_refused")]))
+        .expect("CR-015: the answer is valid and ends the window");
     assert!(s.pending().is_none(), "no further request");
     let (state, run) = done(&s);
+    let Ok(PayOutcome::Committed { spent, .. }) = &run.result else {
+        panic!(
+            "expected Committed, got {:?} / {:?}",
+            run.result.as_ref().ok(),
+            run.result.as_ref().err()
+        );
+    };
+    assert_eq!(spent, &vec![red(1)], "exactly the pool's red pays {{R}}");
     assert_eq!(state.activation_count(6, "test.ability_refused"), 0);
-    match &run.result {
-        Ok(PayOutcome::Committed { spent, .. }) => {
-            assert_eq!(spent, &vec![red(1)]);
-            assert!(state.pool().is_empty());
-            assert_eq!(run.depth, 0);
-        }
-        Ok(PayOutcome::RolledBack(rb)) => {
-            assert_eq!(rb.state_hash, run.pre_hash);
-            assert_eq!(state.state_hash(), st.state_hash());
-            assert_restored(state, run);
-        }
-        other => panic!("unexpected outcome {:?}", other.as_ref().err()),
-    }
+    assert!(
+        !state.calls.iter().any(|c| c.starts_with("activate:")),
+        "{:?}",
+        state.calls
+    );
+    assert!(
+        !state.marks.iter().any(|m| m.starts_with("activate:")),
+        "{:?}",
+        state.marks
+    );
+    assert!(state.pool().is_empty());
+    assert_eq!(run.depth, 0, "the cast checkpoint is closed");
+    assert!(state.history.is_some(), "the spell was cast");
+    assert_eq!(
+        state.waiting_triggers,
+        vec!["test.cast_trigger_a".to_owned()]
+    );
 }
 
 /// REQ-CAST-001 (CR-015): `auto_pay: true` in the second request ends the window and pays, and the
@@ -1918,6 +1964,186 @@ fn req_cast_001_window_second_request_auto_pay_and_cancel() {
     assert_eq!(state.state_hash(), st.state_hash());
     assert_eq!(state.activation_count(3, "test.ability_a"), 0);
     assert_restored(state, run);
+}
+
+/// Drives `answers` and returns the final state with the `Cancelled` stop of the run, after
+/// asserting the cast was reversed: reason `Cancelled`, the cast checkpoint closed, priority
+/// restored, no cast history, no waiting cast triggers, and the reported hash equal to the final
+/// state's (CR 734.1).
+fn cancelled(st: &FakeState, lc: &LockedCost, answers: &[ChoiceResponse]) -> Session {
+    let s = drive(st.clone(), lc, answers);
+    assert!(s.pending().is_none(), "the cancel ends the window");
+    let (state, run) = done(&s);
+    let Ok(PayOutcome::Cancelled(rb)) = &run.result else {
+        panic!(
+            "expected Cancelled, got {:?} / {:?}",
+            run.result.as_ref().ok(),
+            run.result.as_ref().err()
+        );
+    };
+    assert!(
+        matches!(rb.reason, PayStopReason::Cancelled),
+        "{:?}",
+        rb.reason
+    );
+    assert_eq!(rb.priority_player, Some(P1));
+    assert_eq!(rb.state_hash, state.state_hash());
+    assert_eq!(run.depth, 0, "the cast checkpoint is closed");
+    assert_eq!(state.prio, Some(P1), "priority player restored");
+    assert!(state.history.is_none(), "the spell was not cast");
+    assert!(state.waiting_triggers.is_empty(), "no cast trigger waits");
+    s
+}
+
+/// REQ-CORE-005, REQ-CAST-001 (CR-017): a cancel in the second request after a round that listed
+/// the library-touching `test.ability_lib` keeps that activation (mills 2, its mark) and reverses
+/// the spell, reaching the same state as the reversal of an unpayable cast at step 8 with the
+/// same activation; a cancel in the first request, and a cancel after a non-library activation,
+/// restore the exact pre-cast state (CR 734.1, 601.2g, 605.3a, 605.3b).
+#[test]
+fn req_core_005_window_cancel_after_library_activation() {
+    // CR 734.1 "Players may not reverse actions that moved cards to a library, moved cards from a
+    // library to any zone other than the stack, caused a library to be shuffled, or caused cards
+    // from a library to be revealed."
+    // CR 605.3b "...it resolves immediately after it is activated."
+    let lc = locked("{R}{R}");
+    let lib = pay_with(&[(6, "test.ability_lib")]);
+    let st = library_state(true);
+
+    // A. Reference: the same activation, then a plain answer; {R}{R} is unpayable (step 8).
+    let s = drive(st.clone(), &lc, &[lib.clone(), pay_plain()]);
+    let (path_a, run_a) = done(&s);
+    let (reason, _, prio) = rolled_back(run_a);
+    assert!(matches!(reason, PayStopReason::UnpayableMana), "{reason:?}");
+    assert_eq!(prio, Some(P1));
+    assert_eq!(path_a.library_mills, 2);
+    assert_eq!(path_a.marks, vec!["activate:test.ability_lib".to_owned()]);
+
+    // B. Cancel in the second request: the activation survives, the spell is reversed.
+    let s = cancelled(&st, &lc, &[lib.clone(), ChoiceResponse::CancelAndRollback]);
+    let (path_b, run_b) = done(&s);
+    assert_eq!(
+        path_b.library_mills, 2,
+        "CR 734.1: the library action stays"
+    );
+    assert_eq!(path_b.marks, vec!["activate:test.ability_lib".to_owned()]);
+    assert_restored(path_b, run_b);
+    assert_eq!(
+        path_b.state_hash(),
+        path_a.state_hash(),
+        "the same activation, the same reversal"
+    );
+
+    // C1. Cancel in the first request: an exact rollback.
+    let s = cancelled(&st, &lc, &[ChoiceResponse::CancelAndRollback]);
+    let (state, run) = done(&s);
+    assert_eq!(state.library_mills, 0);
+    assert!(state.marks.is_empty());
+    assert_eq!(state.state_hash(), st.state_hash());
+    assert_eq!(state.state_hash(), run.pre_hash);
+
+    // C2. Not library-touching: the activation is reversed with the cast (exact restore).
+    let plain_st = library_state(false);
+    let s = cancelled(&plain_st, &lc, &[lib, ChoiceResponse::CancelAndRollback]);
+    let (state, run) = done(&s);
+    assert_eq!(state.library_mills, 0);
+    assert!(state.marks.is_empty());
+    assert_eq!(state.activation_count(6, "test.ability_lib"), 0);
+    assert_eq!(state.state_hash(), plain_st.state_hash());
+    assert_eq!(state.state_hash(), run.pre_hash);
+}
+
+/// REQ-CORE-005, REQ-CAST-001 (CR-017): rounds `[a]` (non-library, {T}: add R from 3) and `[lib]`
+/// (library-touching, spends nothing), then a cancel: `lib` survives with its whole effect and `a`
+/// is reversed (its source untapped, no activation count, its red gone): `lib` did not spend
+/// `a`'s mana, so there is no dependency (CR 734.1).
+#[test]
+fn req_core_005_window_cancel_mixed_rounds() {
+    // CR 734.1 "Players may not reverse actions that moved cards to a library, moved cards from a
+    // library to any zone other than the stack, caused a library to be shuffled, or caused cards
+    // from a library to be revealed."
+    let lc = locked("{R}{R}");
+    for report in [Report::Honest, Report::Off] {
+        let mut st = library_state(true).with_ability(
+            3,
+            "test.ability_a",
+            Script {
+                adds: vec![red(3)],
+                taps: true,
+                ..Script::default()
+            },
+        );
+        st.carry_mana = true;
+        st.report = report;
+        let s = cancelled(
+            &st,
+            &lc,
+            &[
+                pay_with(&[(3, "test.ability_a")]),
+                pay_with(&[(6, "test.ability_lib")]),
+                ChoiceResponse::CancelAndRollback,
+            ],
+        );
+        let (state, _) = done(&s);
+        assert_eq!(state.library_mills, 2, "{report:?}: lib survives");
+        assert_eq!(
+            state.marks,
+            vec!["activate:test.ability_lib".to_owned()],
+            "{report:?}"
+        );
+        assert_eq!(
+            state.activation_count(6, "test.ability_lib"),
+            1,
+            "{report:?}"
+        );
+        assert_eq!(state.activation_count(3, "test.ability_a"), 0, "{report:?}");
+        assert!(!state.tapped.contains(&obj(3)), "{report:?}: a is reversed");
+        assert!(
+            !state.pool().units().contains(&red(3)),
+            "{report:?}: a's red is gone: {:?}",
+            state.pool().units()
+        );
+        assert_eq!(state.pool().units(), &[red(1), green(6)], "{report:?}");
+    }
+}
+
+/// REQ-CORE-005, REQ-CAST-001 (CR-017 with CR-015): rounds `[tap_red]`, `[convert]` (spends
+/// `tap_red`'s red, library-touching) from an empty pool, then a cancel: both stay, exactly as the
+/// step-8 reversal of the one answer `[tap_red, convert]` keeps them (CR 734.1).
+#[test]
+fn req_core_005_window_cancel_keeps_dependency() {
+    // CR 734.1 "... unless mana from those abilities ... was spent on another mana ability that
+    // wasn't reversed. Players may not reverse actions that moved cards to a library, moved cards
+    // from a library to any zone other than the stack, caused a library to be shuffled, or caused
+    // cards from a library to be revealed."
+    for report in [Report::Honest, Report::Off] {
+        let st = convert_state(&[], report);
+        let s = cancelled(
+            &st,
+            &locked("{9}"),
+            &[
+                pay_with(&[(10, "test.tap_red")]),
+                pay_with(&[(13, "test.convert")]),
+                ChoiceResponse::CancelAndRollback,
+            ],
+        );
+        let (state, _) = done(&s);
+        assert_eq!(
+            state.tapped,
+            BTreeSet::from([obj(10), obj(13)]),
+            "{report:?}: tap_red's mana was spent on convert"
+        );
+        assert_eq!(state.pool().units(), &[green(13)], "{report:?}");
+        assert_eq!(state.library_mills, 1, "{report:?}");
+        assert_eq!(state.activation_count(10, "test.tap_red"), 1, "{report:?}");
+        assert_eq!(state.activation_count(13, "test.convert"), 1, "{report:?}");
+        let pair = run_pair(
+            convert_state(&[], report),
+            (10, "test.tap_red"),
+            (13, "test.convert"),
+        );
+        assert_eq!(retained(state), retained(&pair), "{report:?}");
+    }
 }
 
 /// REQ-CAST-001 (CR-015): the methods of an answer that activated an ability are discarded; the
@@ -2244,4 +2470,48 @@ fn req_core_005_removal_invalid_report_falls_back() {
         );
         assert_eq!(state.pool().units(), &[green(13)], "{report:?}");
     }
+}
+
+/// REQ-CORE-005, REQ-CAST-001 (CR-016): the durable restore replays the step in recorded order.
+/// From the pool `[R from 10, U from 2]`, `recycle` spends the red at index 0 and appends an equal
+/// red, so after the rollback the pool is `[U from 2, R from 10]` (a multiset restore would keep
+/// `[R, U]`); from `[U from 2]`, `[tap_red, recycle]` leaves `[U from 2, R from 10]` (CR 734.1).
+#[test]
+fn req_core_005_recycle_keeps_pool_order() {
+    // CR 734.1 "Players may not reverse actions that moved cards to a library, moved cards from a
+    // library to any zone other than the stack, caused a library to be shuffled, or caused cards
+    // from a library to be revealed."
+    for report in [Report::Honest, Report::Off] {
+        let st = recycle_state(report).with_units(&[red(10), blue(2)]);
+        let s = drive(
+            st,
+            &locked("{9}"),
+            &[pay_with(&[(10, "test.recycle")]), pay_plain()],
+        );
+        let (state, run) = done(&s);
+        let (reason, _, prio) = rolled_back(run);
+        assert!(matches!(reason, PayStopReason::UnpayableMana), "{reason:?}");
+        assert_eq!(prio, Some(P1));
+        assert_eq!(run.depth, 0);
+        assert_eq!(state.library_mills, 1, "{report:?}: the mill is retained");
+        assert_eq!(
+            state.pool().units(),
+            &[blue(2), red(10)],
+            "{report:?}: the red was spent at index 0 and an equal red appended"
+        );
+    }
+
+    // [tap_red, recycle] from [U]: recycle spends tap_red's red (reported), both stay.
+    let st = recycle_state(Report::Honest).with_units(&[blue(2)]);
+    let state = run_pair(st, (10, "test.tap_red"), (10, "test.recycle"));
+    assert_eq!(state.library_mills, 1);
+    assert_eq!(state.activation_count(10, "test.tap_red"), 1);
+    assert_eq!(state.pool().units(), &[blue(2), red(10)]);
+
+    // Default host (CR-016: it cannot report the spend): the blue stays first, mana conserved.
+    let st = recycle_state(Report::Off).with_units(&[blue(2)]);
+    let state = run_pair(st, (10, "test.tap_red"), (10, "test.recycle"));
+    assert_eq!(state.library_mills, 1);
+    assert_eq!(state.pool().units().first(), Some(&blue(2)));
+    assert!(state.pool().len() <= 2, "{:?}", state.pool().units());
 }
