@@ -402,7 +402,7 @@ method is provided; hosts that spend and reproduce equal units, or remove other 
 unit, must override it).
 
 ## CR-017 — PAY_MANA_AND_COSTS (REQ-CAST-001, REQ-CORE-005): CANCEL_AND_ROLLBACK after an activating round keeps the durable activations (amends CR-015)
-Requested by: #50 gate 06-turn (round 8, CodeRabbit thread 4761871975)   Kind: additive   Status: open
+Requested by: #50 gate 06-turn (round 8, CodeRabbit thread 4761871975)   Kind: additive   Status: merged (#293)
 Change: no type, field, `ValidatorRule`, validator or canonical-encoding change; only the request
 SEQUENCE semantics of CANCEL_AND_ROLLBACK in the step-7 window of CR-015 change. CR-015 says that
 CANCEL_AND_ROLLBACK "reverses the cast; nothing has changed in the real state". That holds only for a
@@ -436,7 +436,7 @@ encoded the old behaviour); every client of PAY_MANA_AND_COSTS (no integrating h
 such a request exists yet).
 
 ## CR-018 — mana::preview_auto_tap (REQ-API-002, REQ-CAST-001): the submission guarantee and the input contract (documentation narrowing; amends the FP-053 docs)
-Requested by: #50 gate 06-turn (round 8, CodeRabbit threads 4761871993, 4761872017, 4761872082, 4761872158)   Kind: additive (documentation only: no signature, type or behaviour changes; it removes a guarantee the code never met, and no production caller or host exists)   Status: open
+Requested by: #50 gate 06-turn (round 8, CodeRabbit threads 4761871993, 4761872017, 4761872082, 4761872158)   Kind: additive (documentation only: no signature, type or behaviour changes; it removes a guarantee the code never met, and no production caller or host exists)   Status: merged (#293)
 Change: `preview_auto_tap`, `ManaSource`, `AutoTapActivation`, `AutoTapSolution` and every result are
 unchanged. The documented guarantee "every solution is accepted when its activations are answered, in
 order, as the `mana_abilities` of PAY_MANA_AND_COSTS" is replaced by the following (in the docs of
