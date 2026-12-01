@@ -12693,3 +12693,8 @@ and checks only the front entry admitted a pair whose first entry taps and whose
 host with one fixed cost per ability refuses.
 **Alternatives.** Keeping the multiset restore and a comment (hides the order); tagging every pool unit with
 an id (changes `ManaUnit`, a contract).
+
+## gate 06-turn round 8 - spec_casting_pay durable host replays per-activation records
+**Decision:** The durable test host in `tests/spec_casting_pay.rs` keeps a log of per-activation records (units removed by value, units added in order), not only the last one. `carry_durable` replays the records in `after.step_records[before.len()..]`: each removed unit takes the earliest equal unit of the restored pool, then the additions are appended in order. A record whose removed unit is not in the restored pool leaves the pool unchanged.
+**Rationale:** A single "last activation" field would be stale for a span with no activation (a cost-item step). Skipping a record that cannot be replayed keeps the existing conservation check in `req_core_005_removal_spend_and_reproduce` for the non-reporting host; without that rule, the first version created `red(10)` from nothing. Thread 4761872040.
+**Alternatives:** A single last-record field; replaying additions even when the removal is missing (creates mana from nothing); one large test for items 1A–1E.
