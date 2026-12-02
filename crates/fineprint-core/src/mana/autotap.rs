@@ -437,18 +437,31 @@ impl Search<'_> {
 ///
 /// **Validity.** A candidate is returned only if [`plan_payment`] pays `cost` from
 /// [`AutoTapSolution::pool_after`] (complete payments only, CR 601.2h) and every activation
-/// contributes at least one spent unit. A solution is therefore a valid preview. Answering its
-/// activations, in order, as the `mana_abilities` of one `PAY_MANA_AND_COSTS` request, and then
-/// closing the window with the plain or auto-pay answer to the follow-up request that
-/// `casting::pay_total_cost` asks (CR-015; CR 601.2g, 605.3a), commits and spends exactly
-/// `plan.spent` only if (a) every used entry has exactly one output, (b) the host's activation
-/// adds exactly that output's units and costs only the optional `{T}`, (c) the availability of
-/// every listed ability changes during the sequence only through the modelled `{T}` conflict (no
-/// listed activation, and no triggered mana ability it causes, makes another listed ability
-/// unavailable by other means; CR 602.5, 118.3, 605.3b, 605.4a) and (d) no activation adds mana
-/// beyond its output. Otherwise payment skips an activation that is no longer available
-/// (CR 118.3c) and the cast rolls back, or spends other units. See CR-018 and [`ManaSource`]. An unpayable cost gives an empty result; a `{0}` cost gives the
-/// one solution with no activations.
+/// contributes at least one spent unit. A solution is therefore a valid preview.
+///
+/// **Submission (conditional).** Answering the activations, in order, as the `mana_abilities` of
+/// one `PAY_MANA_AND_COSTS` request makes `casting::pay_total_cost` (CR-015; CR 601.2g, 605.3a)
+/// spend exactly the units `plan.spent` names in [`AutoTapSolution::pool_after`], only if (a)
+/// every used entry has exactly one output, (b) the host's activation adds exactly that output's
+/// units and costs only the optional `{T}`, (c) the availability of every listed ability changes
+/// during the sequence only through the modelled `{T}` conflict (no listed activation, and no
+/// triggered mana ability it causes, makes another listed ability unavailable by other means;
+/// CR 602.5, 118.3, 605.3b, 605.4a) and (d) no activation adds mana beyond its output.
+/// Otherwise payment skips an activation that is no longer available (CR 118.3c) and the cast
+/// rolls back, or spends other units. See CR-018 and [`ManaSource`].
+///
+/// The follow-up request exists only after an answer that activated at least one ability; the
+/// plain or auto-pay answer to it closes the window and pays. A solution with no activations
+/// (the pool already pays, or the `{0}` cost) answered as an empty `mana_abilities` closes the
+/// window with that answer and pays, and no follow-up request follows. A cost with a zero mana
+/// component opens no `PAY_MANA_AND_COSTS` window at all.
+///
+/// This covers the mana spend only. Other locked costs, including Phyrexian life (a failed life
+/// payment rolls the cast back), can still roll the cast back, so a caller must not treat the
+/// preview as a prediction that the cast succeeds.
+///
+/// An unpayable cost gives an empty result; a `{0}` cost gives the one solution with no
+/// activations.
 ///
 /// **Rank.** Ascending by K1 the number of activations, K2 the produced units left unspent, K3
 /// the sum over the activations of the number of distinct mana types the entry could make

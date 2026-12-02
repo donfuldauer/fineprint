@@ -112,27 +112,71 @@ struct Table {
     /// How many activations this host has run (transient; not in the state hash): tells the
     /// record of a step apart from a stale one.
     activations: u64,
+    /// Test-host identity of every unit of each pool, in pool order (see `sync_unit_ids`), so a
+    /// replayed step removes the occurrence it spent, not an equal unit (transient; not in the
+    /// state hash).
+    unit_ids: [Vec<(u64, ManaUnit)>; 2],
+    /// The last unit identity issued (transient; not in the state hash).
+    next_unit_id: u64,
 }
 
-/// What one activation did to one pool: the pool before it, the units it removed (by value) and
-/// the units it added, in order.
+/// What one activation did to one pool: the pool before it, the identities of the units it
+/// removed and the units it added, in order, with their identities.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PoolStep {
     seq: u64,
     slot: usize,
     before: Vec<ManaUnit>,
-    removed: Vec<ManaUnit>,
-    added: Vec<ManaUnit>,
+    removed: Vec<u64>,
+    added: Vec<(u64, ManaUnit)>,
 }
 
 impl PoolStep {
-    /// `pool` without the earliest equal unit of each removed unit, then the added units in
-    /// order after the survivors.
-    fn apply(&self, pool: &[ManaUnit]) -> Vec<ManaUnit> {
-        let (mut kept, _) = without(pool, &self.removed);
+    /// `tagged` without the unit with each removed identity (never an equal unit found by
+    /// value), then the added units in order after the survivors.
+    fn apply(&self, tagged: &[(u64, ManaUnit)]) -> Vec<(u64, ManaUnit)> {
+        let mut kept: Vec<(u64, ManaUnit)> = tagged
+            .iter()
+            .filter(|(id, _)| !self.removed.contains(id))
+            .cloned()
+            .collect();
         kept.extend(self.added.iter().cloned());
         kept
     }
+}
+
+/// Aligns the host identities `tagged` with `pool`: every unit the host tagged before keeps its
+/// identity (the tags are matched in order), every other unit gets a fresh one from `next`. The
+/// host's own pool changes (activations, durable replay) keep `tagged` in step with the pool, so
+/// this only tags units the host did not track: units a test adds to `pools` directly and the
+/// payment's spend through `mana_pool_mut`, which no durable step replays. It is a pure function
+/// of its inputs, so every clone of one state tags its units alike.
+fn sync_unit_ids(tagged: &mut Vec<(u64, ManaUnit)>, next: &mut u64, pool: &[ManaUnit]) {
+    if tagged.len() == pool.len() && tagged.iter().zip(pool).all(|((_, t), u)| t == u) {
+        return;
+    }
+    let mut out = Vec::with_capacity(pool.len());
+    let mut cursor = 0;
+    for u in pool {
+        let found = tagged
+            .get(cursor..)
+            .unwrap_or_default()
+            .iter()
+            .position(|(_, t)| t == u);
+        if let Some(k) = found {
+            out.push(tagged[cursor + k].clone());
+            cursor += k + 1;
+        } else {
+            *next += 1;
+            out.push((*next, u.clone()));
+        }
+    }
+    *tagged = out;
+}
+
+/// The units of `tagged`, without their identities.
+fn untagged(tagged: &[(u64, ManaUnit)]) -> Vec<ManaUnit> {
+    tagged.iter().map(|(_, u)| u.clone()).collect()
 }
 
 fn slot(player: PlayerId) -> usize {
@@ -163,7 +207,25 @@ impl Table {
             last_removed: None,
             last_step: None,
             activations: 0,
+            unit_ids: [Vec::new(), Vec::new()],
+            next_unit_id: 0,
         }
+    }
+
+    /// Tags the untracked units of pool `i` (`sync_unit_ids`).
+    fn sync_ids(&mut self, i: usize) {
+        sync_unit_ids(
+            &mut self.unit_ids[i],
+            &mut self.next_unit_id,
+            self.pools[i].units(),
+        );
+    }
+
+    /// The host identities of the first pool's units, in pool order.
+    fn pool_ids(&self) -> Vec<u64> {
+        let mut t = self.clone();
+        t.sync_ids(0);
+        t.unit_ids[0].iter().map(|(id, _)| *id).collect()
     }
 
     fn with(mut self, a: FakeAbility) -> Table {
@@ -296,20 +358,6 @@ fn recycle() -> FakeAbility {
     }
 }
 
-/// Removes from `from` one unit equal to each unit of `remove` (multiset difference).
-fn without(from: &[ManaUnit], remove: &[ManaUnit]) -> (Vec<ManaUnit>, Vec<ManaUnit>) {
-    let mut left: Vec<ManaUnit> = remove.to_vec();
-    let mut kept = Vec::new();
-    for u in from {
-        if let Some(pos) = left.iter().position(|g| g == u) {
-            left.remove(pos);
-        } else {
-            kept.push(u.clone());
-        }
-    }
-    (kept, left)
-}
-
 impl Transactional for Table {
     fn state_hash(&self) -> Digest {
         let mut out = Vec::new();
@@ -336,8 +384,9 @@ impl Transactional for Table {
     }
 
     /// CR 734.1: carries the library, graveyard, tapped set and pool changes of a durable step.
-    /// The pool change is the step's own record (its removed units, then its added units in
-    /// order), so a durable step that spends a unit and appends an equal one keeps the order.
+    /// The pool change is the step's own record (its removed units, matched by host identity,
+    /// then its added units in order), so a durable step that spends a unit and appends an equal
+    /// one keeps the order and removes the occurrence it spent.
     fn carry_durable(mut restored: Table, before: &Table, after: &Table) -> Table {
         if before.library != after.library {
             restored.library = after.library.clone();
@@ -357,12 +406,18 @@ impl Transactional for Table {
             .filter(|s| before.last_step.as_ref().is_none_or(|b| b.seq != s.seq));
         for i in 0..2 {
             let step = fresh.filter(|s| {
+                let mut tagged = before.unit_ids[i].clone();
+                let mut next = before.next_unit_id;
+                sync_unit_ids(&mut tagged, &mut next, before.pools[i].units());
                 s.slot == i
                     && s.before == before.pools[i].units()
-                    && s.apply(before.pools[i].units()) == after.pools[i].units()
+                    && untagged(&s.apply(&tagged)) == after.pools[i].units()
             });
-            let units = match step {
-                Some(step) => step.apply(restored.pools[i].units()),
+            let tagged = match step {
+                Some(step) => {
+                    restored.sync_ids(i);
+                    step.apply(&restored.unit_ids[i])
+                }
                 None => {
                     // Every pool change of this host is an activation, which records itself.
                     assert_eq!(
@@ -374,11 +429,14 @@ impl Transactional for Table {
                 }
             };
             let mut pool = ManaPool::new();
-            for u in units {
-                pool.add(u);
+            for (_, u) in &tagged {
+                pool.add(u.clone());
             }
             restored.pools[i] = pool;
+            restored.unit_ids[i] = tagged;
         }
+        // Identities issued by the carried step are never issued again.
+        restored.next_unit_id = restored.next_unit_id.max(after.next_unit_id);
         restored
     }
 }
@@ -431,7 +489,10 @@ impl PayState for Table {
             return Err(PayError::Unpayable);
         };
         let pool_before = self.mana_pool(player).units().to_vec();
-        let removed: Vec<ManaUnit> = plan.spent.iter().map(|&i| pool_before[i].clone()).collect();
+        let i = slot(player);
+        self.sync_ids(i);
+        let removed: Vec<u64> = plan.spent.iter().map(|&k| self.unit_ids[i][k].0).collect();
+        self.unit_ids[i].retain(|(id, _)| !removed.contains(id));
         spend(self.mana_pool_mut(player), &plan);
         if a.taps {
             self.tapped.insert(a.source);
@@ -440,16 +501,20 @@ impl PayState for Table {
             self.tapped.remove(&u);
         }
         self.last_removed = Some(plan.spent.clone());
+        let mut added = Vec::new();
         for u in &a.produces {
             self.mana_pool_mut(player).add(u.clone());
+            self.next_unit_id += 1;
+            added.push((self.next_unit_id, u.clone()));
         }
+        self.unit_ids[i].extend(added.iter().cloned());
         self.activations += 1;
         self.last_step = Some(PoolStep {
             seq: self.activations,
-            slot: slot(player),
+            slot: i,
             before: pool_before,
             removed,
-            added: a.produces.clone(),
+            added,
         });
         // CR 605.4a: the triggered mana ability resolves immediately.
         self.mill(a.mills);
@@ -1967,4 +2032,67 @@ fn req_core_005_durable_restore_keeps_pool_order() {
     assert_eq!(rolled(&out).reason, PayStopReason::UnpayableMana);
     assert_eq!(s.graveyard, vec![4]);
     assert_eq!(s.pool().units(), &[blue(2), red(10)]);
+}
+
+/// Source 16: pays {R} from the pool and adds nothing (no tap, not library-touching, so
+/// reversible).
+fn sink_red() -> FakeAbility {
+    FakeAbility {
+        source: 16,
+        id: "sink_red",
+        cost: ManaComponent {
+            red: 1,
+            ..ManaComponent::default()
+        },
+        ..FakeAbility::default()
+    }
+}
+
+/// REQ-CORE-005, REQ-CAST-001, CR 734.1 (CR-016, CR-017; thread 4762813034, test host): the
+/// durable restore replays a step on the unit occurrence it spent, not on the earliest equal
+/// unit. From `[R1, U, R2, G]` (R1 and R2 equal by value, told apart only by host identity), the
+/// reversible `sink_red` spends R1, then the durable `recycle` spends R2 and appends an equal red
+/// R3; the cast rolls back, `sink_red` is reversed and `recycle` kept, so the pool is
+/// `[R1, U, G, R3]` by identity (`[R, U, G, R]` by value), with and without the removal report.
+#[test]
+fn req_core_005_durable_restore_replays_spent_occurrence() {
+    for report in [true, false] {
+        let mut t = Table::new().with(sink_red()).with(recycle());
+        t.report_removed = report;
+        for u in [red(10), blue(2), red(10), green(3)] {
+            t.pools[0].add(u);
+        }
+        let ids = t.pool_ids();
+        let cost = locked(mana(|c| c.generic = 9), 0, Vec::new());
+        let (s, out) = run(
+            &t,
+            &cost,
+            &[
+                pay(&[(16, "sink_red"), (10, "recycle")], Vec::new()),
+                plain(),
+            ],
+        );
+        assert_eq!(rolled(&out).reason, PayStopReason::UnpayableMana);
+        assert_eq!(
+            s.graveyard,
+            vec![4],
+            "report {report}: the mill is retained"
+        );
+        assert_eq!(
+            s.pool().units(),
+            &[red(10), blue(2), green(3), red(10)],
+            "report {report}: recycle spent R2, not R1"
+        );
+        // By identity: R1, U and G survive in order, then the red recycle added (a new unit).
+        let after = s.pool_ids();
+        assert_eq!(
+            after.get(..3),
+            Some(&[ids[0], ids[1], ids[3]][..]),
+            "{after:?}"
+        );
+        assert!(
+            !ids.contains(&after[3]),
+            "the last red is the new one: {after:?}"
+        );
+    }
 }

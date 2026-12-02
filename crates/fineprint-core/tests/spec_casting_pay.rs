@@ -130,17 +130,52 @@ struct FakeState {
     /// Excluded from `state_hash`.
     last_removed: Option<Vec<usize>>,
     /// Transient bookkeeping, excluded from `state_hash` (as `last_removed` is): one record per
-    /// successful activation, in order, of the units it removed from the pool (by value) and the
-    /// units it added (in order). `carry_durable` replays the records of the carried step.
+    /// successful activation, in order, of the units it removed from the pool (by host identity)
+    /// and the units it added (in order, with their identities). `carry_durable` replays the
+    /// records of the carried step.
     step_records: Vec<StepRecord>,
+    /// Test-host identity of every pool unit, in pool order (see `sync_unit_ids`), so a replayed
+    /// step removes the occurrence it spent, not an equal unit. Excluded from `state_hash`.
+    unit_ids: BTreeMap<PlayerId, Vec<(u64, ManaUnit)>>,
+    /// The last unit identity issued. Excluded from `state_hash`.
+    next_unit_id: u64,
 }
 
-/// What one activation did to the pool: the units it removed (by value) and the units it added,
-/// in order.
+/// What one activation did to the pool: the identities of the units it removed and the units it
+/// added, in order, with their identities.
 #[derive(Clone, Debug, Default)]
 struct StepRecord {
-    removed: Vec<ManaUnit>,
-    added: Vec<ManaUnit>,
+    removed: Vec<u64>,
+    added: Vec<(u64, ManaUnit)>,
+}
+
+/// Aligns the host identities `tagged` with `pool`: every unit the host tagged before keeps its
+/// identity (the tags are matched in order), every other unit gets a fresh one from `next`. The
+/// host's own pool changes (activations, durable replay) keep `tagged` in step with the pool, so
+/// this only tags units the host did not track: the initial pool and the payment's spend through
+/// `mana_pool_mut`, which no durable step replays. It is a pure function of its inputs, so every
+/// clone of one state tags its units alike.
+fn sync_unit_ids(tagged: &mut Vec<(u64, ManaUnit)>, next: &mut u64, pool: &[ManaUnit]) {
+    if tagged.len() == pool.len() && tagged.iter().zip(pool).all(|((_, t), u)| t == u) {
+        return;
+    }
+    let mut out = Vec::with_capacity(pool.len());
+    let mut cursor = 0;
+    for u in pool {
+        let found = tagged
+            .get(cursor..)
+            .unwrap_or_default()
+            .iter()
+            .position(|(_, t)| t == u);
+        if let Some(k) = found {
+            out.push(tagged[cursor + k].clone());
+            cursor += k + 1;
+        } else {
+            *next += 1;
+            out.push((*next, u.clone()));
+        }
+    }
+    *tagged = out;
 }
 
 impl FakeState {
@@ -173,7 +208,23 @@ impl FakeState {
             report: Report::Off,
             last_removed: None,
             step_records: Vec::new(),
+            unit_ids: BTreeMap::new(),
+            next_unit_id: 0,
         }
+    }
+
+    /// Tags the untracked units of `player`'s pool (`sync_unit_ids`).
+    fn sync_ids(&mut self, player: PlayerId) {
+        let pool = self.pools.entry(player).or_default();
+        let tagged = self.unit_ids.entry(player).or_default();
+        sync_unit_ids(tagged, &mut self.next_unit_id, pool.units());
+    }
+
+    /// The host identities of P1's pool units, in pool order.
+    fn pool_ids(&self) -> Vec<u64> {
+        let mut s = self.clone();
+        s.sync_ids(P1);
+        s.unit_ids[&P1].iter().map(|(id, _)| *id).collect()
     }
 
     fn with_tapped(mut self, source: u64) -> FakeState {
@@ -241,23 +292,14 @@ fn remove_at(pool: &mut ManaPool, k: usize) {
     *pool = rebuilt;
 }
 
-/// Removes the earliest unit of `pool` equal to `unit`; false when there is none.
-fn remove_equal(pool: &mut ManaPool, unit: &ManaUnit) -> bool {
-    match pool.units().iter().position(|u| u == unit) {
-        Some(k) => {
-            remove_at(pool, k);
-            true
-        }
-        None => false,
-    }
-}
-
 impl Transactional for FakeState {
     fn state_hash(&self) -> Digest {
         // CR-016: the removal report is transient bookkeeping, outside the hash.
         let mut s = self.clone();
         s.last_removed = None;
         s.step_records.clear();
+        s.unit_ids.clear();
+        s.next_unit_id = 0;
         leaf_digest(format!("{s:?}").as_bytes())
     }
 
@@ -288,30 +330,42 @@ impl Transactional for FakeState {
             }
             // The step's own record, not a multiset difference: an activation that spends a unit
             // and adds an equal one moves it to the end of the pool. The removed units go first
-            // (the earliest equal unit of the restored pool each), then the additions are
-            // appended in recorded order after the survivors. A record whose spent unit is not
-            // in the restored pool (it came from an activation that was reversed, which only a
-            // host breaking CR-016 lets happen) leaves the pool unchanged: mana is never created
-            // from a spend that cannot be replayed.
+            // (each the unit of the restored pool with the spent unit's host identity, never an
+            // equal unit found by value), then the additions are appended in recorded order after
+            // the survivors. A record whose spent unit is not in the restored pool (it came from
+            // an activation that was reversed, which only a host breaking CR-016 lets happen)
+            // leaves the pool unchanged: mana is never created from a spend that cannot be
+            // replayed.
             let records = after
                 .step_records
                 .get(before.step_records.len()..)
                 .unwrap_or_default();
-            let pool = restored.pools.entry(P1).or_default();
+            restored.sync_ids(P1);
+            let tagged = restored.unit_ids.entry(P1).or_default();
             for record in records {
-                let mut trial = pool.clone();
+                let mut trial = tagged.clone();
                 let mut complete = true;
                 for gone in &record.removed {
-                    complete &= remove_equal(&mut trial, gone);
+                    match trial.iter().position(|(id, _)| id == gone) {
+                        Some(k) => {
+                            trial.remove(k);
+                        }
+                        None => complete = false,
+                    }
                 }
                 if !complete {
                     continue;
                 }
-                for new in &record.added {
-                    trial.add(new.clone());
-                }
-                *pool = trial;
+                trial.extend(record.added.iter().cloned());
+                *tagged = trial;
             }
+            let mut pool = ManaPool::default();
+            for (_, u) in tagged.iter() {
+                pool.add(u.clone());
+            }
+            restored.pools.insert(P1, pool);
+            // Identities issued by the carried step are never issued again.
+            restored.next_unit_id = restored.next_unit_id.max(after.next_unit_id);
         }
         restored
     }
@@ -353,13 +407,14 @@ impl PayState for FakeState {
         }
         let mut removed = Vec::new();
         let mut record = StepRecord::default();
+        self.sync_ids(player);
         if let Some(t) = script.costs {
             let pool = self.pools.entry(player).or_default();
-            let unit = pool.units().iter().find(|u| u.mana_type == t).cloned();
             match remove_one(pool, t) {
                 Some(k) => {
                     removed.push(k);
-                    record.removed.extend(unit);
+                    let tagged = self.unit_ids.entry(player).or_default();
+                    record.removed.push(tagged.remove(k).0);
                 }
                 None => return Err(PayError::Unpayable),
             }
@@ -381,8 +436,11 @@ impl PayState for FakeState {
         self.marks.push(format!("activate:{ability_id}"));
         self.library_mills += script.mills;
         let pool = self.pools.entry(player).or_default();
+        let tagged = self.unit_ids.entry(player).or_default();
         for u in script.adds {
-            record.added.push(u.clone());
+            self.next_unit_id += 1;
+            tagged.push((self.next_unit_id, u.clone()));
+            record.added.push((self.next_unit_id, u.clone()));
             pool.add(u);
         }
         self.step_records.push(record);
@@ -2514,4 +2572,68 @@ fn req_core_005_recycle_keeps_pool_order() {
     assert_eq!(state.library_mills, 1);
     assert_eq!(state.pool().units().first(), Some(&blue(2)));
     assert!(state.pool().len() <= 2, "{:?}", state.pool().units());
+}
+
+/// `test.sink_red` (source 11: spend {R}, adds nothing; not library-touching, so reversible)
+/// with `recycle_state`.
+fn sink_recycle_state(report: Report) -> FakeState {
+    recycle_state(report).with_ability(
+        11,
+        "test.sink_red",
+        Script {
+            costs: Some(ManaType::Red),
+            ..Script::default()
+        },
+    )
+}
+
+/// REQ-CORE-005, REQ-CAST-001 (CR-016, CR-017; thread 4762813034, test host): the durable
+/// restore replays a step on the unit occurrence it spent, not on the earliest equal unit. From
+/// `[R1, U, R2, G]` (R1 and R2 equal by value, told apart only by host identity), the reversible
+/// `sink_red` spends R1, then the durable `recycle` spends R2 and appends an equal red R3; the
+/// cast rolls back, `sink_red` is reversed and `recycle` is kept, so the pool is `[R1, U, G, R3]`
+/// by identity (`[R, U, G, R]` by value). The default host (CR-016: no removal report) keeps the
+/// mill and conserves mana (CR 734.1).
+#[test]
+fn req_core_005_recycle_replays_spent_occurrence() {
+    // CR 734.1 "Players may not reverse actions that moved cards to a library, moved cards from a
+    // library to any zone other than the stack, caused a library to be shuffled, or caused cards
+    // from a library to be revealed."
+    let start = [red(10), blue(2), red(10), green(3)];
+    for report in [Report::Honest, Report::Off] {
+        let st = sink_recycle_state(report).with_units(&start);
+        let ids = st.pool_ids();
+        let state = run_pair(st, (11, "test.sink_red"), (10, "test.recycle"));
+        assert_eq!(state.library_mills, 1, "{report:?}: the mill is retained");
+        assert_eq!(state.activation_count(10, "test.recycle"), 1, "{report:?}");
+        if report == Report::Off {
+            // Mana conserved: sink_red reversed (R1 back), recycle's spend and add kept.
+            assert_eq!(state.pool().len(), 4, "{:?}", state.pool().units());
+            assert_eq!(state.pool().count(ManaType::Red), 2);
+            assert_eq!(state.pool().count(ManaType::Blue), 1);
+            assert_eq!(state.pool().count(ManaType::Green), 1);
+            continue;
+        }
+        assert_eq!(
+            state.activation_count(11, "test.sink_red"),
+            0,
+            "sink_red is reversed"
+        );
+        assert_eq!(
+            state.pool().units(),
+            &[red(10), blue(2), green(3), red(10)],
+            "recycle spent R2, not R1"
+        );
+        // By identity: R1, U and G survive in order, then the red recycle added (a new unit).
+        let after = state.pool_ids();
+        assert_eq!(
+            after.get(..3),
+            Some(&[ids[0], ids[1], ids[3]][..]),
+            "{after:?}"
+        );
+        assert!(
+            !ids.contains(&after[3]),
+            "the last red is the new one: {after:?}"
+        );
+    }
 }
