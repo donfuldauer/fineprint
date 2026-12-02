@@ -116,7 +116,7 @@ You are **done** when all applicable conditions hold on the current `headRefOid`
      - for `CheckRun` entries (such as `spikes`, `bench (ubuntu-latest)`, or `cr`),
        `status == "COMPLETED"` and `conclusion == "SUCCESS"`;
      - for `StatusContext` entries, `state == "SUCCESS"`.
-2. **CodeRabbit approved on the current head (gates only, per §1):** on every gate review PR,
+2. **CodeRabbit approved on the current head (gates only, per §1; waived for an `unreviewed` gate, §3.D):** on every gate review PR,
    `coderabbitai` has an effective `APPROVED` review covering that review PR's current `headRefOid`
    that has not been superseded by a later `CHANGES_REQUESTED` or `DISMISSED` review (a subsequent
    `COMMENTED` review does not retract an existing approval). For a single review PR that is the
@@ -214,8 +214,11 @@ Handle the PR state in this order:
 
 If any CI check (or, on a gate, the CodeRabbit check on a review PR) is still
 pending, queued, or `IN_PROGRESS` (or a required check from §2 item 1 has not yet appeared in
-`statusCheckRollup`, and no required/non-exempt check has failed), wait via a non-blocking
-scheduled check-in (§4).
+`statusCheckRollup`, and no required/non-exempt check has failed), first apply the §3.D
+unavailability test to a pending CodeRabbit check on a review PR: a check still pending 15 minutes
+after the one request for the head is unavailable, so go to §3.D. Wait via a non-blocking scheduled
+check-in (§4) only while some CI check is pending or CodeRabbit is still within its 15 minutes; when
+only CodeRabbit is pending and it is unavailable, schedule no check-in for it.
 
 ### C. Verification is missing for `headRefOid`
 
@@ -249,9 +252,7 @@ on a review PR (for example after a fix push, or rate limiting):
 gh pr comment <R> --body "@coderabbitai review"
 ```
 
-(Use `@coderabbitai full review` for the first pass on a newly opened review PR.) Ask at most three
-times per head commit (`docs/PROCESS.md` P6 "Gate reviews" step 5). If it still does not review
-after three asks, record the status in `docs/RUN_LOG.md`, stop, and inform the user. Otherwise
+(Use `@coderabbitai full review` for the first pass on a newly opened review PR.) That request (or the `@coderabbitai full review` of §2) is the one request per head commit in total, and none is posted after a rate-limit notice (`docs/PROCESS.md` P6 "Gate reviews" step 5). If CodeRabbit is unavailable (it reports a rate, review, usage or plan limit, or a paused, skipped or failed review, or it has not reviewed the head 15 minutes after that request; after a push with no request yet for the head, post it first), do not wait, ask again or inform the user: disposition and resolve every thread it already posted (§3.A), then stop scheduling check-ins for it. A standalone run without an explicit merge request reports as §2 says (PR URL, head SHA, gate, approval state `unavailable: unreviewed`, resolved threads, CI results) and does not merge. Otherwise the gate's merge as `unreviewed` and its close-out belong to `work-issue` §7 (`docs/PROCESS.md` P6 "Gate reviews" step 6, "Unreviewed gate"): hand over rather than merging standalone, recording `unreviewed (<rate limit | review limit | no review after 15 min>)` in the `docs/RUN_LOG.md` row. If CodeRabbit is available, instead
 schedule the next check-in (§4).
 
 ### E. All findings resolved, checks green, and verification passed, but CodeRabbit has not approved yet (gates only)
@@ -289,8 +290,7 @@ your current session:
    On a gate, run the same snapshot for `<R>` as well and take `coderabbit_reviews` from it (`<P>`
    has none); `pending_or_failed` is read from `<P>` (shared head commit).
    When the wakeup notification arrives, go back to §1 and act on the updated state. Repeat until
-   §2 holds (or stop after a reasonable retry limit on stalled checks/rate limits and report to the
-   user).
+   §2 holds (or stop after a reasonable retry limit on stalled checks and report to the user; a CodeRabbit rate limit is never a stop: §3.D).
 3. **Unattended monitoring across sessions (Antigravity App):**
    The owner can configure a persistent `/automation` job that periodically runs `pr-watch` on open
    PRs.

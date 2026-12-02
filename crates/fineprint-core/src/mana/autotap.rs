@@ -71,6 +71,19 @@ impl ManaOutput {
 /// The host lists only abilities it can activate now whose only cost is an optional `{T}`. The
 /// same `(source, ability_id)` may be listed more than once; each entry is one activation
 /// (CR 605.3b, 605.3c).
+///
+/// **Host conventions (CR-018).** An ability whose controller selects one of several outputs is
+/// listed as one entry per selectable output, each with its own ability id and one output;
+/// entries that share one `{T}` set `uses_tap` on each. An entry with more than one output is
+/// preview-only: `PAY_COSTS` carries `(source, ability_id)` and no output, so two solutions that
+/// differ only in the chosen output give the same answer and at most one can be realised. An
+/// ability that can be activated only while its source is untapped but has no `{T}` in its cost
+/// is listed with `uses_tap = true` (it is then never paired with a `{T}` entry of the same
+/// object), or at a lower index than the `{T}` entries of the same object (entries are activated
+/// in ascending index order). A non-tap ability that stays available on a tapped source is listed
+/// with `uses_tap = false`. An ability whose activation, or whose triggered mana abilities, tap
+/// or untap another listed source or add extra mana is outside the submission guarantee of
+/// [`preview_auto_tap`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ManaSource {
     /// The object whose ability this is (CR 106.3).
@@ -80,7 +93,8 @@ pub struct ManaSource {
     /// Whether the source is a snow source, so its mana can pay `{S}` (CR 107.4h).
     pub source_is_snow: bool,
     /// Whether `{T}` is in the ability's cost: two used entries with `uses_tap` that share
-    /// `source` cannot both be activated (CR 118.3).
+    /// `source` cannot both be activated (CR 118.3) (the only availability change the preview
+    /// models).
     pub uses_tap: bool,
     /// The alternatives: one activation produces exactly one of them.
     pub outputs: Vec<ManaOutput>,
@@ -123,7 +137,8 @@ pub struct AutoTapActivation {
     pub source: ObjectId,
     /// The entry's ability identifier, copied from it.
     pub ability_id: String,
-    /// The chosen alternative: an index into the entry's `outputs`.
+    /// The chosen alternative: an index into the entry's `outputs`. The player's choice among
+    /// alternative outputs; `PAY_COSTS` does not carry it (see [`ManaSource`]).
     pub output: usize,
 }
 
@@ -244,7 +259,11 @@ struct Search<'a> {
     exhausted: bool,
     chosen: Vec<(usize, usize)>,
     tapped: Vec<ObjectId>,
+    /// The valid candidates of the current level, ascending by the rank key
+    /// `(wasted, flex, pairs)`, at most `keep` of them.
     found: Vec<Scored>,
+    /// The most candidates retained per level: the caller's `limit` (R12: bounded memory).
+    keep: usize,
 }
 
 impl Search<'_> {
@@ -368,12 +387,41 @@ impl Search<'_> {
         }
         let spent_produced = plan.spent.iter().filter(|&&i| i >= self.pool.len()).count();
         let wasted = solution.produced.len().saturating_sub(spent_produced);
-        self.found.push(Scored {
-            wasted,
-            flex,
-            pairs,
-            solution: AutoTapSolution { plan, ..solution },
-        });
+        // Bounded retention (R12). Proof the result equals the unbounded search: the key
+        // `(wasted, flex, pairs)` is a strict total order on a level's candidates (the
+        // `(index, output)` sequences are distinct), so the best `keep` of a level are independent
+        // of insertion order and equal the first `keep` of the fully sorted level; the result is
+        // the concatenation of the levels truncated to `limit`, so at most `limit` candidates of
+        // any level can reach it; the break test `result.len() >= limit` decides the same way
+        // (sum of min(n_i, limit) >= limit iff sum n_i >= limit); for a smaller limit the result
+        // is a prefix of the larger limit's.
+        if self.found.len() >= self.keep {
+            let worse = self
+                .found
+                .last()
+                .is_none_or(|l| (wasted, flex, &pairs) >= (l.wasted, l.flex, &l.pairs));
+            if worse {
+                return;
+            }
+        }
+        let key = (wasted, flex, &pairs);
+        let pos = match self
+            .found
+            .binary_search_by(|s| (s.wasted, s.flex, &s.pairs).cmp(&key))
+        {
+            Ok(_) => return,
+            Err(pos) => pos,
+        };
+        self.found.insert(
+            pos,
+            Scored {
+                wasted,
+                flex,
+                pairs,
+                solution: AutoTapSolution { plan, ..solution },
+            },
+        );
+        self.found.truncate(self.keep);
     }
 }
 
@@ -389,10 +437,31 @@ impl Search<'_> {
 ///
 /// **Validity.** A candidate is returned only if [`plan_payment`] pays `cost` from
 /// [`AutoTapSolution::pool_after`] (complete payments only, CR 601.2h) and every activation
-/// contributes at least one spent unit. Every solution is therefore accepted when its
-/// activations are answered, in order, as the `mana_abilities` of `PAY_MANA_AND_COSTS`
-/// (`casting::pay_total_cost`). An unpayable cost gives an empty result; a `{0}` cost gives the
-/// one solution with no activations.
+/// contributes at least one spent unit. A solution is therefore a valid preview.
+///
+/// **Submission (conditional).** Answering the activations, in order, as the `mana_abilities` of
+/// one `PAY_MANA_AND_COSTS` request makes `casting::pay_total_cost` (CR-015; CR 601.2g, 605.3a)
+/// spend exactly the units `plan.spent` names in [`AutoTapSolution::pool_after`], only if (a)
+/// every used entry has exactly one output, (b) the host's activation adds exactly that output's
+/// units and costs only the optional `{T}`, (c) the availability of every listed ability changes
+/// during the sequence only through the modelled `{T}` conflict (no listed activation, and no
+/// triggered mana ability it causes, makes another listed ability unavailable by other means;
+/// CR 602.5, 118.3, 605.3b, 605.4a) and (d) no activation adds mana beyond its output.
+/// Otherwise payment skips an activation that is no longer available (CR 118.3c) and the cast
+/// rolls back, or spends other units. See CR-018 and [`ManaSource`].
+///
+/// The follow-up request exists only after an answer that activated at least one ability; the
+/// plain or auto-pay answer to it closes the window and pays. A solution with no activations
+/// (the pool already pays) answered as an empty `mana_abilities` closes the window with that
+/// answer and pays, and no follow-up request follows. A cost with a zero mana component opens no
+/// `PAY_MANA_AND_COSTS` window at all.
+///
+/// This covers the mana spend only. Other locked costs, including Phyrexian life (a failed life
+/// payment rolls the cast back), can still roll the cast back, so a caller must not treat the
+/// preview as a prediction that the cast succeeds.
+///
+/// An unpayable cost gives an empty result; a `{0}` cost gives the one solution with no
+/// activations.
 ///
 /// **Rank.** Ascending by K1 the number of activations, K2 the produced units left unspent, K3
 /// the sum over the activations of the number of distinct mana types the entry could make
@@ -498,6 +567,7 @@ pub fn preview_auto_tap(
         chosen: Vec::new(),
         tapped: Vec::new(),
         found: Vec::new(),
+        keep: limit,
     };
     let mut result: Vec<AutoTapSolution> = Vec::new();
     let mut reach = pool_useful;
@@ -511,8 +581,8 @@ pub fn preview_auto_tap(
             continue;
         }
         search.walk(0, level);
-        let mut level_found = core::mem::take(&mut search.found);
-        level_found.sort_by(|a, b| (a.wasted, a.flex, &a.pairs).cmp(&(b.wasted, b.flex, &b.pairs)));
+        // `found` is already sorted by the rank key (see `Search::evaluate`).
+        let level_found = core::mem::take(&mut search.found);
         result.extend(level_found.into_iter().map(|s| s.solution));
         if result.len() >= limit || search.exhausted {
             break;
@@ -1031,11 +1101,140 @@ mod tests {
             chosen: Vec::new(),
             tapped: Vec::new(),
             found: Vec::new(),
+            keep: MAX_SOLUTIONS,
         };
         search.walk(0, 5);
         assert!(search.exhausted);
         assert_eq!(search.evaluations, SEARCH_BUDGET);
-        assert_eq!(search.found.len(), SEARCH_BUDGET);
+        assert_eq!(search.found.len(), MAX_SOLUTIONS);
+        let keys: Vec<_> = search
+            .found
+            .iter()
+            .map(|s| (s.wasted, s.flex, s.pairs.clone()))
+            .collect();
+        assert!(keys.windows(2).all(|w| w[0] < w[1]));
+        // The lexicographically first 5-subsets of 0..64, output 0.
+        let mut expect: Vec<Vec<(usize, usize)>> = Vec::new();
+        'outer: for a in 0..64usize {
+            for b in a + 1..64 {
+                for c in b + 1..64 {
+                    for d in c + 1..64 {
+                        for e in d + 1..64 {
+                            expect.push([a, b, c, d, e].iter().map(|&i| (i, 0)).collect());
+                            if expect.len() == MAX_SOLUTIONS {
+                                break 'outer;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let got: Vec<_> = search.found.iter().map(|s| s.pairs.clone()).collect();
+        assert_eq!(got, expect);
+        assert_eq!(got[0], vec![(0, 0), (1, 0), (2, 0), (3, 0), (4, 0)]);
+    }
+
+    /// A search over every entry of `sources` (all outputs usable) with retention `keep`.
+    fn search_for<'a>(
+        pool: &'a ManaPool,
+        sources: &'a [ManaSource],
+        c: &'a ManaComponent,
+        p: &'a SpendPurpose,
+        keep: usize,
+    ) -> Search<'a> {
+        Search {
+            pool,
+            sources,
+            cost: c,
+            purpose: p,
+            entries: sources
+                .iter()
+                .enumerate()
+                .map(|(index, e)| {
+                    let mut types: Vec<ManaType> = e
+                        .outputs
+                        .iter()
+                        .flat_map(|x| x.types.iter().copied())
+                        .collect();
+                    types.sort();
+                    types.dedup();
+                    Entry {
+                        index,
+                        outputs: (0..e.outputs.len()).collect(),
+                        flex: types.len(),
+                    }
+                })
+                .collect(),
+            evaluations: 0,
+            exhausted: false,
+            chosen: Vec::new(),
+            tapped: Vec::new(),
+            found: Vec::new(),
+            keep,
+        }
+    }
+
+    /// REQ-API-002, R12: the bounded list for `keep` is the first `keep` of the unbounded,
+    /// fully ranked list, on inputs with rank ties, several outputs and a `uses_tap` conflict.
+    #[test]
+    fn req_api_002_search_retention_matches_full_sort() {
+        let ties: Vec<ManaSource> = (0..6).map(|i| src(i, &[&[Red]])).collect();
+        let multi: Vec<ManaSource> = (0..4)
+            .map(|i| src(i, &[&[Red], &[Green], &[Red, Green]]))
+            .collect();
+        let tapped = vec![
+            src(1, &[&[Red]]).taps(),
+            src(1, &[&[Green]]).taps(),
+            src(2, &[&[Red]]).taps(),
+            src(3, &[&[Green], &[Red]]),
+        ];
+        let c = cost(|c| c.generic = 2);
+        let p = any();
+        let pool = ManaPool::new();
+        for sources in [&ties, &multi, &tapped] {
+            for level in 0..=3 {
+                let mut full = search_for(&pool, sources, &c, &p, usize::MAX);
+                full.walk(0, level);
+                assert!(
+                    full.found
+                        .windows(2)
+                        .all(|w| (w[0].wasted, w[0].flex, &w[0].pairs)
+                            < (w[1].wasted, w[1].flex, &w[1].pairs))
+                );
+                let all: Vec<_> = full.found.iter().map(|x| x.pairs.clone()).collect();
+                for keep in [1, 2, 3, 7, usize::MAX] {
+                    let mut b = search_for(&pool, sources, &c, &p, keep);
+                    b.walk(0, level);
+                    let got: Vec<_> = b.found.iter().map(|x| x.pairs.clone()).collect();
+                    assert_eq!(got[..], all[..all.len().min(keep)]);
+                    assert_eq!(b.evaluations, full.evaluations);
+                }
+            }
+        }
+    }
+
+    /// REQ-API-002, R12: 64 entries with one red and two green each and a cost of five red
+    /// exhaust the budget while retaining at most `MAX_SOLUTIONS` candidates.
+    #[test]
+    fn req_api_002_search_memory_shaped_input_is_bounded() {
+        let sources: Vec<ManaSource> = (0..MAX_SOURCES as u64)
+            .map(|i| src(i, &[&[Red, Green, Green]]))
+            .collect();
+        let c = cost(|c| c.red = 5);
+        let p = any();
+        let pool = ManaPool::new();
+        let mut search = search_for(&pool, &sources, &c, &p, MAX_SOLUTIONS);
+        search.walk(0, 5);
+        assert!(search.exhausted);
+        assert_eq!(search.evaluations, SEARCH_BUDGET);
+        assert!(search.found.len() <= MAX_SOLUTIONS);
+        let sols = preview_auto_tap(&pool, &sources, &c, &p, MAX_SOLUTIONS);
+        assert_eq!(sols.len(), MAX_SOLUTIONS);
+        for s in &sols {
+            assert_accepted(&pool, s, &c, &p);
+        }
+        let ps = all_pairs(&sols);
+        assert!(ps.windows(2).all(|w| w[0] < w[1]));
     }
 
     // -----------------------------------------------------------------------------------------

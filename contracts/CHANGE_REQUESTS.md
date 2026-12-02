@@ -71,7 +71,7 @@ Consumers affected: events executor (`events/exec.rs`), trigger normalizer (`tri
 replacement bus kind mapping (`replacement/types.rs`), replay and state-hash goldens.
 
 ## CR-005 — State model and canonical state hash: layers in GameState
-Requested by: #183 FP-144   Kind: breaking   Status: open
+Requested by: #183 FP-144   Kind: breaking   Status: merged (#243)
 Change: the placeholder type `state::EffectRegistry` (and its `is_empty`) is removed, with no
 compatibility alias. `GameState` stores the real `layers::ContinuousEffects`, the
 `layers::TimestampLedger` and the links `BTreeMap<EffectId, state::GeneratingAbility>` (new type
@@ -105,6 +105,10 @@ state, hashed and replayed); REQ-LAYER-002 existence (CR 613.8a): each static (a
 linked to the ability on its source that generates it.
 Consumers affected: fineprint-core state and txn; golden state hashes; bindings and replay format
 (not yet implemented); #184, #186, #193.
+Process note: the contract change and its implementation merged together in #243 (phase 04)
+without a separate contract-only PR, and #243 is not a phase boundary. It is recorded as merged and
+ratified by the phase 06 gate review (a phase boundary, docs/DECISIONS.md "Gate 06-turn F30 — CR-005
+recorded as merged"), as the phase 02 gate did for CR-002 and CR-003.
 
 ## CR-006 — Card DSL (SRS 14.4.3): optional "defines" on layer-4 CHAR modifications
 Requested by: #198 FP-151   Kind: additive   Status: open
@@ -186,19 +190,19 @@ the stored controller until they forward it; that is a follow-up (those files be
 unit, #209).
 
 ## CR-009 — SBA perform (REQ-SBA-001, REQ-REPL-*): `post_batch` is also called before each Prevent follow-up batch
-Requested by: #50 gate 06-turn (round 2, R1; change made by round 1, F6/F13)   Kind: breaking   Status: open
-Change: `sba::perform_all_relayered` and `sba::perform_all_post_batch` now call their `post_batch` provider, besides the single call after the batch for retained zero-defense battles, once before each `Prevent` follow-up batch of the pass's batch (through `replacement::process_batch_refreshing`), so the follow-up batch is resolved and executed with characteristics evaluated from the inputs it supplies. A pass with a prevention follow-up and no retained battle therefore calls it, where it was called at most once and only for a retained battle before. `sba::perform_all` is unchanged (follow-ups use the pre-pass provider). No signature or type changes. Breaking: merges only between phases (R2); requested at the phase 06-turn boundary by its gate review (PR #280). The implementation lands with the gate issue PR #279 after this contract-only PR.
+Requested by: #50 gate 06-turn (round 2, R1; change made by round 1, F6/F13)   Kind: breaking   Status: merged (#284)
+Change: `sba::perform_all_relayered` and `sba::perform_all_post_batch` now call their `post_batch` provider, besides the single call after the batch for retained zero-defense battles, once before each `Prevent` follow-up batch of the pass's batch (through `replacement::process_batch_refreshing`), so the follow-up batch is resolved and executed with characteristics evaluated from the inputs it supplies. A pass with a prevention follow-up and no retained battle therefore calls it, where it was called at most once and only for a retained battle before. `sba::perform_all` is unchanged (follow-ups use the pre-pass provider). No signature or type changes. Breaking: requested at the phase 06-turn boundary by its gate review (PR #280) and merged between phases (R2) as the contract-only PR #284; the implementation lands with the gate issue PR #279.
 Why: REQ-LAYER-001 (CR 613.1b), REQ-REPL-* (CR 616.1), REQ-CORE-003 (CR 603.10a): follow-up batches must see the state the previous batch left. Gate 06-turn F6/F13.
 Consumers affected: every caller of the two entry points whose `post_batch` is not a pure function of its context or counts its calls (it must remain pure, R3); none in-tree besides tests.
 
 ## CR-010 — MulliganDecision payload validator (REQ-NET-003): TAKE_MULLIGAN rejected on the final request
-Requested by: #50 gate 06-turn (round 2, R8)   Kind: breaking   Status: open
-Change: `PendingChoiceRequest::validate_response` (choice/request.rs) now rejects `TAKE_MULLIGAN` for a `MULLIGAN_DECISION` payload whose `to_bottom` is at least the hand size (the last mulligan: the whole hand goes on the bottom, CR 103.5). Before, every non-KEEP_HAND answer passed the payload check and the game-start procedure rejected TAKE_MULLIGAN afterwards. The payload fields, canonical encoding, wire names and `ValidatorRule` are unchanged. Breaking: merges only between phases (R2); requested at the phase 06-turn boundary by its gate review (PR #280). The implementation lands with the gate issue PR #279 after this contract-only PR.
+Requested by: #50 gate 06-turn (round 2, R8)   Kind: breaking   Status: merged (#284)
+Change: `PendingChoiceRequest::validate_response` (choice/request.rs) now rejects `TAKE_MULLIGAN` for a `MULLIGAN_DECISION` payload whose `to_bottom` is at least the hand size (the last mulligan: the whole hand goes on the bottom, CR 103.5). Before, every non-KEEP_HAND answer passed the payload check and the game-start procedure rejected TAKE_MULLIGAN afterwards. The payload fields, canonical encoding, wire names and `ValidatorRule` are unchanged. Breaking: requested at the phase 06-turn boundary by its gate review (PR #280) and merged between phases (R2) as the contract-only PR #284; the implementation lands with the gate issue PR #279.
 Why: REQ-NET-003 (the request describes the legal answers); gate 06-turn F86/R8.
 Consumers affected: any client or host that submitted TAKE_MULLIGAN on the final request (it was a procedure error at the next replay; it is now a submit-time rejection). No signature changes.
 
 ## CR-011 — CastState (REQ-CAST-001): hybrid and Phyrexian symbol slots follow the chosen costs
-Requested by: #50 gate 06-turn (round 5, CodeRabbit thread 4718412739)   Kind: additive   Status: open
+Requested by: #50 gate 06-turn (round 5, CodeRabbit thread 4718412739)   Kind: additive   Status: merged (#286)
 Change: new provided method on `casting::CastState`:
 `fn symbol_slots(&self, req: &CastRequest, modes: &[u32], costs: &CostChoice) -> Vec<Vec<String>>`
 (one option list per hybrid or Phyrexian symbol of the costs that WILL BE PAID once `modes` and
@@ -227,7 +231,7 @@ Consumers affected: every `CastState` implementor (source-compatible: the method
 `CHOOSE_COSTS_AND_X` requests (no replay with such a request exists: no integrating host yet).
 
 ## CR-012 — CastState (REQ-CAST-001): mode legality probes the cost choices
-Requested by: #50 gate 06-turn (round 5, CodeRabbit thread 4718412705)   Kind: additive   Status: open
+Requested by: #50 gate 06-turn (round 5, CodeRabbit thread 4718412705)   Kind: additive   Status: merged (#286)
 Change: no signature or type changes. `casting::announce` decides whether a mode (an original
 index `m`) is offered by probing the host: for the normal cost and for each alternative cost `i` of
 `cost_spec(req, &[m])`, combined with additional-cost subsets (every subset when the spec lists at
@@ -249,7 +253,7 @@ removed (and the cast rolled back with `NoLegalMode` when it was the only mode).
 Consumers affected: `casting::announce`; `CastState::target_slots` implementors (extra calls only).
 
 ## CR-013 — CastState (REQ-CAST-001): mode legality probes every additional-cost subset within a budget (amends CR-012)
-Requested by: #50 gate 06-turn (round 6, CodeRabbit thread 4718412705 re-opened)   Kind: additive   Status: open
+Requested by: #50 gate 06-turn (round 6, CodeRabbit thread 4718412705 re-opened)   Kind: additive   Status: merged (#287)
 Change: no signature or type changes. Amends the probe set of CR-012. `casting::announce` probes the host
 for a mode (original index `m`) over the Cartesian product of {the normal cost, each alternative cost
 `i` of `cost_spec(req, &[m])`} and EVERY subset of the additional costs of that spec (ascending
@@ -282,7 +286,7 @@ mode before the costs are chosen, instead of at most 64 per alternative); the sp
 the omission.
 
 ## CR-014 — CastState (REQ-CAST-001): mode legality probes X (amends CR-012 and CR-013)
-Requested by: #50 gate 06-turn (round 7, CodeRabbit thread 4720021411 and re-opened thread 4718412705)   Kind: additive   Status: open
+Requested by: #50 gate 06-turn (round 7, CodeRabbit thread 4720021411 and re-opened thread 4718412705)   Kind: additive   Status: merged (#289)
 Change: no signature or type changes. Amends the probe set of CR-013: X is a probed dimension. For a
 mode (original index `m`), `casting::announce` probes the host over the Cartesian product of {the
 normal cost, each alternative cost `i` of `cost_spec(req, &[m])`} (outermost), EVERY subset of the
@@ -323,7 +327,7 @@ mode before the costs are chosen, now including calls with different `x`); the u
 asserted a single low-end X probe.
 
 ## CR-015 — PAY_MANA_AND_COSTS (REQ-CAST-001): the mana-ability window is asked again after each answer that activates abilities
-Requested by: #50 gate 06-turn (round 7, CodeRabbit thread 4720021419)   Kind: additive   Status: open
+Requested by: #50 gate 06-turn (round 7, CodeRabbit thread 4720021419)   Kind: additive   Status: merged (#289)
 Change: no type, field, `ValidatorRule`, validator or canonical-encoding change (`ChoicePayload::PayManaAndCosts`
 and `ChoiceResponse::PayCosts` are unchanged); only the request SEQUENCE of step 7 changes, as CR-011
 changed the sequence of CHOOSE_COSTS_AND_X. `casting::pay_total_cost` asks PAY_MANA_AND_COSTS one or more
@@ -361,7 +365,7 @@ activates abilities is now followed by another request; no replay with such a re
 integrating host yet).
 
 ## CR-016 — PayState (REQ-CAST-001, REQ-CORE-005): the host reports which pool units the last mana-ability activation removed
-Requested by: #50 gate 06-turn (round 7, CodeRabbit thread 4720021426 and comment 4720082538)   Kind: additive   Status: open
+Requested by: #50 gate 06-turn (round 7, CodeRabbit thread 4720021426 and comment 4720082538)   Kind: additive   Status: merged (#289)
 Change: new provided method on `casting::PayState`:
 `fn last_activation_removed(&self, player: PlayerId) -> Option<Vec<usize>>`, default `None`.
 After a successful `activate_mana_ability(player, ..)`, `Some(v)` lists every unit of
@@ -396,3 +400,128 @@ blast radius); inference only (relies on host invariants the contract did not st
 Consumers affected: `casting::pay::probe_activations`; every `PayState` implementor (source-compatible: the
 method is provided; hosts that spend and reproduce equal units, or remove other than the lowest-index equal
 unit, must override it).
+
+## CR-017 — PAY_MANA_AND_COSTS (REQ-CAST-001, REQ-CORE-005): CANCEL_AND_ROLLBACK after an activating round keeps the durable activations (amends CR-015)
+Requested by: #50 gate 06-turn (round 8, CodeRabbit thread 4761871975)   Kind: additive   Status: merged (#293)
+Change: no type, field, `ValidatorRule`, validator or canonical-encoding change; only the request
+SEQUENCE semantics of CANCEL_AND_ROLLBACK in the step-7 window of CR-015 change. CR-015 says that
+CANCEL_AND_ROLLBACK "reverses the cast; nothing has changed in the real state". That holds only for a
+cancel in the FIRST request of the window (no ability listed by an earlier answer): that cancel stays an
+exact rollback to the cast checkpoint. A cancel in a LATER request (at least one earlier answer of the
+window listed an ability) first activates for real the concatenation of the abilities listed by the
+earlier answers, in order, by the same procedure that ends a window without a cancel (availability
+checked at each activation, each activation in its own nested checkpoint, the CR 734.1
+dependent-activation probe over the whole concatenation), and then reverses the cast (CR 734.1): the
+spell and the non-durable activations are reversed with it; a library-touching activation, and every
+activation whose mana a kept activation spent, stays, exactly as when the cast is reversed at step 8 or
+step 9. The outcome is unchanged (`PayOutcome::Cancelled`, `PayStopReason::Cancelled`); its state hash
+is the checkpoint's with the durable activations carried over. The 256-request cap, the membership
+check and the rest of CR-015 are unchanged.
+Why: REQ-CORE-005, SRS 2.5(b): "Mana abilities in category (b) SHALL be committed as their own
+sub-transactions, so that rolling back the outer action leaves them in place." and CR 734.1 (last
+sentence): "Players may not reverse actions that moved cards to a library, moved cards from a library to
+any zone other than the stack, caused a library to be shuffled, or caused cards from a library to be
+revealed." The engine models CANCEL_AND_ROLLBACK as a CR 734.1 reversal (SRS 11 lists it as an answer of
+PAY_MANA_AND_COSTS; the CR itself has no player-initiated cancel of a cast, so the SRS routing decides).
+Mana abilities resolve immediately (CR 605.3b: "...it resolves immediately after it is activated."), so
+the library action of an earlier round has already happened when the player backs out. Before this
+change the same library-touching activation survived when the cast was reversed at step 8 (not payable)
+but was lost when the player cancelled in a later request of the window: the outcome depended on how the
+cast was reversed. Alternatives rejected: activating each round for real (nested open checkpoints,
+rejected in docs/DECISIONS.md "#54 FP-052 - SRS 2.5 category (b)..."); forbidding a cancel after an
+activating round (removes an answer the SRS table lists for every request); leaving the cancel as an
+exact rollback (violates the SRS 2.5(b) SHALL). Gate 06-turn round 8.
+Consumers affected: `casting::pay` and its unit and spec tests (`req_core_005_window_cancel_in_second_request`
+encoded the old behaviour); every client of PAY_MANA_AND_COSTS (no integrating host and no replay with
+such a request exists yet).
+
+## CR-018 — mana::preview_auto_tap (REQ-API-002, REQ-CAST-001): the submission guarantee and the input contract (documentation narrowing; amends the FP-053 docs)
+Requested by: #50 gate 06-turn (round 8, CodeRabbit threads 4761871993, 4761872017, 4761872082, 4761872158)   Kind: additive (documentation only: no signature, type or behaviour changes; it removes a guarantee the code never met, and no production caller or host exists)   Status: merged (#293)
+Change: `preview_auto_tap`, `ManaSource`, `AutoTapActivation`, `AutoTapSolution` and every result are
+unchanged. The documented guarantee "every solution is accepted when its activations are answered, in
+order, as the `mana_abilities` of PAY_MANA_AND_COSTS" is replaced by the following (in the docs of
+`preview_auto_tap`, `ManaSource`, `AutoTapActivation::output` and the `mana` module).
+1. VALIDITY (unchanged, always true): a returned solution is one for which `plan_payment` pays the cost
+   from `AutoTapSolution::pool_after`, and every activation contributes a spent unit. The solution is a
+   preview.
+2. SUBMISSION (conditional): when the activations are answered, in order, as the `mana_abilities` of one
+   PAY_MANA_AND_COSTS request, followed by the follow-up request of CR-015 (an answer that activates an
+   ability is followed by a new request; the plain or auto-pay answer to it closes the window and pays),
+   `casting::pay_total_cost` commits and spends exactly the units `plan.spent` names in `pool_after`,
+   PROVIDED all of these hold: (a) every used entry has exactly one output (`outputs.len() == 1`);
+   (b) the host's activation adds exactly the units of that output and has no other cost than the
+   optional `{T}` that `uses_tap` says; (c) the availability of every listed ability changes during the
+   sequence only through the modelled `{T}` conflict: no listed activation, and no triggered mana
+   ability it causes, makes another listed ability unavailable (or newly available) by any other means;
+   (d) no activation or triggered mana ability adds mana beyond its output. When a condition fails the
+   solution is still VALID (point 1) but payment may skip an activation that is no longer available
+   (CR 118.3c) so the cast rolls back (CR 734.1), or spend other units.
+3. HOST CONVENTIONS. (i) An ability whose controller selects one of several outputs is exposed as one
+   `ManaSource` per selectable output, each with its own ability id and one output; entries that share
+   one `{T}` (one object) set `uses_tap` on each, so one solution never uses two of them. An entry with
+   more than one output is PREVIEW-ONLY: `PAY_COSTS` carries `(source, ability_id)` and no output, and
+   `PayState::activate_mana_ability(player, source, ability_id)` has no output parameter, so two
+   solutions that differ only in the chosen output give the identical answer and at most one of them can
+   be realised. (ii) An ability that "can be activated only while its source is untapped" but has no
+   `{T}` in its cost is listed with `uses_tap = true` (conservative: it is never paired with a `{T}`
+   entry of the same object, so the guarantee holds; only the order "that ability first, then the `{T}`
+   ability" is lost), or is listed at a lower index than the `{T}` entries of the same object (entries
+   are activated in ascending index order). A non-tap ability that stays available on a tapped source
+   is still listed with `uses_tap = false`. (iii) An ability whose activation (or whose triggered mana
+   abilities) taps, untaps or otherwise changes another listed source, or adds extra mana, is outside
+   point 2.
+Why: REQ-API-002, REQ-CAST-001 (SRS 7.1 step 7). Activations are separate (CR 605.3b: "...it resolves
+immediately after it is activated."; CR 605.4a: "...it resolves immediately after the mana ability that
+triggered it, without waiting for priority."), so each is checked against the state the earlier ones
+left: CR 602.5 "A player can’t begin to activate an ability that’s prohibited from being activated." and
+CR 118.3 "...a permanent that’s already tapped can’t be tapped to pay a cost.". The solver models only
+the `{T}` conflict between listed entries (docs/DECISIONS.md "#55 FP-053 - auto-tap scope" already
+excludes other activation costs). The choice among alternative outputs is the controller's, made as the
+mana ability resolves, immediately after activation (CR 608.2d, first sentence: "If an effect of a spell
+or ability offers any choices other than choices already made as part of casting the spell, activating
+the ability, or otherwise putting the spell or ability on the stack, the player announces these while
+applying the effect."); the CR does not say how that choice travels in the payment protocol, so this is a
+protocol gap, not a CR violation. Alternatives rejected for this gate, filed as the work-unit issue #292 (FP-182) "Mana
+payment: carry a chosen mana-ability output through PAY_MANA_AND_COSTS and add a state-checked auto-tap
+preview" (non-blocking; its first deliverable is the contract entry): (1) an output field in
+`ChoiceResponse::PayCosts` (breaking: canonical and wire encoding, validator, every binding; between
+phases only) or a follow-up CHOOSE_OPTION_OR_VALUE request per multi-output activation (sequence change
+plus new `PayState` methods); (2) a `requires_untapped`-style field on `ManaSource` (breaking: public-field
+struct); (3) an additive `preview_auto_tap_on<S: PayState>` that simulates each solution on a clone of the
+host state and keeps only those that commit. Gate 06-turn round 8.
+Consumers affected: none in the tree (no production `PayState` host and no production caller of
+`preview_auto_tap` exist; the facade unit FP-080 maps the session onto it later). The acceptance property
+test host (`spec_mana_autotap_property.rs`) now derives each activation's units from `(source,
+ability_id)` only.
+
+## CR-019 — mana::preview_auto_tap (REQ-API-002, REQ-CAST-001): the submission guarantee covers the mana spend only (documentation narrowing; amends CR-018 point 2)
+Requested by: #50 gate 06-turn (round 9, CodeRabbit thread 4762813031)   Kind: additive (documentation only: no signature, type or behaviour changes; it removes a guarantee `casting::pay_total_cost` never met, and no production caller or host exists)   Status: merged (#294)
+Change: `preview_auto_tap`, `ManaSource`, `AutoTapActivation`, `AutoTapSolution`,
+`casting::pay_total_cost` and every result are unchanged. CR-018 point 2 is amended; points 1 and 3 and
+the rest of CR-018 are unchanged. In point 2 the words "`casting::pay_total_cost` commits and spends
+exactly the units `plan.spent` names in `pool_after`, PROVIDED all of these hold" are replaced by
+"`casting::pay_total_cost` spends exactly the units `plan.spent` names in `pool_after` (the mana spend of
+the payment), PROVIDED all of these hold", and this sentence is added at the end of point 2: "The
+guarantee covers the mana spend only. It does not say the cast succeeds: the other locked costs of the
+same payment (including the Phyrexian life payment, whose failure rolls the cast back, and every other
+cost item) can still fail and roll the cast back (CR 734.1), exactly as when a condition (a)-(d) fails."
+Conditions (a)-(d) and their consequence ("payment may skip an activation that is no longer available (CR
+118.3c) so the cast rolls back (CR 734.1), or spend other units") are unchanged. The docs of
+`preview_auto_tap` and the `mana` module carry the same scope (the `preview_auto_tap` docs already do:
+"This covers the mana spend only. Other locked costs, including Phyrexian life (a failed life payment
+rolls the cast back), can still roll the cast back, so a caller must not treat the preview as a
+prediction that the cast succeeds."). A solution is still only a preview; the guarantee of CR-018 point 1
+(validity) is unchanged.
+Why: REQ-API-002, REQ-CAST-001 (SRS 7.1 steps 7-9). In `casting::pay_total_cost` the mana plan exists
+first (CR 601.2h, 118.3: no partial payment), then the Phyrexian life is paid (CR 118.3b) and, after the
+mana is spent, the remaining cost items are paid; a failure of the life payment or of any of those items
+rolls the cast back (`PayStopReason::UnpayableMana`) whatever the activations did. "Commits" in CR-018
+point 2 therefore overstated what conditions (a)-(d) imply; they bound only what the mana spend is. Found
+by CodeRabbit as a follow-up to the round 9 reply on CR-018 (threads 4762813031, reply 4763188772).
+Alternatives rejected: extending (a)-(d) to include "the other locked costs are payable" (the auto-tap
+solver and its `ManaSource` input have no view of life totals or the other cost items; that is the
+facade's check, and it would make the preview depend on state it never receives); leaving the contract as
+is (the docs and the contract would disagree). Gate 06-turn round 9.
+Consumers affected: none in the tree (documentation only; the `preview_auto_tap` docs and the acceptance
+property test, `spec_mana_autotap_property.rs`, already match: its host has no life or other cost items);
+the facade unit FP-080 maps the session onto the preview later.

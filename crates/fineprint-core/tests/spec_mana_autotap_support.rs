@@ -426,7 +426,8 @@ impl Rng {
     }
 
     /// Up to `max_entries` entries with 0-2 outputs each (rarely 0); sources collide often so
-    /// the `{T}` rule matters; one in four entries repeats an earlier listing exactly.
+    /// the `{T}` rule matters; one in four entries repeats an earlier listing exactly. Every
+    /// `(source, ability_id)` key has one `uses_tap` value, derived from the key.
     pub fn sources(&mut self, max_entries: usize) -> Vec<ManaSource> {
         let n = self.idx(max_entries + 1);
         let mut v: Vec<ManaSource> = Vec::new();
@@ -439,12 +440,16 @@ impl Rng {
             }
             let outputs_n = if self.one_in(15) { 0 } else { 1 + self.idx(2) };
             let outputs = (0..outputs_n).map(|_| self.output()).collect();
-            let id = ["test.ability_a", "test.ability_b"][self.idx(2)];
-            let mut s = ManaSource::new(obj(1 + self.below(4)), id, outputs);
+            let id_index = self.idx(2);
+            let id = ["test.ability_a", "test.ability_b"][id_index];
+            let source = 1 + self.below(4);
+            let mut s = ManaSource::new(obj(source), id, outputs);
             if self.one_in(4) {
                 s = s.snow();
             }
-            if self.one_in(2) {
+            // The {T} cost belongs to the ability, so one `(source, ability_id)` key always gets
+            // one flag, derived from the key (CR 118.3; CodeRabbit thread 4761872101).
+            if (source + id_index as u64).is_multiple_of(2) {
                 s = s.taps();
             }
             v.push(s);
