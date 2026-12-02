@@ -11755,3 +11755,11 @@ inputs inside the exact range only.
 **Rationale.** Inside the exact range, the result is the reference list truncated to
 `min(n, 32)` (requirement 10), so a short list must already be complete.
 **Alternatives.** Asserting the prefix relation alone.
+
+## gate 06-turn round 9 follow-up - preview_auto_tap: the submission guarantee covers the mana spend only (CR-019)
+
+Work item gate9 follow-up, thread 4762813031.
+
+**Decision.** CR-018 point 2 guarantees that submitting a solution's activations makes `casting::pay_total_cost` spend exactly the units `plan.spent` names, under conditions (a)-(d). It does not guarantee that the cast commits: the Phyrexian life payment and the other locked cost items can still fail and roll the cast back (CR 734.1). CR-019 amends the wording; the `preview_auto_tap` docs already say so. The earlier wording "is accepted and spends exactly" in "gate 06-turn round 8 - preview_auto_tap: the submission guarantee is limited to what payment can realise (CR-018)" is superseded in this respect.
+**Rationale.** `pay_total_cost` rolls back on a failed life payment or a failed cost item after the mana plan exists (casting/pay.rs), independent of the activations. The solver sees neither life totals nor the other cost items, so it cannot extend the guarantee.
+**Alternatives.** Add "other costs payable" as a condition (rejected: the preview has no such input); leave the wording (rejected: contract and docs disagree).
