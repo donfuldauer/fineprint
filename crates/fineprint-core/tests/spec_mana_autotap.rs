@@ -846,3 +846,36 @@ fn req_api_002_max_sources_boundary() {
         .is_empty()
     );
 }
+
+/// REQ-API-002, REQ-CORE-006 (thread 4761872005: bounded candidate retention, result-identical):
+/// 64 entries from 64 distinct objects, each one output of `{R}{G}{G}` with no `{T}`, cost five
+/// `{R}` from an empty pool: the result has exactly `MAX_SOLUTIONS` solutions, every one valid
+/// and strictly ranked, identical on a second call, and the results for limits 1, 5 and 17 are
+/// prefixes of it. Which solutions are returned is NOT asserted: past the exact range only
+/// validity is guaranteed (docs/DECISIONS.md "#55 FP-053 tester - Budget-limited inputs assert
+/// validity only"). No wall-clock assertion (R7).
+#[test]
+fn req_api_002_large_entry_count_result_is_bounded_valid_and_prefix_stable() {
+    // CR 601.2h, CR 605.3b
+    let sources: Vec<ManaSource> = (0..64).map(|i| entry(i + 1, A, &[R, G, G])).collect();
+    assert_eq!(sources.len(), MAX_SOURCES);
+    let pool = ManaPool::default();
+    let p = any_purpose();
+    let cost = reds(5);
+    let sols = preview_auto_tap(&pool, &sources, &cost, &p, MAX_SOLUTIONS);
+    assert_eq!(sols.len(), MAX_SOLUTIONS);
+    assert_all_valid(&pool, &sources, &cost, &p, &sols);
+    assert_ranked(&pool, &sources, &sols);
+    for s in &sols {
+        assert_eq!(s.activations.len(), 5, "five red units need five entries");
+    }
+    assert_eq!(
+        sols,
+        preview_auto_tap(&pool, &sources, &cost, &p, MAX_SOLUTIONS),
+        "deterministic"
+    );
+    for n in [1, 5, 17] {
+        let short = preview_auto_tap(&pool, &sources, &cost, &p, n);
+        assert_eq!(short.as_slice(), &sols[..n], "limit {n} is a prefix");
+    }
+}

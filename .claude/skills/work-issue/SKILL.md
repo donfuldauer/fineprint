@@ -275,11 +275,11 @@ P7 failure policy. Three failed attempts plus one tier-up attempt → mark the i
        unfixed security issue (including any redaction or forking leak) or a verified unfixed
        correctness defect.
      - Batch fix commits, push once per round, re-run `work-verifier`, then post
-       `@coderabbitai review` on the review PR; at most one re-ask per head if it does not
-       review it.
+       `@coderabbitai review` on the review PR: that is the one request for the head (one
+       request per head in total).
      - **CodeRabbit rate-limited or unavailable** (it reports a rate, review, usage or plan limit,
        or a paused, skipped or failed review, or it has not reviewed the head 15 minutes after the
-       push and one re-ask): ask at most once per head and never after a rate-limit notice; do not
+       one request for that head): one request per head in total and none after a rate-limit notice; do not
        wait out the quota, sleep-poll or schedule check-ins for it, and never stop or ask a person.
        Disposition and resolve the threads it already posted, then merge the gate as `unreviewed`
        (P6 "Gate reviews" step 6, "Unreviewed gate"; the RUN_LOG row records the reason) and
@@ -338,8 +338,8 @@ included):
 4. Remove `in-progress` from the issue if it is still present (it closes through `Closes #<N>`),
    and delete (or edit to `Released: merged in PR #<P>`) this session's claim comment.
    For a gate issue, also close every gate review PR without merging (comment with the merge
-   commit), tag the merge commit `reviewed/<gate>` (and `phase-<NN>-green` for a phase gate),
-   push the tags, and delete `review-base/<gate>` and any `review/<gate>-*` branches.
+   commit), tag the merge commit `reviewed/<gate>` only when CodeRabbit reviewed the gate (never when it
+   merged as `unreviewed`) and `phase-<NN>-green` for a phase gate, push the tags, and delete `review-base/<gate>` and any `review/<gate>-*` branches.
 5. Remove the issue's worktree from the main checkout (if a worktree was used):
    `git worktree remove ../fineprint-issue-<N>`.
 6. Tell the user: what merged, the PR link, the issues it unblocked, and the next ready issues

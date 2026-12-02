@@ -371,7 +371,7 @@ the previous gate review:
    leak through redaction or determinized forking, R12) or a verified correctness defect that is
    not yet fixed. A person is never asked to resolve a thread.
 5. **Re-review.** Batch fix commits locally and push once per round, then post
-   `@coderabbitai review` on the review PR. Merging `main` into the gate branch (to stay up to
+   `@coderabbitai review` on the review PR (the one request for that head). Merging `main` into the gate branch (to stay up to
    date) brings in whatever else merged meanwhile, which CodeRabbit then reviews too. If
    CodeRabbit has not reviewed the head commit, follow "CodeRabbit unavailable" below. When every
    other condition holds and CodeRabbit's approval is all that is missing, post
@@ -380,8 +380,10 @@ the previous gate review:
    **CodeRabbit unavailable.** CodeRabbit is never waited on past its limits. It is
    unavailable for the head when it reports a rate limit, a review, usage or plan limit, or that
    the review was paused, skipped or failed (and has not reviewed that head since), or when it has
-   not reviewed the head 15 minutes after the push and one re-ask. Ask at most once per head
-   (`@coderabbitai review`), and not at all after a rate-limit notice (asking only spends quota);
+   not reviewed the head 15 minutes after the one request for that head (the initial
+   `@coderabbitai full review` of step 2, or the `@coderabbitai review` posted after a fix push;
+   after a push, post it first if none has been posted for the head). Post one request per head
+   in total, and none at all after a rate-limit notice (asking only spends quota);
    never wait out a quota reset, sleep-poll or schedule check-ins for it. Disposition and resolve
    every thread it already posted as step 4 says (a thread that is never resolved still blocks),
    and the gate merges as `unreviewed` (step 6). This is never a reason to stop the run or ask a
