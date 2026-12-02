@@ -69,12 +69,13 @@
 //! units appended (CR 601.2h) and every activation contributes a spent unit, so it is a valid
 //! preview; whether answering its activations, in order, to `PAY_MANA_AND_COSTS` is accepted and
 //! spends exactly the planned units depends on the host conventions documented on [`ManaSource`]
-//! and in [`preview_auto_tap`] (CR-018). Solutions are ranked by fewest
-//! activations, then fewest produced-but-unspent units, then the fewest distinct types the used
-//! entries could make (multi-color sources are kept for later), then the `(index, output)`
-//! sequence. Only the first [`MAX_SOURCES`] entries are considered, at most [`MAX_SOLUTIONS`]
-//! solutions are returned, and at most [`SEARCH_BUDGET`] candidates are evaluated: the result is
-//! exact whenever the search ends within the budget and always sound.
+//! and in [`preview_auto_tap`] (CR-018), and on the other locked costs of the payment, which can
+//! still roll the cast back. Solutions are ranked by fewest activations, then fewest
+//! produced-but-unspent units, then the fewest distinct types the used entries could make
+//! (multi-color sources are kept for later), then the `(index, output)` sequence. Only the first
+//! [`MAX_SOURCES`] entries are considered, at most [`MAX_SOLUTIONS`] solutions are returned, and
+//! at most [`SEARCH_BUDGET`] candidates are evaluated: the result is exact whenever the search
+//! ends within the budget and always sound.
 //!
 //! # Lifecycle
 //!

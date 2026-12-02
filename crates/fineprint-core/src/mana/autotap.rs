@@ -452,9 +452,9 @@ impl Search<'_> {
 ///
 /// The follow-up request exists only after an answer that activated at least one ability; the
 /// plain or auto-pay answer to it closes the window and pays. A solution with no activations
-/// (the pool already pays, or the `{0}` cost) answered as an empty `mana_abilities` closes the
-/// window with that answer and pays, and no follow-up request follows. A cost with a zero mana
-/// component opens no `PAY_MANA_AND_COSTS` window at all.
+/// (the pool already pays) answered as an empty `mana_abilities` closes the window with that
+/// answer and pays, and no follow-up request follows. A cost with a zero mana component opens no
+/// `PAY_MANA_AND_COSTS` window at all.
 ///
 /// This covers the mana spend only. Other locked costs, including Phyrexian life (a failed life
 /// payment rolls the cast back), can still roll the cast back, so a caller must not treat the
