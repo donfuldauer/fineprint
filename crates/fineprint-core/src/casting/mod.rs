@@ -101,10 +101,13 @@
 
 #![deny(missing_docs)]
 
+mod activate;
 mod announce;
 mod cost;
 mod pay;
 
+#[cfg(test)]
+mod activate_tests;
 #[cfg(test)]
 mod announce_tests;
 
@@ -119,4 +122,10 @@ pub use cost::{
 };
 pub use pay::{
     ManaActivation, PayError, PayOutcome, PayRolledBack, PayState, PayStopReason, pay_total_cost,
+};
+
+pub use activate::{
+    ActivateOutcome, ActivateRolledBack, ActivateState, ActivateStopReason, ActivationFacts,
+    ActivationRefusal, CostAction, CostHost, CostResource, activate, check_activation,
+    cost_node_is_late, pay_cost_node,
 };

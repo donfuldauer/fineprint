@@ -1,0 +1,2007 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+// Unit tests of activating an ability (`casting::activate`, compiled as the `activate_tests`
+// module of `casting`): REQ-CAST-001 (activation through the casting procedure, CR 602.2,
+// 602.2b; restrictions CR 602.1b, 602.5a-602.5e, 307.5, 117.1a; loyalty CR 606.3-606.6;
+// summoning sickness from continuous control CR 302.6, 702.10c; rollback CR 734.1, 734.2) and
+// REQ-DSL-007 (every non-mana CostAST node paid or refused atomically, CR 601.2h, 118.3). A
+// synthetic in-test host with neutral ids only (R5).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fineprint_base::hash::{Digest, sha256};
+use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
+use fineprint_base::prng::Pcg64Dxsm;
+use fineprint_dsl::ability::{
+    ActivationLimit, ActivationTiming, CostAST, RuleKind, RuleModification,
+};
+use fineprint_dsl::expr::{
+    ObjectSelectorAST, PlayerSelectorAST, PredicateAST, ReferenceAST, SelectorFilter,
+    ValueExpressionAST, Zone,
+};
+use fineprint_dsl::mana::ManaCostDSL;
+
+use super::*;
+use crate::actions::TimingContext;
+use crate::choice::{
+    ChoiceContext, ChoiceResponse, ChoiceSession, ChoiceTarget, Interrupt, Status,
+};
+use crate::events::Phase;
+use crate::layers::{
+    CostStages, EffectOrigin, PlayerAffected, PostLayerEffects, PostLayerEnvironment, RuleEffect,
+    RuleEntry, RuleSet, build_rule_set,
+};
+use crate::mana::{ManaPool, ManaType, ManaUnit, SpendPurpose};
+use crate::memory::SpellHistory;
+use crate::permanent::Permanents;
+use crate::txn::Transactional;
+
+// ---------------------------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------------------------
+
+fn p(n: u64) -> PlayerId {
+    PlayerId::new(n)
+}
+
+fn o(n: u64) -> ObjectId {
+    ObjectId::new(n)
+}
+
+fn lit(n: i64) -> ValueExpressionAST {
+    ValueExpressionAST::Literal(n)
+}
+
+/// The ability's source.
+const SOURCE: u64 = 11;
+/// The first stack id.
+const STACK: u64 = 100;
+
+fn self_sel() -> ObjectSelectorAST {
+    ObjectSelectorAST::Ref(ReferenceAST::SelfRef)
+}
+
+fn any_sel() -> ObjectSelectorAST {
+    ObjectSelectorAST::Filter(SelectorFilter {
+        zones: None,
+        count: None,
+        ordering: None,
+        predicate: None,
+    })
+}
+
+fn creature_sel() -> ObjectSelectorAST {
+    ObjectSelectorAST::Filter(SelectorFilter {
+        zones: None,
+        count: None,
+        ordering: None,
+        predicate: Some(Box::new(PredicateAST::IsCreature)),
+    })
+}
+
+/// Matches nothing in the fake.
+fn none_sel() -> ObjectSelectorAST {
+    ObjectSelectorAST::Ref(ReferenceAST::Controller)
+}
+
+fn ids(v: &[u64]) -> Vec<ObjectId> {
+    v.iter().map(|n| o(*n)).collect()
+}
+
+fn set(v: &[u64]) -> BTreeSet<ObjectId> {
+    ids(v).into_iter().collect()
+}
+
+fn mana(text: &str) -> ManaCostDSL {
+    ManaCostDSL::parse(text).expect("mana cost")
+}
+
+/// Every player matches.
+struct Env;
+
+impl PostLayerEnvironment for Env {
+    fn players(&self) -> Vec<PlayerId> {
+        vec![p(1), p(2)]
+    }
+
+    fn matches_player(
+        &self,
+        _selector: &PlayerSelectorAST,
+        _controller: PlayerId,
+        _source: Option<ObjectId>,
+        _candidate: PlayerId,
+    ) -> bool {
+        true
+    }
+}
+
+/// A rule set with one `PROHIBITION` on `"ACTIVATE"` for player 1.
+fn prohibit_activate() -> RuleSet {
+    let mut reg = PostLayerEffects::new();
+    let mut m = RuleModification::new(RuleKind::Prohibition);
+    m.params.insert("action".to_owned(), "ACTIVATE".into());
+    reg.register_rule(
+        EffectId::new(7),
+        RuleEffect {
+            source: Some(o(900)),
+            controller: p(2),
+            timestamp: Timestamp::new(1),
+            origin: EffectOrigin::Static { granted_at: None },
+            players: PlayerAffected::Fixed(vec![p(1)].into_iter().collect()),
+            modification: m,
+        },
+    )
+    .expect("register rule");
+    build_rule_set(&reg, &Env)
+}
+
+fn timing(active: u64, phase: Phase, stack_empty: bool) -> TimingContext {
+    TimingContext {
+        player: p(1),
+        active_player: Some(p(active)),
+        phase: Some(phase),
+        step: None,
+        stack_empty,
+    }
+}
+
+/// Facts that allow activation: player 1 controls the source, instant timing, no limits.
+fn facts() -> ActivationFacts {
+    ActivationFacts {
+        controller: p(1),
+        timing: None,
+        limits: None,
+        uses_this_turn: 0,
+        uses_this_game: 0,
+        only_if_met: true,
+        is_loyalty: false,
+        loyalty_activated_this_turn: false,
+        requires_tap_symbol: false,
+        is_creature: true,
+        has_haste: false,
+        controlled_since_turn: 1,
+        controller_turn: 3,
+        timing_context: timing(1, Phase::PrecombatMain, true),
+    }
+}
+
+fn request() -> CastRequest {
+    CastRequest {
+        caster: p(1),
+        object: o(SOURCE),
+        kind: CastKind::Ability {
+            ability_id: "a0".to_owned(),
+        },
+    }
+}
+
+/// The synthetic host. Player 1 controls the battlefield objects 11 (the source, a creature),
+/// 12 (a creature), 13 (an artifact) and 14 (a Food); hand 20-22; graveyard 30-32 (mana values
+/// 1, 2, 3); library 40-41.
+#[derive(Clone, Debug)]
+struct Fake {
+    rules: RuleSet,
+    priority: Option<PlayerId>,
+    facts: ActivationFacts,
+    basis: CostBasis,
+    stages: CostStages,
+    reductions: Vec<ReductionStep>,
+    slots: Vec<TargetSlotSpec>,
+    stack: Vec<ObjectId>,
+    next_object: u64,
+    battlefield: BTreeSet<ObjectId>,
+    tapped: BTreeSet<ObjectId>,
+    creatures: BTreeSet<ObjectId>,
+    tappers: BTreeSet<ObjectId>,
+    foods: BTreeSet<ObjectId>,
+    hand: Vec<ObjectId>,
+    graveyard: Vec<ObjectId>,
+    library: Vec<ObjectId>,
+    exile: Vec<ObjectId>,
+    revealed: BTreeSet<ObjectId>,
+    counters: BTreeMap<(ObjectId, String), i64>,
+    mana_values: BTreeMap<ObjectId, u64>,
+    life: i64,
+    energy: i64,
+    can_lose_life: bool,
+    pool: ManaPool,
+    prng: Pcg64Dxsm,
+    fail_apply: bool,
+    random_repeat: bool,
+    history: Option<SpellHistory>,
+    recorded: u32,
+    log: Vec<String>,
+}
+
+impl Fake {
+    fn new() -> Fake {
+        let mut counters = BTreeMap::new();
+        counters.insert((o(SOURCE), "loyalty".to_owned()), 3);
+        counters.insert((o(12), "charge".to_owned()), 2);
+        let mut mana_values = BTreeMap::new();
+        for (id, mv) in [(30, 1), (31, 2), (32, 3)] {
+            mana_values.insert(o(id), mv);
+        }
+        Fake {
+            rules: RuleSet::default(),
+            priority: Some(p(1)),
+            facts: facts(),
+            basis: CostBasis::free(vec![CostAST::TapSource]),
+            stages: CostStages::default(),
+            reductions: Vec::new(),
+            slots: Vec::new(),
+            stack: Vec::new(),
+            next_object: STACK,
+            battlefield: set(&[11, 12, 13, 14]),
+            tapped: BTreeSet::new(),
+            creatures: set(&[11, 12]),
+            tappers: set(&[11, 12, 13]),
+            foods: set(&[14]),
+            hand: ids(&[20, 21, 22]),
+            graveyard: ids(&[30, 31, 32]),
+            library: ids(&[40, 41]),
+            exile: Vec::new(),
+            revealed: BTreeSet::new(),
+            counters,
+            mana_values,
+            life: 20,
+            energy: 3,
+            can_lose_life: true,
+            pool: ManaPool::new(),
+            prng: Pcg64Dxsm::from_u64_seed(5),
+            fail_apply: false,
+            random_repeat: false,
+            history: None,
+            recorded: 0,
+            log: Vec::new(),
+        }
+    }
+
+    fn with_cost(mut self, other: Vec<CostAST>) -> Fake {
+        self.basis = CostBasis::free(other);
+        self
+    }
+
+    fn loyalty(&self) -> i64 {
+        self.counter(SOURCE, "loyalty")
+    }
+
+    fn counter(&self, id: u64, kind: &str) -> i64 {
+        self.counters
+            .get(&(o(id), kind.to_owned()))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn set_loyalty(&mut self, n: i64) {
+        self.counters.insert((o(SOURCE), "loyalty".to_owned()), n);
+    }
+
+    fn matches(&self, source: ObjectId, selector: Option<&ObjectSelectorAST>, x: ObjectId) -> bool {
+        match selector {
+            None => false,
+            Some(ObjectSelectorAST::Ref(ReferenceAST::SelfRef)) => x == source,
+            Some(ObjectSelectorAST::Ref(_)) => false,
+            Some(ObjectSelectorAST::Filter(f)) => match f.predicate.as_deref() {
+                Some(PredicateAST::IsCreature) => self.creatures.contains(&x),
+                _ => true,
+            },
+        }
+    }
+
+    fn zone_list(&self, zone: Zone) -> Vec<ObjectId> {
+        match zone {
+            Zone::Graveyard => self.graveyard.clone(),
+            Zone::Library => self.library.clone(),
+            Zone::Hand => self.hand.clone(),
+            Zone::Battlefield => self.battlefield.iter().copied().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn remove_from(&mut self, zone: Zone, x: ObjectId) {
+        match zone {
+            Zone::Graveyard => self.graveyard.retain(|y| *y != x),
+            Zone::Library => self.library.retain(|y| *y != x),
+            Zone::Hand => self.hand.retain(|y| *y != x),
+            Zone::Battlefield => {
+                self.battlefield.remove(&x);
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Transactional for Fake {
+    fn state_hash(&self) -> Digest {
+        sha256(format!("{self:?}").as_bytes())
+    }
+
+    fn priority_player(&self) -> Option<PlayerId> {
+        self.priority
+    }
+
+    /// CR 734.1: a card moved from the library to exile stays moved.
+    fn carry_durable(mut restored: Self, before: &Self, after: &Self) -> Self {
+        for x in &before.library {
+            if !after.library.contains(x) && restored.library.contains(x) {
+                restored.library.retain(|y| y != x);
+                restored.exile.push(*x);
+            }
+        }
+        restored
+    }
+}
+
+impl CastState for Fake {
+    fn rule_set(&self) -> &RuleSet {
+        &self.rules
+    }
+
+    fn are_opponents(&self, a: PlayerId, b: PlayerId) -> bool {
+        a != b
+    }
+
+    fn target_controller(&self, t: ChoiceTarget) -> PlayerId {
+        match t {
+            ChoiceTarget::Player(x) => x,
+            ChoiceTarget::Object(_) => p(1),
+        }
+    }
+
+    fn mode_spec(&self, _req: &CastRequest) -> Option<ModeSpec> {
+        None
+    }
+
+    fn cost_spec(&self, _req: &CastRequest, _modes: &[u32]) -> CostSpec {
+        CostSpec::default()
+    }
+
+    fn target_slots(
+        &self,
+        _req: &CastRequest,
+        _modes: &[u32],
+        _costs: &CostChoice,
+    ) -> Vec<TargetSlotSpec> {
+        self.slots.clone()
+    }
+
+    fn division_total(&self, _req: &CastRequest, _proposal: &Proposal) -> Option<u64> {
+        None
+    }
+
+    fn put_on_stack(&mut self, _req: &CastRequest) -> ObjectId {
+        let id = o(self.next_object);
+        self.next_object += 1;
+        self.stack.push(id);
+        id
+    }
+
+    fn source_has_quality(&self, _r: &CastRequest, _s: ObjectId, _q: &str) -> bool {
+        false
+    }
+
+    fn prohibition_applies(
+        &self,
+        _entry: &RuleEntry,
+        _req: &CastRequest,
+        _stack_object: ObjectId,
+        _proposal: &Proposal,
+    ) -> bool {
+        true
+    }
+
+    fn prohibition_could_lapse(&self, _entry: &RuleEntry, _req: &CastRequest) -> bool {
+        false
+    }
+}
+
+impl PayState for Fake {
+    fn mana_pool(&self, _player: PlayerId) -> &ManaPool {
+        &self.pool
+    }
+
+    fn mana_pool_mut(&mut self, _player: PlayerId) -> &mut ManaPool {
+        &mut self.pool
+    }
+
+    fn available_mana_abilities(&self, _player: PlayerId) -> Vec<(ObjectId, String)> {
+        Vec::new()
+    }
+
+    fn activate_mana_ability(
+        &mut self,
+        _player: PlayerId,
+        _source: ObjectId,
+        _ability_id: &str,
+    ) -> Result<ManaActivation, PayError> {
+        Err(PayError::Unpayable)
+    }
+
+    fn cost_is_late(&self, _player: PlayerId, item: &CostAST) -> bool {
+        cost_node_is_late(item)
+    }
+
+    fn pay_cost_item(
+        &mut self,
+        player: PlayerId,
+        _stack_object: ObjectId,
+        item: &CostAST,
+    ) -> Result<ManaActivation, PayError> {
+        pay_cost_node(self, player, o(SOURCE), item)
+    }
+
+    fn pay_life(&mut self, _player: PlayerId, amount: u64) -> Result<(), PayError> {
+        let a = i64::try_from(amount).map_err(|_| PayError::Unpayable)?;
+        if self.life < a {
+            return Err(PayError::Unpayable);
+        }
+        self.life -= a;
+        Ok(())
+    }
+
+    fn payment_methods(
+        &self,
+        _player: PlayerId,
+        _stack_object: ObjectId,
+        _cost: &LockedCost,
+    ) -> Vec<PaymentMethodOffer> {
+        Vec::new()
+    }
+
+    fn apply_payment_method(
+        &mut self,
+        _player: PlayerId,
+        _stack_object: ObjectId,
+        _offer: &PaymentMethodOffer,
+        _objects: &[ObjectId],
+        _remaining: &ManaComponent,
+    ) -> Result<ManaComponent, PayError> {
+        Err(PayError::Unpayable)
+    }
+
+    fn record_cast(&mut self, _player: PlayerId, _stack_object: ObjectId, history: SpellHistory) {
+        self.history = Some(history);
+    }
+
+    fn queue_cast_triggers(&mut self, _player: PlayerId, stack_object: ObjectId) {
+        self.log.push(format!("triggers {}", stack_object.get()));
+    }
+
+    fn purpose(&self, _player: PlayerId, _stack_object: ObjectId) -> SpendPurpose {
+        SpendPurpose::new(["ability"])
+    }
+}
+
+impl CostHost for Fake {
+    fn amount(
+        &self,
+        _player: PlayerId,
+        _source: ObjectId,
+        expr: &ValueExpressionAST,
+    ) -> Option<i64> {
+        match expr {
+            ValueExpressionAST::Literal(n) => Some(*n),
+            _ => None,
+        }
+    }
+
+    fn eligible(
+        &self,
+        _player: PlayerId,
+        source: ObjectId,
+        action: &CostAction,
+        selector: Option<&ObjectSelectorAST>,
+    ) -> Vec<ObjectId> {
+        let pick = |list: Vec<ObjectId>| -> Vec<ObjectId> {
+            list.into_iter()
+                .filter(|x| self.matches(source, selector, *x))
+                .collect()
+        };
+        match action {
+            CostAction::Tap | CostAction::Untap => {
+                let want_tapped = *action == CostAction::Untap;
+                let ok = |x: &ObjectId| {
+                    self.battlefield.contains(x) && self.tapped.contains(x) == want_tapped
+                };
+                match selector {
+                    None => [source].into_iter().filter(|x| ok(x)).collect(),
+                    Some(_) => pick(self.battlefield.iter().copied().filter(|x| ok(x)).collect()),
+                }
+            }
+            CostAction::Sacrifice | CostAction::ReturnToHand | CostAction::PutCounters { .. } => {
+                pick(self.battlefield.iter().copied().collect())
+            }
+            CostAction::Discard { .. } | CostAction::Reveal => pick(self.hand.clone()),
+            CostAction::Exile { zone } => match selector {
+                None if *zone == Zone::Graveyard => self.graveyard.clone(),
+                None => Vec::new(),
+                Some(_) => pick(self.zone_list(*zone)),
+            },
+            CostAction::RemoveCounters { kind, amount } => pick(
+                self.battlefield
+                    .iter()
+                    .copied()
+                    .filter(|x| u64::try_from(self.counter(x.get(), kind)).unwrap_or(0) >= *amount)
+                    .collect(),
+            ),
+        }
+    }
+
+    fn mana_value(&self, object: ObjectId) -> u64 {
+        self.mana_values.get(&object).copied().unwrap_or(0)
+    }
+
+    fn waterbend_tappers(&self, _player: PlayerId) -> Vec<ObjectId> {
+        self.tappers
+            .iter()
+            .copied()
+            .filter(|x| self.battlefield.contains(x) && !self.tapped.contains(x))
+            .collect()
+    }
+
+    fn foods(&self, _player: PlayerId) -> Vec<ObjectId> {
+        self.foods
+            .iter()
+            .copied()
+            .filter(|x| self.battlefield.contains(x))
+            .collect()
+    }
+
+    fn choose_random(
+        &mut self,
+        _player: PlayerId,
+        _source: ObjectId,
+        eligible: &[ObjectId],
+        count: u64,
+    ) -> Vec<ObjectId> {
+        self.log.push("random".to_owned());
+        if self.random_repeat {
+            return eligible.iter().take(1).cycle().take(2).copied().collect();
+        }
+        let mut v = eligible.to_vec();
+        self.prng.shuffle(&mut v);
+        v.truncate(usize::try_from(count).unwrap_or(usize::MAX));
+        v
+    }
+
+    fn resource(&self, _player: PlayerId, source: ObjectId, res: CostResource) -> i64 {
+        match res {
+            CostResource::Life => self.life.max(0),
+            CostResource::Energy => self.energy,
+            CostResource::Loyalty => self.counter(source.get(), "loyalty"),
+        }
+    }
+
+    fn can_lose_life(&self, _player: PlayerId) -> bool {
+        self.can_lose_life
+    }
+
+    fn apply(
+        &mut self,
+        _player: PlayerId,
+        _source: ObjectId,
+        action: &CostAction,
+        objects: &[ObjectId],
+    ) -> Result<ManaActivation, PayError> {
+        if self.fail_apply {
+            return Err(PayError::Illegal("refused".to_owned()));
+        }
+        let names: Vec<String> = objects.iter().map(|x| x.get().to_string()).collect();
+        self.log.push(format!("{action:?} {}", names.join(",")));
+        for x in objects {
+            match action {
+                CostAction::Tap => {
+                    self.tapped.insert(*x);
+                }
+                CostAction::Untap => {
+                    self.tapped.remove(x);
+                }
+                CostAction::Sacrifice => {
+                    self.remove_from(Zone::Battlefield, *x);
+                    self.graveyard.push(*x);
+                }
+                CostAction::Discard { .. } => {
+                    self.remove_from(Zone::Hand, *x);
+                    self.graveyard.push(*x);
+                }
+                CostAction::Exile { zone } => {
+                    self.remove_from(*zone, *x);
+                    self.exile.push(*x);
+                }
+                CostAction::RemoveCounters { kind, amount } => {
+                    let n = self.counters.entry((*x, kind.clone())).or_insert(0);
+                    *n -= i64::try_from(*amount).unwrap_or(i64::MAX);
+                }
+                CostAction::PutCounters { kind, amount } => {
+                    let n = self.counters.entry((*x, kind.clone())).or_insert(0);
+                    *n += i64::try_from(*amount).unwrap_or(0);
+                }
+                CostAction::ReturnToHand => {
+                    self.remove_from(Zone::Battlefield, *x);
+                    self.hand.push(*x);
+                }
+                CostAction::Reveal => {
+                    self.revealed.insert(*x);
+                }
+            }
+        }
+        Ok(ManaActivation::default())
+    }
+
+    fn adjust_resource(
+        &mut self,
+        _player: PlayerId,
+        source: ObjectId,
+        res: CostResource,
+        delta: i64,
+    ) -> Result<(), PayError> {
+        let slot = match res {
+            CostResource::Life => &mut self.life,
+            CostResource::Energy => &mut self.energy,
+            CostResource::Loyalty => self
+                .counters
+                .entry((source, "loyalty".to_owned()))
+                .or_insert(0),
+        };
+        let next = slot.checked_add(delta).ok_or(PayError::Unpayable)?;
+        if res != CostResource::Life && next < 0 {
+            return Err(PayError::Unpayable);
+        }
+        *slot = next;
+        Ok(())
+    }
+}
+
+impl ActivateState for Fake {
+    fn activation_facts(&self, _request: &CastRequest) -> ActivationFacts {
+        self.facts.clone()
+    }
+
+    fn cost_basis(&self, _r: &CastRequest, _s: ObjectId, _p: &Proposal) -> CostBasis {
+        self.basis.clone()
+    }
+
+    fn additional_cost_bases(
+        &self,
+        _r: &CastRequest,
+        _s: ObjectId,
+        _p: &Proposal,
+    ) -> Vec<CostBasis> {
+        Vec::new()
+    }
+
+    fn cost_stages(&self) -> &CostStages {
+        &self.stages
+    }
+
+    fn reduction_order(&self, _r: &CastRequest, _s: ObjectId, _p: &Proposal) -> Vec<ReductionStep> {
+        self.reductions.clone()
+    }
+
+    fn base_history(&self, _r: &CastRequest, _s: ObjectId, _p: &Proposal) -> SpellHistory {
+        SpellHistory::default()
+    }
+
+    fn record_activation(&mut self, _request: &CastRequest, _stack_object: ObjectId) {
+        self.recorded += 1;
+        self.facts.uses_this_turn += 1;
+        self.facts.uses_this_game += 1;
+        if self.facts.is_loyalty {
+            self.facts.loyalty_activated_this_turn = true;
+        }
+    }
+}
+
+/// Runs `activate` through a session with `answers`; the final state and outcome.
+fn run(fake: &Fake, req: &CastRequest, answers: &[ChoiceResponse]) -> (Fake, ActivateOutcome) {
+    let req = req.clone();
+    let session = ChoiceSession::replay(
+        fake.clone(),
+        move |s: &mut Fake, ctx: &mut ChoiceContext<'_>| activate(s, ctx, &req),
+        answers,
+    )
+    .expect("session");
+    match session.status().clone() {
+        Status::Done { state, output } => (state, output),
+        Status::Pending(r) => panic!("unexpected pending request {r:?}"),
+    }
+}
+
+fn go(fake: &Fake) -> (Fake, ActivateOutcome) {
+    run(fake, &request(), &[])
+}
+
+fn auto_pay() -> ChoiceResponse {
+    ChoiceResponse::PayCosts {
+        auto_pay: true,
+        methods: Vec::new(),
+        mana_abilities: Vec::new(),
+    }
+}
+
+fn rolled(out: &ActivateOutcome) -> ActivateRolledBack {
+    match out {
+        ActivateOutcome::RolledBack(rb) => *rb,
+        other => panic!("expected a rollback, got {other:?}"),
+    }
+}
+
+/// Pays `node` on a fresh copy of `fake`.
+fn pay(fake: &Fake, node: &CostAST) -> (Fake, Result<ManaActivation, PayError>) {
+    let mut s = fake.clone();
+    let r = pay_cost_node(&mut s, p(1), o(SOURCE), node);
+    (s, r)
+}
+
+/// Asserts that `node` is unpayable on `fake` and leaves it byte-identical.
+fn assert_unpayable(fake: &Fake, node: &CostAST) {
+    let (s, r) = pay(fake, node);
+    assert_eq!(r, Err(PayError::Unpayable), "{node:?}");
+    assert_eq!(format!("{s:?}"), format!("{fake:?}"), "{node:?}");
+}
+
+/// A basis with mana cost `text` and the non-mana items `other`.
+fn mana_basis(text: &str, other: Vec<CostAST>) -> CostBasis {
+    CostBasis::from_mana_cost(Some(&mana(text)), None, &[], other).expect("basis")
+}
+
+// ---------------------------------------------------------------------------------------------
+// check_activation (REQ-CAST-001; CR 602.2, 602.5, 602.1b, 606.3, 302.6)
+// ---------------------------------------------------------------------------------------------
+
+/// REQ-CAST-001, CR 602.2: only the controller may activate.
+#[test]
+fn refusal_not_controller() {
+    let f = ActivationFacts {
+        controller: p(2),
+        ..facts()
+    };
+    assert_eq!(
+        check_activation(&request(), &f),
+        Some(ActivationRefusal::NotController)
+    );
+    assert_eq!(check_activation(&request(), &facts()), None);
+}
+
+/// REQ-CAST-001, CR 602.5d-e, 307.5, 117.1a: all five timings inside and outside their windows.
+#[test]
+fn timings_in_and_out_of_window() {
+    let main_own = timing(1, Phase::PrecombatMain, true);
+    let main_own_busy = timing(1, Phase::PostcombatMain, false);
+    let combat_own = timing(1, Phase::Combat, true);
+    let main_opp = timing(2, Phase::PrecombatMain, true);
+    let combat_opp = timing(2, Phase::Combat, false);
+    let cases = [
+        (ActivationTiming::Instant, main_own, true),
+        (ActivationTiming::Instant, combat_opp, true),
+        (ActivationTiming::Sorcery, main_own, true),
+        (ActivationTiming::Sorcery, main_own_busy, false),
+        (ActivationTiming::Sorcery, combat_own, false),
+        (ActivationTiming::Sorcery, main_opp, false),
+        (ActivationTiming::YourTurn, combat_own, true),
+        (ActivationTiming::YourTurn, main_opp, false),
+        (ActivationTiming::OpponentTurn, main_opp, true),
+        (ActivationTiming::OpponentTurn, main_own, false),
+        (ActivationTiming::CombatOnly, combat_opp, true),
+        (ActivationTiming::CombatOnly, main_own, false),
+    ];
+    for (t, ctx, ok) in cases {
+        let f = ActivationFacts {
+            timing: Some(t),
+            timing_context: ctx,
+            ..facts()
+        };
+        let expected = if ok {
+            None
+        } else {
+            Some(ActivationRefusal::Timing(t))
+        };
+        assert_eq!(check_activation(&request(), &f), expected, "{t:?} {ctx:?}");
+    }
+    // `None` is INSTANT.
+    let f = ActivationFacts {
+        timing: None,
+        timing_context: combat_opp,
+        ..facts()
+    };
+    assert_eq!(check_activation(&request(), &f), None);
+}
+
+/// REQ-CAST-001, CR 602.5b: per-turn and per-game limits, n-1 allowed, n refused.
+#[test]
+fn limits_boundaries() {
+    let turn = |uses| ActivationFacts {
+        limits: Some(ActivationLimit {
+            per_turn: Some(2),
+            per_game: None,
+        }),
+        uses_this_turn: uses,
+        uses_this_game: 50,
+        ..facts()
+    };
+    assert_eq!(check_activation(&request(), &turn(1)), None);
+    assert_eq!(
+        check_activation(&request(), &turn(2)),
+        Some(ActivationRefusal::LimitPerTurn)
+    );
+    let game = |uses| ActivationFacts {
+        limits: Some(ActivationLimit {
+            per_turn: None,
+            per_game: Some(3),
+        }),
+        uses_this_turn: 0,
+        uses_this_game: uses,
+        ..facts()
+    };
+    assert_eq!(check_activation(&request(), &game(2)), None);
+    assert_eq!(
+        check_activation(&request(), &game(3)),
+        Some(ActivationRefusal::LimitPerGame)
+    );
+}
+
+/// REQ-CAST-001, CR 602.1b: "activate only if".
+#[test]
+fn only_if() {
+    let f = ActivationFacts {
+        only_if_met: false,
+        ..facts()
+    };
+    assert_eq!(
+        check_activation(&request(), &f),
+        Some(ActivationRefusal::OnlyIfNotMet)
+    );
+}
+
+/// REQ-CAST-001, CR 606.3: loyalty abilities need sorcery timing and are once per permanent per
+/// turn (any player's earlier loyalty activation refuses); the ability's own timing applies
+/// too.
+#[test]
+fn loyalty_restrictions() {
+    let loyal = |ctx, used, t| ActivationFacts {
+        is_loyalty: true,
+        loyalty_activated_this_turn: used,
+        timing: t,
+        timing_context: ctx,
+        ..facts()
+    };
+    let ok_ctx = timing(1, Phase::PrecombatMain, true);
+    assert_eq!(
+        check_activation(&request(), &loyal(ok_ctx, false, None)),
+        None
+    );
+    for bad in [
+        timing(1, Phase::PrecombatMain, false),
+        timing(1, Phase::Combat, true),
+        timing(2, Phase::PrecombatMain, true),
+    ] {
+        assert_eq!(
+            check_activation(&request(), &loyal(bad, false, None)),
+            Some(ActivationRefusal::LoyaltyTiming)
+        );
+    }
+    assert_eq!(
+        check_activation(&request(), &loyal(ok_ctx, true, None)),
+        Some(ActivationRefusal::LoyaltyAlreadyUsed)
+    );
+    // Both the ability's timing and the loyalty timing are required.
+    assert_eq!(
+        check_activation(
+            &request(),
+            &loyal(ok_ctx, false, Some(ActivationTiming::CombatOnly))
+        ),
+        Some(ActivationRefusal::Timing(ActivationTiming::CombatOnly))
+    );
+    let your_turn_busy = timing(1, Phase::PrecombatMain, false);
+    assert_eq!(
+        check_activation(
+            &request(),
+            &loyal(your_turn_busy, false, Some(ActivationTiming::YourTurn))
+        ),
+        Some(ActivationRefusal::LoyaltyTiming)
+    );
+}
+
+/// REQ-CAST-001: the check order, first failing wins.
+#[test]
+fn check_order() {
+    let mut f = ActivationFacts {
+        controller: p(2),
+        timing: Some(ActivationTiming::CombatOnly),
+        limits: Some(ActivationLimit {
+            per_turn: Some(1),
+            per_game: Some(1),
+        }),
+        uses_this_turn: 1,
+        uses_this_game: 1,
+        only_if_met: false,
+        is_loyalty: true,
+        loyalty_activated_this_turn: true,
+        requires_tap_symbol: true,
+        is_creature: true,
+        has_haste: false,
+        controlled_since_turn: 3,
+        controller_turn: 3,
+        timing_context: timing(2, Phase::Beginning, false),
+    };
+    let r = |f: &ActivationFacts| check_activation(&request(), f);
+    assert_eq!(r(&f), Some(ActivationRefusal::NotController));
+    f.controller = p(1);
+    assert_eq!(
+        r(&f),
+        Some(ActivationRefusal::Timing(ActivationTiming::CombatOnly))
+    );
+    f.timing = None;
+    assert_eq!(r(&f), Some(ActivationRefusal::LoyaltyTiming));
+    f.timing_context = timing(1, Phase::PrecombatMain, true);
+    assert_eq!(r(&f), Some(ActivationRefusal::LoyaltyAlreadyUsed));
+    f.loyalty_activated_this_turn = false;
+    assert_eq!(r(&f), Some(ActivationRefusal::LimitPerTurn));
+    f.uses_this_turn = 0;
+    assert_eq!(r(&f), Some(ActivationRefusal::LimitPerGame));
+    f.uses_this_game = 0;
+    assert_eq!(r(&f), Some(ActivationRefusal::OnlyIfNotMet));
+    f.only_if_met = true;
+    assert_eq!(r(&f), Some(ActivationRefusal::SummoningSick));
+    f.has_haste = true;
+    assert_eq!(r(&f), None);
+}
+
+/// REQ-CAST-001, CR 602.5a, 302.6, 702.10c: the summoning-sickness boundary table, using the
+/// continuous-control tracking input.
+#[test]
+fn summoning_sickness_table() {
+    for (since, turn, sick) in [(3, 4, false), (4, 4, true), (5, 4, true)] {
+        for creature in [true, false] {
+            for tap in [true, false] {
+                for haste in [true, false] {
+                    let f = ActivationFacts {
+                        requires_tap_symbol: tap,
+                        is_creature: creature,
+                        has_haste: haste,
+                        controlled_since_turn: since,
+                        controller_turn: turn,
+                        ..facts()
+                    };
+                    let expected = (sick && creature && tap && !haste)
+                        .then_some(ActivationRefusal::SummoningSick);
+                    assert_eq!(
+                        check_activation(&request(), &f),
+                        expected,
+                        "since {since} turn {turn} creature {creature} tap {tap} haste {haste}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// REQ-CAST-001, CR 302.6 (property): the summoning-sickness check agrees with
+/// `Permanent::controlled_continuously_since_start_of` for every (since, turn) pair, and
+/// `check_activation` is pure (same answer twice, facts unchanged).
+#[test]
+fn property_sickness_agrees_with_continuous_control() {
+    for since in 0..24u64 {
+        let mut perms = Permanents::new();
+        perms.enter(o(1), p(1), since).expect("enter");
+        let perm = perms.get(o(1)).expect("permanent");
+        for turn in 0..24u64 {
+            let f = ActivationFacts {
+                requires_tap_symbol: true,
+                controlled_since_turn: since,
+                controller_turn: turn,
+                ..facts()
+            };
+            let before = f.clone();
+            let first = check_activation(&request(), &f);
+            assert_eq!(first, check_activation(&request(), &f));
+            assert_eq!(f, before);
+            assert_eq!(
+                first.is_none(),
+                perm.controlled_continuously_since_start_of(turn),
+                "since {since} turn {turn}"
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// pay_cost_node: one payment and one failure test per node (REQ-DSL-007; CR 601.2h, 118.3)
+// ---------------------------------------------------------------------------------------------
+
+/// REQ-DSL-007: PAY_MANA never reaches a payer.
+#[test]
+fn node_pay_mana_is_illegal() {
+    let fake = Fake::new();
+    let (s, r) = pay(&fake, &CostAST::PayMana { mana: mana("{1}") });
+    assert!(matches!(r, Err(PayError::Illegal(_))));
+    assert_eq!(format!("{s:?}"), format!("{fake:?}"));
+}
+
+/// REQ-DSL-007, CR 118.3b, 119.4, 119.8: PAY_LIFE.
+#[test]
+fn node_pay_life() {
+    let fake = Fake::new();
+    let (s, r) = pay(&fake, &CostAST::PayLife { amount: lit(20) });
+    assert_eq!(r, Ok(ManaActivation::default()));
+    assert_eq!(s.life, 0);
+    assert_unpayable(&fake, &CostAST::PayLife { amount: lit(21) });
+    // 0 life is always payable, even when the player can't lose life.
+    let mut locked_life = Fake::new();
+    locked_life.can_lose_life = false;
+    let (s, r) = pay(&locked_life, &CostAST::PayLife { amount: lit(0) });
+    assert!(r.is_ok());
+    assert_eq!(s.life, 20);
+    assert_unpayable(&locked_life, &CostAST::PayLife { amount: lit(1) });
+    // Negative and unevaluable amounts.
+    assert_unpayable(&fake, &CostAST::PayLife { amount: lit(-1) });
+    assert_unpayable(
+        &fake,
+        &CostAST::PayLife {
+            amount: ValueExpressionAST::X,
+        },
+    );
+}
+
+/// REQ-DSL-007, CR 107.14: PAY_ENERGY.
+#[test]
+fn node_pay_energy() {
+    let fake = Fake::new();
+    let (s, r) = pay(&fake, &CostAST::PayEnergy { amount: lit(3) });
+    assert!(r.is_ok());
+    assert_eq!(s.energy, 0);
+    let (s, r) = pay(&fake, &CostAST::PayEnergy { amount: lit(0) });
+    assert!(r.is_ok());
+    assert_eq!(s.energy, 3);
+    assert_unpayable(&fake, &CostAST::PayEnergy { amount: lit(4) });
+    assert_unpayable(&fake, &CostAST::PayEnergy { amount: lit(-2) });
+}
+
+/// REQ-DSL-007, CR 107.5, 701.26a: TAP_SOURCE.
+#[test]
+fn node_tap_source() {
+    let fake = Fake::new();
+    let (s, r) = pay(&fake, &CostAST::TapSource);
+    assert!(r.is_ok());
+    assert!(s.tapped.contains(&o(SOURCE)));
+    // An already tapped permanent can't be tapped again.
+    assert_unpayable(&s, &CostAST::TapSource);
+}
+
+/// REQ-DSL-007, CR 107.6, 701.26b: UNTAP_SOURCE.
+#[test]
+fn node_untap_source() {
+    let fake = Fake::new();
+    assert_unpayable(&fake, &CostAST::UntapSource);
+    let mut tapped = Fake::new();
+    tapped.tapped.insert(o(SOURCE));
+    let (s, r) = pay(&tapped, &CostAST::UntapSource);
+    assert!(r.is_ok());
+    assert!(!s.tapped.contains(&o(SOURCE)));
+}
+
+/// REQ-DSL-007, CR 701.26a: TAP_OBJECTS picks the lowest eligible ids.
+#[test]
+fn node_tap_objects() {
+    let fake = Fake::new();
+    let node = |n| CostAST::TapObjects {
+        selector: creature_sel(),
+        count: lit(n),
+    };
+    let (s, r) = pay(&fake, &node(2));
+    assert!(r.is_ok());
+    assert_eq!(s.tapped, set(&[11, 12]));
+    assert_unpayable(&fake, &node(3));
+    let (s, r) = pay(&fake, &node(0));
+    assert!(r.is_ok());
+    assert!(s.tapped.is_empty());
+}
+
+/// REQ-DSL-007, CR 701.21a: SACRIFICE.
+#[test]
+fn node_sacrifice() {
+    let fake = Fake::new();
+    let node = |sel, n| CostAST::Sacrifice {
+        selector: sel,
+        count: lit(n),
+    };
+    let (s, r) = pay(&fake, &node(any_sel(), 2));
+    assert!(r.is_ok());
+    assert_eq!(s.battlefield, set(&[13, 14]));
+    assert_eq!(s.graveyard, ids(&[30, 31, 32, 11, 12]));
+    assert_unpayable(&fake, &node(any_sel(), 5));
+    assert_unpayable(&fake, &node(none_sel(), 1));
+}
+
+/// REQ-DSL-007, CR 701.9a: DISCARD, chosen (lowest ids).
+#[test]
+fn node_discard() {
+    let fake = Fake::new();
+    let node = |n, random| CostAST::Discard {
+        selector: any_sel(),
+        count: lit(n),
+        random,
+    };
+    let (s, r) = pay(&fake, &node(2, None));
+    assert!(r.is_ok());
+    assert_eq!(s.hand, ids(&[22]));
+    let (s, r) = pay(&fake, &node(1, Some(false)));
+    assert!(r.is_ok());
+    assert_eq!(s.hand, ids(&[21, 22]));
+    assert!(!s.log.contains(&"random".to_owned()));
+    assert_unpayable(&fake, &node(4, None));
+}
+
+/// REQ-DSL-007, CR 701.9b, R3: a random discard draws from the state's PRNG through
+/// `choose_random`; the same seed gives the same cards.
+#[test]
+fn node_discard_random_uses_prng() {
+    let fake = Fake::new();
+    let node = |n| CostAST::Discard {
+        selector: any_sel(),
+        count: lit(n),
+        random: Some(true),
+    };
+    let (s, r) = pay(&fake, &node(2));
+    assert!(r.is_ok());
+    assert!(s.log.contains(&"random".to_owned()));
+    assert_ne!(s.prng, fake.prng);
+    assert_eq!(s.hand.len(), 1);
+    let (again, _) = pay(&fake, &node(2));
+    assert_eq!(again.hand, s.hand);
+    assert_unpayable(&fake, &node(4));
+    let (s, r) = pay(&fake, &node(0));
+    assert!(r.is_ok());
+    assert_eq!(s.hand.len(), 3);
+}
+
+/// REQ-DSL-007, R12: a random choice that repeats an object is refused (state unchanged).
+#[test]
+fn node_discard_random_rejects_bad_choice() {
+    let mut fake = Fake::new();
+    fake.random_repeat = true;
+    let (s, r) = pay(
+        &fake,
+        &CostAST::Discard {
+            selector: any_sel(),
+            count: lit(2),
+            random: Some(true),
+        },
+    );
+    assert_eq!(r, Err(PayError::Unpayable));
+    assert_eq!(s.hand, fake.hand);
+    assert_eq!(s.prng, fake.prng);
+}
+
+/// REQ-DSL-007, CR 701.13a, 118.3, 734.1: EXILE_FROM_ZONE with a count and with a minimum total
+/// mana value (exact boundary); a library exile is library-touching.
+#[test]
+fn node_exile_from_zone() {
+    let fake = Fake::new();
+    let by_count = |zone, n| CostAST::ExileFromZone {
+        zone,
+        selector: any_sel(),
+        count: Some(lit(n)),
+        min_total_mv: None,
+    };
+    let by_mv = |n| CostAST::ExileFromZone {
+        zone: Zone::Graveyard,
+        selector: any_sel(),
+        count: None,
+        min_total_mv: Some(lit(n)),
+    };
+    let (s, r) = pay(&fake, &by_count(Zone::Graveyard, 2));
+    assert_eq!(r, Ok(ManaActivation::default()));
+    assert_eq!(s.exile, ids(&[30, 31]));
+    assert_unpayable(&fake, &by_count(Zone::Graveyard, 4));
+    // Library: library-touching (CR 734.1).
+    let (s, r) = pay(&fake, &by_count(Zone::Library, 1));
+    assert_eq!(
+        r,
+        Ok(ManaActivation {
+            library_touching: true
+        })
+    );
+    assert_eq!(s.library, ids(&[41]));
+    // minTotalMV: 1 + 2 reaches 3 exactly.
+    let (s, r) = pay(&fake, &by_mv(3));
+    assert!(r.is_ok());
+    assert_eq!(s.exile, ids(&[30, 31]));
+    let (s, r) = pay(&fake, &by_mv(6));
+    assert!(r.is_ok());
+    assert_eq!(s.exile, ids(&[30, 31, 32]));
+    let (s, r) = pay(&fake, &by_mv(0));
+    assert!(r.is_ok());
+    assert!(s.exile.is_empty());
+    assert_unpayable(&fake, &by_mv(7));
+    assert_unpayable(&fake, &by_mv(-1));
+    // Neither of count and minTotalMV: unpayable.
+    assert_unpayable(
+        &fake,
+        &CostAST::ExileFromZone {
+            zone: Zone::Graveyard,
+            selector: any_sel(),
+            count: None,
+            min_total_mv: None,
+        },
+    );
+}
+
+/// REQ-DSL-007, CR 122.1, 118.3: REMOVE_COUNTERS from one object.
+#[test]
+fn node_remove_counters() {
+    let fake = Fake::new();
+    let node = |n| CostAST::RemoveCounters {
+        from: any_sel(),
+        kind: "charge".to_owned(),
+        amount: lit(n),
+    };
+    let (s, r) = pay(&fake, &node(2));
+    assert!(r.is_ok());
+    assert_eq!(s.counter(12, "charge"), 0);
+    assert_unpayable(&fake, &node(3));
+    let (s, r) = pay(&fake, &node(0));
+    assert!(r.is_ok());
+    assert_eq!(s.counter(12, "charge"), 2);
+}
+
+/// REQ-DSL-007, CR 122.1: PUT_COUNTERS on one object.
+#[test]
+fn node_put_counters() {
+    let fake = Fake::new();
+    let node = |sel, n| CostAST::PutCounters {
+        on: sel,
+        kind: "charge".to_owned(),
+        amount: lit(n),
+    };
+    let (s, r) = pay(&fake, &node(self_sel(), 1));
+    assert!(r.is_ok());
+    assert_eq!(s.counter(SOURCE, "charge"), 1);
+    let (s, r) = pay(&fake, &node(self_sel(), 0));
+    assert!(r.is_ok());
+    assert_eq!(s.counter(SOURCE, "charge"), 0);
+    assert_unpayable(&fake, &node(none_sel(), 1));
+    assert_unpayable(&fake, &node(self_sel(), -1));
+}
+
+/// REQ-DSL-007, CR 400.3: RETURN_TO_HAND.
+#[test]
+fn node_return_to_hand() {
+    let fake = Fake::new();
+    let (s, r) = pay(
+        &fake,
+        &CostAST::ReturnToHand {
+            selector: creature_sel(),
+        },
+    );
+    assert!(r.is_ok());
+    assert_eq!(s.hand, ids(&[20, 21, 22, 11]));
+    assert_unpayable(
+        &fake,
+        &CostAST::ReturnToHand {
+            selector: none_sel(),
+        },
+    );
+}
+
+/// REQ-DSL-007, CR 701.20a-b: REVEAL keeps the card where it is.
+#[test]
+fn node_reveal() {
+    let fake = Fake::new();
+    let (s, r) = pay(
+        &fake,
+        &CostAST::Reveal {
+            selector: any_sel(),
+        },
+    );
+    assert!(r.is_ok());
+    assert_eq!(s.revealed, set(&[20]));
+    assert_eq!(s.hand, fake.hand);
+    let mut empty = Fake::new();
+    empty.hand.clear();
+    assert_unpayable(
+        &empty,
+        &CostAST::Reveal {
+            selector: any_sel(),
+        },
+    );
+}
+
+/// REQ-DSL-007, CR 701.59a-b: COLLECT_EVIDENCE (n == 0, exact boundary, too few).
+#[test]
+fn node_collect_evidence() {
+    let fake = Fake::new();
+    let node = |n| CostAST::CollectEvidence { n: lit(n) };
+    let (s, r) = pay(&fake, &node(0));
+    assert!(r.is_ok());
+    assert!(s.exile.is_empty());
+    let (s, r) = pay(&fake, &node(3));
+    assert!(r.is_ok());
+    assert_eq!(s.exile, ids(&[30, 31]));
+    let (s, r) = pay(&fake, &node(4));
+    assert!(r.is_ok());
+    assert_eq!(s.exile, ids(&[30, 31, 32]));
+    assert_unpayable(&fake, &node(7));
+}
+
+/// REQ-DSL-007, CR 701.61a: FORAGE: three graveyard cards, else a Food, else unpayable.
+#[test]
+fn node_forage() {
+    let fake = Fake::new();
+    let (s, r) = pay(&fake, &CostAST::Forage);
+    assert!(r.is_ok());
+    assert_eq!(s.exile, ids(&[30, 31, 32]));
+    assert!(s.battlefield.contains(&o(14)));
+    let mut short = Fake::new();
+    short.graveyard.pop();
+    let (s, r) = pay(&short, &CostAST::Forage);
+    assert!(r.is_ok());
+    assert!(!s.battlefield.contains(&o(14)));
+    assert!(s.exile.is_empty());
+    let mut neither = short.clone();
+    neither.foods.clear();
+    assert_unpayable(&neither, &CostAST::Forage);
+}
+
+/// REQ-DSL-007, CR 701.67a-b: WATERBEND pays from the pool first, then taps artifacts and
+/// creatures for generic mana only.
+#[test]
+fn node_waterbend() {
+    let mut fake = Fake::new();
+    fake.pool.add(ManaUnit::new(ManaType::Colorless, o(60)));
+    let (s, r) = pay(&fake, &CostAST::Waterbend { mana: mana("{2}") });
+    assert!(r.is_ok());
+    assert!(s.pool.is_empty());
+    assert_eq!(s.tapped, set(&[11]));
+    // The pool alone: nothing is tapped.
+    let (s, r) = pay(&fake, &CostAST::Waterbend { mana: mana("{1}") });
+    assert!(r.is_ok());
+    assert!(s.pool.is_empty());
+    assert!(s.tapped.is_empty());
+    // Colored mana is never paid by tapping.
+    let empty = Fake::new();
+    assert_unpayable(
+        &empty,
+        &CostAST::Waterbend {
+            mana: mana("{1}{U}"),
+        },
+    );
+    let mut blue = Fake::new();
+    blue.pool.add(ManaUnit::new(ManaType::Blue, o(61)));
+    let (s, r) = pay(
+        &blue,
+        &CostAST::Waterbend {
+            mana: mana("{2}{U}"),
+        },
+    );
+    assert!(r.is_ok());
+    assert!(s.pool.is_empty());
+    assert_eq!(s.tapped, set(&[11, 12]));
+    // Too few tappers.
+    assert_unpayable(&empty, &CostAST::Waterbend { mana: mana("{4}") });
+    // A variable cost can't be converted.
+    assert_unpayable(&empty, &CostAST::Waterbend { mana: mana("{X}") });
+}
+
+/// REQ-DSL-007, CR 606.4, 606.6: LOYALTY +d, -d with exactly d counters, -d with d-1.
+#[test]
+fn node_loyalty() {
+    let fake = Fake::new();
+    let node = |d| CostAST::Loyalty { delta: lit(d) };
+    let (s, r) = pay(&fake, &node(2));
+    assert!(r.is_ok());
+    assert_eq!(s.loyalty(), 5);
+    let (s, r) = pay(&fake, &node(-3));
+    assert!(r.is_ok());
+    assert_eq!(s.loyalty(), 0);
+    let (s, r) = pay(&fake, &node(0));
+    assert!(r.is_ok());
+    assert_eq!(s.loyalty(), 3);
+    assert_unpayable(&fake, &node(-4));
+    assert_unpayable(&fake, &node(i64::MIN));
+    assert_unpayable(
+        &fake,
+        &CostAST::Loyalty {
+            delta: ValueExpressionAST::X,
+        },
+    );
+}
+
+/// REQ-DSL-007, CR 601.2h, 118.3: COMPOSITE is all or nothing.
+#[test]
+fn node_composite_atomic() {
+    let fake = Fake::new();
+    let ok = CostAST::Composite {
+        costs: vec![CostAST::TapSource, CostAST::PayLife { amount: lit(2) }],
+    };
+    let (s, r) = pay(&fake, &ok);
+    assert!(r.is_ok());
+    assert!(s.tapped.contains(&o(SOURCE)));
+    assert_eq!(s.life, 18);
+    // The second part fails: the first part is undone.
+    assert_unpayable(
+        &fake,
+        &CostAST::Composite {
+            costs: vec![
+                CostAST::TapSource,
+                CostAST::Sacrifice {
+                    selector: none_sel(),
+                    count: lit(1),
+                },
+            ],
+        },
+    );
+}
+
+/// REQ-DSL-007, CR 601.2h: parts are paid in order, each seeing the earlier ones: {T} then
+/// sacrifice self is payable, sacrifice self then {T} is not.
+#[test]
+fn node_composite_order() {
+    let fake = Fake::new();
+    let sac_self = CostAST::Sacrifice {
+        selector: self_sel(),
+        count: lit(1),
+    };
+    let (s, r) = pay(
+        &fake,
+        &CostAST::Composite {
+            costs: vec![CostAST::TapSource, sac_self.clone()],
+        },
+    );
+    assert!(r.is_ok());
+    assert!(!s.battlefield.contains(&o(SOURCE)));
+    assert_unpayable(
+        &fake,
+        &CostAST::Composite {
+            costs: vec![sac_self, CostAST::TapSource],
+        },
+    );
+}
+
+/// REQ-DSL-007, CR 601.2h: inside a COMPOSITE, the random discard (group 2) is paid after the
+/// group-1 parts even when listed first; a library exile makes it library-touching.
+#[test]
+fn node_composite_groups() {
+    let fake = Fake::new();
+    let (s, r) = pay(
+        &fake,
+        &CostAST::Composite {
+            costs: vec![
+                CostAST::Discard {
+                    selector: any_sel(),
+                    count: lit(1),
+                    random: Some(true),
+                },
+                CostAST::ExileFromZone {
+                    zone: Zone::Library,
+                    selector: any_sel(),
+                    count: Some(lit(1)),
+                    min_total_mv: None,
+                },
+                CostAST::TapSource,
+            ],
+        },
+    );
+    assert_eq!(
+        r,
+        Ok(ManaActivation {
+            library_touching: true
+        })
+    );
+    let tap = s.log.iter().position(|l| l.starts_with("Tap"));
+    let random = s.log.iter().position(|l| l == "random");
+    assert!(tap.is_some() && tap < random, "{:?}", s.log);
+}
+
+/// REQ-DSL-007, REQ-CAST-001, CR 606.5, 606.6: the LOYALTY parts of a COMPOSITE (also nested)
+/// combine.
+#[test]
+fn node_composite_loyalty_merge() {
+    let mut one = Fake::new();
+    one.set_loyalty(1);
+    let node = CostAST::Composite {
+        costs: vec![
+            CostAST::Loyalty { delta: lit(1) },
+            CostAST::Composite {
+                costs: vec![CostAST::Loyalty { delta: lit(-2) }, CostAST::TapSource],
+            },
+        ],
+    };
+    let (s, r) = pay(&one, &node);
+    assert!(r.is_ok());
+    assert_eq!(s.loyalty(), 0);
+    assert!(s.tapped.contains(&o(SOURCE)));
+    let mut zero = Fake::new();
+    zero.set_loyalty(0);
+    // Paid one by one, +1 then -2 would succeed; combined, -1 needs a counter.
+    assert_unpayable(&zero, &node);
+    // An unevaluable part makes the whole COMPOSITE unpayable.
+    assert_unpayable(
+        &one,
+        &CostAST::Composite {
+            costs: vec![
+                CostAST::TapSource,
+                CostAST::Loyalty {
+                    delta: ValueExpressionAST::X,
+                },
+            ],
+        },
+    );
+}
+
+/// REQ-DSL-007: a host error is unpayable and leaves the state unchanged.
+#[test]
+fn node_host_error_is_unpayable() {
+    let mut fake = Fake::new();
+    fake.fail_apply = true;
+    assert_unpayable(&fake, &CostAST::TapSource);
+    assert_unpayable(&fake, &CostAST::Forage);
+    assert_unpayable(&fake, &CostAST::CollectEvidence { n: lit(1) });
+}
+
+/// REQ-DSL-007, CR 601.2h: the second-group truth table.
+#[test]
+fn late_truth_table() {
+    let discard = |random| CostAST::Discard {
+        selector: any_sel(),
+        count: lit(1),
+        random,
+    };
+    let exile = |zone| CostAST::ExileFromZone {
+        zone,
+        selector: any_sel(),
+        count: Some(lit(1)),
+        min_total_mv: None,
+    };
+    assert!(cost_node_is_late(&discard(Some(true))));
+    assert!(!cost_node_is_late(&discard(Some(false))));
+    assert!(!cost_node_is_late(&discard(None)));
+    assert!(cost_node_is_late(&exile(Zone::Library)));
+    assert!(!cost_node_is_late(&exile(Zone::Graveyard)));
+    assert!(cost_node_is_late(&CostAST::Composite {
+        costs: vec![CostAST::TapSource, exile(Zone::Library)],
+    }));
+    assert!(!cost_node_is_late(&CostAST::Composite {
+        costs: vec![CostAST::TapSource],
+    }));
+    assert!(!cost_node_is_late(&CostAST::Forage));
+    assert!(!cost_node_is_late(&CostAST::CollectEvidence { n: lit(3) }));
+    assert!(!cost_node_is_late(&CostAST::TapSource));
+}
+
+// ---------------------------------------------------------------------------------------------
+// activate end to end (REQ-CAST-001; CR 602.2, 602.2b, 601.2f-601.2i, 734.1, 734.2)
+// ---------------------------------------------------------------------------------------------
+
+/// REQ-CAST-001, CR 602.2a-b, 601.2i, 602.5b: a successful activation; the use is counted once.
+#[test]
+fn activate_success() {
+    let fake = Fake::new();
+    let (s, out) = go(&fake);
+    match out {
+        ActivateOutcome::Activated {
+            stack_object,
+            spent,
+            ..
+        } => {
+            assert_eq!(stack_object, o(STACK));
+            assert!(spent.is_empty());
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(s.recorded, 1);
+    assert_eq!(s.stack, ids(&[STACK]));
+    assert!(s.tapped.contains(&o(SOURCE)));
+    let h = s.history.clone().expect("history");
+    assert!(h.costs_paid.contains(&"tap_source".to_owned()), "{h:?}");
+    // CR 602.5b: the use is counted; a per-turn limit of 1 now refuses.
+    let mut again = s.clone();
+    again.facts.limits = Some(ActivationLimit {
+        per_turn: Some(1),
+        per_game: None,
+    });
+    let (after, out) = go(&again);
+    assert_eq!(
+        out,
+        ActivateOutcome::Refused {
+            reason: ActivationRefusal::LimitPerTurn
+        }
+    );
+    assert_eq!(format!("{after:?}"), format!("{again:?}"));
+}
+
+/// REQ-CAST-001, CR 601.2g-h: an activation with a mana cost asks once and spends from the pool.
+#[test]
+fn activate_with_mana() {
+    let mut fake = Fake::new();
+    fake.pool.add(ManaUnit::new(ManaType::Red, o(60)));
+    fake.basis = mana_basis("{1}", vec![CostAST::TapSource]);
+    let (s, out) = run(&fake, &request(), &[auto_pay()]);
+    assert!(
+        matches!(out, ActivateOutcome::Activated { ref spent, .. } if spent.len() == 1),
+        "{out:?}"
+    );
+    assert!(s.pool.is_empty());
+    assert_eq!(s.recorded, 1);
+}
+
+/// REQ-CAST-001, REQ-CORE-001: a suspended activation leaves the state untouched.
+#[test]
+fn activate_pending_leaves_state() {
+    let mut fake = Fake::new();
+    fake.pool.add(ManaUnit::new(ManaType::Red, o(60)));
+    fake.basis = mana_basis("{1}", Vec::new());
+    let mut session =
+        ChoiceSession::start(fake.clone(), |s: &mut Fake, ctx: &mut ChoiceContext<'_>| {
+            let before = format!("{s:?}");
+            let r = activate(s, ctx, &request());
+            if matches!(r, Err(Interrupt::Pending(_))) {
+                assert_eq!(format!("{s:?}"), before);
+            }
+            r
+        })
+        .expect("session");
+    assert!(session.pending().is_some());
+    assert_eq!(session.state_hash(), fake.state_hash());
+    let id = session.pending().expect("pending").request_id;
+    session.submit(id, auto_pay()).expect("submit");
+    assert!(matches!(
+        session.status(),
+        Status::Done {
+            output: ActivateOutcome::Activated { .. },
+            ..
+        }
+    ));
+}
+
+/// REQ-CAST-001: a request that is not an ability is a protocol error.
+#[test]
+fn activate_rejects_spell_request() {
+    let fake = Fake::new();
+    let req = CastRequest {
+        kind: CastKind::Spell {
+            face_index: 0,
+            cast_mode: "normal".to_owned(),
+        },
+        ..request()
+    };
+    let result = ChoiceSession::start(fake, move |s: &mut Fake, ctx: &mut ChoiceContext<'_>| {
+        activate(s, ctx, &req)
+    });
+    assert!(result.is_err());
+}
+
+/// REQ-CAST-001, CR 602.2: a refused activation leaves the state byte-identical.
+#[test]
+fn activate_refused_untouched() {
+    let mut fake = Fake::new();
+    fake.facts.controller = p(2);
+    let (s, out) = go(&fake);
+    assert_eq!(
+        out,
+        ActivateOutcome::Refused {
+            reason: ActivationRefusal::NotController
+        }
+    );
+    assert_eq!(format!("{s:?}"), format!("{fake:?}"));
+}
+
+/// REQ-CAST-001, CR 601.3: a PROHIBITION on ACTIVATE refuses before anything changes.
+#[test]
+fn activate_not_started() {
+    let mut fake = Fake::new();
+    fake.rules = prohibit_activate();
+    let (s, out) = go(&fake);
+    assert_eq!(
+        out,
+        ActivateOutcome::NotStarted {
+            reason: StopReason::Prohibited {
+                by: EffectId::new(7)
+            }
+        }
+    );
+    assert_eq!(format!("{s:?}"), format!("{fake:?}"));
+}
+
+/// REQ-CAST-001, CR 601.2c, 734.1, 734.2: an illegal announce step reverses the activation.
+#[test]
+fn activate_announce_rollback() {
+    let mut fake = Fake::new();
+    fake.slots = vec![TargetSlotSpec {
+        min: 1,
+        max: 1,
+        candidates: Vec::new(),
+    }];
+    let (s, out) = go(&fake);
+    let rb = rolled(&out);
+    assert_eq!(
+        rb.reason,
+        ActivateStopReason::Announce {
+            step: CastStep::Targets,
+            reason: StopReason::MissingTarget { slot: 0 }
+        }
+    );
+    assert_eq!(rb.state_hash, fake.state_hash());
+    assert_eq!(rb.priority_player, Some(p(1)));
+    assert_eq!(s.state_hash(), fake.state_hash());
+}
+
+/// REQ-CAST-001, CR 601.2f: a cost that can't be determined reverses the activation.
+#[test]
+fn activate_cost_calculation_error() {
+    let mut fake = Fake::new();
+    fake.reductions = vec![ReductionStep {
+        id: EffectId::new(99),
+        hybrid_halves: Vec::new(),
+    }];
+    let (s, out) = go(&fake);
+    let rb = rolled(&out);
+    assert_eq!(rb.reason, ActivateStopReason::CostCalculation);
+    assert_eq!(rb.state_hash, fake.state_hash());
+    assert_eq!(rb.priority_player, Some(p(1)));
+    assert_eq!(s.state_hash(), fake.state_hash());
+}
+
+/// REQ-CAST-001, CR 601.2h, 118.3, 734.1, 734.2: an unpayable non-mana node reverses the whole
+/// activation with the same hash and priority player.
+#[test]
+fn activate_unpayable_node() {
+    let fake = Fake::new().with_cost(vec![
+        CostAST::TapSource,
+        CostAST::Sacrifice {
+            selector: none_sel(),
+            count: lit(1),
+        },
+    ]);
+    let (s, out) = go(&fake);
+    let rb = rolled(&out);
+    assert_eq!(rb.reason, ActivateStopReason::UnpayableMana);
+    assert_eq!(rb.state_hash, fake.state_hash());
+    assert_eq!(rb.priority_player, Some(p(1)));
+    assert_eq!(format!("{s:?}"), format!("{fake:?}"));
+    assert_eq!(s.recorded, 0);
+}
+
+/// REQ-CAST-001, CR 118.6: an unpayable mana part is UnpayableCost.
+#[test]
+fn activate_unpayable_mana_part() {
+    let mut fake = Fake::new();
+    fake.basis = CostBasis::from_mana_cost(None, None, &[], Vec::new()).expect("basis");
+    let (s, out) = go(&fake);
+    let rb = rolled(&out);
+    assert_eq!(rb.reason, ActivateStopReason::UnpayableCost);
+    assert_eq!(rb.state_hash, fake.state_hash());
+    assert_eq!(s.state_hash(), fake.state_hash());
+}
+
+/// REQ-CAST-001, CR 734.1: the player cancels at the mana-ability window.
+#[test]
+fn activate_cancelled() {
+    let mut fake = Fake::new();
+    fake.pool.add(ManaUnit::new(ManaType::Red, o(60)));
+    fake.basis = mana_basis("{1}", vec![CostAST::TapSource]);
+    let (s, out) = run(&fake, &request(), &[ChoiceResponse::CancelAndRollback]);
+    let rb = rolled(&out);
+    assert_eq!(rb.reason, ActivateStopReason::Cancelled);
+    assert_eq!(rb.state_hash, fake.state_hash());
+    assert_eq!(rb.priority_player, Some(p(1)));
+    assert_eq!(s.state_hash(), fake.state_hash());
+}
+
+/// REQ-CAST-001, CR 606.5, 606.6: separate LOYALTY items combine into one cost.
+#[test]
+fn activate_loyalty_items_combine() {
+    let mut fake = Fake::new().with_cost(vec![
+        CostAST::Loyalty { delta: lit(1) },
+        CostAST::Loyalty { delta: lit(-2) },
+    ]);
+    fake.facts.is_loyalty = true;
+    fake.set_loyalty(1);
+    let (s, out) = go(&fake);
+    assert!(matches!(out, ActivateOutcome::Activated { .. }), "{out:?}");
+    assert_eq!(s.loyalty(), 0);
+    assert!(s.facts.loyalty_activated_this_turn);
+    let h = s.history.expect("history");
+    assert_eq!(
+        h.costs_paid,
+        vec![
+            "mana".to_owned(),
+            "loyalty".to_owned(),
+            "loyalty".to_owned()
+        ]
+    );
+    // With no counter, the net -1 is unpayable before anything is paid.
+    let mut zero = fake.clone();
+    zero.set_loyalty(0);
+    let (s, out) = go(&zero);
+    let rb = rolled(&out);
+    assert_eq!(rb.reason, ActivateStopReason::LoyaltyUnpayable);
+    assert_eq!(rb.state_hash, zero.state_hash());
+    assert_eq!(rb.priority_player, Some(p(1)));
+    assert_eq!(s.state_hash(), zero.state_hash());
+    // An unevaluable delta makes a loyalty activation unpayable.
+    let mut unknown = fake.clone();
+    unknown.basis = CostBasis::free(vec![CostAST::Loyalty {
+        delta: ValueExpressionAST::X,
+    }]);
+    let (s, out) = go(&unknown);
+    assert_eq!(rolled(&out).reason, ActivateStopReason::LoyaltyUnpayable);
+    assert_eq!(s.state_hash(), unknown.state_hash());
+}
+
+/// REQ-CAST-001, CR 606.5: a LOYALTY item and a COMPOSITE with a LOYALTY part combine too, and
+/// the net is paid once.
+#[test]
+fn activate_loyalty_item_and_composite_combine() {
+    let mut fake = Fake::new().with_cost(vec![
+        CostAST::Loyalty { delta: lit(2) },
+        CostAST::Composite {
+            costs: vec![CostAST::Loyalty { delta: lit(-3) }, CostAST::TapSource],
+        },
+    ]);
+    fake.facts.is_loyalty = true;
+    fake.set_loyalty(1);
+    let (s, out) = go(&fake);
+    assert!(matches!(out, ActivateOutcome::Activated { .. }), "{out:?}");
+    assert_eq!(s.loyalty(), 0);
+    assert!(s.tapped.contains(&o(SOURCE)));
+    // A COMPOSITE of LOYALTY parts only.
+    let mut only = Fake::new().with_cost(vec![CostAST::Composite {
+        costs: vec![
+            CostAST::Loyalty { delta: lit(1) },
+            CostAST::Loyalty { delta: lit(1) },
+        ],
+    }]);
+    only.facts.is_loyalty = true;
+    let (s, out) = go(&only);
+    assert!(matches!(out, ActivateOutcome::Activated { .. }), "{out:?}");
+    assert_eq!(s.loyalty(), 5);
+    // A non-loyalty ability with an unevaluable LOYALTY item fails at payment.
+    let odd = Fake::new().with_cost(vec![CostAST::Loyalty {
+        delta: ValueExpressionAST::X,
+    }]);
+    let (s, out) = go(&odd);
+    assert_eq!(rolled(&out).reason, ActivateStopReason::UnpayableMana);
+    assert_eq!(s.state_hash(), odd.state_hash());
+    // The rest of a loyalty-bearing item failing reverses the loyalty change too.
+    let mut rest_fails = Fake::new().with_cost(vec![CostAST::Composite {
+        costs: vec![
+            CostAST::Loyalty { delta: lit(1) },
+            CostAST::Sacrifice {
+                selector: none_sel(),
+                count: lit(1),
+            },
+        ],
+    }]);
+    rest_fails.facts.is_loyalty = true;
+    let (s, out) = go(&rest_fails);
+    assert_eq!(rolled(&out).reason, ActivateStopReason::UnpayableMana);
+    assert_eq!(s.state_hash(), rest_fails.state_hash());
+}
+
+/// REQ-CAST-001, CR 601.2h, 734.1: a library-touching exile survives the rollback as a durable
+/// step; the rest is reversed.
+#[test]
+fn activate_library_exile_is_durable() {
+    let fake = Fake::new().with_cost(vec![
+        CostAST::TapSource,
+        CostAST::ExileFromZone {
+            zone: Zone::Library,
+            selector: any_sel(),
+            count: Some(lit(1)),
+            min_total_mv: None,
+        },
+        CostAST::Discard {
+            selector: any_sel(),
+            count: lit(5),
+            random: Some(true),
+        },
+    ]);
+    let (s, out) = go(&fake);
+    let rb = rolled(&out);
+    assert_eq!(rb.reason, ActivateStopReason::UnpayableMana);
+    assert_eq!(s.library, ids(&[41]));
+    assert_eq!(s.exile, ids(&[40]));
+    assert!(!s.tapped.contains(&o(SOURCE)));
+    assert!(s.stack.is_empty());
+    assert_eq!(rb.state_hash, s.state_hash());
+    assert_eq!(rb.priority_player, Some(p(1)));
+}
+
+/// REQ-CAST-001, REQ-CORE-001: two replays of the same activation (with a random discard)
+/// reach the same final state hash.
+#[test]
+fn activate_replay_determinism() {
+    let mut fake = Fake::new();
+    fake.pool.add(ManaUnit::new(ManaType::Red, o(60)));
+    fake.basis = mana_basis(
+        "{1}",
+        vec![CostAST::Discard {
+            selector: any_sel(),
+            count: lit(2),
+            random: Some(true),
+        }],
+    );
+    let (a, out_a) = run(&fake, &request(), &[auto_pay()]);
+    let (b, out_b) = run(&fake, &request(), &[auto_pay()]);
+    assert!(matches!(out_a, ActivateOutcome::Activated { .. }));
+    assert_eq!(out_a, out_b);
+    assert_eq!(a.state_hash(), b.state_hash());
+    assert_eq!(a.hand.len(), 1);
+}
+
+/// REQ-CAST-001, REQ-CORE-005, CR 734.1, 734.2 (property, seeded loop): whatever the cost, a
+/// reversed or refused activation leaves the state hash and priority player as before.
+#[test]
+fn property_rollback_restores_hash() {
+    let nodes = [
+        CostAST::TapSource,
+        CostAST::UntapSource,
+        CostAST::PayLife { amount: lit(25) },
+        CostAST::PayLife { amount: lit(3) },
+        CostAST::PayEnergy { amount: lit(2) },
+        CostAST::Sacrifice {
+            selector: any_sel(),
+            count: lit(3),
+        },
+        CostAST::Discard {
+            selector: any_sel(),
+            count: lit(2),
+            random: Some(true),
+        },
+        CostAST::ExileFromZone {
+            zone: Zone::Graveyard,
+            selector: any_sel(),
+            count: None,
+            min_total_mv: Some(lit(4)),
+        },
+        CostAST::RemoveCounters {
+            from: any_sel(),
+            kind: "charge".to_owned(),
+            amount: lit(1),
+        },
+        CostAST::Forage,
+        CostAST::CollectEvidence { n: lit(5) },
+        CostAST::Loyalty { delta: lit(-2) },
+        CostAST::Loyalty { delta: lit(1) },
+        CostAST::Waterbend { mana: mana("{2}") },
+    ];
+    let mut rng = Pcg64Dxsm::from_u64_seed(56);
+    let mut rollbacks = 0;
+    let mut activated = 0;
+    for _ in 0..300 {
+        let n = rng.next_bounded(5).expect("bound");
+        let mut cost = Vec::new();
+        for _ in 0..n {
+            let k = rng.next_bounded(nodes.len() as u64).expect("bound");
+            cost.push(nodes[usize::try_from(k).expect("index")].clone());
+        }
+        let mut fake = Fake::new().with_cost(cost);
+        fake.facts.is_loyalty = rng.next_bounded(2) == Some(1);
+        fake.set_loyalty(i64::try_from(rng.next_bounded(3).expect("bound")).expect("small"));
+        if rng.next_bounded(8) == Some(0) {
+            fake.facts.controller = p(2);
+        }
+        let before = fake.state_hash();
+        let (s, out) = go(&fake);
+        match out {
+            ActivateOutcome::RolledBack(rb) => {
+                rollbacks += 1;
+                assert_eq!(rb.state_hash, before);
+                assert_eq!(rb.priority_player, Some(p(1)));
+                assert_eq!(s.state_hash(), before);
+            }
+            ActivateOutcome::Refused { .. } | ActivateOutcome::NotStarted { .. } => {
+                assert_eq!(s.state_hash(), before);
+            }
+            ActivateOutcome::Activated { .. } => {
+                activated += 1;
+                assert_eq!(s.recorded, 1);
+            }
+        }
+    }
+    assert!(rollbacks > 0 && activated > 0);
+}
