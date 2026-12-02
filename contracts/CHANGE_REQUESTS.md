@@ -493,3 +493,35 @@ Consumers affected: none in the tree (no production `PayState` host and no produ
 `preview_auto_tap` exist; the facade unit FP-080 maps the session onto it later). The acceptance property
 test host (`spec_mana_autotap_property.rs`) now derives each activation's units from `(source,
 ability_id)` only.
+
+## CR-019 — mana::preview_auto_tap (REQ-API-002, REQ-CAST-001): the submission guarantee covers the mana spend only (documentation narrowing; amends CR-018 point 2)
+Requested by: #50 gate 06-turn (round 9, CodeRabbit thread 4762813031)   Kind: additive (documentation only: no signature, type or behaviour changes; it removes a guarantee `casting::pay_total_cost` never met, and no production caller or host exists)   Status: merged (#294)
+Change: `preview_auto_tap`, `ManaSource`, `AutoTapActivation`, `AutoTapSolution`,
+`casting::pay_total_cost` and every result are unchanged. CR-018 point 2 is amended; points 1 and 3 and
+the rest of CR-018 are unchanged. In point 2 the words "`casting::pay_total_cost` commits and spends
+exactly the units `plan.spent` names in `pool_after`, PROVIDED all of these hold" are replaced by
+"`casting::pay_total_cost` spends exactly the units `plan.spent` names in `pool_after` (the mana spend of
+the payment), PROVIDED all of these hold", and this sentence is added at the end of point 2: "The
+guarantee covers the mana spend only. It does not say the cast succeeds: the other locked costs of the
+same payment (including the Phyrexian life payment, whose failure rolls the cast back, and every other
+cost item) can still fail and roll the cast back (CR 734.1), exactly as when a condition (a)-(d) fails."
+Conditions (a)-(d) and their consequence ("payment may skip an activation that is no longer available (CR
+118.3c) so the cast rolls back (CR 734.1), or spend other units") are unchanged. The docs of
+`preview_auto_tap` and the `mana` module carry the same scope (the `preview_auto_tap` docs already do:
+"This covers the mana spend only. Other locked costs, including Phyrexian life (a failed life payment
+rolls the cast back), can still roll the cast back, so a caller must not treat the preview as a
+prediction that the cast succeeds."). A solution is still only a preview; the guarantee of CR-018 point 1
+(validity) is unchanged.
+Why: REQ-API-002, REQ-CAST-001 (SRS 7.1 steps 7-9). In `casting::pay_total_cost` the mana plan exists
+first (CR 601.2h, 118.3: no partial payment), then the Phyrexian life is paid (CR 118.3b) and, after the
+mana is spent, the remaining cost items are paid; a failure of the life payment or of any of those items
+rolls the cast back (`PayStopReason::UnpayableMana`) whatever the activations did. "Commits" in CR-018
+point 2 therefore overstated what conditions (a)-(d) imply; they bound only what the mana spend is. Found
+by CodeRabbit as a follow-up to the round 9 reply on CR-018 (threads 4762813031, reply 4763188772).
+Alternatives rejected: extending (a)-(d) to include "the other locked costs are payable" (the auto-tap
+solver and its `ManaSource` input have no view of life totals or the other cost items; that is the
+facade's check, and it would make the preview depend on state it never receives); leaving the contract as
+is (the docs and the contract would disagree). Gate 06-turn round 9.
+Consumers affected: none in the tree (documentation only; the `preview_auto_tap` docs and the acceptance
+property test, `spec_mana_autotap_property.rs`, already match: its host has no life or other cost items);
+the facade unit FP-080 maps the session onto the preview later.
