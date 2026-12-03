@@ -13,13 +13,18 @@
 //! replacement and prevention effect sees every event an instruction emits (REQ-EVENT-001,
 //! CR 614.1, CR 614.6). The integration unit implements the trait on the real state and calls
 //! [`execute_zone_instruction`] / [`execute_damage_instruction`] from
-//! `ResolveState::execute_instruction`.
+//! `ResolveState::execute_instruction`. The counter and token families need a few more reads
+//! and bookkeeping calls, the [`TokenHost`] seam (an [`EffectHost`] extension).
 //!
 //! **Families.** [`execute_zone_instruction`] runs the zone family (DRAW, MILL, DISCARD, MOVE,
 //! SEARCH_LIBRARY, SHUFFLE, REVEAL, LOOK_AT, PUT_ON_TOP_OR_BOTTOM, EXILE_UNTIL,
 //! PLAY_PERMISSION_GRANT); [`execute_damage_instruction`] runs the damage, life and removal
 //! family (DEAL_DAMAGE, FIGHT, BITE, GAIN_LIFE, LOSE_LIFE, SET_LIFE, PREVENT, DESTROY,
-//! SACRIFICE, REGENERATE, COUNTER_SPELL).
+//! SACRIFICE, REGENERATE, COUNTER_SPELL); [`execute_counter_instruction`] runs the counter
+//! family (PUT_COUNTERS, REMOVE_COUNTERS, MOVE_COUNTERS, PROLIFERATE), with
+//! [`ensure_counter_rules`] (shield, stun and finality counters) and [`resolve_rad_counters`]
+//! (the rad-counter trigger); [`execute_token_instruction`] runs the token family
+//! (CREATE_TOKEN, CREATE_PREDEFINED_TOKEN, CREATE_COPY_TOKEN, POPULATE, AMASS, INCUBATE).
 //!
 //! **Choices (CR 608.2d).** Every decision follows the instruction's [`ChoiceSpec`] (or the
 //! default stated per instruction when the spec is absent) through
@@ -39,15 +44,25 @@
 
 #![deny(missing_docs)]
 
+mod counters;
 mod damage;
+mod tokens;
 mod zones;
 
 #[cfg(test)]
+mod counters_tests;
+#[cfg(test)]
 mod damage_tests;
+#[cfg(test)]
+mod tokens_tests;
 #[cfg(test)]
 mod zones_tests;
 
+pub use counters::{ensure_counter_rules, execute_counter_instruction, resolve_rad_counters};
 pub use damage::{REGENERATION_SHIELD, execute_damage_instruction};
+pub use tokens::{
+    TokenFaceSpec, TokenHost, TokenSpec, execute_token_instruction, token_spec_from_vocabulary,
+};
 pub use zones::execute_zone_instruction;
 
 use std::collections::BTreeSet;
