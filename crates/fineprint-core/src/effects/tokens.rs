@@ -1,0 +1,798 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! The token family of effect instructions (REQ-DSL-010, REQ-SUB-001, SRS §14.4.5, §10.1):
+//! CREATE_TOKEN, CREATE_PREDEFINED_TOKEN, CREATE_COPY_TOKEN, POPULATE, AMASS and INCUBATE, and
+//! the [`TokenHost`] seam they need beyond [`EffectHost`].
+//!
+//! Token characteristics are data: inline definitions, host token definitions, the predefined
+//! tokens of the RulesVocabulary (CR 111.10) or the copiable values of an object (CR 707.2).
+//! Nothing here branches on a card or a token name (R4).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fineprint_base::ids::{CardId, ObjectId, PlayerId};
+use fineprint_dsl::canonical::MAX_SAFE_INTEGER;
+use fineprint_dsl::card::ColorBitmask;
+use fineprint_dsl::effect::{Instruction, TokenSource};
+use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, ValueExpressionAST};
+use fineprint_dsl::vocab::{COLOR_WORDS, PredefinedToken, RulesVocabulary, TokenFace};
+use serde_json::Value;
+
+use super::counters::{emit_events, ensure_counter_rules};
+use super::{
+    EffectHost, MAX_REPEATED_EVENTS, ObjectChoice, choose_objects, failure, first_player,
+    objects_of, unsupported, value_of, wrong_family,
+};
+use crate::choice::{ChoiceContext, ChoiceError, Interrupt};
+use crate::events::{CounterTarget, GameEvent, Outcome};
+use crate::interp::{EvalContext, ObjectView};
+use crate::layers::CopyException;
+use crate::zones::ZoneId;
+
+/// One face of a token definition (CR 111.3): the characteristics the creating spell or
+/// ability defines.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TokenFaceSpec {
+    /// The name (CR 111.4).
+    pub name: String,
+    /// The colors, as color words (`white`, `blue`, `black`, `red`, `green`).
+    pub colors: Vec<String>,
+    /// The supertypes.
+    pub supertypes: Vec<String>,
+    /// The card types.
+    pub card_types: Vec<String>,
+    /// The subtypes.
+    pub subtypes: Vec<String>,
+    /// The power, if any.
+    pub power: Option<i64>,
+    /// The toughness, if any.
+    pub toughness: Option<i64>,
+    /// The abilities, as rules text (the host compiles them).
+    pub abilities: Vec<String>,
+}
+
+/// A token definition: one face, or two for a double-faced token (CR 111.10i, CR 707.8a).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TokenSpec {
+    /// The front face (the only face of a single-faced token).
+    pub front: TokenFaceSpec,
+    /// The back face of a double-faced token.
+    pub back: Option<TokenFaceSpec>,
+}
+
+/// The game as the counter and token instructions see and change it (REQ-DSL-010,
+/// REQ-SUB-001, REQ-SUB-002): an [`EffectHost`] plus the token and counter reads and the
+/// characteristic bookkeeping a token needs. The integration unit implements it on the real
+/// state.
+pub trait TokenHost: EffectHost {
+    /// The rules vocabulary: the predefined tokens (CR 111.10) are read from it (REQ-SUB-001).
+    fn vocabulary(&self) -> &RulesVocabulary;
+    /// The counters on `object` now, by kind (kinds with 0 omitted); empty for a gone object.
+    fn object_counters(&self, object: ObjectId) -> BTreeMap<String, i64>;
+    /// The counters `player` has now, by kind (kinds with 0 omitted).
+    fn player_counters(&self, player: PlayerId) -> BTreeMap<String, i64>;
+    /// The token definition `id` (for `CREATE_TOKEN.tokenDef`), if the host knows it.
+    fn token_definition(&self, id: &str) -> Option<TokenSpec>;
+    /// A fresh card id whose characteristics are `spec` (CR 111.3), for one token.
+    ///
+    /// # Errors
+    /// A host failure.
+    fn register_token_card(&mut self, spec: &TokenSpec) -> Result<CardId, ChoiceError>;
+    /// A fresh card id carrying the copiable values of `source` with `exceptions` applied
+    /// (CR 707.2, CR 707.9), for one token; `Ok(None)` when `source` cannot be copied
+    /// (CR 111.12).
+    ///
+    /// # Errors
+    /// A host failure.
+    fn copy_token_card(
+        &mut self,
+        source: ObjectId,
+        exceptions: &[CopyException],
+    ) -> Result<Option<CardId>, ChoiceError>;
+    /// "It becomes a [subtype] in addition to its other types" (CR 701.47a): a layer-4 effect
+    /// on `object` without a duration.
+    ///
+    /// # Errors
+    /// A host failure.
+    fn grant_subtype(&mut self, object: ObjectId, subtype: &str) -> Result<(), ChoiceError>;
+}
+
+/// The token definition of a predefined token of the RulesVocabulary (CR 111.10,
+/// REQ-SUB-001): exactly its characteristics; one face gives no back face, two faces give a
+/// front and a back face (CR 111.10i). A vocabulary entry without faces gives a face that has
+/// only the token's name.
+#[must_use]
+pub fn token_spec_from_vocabulary(token: &PredefinedToken) -> TokenSpec {
+    let face = |f: &TokenFace| TokenFaceSpec {
+        name: f.name.clone(),
+        colors: f.colors.clone(),
+        supertypes: f.supertypes.clone(),
+        card_types: f.card_types.clone(),
+        subtypes: f.subtypes.clone(),
+        power: f.power,
+        toughness: f.toughness,
+        abilities: f.abilities.clone(),
+    };
+    let front = token.faces.first().map_or_else(
+        || TokenFaceSpec {
+            name: token.name.clone(),
+            colors: Vec::new(),
+            supertypes: Vec::new(),
+            card_types: Vec::new(),
+            subtypes: Vec::new(),
+            power: None,
+            toughness: None,
+            abilities: Vec::new(),
+        },
+        face,
+    );
+    TokenSpec {
+        front,
+        back: token.faces.get(1).map(face),
+    }
+}
+
+/// Runs one instruction of the token family (REQ-DSL-010, REQ-DSL-011, REQ-SUB-001,
+/// REQ-EVENT-001): CREATE_TOKEN, CREATE_PREDEFINED_TOKEN, CREATE_COPY_TOKEN, POPULATE, AMASS
+/// and INCUBATE.
+///
+/// Every change goes through [`EffectHost::emit`]; choices follow the instruction (CR 608.2d)
+/// and are asked before the events that depend on them; impossible parts are ignored
+/// (CR 101.3, CR 609.3); information is read once (CR 608.2h). The inline token, modifier and
+/// exception maps are untrusted and parsed defensively (R12). See docs/DECISIONS.md, "#60
+/// FP-058", for the schemas.
+///
+/// # Errors
+/// [`Interrupt::Pending`] when a player must decide; [`Interrupt::Error`] with
+/// `ChoiceError::Procedure("wrong instruction family: <OP> is not a token instruction")` for an
+/// instruction that is not in this family, `ChoiceError::Procedure("unsupported by effects:
+/// <what>")` for an unknown map key, a procedure failure naming the key for a malformed value,
+/// an unknown token definition or predefined token, or a count above 4096, or any host,
+/// interpreter or bus failure.
+pub fn execute_token_instruction<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    instruction: &Instruction,
+) -> Result<(), Interrupt> {
+    match instruction {
+        Instruction::CreateToken {
+            token,
+            count,
+            modifiers,
+            controller,
+        } => create_token(
+            host,
+            choices,
+            ctx,
+            token,
+            count,
+            modifiers.as_ref(),
+            controller.as_ref(),
+        ),
+        Instruction::CreatePredefinedToken { kind, count } => {
+            create_predefined(host, choices, ctx, kind, count.as_ref())
+        }
+        Instruction::CreateCopyToken { of, except } => {
+            create_copy(host, choices, ctx, of, except.as_ref())
+        }
+        Instruction::Populate => populate(host, choices, ctx),
+        Instruction::Amass { n } => amass(host, choices, ctx, n),
+        Instruction::Incubate { n } => incubate(host, choices, ctx, n),
+        other => Err(wrong_family("token", other.name())),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Untrusted map parsing (R12)
+// ---------------------------------------------------------------------------------------------
+
+/// The extra effects a creation applies to its tokens: `tapped` and `counters`.
+#[derive(Clone, Debug, Default)]
+struct Extras {
+    /// The tokens are tapped after they are created.
+    tapped: bool,
+    /// The counters the tokens get, kind to amount (amounts at least 1).
+    counters: BTreeMap<String, i64>,
+}
+
+/// A malformed value of `key` in `what`.
+fn bad(what: &str, key: &str, expected: &str) -> Interrupt {
+    failure(format!("{what}: `{key}` must be {expected}"))
+}
+
+/// A string value.
+fn str_of(what: &str, key: &str, v: &Value) -> Result<String, Interrupt> {
+    v.as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| bad(what, key, "a string"))
+}
+
+/// An array of strings.
+fn strings_of(what: &str, key: &str, v: &Value) -> Result<Vec<String>, Interrupt> {
+    let Some(items) = v.as_array() else {
+        return Err(bad(what, key, "an array of strings"));
+    };
+    items
+        .iter()
+        .map(|i| {
+            i.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| bad(what, key, "an array of strings"))
+        })
+        .collect()
+}
+
+/// An array of color words (`fineprint_dsl::vocab::COLOR_WORDS`).
+fn colors_of(what: &str, key: &str, v: &Value) -> Result<Vec<String>, Interrupt> {
+    let words = strings_of(what, key, v)?;
+    for w in &words {
+        if !COLOR_WORDS.contains(&w.as_str()) {
+            return Err(bad(what, key, "an array of color words"));
+        }
+    }
+    Ok(words)
+}
+
+/// A safe integer: within +-(2^53 - 1), the bound of every DSL integer (REQ-NFR-006).
+fn safe_int(v: &Value) -> Option<i64> {
+    v.as_i64()
+        .filter(|n| n.unsigned_abs() <= MAX_SAFE_INTEGER.unsigned_abs())
+}
+
+/// An integer within the DSL's safe range.
+fn int_of(what: &str, key: &str, v: &Value) -> Result<i64, Interrupt> {
+    safe_int(v).ok_or_else(|| bad(what, key, "an integer within +-(2^53 - 1)"))
+}
+
+/// A boolean.
+fn bool_of(what: &str, key: &str, v: &Value) -> Result<bool, Interrupt> {
+    v.as_bool().ok_or_else(|| bad(what, key, "a boolean"))
+}
+
+/// A `counters` object: kind to non-negative integer; 0 amounts are dropped.
+fn counters_of(what: &str, key: &str, v: &Value) -> Result<BTreeMap<String, i64>, Interrupt> {
+    let Some(map) = v.as_object() else {
+        return Err(bad(what, key, "an object of counter kinds to integers"));
+    };
+    let mut out = BTreeMap::new();
+    for (kind, amount) in map {
+        let n = safe_int(amount).filter(|n| *n >= 0).ok_or_else(|| {
+            bad(
+                what,
+                key,
+                "an object of counter kinds to non-negative integers",
+            )
+        })?;
+        if kind.is_empty() {
+            return Err(bad(what, key, "an object with non-empty counter kinds"));
+        }
+        if n > 0 {
+            out.insert(kind.clone(), n);
+        }
+    }
+    Ok(out)
+}
+
+/// An inline token definition (CR 111.3, CR 111.4): `name`, `colors`, `supertypes`,
+/// `cardTypes` (required, non-empty), `subtypes`, `power`, `toughness`, `abilities`. Without a
+/// name, the name is the subtypes plus the word "Token" (CR 111.4).
+fn inline_spec(map: &BTreeMap<String, Value>) -> Result<TokenSpec, Interrupt> {
+    const WHAT: &str = "CREATE_TOKEN inline";
+    let mut name = None;
+    let mut face = TokenFaceSpec {
+        name: String::new(),
+        colors: Vec::new(),
+        supertypes: Vec::new(),
+        card_types: Vec::new(),
+        subtypes: Vec::new(),
+        power: None,
+        toughness: None,
+        abilities: Vec::new(),
+    };
+    let mut has_types = false;
+    for (key, v) in map {
+        match key.as_str() {
+            "name" => name = Some(str_of(WHAT, key, v)?),
+            "colors" => face.colors = colors_of(WHAT, key, v)?,
+            "supertypes" => face.supertypes = strings_of(WHAT, key, v)?,
+            "cardTypes" => {
+                face.card_types = strings_of(WHAT, key, v)?;
+                has_types = true;
+            }
+            "subtypes" => face.subtypes = strings_of(WHAT, key, v)?,
+            "power" => face.power = Some(int_of(WHAT, key, v)?),
+            "toughness" => face.toughness = Some(int_of(WHAT, key, v)?),
+            "abilities" => face.abilities = strings_of(WHAT, key, v)?,
+            other => return Err(unsupported(&format!("{WHAT} key `{other}`"))),
+        }
+    }
+    if !has_types || face.card_types.is_empty() {
+        return Err(bad(WHAT, "cardTypes", "a non-empty array of strings"));
+    }
+    // CR 111.4: an unnamed token is named after its subtypes plus the word "Token".
+    face.name = name.unwrap_or_else(|| {
+        if face.subtypes.is_empty() {
+            "Token".to_owned()
+        } else {
+            format!("{} Token", face.subtypes.join(" "))
+        }
+    });
+    Ok(TokenSpec {
+        front: face,
+        back: None,
+    })
+}
+
+/// The `CREATE_TOKEN.modifiers` map: `tapped` (bool) and `counters` (kind to integer).
+fn modifiers_of(map: Option<&BTreeMap<String, Value>>) -> Result<Extras, Interrupt> {
+    const WHAT: &str = "CREATE_TOKEN modifiers";
+    let mut extras = Extras::default();
+    for (key, v) in map.into_iter().flatten() {
+        match key.as_str() {
+            "tapped" => extras.tapped = bool_of(WHAT, key, v)?,
+            "counters" => extras.counters = counters_of(WHAT, key, v)?,
+            other => return Err(unsupported(&format!("{WHAT} key `{other}`"))),
+        }
+    }
+    Ok(extras)
+}
+
+/// A set of strings.
+fn set_of(items: Vec<String>) -> BTreeSet<String> {
+    items.into_iter().collect()
+}
+
+/// The `CREATE_COPY_TOKEN.except` map (CR 707.9): copy exceptions plus the two additional
+/// effects `tapped` and `counters` (CR 707.9e).
+fn exceptions_of(
+    map: Option<&BTreeMap<String, Value>>,
+) -> Result<(Vec<CopyException>, Extras), Interrupt> {
+    const WHAT: &str = "CREATE_COPY_TOKEN except";
+    let mut out = Vec::new();
+    let mut extras = Extras::default();
+    for (key, v) in map.into_iter().flatten() {
+        let e = match key.as_str() {
+            "names" => CopyException::SetNames(set_of(strings_of(WHAT, key, v)?)),
+            "colors" => {
+                let mut bits: u8 = 0;
+                for w in colors_of(WHAT, key, v)? {
+                    bits |= color_bit(&w).bits();
+                }
+                CopyException::SetColors(ColorBitmask::new(bits).unwrap_or(ColorBitmask::NONE))
+            }
+            "supertypes" => CopyException::SetSupertypes(set_of(strings_of(WHAT, key, v)?)),
+            "cardTypes" => CopyException::SetCardTypes(set_of(strings_of(WHAT, key, v)?)),
+            "subtypes" => CopyException::SetSubtypes(set_of(strings_of(WHAT, key, v)?)),
+            "addSupertypes" => CopyException::AddSupertypes(set_of(strings_of(WHAT, key, v)?)),
+            "addCardTypes" => CopyException::AddCardTypes(set_of(strings_of(WHAT, key, v)?)),
+            "addSubtypes" => CopyException::AddSubtypes(set_of(strings_of(WHAT, key, v)?)),
+            "power" => CopyException::SetPower(ValueExpressionAST::Literal(int_of(WHAT, key, v)?)),
+            "toughness" => {
+                CopyException::SetToughness(ValueExpressionAST::Literal(int_of(WHAT, key, v)?))
+            }
+            "tapped" => {
+                extras.tapped = bool_of(WHAT, key, v)?;
+                continue;
+            }
+            "counters" => {
+                extras.counters = counters_of(WHAT, key, v)?;
+                continue;
+            }
+            other => return Err(unsupported(&format!("{WHAT} key `{other}`"))),
+        };
+        out.push(e);
+    }
+    Ok((out, extras))
+}
+
+/// The color bit of a color word (CR 105.1); `NONE` for anything else.
+fn color_bit(word: &str) -> ColorBitmask {
+    match word {
+        "white" => ColorBitmask::WHITE,
+        "blue" => ColorBitmask::BLUE,
+        "black" => ColorBitmask::BLACK,
+        "red" => ColorBitmask::RED,
+        "green" => ColorBitmask::GREEN,
+        _ => ColorBitmask::NONE,
+    }
+}
+
+/// A token count evaluated once (CR 608.2h): 0 or less is none; more than
+/// `MAX_REPEATED_EVENTS` is refused (R3: never truncated).
+fn token_count<H: EffectHost>(
+    host: &H,
+    ctx: &EvalContext,
+    count: Option<&ValueExpressionAST>,
+) -> Result<usize, Interrupt> {
+    let n = match count {
+        Some(c) => value_of(host, ctx, c)?,
+        None => 1,
+    };
+    if n > MAX_REPEATED_EVENTS {
+        return Err(failure(format!(
+            "token count {n} is above the limit of {MAX_REPEATED_EVENTS}"
+        )));
+    }
+    Ok(super::count_of(n))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Creating tokens
+// ---------------------------------------------------------------------------------------------
+
+/// Whether the view has the card type `t`.
+fn has_type(view: &ObjectView, t: &str) -> bool {
+    view.characteristics.card_types.contains(t)
+}
+
+/// Creates one token per card in one batch (CR 701.7a, CR 111.2: `owner` owns them and they
+/// enter under `controller`, `None` meaning the owner) and returns the created objects in event
+/// order; a token a replacement stopped is not created (CR 111.5). Then the `counters` extras
+/// (one batch, token order, kinds ascending) and the `tapped` extra (one batch) follow, and the
+/// counter-backed effects of every kind a token received are registered.
+fn create_cards<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    owner: PlayerId,
+    controller: Option<PlayerId>,
+    cards: Vec<CardId>,
+    extras: &Extras,
+) -> Result<Vec<ObjectId>, Interrupt> {
+    let events = cards
+        .into_iter()
+        .map(|card| GameEvent::CreateToken {
+            owner,
+            card,
+            controller,
+        })
+        .collect();
+    let Some(report) = emit_events(host, choices, events)? else {
+        return Ok(Vec::new());
+    };
+    let created: Vec<ObjectId> = report
+        .executed
+        .iter()
+        .flat_map(|b| b.events.iter())
+        .filter_map(|ev| match ev.outcome {
+            Outcome::TokenCreated { object } => Some(object),
+            _ => None,
+        })
+        .collect();
+    // CR 614.1c, CR 122.6a: the counters a token enters with. The event layer has no
+    // "enters with counters" field, so they follow in a separate batch (docs/DECISIONS.md,
+    // "#60 FP-058 - Token counters arrive right after the token enters").
+    let present: Vec<ObjectId> = created
+        .iter()
+        .copied()
+        .filter(|o| host.zones().object(*o).map(|r| r.zone) == Some(ZoneId::Battlefield))
+        .collect();
+    let mut counter_events = Vec::new();
+    for o in &present {
+        for (kind, n) in &extras.counters {
+            counter_events.push(GameEvent::AddCounters {
+                target: CounterTarget::Object(*o),
+                kind: kind.clone(),
+                amount: *n,
+            });
+        }
+    }
+    emit_events(host, choices, counter_events)?;
+    if extras.tapped {
+        let taps = present
+            .iter()
+            .copied()
+            .filter(|o| host.zones().object(*o).map(|r| r.zone) == Some(ZoneId::Battlefield))
+            .map(|object| GameEvent::Tap { object })
+            .collect();
+        emit_events(host, choices, taps)?;
+    }
+    for o in &present {
+        if host.zones().object(*o).is_none() {
+            continue;
+        }
+        let held = host.object_counters(*o);
+        for kind in extras.counters.keys() {
+            if held.get(kind).copied().unwrap_or(0) > 0 {
+                ensure_counter_rules(host, *o, kind)?;
+            }
+        }
+    }
+    Ok(created)
+}
+
+/// Creates `count` tokens of `spec` (CR 701.7a, CR 111.3): one fresh card per token.
+fn create_from_spec<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    owner: PlayerId,
+    controller: Option<PlayerId>,
+    spec: &TokenSpec,
+    count: usize,
+    extras: &Extras,
+) -> Result<Vec<ObjectId>, Interrupt> {
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let mut cards = Vec::with_capacity(count);
+    for _ in 0..count {
+        cards.push(host.register_token_card(spec).map_err(Interrupt::Error)?);
+    }
+    create_cards(host, choices, owner, controller, cards, extras)
+}
+
+/// CREATE_TOKEN (CR 701.7a, CR 111.2, CR 111.3, CR 111.4, CR 608.2h): `count` tokens of an
+/// inline definition or a host token definition, owned by the controller of the instruction
+/// and entering under the `controller` player if one is named.
+#[allow(clippy::too_many_arguments)]
+fn create_token<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    token: &TokenSource,
+    count: &ValueExpressionAST,
+    modifiers: Option<&BTreeMap<String, Value>>,
+    controller: Option<&PlayerSelectorAST>,
+) -> Result<(), Interrupt> {
+    let spec = match token {
+        TokenSource::Inline(map) => inline_spec(map)?,
+        TokenSource::Def(id) => host
+            .token_definition(id)
+            .ok_or_else(|| failure(format!("unknown token definition `{id}`")))?,
+    };
+    let extras = modifiers_of(modifiers)?;
+    let n = token_count(host, ctx, Some(count))?;
+    // CR 111.2: the creator owns the token; it enters under the named player's control.
+    let under = match controller {
+        Some(sel) => first_player(host, ctx, sel)?,
+        None => None,
+    };
+    create_from_spec(host, choices, ctx.controller, under, &spec, n, &extras)?;
+    Ok(())
+}
+
+/// The predefined token `key` (a CR 111.10 letter or name) as a token definition.
+fn predefined<H: TokenHost>(host: &H, key: &str) -> Result<TokenSpec, Interrupt> {
+    host.vocabulary()
+        .token(key)
+        .map(token_spec_from_vocabulary)
+        .ok_or_else(|| failure(format!("unknown predefined token `{key}`")))
+}
+
+/// CREATE_PREDEFINED_TOKEN (CR 111.10, CR 701.7a, REQ-SUB-001): `count` (default 1) tokens with
+/// exactly the characteristics the RulesVocabulary lists for the predefined token `kind`.
+fn create_predefined<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    kind: &str,
+    count: Option<&ValueExpressionAST>,
+) -> Result<(), Interrupt> {
+    let spec = predefined(host, kind)?;
+    let n = token_count(host, ctx, count)?;
+    create_from_spec(
+        host,
+        choices,
+        ctx.controller,
+        None,
+        &spec,
+        n,
+        &Extras::default(),
+    )?;
+    Ok(())
+}
+
+/// Creates one copy token of each source (CR 707.2, CR 707.5, CR 111.5, CR 111.12): a source
+/// that is an instant or sorcery gives none, and so does a source the host cannot copy; all
+/// tokens go in one batch.
+fn create_copies<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    sources: &[ObjectId],
+    exceptions: &[CopyException],
+    extras: &Extras,
+) -> Result<Vec<ObjectId>, Interrupt> {
+    let mut cards = Vec::new();
+    for src in sources {
+        // CR 111.12: a copy of a nonexistent object is not created.
+        let Some(view) = host.object(*src) else {
+            continue;
+        };
+        // CR 111.5: no token copy of an instant or sorcery.
+        if has_type(&view, "Instant") || has_type(&view, "Sorcery") {
+            continue;
+        }
+        // CR 707.2: the host copies the copiable values only (no counters, status, damage).
+        if let Some(card) = host
+            .copy_token_card(*src, exceptions)
+            .map_err(Interrupt::Error)?
+        {
+            cards.push(card);
+        }
+    }
+    if cards.is_empty() {
+        return Ok(Vec::new());
+    }
+    create_cards(host, choices, ctx.controller, None, cards, extras)
+}
+
+/// CREATE_COPY_TOKEN (CR 707.2, CR 707.9, CR 707.9e, CR 111.5, CR 111.12, CR 701.7a): one token
+/// that is a copy of each object `of` names now (distinct, ascending id), with the copy
+/// exceptions of `except`.
+fn create_copy<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    of: &ObjectSelectorAST,
+    except: Option<&BTreeMap<String, Value>>,
+) -> Result<(), Interrupt> {
+    let (exceptions, extras) = exceptions_of(except)?;
+    // One token per object, in ascending object order (docs/DECISIONS.md, "#60 FP-058 -
+    // Copy tokens in ascending object order").
+    let mut sources = objects_of(host, ctx, of)?;
+    sources.sort_unstable();
+    create_copies(host, choices, ctx, &sources, &exceptions, &extras)?;
+    Ok(())
+}
+
+/// The battlefield objects controlled by `controller` whose evaluated view satisfies `keep`,
+/// ascending.
+fn battlefield_where<H: EffectHost>(
+    host: &H,
+    controller: PlayerId,
+    keep: impl Fn(&ObjectView) -> bool,
+) -> Vec<ObjectId> {
+    let mut out: Vec<ObjectId> = host
+        .zones()
+        .contents(ZoneId::Battlefield)
+        .into_iter()
+        .filter(|id| {
+            host.zones()
+                .object(*id)
+                .is_some_and(|r| r.controller == controller)
+                && host.object(*id).is_some_and(|v| keep(&v))
+        })
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+/// POPULATE (CR 701.36a, CR 701.36b): the controller chooses a creature token they control
+/// (no question for one) and creates a token that's a copy of it; with none, nothing happens.
+fn populate<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+) -> Result<(), Interrupt> {
+    let candidates = battlefield_where(host, ctx.controller, |v| {
+        v.is_token && has_type(v, "Creature")
+    });
+    // CR 701.36b: no creature token, no token.
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    let chosen = choose_objects(
+        host,
+        choices,
+        ctx,
+        ObjectChoice {
+            spec: None,
+            default_chooser: ctx.controller,
+            candidates,
+            min: 1,
+            max: 1,
+            cr: "CR 701.36a",
+        },
+    )?;
+    create_copies(host, choices, ctx, &chosen, &[], &Extras::default())?;
+    Ok(())
+}
+
+/// The subtype of the Army an `AMASS{n}` instruction without a subtype creates (CR 701.47d).
+const AMASS_SUBTYPE: &str = "Zombie";
+
+/// AMASS{n} (CR 701.47a, CR 701.47b, CR 701.47c, CR 701.47d): if the controller controls no
+/// Army creature, they create a 0/0 black Zombie Army creature token; they choose an Army
+/// creature they control, put `n` +1/+1 counters on it (a separate batch) and, if it isn't a
+/// Zombie, it becomes one in addition to its other types.
+fn amass<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    n: &ValueExpressionAST,
+) -> Result<(), Interrupt> {
+    let n = value_of(host, ctx, n)?.max(0);
+    let is_army =
+        |v: &ObjectView| has_type(v, "Creature") && v.characteristics.subtypes.contains("Army");
+    let mut armies = battlefield_where(host, ctx.controller, is_army);
+    if armies.is_empty() {
+        // CR 701.47a: a 0/0 black [subtype] Army creature token.
+        let spec = TokenSpec {
+            front: TokenFaceSpec {
+                name: format!("{AMASS_SUBTYPE} Army Token"),
+                colors: vec!["black".to_owned()],
+                supertypes: Vec::new(),
+                card_types: vec!["Creature".to_owned()],
+                subtypes: vec![AMASS_SUBTYPE.to_owned(), "Army".to_owned()],
+                power: Some(0),
+                toughness: Some(0),
+                abilities: Vec::new(),
+            },
+            back: None,
+        };
+        armies = create_from_spec(
+            host,
+            choices,
+            ctx.controller,
+            None,
+            &spec,
+            1,
+            &Extras::default(),
+        )?
+        .into_iter()
+        .filter(|o| host.zones().object(*o).map(|r| r.zone) == Some(ZoneId::Battlefield))
+        .collect();
+    }
+    // CR 701.47b: the player amassed even if some or all of the actions were impossible.
+    if armies.is_empty() {
+        return Ok(());
+    }
+    let chosen = choose_objects(
+        host,
+        choices,
+        ctx,
+        ObjectChoice {
+            spec: None,
+            default_chooser: ctx.controller,
+            candidates: armies,
+            min: 1,
+            max: 1,
+            cr: "CR 701.47a",
+        },
+    )?;
+    // CR 701.47c: the chosen creature is "the amassed Army".
+    let Some(army) = chosen.first().copied() else {
+        return Ok(());
+    };
+    if n > 0 && host.zones().object(army).is_some() {
+        emit_events(
+            host,
+            choices,
+            vec![GameEvent::AddCounters {
+                target: CounterTarget::Object(army),
+                kind: "+1/+1".to_owned(),
+                amount: n,
+            }],
+        )?;
+    }
+    // CR 701.47a: if it isn't a [subtype], it becomes a [subtype] in addition to its other types.
+    if let Some(view) = host.object(army)
+        && !view.characteristics.subtypes.contains(AMASS_SUBTYPE)
+    {
+        host.grant_subtype(army, AMASS_SUBTYPE)
+            .map_err(Interrupt::Error)?;
+    }
+    Ok(())
+}
+
+/// INCUBATE{n} (CR 701.53a, CR 701.53b, CR 111.10i): create one Incubator token (the
+/// double-faced predefined token of the RulesVocabulary) that gets `n` +1/+1 counters; with
+/// `n` of 0 or less the token is still created, without counters.
+fn incubate<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    n: &ValueExpressionAST,
+) -> Result<(), Interrupt> {
+    let n = value_of(host, ctx, n)?.max(0);
+    let spec = predefined(host, "Incubator")?;
+    let mut extras = Extras::default();
+    if n > 0 {
+        extras.counters.insert("+1/+1".to_owned(), n);
+    }
+    create_from_spec(host, choices, ctx.controller, None, &spec, 1, &extras)?;
+    Ok(())
+}

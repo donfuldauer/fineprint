@@ -13258,3 +13258,228 @@ replacement test uses a face-down change rather than a destination change.
 **Rationale.** The brief makes permuting optional and the tests assert the recorded calls; a
 redirected exile would leave unclear whether a return should still be scheduled.
 **Alternatives.** Permuting with the state PRNG; a destination-change replacement.
+
+## #60 FP-058 tester - No .pzl scenarios; synthetic host over the real bus
+
+**Decision.** The counter and token spec tests (`spec_effects_counters.rs`,
+`spec_effects_tokens.rs`) drive the entry points directly through a synthetic `TokenHost`
+(`spec_effects_tokens_support.rs`) whose `emit` runs the real `replacement::process_batch`. They
+add no `.pzl` scenario.
+**Rationale.** `scenario::StateHost` cannot resolve stack objects yet. Precedent: "#59 FP-057
+tester - No .pzl scenarios; synthetic host over the real bus".
+**Alternatives.** A scenario format extension, outside the owned paths.
+
+## #60 FP-058 tester - Host judgement calls
+
+**Decision.** The spec host keeps every token card's `TokenSpec` in a table keyed by `CardId`
+inside the host (cloned with it). Views and the provider snapshot use the front face only (names,
+colours, types, subtypes plus granted subtypes, printed power and toughness); token ability
+strings are not turned into `AbilityAST`s. `copy_token_card` records the exceptions it was given
+and gives the new card a clone of the source's spec without applying them; a synthetic non-token
+card's spec is derived from its test definition. `grant_subtype` only records the call (the view
+then reports the subtype). `prohibited` reads a test set; the other #59 seams are inert.
+**Rationale.** The brief asks for exactly this ("a clone of the source's current spec/definition
+plus a record of the exceptions"); applying the exceptions is the layer system's job, not the
+instruction's.
+**Alternatives.** Applying the exceptions in the host, which would hide whether the instruction
+passed them.
+
+## #60 FP-058 tester - Copy-exception and inline value shapes
+
+**Decision.** `except` keys `names`, `colors`, `supertypes`, `cardTypes`, `subtypes`,
+`addSupertypes`, `addCardTypes`, `addSubtypes` take arrays of strings (colour words for
+`colors`), `power` and `toughness` take integers; each is expected as the single matching
+`CopyException` (`SetNames`, `SetColors`, `SetSupertypes`, `SetCardTypes`, `SetSubtypes`,
+`AddSupertypes`, `AddCardTypes`, `AddSubtypes`, `SetPower(Literal)`, `SetToughness(Literal)`).
+Inline token maps use the same shapes. "Nonsense" numbers are integers beyond 2^53 or outside
+`i64`, floats and non-numbers; a negative power or toughness is not asserted either way.
+**Rationale.** The plural key names and the `TokenFaceSpec` field types (`Vec<String>`,
+`Option<i64>`) imply these shapes; DSL integer literals are bounded to +-(2^53 - 1)
+(`ValueExpressionAST::Literal`), so a larger printed power or toughness is nonsense; a negative
+power is legal for a creature, so the brief's "negative ... where nonsense" does not cover it.
+**Alternatives.** Accepting a bare string for one-element keys (not required by the brief).
+
+## #60 FP-058 tester - Copy tokens in ascending object order
+
+**Decision.** CREATE_COPY_TOKEN naming several objects is expected to call `copy_token_card`
+(and create the tokens) in ascending `ObjectId` order, whatever the order of the binding.
+**Rationale.** The brief: "one token per object in ascending selector order", read like C1's
+"then objects ascending".
+**Alternatives.** The selector's evaluation order (for a binding, the binding order).
+
+## #60 FP-058 tester - No token-doubling sub-case
+
+**Decision.** T5's "replacement that doubles the token count" sub-case is not tested.
+**Rationale.** The brief makes it conditional on the bus offering an amount modification for
+`CreateToken`; `Modification::Amount` applies only to Damage, AddCounters, RemoveCounters and
+LifeChange, and each CreateToken event is one token.
+**Alternatives.** An `Instead` effect emitting a second CreateToken with an unregistered card,
+which would test the host rather than the instruction.
+
+## #60 FP-058 tester - Error runs leave the host untouched
+
+**Decision.** On every Procedure error the tests require the full host hash to be unchanged: game
+components, the token-spec table, `register_token_card` / `copy_token_card` records and emitted
+batches. An instruction must validate its input (inline map, modifiers, count, exceptions) before
+registering a token card.
+**Rationale.** The brief: "never leave the host in a half-created state (compare the state hash
+with the base on an Err)"; "nothing created".
+**Alternatives.** Comparing the game components only, which would accept orphan registrations.
+
+## #60 FP-058 tester - Proliferate answers by order; random spec must use the PRNG
+
+**Decision.** Proliferate tests answer the OBJECTS question (recognised by its
+`SelectObjectsFromZone` payload) and then each YES_NO in APNAP order of the player candidates;
+the player a YES_NO is about is identified by its position only. A `random` spec must ask
+nothing and call `random_below` at least once when there are candidates. Rad tests answer any
+question with its default.
+**Rationale.** The brief pins the order of the questions, not the YES_NO payload; a random choice
+that never draws from the PRNG is not random; the brief does not say whether milling asks
+anything.
+**Alternatives.** Parsing the YES_NO description, which is opaque display text.
+
+## #60 FP-058 - TokenHost seam rather than extending EffectHost
+
+**Decision.** The counter and token instructions run over `pub trait TokenHost: EffectHost`
+(`effects/tokens.rs`, re-exported from `fineprint_core::effects`) with exactly the pinned
+methods `vocabulary`, `object_counters`, `player_counters`, `token_definition`,
+`register_token_card`, `copy_token_card` and `grant_subtype`, plus the plain data types
+`TokenFaceSpec`, `TokenSpec` and `token_spec_from_vocabulary`. `EffectHost` is unchanged.
+Entry points: `execute_counter_instruction`, `execute_token_instruction` (both generic over
+`TokenHost`), `ensure_counter_rules` (over `EffectHost`) and `resolve_rad_counters`.
+**Rationale.** The #59 test hosts and spec hosts implement `EffectHost`; adding methods to it
+would break them (R1). Counters and tokens need reads (`object_counters`, the vocabulary) and
+characteristic bookkeeping (fresh token cards, copiable values, layer-4 subtype grants) that only
+the integration unit can implement on the real state. Precedent "#59 FP-057 - EffectHost seam".
+**Alternatives.** Default methods on `EffectHost` (would hide missing host behaviour behind
+inert defaults, R11).
+
+## #60 FP-058 - Token schemas: inline tokens, modifiers and copy exceptions
+
+**Decision.** (1) `CREATE_TOKEN.inline` keys: `name` (string), `colors` (array of colour words of
+`fineprint_dsl::vocab::COLOR_WORDS`), `supertypes`, `cardTypes`, `subtypes`, `abilities` (arrays
+of strings; abilities stay text), `power`, `toughness` (integers). `cardTypes` is required and
+non-empty. Without `name` the name is the subtypes joined by one space plus " Token", or "Token"
+with no subtypes (CR 111.4). (2) `CREATE_TOKEN.modifiers` keys: `tapped` (bool) and `counters`
+(object of counter kind to non-negative integer; 0 entries are dropped; an empty kind is an
+error). (3) `CREATE_COPY_TOKEN.except` keys: `names`, `colors`, `supertypes`, `cardTypes`,
+`subtypes` map to `CopyException::Set*`; `addSupertypes`, `addCardTypes`, `addSubtypes` to
+`Add*`; `power`, `toughness` to `SetPower` / `SetToughness` of a `Literal`; `tapped` and
+`counters` are the additional effects of CR 707.9e, handled as the modifiers are. The exceptions
+are passed to `copy_token_card` in key order (the map is a `BTreeMap`). (4) Errors: a key outside
+these lists is `unsupported by effects: <map> key `<key>``; a value of the wrong JSON type, an
+unknown colour word or an integer outside +-(2^53 - 1) (the DSL's safe-integer bound,
+`fineprint_dsl::canonical::MAX_SAFE_INTEGER`) is a procedure failure naming the key (`null` is a
+wrong type, not "absent"). All maps, the token definition and the count are validated before the
+first token card is registered, so a failing instruction leaves the host unchanged. (5) An
+unknown `tokenDef` is "unknown token definition `<id>`"; an unknown predefined kind is "unknown
+predefined token `<key>`"; a count above 4096 is refused (R3, never truncated); a count of 0 or
+less creates nothing. (6) Ownership: the owner is `ctx.controller` (CR 111.2); the entering
+controller is the first player `CREATE_TOKEN.controller` names, else `None` (the owner).
+**Rationale.** The brief pins these schemas (H, J); the maps are untrusted input (R12), so every
+shape fails cleanly and nothing is half-created. The safe-integer bound matches every other DSL
+integer and keeps later arithmetic far from `i64` overflow.
+**Alternatives.** Accepting `null` as absent; accepting any `i64` (2^60 power would be legal JSON
+but outside what a card definition can express).
+
+## #60 FP-058 - Token counters arrive right after the token enters
+
+**Decision.** The `counters` modifier (CREATE_TOKEN), the `counters` exception (CREATE_COPY_TOKEN)
+and INCUBATE's +1/+1 counters are put on the created tokens in a follow-up batch right after the
+creation batch (one batch, token order, kinds ascending); the `tapped` modifier follows as a
+`Tap` batch. `ensure_counter_rules` is then called for each created token and each kind it holds.
+AMASS puts its counters on the chosen Army in a separate batch too, which CR 701.47a itself
+describes as a later step.
+**Rationale.** `GameEvent::CreateToken` has no "enters with counters" or "enters tapped" field
+(the events contract is owned by #29), so the counters cannot be part of the enter event as
+CR 614.1c / CR 122.6a describe. The end state after the instruction is the same; the known
+difference is that replacement effects and triggers see an `AddCounters` (and a `Tap`) event
+rather than an enter-with event.
+**Alternatives.** A contract change request to `GameEvent::CreateToken` (left to the integration
+unit if a card needs the distinction).
+
+## #60 FP-058 - Proliferate choice shape
+
+**Decision.** PROLIFERATE reads every counter once (permanents on the battlefield ascending, then
+players in APNAP order), then asks (1) one `OBJECTS` choice over the permanents with a counter,
+min 0, max all, reason "CR 701.34a", when there is at least one, and (2) one `YES_NO` question
+per player with a counter, in APNAP order, all asked of the chooser (the spec's chooser, else the
+controller). A `random` spec picks every permanent candidate through the PRNG draws of the
+shared OBJECTS helper and answers each YES_NO with `random_below(2) == 1`. The events are one
+batch: each chosen player then each chosen object, one `AddCounters` of 1 per kind it held
+(kinds ascending). `ensure_counter_rules` runs afterwards for each chosen object and kind.
+**Rationale.** The brief (G). `ChoiceKind::Objects` cannot name players, and `PLAYER` choices
+cannot express "any number", so players are asked one by one.
+**Alternatives.** A single PLAYER choice with min 0 / max n (not expressible by the generator).
+
+## #60 FP-058 - MOVE_COUNTERS takes min(count, held)
+
+**Decision.** MOVE_COUNTERS uses the first object each selector names (in selector order); if
+either is missing or gone, they are the same object, or the source holds none of the kind,
+nothing happens (CR 122.5). Otherwise it removes `min(count, held)` in its own batch, reads the
+number actually removed from `Outcome::CountersRemoved`, and puts that many on the destination in
+a second batch (if the destination is still in a zone), then calls `ensure_counter_rules`. A
+removal that was replaced (0 removed) puts nothing.
+**Rationale.** "Move N counters" when fewer are present moves what is there (CR 609.3: do as
+much as possible); CR 122.5 forbids putting counters that were not removed.
+**Alternatives.** Refusing the whole move when fewer than N are present.
+
+## #60 FP-058 - ensure_counter_rules idempotence key
+
+**Decision.** `ensure_counter_rules(host, object, kind)` registers, for "shield",
+`ReplacementEffect::shield_counter_destroy` and `shield_counter_damage`, for "stun"
+`stun_counter`, for "finality" `finality_counter`; any other kind is a no-op. An effect is not
+added again when the registry already holds an effect with `source == Some(object)` and the same
+description ("shield counter: destruction", "shield counter: damage", "stun counter", "finality
+counter"). PUT_COUNTERS calls it for every object target that holds at least one counter of the
+kind after the batch; PROLIFERATE, MOVE_COUNTERS and token creation call it as documented above.
+Effects of objects that later leave their zone stay registered but are inert (their matcher
+requires a counter on that object id, CR 122.2, CR 400.7).
+**Rationale.** "One or more counters create a single effect" (CR 122.1c, 122.1d, 122.1h); the
+constructors set exactly these source and description values, so the pair identifies the effect.
+**Alternatives.** A registry index by (object, kind) (a contract change); removing stale effects
+on zone change (the integration unit's clean-up).
+
+## #60 FP-058 - Amass default subtype Zombie
+
+**Decision.** `AMASS{n}` has no subtype member, so it amasses Zombies (CR 701.47d): the token it
+creates is {name "Zombie Army Token", colours black, Creature, subtypes Zombie and Army, 0/0, no
+abilities}, and a chosen Army that is not a Zombie gets `grant_subtype(army, "Zombie")` (called
+even when n is 0). A negative n is treated as 0. If the Army token was not created (CR 111.5),
+nothing else happens (CR 701.47b).
+**Rationale.** CR 701.47d: older "amass N" wording reads "amass Zombies N".
+**Alternatives.** A DSL change adding a subtype member (outside this unit; contract owned by the
+DSL unit).
+
+## #60 FP-058 - Copy tokens in ascending object order
+
+**Decision.** CREATE_COPY_TOKEN creates one token per distinct object `of` names now, in
+ascending object id order (not the order of a binding). POPULATE copies its one chosen token.
+**Rationale.** The implementer brief says "in selector order without duplicates" and the tester
+brief "ascending selector order"; a filter selector already yields ascending ids, and every
+other instruction in this unit orders objects ascending, so ascending ids satisfy both readings
+for filters and keep bindings deterministic too (R3).
+**Alternatives.** Binding order (differs only for multi-object bindings).
+
+## #60 FP-058 - Rad counters: one mill batch, then life and counters together
+
+**Decision.** `resolve_rad_counters(host, choices, player)` mills `min(N, library)` cards from the
+top in one `ZoneChange` (cause `Mill`) batch, counts the milled cards that arrived in a graveyard
+and are not lands (read from the evaluated view at the new id), and emits one batch with
+`LifeChange{player, -k}` (omitted when `Prohibited::LoseLife(player)` holds) and
+`RemoveCounters{Player(player), "rad", k}`. A replaced or prevented life loss does not change the
+counter removal. Nothing is asked.
+**Rationale.** CR 729.1 couples the life loss and the counter removal per nonland card milled; one
+batch makes them simultaneous, and a replacement of one event does not affect the other.
+**Alternatives.** Two batches (life, then counters), which would let a trigger see the
+intermediate state.
+
+## #60 FP-058 - No .pzl scenarios
+
+**Decision.** This unit adds no `.pzl` scenario; it is tested by unit tests
+(`effects/counters_tests.rs`, `effects/tokens_tests.rs`) over a test host that wraps the #59
+`zones_tests::Host` (real components, real `replacement::process_batch`) and implements
+`TokenHost`.
+**Rationale.** `scenario::StateHost` cannot resolve a stack object. Precedent "#59 FP-057 - No
+.pzl scenarios".
+**Alternatives.** Scenarios that would be skipped, which R10 forbids.

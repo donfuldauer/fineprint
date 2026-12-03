@@ -1,0 +1,588 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! The counter family of effect instructions (REQ-DSL-010, REQ-SUB-002, SRS §14.4.5, §10.2):
+//! PUT_COUNTERS, REMOVE_COUNTERS, MOVE_COUNTERS and PROLIFERATE, the registration of the
+//! counter-backed replacement effects (shield, stun and finality counters) and the resolution
+//! of the rad-counter trigger.
+//!
+//! Counter kinds are open strings (REQ-SUB-002): any kind may be put on an object or a player.
+//! Only the kinds the CR gives rules carry behaviour here; keyword counters need nothing in
+//! this module because layer 6 reads them (CR 122.1b, CR 613.1f).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fineprint_base::ids::{EffectId, ObjectId, PlayerId};
+use fineprint_dsl::choice::{ChoiceKind, ChoiceSpec};
+use fineprint_dsl::effect::Instruction;
+use fineprint_dsl::expr::{ObjectSelectorAST, ValueExpressionAST};
+
+use super::tokens::TokenHost;
+use super::{
+    EffectHost, ObjectChoice, Prohibited, apnap, choose_objects, chooser_of, effective_spec, env,
+    failure, in_apnap_order, interp_err, reveal_to_of, value_of, wrong_family,
+};
+use crate::choice::{
+    ChoiceContext, ChoiceReason, ChoiceResponse, Generated, Interrupt, ResolvedCandidates,
+    ResolvedChoice, generate_request,
+};
+use crate::events::{CounterTarget, EventBatch, GameEvent, Outcome, ZoneChangeCause};
+use crate::interp::{EvalContext, Referent, resolve_reference, select_objects};
+use crate::replacement::{BusReport, ReplacementEffect};
+use crate::zones::{MoveRequest, ZoneId, ZoneKind};
+
+/// The kind of a shield counter (CR 122.1c).
+const SHIELD: &str = "shield";
+/// The kind of a stun counter (CR 122.1d).
+const STUN: &str = "stun";
+/// The kind of a finality counter (CR 122.1h).
+const FINALITY: &str = "finality";
+/// The kind of a rad counter (CR 122.1i, CR 729.1).
+const RAD: &str = "rad";
+
+/// Runs one instruction of the counter family (REQ-DSL-010, REQ-DSL-011, REQ-SUB-002,
+/// REQ-EVENT-001): PUT_COUNTERS, REMOVE_COUNTERS, MOVE_COUNTERS and PROLIFERATE.
+///
+/// Every change goes through [`EffectHost::emit`] (the replacement and prevention bus); choices
+/// follow the instruction's `ChoiceSpec` (CR 608.2d) and are asked before the events that
+/// depend on them; impossible parts are ignored (CR 101.3, CR 609.3); information is read once
+/// (CR 608.2h). See docs/DECISIONS.md, "#60 FP-058", for the judgement calls.
+///
+/// # Errors
+/// [`Interrupt::Pending`] when a player must decide; [`Interrupt::Error`] with
+/// `ChoiceError::Procedure("wrong instruction family: <OP> is not a counter instruction")` for
+/// an instruction that is not in this family, or any host, interpreter or bus failure.
+pub fn execute_counter_instruction<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    instruction: &Instruction,
+) -> Result<(), Interrupt> {
+    match instruction {
+        Instruction::PutCounters {
+            objects,
+            kind,
+            count,
+        } => put_counters(host, choices, ctx, objects, kind, count),
+        Instruction::RemoveCounters {
+            objects,
+            kind,
+            count,
+        } => remove_counters(host, choices, ctx, objects, kind, count),
+        Instruction::MoveCounters {
+            from,
+            to,
+            kind,
+            count,
+        } => move_counters(host, choices, ctx, from, to, kind, count),
+        Instruction::Proliferate { choice } => proliferate(host, choices, ctx, choice.as_ref()),
+        other => Err(wrong_family("counter", other.name())),
+    }
+}
+
+/// Registers the replacement and prevention effects that counters of `kind` on `object` create
+/// (REQ-SUB-002): shield counters (CR 122.1c) one destruction replacement and one damage
+/// prevention effect, stun counters (CR 122.1d) one untap replacement, finality counters
+/// (CR 122.1h) one graveyard-to-exile replacement. Every other kind is a no-op: keyword counters
+/// are read by layer 6 (CR 122.1b, CR 613.1f), and poison, energy, experience, ticket, rad and
+/// any other kind carry no counter-backed replacement effect.
+///
+/// Idempotent: "one or more" counters create a single effect, so an effect is added only when
+/// the registry holds none with the same source (`Some(object)`) and the same description. The
+/// registered effects apply only while the object holds a counter of the kind (their matchers
+/// require it). New effect ids come from [`EffectHost::next_effect_id`].
+///
+/// # Errors
+/// [`Interrupt::Error`] when the registry refuses an effect.
+pub fn ensure_counter_rules<H: EffectHost>(
+    host: &mut H,
+    object: ObjectId,
+    kind: &str,
+) -> Result<(), Interrupt> {
+    type Make = fn(EffectId, ObjectId) -> ReplacementEffect;
+    let makers: &[Make] = match kind {
+        // CR 122.1c: a single replacement effect and a single prevention effect.
+        SHIELD => &[
+            ReplacementEffect::shield_counter_destroy,
+            ReplacementEffect::shield_counter_damage,
+        ],
+        // CR 122.1d: a single replacement effect that stops the permanent from untapping.
+        STUN => &[ReplacementEffect::stun_counter],
+        // CR 122.1h: a single replacement effect that exiles it instead.
+        FINALITY => &[ReplacementEffect::finality_counter],
+        // CR 122.1b, CR 613.1f: keyword counters work through layer 6; other kinds are open
+        // counters without built-in replacement effects (REQ-SUB-002).
+        _ => return Ok(()),
+    };
+    for make in makers {
+        // The description identifies the effect; the placeholder id is never registered.
+        let description = make(EffectId::new(0), object).description;
+        let exists = {
+            let registry = host.registry_mut();
+            registry.ids().into_iter().any(|id| {
+                registry
+                    .get(id)
+                    .is_some_and(|e| e.source == Some(object) && e.description == description)
+            })
+        };
+        if exists {
+            continue;
+        }
+        let id = host.next_effect_id();
+        host.registry_mut()
+            .add(make(id, object))
+            .map_err(|e| failure(format!("registering a counter effect: {e}")))?;
+    }
+    Ok(())
+}
+
+/// Resolves the rad-counter trigger for `player`, whose precombat main phase begins
+/// (REQ-SUB-002; CR 729.1, CR 729.1a, CR 122.1i): the player mills as many cards as they have
+/// rad counters (as many as possible, CR 701.17b), then for each nonland card milled this way
+/// loses 1 life and removes one rad counter. A player without rad counters does nothing.
+///
+/// The mill is one batch of `ZoneChange` events with cause `Mill`; the life loss and the
+/// counter removal are one later batch. A "can't lose life" player (CR 119.8, CR 101.2) loses
+/// none but still removes the counters; a replaced life loss does not change the counter
+/// removal either.
+///
+/// # Errors
+/// [`Interrupt::Pending`] when a replacement choice is needed; [`Interrupt::Error`] on a bus or
+/// host failure.
+pub fn resolve_rad_counters<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    player: PlayerId,
+) -> Result<(), Interrupt> {
+    if !host.players().contains(&player) {
+        return Ok(());
+    }
+    // CR 729.1: N is the number of rad counters the player has.
+    let n = host.player_counters(player).get(RAD).copied().unwrap_or(0);
+    if n <= 0 {
+        return Ok(());
+    }
+    let take = super::count_of(n);
+    let milled: Vec<ObjectId> = host
+        .zones()
+        .contents(ZoneId::Library(player))
+        .into_iter()
+        .take(take)
+        .collect();
+    if milled.is_empty() {
+        return Ok(());
+    }
+    let events = milled
+        .iter()
+        .map(|id| GameEvent::ZoneChange {
+            object: *id,
+            request: MoveRequest::new(ZoneKind::Graveyard),
+            cause: ZoneChangeCause::Mill,
+        })
+        .collect();
+    let report = host.emit(choices, EventBatch::from_events(events))?;
+    // CR 729.1: for each nonland card milled this way (it ended in a graveyard).
+    let milled: BTreeSet<ObjectId> = milled.into_iter().collect();
+    let mut k: i64 = 0;
+    for batch in &report.executed {
+        for ev in &batch.events {
+            let Outcome::ZoneChange(moved) = ev.outcome else {
+                continue;
+            };
+            if !milled.contains(&moved.old) || !matches!(moved.to, ZoneId::Graveyard(_)) {
+                continue;
+            }
+            let land = host
+                .object(moved.new)
+                .is_some_and(|v| v.characteristics.card_types.contains("Land"));
+            if !land {
+                k = k.saturating_add(1);
+            }
+        }
+    }
+    if k <= 0 {
+        return Ok(());
+    }
+    let mut events = Vec::with_capacity(2);
+    // CR 119.8, CR 101.2: a player who can't lose life loses none.
+    if !host.prohibited(&Prohibited::LoseLife(player)) {
+        events.push(GameEvent::LifeChange { player, delta: -k });
+    }
+    // CR 729.1: one rad counter per nonland card milled (the event layer clamps at the held
+    // amount).
+    events.push(GameEvent::RemoveCounters {
+        target: CounterTarget::Player(player),
+        kind: RAD.to_owned(),
+        amount: k,
+    });
+    host.emit(choices, EventBatch::from_events(events))?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------------------------
+
+/// Emits `events` as one batch of simultaneous events (CR 608.2f); nothing for none.
+pub(super) fn emit_events<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    events: Vec<GameEvent>,
+) -> Result<Option<BusReport>, Interrupt> {
+    if events.is_empty() {
+        return Ok(None);
+    }
+    host.emit(choices, EventBatch::from_events(events))
+        .map(Some)
+}
+
+/// The number of counters of `kind` on a counter target now.
+fn held<H: TokenHost>(host: &H, target: CounterTarget, kind: &str) -> i64 {
+    let counters = match target {
+        CounterTarget::Player(p) => host.player_counters(p),
+        CounterTarget::Object(o) => host.object_counters(o),
+    };
+    counters.get(kind).copied().unwrap_or(0)
+}
+
+/// The players and the objects (present in a zone) a selector names now: players in APNAP
+/// order (CR 101.4), objects ascending and distinct (CR 101.3: a gone object is ignored). A
+/// reference may name players and objects alike (CR 122.1: counters go on objects and
+/// players).
+fn counter_targets<H: EffectHost>(
+    host: &H,
+    ctx: &EvalContext,
+    sel: &ObjectSelectorAST,
+) -> Result<Vec<CounterTarget>, Interrupt> {
+    let mut players = Vec::new();
+    let mut objects = BTreeSet::new();
+    match sel {
+        ObjectSelectorAST::Ref(r) => {
+            for referent in resolve_reference(env(host), ctx, r)
+                .map_err(interp_err)?
+                .items
+            {
+                match referent {
+                    Referent::Player(p) => players.push(p),
+                    Referent::Object(o) => {
+                        objects.insert(o);
+                    }
+                }
+            }
+        }
+        ObjectSelectorAST::Filter(_) => {
+            objects.extend(
+                select_objects(env(host), ctx, sel)
+                    .map_err(interp_err)?
+                    .items,
+            );
+        }
+    }
+    Ok(in_apnap_order(env(host), &players)
+        .into_iter()
+        .map(CounterTarget::Player)
+        .chain(
+            objects
+                .into_iter()
+                .filter(|o| host.zones().object(*o).is_some())
+                .map(CounterTarget::Object),
+        )
+        .collect())
+}
+
+/// The first object a selector names in its own order, if it is still in a zone (CR 122.5:
+/// "either object is no longer in the correct zone").
+fn first_present<H: EffectHost>(
+    host: &H,
+    ctx: &EvalContext,
+    sel: &ObjectSelectorAST,
+) -> Result<Option<ObjectId>, Interrupt> {
+    let r = select_objects(env(host), ctx, sel).map_err(interp_err)?;
+    Ok(r.items
+        .first()
+        .copied()
+        .filter(|id| host.zones().object(*id).is_some()))
+}
+
+// ---------------------------------------------------------------------------------------------
+// PUT_COUNTERS, REMOVE_COUNTERS, MOVE_COUNTERS
+// ---------------------------------------------------------------------------------------------
+
+/// PUT_COUNTERS (CR 122.1, CR 122.1b, CR 122.6, CR 608.2h): `count` counters of `kind` on every
+/// player and object the selector names now, in one batch (players in APNAP order, then objects
+/// ascending). A count of 0 or less puts nothing. The counter-backed effects of the kind are
+/// registered for every object that now holds such a counter. +1/+1 and -1/-1 counters are not
+/// annihilated here (CR 704.5q is a state-based action).
+fn put_counters<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    objects: &ObjectSelectorAST,
+    kind: &str,
+    count: &ValueExpressionAST,
+) -> Result<(), Interrupt> {
+    let targets = counter_targets(host, ctx, objects)?;
+    // CR 608.2h: the number is determined once.
+    let n = value_of(host, ctx, count)?;
+    if n <= 0 || targets.is_empty() {
+        return Ok(());
+    }
+    let events = targets
+        .iter()
+        .map(|t| GameEvent::AddCounters {
+            target: *t,
+            kind: kind.to_owned(),
+            amount: n,
+        })
+        .collect();
+    emit_events(host, choices, events)?;
+    for t in targets {
+        if let CounterTarget::Object(o) = t
+            && host.zones().object(o).is_some()
+            && held(host, t, kind) > 0
+        {
+            ensure_counter_rules(host, o, kind)?;
+        }
+    }
+    Ok(())
+}
+
+/// REMOVE_COUNTERS (CR 122.1, CR 608.2h): up to `count` counters of `kind` from every player
+/// and object the selector names now that holds at least one, in one batch (players in APNAP
+/// order, then objects ascending); the event layer removes no more than is held.
+fn remove_counters<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    objects: &ObjectSelectorAST,
+    kind: &str,
+    count: &ValueExpressionAST,
+) -> Result<(), Interrupt> {
+    let targets = counter_targets(host, ctx, objects)?;
+    let n = value_of(host, ctx, count)?;
+    if n <= 0 {
+        return Ok(());
+    }
+    let events = targets
+        .into_iter()
+        .filter(|t| held(host, *t, kind) > 0)
+        .map(|t| GameEvent::RemoveCounters {
+            target: t,
+            kind: kind.to_owned(),
+            amount: n,
+        })
+        .collect();
+    emit_events(host, choices, events)?;
+    Ok(())
+}
+
+/// MOVE_COUNTERS (CR 122.5): removes `min(count, held)` counters of `kind` from the first
+/// object `from` names and puts as many as were actually removed on the first object `to`
+/// names. Nothing happens when either object is missing or gone, when they are the same object
+/// or when `from` has no counter of the kind. The removal is its own batch; if it removed
+/// nothing (it was replaced), nothing is put.
+#[allow(clippy::too_many_arguments)]
+fn move_counters<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    from: &ObjectSelectorAST,
+    to: &ObjectSelectorAST,
+    kind: &str,
+    count: &ValueExpressionAST,
+) -> Result<(), Interrupt> {
+    let (Some(src), Some(dst)) = (
+        first_present(host, ctx, from)?,
+        first_present(host, ctx, to)?,
+    ) else {
+        return Ok(());
+    };
+    // CR 122.5: the first and second objects are the same object.
+    if src == dst {
+        return Ok(());
+    }
+    let have = held(host, CounterTarget::Object(src), kind);
+    let n = value_of(host, ctx, count)?.min(have);
+    // CR 122.5: the first object doesn't have the appropriate kind of counter on it.
+    if n <= 0 {
+        return Ok(());
+    }
+    let Some(report) = emit_events(
+        host,
+        choices,
+        vec![GameEvent::RemoveCounters {
+            target: CounterTarget::Object(src),
+            kind: kind.to_owned(),
+            amount: n,
+        }],
+    )?
+    else {
+        return Ok(());
+    };
+    let mut removed: i64 = 0;
+    for batch in &report.executed {
+        for ev in &batch.events {
+            if let (
+                GameEvent::RemoveCounters {
+                    target: CounterTarget::Object(o),
+                    kind: k,
+                    ..
+                },
+                Outcome::CountersRemoved { removed: r },
+            ) = (ev.instance.event(), ev.outcome)
+                && *o == src
+                && k == kind
+            {
+                removed = removed.saturating_add(r);
+            }
+        }
+    }
+    // CR 122.5: if the removal isn't possible, no counter is put onto anything.
+    if removed <= 0 || host.zones().object(dst).is_none() {
+        return Ok(());
+    }
+    emit_events(
+        host,
+        choices,
+        vec![GameEvent::AddCounters {
+            target: CounterTarget::Object(dst),
+            kind: kind.to_owned(),
+            amount: removed,
+        }],
+    )?;
+    ensure_counter_rules(host, dst, kind)?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// PROLIFERATE
+// ---------------------------------------------------------------------------------------------
+
+/// Asks `chooser` a `YES_NO` question (CR 608.2d); a `random` spec answers with the host's
+/// PRNG (R3).
+fn ask_yes_no<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    spec: Option<&ChoiceSpec>,
+    chooser: PlayerId,
+    cr: &str,
+) -> Result<bool, Interrupt> {
+    let effective = effective_spec(spec, ChoiceKind::YesNo);
+    let resolved = ResolvedChoice {
+        chooser,
+        candidates: ResolvedCandidates::None,
+        min: 1,
+        max: 1,
+        reveal_to: reveal_to_of(host, ctx, spec)?,
+        division: None,
+        default: None,
+        reason: ChoiceReason {
+            cr: cr.to_owned(),
+            source: ctx.source,
+        },
+    };
+    match generate_request(choices.next_request_id(), &effective, resolved)? {
+        Generated::Random => Ok(host.random_below(2) == 1),
+        Generated::Ask(request) => match choices.ask(request)? {
+            ChoiceResponse::Yes => Ok(true),
+            ChoiceResponse::No => Ok(false),
+            _ => Err(failure("expected a yes or no answer")),
+        },
+    }
+}
+
+/// PROLIFERATE (CR 701.34a, CR 608.2h, CR 608.2d): the chooser chooses any number of the
+/// permanents and players that have a counter (one `OBJECTS` choice for the permanents, then
+/// one `YES_NO` question per player in APNAP order); each chosen one gets one more counter of
+/// each kind it already has, all in one batch (players in APNAP order, then objects ascending;
+/// kinds ascending). The counters are read once, before any question; choosing none is legal.
+fn proliferate<H: TokenHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    spec: Option<&ChoiceSpec>,
+) -> Result<(), Interrupt> {
+    // CR 608.2h: the counters are read once, when the effect is applied.
+    let mut object_held: BTreeMap<ObjectId, BTreeMap<String, i64>> = BTreeMap::new();
+    for id in host.zones().contents(ZoneId::Battlefield) {
+        let counters: BTreeMap<String, i64> = host
+            .object_counters(id)
+            .into_iter()
+            .filter(|(_, n)| *n > 0)
+            .collect();
+        if !counters.is_empty() {
+            object_held.insert(id, counters);
+        }
+    }
+    let mut player_held: Vec<(PlayerId, BTreeMap<String, i64>)> = Vec::new();
+    for p in apnap(env(host)) {
+        let counters: BTreeMap<String, i64> = host
+            .player_counters(p)
+            .into_iter()
+            .filter(|(_, n)| *n > 0)
+            .collect();
+        if !counters.is_empty() {
+            player_held.push((p, counters));
+        }
+    }
+    // CR 701.34a: choose any number of permanents and/or players that have a counter.
+    let candidates: Vec<ObjectId> = object_held.keys().copied().collect();
+    let max = candidates.len();
+    let chosen_objects = choose_objects(
+        host,
+        choices,
+        ctx,
+        ObjectChoice {
+            spec,
+            default_chooser: ctx.controller,
+            candidates,
+            min: 0,
+            max,
+            cr: "CR 701.34a",
+        },
+    )?;
+    let mut chosen_players = Vec::new();
+    if !player_held.is_empty() {
+        let chooser = chooser_of(host, ctx, spec, ctx.controller)?;
+        for (p, counters) in &player_held {
+            if ask_yes_no(host, choices, ctx, spec, chooser, "CR 701.34a")? {
+                chosen_players.push((*p, counters.clone()));
+            }
+        }
+    }
+    let mut events = Vec::new();
+    for (p, counters) in &chosen_players {
+        for kind in counters.keys() {
+            events.push(GameEvent::AddCounters {
+                target: CounterTarget::Player(*p),
+                kind: kind.clone(),
+                amount: 1,
+            });
+        }
+    }
+    let mut chosen_kinds = Vec::new();
+    for o in &chosen_objects {
+        let Some(counters) = object_held.get(o) else {
+            continue;
+        };
+        // CR 101.3: an object that left meanwhile is ignored.
+        if host.zones().object(*o).is_none() {
+            continue;
+        }
+        for kind in counters.keys() {
+            events.push(GameEvent::AddCounters {
+                target: CounterTarget::Object(*o),
+                kind: kind.clone(),
+                amount: 1,
+            });
+            chosen_kinds.push((*o, kind.clone()));
+        }
+    }
+    emit_events(host, choices, events)?;
+    for (o, kind) in chosen_kinds {
+        ensure_counter_rules(host, o, &kind)?;
+    }
+    Ok(())
+}
