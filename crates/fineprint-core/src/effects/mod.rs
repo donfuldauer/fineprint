@@ -1,0 +1,591 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Effect instructions (REQ-DSL-010, REQ-DSL-011, SRS §14.4.5, §14.4.6): card-agnostic
+//! implementations of the DSL [`Instruction`]s a resolving spell or ability runs.
+//!
+//! **Host seam.** The real game state has no environment yet (the integration unit builds it),
+//! so every instruction runs over an [`EffectHost`]: an [`InterpEnv`] (the interpreter's read
+//! view) plus the few game operations an effect needs. The host's [`EffectHost::emit`] is the
+//! ONLY way an instruction changes the game: it runs the replacement and prevention bus
+//! ([`crate::replacement::process_batch`]) over one batch of simultaneous events, so every
+//! replacement and prevention effect sees every event an instruction emits (REQ-EVENT-001,
+//! CR 614.1, CR 614.6). The integration unit implements the trait on the real state and calls
+//! [`execute_zone_instruction`] / [`execute_damage_instruction`] from
+//! `ResolveState::execute_instruction`.
+//!
+//! **Families.** [`execute_zone_instruction`] runs the zone family (DRAW, MILL, DISCARD, MOVE,
+//! SEARCH_LIBRARY, SHUFFLE, REVEAL, LOOK_AT, PUT_ON_TOP_OR_BOTTOM, EXILE_UNTIL,
+//! PLAY_PERMISSION_GRANT); [`execute_damage_instruction`] runs the damage, life and removal
+//! family (DEAL_DAMAGE, FIGHT, BITE, GAIN_LIFE, LOSE_LIFE, SET_LIFE, PREVENT, DESTROY,
+//! SACRIFICE, REGENERATE, COUNTER_SPELL).
+//!
+//! **Choices (CR 608.2d).** Every decision follows the instruction's [`ChoiceSpec`] (or the
+//! default stated per instruction when the spec is absent) through
+//! [`generate_request`](crate::choice::generate_request); a `random` spec draws from
+//! [`EffectHost::random_below`] (the state's PRNG, R3) and never asks. Choices are asked while
+//! the effect is applied, before the instruction emits its events wherever the instruction
+//! allows it, so a suspended run re-runs identically from the base state with the recorded
+//! answers (the [`ChoiceSession`](crate::choice::ChoiceSession) contract).
+//!
+//! **Impossible parts (CR 101.3, CR 609.3).** A part that is impossible (a player or object that
+//! is gone, a count larger than a zone) is ignored and the rest is done. Information is read
+//! once, when the instruction is applied (CR 608.2h).
+//!
+//! **Determinism (REQ-CORE-006).** Integer arithmetic only, ordered containers only, ascending
+//! id order for objects and APNAP order (CR 101.4) for players. Nothing branches on a card
+//! (R4). Hidden information is exposed only through [`Knowledge`] (REQ-CORE-004, R12).
+
+#![deny(missing_docs)]
+
+mod damage;
+mod zones;
+
+#[cfg(test)]
+mod damage_tests;
+#[cfg(test)]
+mod zones_tests;
+
+pub use damage::{REGENERATION_SHIELD, execute_damage_instruction};
+pub use zones::execute_zone_instruction;
+
+use std::collections::BTreeSet;
+
+use fineprint_base::ids::{EffectId, ObjectId, PlayerId};
+use fineprint_dsl::ability::CostAST;
+use fineprint_dsl::choice::{ChoiceKind, ChoiceSpec};
+use fineprint_dsl::effect::DurationAST;
+use fineprint_dsl::expr::{
+    ObjectSelectorAST, PlayerSelectorAST, ReferenceAST, ValueExpressionAST, Zone,
+};
+
+use crate::choice::{
+    ChoiceContext, ChoiceError, ChoiceReason, ChoiceResponse, ChoiceTarget, Generated, Interrupt,
+    ResolvedCandidates, ResolvedChoice, ResolvedDivision, generate_request,
+};
+use crate::events::EventBatch;
+use crate::interp::{
+    EvalContext, InterpEnv, InterpError, eval_value, resolve_players, select_objects,
+};
+use crate::knowledge::{Knowledge, KnowledgeError};
+use crate::replacement::{BusReport, ReplacementRegistry};
+use crate::zones::{ZoneKind, Zones};
+
+/// A permission to play an object, recorded by `PLAY_PERMISSION_GRANT` (REQ-DSL-010; CR 601.3,
+/// CR 609.4, CR 611.2a, CR 701.18b).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayPermission {
+    /// The object (current id) that may be played.
+    pub object: ObjectId,
+    /// Who may play it.
+    pub who: PlayerId,
+    /// The "as though ..." text of `PLAY_PERMISSION_GRANT.alsoAs`, unchanged.
+    pub also_as: Option<String>,
+    /// The granting source, if any.
+    pub source: Option<ObjectId>,
+    /// The controller of the granting ability.
+    pub granted_by: PlayerId,
+}
+
+/// A return an `EXILE_UNTIL` instruction scheduled (REQ-DSL-010; CR 610.3, CR 610.3c).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExileReturn {
+    /// The object's NEW id in exile (CR 400.7).
+    pub object: ObjectId,
+    /// Its owner.
+    pub owner: PlayerId,
+    /// The kind of zone it left (where it returns).
+    pub return_to: ZoneKind,
+    /// The source whose effect exiled it.
+    pub source: Option<ObjectId>,
+    /// Whether it was exiled face down.
+    pub face_down: bool,
+}
+
+/// A static "can't" effect the host knows about (CR 101.2: the "can't" effect takes
+/// precedence).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Prohibited {
+    /// The player can't gain life (CR 119.7).
+    GainLife(PlayerId),
+    /// The player can't lose life (CR 119.8).
+    LoseLife(PlayerId),
+    /// The player can't draw cards.
+    Draw(PlayerId),
+    /// The permanent can't be sacrificed.
+    Sacrifice(ObjectId),
+    /// The spell can't be countered (CR 113.6g).
+    Counter(ObjectId),
+    /// The permanent can't be regenerated (CR 701.19c).
+    Regenerate(ObjectId),
+    /// The permanent can't be destroyed: indestructible (CR 702.12b).
+    Destroy(ObjectId),
+}
+
+/// The game as the effect instructions see and change it (REQ-DSL-010, REQ-EVENT-001).
+///
+/// The integration unit implements it on the real game state; tests implement it over the real
+/// components with a synthetic card table. Every read is a pure function of the host's state;
+/// [`EffectHost::emit`] is the only way an instruction changes the game, apart from the
+/// bookkeeping calls below (knowledge, registry, permissions, scheduled returns).
+pub trait EffectHost: InterpEnv {
+    /// The zones (omniscient; never shown to a client, R12).
+    fn zones(&self) -> &Zones;
+    /// The knowledge state (omniscient).
+    fn knowledge(&self) -> &Knowledge;
+    /// The knowledge state, writable (reveal, look at, search).
+    fn knowledge_mut(&mut self) -> &mut Knowledge;
+    /// The ONLY way to change the game: the host runs `replacement::process_batch` (sba = false) on its own
+    /// EventContext and registry, then refreshes whatever InterpEnv reads. Interrupt::Pending propagates.
+    ///
+    /// # Errors
+    /// [`Interrupt::Pending`] when a replacement choice is needed, [`Interrupt::Error`] on a
+    /// failure (nothing changed).
+    fn emit(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        batch: EventBatch,
+    ) -> Result<BusReport, Interrupt>;
+    /// The replacement and prevention registry the host's bus reads.
+    fn registry_mut(&mut self) -> &mut ReplacementRegistry;
+    /// A fresh effect id: ascending and deterministic.
+    fn next_effect_id(&mut self) -> EffectId;
+    /// A draw from the state's PRNG (R3): `0 <= result < n`, for `n >= 1`.
+    fn random_below(&mut self, n: u64) -> u64;
+    /// Shuffles `player`'s library: a PRNG permutation plus `Knowledge::shuffle_library`; works
+    /// on a library of 0 or 1 cards (CR 701.24a, CR 701.24e).
+    ///
+    /// # Errors
+    /// A host failure.
+    fn shuffle_library(&mut self, player: PlayerId) -> Result<(), ChoiceError>;
+    /// Whether a static "can't" effect forbids `what` (CR 101.2).
+    fn prohibited(&self, what: &Prohibited) -> bool;
+    /// Whether the "until" event of `duration` already happened since the resolving spell or
+    /// ability was put on the stack or triggered (CR 610.3a, CR 610.3b).
+    fn duration_already_ended(&self, duration: &DurationAST, source: Option<ObjectId>) -> bool;
+    /// Records a play permission that lasts for `duration` (CR 611.2a).
+    ///
+    /// # Errors
+    /// A host failure.
+    fn grant_play_permission(
+        &mut self,
+        grant: PlayPermission,
+        duration: &DurationAST,
+    ) -> Result<(), ChoiceError>;
+    /// Schedules the return of an object exiled "until" `duration` ends (CR 610.3).
+    ///
+    /// # Errors
+    /// A host failure.
+    fn schedule_exile_return(
+        &mut self,
+        ret: ExileReturn,
+        duration: &DurationAST,
+    ) -> Result<(), ChoiceError>;
+    /// Removes the registry effect `effect` when `duration` ends.
+    ///
+    /// # Errors
+    /// A host failure.
+    fn expire_effect(
+        &mut self,
+        effect: EffectId,
+        duration: &DurationAST,
+    ) -> Result<(), ChoiceError>;
+    /// Regeneration clean-up (CR 701.19a): removes all damage marked on `object` and removes it
+    /// from combat.
+    ///
+    /// # Errors
+    /// A host failure.
+    fn clear_damage_and_remove_from_combat(&mut self, object: ObjectId) -> Result<(), ChoiceError>;
+    /// "unless" payment (CR 118.12a): ask `payer` whether to pay `cost` and pay it; Ok(true) iff paid.
+    ///
+    /// # Errors
+    /// [`Interrupt::Pending`] when the payer must decide, [`Interrupt::Error`] on a failure.
+    fn pay_unless_cost(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        payer: PlayerId,
+        cost: &[CostAST],
+        source: Option<ObjectId>,
+    ) -> Result<bool, Interrupt>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shared helpers (crate-private)
+// ---------------------------------------------------------------------------------------------
+
+/// The most events one instruction may emit by repetition (one `DRAW` card per bus call). A
+/// larger count is refused rather than truncated (R3: no unbounded work).
+const MAX_REPEATED_EVENTS: i64 = 4096;
+
+/// The pinned error for a part this unit does not support yet.
+fn unsupported(what: &str) -> Interrupt {
+    Interrupt::Error(ChoiceError::Procedure(format!(
+        "unsupported by effects: {what}"
+    )))
+}
+
+/// The pinned error for an instruction of the other family or any other op.
+fn wrong_family(family: &str, op: &str) -> Interrupt {
+    Interrupt::Error(ChoiceError::Procedure(format!(
+        "wrong instruction family: {op} is not a {family} instruction"
+    )))
+}
+
+/// A procedure failure.
+fn failure(msg: impl Into<String>) -> Interrupt {
+    Interrupt::Error(ChoiceError::Procedure(msg.into()))
+}
+
+/// A malformed expression (REQ-DSL-003).
+fn interp_err(e: InterpError) -> Interrupt {
+    failure(format!("interpreter: {e}"))
+}
+
+/// A knowledge update failure.
+fn knowledge_err(e: KnowledgeError) -> Interrupt {
+    failure(format!("knowledge: {e:?}"))
+}
+
+/// The host as the interpreter's environment.
+fn env<H: EffectHost>(host: &H) -> &dyn InterpEnv {
+    host
+}
+
+/// Every player in APNAP order (CR 101.4): seat order rotated so the active player is first.
+fn apnap(env: &dyn InterpEnv) -> Vec<PlayerId> {
+    let mut players = env.players();
+    if let Some(active) = env.active_player()
+        && let Some(pos) = players.iter().position(|p| *p == active)
+    {
+        players.rotate_left(pos);
+    }
+    players
+}
+
+/// `players`, de-duplicated and sorted into APNAP order (CR 101.4); players not in the game
+/// are dropped (CR 101.3).
+fn in_apnap_order(env: &dyn InterpEnv, players: &[PlayerId]) -> Vec<PlayerId> {
+    apnap(env)
+        .into_iter()
+        .filter(|p| players.contains(p))
+        .collect()
+}
+
+/// The players a selector names, in APNAP order (CR 101.4, CR 101.3).
+fn players_of<H: EffectHost>(
+    host: &H,
+    ctx: &EvalContext,
+    sel: &PlayerSelectorAST,
+) -> Result<Vec<PlayerId>, Interrupt> {
+    let r = resolve_players(env(host), ctx, sel).map_err(interp_err)?;
+    Ok(in_apnap_order(env(host), &r.items))
+}
+
+/// The first player a selector names in its own order, if any.
+fn first_player<H: EffectHost>(
+    host: &H,
+    ctx: &EvalContext,
+    sel: &PlayerSelectorAST,
+) -> Result<Option<PlayerId>, Interrupt> {
+    let r = resolve_players(env(host), ctx, sel).map_err(interp_err)?;
+    Ok(r.items.first().copied())
+}
+
+/// A value expression evaluated once, when the effect is applied (CR 608.2h).
+fn value_of<H: EffectHost>(
+    host: &H,
+    ctx: &EvalContext,
+    v: &ValueExpressionAST,
+) -> Result<i64, Interrupt> {
+    eval_value(env(host), ctx, v).map_err(interp_err)
+}
+
+/// A count as a `usize`: 0 for a value at or below 0.
+fn count_of(n: i64) -> usize {
+    if n <= 0 {
+        0
+    } else {
+        usize::try_from(n).unwrap_or(usize::MAX)
+    }
+}
+
+/// The objects a selector names that are in a zone now, in selector order, without duplicates
+/// (CR 101.3: an object that is gone is ignored; CR 400.7).
+fn objects_of<H: EffectHost>(
+    host: &H,
+    ctx: &EvalContext,
+    sel: &ObjectSelectorAST,
+) -> Result<Vec<ObjectId>, Interrupt> {
+    let r = select_objects(env(host), ctx, sel).map_err(interp_err)?;
+    let mut seen = BTreeSet::new();
+    Ok(r.items
+        .into_iter()
+        .filter(|id| host.zones().object(*id).is_some() && seen.insert(*id))
+        .collect())
+}
+
+/// The zone kind of a DSL zone; `None` for ante and outside the game (not zones here).
+fn zone_kind(zone: Zone) -> Option<ZoneKind> {
+    Some(match zone {
+        Zone::Library => ZoneKind::Library,
+        Zone::Hand => ZoneKind::Hand,
+        Zone::Battlefield => ZoneKind::Battlefield,
+        Zone::Graveyard => ZoneKind::Graveyard,
+        Zone::Stack => ZoneKind::Stack,
+        Zone::Exile => ZoneKind::Exile,
+        Zone::Command => ZoneKind::Command,
+        Zone::Ante | Zone::OutsideGame => return None,
+    })
+}
+
+/// The spec to generate a request from: the instruction's spec with `kind` (the kind the
+/// instruction asks), or a default spec of that kind. `generate_request` reads only the kind and
+/// the `hidden`/`random` flags of the spec (the chooser, candidates and bounds are passed
+/// resolved), and validates it.
+fn effective_spec(spec: Option<&ChoiceSpec>, kind: ChoiceKind) -> ChoiceSpec {
+    match spec {
+        Some(s) => ChoiceSpec { kind, ..s.clone() },
+        None => ChoiceSpec::new(PlayerSelectorAST::Ref(ReferenceAST::Controller), kind),
+    }
+}
+
+/// The chooser of a decision: the spec's chooser when it names a player, else `default`
+/// (CR 608.2d).
+fn chooser_of<H: EffectHost>(
+    host: &H,
+    ctx: &EvalContext,
+    spec: Option<&ChoiceSpec>,
+    default: PlayerId,
+) -> Result<PlayerId, Interrupt> {
+    match spec {
+        Some(s) => Ok(first_player(host, ctx, &s.chooser)?.unwrap_or(default)),
+        None => Ok(default),
+    }
+}
+
+/// The players a spec's `revealTo` names, in APNAP order.
+fn reveal_to_of<H: EffectHost>(
+    host: &H,
+    ctx: &EvalContext,
+    spec: Option<&ChoiceSpec>,
+) -> Result<Vec<PlayerId>, Interrupt> {
+    match spec.and_then(|s| s.reveal_to.as_ref()) {
+        Some(sel) => players_of(host, ctx, sel),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// `n` as a `u64`.
+fn u64_of(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
+}
+
+/// An index drawn from the host's PRNG, `0 <= i < n` (`n >= 1`).
+fn random_index<H: EffectHost>(host: &mut H, n: usize) -> usize {
+    let i = host.random_below(u64_of(n));
+    usize::try_from(i).unwrap_or(0).min(n.saturating_sub(1))
+}
+
+/// One object decision (CR 608.2d): what the chooser picks from `candidates`.
+struct ObjectChoice<'a> {
+    /// The instruction's spec, if any.
+    spec: Option<&'a ChoiceSpec>,
+    /// The chooser when the spec names none.
+    default_chooser: PlayerId,
+    /// The distinct candidates.
+    candidates: Vec<ObjectId>,
+    /// Least number chosen (clamped to what is possible, CR 609.3).
+    min: usize,
+    /// Greatest number chosen (clamped to the candidates).
+    max: usize,
+    /// The CR rule the request cites.
+    cr: &'static str,
+}
+
+/// Asks an `OBJECTS` choice and returns the chosen objects, ascending (CR 608.2d). Nothing is
+/// asked when nothing can be chosen, or when every candidate must be chosen. A `random` spec
+/// picks `max` candidates with the host's PRNG (R3).
+fn choose_objects<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    c: ObjectChoice<'_>,
+) -> Result<Vec<ObjectId>, Interrupt> {
+    let mut cands = c.candidates;
+    cands.sort_unstable();
+    cands.dedup();
+    let n = cands.len();
+    // CR 609.3: an effect does only as much as possible.
+    let max = c.max.min(n);
+    let min = c.min.min(max);
+    if max == 0 {
+        return Ok(Vec::new());
+    }
+    if min == n {
+        return Ok(cands);
+    }
+    let chooser = chooser_of(host, ctx, c.spec, c.default_chooser)?;
+    let reveal_to = reveal_to_of(host, ctx, c.spec)?;
+    let spec = effective_spec(c.spec, ChoiceKind::Objects);
+    let resolved = ResolvedChoice {
+        chooser,
+        candidates: ResolvedCandidates::Objects(cands.clone()),
+        min: u64_of(min),
+        max: u64_of(max),
+        reveal_to,
+        division: None,
+        default: None,
+        reason: ChoiceReason {
+            cr: c.cr.to_owned(),
+            source: ctx.source,
+        },
+    };
+    match generate_request(choices.next_request_id(), &spec, resolved)? {
+        Generated::Random => {
+            let mut pool = cands;
+            let mut out = Vec::with_capacity(max);
+            for _ in 0..max {
+                let i = random_index(host, pool.len());
+                out.push(pool.remove(i));
+            }
+            out.sort_unstable();
+            Ok(out)
+        }
+        Generated::Ask(request) => match choices.ask(request)? {
+            ChoiceResponse::SubmitObjectSelection { objects } => {
+                let mut out = objects;
+                out.sort_unstable();
+                out.dedup();
+                if out.len() < min || out.len() > max || out.iter().any(|o| !cands.contains(o)) {
+                    return Err(failure("the object selection is not a valid answer"));
+                }
+                Ok(out)
+            }
+            _ => Err(failure("expected an object selection")),
+        },
+    }
+}
+
+/// Asks the `ORDER` choice of `owner` over `cards` (CR 401.4) and returns them top first. One
+/// card (or none) needs no answer. The order is not revealed (`hidden`).
+fn choose_order(
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    owner: PlayerId,
+    cards: Vec<ObjectId>,
+) -> Result<Vec<ObjectId>, Interrupt> {
+    if cards.len() < 2 {
+        return Ok(cards);
+    }
+    // CR 401.4: the owner arranges them and doesn't reveal the order.
+    let mut spec = effective_spec(None, ChoiceKind::Order);
+    spec.hidden = Some(true);
+    let resolved = ResolvedChoice {
+        chooser: owner,
+        candidates: ResolvedCandidates::Objects(cards.clone()),
+        min: u64_of(cards.len()),
+        max: u64_of(cards.len()),
+        reveal_to: Vec::new(),
+        division: None,
+        default: None,
+        reason: ChoiceReason {
+            cr: "CR 401.4".to_owned(),
+            source: ctx.source,
+        },
+    };
+    let Generated::Ask(request) = generate_request(choices.next_request_id(), &spec, resolved)?
+    else {
+        return Err(failure("an order choice is never random"));
+    };
+    match choices.ask(request)? {
+        ChoiceResponse::SubmitOrdering {
+            top,
+            bottom,
+            graveyard,
+        } if bottom.is_empty() && graveyard.is_empty() => {
+            let mut a = top.clone();
+            let mut b = cards;
+            a.sort_unstable();
+            b.sort_unstable();
+            if a != b {
+                return Err(failure("the ordering is not a permutation of the cards"));
+            }
+            Ok(top)
+        }
+        _ => Err(failure("expected an ordering")),
+    }
+}
+
+/// Asks the `DIVISION` choice (CR 601.2d, CR 608.2d): `total` divided among `recipients`, each
+/// at least 1. One recipient gets everything without a question. A `random` spec divides with
+/// the host's PRNG (R3). Requires `total >= recipients.len() >= 1`.
+fn choose_division<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    spec: Option<&ChoiceSpec>,
+    chooser: PlayerId,
+    total: u64,
+    recipients: &[ChoiceTarget],
+) -> Result<Vec<(ChoiceTarget, u64)>, Interrupt> {
+    if recipients.len() == 1 {
+        return Ok(vec![(recipients[0], total)]);
+    }
+    let effective = effective_spec(spec, ChoiceKind::Division);
+    let resolved = ResolvedChoice {
+        chooser,
+        candidates: ResolvedCandidates::None,
+        min: u64_of(recipients.len()),
+        max: u64_of(recipients.len()),
+        reveal_to: reveal_to_of(host, ctx, spec)?,
+        division: Some(ResolvedDivision {
+            total,
+            recipients: recipients.iter().map(|r| (*r, 1)).collect(),
+        }),
+        default: None,
+        reason: ChoiceReason {
+            cr: "CR 601.2d".to_owned(),
+            source: ctx.source,
+        },
+    };
+    match generate_request(choices.next_request_id(), &effective, resolved)? {
+        Generated::Random => {
+            // Each recipient gets 1; the rest is split with the PRNG, recipient by recipient.
+            let mut rest = total - u64_of(recipients.len());
+            let mut out = Vec::with_capacity(recipients.len());
+            for (i, r) in recipients.iter().enumerate() {
+                let share = if i + 1 == recipients.len() {
+                    rest
+                } else {
+                    host.random_below(rest.saturating_add(1)).min(rest)
+                };
+                rest -= share;
+                out.push((*r, 1 + share));
+            }
+            Ok(out)
+        }
+        Generated::Ask(request) => match choices.ask(request)? {
+            ChoiceResponse::SubmitDivision { assignments } => {
+                let mut out = Vec::with_capacity(recipients.len());
+                let mut sum: u64 = 0;
+                for r in recipients {
+                    let amount = assignments
+                        .iter()
+                        .find(|(t, _)| t == r)
+                        .map_or(0, |(_, a)| *a);
+                    if amount == 0 {
+                        return Err(failure("every recipient must receive at least 1"));
+                    }
+                    sum = sum.saturating_add(amount);
+                    out.push((*r, amount));
+                }
+                if sum != total || assignments.len() != recipients.len() {
+                    return Err(failure("the division does not match the total"));
+                }
+                Ok(out)
+            }
+            _ => Err(failure("expected a division")),
+        },
+    }
+}
