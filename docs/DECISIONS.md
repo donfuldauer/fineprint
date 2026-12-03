@@ -13220,3 +13220,41 @@ phase. Copies of spells that are not cards are therefore not counterable here ye
 (#66) owns them.
 **Alternatives.** Deciding by characteristics (an ability has no card types), which a typeless
 spell would defeat.
+
+## #59 FP-057 tester - No .pzl scenarios; synthetic host over the real bus
+
+**Decision.** The effects spec tests (`crates/fineprint-core/tests/spec_effects_*.rs`) drive the
+two entry functions directly through a synthetic `EffectHost` (`spec_effects_support.rs`) whose
+`emit` runs the real `replacement::process_batch`. They add no `.pzl` scenario.
+**Rationale.** `scenario::StateHost` cannot resolve stack objects yet. Precedent: "#58 FP-056
+tester - No .pzl scenarios; fake-host driven".
+**Alternatives.** A scenario format extension, outside the owned paths.
+
+## #59 FP-057 tester - Ordering answers read top first
+
+**Decision.** PUT_ON_TOP_OR_BOTTOM tests read both the `top` and `bottom` lists of
+`SUBMIT_ORDERING` top first, and fill the list of the request's first offered destination.
+**Rationale.** `Zones::contents` lists top first, and the `SubmitOrdering` documentation says the
+first listed `top` card ends up on top.
+**Alternatives.** Reading `bottom` bottom first, which the brief does not support. Note: the
+tester saw part of the Implementer's DECISIONS entries by accident (a grep hit); it chose this
+reading from the `SubmitOrdering` documentation, so these Z9 and Z5 tests are not strictly
+independent.
+
+## #59 FP-057 tester - Objects named through bindings; huge amounts must not panic
+
+**Decision.** Tests name objects and players with `BOUND($var)` bindings (a gone source through
+`SELF` with `ctx.source`). An `i64::MAX` damage, gain or loss may succeed or return an error but
+must not panic; on success the life total moves the right way. A huge DRAW count is not tested.
+**Rationale.** A binding is the only reference that names several objects; the brief allows
+either outcome for huge amounts, and a huge draw has no specified behaviour.
+**Alternatives.** Targets (one object each); pinning one huge-amount outcome.
+
+## #59 FP-057 tester - The host records most seam calls
+
+**Decision.** The spec host's `shuffle_library` updates `Knowledge` but does not permute the
+library, and `clear_damage_and_remove_from_combat` only records the call; the exile-until
+replacement test uses a face-down change rather than a destination change.
+**Rationale.** The brief makes permuting optional and the tests assert the recorded calls; a
+redirected exile would leave unclear whether a return should still be scheduled.
+**Alternatives.** Permuting with the state PRNG; a destination-change replacement.
