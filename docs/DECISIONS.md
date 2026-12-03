@@ -12892,3 +12892,137 @@ the other `pub use` items. The unit tests live in `crates/fineprint-core/src/cas
 precedents are "#53 FP-051 — casting/mod.rs wiring outside the issue's owned-paths list" and
 "#54 FP-052 — wiring outside the issue's owned-paths list".
 **Alternatives.** Inline tests in `activate.rs`, which makes a long file longer.
+
+## #58 FP-056 tester - No .pzl scenarios; fake-host driven
+
+**Decision.** The resolution spec tests (`crates/fineprint-core/tests/spec_resolve_*.rs`) drive
+`fineprint_core::resolve::resolve_top` through `ChoiceSession` over a fake `ResolveState` host
+(`spec_resolve_support.rs`). They add no `.pzl` scenario.
+**Rationale.** `scenario::StateHost` cannot resolve a stack object yet, so a scenario could not
+exercise CR 608. Precedent: "#56 FP-054 tester - No .pzl scenarios; session-driven fake host".
+**Alternatives.** Scenarios written now and skipped, which R10 forbids.
+
+## #58 FP-056 tester - The host call log is not observable state
+
+**Decision.** The fake records every `ResolveState` call (queries included) in a log shared by
+all clones of a fake and cleared at the start of each session run. The log is left out of
+`state_hash()`: its `Debug` text is constant. Effects of the `&mut` calls (moves, removals, entries,
+merges, executed indices, hook answers, stack changes) are plain hashed fields.
+**Rationale.** The query methods take `&self`. Brief S11 and S10 say "state unchanged on
+Interrupt", which is about game state, not reads. A shared log also records queries the
+implementation makes on any clone, so call counts do not depend on how it copies the state.
+**Alternatives.** A per-clone `RefCell` log inside the hash. That would flag a read as a state
+change, and it would lose the queries made on a clone that is then thrown away.
+
+## #58 FP-056 tester - Source view for the intervening-if recheck
+
+**Decision.** `intervening_if_holds` is expected to receive the same `SourceView` as the target
+recheck (S2): `LastKnown` iff `entry.source` is Some and `source_in_original_zone` is false.
+**Rationale.** The brief pins the view rule only for the target recheck. The pinned signature
+gives the intervening-if query a view too. CR 113.7a (in the brief) says last known information
+is used when the source has left its zone. Using one rule for both is the reading closest to the
+CR text.
+**Alternatives.** Always `Current` for the condition. No CR text in the brief supports that.
+
+## #58 FP-056 tester - Final-step call count when entering fails
+
+**Decision.** The property "exactly one final-step call per outcome unless LeftTheStack" allows
+one exception: a permanent spell whose `enter_battlefield` returns false gives exactly two calls,
+`Enter` and then `MoveSpell(Graveyard)`.
+**Rationale.** Brief S10 (CR 608.3e) requires both calls in that case. The specific clause wins
+over the general invariant in the TESTS REQUIRED list.
+**Alternatives.** Counting only the last call, which would not check that the enter attempt
+happened.
+
+## #58 FP-056 tester - Untested corners: permanent spells with exile_instead, tied lowest slots
+
+**Decision.** The tests do not combine a permanent spell with `exile_instead`. They also do not
+give an Aura or mutating spell two legal records with the same lowest slot. The property
+generator gives permanent spells `exile_instead: None` and distinct slots.
+**Rationale.** S9 sends `exile_instead` to Exile "whether resolved or not", but it also says a
+resolved permanent spell's `spell_route` is Graveyard. S3 lets a flashback spell be exiled when all
+its targets are illegal, but S10 sends an illegal Plain or Aura permanent spell to the graveyard.
+And "the lowest-slot legal record" does not choose between two records in the same slot. The
+brief does not settle these cases, so asserting either reading would be a guess.
+**Alternatives.** Pick a reading and assert it. That risks failing a correct implementation on a
+case the brief leaves open.
+
+## #58 FP-056 tester - Intervening-if flag on a non-trigger
+
+**Decision.** A spell or activated ability with `has_intervening_if: true` still must never cause
+an `intervening_if_holds` query.
+**Rationale.** S4: "Spells and Activated entries never cause an intervening-if query", and the
+field is documented as meaningful only for a Triggered entry.
+**Alternatives.** Testing only the flag set to false. That would not check the "never".
+
+## #58 FP-056 - Resolution trait seam and pinned API
+
+**Decision.** `fineprint_core::resolve` resolves the top of the stack (CR 608) through the
+card-agnostic host trait `ResolveState`, with the pinned types (`StackEntry`, `SpellFacts`,
+`TargetCheck`, `FinalRoute`, `ResolveOutcome`, ...) re-exported flat from `resolve/mod.rs`.
+`resolve_top` clones `*state` into a working copy and writes it back only on `Ok`, so a suspended
+or failed run changes nothing. `execute_instruction` has a no-op default (the effects units
+override it). The source view handed to `execute_instruction` is recomputed before each
+instruction (LastKnown iff the entry has a source and `source_in_original_zone` is false), so a
+source that leaves its zone during resolution is seen through last known information by the
+later instructions (CR 608.2h, 113.7a); the intervening-if query gets the same view rule as the
+target recheck. The Aura attach target and the mutating merge target are the lowest-slot legal
+record, the first in host order on a tie.
+**Rationale.** The state has no stack or ability registry yet ("#31 FP-030 - Real-state
+environments belong to the integration unit"); the clone-and-write-back pattern follows
+"#56 FP-054 - activation seam design" and `casting::announce`. CR 608.2h determines information
+"when the effect is applied", which is per instruction.
+**Alternatives.** Computing the view once at the start (wrong once the source leaves mid-
+resolution); `Transactions` checkpoints (no durable sub-steps are needed here).
+
+## #58 FP-056 - Intervening-if before the target recheck
+
+**Decision.** A triggered ability with an intervening "if" checks the condition first; if false it
+is removed with `InterveningIfFalse` and no target query or instruction runs. When both would
+fail, the reason is `InterveningIfFalse`.
+**Rationale.** CR 608.2a is followed before 608.2b ("The steps described in rules 608.2a and
+608.2b are followed first"). SRS 7.2 lists the target recheck first, but the outcome (the ability
+is removed and does nothing) is the same either way.
+**Alternatives.** The SRS listing order, which only changes the reported reason.
+
+## #58 FP-056 - Final-step route precedence
+
+**Decision.** `spell_route(facts, resolved)`: (a) `exile_instead` Flashback / Harmonize ->
+`Exile(Flashback)` / `Exile(Harmonize)`, whether resolved or not and for every spell kind;
+otherwise a spell that did not resolve, or a resolved permanent spell (the CR 608.3e case) ->
+`Graveyard`; otherwise, for a resolved instant or sorcery, (b) Adventure -> `Exile(Adventure)`,
+(c) Omen -> `ShuffleIntoLibrary`, (d) paradigm -> `Exile(Paradigm)`, (e) buyback -> `Hand`,
+(f) `Graveyard`. Every move of a spell off the stack (all targets illegal, a Plain or Aura
+permanent spell with every target illegal, a permanent that cannot enter) uses this function, so
+those moves are `Graveyard` unless a flashback-style cost was paid. A copy of an instant or
+sorcery takes the same route (its cleanup is the SBA of CR 704.5e).
+**Rationale.** The brief's ordered list puts (a) first; CR 702.34a and 702.180a apply "any time it
+would leave the stack". With `exile_instead` None every case matches the brief's literal
+`Graveyard`.
+**Alternatives.** A permanent spell ignoring `exile_instead` (contradicts "any time it would leave
+the stack").
+
+## #58 FP-056 - Rebound and cipher deferred
+
+**Decision.** Rebound and cipher are not final-step routes here; they are deferred to the
+effects/keywords units.
+**Rationale.** They need delayed triggers and an encode registry that do not exist on the stack
+entry. `move_spell` goes through the host's replacement bus, where such keywords can apply later.
+**Alternatives.** Extra `SpellFacts` flags now, with no implementation behind them.
+
+## #58 FP-056 - No .pzl scenarios
+
+**Decision.** The resolution unit adds no `.pzl` scenario; it is tested by unit tests against a
+scripted fake `ResolveState` (`crates/fineprint-core/src/resolve/tests.rs`).
+**Rationale.** `scenario::StateHost` cannot resolve a stack object ("unsupported by the reference
+host"). Precedent: "#56 FP-054 tester - No .pzl scenarios".
+**Alternatives.** Scenarios that would be skipped, which R10 forbids.
+
+## #58 FP-056 - lib.rs wiring edit
+
+**Decision.** The only edit outside `crates/fineprint-core/src/resolve/` is the declaration
+`pub mod resolve;` with one `///` line in `crates/fineprint-core/src/lib.rs`, between
+`replacement` and `sba`.
+**Rationale.** The brief's owned-path rule; precedent "#56 FP-054 - casting/mod.rs wiring and the
+extra owned path".
+**Alternatives.** None: the module must be declared to compile.
