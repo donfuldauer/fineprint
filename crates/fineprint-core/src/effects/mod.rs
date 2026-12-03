@@ -25,6 +25,11 @@
 //! [`ensure_counter_rules`] (shield, stun and finality counters) and [`resolve_rad_counters`]
 //! (the rad-counter trigger); [`execute_token_instruction`] runs the token family
 //! (CREATE_TOKEN, CREATE_PREDEFINED_TOKEN, CREATE_COPY_TOKEN, POPULATE, AMASS, INCUBATE).
+//! [`execute_state_instruction`] runs the state and designations family (TAP_OR_UNTAP,
+//! TRANSFORM, CONVERT, TURN_FACE_UP/DOWN, PHASE_OUT, ATTACH, GAIN_CONTROL, EXCHANGE_CONTROL,
+//! GOAD, MELD, MUTATE_MERGE, MANIFEST, CLOAK, EXPLORE, CONNIVE, DISCOVER, BLIGHT, WATERBEND)
+//! over the [`StateHost`] seam (a [`TokenHost`] extension) for the changes that have no
+//! `GameEvent`.
 //!
 //! **Choices (CR 608.2d).** Every decision follows the instruction's [`ChoiceSpec`] (or the
 //! default stated per instruction when the spec is absent) through
@@ -46,6 +51,7 @@
 
 mod counters;
 mod damage;
+mod state;
 mod tokens;
 mod zones;
 
@@ -54,12 +60,15 @@ mod counters_tests;
 #[cfg(test)]
 mod damage_tests;
 #[cfg(test)]
+mod state_tests;
+#[cfg(test)]
 mod tokens_tests;
 #[cfg(test)]
 mod zones_tests;
 
 pub use counters::{ensure_counter_rules, execute_counter_instruction, resolve_rad_counters};
 pub use damage::{REGENERATION_SHIELD, execute_damage_instruction};
+pub use state::{DoubleFaced, KeywordAction, StateHost, execute_state_instruction};
 pub use tokens::{
     TokenFaceSpec, TokenHost, TokenSpec, execute_token_instruction, token_spec_from_vocabulary,
 };
