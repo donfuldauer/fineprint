@@ -143,7 +143,8 @@ jobs:
     name: test (${{ matrix.os }})
     needs: changes
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # A cold-cache Windows build exceeds 30 minutes, and a cancelled job never saves its cache.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 60 || 30 }}
     strategy:
       fail-fast: false
       matrix:
