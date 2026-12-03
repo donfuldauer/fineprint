@@ -12,6 +12,8 @@ pub mod actions;
 pub mod casting;
 /// The choice protocol: pending choice requests, responses, generation from choice specs, validation and deterministic suspend/resume (REQ-NET-003, REQ-DSL-011).
 pub mod choice;
+/// Effect instructions: the zone family and the damage, life and removal family over an effect host, every change through the replacement bus (REQ-DSL-010, REQ-DSL-011).
+pub mod effects;
 /// Game events, execution primitives, the executed-event log and the history ledger (REQ-EVENT-001, REQ-DSL-003).
 pub mod events;
 /// Match configuration: FormatConfig, versioned ban-list references, constructed presets and deck validation (REQ-FMT-001, REQ-ING-008, REQ-FMT-004).

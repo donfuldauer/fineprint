@@ -13026,3 +13026,235 @@ host"). Precedent: "#56 FP-054 tester - No .pzl scenarios".
 **Rationale.** The brief's owned-path rule; precedent "#56 FP-054 - casting/mod.rs wiring and the
 extra owned path".
 **Alternatives.** None: the module must be declared to compile.
+
+## #59 FP-057 - effects module root and lib.rs wiring
+
+**Decision.** This unit creates `crates/fineprint-core/src/effects/mod.rs` (the module root, the
+`EffectHost` seam and the shared choice helpers) and owns it; the only edit outside
+`crates/fineprint-core/src/effects/` is the declaration `pub mod effects;` with one `///` line in
+`crates/fineprint-core/src/lib.rs`, between `choice` and `events`. The `pub use` block of
+`effects/mod.rs` is followed by a blank line so that sibling units (#60 counters.rs and
+tokens.rs, #61 state.rs, #63 continuous.rs and flow.rs) can add their own `mod` lines without
+`cargo fmt` reordering them.
+**Rationale.** The issue lists only `zones.rs` and `damage.rs`, but nobody owns `effects/mod.rs`
+and by R1 the earliest unit of a shared module pre-stubs its declarations. Precedents "#58
+FP-056 - lib.rs wiring edit" and "#56 FP-054 - casting/mod.rs wiring and the extra owned path".
+**Alternatives.** Declaring `effects` in another module (no owner); one flat file per family at
+the crate root (breaks the sibling units' owned paths).
+
+## #59 FP-057 - EffectHost seam
+
+**Decision.** The instructions run over a host trait, shipped exactly as pinned in the brief (plus
+the additive constant `REGENERATION_SHIELD`, see below), all re-exported from
+`fineprint_core::effects`:
+
+```rust
+pub struct PlayPermission { pub object: ObjectId, pub who: PlayerId, pub also_as: Option<String>,
+                            pub source: Option<ObjectId>, pub granted_by: PlayerId }
+pub struct ExileReturn { pub object: ObjectId, pub owner: PlayerId, pub return_to: ZoneKind,
+                         pub source: Option<ObjectId>, pub face_down: bool }
+pub enum Prohibited { GainLife(PlayerId), LoseLife(PlayerId), Draw(PlayerId),
+                      Sacrifice(ObjectId), Counter(ObjectId), Regenerate(ObjectId), Destroy(ObjectId) }
+pub trait EffectHost: InterpEnv {
+    fn zones(&self) -> &Zones;
+    fn knowledge(&self) -> &Knowledge;
+    fn knowledge_mut(&mut self) -> &mut Knowledge;
+    fn emit(&mut self, choices: &mut ChoiceContext<'_>, batch: EventBatch) -> Result<BusReport, Interrupt>;
+    fn registry_mut(&mut self) -> &mut ReplacementRegistry;
+    fn next_effect_id(&mut self) -> EffectId;
+    fn random_below(&mut self, n: u64) -> u64;
+    fn shuffle_library(&mut self, player: PlayerId) -> Result<(), ChoiceError>;
+    fn prohibited(&self, what: &Prohibited) -> bool;
+    fn duration_already_ended(&self, duration: &DurationAST, source: Option<ObjectId>) -> bool;
+    fn grant_play_permission(&mut self, grant: PlayPermission, duration: &DurationAST) -> Result<(), ChoiceError>;
+    fn schedule_exile_return(&mut self, ret: ExileReturn, duration: &DurationAST) -> Result<(), ChoiceError>;
+    fn expire_effect(&mut self, effect: EffectId, duration: &DurationAST) -> Result<(), ChoiceError>;
+    fn clear_damage_and_remove_from_combat(&mut self, object: ObjectId) -> Result<(), ChoiceError>;
+    fn pay_unless_cost(&mut self, choices: &mut ChoiceContext<'_>, payer: PlayerId, cost: &[CostAST],
+                       source: Option<ObjectId>) -> Result<bool, Interrupt>;
+}
+pub fn execute_zone_instruction<H: EffectHost>(host: &mut H, choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext, instruction: &Instruction) -> Result<(), Interrupt>;
+pub fn execute_damage_instruction<H: EffectHost>(host: &mut H, choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext, instruction: &Instruction) -> Result<(), Interrupt>;
+pub const REGENERATION_SHIELD: &str = "regeneration shield";
+```
+
+`Prohibited` derives `Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord`; `PlayPermission`
+`Clone, Debug, PartialEq, Eq`; `ExileReturn` also `Copy`. Errors: an instruction of the other
+family or any other op is `ChoiceError::Procedure("wrong instruction family: <OP> is not a <family>
+instruction")`; a part not supported yet is `ChoiceError::Procedure("unsupported by effects:
+<what>")`; interpreter errors are `Procedure("interpreter: ...")`, knowledge errors
+`Procedure("knowledge: ...")`.
+**Rationale.** There is no real-state environment yet ("#31 FP-030 - Real-state environments
+belong to the integration unit"): `InterpEnv` has only test implementations, and the stack and
+resolution have a host trait of their own ("#58 FP-056 - Resolution trait seam and pinned API").
+`emit` is the single write path, so every event goes through `replacement::process_batch` and
+replacement and prevention effects see all of them. The integration unit implements
+`EffectHost` on the real state (its `emit` runs `process_batch` with `sba = false` over its own
+`EventContext` and registry and refreshes what `InterpEnv` reads) and its
+`ResolveState::execute_instruction` builds the `EvalContext` from the stack entry (source,
+controller, rechecked targets) and calls `execute_zone_instruction` or
+`execute_damage_instruction` according to the instruction's family.
+**Alternatives.** Implementing on `GameState` directly (the state has no zones, registry or
+knowledge joined yet); one entry per instruction (no benefit, larger seam).
+
+## #59 FP-057 - No .pzl scenarios
+
+**Decision.** This unit adds no `.pzl` scenario. It is tested by unit tests
+(`effects/zones_tests.rs`, `effects/damage_tests.rs`) over a test host that implements
+`EffectHost` on the real `GameState`, `Zones`, `Permanents`, `EventState`, `MemoryTable`,
+`LkiStore`, `Knowledge` and `ReplacementRegistry`, whose `emit` runs the real
+`replacement::process_batch`.
+**Rationale.** `scenario::StateHost` cannot resolve a stack object, so a scenario cannot run an
+instruction. Precedent "#58 FP-056 - No .pzl scenarios".
+**Alternatives.** Scenarios that would be skipped, which R10 forbids.
+
+## #59 FP-057 - Choice specs: defaults, kinds and random picks
+
+**Decision.** Every decision goes through `generate_request` with the instruction's spec whose
+`kind` is replaced by the kind the instruction asks (OBJECTS, ORDER or DIVISION); a missing spec
+is `ChoiceSpec::new(CONTROLLER, kind)` (only its kind and flags are read; the chooser, candidates
+and bounds are passed resolved). The chooser is the first player the spec's `chooser` names,
+else the instruction's default (the discarding, searching, sacrificing or deciding player, else
+the controller). `revealTo` is resolved and passed through. Bounds are clamped to what is
+possible (CR 609.3); nothing is asked when nothing can be chosen or when every candidate must be
+chosen. A generic spec (MOVE, REVEAL) uses its `min` (default 0) and `max` (default all). A
+`random` OBJECTS choice picks `max` candidates by repeated `random_below(len)` without
+replacement (sorted ascending afterwards); a `random` DIVISION gives each recipient 1 and splits
+the rest recipient by recipient with `random_below(rest + 1)`, the last taking the remainder.
+Instructions with several choosers (DISCARD, SACRIFICE, PUT_ON_TOP_OR_BOTTOM, SEARCH_LIBRARY) ask
+every question before emitting any event; DISCARD and SEARCH then emit one batch per player in
+APNAP order, ignoring a chosen card that left its zone meanwhile (CR 101.3).
+**Rationale.** The brief requires `ChoiceSpec`-driven requests, `random` from the host PRNG only,
+and asking before emitting so a suspended run re-runs identically. The ORDER choice of
+PUT_ON_TOP_OR_BOTTOM is `hidden` (CR 401.4: the owner doesn't reveal the order).
+**Alternatives.** Rejecting a spec whose kind differs from the instruction's (would refuse
+otherwise valid cards); a uniform random division (needs enumerating compositions; not required).
+
+## #59 FP-057 - Zone instructions: judgement calls
+
+**Decision.** (1) DRAW refuses a count above 4096 (`MAX_REPEATED_EVENTS`) with a procedure
+error instead of looping (each card is its own bus call, CR 121.6b). (2) SEARCH_LIBRARY evaluates
+a filter selector over libraries (its `zones` are replaced by `[LIBRARY]`) and keeps the cards
+of the searcher's library; the minimum is 0 (a stated quality, CR 701.23b) unless the filter has
+no predicate, in which case the search is for a plain quantity and must find
+`min(count, matches)` cards (CR 701.23d). Knowledge of the whole library is added for the
+searcher after the last question and before the found cards move; nothing is revealed to others
+(CR 701.23e); no shuffle. (3) MOVE `tapped: true` returns `unsupported by effects: tapped`: a
+`Tap` event in the same batch would have to name the new object the zone change creates, and its
+id is unknown before the batch executes (CR 400.7), so the events module cannot tap it.
+`transformed: true` returns `unsupported by effects: transformed` (awaits #61). A destination of
+ANTE or OUTSIDE_GAME returns `unsupported by effects: MOVE to <zone>` (also for SEARCH_LIBRARY).
+`underControlOf` is applied only to the battlefield and the stack (the only zones with a
+controller). (4) PUT_ON_TOP_OR_BOTTOM groups the cards per (owner, top/bottom); owners act in
+APNAP order; each group of two or more is ordered by its owner (answer `SUBMIT_ORDERING.top`, top
+first); top cards are submitted bottom-most first with `Position::Top`, bottom cards top-most
+first with `Position::Bottom`, all in one batch. (5) EXILE_UNTIL schedules a return only for an
+object whose executed zone change ended in exile (read from `BusReport.executed`), with its new
+id, the zone it left and its owner.
+**Rationale.** The brief's semantics Z1-Z11 and the CR excerpts it quotes; 701.23d is quoted in
+the brief and distinguishes a quantity search from a quality search.
+**Alternatives.** Truncating a huge draw count silently; requiring authors to list `LIBRARY` in
+the search selector; emitting the tap as a second batch (would let other effects see an untapped
+permanent enter).
+
+## #59 FP-057 - Damage instructions: judgement calls
+
+**Decision.** (1) DEAL_DAMAGE: the source is the first object the `source` selector names, read
+from current information or LKI (CR 608.2h, CR 113.7a); with no source nothing happens
+(CR 101.3). `source_controller` is the source's controller (LKI included), else the ability's
+controller. A reference recipient may name players and objects alike (resolved with
+`resolve_reference`); objects must be creatures, planeswalkers or battles on the battlefield
+(CR 120.1a). Recipients are ordered players (APNAP) then objects (ascending id). (2) Divided
+damage: the chooser is the spec's chooser, else the controller; when the amount is smaller than
+the number of recipients, the recipients are cut to the first `amount` of them in that canonical
+order (players and objects have separate id spaces, so "lowest id" is read as that order); one
+recipient takes all without a question. (3) BITE: the CR has no rule for it; it is one-sided
+damage (CR 120.2b) equal to the source's current or last known power, to the first legal damage
+recipient the target selector names. (4) FIGHT reads both powers once from current information;
+a 0-power fighter emits no event for itself (CR 120.8). (5) PREVENT registers one prevention
+effect per named recipient (players then objects), or one for all damage without recipients,
+each with its own `Shield::Pool(amount)` when an amount is given (an amount of 0 or less
+registers nothing); `combatOnly: true` sets `matcher.combat = Some(true)`, `false` or absent
+leaves it `None` (not "non-combat only"); the description is `prevention` and the source is the
+ability's source. A `source` filter returns `unsupported by effects: PREVENT source` because
+`EventMatcher` (contract owned by #29) cannot name a damage source.
+**Rationale.** The brief's semantics D1-D6; per-recipient pools match "to each" wording, and a
+shared pool across several matchers cannot be expressed by one `EventMatcher`.
+**Alternatives.** A contract change request for an `EventMatcher` source field (left to the owner
+of #29); one shared effect per instruction (cannot name several recipients).
+
+## #59 FP-057 - Regeneration shields and noRegeneration
+
+**Decision.** REGENERATE registers per permanent one `ReplacementEffect` with matcher
+`{kind: ZoneChange, affected_object, from: Battlefield, to: Graveyard, cause: Destroy}`,
+`Action::Instead(vec![Tap{object}])`, `Shield::Uses(1)`, description `REGENERATION_SHIELD`
+(`"regeneration shield"`, exported) and the ability's source, then `expire_effect(id,
+UntilEndOfTurn)`. A registry effect is a regeneration shield iff its description equals
+`REGENERATION_SHIELD`, its matcher kind is `ZoneChange`, its cause is `Destroy` and it names an
+affected object. DESTROY collects the shields before emitting; with `noRegeneration: true` each
+destroy `EventInstance` carries the ids of the shields on that object in its `AppliedEffects`,
+so the bus does not apply them (CR 614.5 mechanism, CR 701.19c) and they stay registered. After
+the batch, every shield id in `BusReport.applications` gets one
+`clear_damage_and_remove_from_combat(object)` call (CR 701.19a). SACRIFICE uses cause
+`Sacrifice`, which the shield's matcher does not match (CR 701.21a).
+**Rationale.** The brief pins this mechanism; the `shield_counter_destroy` constructor is the
+model.
+**Alternatives.** A dedicated registry flag (a contract change to `ReplacementEffect`).
+**Known limit.** A shield matches cause `Destroy` only, so destruction by the lethal-damage
+state-based action (cause `StateBasedDestroy`) is not regenerated, and a destruction caused
+outside DESTROY gets no clean-up call. `EventMatcher` has one `cause`; covering both needs a
+contract change or a second matcher, which the SBA or integration unit should decide.
+
+## #59 FP-057 - COUNTER_SPELL: what is a spell
+
+**Decision.** A selected object is a spell iff the zone container holds it on the stack: the
+stack of `Zones` holds only card-backed objects, and abilities (CR 113.9) are cardless stack
+objects it does not hold, so they are skipped. `Prohibited::Counter` skips a spell (CR 113.6g).
+With `unless`, `pay_unless_cost(choices, controller, cost, source)` is called per spell in
+ascending id order before the single batch (CR 118.12a). The move is to the owner's graveyard
+(`MoveRequest::new(Graveyard)`, CR 400.3), cause `CounterSpell`.
+**Rationale.** The zones module documents that the stack holds only card-backed objects in this
+phase. Copies of spells that are not cards are therefore not counterable here yet; the copy unit
+(#66) owns them.
+**Alternatives.** Deciding by characteristics (an ability has no card types), which a typeless
+spell would defeat.
+
+## #59 FP-057 tester - No .pzl scenarios; synthetic host over the real bus
+
+**Decision.** The effects spec tests (`crates/fineprint-core/tests/spec_effects_*.rs`) drive the
+two entry functions directly through a synthetic `EffectHost` (`spec_effects_support.rs`) whose
+`emit` runs the real `replacement::process_batch`. They add no `.pzl` scenario.
+**Rationale.** `scenario::StateHost` cannot resolve stack objects yet. Precedent: "#58 FP-056
+tester - No .pzl scenarios; fake-host driven".
+**Alternatives.** A scenario format extension, outside the owned paths.
+
+## #59 FP-057 tester - Ordering answers read top first
+
+**Decision.** PUT_ON_TOP_OR_BOTTOM tests read both the `top` and `bottom` lists of
+`SUBMIT_ORDERING` top first, and fill the list of the request's first offered destination.
+**Rationale.** `Zones::contents` lists top first, and the `SubmitOrdering` documentation says the
+first listed `top` card ends up on top.
+**Alternatives.** Reading `bottom` bottom first, which the brief does not support. Note: the
+tester saw part of the Implementer's DECISIONS entries by accident (a grep hit); it chose this
+reading from the `SubmitOrdering` documentation, so these Z9 and Z5 tests are not strictly
+independent.
+
+## #59 FP-057 tester - Objects named through bindings; huge amounts must not panic
+
+**Decision.** Tests name objects and players with `BOUND($var)` bindings (a gone source through
+`SELF` with `ctx.source`). An `i64::MAX` damage, gain or loss may succeed or return an error but
+must not panic; on success the life total moves the right way. A huge DRAW count is not tested.
+**Rationale.** A binding is the only reference that names several objects; the brief allows
+either outcome for huge amounts, and a huge draw has no specified behaviour.
+**Alternatives.** Targets (one object each); pinning one huge-amount outcome.
+
+## #59 FP-057 tester - The host records most seam calls
+
+**Decision.** The spec host's `shuffle_library` updates `Knowledge` but does not permute the
+library, and `clear_damage_and_remove_from_combat` only records the call; the exile-until
+replacement test uses a face-down change rather than a destination change.
+**Rationale.** The brief makes permuting optional and the tests assert the recorded calls; a
+redirected exile would leave unclear whether a return should still be scheduled.
+**Alternatives.** Permuting with the state PRNG; a destination-change replacement.
