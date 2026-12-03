@@ -13483,3 +13483,210 @@ intermediate state.
 **Rationale.** `scenario::StateHost` cannot resolve a stack object. Precedent "#59 FP-057 - No
 .pzl scenarios".
 **Alternatives.** Scenarios that would be skipped, which R10 forbids.
+
+## #61 FP-059 tester - No .pzl scenarios; synthetic StateHost over the real bus
+
+**Decision.** The spec tests for the state family (`spec_effects_state.rs`,
+`spec_effects_state_zones.rs`, `spec_effects_state_property.rs`) add no `.pzl` scenario. They drive
+`execute_state_instruction` directly through a `ChoiceSession` over `SHost`
+(`spec_effects_state_support.rs`), which wraps the committed token-unit host
+(`spec_effects_tokens_support.rs`, real components, `emit` = real `replacement::process_batch`,
+`sba = false`) and adds the `StateHost` seam. Every seam call is recorded in order, and the moment
+of every `emit` is recorded against that log, so tests can assert "after the events" and "before
+the batch" orderings.
+**Rationale.** The reference scenario host cannot resolve these instructions yet. Precedent "#59
+FP-057 tester - No .pzl scenarios; synthetic host over the real bus" and "#59 FP-057 tester - The
+host records most seam calls".
+**Alternatives.** Scenarios that would be skipped (R10 forbids it); a fresh host copy (more code,
+same behaviour).
+
+## #61 FP-059 tester - How the spec host answers the seam reads
+
+**Decision.** `attachments_of` and `InterpEnv::attached_to` read the real permanents container
+(setup attaches through the plain event layer, and `Attach` events executed by the bus update it).
+`double_faced`, `is_phased_out`, `cannot_turn_face_down`, `face_down_is_instant_or_sorcery`,
+`can_attach`, `can_meld`, `goaded_by`, `generic_mana_in` and the `pay_cost_reduced` / `cast_free`
+results come from per-test tables. `change_control` updates a controller overlay that the host's
+object views apply. Mana values (for DISCOVER) and extra subtypes (the Human for MUTATE) are
+per-card overlays applied to the object view and to last known information. For the S3 once-rule
+tests the host answers `flip_blocked_by_once_rule(o, ctx)` true iff `o` has flipped in this host
+before and `ctx.source == Some(o)` (an ability of the permanent itself), so the answer depends on
+the `ctx` the engine passes; S2 uses a plain per-object flag.
+**Rationale.** The brief lets the host script these answers; reading the real container keeps
+ATTACH and PHASE_OUT consistent with the events the bus executes. Card-keyed overlays survive the
+zone moves DISCOVER makes.
+**Alternatives.** A separate attachment table kept in step by hand (can drift from the bus).
+
+## #61 FP-059 tester - Connive asks the discard only when the hand offers a choice
+
+**Decision.** The S16 connive tests give P1 one card in hand before the draw, so the discard after
+the draw is a real choice between two cards; the tests assert the OBJECTS question (min 1, max 1,
+chooser P1, candidates = the whole hand). One extra test pins that a one-card hand after the draw is
+discarded without a question.
+**Rationale.** The brief requires the discard choice but does not say what happens when the hand
+holds exactly one card. The committed DISCARD spec (`z3_discard_more_than_hand_discards_all_without_question`)
+establishes that a discard with no alternative asks nothing; the first run of the S16 tests showed
+the Implementer follows the same convention. A two-card hand tests the brief's choice with no
+dependence on that edge.
+**Alternatives.** Requiring a question even with one candidate (contradicts the sibling
+convention and REQ-DSL-011's "decision").
+
+## #61 FP-059 tester - Waterbend with no question still pays
+
+**Decision.** When WATERBEND asks no question (G == 0, or no untapped artifact or creature), the
+tests expect `pay_cost_reduced(P, cost, 0)` once and no Tap event. When the answer is zero objects
+and the payment succeeds, they expect no Tap batch and `Waterbended{P}` (CR 701.67c).
+**Rationale.** CR 701.67a: "Pay [cost]" happens whatever the tap option; CR 701.67c: the trigger
+event is paying the cost, "regardless of how they paid that cost". The brief's "when it returns
+Ok(true): ... note_keyword_action(Waterbended)" covers k = 0.
+**Alternatives.** No payment when nothing can be tapped (would skip the cost itself).
+
+## #61 FP-059 tester - Discover hit and bottom moves compared by card
+
+**Decision.** DISCOVER tests compare exiled, bottom-moved and discovered objects by their card
+(`CardId`), not by object id, and require only that the bottom order is identical for two hosts
+with the same seed and that the host PRNG was drawn from. MANIFEST and CLOAK are checked in
+selector order (the brief's S13 wording), which differs from ascending id for library cards.
+**Rationale.** Each zone move gives a new object id (CR 400.7); the brief asks to re-derive the
+random order only through the host.
+**Alternatives.** Re-implementing the shuffle in the test (couples the test to the algorithm).
+
+## #61 FP-059 tester - Incidental exposure to the implementation
+
+**Decision.** Recorded for the verifier: while compiling, a compiler warning printed one import
+line of `effects/state.rs` (`EffectHost, ObjectChoice, Prohibited, choose_objects, effective_spec,
+env, failure`, flagged unused). No other part of the implementation was read. Once, `cargo fmt
+--all` was run while the Implementer's files were in the worktree, which may have reformatted
+them (formatting only); afterwards only the tester's files were formatted with `rustfmt`.
+**Rationale.** The brief asks to report any accidental view of the implementation.
+**Alternatives.** None.
+
+## #61 FP-059 - StateHost seam rather than extending TokenHost
+
+**Decision.** The state family runs over a new `effects::StateHost: TokenHost` supertrait with
+exactly the pinned required methods (no default methods). `EffectHost` and `TokenHost` are
+unchanged. `execute_state_instruction<H: StateHost>` is the entry point.
+**Rationale.** Precedent "#60 FP-058 - TokenHost seam rather than extending EffectHost": hosts
+that do not run this family are not forced to implement its reads, and the pinned list lets the
+Independent Tester implement the trait from the brief alone.
+**Alternatives.** Adding the methods to `EffectHost` (breaks every existing host; R2).
+
+## #61 FP-059 - Changes without a GameEvent are host bookkeeping calls
+
+**Decision.** Transform, convert, phase out, control changes (gain and exchange), goad, meld,
+merge and the keyword-action completions (`KeywordAction`) are `StateHost` calls, not bus events.
+Tap, untap, attach, turn face up/down, zone changes, draws and counters go through
+`EffectHost::emit`. Replacement effects therefore do not see transform, convert, phasing,
+control changes, goad, meld or merge yet; "As [this permanent] transforms" (CR 701.27i) is not
+modelled.
+**Rationale.** `GameEvent` (owned by #29, `#[non_exhaustive]`) has no such variants and R2
+forbids changing it in this unit; the host maps the calls to the SRS 14.4.1 event kinds
+(TRANSFORMED, CONVERTED, PHASED_OUT, CONTROL_CHANGED, EXPLORE, BLIGHT, WATERBEND, ...).
+**Alternatives.** A contract change request adding the variants (a separate contract PR; can
+follow when the integration unit needs replacement effects on these actions).
+
+## #61 FP-059 - Manifest dread, the turned-face-up reveal and "can't transform" are the host's
+
+**Decision.** Manifest dread has no DSL `Instruction` and is out of scope. When TURN_FACE_UP meets
+a face-down instant or sorcery card (CR 701.40g, CR 701.58g), it stays face down with no event;
+the reveal is left to the host. A "can't transform" prohibition (which also stops converting,
+CR 701.28g) is the host's answer through `double_faced` / `flip_blocked_by_once_rule`, because
+`Prohibited` has no such variant.
+**Rationale.** No instruction, event or prohibition variant exists for these; adding any is a
+contract change (R2).
+**Alternatives.** New `Prohibited` and `Instruction` variants through `contracts/CHANGE_REQUESTS.md`.
+
+## #61 FP-059 - Default ChoiceSpecs of the state family
+
+**Decision.** The state instructions carry no `ChoiceSpec`, so every decision uses a default spec
+(chooser by role, not hidden, not random): MUTATE_MERGE asks the ability's controller YES_NO
+"on top?" (yes = on top) before `merge`; EXPLORE asks YES_NO "put the revealed card into the
+graveyard?" of the explorer's controller after the counter; EXPLORE and CONNIVE ask the
+controller with two or more remaining permanents OBJECTS (min 1, max 1) for which acts next;
+CONNIVE asks OBJECTS (min 1, max 1) over the hand for the discard (no question with one card);
+DISCOVER asks YES_NO "cast it?"; BLIGHT asks OBJECTS (min 1, max 1) over the creatures the
+player controls (no question with one); WATERBEND asks OBJECTS (min 0, max G) over the
+untapped artifacts and creatures the payer controls (no question when G is 0 or there is no
+candidate). The request reasons cite the CR rule of the step.
+**Rationale.** SRS 14.4.6 gives no per-field defaults; the brief pins these.
+**Alternatives.** DSL `choice` members on these instructions (a DSL contract change).
+
+## #61 FP-059 - Explore and connive read the selection with last known information
+
+**Decision.** EXPLORE and CONNIVE keep a selected object that is gone (reported by the selector as
+ignored-because-gone) when last known information exists, with its last known controller (its
+owner when the LKI has no controller). An object still in a zone explores only when it is a
+phased-in battlefield permanent; a phased-out one or a card in another zone is ignored. The
+grouping by controller is fixed when the instruction starts (CR 608.2h); players with
+explorers act in APNAP order; players no longer in the game are dropped.
+**Rationale.** CR 701.44c / 701.50b require last known information for a gone permanent; the
+common `objects_of` helper drops gone objects, so these two instructions read the selector
+directly.
+**Alternatives.** Re-grouping after each explore (only differs if control changes mid-way).
+
+## #61 FP-059 - Connive honours a "can't draw" prohibition
+
+**Decision.** CONNIVE emits its `Draw` event unless `Prohibited::Draw(controller)` holds, as DRAW
+does; the discard and the counter still happen. An empty library does not stop the draw event
+(CR 608.2d). A discard counts as "discarded this way" when the bus moved the card at all (a
+replacement that sends it elsewhere still counts); land or nonland is read before the move.
+**Rationale.** Consistency with the zone family's DRAW; the brief does not mention the
+prohibition.
+**Alternatives.** Always emitting the draw (a "can't draw" effect would then rely on the bus).
+
+## #61 FP-059 - Discover stops when the top card cannot leave the library
+
+**Decision.** DISCOVER exiles one card per batch; a card a replacement sends elsewhere than exile
+is skipped (not counted as exiled); if a replacement leaves the top card in the library, the
+exiling stops (no endless loop) and the discover completes with no discovered card. The cards
+to put on the bottom are those of the instruction still in exile, sorted by ascending id, then
+permuted by Fisher-Yates with one `random_below(i + 1)` draw for i from the last index down to
+1, then moved one batch each in permuted order.
+**Rationale.** CR 609.3; R3 (state PRNG, a stable start order).
+**Alternatives.** Refusing with an error, or retrying (unbounded).
+
+## #61 FP-059 - Other judgement calls
+
+**Decision.** (1) GAIN_CONTROL whose `player` selector names nobody does nothing. (2) ATTACH
+filters `to` to phased-in battlefield permanents first and then requires exactly one, so a gone
+second object does not stop it. (3) MUTATE_MERGE with no spell or several does nothing; the
+spell need not be on the stack. (4) MELD sorts the two objects ascending before `can_meld` and
+`meld`. (5) MANIFEST and CLOAK take only cards in a library, hand, graveyard or exile. (6) Mutate
+legality checks the target's owner against the spell's owner and the subtype "Human" (a CR
+creature type, not a card name).
+**Rationale.** CR 609.3 and the brief; each is the narrowest reading consistent with it.
+**Alternatives.** Errors for the malformed cases.
+
+## #61 FP-059 - No .pzl scenarios
+
+**Decision.** This unit adds no `.pzl` scenario; it is tested by unit tests
+(`effects/state_tests.rs`) over a test host that wraps the #60 `counters_tests::THost` (real
+components, real `replacement::process_batch`) and implements `StateHost` with recording stubs.
+**Rationale.** Precedent "#60 FP-058 - No .pzl scenarios": the scenario host cannot resolve a
+stack object.
+**Alternatives.** Scenarios that would be skipped, which R10 forbids.
+
+## #61 FP-059 - REQ-OBJ-002 transform/convert once-only erratum
+
+**Decision.** REQ-OBJ-002 (DFC_NONMODAL): the transform/convert once-only restriction follows
+CR 701.27g and 701.28f, not the shortened SRS wording. An activated or triggered ability of a
+permanent (that is not a delayed trigger of that permanent) that instructs it to transform or
+convert does so only if the permanent has not transformed or converted since the ability was
+put on the stack. A delayed triggered ability of that permanent does so only if it has not
+transformed or converted since the delayed trigger was created. Otherwise the instruction is
+ignored. The restriction does not apply to spells or to abilities of other objects. REQ-DSL-010
+TRANSFORM and CONVERT implement this. (CR-2026-11-06 701.27g, 701.28f.)
+**Rationale.** The CR wins (P1); rules-researcher quoted the baseline text. The proposed SRS edit
+is a P8 line in `docs/HUMAN_QUEUE.md`.
+**Alternatives.** Implementing the SRS wording, which omits "or converted" and the delayed-trigger
+variant.
+
+## #61 FP-059 - PHASE_OUT host-call order
+
+**Decision.** `phase_out` calls the host for indirectly phasing objects first (ascending
+`ObjectId`), then for directly phasing objects (ascending).
+**Rationale.** The Implementer's and Independent Tester's briefs pinned opposite orders; the
+classifier's stated intent (its notes to the Orchestrator) was indirect first, and the rules do
+not order them (CR 702.26g: the attachments phase out at the same time). The Orchestrator settled
+it here and the Implementer swapped the loops.
+**Alternatives.** Direct first, which would have meant rewriting four spec assertions.
