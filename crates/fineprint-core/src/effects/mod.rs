@@ -30,6 +30,15 @@
 //! GOAD, MELD, MUTATE_MERGE, MANIFEST, CLOAK, EXPLORE, CONNIVE, DISCOVER, BLIGHT, WATERBEND)
 //! over the [`StateHost`] seam (a [`TokenHost`] extension) for the changes that have no
 //! `GameEvent`.
+//! [`execute_continuous_instruction`] runs the continuous-effect family
+//! (CREATE_CONTINUOUS_EFFECT, CREATE_DELAYED_TRIGGER, REFLEXIVE_TRIGGER) over the
+//! [`ContinuousHost`] seam (a [`StateHost`] extension: the layer and post-layer registries, the
+//! delayed-trigger store and the trigger queue; the entry point takes a [`FlowHost`] so that
+//! REFLEXIVE_TRIGGER can run its nested actions), with the duration table [`expiry_hook`] /
+//! [`hook_expires`]; [`execute_flow_instruction`] runs the control-flow family (IF, FOR_EACH,
+//! REPEAT, REPEAT_WHILE, MAY, UNLESS, CHOOSE_MODE, VOTE, REMEMBER) over the [`FlowHost`] seam (a
+//! [`ContinuousHost`] extension that runs nested instructions and writes Memory or the Linked
+//! Store).
 //!
 //! **Choices (CR 608.2d).** Every decision follows the instruction's [`ChoiceSpec`] (or the
 //! default stated per instruction when the spec is absent) through
@@ -49,16 +58,22 @@
 
 #![deny(missing_docs)]
 
+mod continuous;
 mod counters;
 mod damage;
+mod flow;
 mod state;
 mod tokens;
 mod zones;
 
 #[cfg(test)]
+mod continuous_tests;
+#[cfg(test)]
 mod counters_tests;
 #[cfg(test)]
 mod damage_tests;
+#[cfg(test)]
+mod flow_tests;
 #[cfg(test)]
 mod state_tests;
 #[cfg(test)]
@@ -66,8 +81,13 @@ mod tokens_tests;
 #[cfg(test)]
 mod zones_tests;
 
+pub use continuous::{
+    ContinuousHost, ExpiryHook, TurnEvent, execute_continuous_instruction, expiry_hook,
+    hook_expires,
+};
 pub use counters::{ensure_counter_rules, execute_counter_instruction, resolve_rad_counters};
 pub use damage::{REGENERATION_SHIELD, execute_damage_instruction};
+pub use flow::{FlowHost, Remembered, VoteChoice, execute_flow_instruction};
 pub use state::{DoubleFaced, KeywordAction, StateHost, execute_state_instruction};
 pub use tokens::{
     TokenFaceSpec, TokenHost, TokenSpec, execute_token_instruction, token_spec_from_vocabulary,
