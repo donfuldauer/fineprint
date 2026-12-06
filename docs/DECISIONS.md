@@ -14237,3 +14237,23 @@ params) and `NativeUsageSummary` (definitions scanned, definitions with a native
 ingestion report store and print them.
 **Rationale.** R1: this unit owns only `crates/fineprint-core/src/native/`.
 **Alternatives.** None within the owned paths.
+
+## #64 FP-062 tester — iter() item shape
+Decision: tests read `NativeUsage::iter()` through a helper (`pairs`) generic over owned or borrowed `(key, count)` items.
+Rationale: the brief says only "yields key and count".
+Alternatives: assume `(&NativeKey, u64)`, which would break on a different shape.
+
+## #64 FP-062 tester — meets_target at nothing scanned
+Decision: the formula sweep asserts `scanned == 0 || with * 200 < scanned`.
+Rationale: the brief says `meets_target` is true if nothing scanned, but the bare formula gives `0 < 0` = false. The brief's explicit clause wins.
+Alternatives: assert the bare formula everywhere, which contradicts the clause.
+
+## #64 FP-062 tester — shape of the Procedure text for an unknown key
+Decision: assert `starts_with("unknown native effect ")` and `contains("id@version")`, not equality.
+Rationale: the brief's invoke test item says exactly that; the exact `Display` text is pinned separately on `NativeError::Unknown`.
+Alternatives: assert equality of the whole text.
+
+## #64 FP-062 tester — one support file with a Combo double
+Decision: a hand-delegating `Combo` (`EffectHost` + `InterpEnv` over `Host`, plus `RFake` and `PlayerControl`) with per-seam switches, in `spec_native_support.rs`.
+Rationale: the brief allows hand delegation and prefers it to dropping the wrapper tests.
+Alternatives: cover the wrappers only with the no-seam failures.
