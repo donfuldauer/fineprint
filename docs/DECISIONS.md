@@ -13958,3 +13958,205 @@ the bound costs the integration unit nothing.
 **Alternatives.** Keep the `ContinuousHost` bound and dispatch the actions inside the unit
 (duplicates the family router and bypasses the host's dispatcher); move `execute_nested` onto
 `ContinuousHost` (moves a flow concern into the continuous seam).
+
+## #62 FP-060 tester - No .pzl scenarios; synthetic DesignationHost
+
+**Decision.** The designation spec tests (`crates/fineprint-core/tests/spec_designations_*.rs`)
+add no `.pzl` scenario. They call the public functions of `fineprint_core::designations` directly
+on `DHost` (`spec_designations_support.rs`), an in-memory implementation of the pinned
+`DesignationHost` seam and of `InterpEnv`. Procedures that may ask run inside a `ChoiceSession`.
+Every setter call and every `record` call goes into one ordered log, so tests can check order;
+the `dungeons_outside` queries go into a separate list (the read is `&self`). Properties use
+generated loops over a fixed-seed LCG, because `fineprint-core` has no proptest dev-dependency.
+**Rationale.** There is no scenario host for designations yet. Precedent: "#59 FP-057 - No .pzl
+scenarios" and "#61 FP-059 tester - No .pzl scenarios; synthetic StateHost over the real bus".
+**Alternatives.** Extending the scenario format, which is outside the owned paths; adding a
+proptest dependency, also outside the owned paths.
+
+## #62 FP-060 tester - How the spec host answers the seam reads
+
+**Decision.** `creatures_controlled` lists, in ascending order, the ids in the host's creature
+table whose controller is that player; `InterpEnv::object` gives a battlefield creature view for
+the same ids. `permanents_controlled` = those creatures plus a per-player count of noncreature
+permanents. `dungeons_outside(player, quality)` returns the player's outside set filtered by a
+per-dungeon quality table (no quality = all), in ascending order. `put_dungeon` takes the dungeon
+off the outside set. `remove_dungeon_from_game` clears progress and puts the dungeon back in the
+outside set, as the brief describes. Setup changes such as control changes, a creature leaving or
+speed set "by the SBA" write the tables directly and are not logged. Every player starts owning
+`test.dungeon_a` (four rooms with a fork) and `test.undercity_like` (two rooms, quality
+"Undercity"). `draw_cards` only logs.
+**Rationale.** The brief pins the seam and leaves the host's model to the tester. These answers
+are the simplest that exercise every branch.
+**Alternatives.** Building on a real `GameState` host, which belongs to the integration unit
+("#31 FP-030").
+
+## #62 FP-060 tester - Nothing changed on a venture error
+
+**Decision.** For an invalid dungeon layout, the venture tests require an `Err` and an unchanged
+host state (every table except the log), and allow only a `Venture{player}` record in the log.
+They do not require the log to be empty.
+**Rationale.** The brief says "venture: first record(Venture{player})" and also "venturing into
+[an invalid layout] is Err, nothing changed". The only reading that satisfies both: the game state
+is unchanged, and the up-front `Venture` notification may already have been recorded.
+**Alternatives.** Requiring an empty log, which contradicts "first record(Venture)"; ignoring the
+log, which is weaker than the brief.
+
+## #62 FP-060 tester - Invalid answers are checked at the session
+
+**Decision.** The tests submit bad answers through `ChoiceSession::submit`: a non-candidate
+string, an out-of-range or multi-mode `SelectModes`, a wrong response kind, and a non-candidate or
+wrong-size object selection. Each must be either rejected by the session (`ChoiceError`) or end
+the procedure with an error, and must not panic. When the procedure does finish, the state must
+be unchanged. String answers are always submitted as `SubmitChoiceValue{Text}`, which is the form
+the brief pins.
+**Rationale.** `ChoiceSession::submit` validates the answer against the request before re-running
+the procedure. Either path meets "an answer that is not a candidate is an error, not a panic".
+**Alternatives.** Driving `ChoiceContext` directly, which is not possible because its constructor
+is private.
+
+## #62 FP-060 tester - Negative spell counts
+
+**Decision.** The generated `day_night_check` property checks two things on every slice: the
+result is never Neither unless the input was Neither, and the call never panics. It checks the
+exact brief oracle (Day and every entry == 0 -> Night; Night and any entry >= 2 -> Day) only on
+slices whose entries are all non-negative. The hand-written truth tables cover every case the
+brief lists.
+**Rationale.** A spell count cannot be negative, and the brief does not cover negative entries.
+The implementation treats a negative entry like 0, so for example Day with [-1] becomes Night. A
+literal "== 0" reading would call that a defect, but that would be guessing.
+**Alternatives.** Pinning the literal "== 0" for negative inputs, which the brief does not
+support.
+
+## #62 FP-060 — lib.rs wiring and the designations module root
+
+**Decision.** `fineprint_core::designations` is a new module directory. `designations/mod.rs`
+holds the pinned seam (`DesignationHost`, `DesignationChange`, `DayNight`, the dungeon types),
+the key constants and the private choice helpers, and re-exports every public procedure from
+`player.rs` (monarch, initiative), `dungeon.rs` (venture), `day_night.rs`, `ring.rs`, `speed.rs`
+(speed and the city's blessing) and `instruction.rs`. lib.rs gets one `///` line and
+`pub mod designations;` between `choice` and `effects`.
+**Rationale.** Same module-root precedent as "#58 FP-056" and "#59 FP-057": one root that owns
+the seam, with one file per designation family, keeps each file small and testable.
+**Alternatives.** Putting the family under `effects/`, which the brief's owned paths exclude and
+which would force the `EffectHost` seam on hosts that only need designations.
+
+## #62 FP-060 — DesignationHost: InterpEnv seam; changes are host bookkeeping calls
+
+**Decision.** The seam is `DesignationHost: InterpEnv`, not an extension of `EffectHost`. Every
+designation change is a pinned setter followed by `record(DesignationChange)`, called after the
+setters of that change and in the order the changes happen. No `GameEvent` is emitted.
+**Rationale.** Designations need only the interpreter's reads (players, APNAP, selectors, values)
+plus their own state. `GameEvent` (#29) has no designation variants, and R2 forbids changing it
+here. This follows "#61 FP-059 - Changes without a GameEvent are host bookkeeping calls" and
+"#61 FP-059 - StateHost seam rather than extending TokenHost".
+**Alternatives.** Extending `EffectHost` (forces zones, the replacement bus and knowledge on every
+designation host), or adding `GameEvent` variants (a contract change for another unit).
+
+## #62 FP-060 — Monarch change records only on a real change
+
+**Decision.** `become_monarch` for the current monarch returns `false` and does nothing: no
+setter, no registration change and no `DesignationChange::Monarch` record.
+**Rationale.** CR 726.3 is about replacing the monarch. CR 603.2e says "becomes" triggers fire
+only when the named event happens and not when the state already exists. Nothing changes, so
+there is nothing to record. The initiative is different because CR 727.5 explicitly makes a
+retake trigger.
+**Alternatives.** Recording every instruction to become the monarch, which would let "whenever a
+player becomes the monarch" triggers fire on a no-op.
+
+## #62 FP-060 — Initiative taken trigger: new holder controls it; retakes record and fire
+
+**Decision.** `take_initiative` always records `InitiativeTaken{from, to}`, even when
+`from == Some(to)` (CR 727.5). It returns the third CR 727.2 trigger fired from the
+registrations after the change, so the NEW holder holds and controls it. `SET_DESIGNATION
+initiative` drops that returned trigger; the integration unit raises it from the record.
+**Rationale.** CR 727.2 says the triggers are controlled by "the player who had the initiative at
+the time the abilities triggered". The "takes the initiative" event finishes with the taker having
+it, and the venturer is the taker either way. CR 727.5 explicitly makes a retake trigger the
+ability.
+**Alternatives.** Making the previous holder the controller, which gives no controller when there
+was none before and would make a player other than the taker control the venture.
+
+## #62 FP-060 — The first venture enters the topmost room
+
+**Decision.** When a venture puts a dungeon into the command zone with the marker on its topmost
+room (CR 309.4a, 701.49a, 309.5b), `DungeonEntered{room: topmost}` is recorded, so that room's
+ability triggers.
+**Rationale.** CR 309.4c gives each room ability the trigger "When you move your venture marker
+into this room". The CR does not say whether placing the marker counts as moving it in. The
+brief's judgement call is that it does, which also keeps every room reached by a venture
+uniform.
+**Alternatives.** Recording only later moves, which would make the topmost room's ability never
+trigger.
+
+## #62 FP-060 — Re-choice after completion uses the same quality filter
+
+**Decision.** After completing a dungeon on the bottommost room (CR 701.49c), the new dungeon is
+chosen from `dungeons_outside(player, quality)` with the same `quality` as the venture. The list
+is read after `remove_dungeon_from_game`, so the completed dungeon can be chosen again if the host
+lists it.
+**Rationale.** CR 701.49c says "an appropriate dungeon card", and CR 701.49d says venture into
+[quality] otherwise follows 701.49b-c. Where a completed dungeon goes is the host's decision
+(issue #215).
+**Alternatives.** Dropping the filter after completion, which would let a venture into Undercity
+pick a dungeon that lacks the quality.
+
+## #62 FP-060 — increase_speed caps speed at 4
+
+**Decision.** `increase_speed` sets `min(base + amount, 4)` with saturating addition, where base
+is 0 for no speed. `amount <= 0` changes nothing. A speed already at 4 returns `None` with no
+record. The registration is synchronised on every call.
+**Rationale.** SRS §10.3 item 5 says speed is null or 1-4, and CR 702.179e says max speed is 4.
+The capping procedure is not in the brief's CR excerpts, so the SRS range decides.
+**Alternatives.** Allowing speed above 4, which the SRS range forbids.
+
+## #62 FP-060 — SET_DESIGNATION kind keys and errors
+
+**Decision.** `kind` is case-sensitive. `monarch` and `initiative` accept only `Flag(true)` and at
+most one player target. `dayNight` accepts only `Name("DAY")` or `Name("NIGHT")` and ignores
+`to`. `citysBlessing` accepts only `Flag(true)` and applies no permanent count. `ringBearer`,
+`ringTemptCount` and `speed` are errors: use RING_TEMPTS or INCREASE_SPEED. Any other key goes to
+the open registry: `true` sets `DesignationValue::Flag`, `false` removes the key, and a name sets
+`Text`. Targets come from `to`, or the controller when `to` is absent. A reference can name both
+players and objects. Players are taken in APNAP order and objects in ascending order. Objects
+named for a player-only designation are ignored, and an empty target set does nothing
+(CR 609.3).
+**Rationale.** These are the brief's rules. `speed` is added to the error list because a
+Flag/Text `speed` designation would corrupt the integer the SBA 704.5aa and `increase_speed`
+read ("#43 FP-042"), and it would bypass the registration sync.
+**Alternatives.** Letting `speed` through the open registry, which can put a non-integer speed on
+a player.
+
+## #62 FP-060 — Designation key constants
+
+**Decision.** `MONARCH = "monarch"`, `INITIATIVE = "initiative"`, `DAY_NIGHT = "dayNight"`,
+`CITYS_BLESSING = "citysBlessing"`, `RING_TEMPT_COUNT = "ringTemptCount"`,
+`RING_BEARER = "ringBearer"`, `UNDERCITY = "Undercity"`, `MAX_SPEED = 4` and
+`CITYS_BLESSING_THRESHOLD = 10`. Speed keeps the existing `crate::sba::SPEED` key.
+**Rationale.** The keys follow the DSL's camelCase designation vocabulary (SRS §14 examples) and
+are the ones the brief pins. The Undercity key is a CR rules term (CR 727.2), not card data.
+**Alternatives.** Upper-case wire names, which would differ from the existing `speed` and
+`lostTheGame` designations.
+
+## #62 FP-060 — String choices are CHOOSE_OPTION_OR_VALUE requests
+
+**Decision.** Dungeon and room choices are generated with the one-of-several text shape
+(`ChoiceKind::Pile`: `ResolvedCandidates::Strings`, min = max = 1), and the payload's
+`option_type` is relabelled `DUNGEON` or `ROOM`. The answer is `SubmitChoiceValue{Text}`.
+**Rationale.** The brief pins both `ChoiceKind::Mode` and a `SubmitChoiceValue{Text}` answer.
+These conflict: a `Mode` request is `CHOOSE_MODES`, and `ChoiceSession::submit` accepts only
+`SelectModes` for it. The answer form is what the Independent Tester and clients submit, so it
+wins. `ChoicePayload::ChooseOptionOrValue.option_type` allows other kinds ("or another kind").
+**Alternatives.** `ChoiceKind::Mode` with `SelectModes{modes: [index]}` answers, which contradicts
+the pinned answer form; leaving the label as `PILE`, which would mislead clients.
+
+## #62 FP-060 — Trigger queries take a shared host reference
+
+**Decision.** `monarch_end_step_trigger`, `monarch_combat_damage_triggers`,
+`initiative_upkeep_trigger` and `initiative_combat_damage_triggers` take `&H`. They check the
+designation and build the pending trigger exactly as `SourcelessTriggers::fire` does, from a
+one-entry registration for the holder. `take_initiative` and `speed_trigger` take `&mut H` and
+fire from the host's own registrations.
+**Rationale.** The seam exposes registrations only through `sourceless_mut`. A read-only query
+should not need a mutable host, and `&H` accepts both `&host` and `&mut host` at the call site.
+This module keeps the registrations in step with the designations, so the result is the same.
+**Alternatives.** Taking `&mut H` only to read the registrations.
