@@ -14160,3 +14160,100 @@ fire from the host's own registrations.
 should not need a mutable host, and `&H` accepts both `&host` and `&mut host` at the call site.
 This module keeps the registrations in step with the designations, so the result is the same.
 **Alternatives.** Taking `&mut H` only to read the registrations.
+
+## #64 FP-062 — Effective declaration of a native call is the registered one
+
+**Decision.** `NativeRegistry::effective_declaration` returns the registered `NativeDeclaration`
+in full. A `NATIVE_EFFECT` node's own `layers` / `ruleKinds` may narrow it (`check_instruction`
+accepts a subset) but the narrower claim is ignored for dependency purposes; a wider claim is
+`UndeclaredAffect`. A dependency consumer calls `NativeDeclaration::may_interact`, which is true
+iff the two declarations share an exact layer (SRS §6.2 (a) "same layer and sublayer") or a
+RuleSet kind.
+**Rationale.** SRS §14.8 asks the declaration to let the dependency solver treat a native
+conservatively, because native code cannot be trial-applied (SRS §6.2, CR 613.8). A card
+definition is untrusted (R12): if its narrower claim were honoured, a wrong definition could hide
+a real dependency. The registered Rust is authoritative.
+**Alternatives.** Using the node's narrower claim (less conservative, trusts untrusted data);
+treating every native as interacting with everything (sound but makes every native a dependency
+of every effect).
+
+## #64 FP-062 — Empty declarations of the turn natives
+
+**Decision.** `native.turn.restart_game@1` and `native.turn.control_player@1` declare no layer and
+no RuleSet kind.
+**Rationale.** Neither creates a continuous effect that the layer system applies or a rule
+modification in pass B. Restarting the game (CR 728.1) ends the game and builds a new one through
+the `RestartHost` seam; controlling a player (CR 724.1, CR 724.1a) records a `PlayerControl`
+effect that routes decisions, which is not a characteristic or a RuleSet kind. So no layer-system
+dependency can involve them, and an empty declaration (which interacts with nothing) is exact.
+**Alternatives.** Declaring every layer (needlessly conservative; would add false dependencies).
+
+## #64 FP-062 — Sort order of check_definition errors
+
+**Decision.** `check_definition` collects every error, sorts them by `(Display text, Debug
+text)` and removes duplicates. `NativeError` derives no `Ord`.
+**Rationale.** The brief allows sorting by `Display`. The `Debug` text breaks ties between
+distinct errors with the same `Display` text, so the order is total and equal errors are
+adjacent for `dedup`. The order is deterministic (R3) and readable in reports.
+**Alternatives.** Deriving `Ord` on `NativeError` (variant order first, which is less readable and
+adds an API commitment the brief does not list).
+
+## #64 FP-062 — Native id grammar
+
+**Decision.** A valid native id matches `^native(\.[a-z][a-z0-9_]*)+$` and is at most 128 bytes.
+The key text `id@version` splits at the last `@`; the version is canonical decimal digits in
+1..=4294967295. `NativeKey::new` is unchecked; `NativeKey::parse`, `NativeRegistry::register`
+and `NativeRecord` deserialization check. `NativeKey::is_valid` is public so callers can check a
+key built by `new` or `from_ast`. A node whose id does not fit the grammar is never registered, so
+it is reported as `Unknown`.
+**Rationale.** A `native.` namespace keeps natives apart from card and test ids, lower-case ASCII
+segments keep keys stable and comparable byte-wise, and the bounds keep untrusted key text small
+(R12).
+**Alternatives.** Accepting any DSL-valid id (the DSL only forbids `@` and noncharacters), which
+would let keys differ only by case or Unicode form.
+
+## #64 FP-062 — NativeRecord accepts the positional serde form
+
+**Decision.** `NativeRecord` serializes as the struct `{"id","version","params"}`. Its
+deserializer (a derived strict wire struct, `deny_unknown_fields`) also accepts the positional
+sequence `[id, version, params]`; members are never optional and the key is checked.
+**Rationale.** The state encoding uses MessagePack (`rmp_serde`), whose compact form writes
+structs as arrays; refusing sequences would break that round trip. The JSON object form the brief
+specifies is unchanged and still rejects unknown and missing members.
+**Alternatives.** A map-only visitor (breaks positional MessagePack).
+
+## #64 FP-062 — NativeUsage::iter yields counts by value
+
+**Decision.** `NativeUsage::iter()` yields `(&NativeKey, u64)` in ascending key order.
+**Rationale.** The count is a `Copy` integer; the brief names `iter()` without an item type.
+**Alternatives.** `(&NativeKey, &u64)` as `BTreeMap::iter`.
+
+## #64 FP-062 — State, replay and coverage-report wiring is a hand-off
+
+**Decision.** State / replay wiring of `NativeRecord` (REQ-API-005) and the REQ-ING-013 coverage
+report plumbing are outside this unit's owned paths. `NativeRecord` (serializable `id@version` and
+params) and `NativeUsageSummary` (definitions scanned, definitions with a native, uses per key,
+`meets_target`) are the hand-off; the units that own `state/`, the replay format and the
+ingestion report store and print them.
+**Rationale.** R1: this unit owns only `crates/fineprint-core/src/native/`.
+**Alternatives.** None within the owned paths.
+
+## #64 FP-062 tester — iter() item shape
+Decision: tests read `NativeUsage::iter()` through a helper (`pairs`) generic over owned or borrowed `(key, count)` items.
+Rationale: the brief says only "yields key and count".
+Alternatives: assume `(&NativeKey, u64)`, which would break on a different shape.
+
+## #64 FP-062 tester — meets_target at nothing scanned
+Decision: the formula sweep asserts `scanned == 0 || with * 200 < scanned`.
+Rationale: the brief says `meets_target` is true if nothing scanned, but the bare formula gives `0 < 0` = false. The brief's explicit clause wins.
+Alternatives: assert the bare formula everywhere, which contradicts the clause.
+
+## #64 FP-062 tester — shape of the Procedure text for an unknown key
+Decision: assert `starts_with("unknown native effect ")` and `contains("id@version")`, not equality.
+Rationale: the brief's invoke test item says exactly that; the exact `Display` text is pinned separately on `NativeError::Unknown`.
+Alternatives: assert equality of the whole text.
+
+## #64 FP-062 tester — one support file with a Combo double
+Decision: a hand-delegating `Combo` (`EffectHost` + `InterpEnv` over `Host`, plus `RFake` and `PlayerControl`) with per-seam switches, in `spec_native_support.rs`.
+Rationale: the brief allows hand delegation and prefers it to dropping the wrapper tests.
+Alternatives: cover the wrappers only with the no-seam failures.

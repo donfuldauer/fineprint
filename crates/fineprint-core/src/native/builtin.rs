@@ -1,0 +1,28 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! The engine's built-in natives (REQ-DSL-015). Later units add entries by appending to
+//! [`builtins`]; ids and versions, once listed, are frozen.
+
+use super::turn::{CONTROL_PLAYER_ID, RESTART_GAME_ID, control_player_native, restart_game_native};
+use super::{NativeDeclaration, NativeKey, NativeSpec};
+
+/// Every built-in native, in registration order.
+pub(super) fn builtins() -> Vec<NativeSpec> {
+    vec![
+        // CR 728.1, CR 728.1a, CR 728.4: restart the game. It changes no layer and no RuleSet
+        // kind (docs/DECISIONS.md "#64 FP-062 — Empty declarations of the turn natives").
+        NativeSpec::new(
+            NativeKey::new(RESTART_GAME_ID, 1),
+            NativeDeclaration::default(),
+            restart_game_native,
+        ),
+        // CR 724.1, CR 724.1a: control another player's next turn. Same declaration reasoning.
+        NativeSpec::new(
+            NativeKey::new(CONTROL_PLAYER_ID, 1),
+            NativeDeclaration::default(),
+            control_player_native,
+        ),
+    ]
+}
