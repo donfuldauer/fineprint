@@ -13690,3 +13690,271 @@ classifier's stated intent (its notes to the Orchestrator) was indirect first, a
 not order them (CR 702.26g: the attachments phase out at the same time). The Orchestrator settled
 it here and the Implementer swapped the loops.
 **Alternatives.** Direct first, which would have meant rewriting four spec assertions.
+
+## #63 FP-061 tester - How the spec host answers the continuous and flow seams
+
+**Decision.** The spec host `CHost` (`tests/spec_effects_continuous_support.rs`) wraps the #61
+state-unit host (real replacement bus) and implements `ContinuousHost` and `FlowHost` over real
+components where the brief allows: `register_layer_group` calls the real
+`ContinuousEffects::register_group` / `register_group_for_as_long_as` with a test
+`LayerEnvironment` built from the battlefield (a selector matches through a per-test table), so a
+resolved selector part is locked by the real registry (CR 611.2c); `register_player_effect` and
+`register_rule_effect` go to the real `PostLayerEffects`; `register_delayed_trigger` goes to the
+real `DelayedTriggers::register`. `compile_modification` compiles a few synthetic ops
+(`MODIFY_PT`, `SET_PT`, `ADD_SUBTYPE`, `GAIN_CONTROL`) and evaluates their values through the
+interpreter; `rule_effect_players`, `action_occurrences_since` (or, when unset, the number of
+events emitted since the mark) and `pay_unless_cost` (paid, unpaid, or a YES_NO question so that
+`Interrupt::Pending` crosses the seam) answer from per-test knobs; `event_mark` is the number of
+batches emitted so far; `new_timestamp` counts up. `execute_nested` offers the instruction to the
+real entry points in the order zone, damage, counter, token, state, continuous, flow and moves on
+only when one answers exactly with the pinned "wrong instruction family: <OP> is not a" refusal.
+Every seam call, every `next_effect_id`, every `pay_unless_cost` and every `player_stat` read is
+recorded in order, so "evaluated once" is asserted by counting reads.
+**Rationale.** The brief asks for the #61 wrapping pattern, real lock-in through
+`ContinuousEffects`, and a nested dispatch to the real entry points; routing by the pinned refusal
+needs no family table in the tests.
+**Alternatives.** A recording stub for the layer registry (would not show the lock-in); a
+hand-written op-to-family table (duplicates the engine's catalogue and can drift).
+
+## #63 FP-061 tester - Which side words the registry refusal
+
+**Decision.** The seam returns `ChoiceError`, not `LayerError`, so for a refusal by the real
+registry (a `sameAsLayer` part with no anchor, `LayerError::BadLink`) the spec host itself
+reports `Procedure("registering a continuous effect: <error>")`, and the test asserts only that
+the message contains "registering a continuous effect" and that nothing was registered or
+scheduled. The unit's own wording is asserted through the `LayerError` it gets directly:
+REPLACE_TEXT_WORD outside layer 3, refused by `compile_text_effect`.
+**Rationale.** Requirement 2 pins the message for a `LayerError`; only `compile_text_effect`
+hands the unit a `LayerError`. The test list asks for "contains", which holds whether or not the
+unit wraps the host's message again.
+**Alternatives.** Asserting an exact message for the seam path (the brief does not say who
+formats it).
+
+## #63 FP-061 tester - Unlocked PLAYER parts and the real post-layer registry
+
+**Decision.** Requirement 3 pins that a PLAYER part with `lockAffectedSet: false` is passed as
+`PlayerAffected::Selector`, but the real `PostLayerEffects::register_player` refuses a resolved
+player effect that keeps a selector ("unsupported: a resolved player effect with a selector
+(CR 611.2c: pass a fixed set)"). The spec host records the call, tries the real registry and,
+on refusal, notes it in `CHost::post_refusals` and returns `Ok(())`; the spec test asserts what
+the unit passes. The conflict is reported to the Orchestrator for the integration unit.
+**Rationale.** The test must assert exactly the brief (R10); the refusal is a fact about the
+layer registry, not about this unit.
+**Alternatives.** Propagating the refusal (the test would then assert the registry's rule, not
+the brief's).
+
+## #63 FP-061 tester - REFLEXIVE_TRIGGER and execute_nested
+
+**Decision.** The spec tests assert requirement 9 as written: `ifActionTaken` runs in order
+through `host.execute_nested` (recorded calls), after `event_mark` and before
+`action_occurrences_since`. The pinned signature `execute_continuous_instruction<H:
+ContinuousHost>` gives the unit no `execute_nested` (that method is on `FlowHost`), so the brief
+is not self-consistent here; the two tests that check the nested calls (rt1, rt2) are reported as
+failures against the implementation, not bent. Everything else about REFLEXIVE_TRIGGER (mark read
+before the actions, the actions run in order, n triggers queued, none for n = 0) is asserted
+through events and the other seams and passes.
+**Rationale.** R10: a disagreement is reported, the Orchestrator settles it.
+**Alternatives.** Dropping the nested-call assertions (weakens the test below the brief).
+
+## #63 FP-061 tester - Readings where the brief is silent
+
+**Decision.** (1) "The first player a selector names" is tested only with selectors naming one
+player, or `CONTROLLER`, so no ordering of a multi-player selector is assumed. (2) A skipped turn
+is modelled as the absence of a `TurnBegins` event for it. (3) Capture names are the map's own
+keys (the tests use `$`-prefixed names); `name#k` is checked for k = 1. (4) REFLEXIVE_TRIGGER
+without a source: the tests assert a Procedure error containing "needs a source" and nothing
+queued (not whether `ifActionTaken` ran first). (5) MAY: the request's reason must contain
+"608.2d". (6) VOTE with `random`: the tests assert no request, PRNG use, voting order and
+determinism, not the values drawn. (7) WHILE_* durations: `expiry_hook` without a source is not
+asserted (the brief pins the "needs a source" error for CREATE_CONTINUOUS_EFFECT only).
+**Rationale.** Assert exactly what the brief says, nothing it leaves open.
+**Alternatives.** Pinning one implementation's choices.
+
+## #63 FP-061 tester - No .pzl scenarios
+
+**Decision.** No `.pzl` scenarios for this unit; every spec test drives the entry points directly
+through the synthetic host.
+**Rationale.** As for #61 ("#61 FP-059 - No .pzl scenarios"): the reference scenario host cannot
+resolve a stack object, so it cannot run CREATE_CONTINUOUS_EFFECT or the control-flow
+instructions.
+**Alternatives.** Extending the scenario host (outside this unit's owned paths).
+
+## #63 FP-061 - ContinuousHost and FlowHost seams and nested dispatch
+
+**Decision.** The continuous family uses the `ContinuousHost: StateHost` seam and the
+control-flow family the `FlowHost: ContinuousHost` seam, continuing the #59-#61 supertrait chain
+with the pinned required methods only and no default methods. `FlowHost::execute_nested` runs
+every nested instruction: the bodies of IF, FOR_EACH, REPEAT, REPEAT_WHILE, MAY, UNLESS and
+CHOOSE_MODE, and the `ifActionTaken` list of REFLEXIVE_TRIGGER. For the latter,
+`execute_continuous_instruction` is bounded `H: FlowHost` instead of the brief's
+`H: ContinuousHost` (every other name and parameter as pinned); the internal procedures for
+CREATE_CONTINUOUS_EFFECT and CREATE_DELAYED_TRIGGER need only `ContinuousHost`.
+**Rationale.** The brief pins both the bound `H: ContinuousHost` and "run `ifActionTaken` in
+order through `host.execute_nested`", a method of `FlowHost`; they cannot both hold. Tightening
+the bound keeps the required behaviour (the Independent Tester's spec tests check the nested
+calls), compiles against every host that implements both seams (the spec host and the
+integration host do), and needs no family table inside the engine. A first version dispatched
+`ifActionTaken` inside continuous.rs to the six entry points it could reach and refused flow
+ops; it failed the spec tests that record `execute_nested` calls and could not run "MAY ...
+REFLEXIVE" nestings the other way round.
+**Alternatives.** Moving `execute_nested` to `ContinuousHost` (changes the pinned trait
+membership); accepting REFLEXIVE_TRIGGER in `execute_flow_instruction` (contradicts the pinned
+family split); an in-engine family table for `ifActionTaken` (rejected above).
+
+## #63 FP-061 - UNTIL_YOUR_NEXT_TURN end point
+
+**Decision.** `UNTIL_YOUR_NEXT_TURN` maps to `ExpiryHook::BeginningOfNextTurnOf{player:
+ctx.controller, after_turn: turn_number()}`: it ends as the first turn of the controller that
+begins after the current turn number begins. Created during the controller's own turn it lasts
+until the controller's following turn; an opponent's turn does not end it; a skipped turn is
+not taken, so it sends no `TurnBegins` and does not end it.
+**Rationale.** No CR rule states this end point; the nearest are CR 724.1 (the next turn the
+player actually takes) and CR 701.15a (goad: until the next turn of that player).
+**Alternatives.** Ending at the next `TurnBegins` of any player, or counting skipped turns.
+
+## #63 FP-061 - PERPETUAL never expires
+
+**Decision.** `PERPETUAL` maps to `ExpiryHook::Never`, like `PERMANENT` (CR 611.2a: no duration
+stated lasts until the end of the game); the parts are still handed to `expire_effect` so the
+host sees every registered effect.
+**Rationale.** PERPETUAL is an extension duration with no CR meaning beyond "for the rest of the
+game" inside one game; carrying it across zones is the host's business.
+**Alternatives.** Refusing PERPETUAL as unsupported.
+
+## #63 FP-061 - REPEAT_WHILE engine fault
+
+**Decision.** `REPEAT_WHILE` re-evaluates its condition (controller as subject) before every
+iteration; when it still holds after the body ran `maxIter` times, the instruction fails with
+`Procedure("engine fault: REPEAT_WHILE exceeded maxIter <n>")`, keeping what the iterations
+already did (the caller's transaction rolls back). REPEAT refuses a count above 4096 before
+running anything: `Procedure("REPEAT count <n> is above the limit 4096")`.
+**Rationale.** SRS §14.4.5 requires an EngineFault and forbids silent truncation; core has no
+EngineFault type yet, so the pinned Procedure message carries it. No CR rule governs this.
+**Alternatives.** A new error variant in `ChoiceError` (outside owned paths).
+
+## #63 FP-061 - CHOOSE_MODE as a resolution-time choice
+
+**Decision.** CHOOSE_MODE is an ordinary CR 608.2d choice made while the effect is applied, not
+a CR 700.2 mode choice made when the spell or ability is put on the stack. The request is a
+MODE choice (`ResolvedCandidates::Strings` of the mode ids in listed order, the given min and
+max, the default spec), reason "CR 608.2d"; the answer's indices are checked (distinct, in
+range, within bounds) and the chosen modes run once each in ascending listed order (CR 700.2d
+by analogy). Nothing is asked when `min == max == modes.len()` or `max == 0`. The chooser is the
+first player the selector names, else the controller. Mode `targets` are not processed.
+**Rationale.** The brief's requirement 16; targets are chosen when an ability is put on the
+stack, not here.
+**Alternatives.** Treating it as CR 700.2 (it would then belong to casting).
+
+## #63 FP-061 - IF predicate subject
+
+**Decision.** IF, REPEAT_WHILE and FOR_AS_LONG_AS evaluate their predicate with
+`eval_predicate_player(env, ctx, pred, ctx.controller)`: the controller is the subject.
+**Rationale.** A resolution-time condition with no object of its own reads as "you"; object
+conditions are written with selectors inside the predicate.
+**Alternatives.** The source object as subject (absent for sourceless abilities).
+
+## #63 FP-061 - VOTE order, kinds and stored shape
+
+**Decision.** Voters are the players the selector names in APNAP order (the active player first,
+CR 701.38a with no specified starting player). The ballot is read once before the first vote
+(CR 608.2h). Supported kinds: OBJECTS (SELECTOR candidates, exactly one), PLAYER (PLAYERS
+candidates, or every player in APNAP order when absent), MODE (ENUM labels, exactly one,
+answered with `SelectModes{modes: [i]}`), YES_NO; any other kind is `Procedure("unsupported by
+effects: VOTE kind <KIND>")`; a wrong candidate shape is `Procedure("VOTE OBJECTS needs SELECTOR
+candidates")`, `"VOTE PLAYER needs PLAYERS candidates"` or `"VOTE MODE needs ENUM
+candidates"`. Each request's chooser is the voter; the spec's `hidden`, `random` and
+`revealTo` apply (random draws `random_below`: an index into the ascending objects or players,
+the listed labels, or [yes, no]). A voter with nothing to vote for casts no vote (CR 101.3).
+The result is `Remembered::Votes` in voting order, written with `remember(ctx.source, store,
+MemoryStore::Memory, ..)`. No tie logic.
+**Rationale.** The brief's requirement 17; the CR leaves the result's use to the card text.
+**Alternatives.** Seat order from the first seat; storing a tally.
+
+## #63 FP-061 - Delayed-trigger capture naming
+
+**Decision.** For each `(name, selector)` of `captures`, in the map's sorted order, the objects
+the selector names now (ascending ids, gone objects dropped) are stored as `EventField::Object`:
+the first under `name`, the k-th (k >= 1) under `name#k`. An empty selection stores nothing.
+The ability is `TriggeredAbilityAST{base: AbilityBase::new("delayed"), trigger, effect, every
+optional member None}`; source `ctx.source` (required) and controller `ctx.controller`
+(CR 603.7d, 603.7e).
+**Rationale.** `EventField` holds one object; one key per object keeps the capture fixed by
+current id (CR 603.7c, 400.7) without re-resolving.
+**Alternatives.** Capturing only the first object.
+
+## #63 FP-061 - Reflexive trigger placeholder and repeated_payment
+
+**Decision.** The reflexive ability's trigger is the placeholder `Trigger::State(0 EQ 0)`; it is
+never matched, because `reflexive_triggers` builds the pending triggers from the occurrence
+count the host reports (`action_occurrences_since`). `repeated_payment` is always false: the DSL
+has no "pay this cost any number of times" form, so each occurrence triggers once (CR 603.12a).
+No source is `Procedure("REFLEXIVE_TRIGGER needs a source")`, before anything runs; zero
+occurrences skip `queue_triggers`.
+**Rationale.** The brief's requirement 9.
+**Alternatives.** An EVENT trigger describing the action (it would duplicate the host's count).
+
+## #63 FP-061 - duration_already_ended handling
+
+**Decision.** CREATE_CONTINUOUS_EFFECT consults `duration_already_ended(&duration, ctx.source)`
+only for the kinds without a "for as long as" window (all but FOR_AS_LONG_AS,
+WHILE_SOURCE_ON_BATTLEFIELD and WHILE_CONTROLLED_BY); when it is true the effect does nothing
+(nothing registered, no id or timestamp drawn). The three window kinds use the
+`ForAsLongAsWindow` (`starts` = the condition holds now) instead (CR 611.2b).
+**Rationale.** Requirement 7 groups the three window kinds under "FOR_AS_LONG_AS handling"; the
+window already decides whether such an effect does anything.
+**Alternatives.** Consulting it for every kind.
+
+## #63 FP-061 - lockAffectedSet default is per part
+
+**Decision.** SRS §14.4.5 says "lockAffectedSet defaults to true, per 611.2c". This unit applies
+the default to CHAR parts (the layer registry locks a resolved selector) and PLAYER parts (a
+fixed player set); RULE parts are never locked, whatever the flag (CR 611.2c: a rules-modifying
+part "can affect objects that weren't affected when that continuous effect began"). Not a
+verified SRS discrepancy (consistent with "#14 FP-013" and "#34 FP-033"); no HUMAN_QUEUE line.
+**Rationale.** CR 611.2c decides each part independently.
+**Alternatives.** Locking RULE parts too (contradicts CR 611.2c).
+
+## #63 FP-061 - Host errors are passed through unchanged
+
+**Decision.** Errors the host returns from `compile_modification`, `register_layer_group`,
+`register_player_effect`, `register_rule_effect`, `rule_effect_players`,
+`register_delayed_trigger`, `queue_triggers`, `expire_effect` and `remember` propagate as
+`Interrupt::Error(e)` unchanged. Only a `LayerError` this unit gets itself (from
+`compile_text_effect`) is worded `Procedure("registering a continuous effect: <error>")`. Every
+part is built (ids, timestamp, compiled modifications, player sets) before the first
+registration, so a build failure registers nothing; the CHAR group registers first and all or
+nothing.
+**Rationale.** The seams return `ChoiceError`, already worded by the host.
+**Alternatives.** Re-wrapping host messages.
+
+## #63 FP-061 - UNTIL and WHILE_CONTROLLED_BY naming nobody
+
+**Decision.** `UNTIL{step, whose}` whose selector names no player is `Procedure("UNTIL names no
+player")`; `WHILE_CONTROLLED_BY{player}` naming nobody is `Procedure("WHILE_CONTROLLED_BY names
+no player")`. Both use the first player the selector names in its own order.
+**Rationale.** An effect with no end point would silently last forever (CR 611.2b: "it doesn't
+last forever"); a refusal is visible.
+**Alternatives.** Treating the duration as already ended (effect does nothing).
+
+## #63 FP-061 - No .pzl scenarios
+
+**Decision.** No `.pzl` scenarios for this unit; unit tests drive the entry points over the
+synthetic `CHost`.
+**Rationale.** Precedent "#61 FP-059 - No .pzl scenarios": the scenario host cannot resolve a
+stack object.
+**Alternatives.** Extending the scenario host (outside owned paths).
+
+## #63 FP-061 - Orchestrator ruling: REFLEXIVE_TRIGGER, execute_nested and the entry-point bound
+
+**Decision.** `execute_continuous_instruction` is bound by `H: FlowHost` (not `H: ContinuousHost`
+as the brief's signature pin said), so REFLEXIVE_TRIGGER runs `ifActionTaken` in order through
+`host.execute_nested`, as requirement 9 of both briefs states. The spec tests rt1 and rt2 assert
+requirement 9 unchanged and pass against this bound.
+**Rationale.** The two clauses of the brief could not both hold. Requirement 9 is the behavioural
+clause both agents coded against, and routing nested actions through the one dispatcher keeps a
+single route for every nested instruction family (as for the flow bodies). `FlowHost:
+ContinuousHost`, so every host that can run flow instructions can run continuous ones; tightening
+the bound costs the integration unit nothing.
+**Alternatives.** Keep the `ContinuousHost` bound and dispatch the actions inside the unit
+(duplicates the family router and bypasses the host's dispatcher); move `execute_nested` onto
+`ContinuousHost` (moves a flow concern into the continuous seam).
