@@ -32,6 +32,8 @@ pub mod layouts;
 pub mod mana;
 /// Last known information, per-object Memory and the Linked Store (REQ-CORE-003, REQ-CORE-007).
 pub mod memory;
+/// Native effects: the registry keyed by `id@version`, the invocation contract over the effect host, conservative declarations, load-time rejection and usage counts (REQ-DSL-015).
+pub mod native;
 /// Object characteristics, mana value, colors, color identity and type validation (REQ-OBJ-001).
 pub mod objects;
 /// Permanent state on the battlefield: status, designations, control, attachments, combat (REQ-ZONE-001).
