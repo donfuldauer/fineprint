@@ -14312,3 +14312,21 @@ are read when `changes` starts, so a `ci:full` label added after that needs a re
 alone (P6), so breaks would go undetected across many merges. A GitHub merge queue (full checks
 on the merge commit only): a ruleset change only a person can make, and it serializes the
 parallel `run-plan` merges. It may be worth revisiting.
+
+## Process — commit subjects
+
+**Decision:** Commit subjects use Conventional Commits with the issue number at the end,
+`<type>(<scope>): <summary> (#<N>)` (e.g. `fix(fineprint-core): … (#64)`), replacing the `[#<N>]` / `[sp X.Y]` /
+`[cr NNN]` prefixes. Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `ci`, `build`,
+`style`, `chore`; the scope is the crate or area. A CodeRabbit finding is
+`fix(<scope>): CR thread … (#<N>)`. Earlier commits keep their prefixes; nothing parses them.
+`work-issue` §3 step 6, `task-executor` "Git" and `docs/PROCESS.md` say so.
+
+**Rationale:** The owner asked for one format across their repositories (the Kggml one).
+The prefix existed so per-subphase history on a single session branch could be split later; with
+one issue, one branch and one PR, the branch already groups the work. The type-first subject is
+the widely used convention and reads by kind of change; GitHub still links `(#<N>)`, and
+`git log --grep '(#<N>)'` still finds an issue's commits.
+
+**Alternatives:** Keeping `[#<N>]` (rejected: the owner chose one format). Type first with the
+issue in a `Refs: #<N>` trailer only (rejected: the number would leave the one-line log).

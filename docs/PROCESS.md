@@ -223,7 +223,7 @@ directly in the checkout when a sandbox restricts sibling directories and only o
 VM, or the branch the session assigns) and reaches `main` only through its own PR, which closes the
 issue. Work found along the way that the issue cannot absorb becomes a new issue with its
 dependencies filled in. If the session can push only to one assigned branch, record that in
-`docs/DECISIONS.md` and prefix commit subjects with the work item (`[sp 3.2] …`).
+`docs/DECISIONS.md`; commit subjects still name the issue (`<type>(<scope>): <summary> (#<N>)`).
 
 **Unit gate (definition of done).** All must hold:
 1. The format and lint commands in `docs/DEVELOPMENT.md` are clean (warnings are errors).

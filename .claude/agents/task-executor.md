@@ -57,10 +57,10 @@ excerpts do not settle a rules question, implement everything else, and report t
 
 ## Git
 
-Commit only if the brief says the executor commits, on the branch it names: one focused commit
-per deliverable or finding, subject prefixed with the work item (`[sp 4.2] …`,
-`[CR thread …] …`). Never push to `main`, never force-push, never rewrite shared history, never
-make empty commits.
+Commit only if the brief says the executor commits, on the branch it names: one focused commit per
+deliverable or finding, subject `<type>(<scope>): <summary> (#<N>)` (Conventional Commits type,
+scope the crate or area; a CodeRabbit finding: `fix(<scope>): CR thread … (#<N>)`). Never push to
+`main`, never force-push, never rewrite shared history, never make empty commits.
 
 ## Report (your final message)
 
