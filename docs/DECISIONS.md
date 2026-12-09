@@ -14257,3 +14257,8 @@ Alternatives: assert equality of the whole text.
 Decision: a hand-delegating `Combo` (`EffectHost` + `InterpEnv` over `Host`, plus `RFake` and `PlayerControl`) with per-seam switches, in `spec_native_support.rs`.
 Rationale: the brief allows hand delegation and prefers it to dropping the wrapper tests.
 Alternatives: cover the wrappers only with the no-seam failures.
+
+## #65 FP-063 — Room halves unlock through two new special-action kinds (CR-020)
+Decision: gate 06-turn finding F5 (deferred to #65) is resolved by registering `UNLOCK_LEFT` and `UNLOCK_RIGHT` as additive special-action kinds (CR-020), landed as this separate contract-only PR (R2); `UNLOCK` and `ChoiceResponse::SpecialAction { kind, object }` stay unchanged. The code (registry entries, the `layouts::actions` mapping and the tests) lands with #65's PR.
+Rationale: a `half` field on the wire contract would be breaking (merges only between phases) and a follow-up choice after a special action has begun does not fit CR 116; two kinds keep every existing consumer unchanged and make the two halves distinct responses.
+Alternatives: a `half` field on `ChoiceResponse::SpecialAction`; a follow-up CHOOSE_OPTION_OR_VALUE request; removing `UNLOCK`.
