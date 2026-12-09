@@ -14329,3 +14329,7 @@ working for callers and for the Independent Tester.
 **Decision.** The six `spec_layouts_actions_*` files include the existing `spec_layouts_composite_support.rs` with `#[path]` (read-only) and add the few extra synthetic definitions they need locally; no `tests/support/layouts_actions.rs` file.
 **Rationale.** The existing composite support already holds the synthetic Room, meld, station, preparation and mutate cards; the F5 test reuses `spec_actions_support.rs` and its `FakeHost`.
 **Alternatives.** A new shared support file (duplicates the existing builders).
+## #65 FP-063 — Room halves unlock through two new special-action kinds (CR-020)
+Decision: gate 06-turn finding F5 (deferred to #65) is resolved by registering `UNLOCK_LEFT` and `UNLOCK_RIGHT` as additive special-action kinds (CR-020), landed as this separate contract-only PR (R2); `UNLOCK` and `ChoiceResponse::SpecialAction { kind, object }` stay unchanged. The code (registry entries, the `layouts::actions` mapping and the tests) lands with #65's PR.
+Rationale: a `half` field on the wire contract would be breaking (merges only between phases) and a follow-up choice after a special action has begun does not fit CR 116; two kinds keep every existing consumer unchanged and make the two halves distinct responses.
+Alternatives: a `half` field on `ChoiceResponse::SpecialAction`; a follow-up CHOOSE_OPTION_OR_VALUE request; removing `UNLOCK`.

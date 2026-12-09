@@ -525,3 +525,24 @@ is (the docs and the contract would disagree). Gate 06-turn round 9.
 Consumers affected: none in the tree (documentation only; the `preview_auto_tap` docs and the acceptance
 property test, `spec_mana_autotap_property.rs`, already match: its host has no life or other cost items);
 the facade unit FP-080 maps the session onto the preview later.
+
+## CR-020 — SpecialActionRegistry: per-half Room unlock kinds `UNLOCK_LEFT` / `UNLOCK_RIGHT` (REQ-OBJ-002, REQ-API-002)
+Requested by: #65 FP-063 (deferred finding F5 of gate 06-turn, PR #280)   Kind: additive   Status: merged (#304)
+Change: `SpecialActionRegistry::standard()` registers two additional special-action kinds, `UNLOCK_LEFT` and
+`UNLOCK_RIGHT` (both "CR 116.2m" like `UNLOCK`, `SpecialTiming::SorceryTiming`); the `STANDARD` array grows
+from 11 to 13 entries, appended after the existing entries so the order of the existing eleven is unchanged. `UNLOCK`
+stays registered and unchanged (no breaking change). `ChoiceResponse::SpecialAction { kind, object }`, `SpecialCandidate`
+and the wire form are unchanged. For a Room permanent a host offers one `SpecialCandidate` per payable locked half, with
+kind `UNLOCK_LEFT` for the left half and `UNLOCK_RIGHT` for the right half; the two responses are distinct, so a Room
+with both halves locked and both unlock costs payable offers two responses and each half can be unlocked. The mapping
+half <-> kind is `fineprint_core::layouts::actions::{unlock_kind, parse_unlock_kind}`.
+Why: REQ-OBJ-002 (CR 116.2m, 709.5e: unlock a locked half by paying its mana cost). `SpecialAction{kind:"UNLOCK", object}`
+carries no half, so a Room with both halves locked and both unlock costs payable could offer only one response (gate
+06-turn review, PR #280, finding F5, deferred to #65).
+Alternatives rejected: a `half` field on `ChoiceResponse::SpecialAction` (breaking for every constructor and pattern of a
+wire contract, three or more consumers); a follow-up CHOOSE_OPTION_OR_VALUE request after the special action (a second
+decision after a special action has begun, which CR 116 does not allow: special actions don't use the stack and can't be
+backed out mid-way); removing `UNLOCK` (breaking).
+Consumers affected: `actions::registry` (`STANDARD`, count 11 -> 13) and its tests; the action generator offers whatever
+kinds the host's `special_candidates` returns, so no generator change; `layouts::actions` (the mapping helpers); the
+facade unit FP-080 maps hosts onto the candidates later. No binding, replay or hash change (no state field changes).
