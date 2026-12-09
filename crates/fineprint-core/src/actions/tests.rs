@@ -982,8 +982,8 @@ fn req_arch_002_activate_matrix() {
 // Special actions
 // ---------------------------------------------------------------------------------------------
 
-/// REQ-DSL-013; CR 116.2b-k, 116.2m: the registry order, rules and timings; PLAY_LAND (CR
-/// 116.2a) is not a special-action kind.
+/// REQ-DSL-013, REQ-OBJ-002; CR 116.2b-k, 116.2m: the registry order, rules and timings;
+/// PLAY_LAND (CR 116.2a) is not a special-action kind.
 #[test]
 fn req_dsl_013_registry_table() {
     let reg = SpecialActionRegistry::standard();
@@ -1019,8 +1019,19 @@ fn req_dsl_013_registry_table() {
             ),
             ("PLOT", "CR 116.2k", SpecialTiming::SorceryTiming),
             ("UNLOCK", "CR 116.2m", SpecialTiming::SorceryTiming),
+            ("UNLOCK_LEFT", "CR 116.2m", SpecialTiming::SorceryTiming),
+            ("UNLOCK_RIGHT", "CR 116.2m", SpecialTiming::SorceryTiming),
         ]
     );
+    // REQ-OBJ-002, CR 116.2m: thirteen kinds; one per Room half besides `UNLOCK` (CR-020).
+    assert_eq!(reg.kinds().len(), 13);
+    assert_eq!(reg.get("UNLOCK").map(|k| k.cr), Some("CR 116.2m"));
+    for id in ["UNLOCK_LEFT", "UNLOCK_RIGHT"] {
+        assert_eq!(
+            reg.get(id).map(|k| (k.cr, k.timing)),
+            Some(("CR 116.2m", SpecialTiming::SorceryTiming))
+        );
+    }
     assert!(reg.get(ACTION_PLAY_LAND).is_none());
     assert_eq!(reg.get("PLOT").map(|k| k.cr), Some("CR 116.2k"));
     assert_eq!(SpecialActionRegistry::default(), reg);

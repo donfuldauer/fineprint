@@ -35,12 +35,14 @@ fn table() -> Vec<(&'static str, &'static str, SpecialTiming)> {
         ("TURN_CONSPIRACY_FACE_UP", "CR 116.2j", AnyPriority),
         ("PLOT", "CR 116.2k", SorceryTiming),
         ("UNLOCK", "CR 116.2m", SorceryTiming),
+        ("UNLOCK_LEFT", "CR 116.2m", SorceryTiming),
+        ("UNLOCK_RIGHT", "CR 116.2m", SorceryTiming),
     ]
 }
 
-/// REQ-DSL-013: the standard registry lists exactly the eleven kinds of the table, in order,
-/// each with its CR rule and timing (CR 116.2a-116.2k, 116.2m: playing a land is not a registry
-/// kind).
+/// REQ-DSL-013, REQ-OBJ-002: the standard registry lists exactly the thirteen kinds of the
+/// table, in order, each with its CR rule and timing (CR 116.2a-116.2k, 116.2m: playing a land
+/// is not a registry kind; CR 116.2m has `UNLOCK` and one kind per Room half, CR-020).
 #[test]
 fn req_dsl_013_registry_table() {
     // CR 116.2b-116.2k, CR 116.2m
@@ -233,7 +235,7 @@ fn req_arch_002_special_prohibition_all_or_one_kind() {
     base.face_up
         .push(face_up(10, FaceDownOrigin::Disguise { has_cost: true }));
     let all = offered(&base, P1);
-    assert_eq!(all.len(), 11, "{all:?}");
+    assert_eq!(all.len(), 13, "{all:?}");
 
     let h = base.clone().with_rules(&[r(
         5,
