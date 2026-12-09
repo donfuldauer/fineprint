@@ -461,10 +461,13 @@ workflow sets `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=line-tables-onl
 | `cr` (workflow `.github/workflows/cr.yml`) | `cargo xtask cr fetch` (pull requests; `--force` on the weekly schedule and `workflow_dispatch`), then `cargo xtask cr check`, then `cargo run --locked -p fineprint-ingest -- vocab --cr cr-cache/rules.txt --check` (runs even if the citation check failed), then `cargo test --locked -p fineprint-ingest --test spec_ingest_vocab` with `FINEPRINT_REQUIRE_CR_CACHE=1` (step `env:`; the real-CR test fails instead of skipping when `cr-cache/rules.txt` is missing; also runs even if an earlier check failed); `cr-cache/` cached with actions/cache. Runs on pull requests touching `docs/SRS.md`, `docs/cr-citations.json`, `xtask/src/cr/**`, `crates/fineprint-dsl/data/vocab.json`, `crates/fineprint-dsl/src/vocab/**`, `crates/fineprint-ingest/src/vocab/**`, `**/*.rs` or the workflow, and weekly (Monday). NOT a required status check (it depends on the network) |
 
 `fmt` and `clippy` run on Linux only: formatting and lints do not depend on the OS, and `test`
-builds and runs the whole workspace on all three systems (REQ-NFR-003). The five job names
-`fmt (ubuntu-latest)`, `clippy (ubuntu-latest)` and `test (ubuntu-latest|windows-latest|macos-latest)`
-are the contexts listed as required status checks on `main` (REQ-NFR-011); the maintainer adds `guards`, `req-coverage` and
-`differential (ubuntu-latest)` (docs/HUMAN_QUEUE.md). Coverage floors are enforced by the required `test (ubuntu-latest)`. Do not rename them without updating branch protection. Binding and
+builds and runs the whole workspace on all three systems (REQ-NFR-003). Ruleset "main" requires
+eight contexts on `main` (REQ-NFR-011; checked 2026-12-09): `fmt (ubuntu-latest)`,
+`clippy (ubuntu-latest)`, `test (ubuntu-latest|windows-latest|macos-latest)`, `guards`,
+`req-coverage` and `differential (ubuntu-latest)`. Coverage floors are enforced by the required
+`test (ubuntu-latest)`. Not required: `pzl`, `bench`, `cr` (path-filtered, needs the network) and
+`main-status` (skipped on pull requests). Do not rename a required job without updating the
+ruleset. Binding and
 browser jobs are added by later issues (#6, #104).
 
 ## Coverage floors (REQ-NFR-008)

@@ -1421,7 +1421,7 @@ These requirements record the architecture and platform decisions that the imple
 * The data model, API and wire protocol SHALL NOT preclude the deferred features: player sets, APNAP ordering, turn order and attack targets SHALL be written for N players from the start.
 
 **REQ-NFR-011 — Repository, review and CI.**
-* The engine lives in the public GitHub repository `donfuldauer/fineprint`. `main` SHALL be protected, with the CI jobs of REQ-NFR-003 as required checks.
+* The engine lives in the public GitHub repository `donfuldauer/fineprint`. `main` SHALL be protected, with the CI jobs of REQ-NFR-003 as required checks. A pull request MAY defer platform jobs whose inputs it does not change to the run on `main`, which SHALL run every job of REQ-NFR-003 on every commit; a failure there SHALL be fixed before other work.
 * Every change reaches `main` through a pull request reviewed by CodeRabbit, under the repository's `docs/PROCESS.md`.
 
 **REQ-NFR-012 — Licensing.**

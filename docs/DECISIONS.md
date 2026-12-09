@@ -14300,7 +14300,8 @@ those jobs required checks on `main`. Under change 3, the Windows and macOS chec
 requests pass without running, as the documentation-only skip already does ("CI — PR load").
 That reads REQ-NFR-011 as "checked on `main`", not "checked before merge", which goes further
 than the owner-confirmed documentation-only skip. The SRS is changed only by a person, so the
-wording is proposed in docs/HUMAN_QUEUE.md.
+wording was proposed in docs/HUMAN_QUEUE.md; the repository owner had it applied to REQ-NFR-011
+on 2026-12-09.
 
 **Residual risk.** A Windows- or macOS-only break can reach `main`. It is detected by the
 `main` run for that commit, usually within an hour, and fixed first through `ci:main-broken`. It
