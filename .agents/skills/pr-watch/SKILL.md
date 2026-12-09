@@ -102,14 +102,14 @@ You are **done** when all applicable conditions hold on the current `headRefOid`
 1. **CI green:**
    - Every required check listed in `docs/DEVELOPMENT.md` "CI" (`fmt (ubuntu-latest)`,
      `clippy (ubuntu-latest)`, `test (ubuntu-latest)`, `test (windows-latest)`,
-     `test (macos-latest)`, `coverage (ubuntu-latest)`, `guards`, `req-coverage`, and
-     `differential (ubuntu-latest)`) is **present** in `statusCheckRollup` on `headRefOid` with
-     `status == "COMPLETED"` and `conclusion == "SUCCESS"` (an empty or incomplete
-     `statusCheckRollup` never satisfies this check), with one exception matching
-     `.github/workflows/ci.yml`: when the `changes` job classifies the PR as documentation-only
-     (`code=false`, i.e., only Markdown files other than `docs/SRS.md` and `.claude/*`),
-     `coverage (ubuntu-latest)` may be `status == "COMPLETED"` with `conclusion == "SKIPPED"`
-     (whenever code changes are present, `coverage (ubuntu-latest)` must be `SUCCESS`).
+     `test (macos-latest)`, `guards`, `req-coverage`, and `differential (ubuntu-latest)`) is
+     **present** in `statusCheckRollup` on `headRefOid` with `status == "COMPLETED"` and
+     `conclusion == "SUCCESS"` (an empty or incomplete `statusCheckRollup` never satisfies this
+     check). `test (ubuntu-latest)` runs the suite under coverage and checks the coverage floors
+     (there is no separate `coverage` job). On a pull request, `test (windows-latest)`,
+     `test (macos-latest)` and `differential (ubuntu-latest)` can succeed with their steps skipped
+     (`.github/workflows/ci.yml` job `changes`; DECISIONS.md "CI — PR tiers"); pushes to `main`
+     run them, and a failure there opens a `ci:main-broken` issue that is worked first.
    - Every other entry in `statusCheckRollup` (excluding path-gated `SKIPPED` runs and any
      non-required `cr` check documented in `docs/RUN_LOG.md` as failing solely due to an upstream
      network outage rather than a citation or vocabulary defect) passes for its entry type:
