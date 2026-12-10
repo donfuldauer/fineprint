@@ -245,6 +245,28 @@ P7 failure policy. Three failed attempts plus one tier-up attempt → mark the i
      (and for the gate review PR too). Otherwise schedule a check-in with `send_later` (3–5
      minutes while waiting on CI, about 10 minutes while waiting on CodeRabbit) and end the turn
      with a one-line status; repeat check-ins until the PR merges.
+   - **Claude Code, always also: arm the wait watcher.** A subscription reports CI failures,
+     reviews and comments, but **not CI turning green**, and nothing reports CodeRabbit staying
+     silent; a session that only subscribes and ends its turn sits idle forever on a green PR.
+     So before ending any turn that waits on CI, start `scripts/pr-wait.sh ci <P>` with the Bash
+     tool's `run_in_background: true` (timeout 7200000). It exits, re-invoking the session, when
+     every check run on the head has finished (`PR_WAIT ci green|red …`), the head moves, the PR
+     closes or merges, or after 110 minutes (`timeout`: re-arm it once, then treat CI as stuck:
+     re-run its stalled jobs once or report). While waiting on CodeRabbit (§6), start
+     `scripts/pr-wait.sh review <R>` the same way; its `timeout` (15 minutes) is the "has not
+     reviewed the head" case of §6 step 3. Re-arm the watcher after every push (a push ends it
+     with `head-moved`). Keep one watcher per PR and mode, and never run it in the foreground.
+     On `green`, go straight to §7.
+   - **Infrastructure failures.** A job that ends `cancelled` with no steps run (no runner was
+     assigned) or a transient GitHub API error is not a defect in the PR: re-run the failed jobs
+     once (`POST actions/runs/<id>/rerun-failed-jobs`), re-arm the watcher with
+     `PR_WAIT_AFTER_RERUN=1` (so it ignores the superseded attempt), and investigate only if the
+     re-run fails the same way. A runner-less cancellation that repeats on the re-run is a runner
+     shortage, not a defect, and **does not block the merge** (owner decision, DECISIONS.md
+     "Process — PR wait watcher"): when every other check on the head is green and the job's
+     every attempt ended `cancelled` with no steps run (`GET actions/runs/<id>/jobs`: `steps`
+     empty), treat it as passing for §7, say so once on the PR, and record it in the RUN_LOG row.
+     A job that ran any step and failed, or was cancelled after starting, still blocks.
    - **Gemini / Antigravity:** run the `pr-watch` skill (`.agents/skills/pr-watch/SKILL.md`), which
      schedules non-blocking check-ins (`/schedule` or a single async background check-in), handles
      CI failures and, on a gate review PR, CodeRabbit findings, and drives the PR to completion.

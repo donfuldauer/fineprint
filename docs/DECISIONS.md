@@ -14931,3 +14931,201 @@ the engine will, instead of a second evaluator that could share a misreading; th
 follow the pinned table and the brief's "test what is pinned, mark the gap". **Alternatives.**
 Reusing #70's JSON evaluator (rejected: it lacks COMPARE, COUNT, POWER, ATTR, CONTROLS and the
 land type predicates); adding a combat-family fixture card (rejected: outside the owned paths).
+
+## #72 FP-070 — Independent Tester: cost keyword spec-test readings
+
+**Decision.** The black-box spec tests (`crates/fineprint-core/tests/spec_keywords_cost_family*.rs`)
+read the pinned contract of the #72 brief as follows. (1) `cost` is a required param of every
+macro that lists it (all but BARGAIN, CASUALTY, GIFT, SPREE), so removing it is `MissingParam`;
+IMPENDING requires both `cost` and `n`. (2) `check_cost_choice` runs each validation stage over
+all entries before the next stage (an unknown id anywhere beats NotAlternative; NotAdditional on
+any entry beats ZeroTimes on an earlier entry; ZeroTimes beats NotRepeatable). (3) "with a
+`specialAction` member" (FORETELL, PLOT) is a member of the RULE object, because a STATIC
+ability has no free members. (4) BLITZ k3's "graveyard-arrival event" is any of `DIES`,
+`PUT_INTO_GRAVEYARD` or `ZONE_CHANGE`, with subject SELF and a non-empty ability `condition`.
+(5) `record_spell_history` with both an alternative and additional payments: the tests do not
+pin where the alternative key sits relative to the additional keys in `costs_paid` (the contract
+says only "push once"); the additional keys keep their input order. (6) PLOT k0: the brief pinned `"cost": []`, which the DSL refuses (`fineprint_dsl::ability::RuleModification`: "RULE cost must not be empty"; `cost` is a reserved member) and so could not also round-trip. Resolved by the Orchestrator (R8): the DSL contract wins, no contract change; the amended pinned contract is that PLOT k0 ALT_COST_GRANT carries no `cost` member and `withoutMana: true` expresses the free cast, and the test asserts the member is absent. (7) No `.pzl` scenario: the reference scenario host refuses casting actions,
+cost-choice answers and battlefield objects with static, triggered or replacement abilities
+(`unsupported by the reference host`), so no cost keyword can be driven by the format today.
+**Rationale.** Each reading is the one most consistent with the brief's text, the existing
+registry behaviour (#70: unknown params ascending, then missing ones) and the DSL schema.
+**Alternatives.** Treating `cost` as optional (rejected: a cost keyword without its cost has no
+meaning in CR 702.27a and the other quoted rules); per-entry validation order (rejected: the
+contract lists stages); asserting `"cost": []` for PLOT (superseded by the Orchestrator's amendment).
+
+## #72 FP-070 — Cost keyword macros
+
+**Decision.** `fineprint_core::keywords` gains the cost and cast-modifying family (REQ-DSL-014) on
+the #70 registry API: `register_costs(&mut KeywordRegistry) -> Result<(), KeywordError>`,
+`COST_IDS` (25 ids, ascending: BARGAIN, BESTOW, BLITZ, BUYBACK, CASUALTY, DASH, DISTURB, ENTWINE,
+ESCALATE, ESCAPE, EVOKE, FLASHBACK, FORETELL, FREERUNNING, GIFT, HARMONIZE, IMPENDING, KICKER,
+MADNESS, OFFSPRING, OVERLOAD, PLOT, SPREE, SQUAD, WARP; each a RulesVocabulary keyword ability with
+the same name and heading rule) and `KeywordRegistry::with_costs()` (evergreen, combat, then
+costs; `evergreen()` and `with_combat()` unchanged). Every macro is `Independent` (no cost keyword
+has a redundancy clause; per-instance payments are separate, CR 702.152b, 702.153b, 702.157b,
+702.175b). No macro sets a `KeywordFacts` flag. The public casting-side API is exactly the pinned
+one: `CostKind`, `cost_kind`, `CostChoiceError`, `AdditionalPayment`, `check_cost_choice`,
+`record_spell_history`, `paid_times`, `was_cast_with` (re-exported from `keywords`).
+
+**#72 expansions** (`S` = `{"ref":"SELF"}`; `C` = the `cost` param, a non-empty CostAST list in
+wire form, copied verbatim into the RULE's typed `cost` member; every RULE also carries
+`"keyword":<ID>` and `"objects":S`, not repeated below; RULE params shown without `type`/`kind`;
+every STATIC has exactly one effect; `PAID(k)` = `{"pred":"COMPARE","cmp":"GE","lhs":{"MEMORY":
+"costPaid.<k>"},"rhs":{"LITERAL":1}}`, `k` the lowercase id; `ETB(k, E)` = TRIGGERED, EVENT
+`ENTERS` subject S, `interveningIf` PAID(k), effect E; `EXILE_RIDER(k)` = REPLACEMENT with
+`condition` PAID(k), `match {"event":"ZONE_CHANGE","filters":{"from":"STACK"},"affected":S}`,
+`replaceWith [{"op":"MODIFY_EVENT","set":{"to":"EXILE"}}]`; `NEXT_END(v, I)` =
+`CREATE_DELAYED_TRIGGER{"trigger":{"mode":"PHASE_STEP","step":"END","whose":{"players":
+"ALL_PLAYERS"}},"effect":[I],"captures":{v:S},"oneShot":true}` with I acting on
+`{"ref":"BOUND","var":v}` (`B(v)`); no TRIGGERED has `optional`, `limit`, `targets` or `modes`):
+
+| Keyword | Params | Nodes and their exact param keys |
+| :--- | :--- | :--- |
+| BARGAIN (702.166) | none | k0 STATIC [`ADDITIONAL_COST_REQUIRE` `{"optional":true}` + cost `[{"cost":"SACRIFICE","selector":{"zones":["BATTLEFIELD"],"op":"OR","conditions":[HAS_CARD_TYPE Artifact, HAS_CARD_TYPE Enchantment, IS_TOKEN]},"count":{"LITERAL":1}}]`] |
+| BESTOW (702.103) | `cost` | k0 STATIC [`ALT_COST_GRANT` `{"castMode":"BESTOW"}` + C] |
+| BLITZ (702.152) | `cost` | k0 STATIC [`ALT_COST_GRANT` C]; k1 ETB(blitz, [NEXT_END($blitzPermanent, SACRIFICE{"player":{"ref":"CONTROLLER"},"selector":B,"count":{"LITERAL":1}})]); k2 STATIC, `condition` PAID(blitz), [`HASTE_AS_THOUGH` `{}`]; k3 TRIGGERED, `condition` PAID(blitz), EVENT `PUT_INTO_GRAVEYARD` subject S filters `{"from":"BATTLEFIELD"}`, effect `[DRAW{"player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}}]` |
+| BUYBACK (702.27) | `cost` | k0 STATIC [`ADDITIONAL_COST_REQUIRE` `{"optional":true}` + C]; k1 REPLACEMENT, `condition` PAID(buyback), match `{"event":"ZONE_CHANGE","filters":{"from":"STACK","to":"GRAVEYARD","resolving":true},"affected":S}`, `replaceWith [MODIFY_EVENT {"to":"HAND"}]` |
+| CASUALTY (702.153) | `n` (1..=2^53-1) | k0 STATIC [`ADDITIONAL_COST_REQUIRE` `{"optional":true}` + cost `[SACRIFICE{"selector":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[IS_CREATURE,{"pred":"POWER","cmp":"GE","value":{"LITERAL":N}}]},"count":{"LITERAL":1}}]`]; k1 TRIGGERED EVENT `CAST` subject S, `interveningIf` PAID(casualty), effect `[COPY_SPELL_OR_ABILITY{"objects":S,"newTargets":true}]` |
+| DASH (702.109) | `cost` | k0 STATIC [`ALT_COST_GRANT` C]; k1 ETB(dash, [NEXT_END($dashPermanent, MOVE{"objects":B,"toZone":"HAND"})]); k2 STATIC, `condition` PAID(dash), [`HASTE_AS_THOUGH` `{}`] |
+| DISTURB (702.146) | `cost` | k0 STATIC [`ALT_COST_GRANT` `{"from":["GRAVEYARD"],"castMode":"TRANSFORMED"}` + C]; no exile rider |
+| ENTWINE (702.42) | `cost` | k0 STATIC [`ADDITIONAL_COST_REQUIRE` `{"optional":true,"allModes":true}` + C] |
+| ESCALATE (702.120) | `cost` | k0 STATIC [`ADDITIONAL_COST_REQUIRE` `{"optional":false,"perExtraMode":true}` + C] |
+| ESCAPE (702.138) | `cost`; `counters` optional `{"kind":<non-empty DSL name>,"count":1..=2^53-1}` | k0 STATIC [`ALT_COST_GRANT` `{"from":["GRAVEYARD"]}` + C]; with `counters`: k1 REPLACEMENT, `condition` PAID(escape), match `{"event":"ENTERS","affected":S}`, `replaceWith [MODIFY_EVENT {"counterKind":kind,"counterCount":count}]`; no exile rider |
+| EVOKE (702.74) | `cost` | k0 STATIC [`ALT_COST_GRANT` C] (no `from`); k1 ETB(evoke, [SACRIFICE{"player":{"ref":"CONTROLLER"},"selector":S,"count":{"LITERAL":1}}]) |
+| FLASHBACK (702.34) | `cost` | k0 STATIC [`ALT_COST_GRANT` `{"from":["GRAVEYARD"],"spellTypes":["Instant","Sorcery"]}` + C]; k1 EXILE_RIDER(flashback) |
+| FORETELL (702.143) | `cost` | k0 STATIC [`ALT_COST_GRANT` `{"from":["EXILE"],"requires":"FORETOLD","afterTurnForetold":true,"specialAction":{"action":"FORETELL","cost":[{"cost":"PAY_MANA","mana":"{2}"}],"from":["HAND"],"timing":"YOUR_TURN","faceDown":true}}` + C] |
+| FREERUNNING (702.173) | `cost` | k0 STATIC [`ALT_COST_GRANT` `{"requires":"COMBAT_DAMAGE_BY_ASSASSIN_OR_COMMANDER"}` + C] |
+| GIFT (702.174) | `kind` one of FOOD, CARD, TAPPED_FISH, EXTRA_TURN, TREASURE, OCTOPUS; `permanent` optional bool (default false) | k0 STATIC [`ADDITIONAL_COST_REQUIRE` `{"optional":true,"chooseOpponent":true,"gift":kind}`] (no cost); with `permanent: true`, k1 ETB(gift, [G]), the chosen player `P` = `{"ref":"CHOSEN","key":"gift"}`: FOOD `CREATE_PREDEFINED_TOKEN{"kind":"Food"}`; CARD `DRAW{"player":P,"count":{"LITERAL":1}}`; TAPPED_FISH `CREATE_TOKEN{"inline":{"cardTypes":["Creature"],"subtypes":["Fish"],"colors":["blue"],"power":1,"toughness":1},"count":{"LITERAL":1},"modifiers":{"tapped":true},"controller":P}`; EXTRA_TURN `NATIVE_EFFECT{"id":"native.turn.extra_turn","version":1,"params":{"player":P}}`; TREASURE `CREATE_PREDEFINED_TOKEN{"kind":"Treasure"}`; OCTOPUS as TAPPED_FISH with Octopus 8/8 and no `modifiers` |
+| HARMONIZE (702.180) | `cost` | k0 STATIC [`ALT_COST_GRANT` `{"from":["GRAVEYARD"],"tapUpToOneCreature":true}` + C]; k1 STATIC [`COST_REDUCTION` `{"onlyWithAlternative":"HARMONIZE","genericAmount":{"MATH":{"op":"MAX","lhs":{"MEMORY":"harmonize.tappedPower"},"rhs":{"LITERAL":0}}}}`] (no `cost` member); k2 EXILE_RIDER(harmonize) |
+| IMPENDING (702.176) | `n`, `cost` | k0 STATIC [`ALT_COST_GRANT` C]; k1 REPLACEMENT, `condition` PAID(impending), match ENTERS of S, `replaceWith [MODIFY_EVENT {"counterKind":"time","counterCount":N}]`; k2 STATIC, `condition` I = `{"op":"AND","conditions":[PAID(impending),{"pred":"COMPARE","cmp":"GE","lhs":{"ATTR":{"ref":"SELF","attr":{"COUNTERS":"time"}}},"rhs":{"LITERAL":1}}]}`, [CHAR layer 4, affected S, `{"op":"REMOVE_CARD_TYPES","cardTypes":["Creature"]}`]; k3 TRIGGERED `PHASE_STEP` `END` whose `{"ref":"CONTROLLER"}`, `interveningIf` I, effect `[REMOVE_COUNTERS{"objects":S,"kind":"time","count":{"LITERAL":1}}]` |
+| KICKER (702.33) | `cost`; `multi` optional bool (default false; multikicker, 702.33c) | k0 STATIC [`ADDITIONAL_COST_REQUIRE` `{"optional":true,"repeatable":multi}` + C] |
+| MADNESS (702.35) | `cost` | k0 STATIC [`ALT_COST_GRANT` `{"from":["EXILE"]}` + C]; k1 REPLACEMENT match `{"event":"DISCARDED","affected":S}`, `replaceWith [MODIFY_EVENT {"to":"EXILE","madness":true}]`; k2 TRIGGERED EVENT `EXILED` subject S filters `{"madness":true}`, effect `[MAY{"player":{"ref":"OWNER"},"body":[CAST_FROM{"objects":S,"altCost":C}]}, IF{"cond":COMPARE GE (COUNT {"zones":["EXILE"],"pred":"SAME_AS","ref":"SELF"}) 1,"then":[MOVE{"objects":S,"toZone":"GRAVEYARD"}]}]` |
+| OFFSPRING (702.175) | `cost` | k0 STATIC [`ADDITIONAL_COST_REQUIRE` `{"optional":true}` + C]; k1 ETB(offspring, [CREATE_COPY_TOKEN{"of":S,"except":{"power":1,"toughness":1}}]) |
+| OVERLOAD (702.96) | `cost` | k0 STATIC [`ALT_COST_GRANT` `{"noTargets":true}` + C] |
+| PLOT (702.170) | `cost` (the special-action cost) | k0 STATIC [`ALT_COST_GRANT` `{"withoutMana":true,"from":["EXILE"],"requires":"PLOTTED","specialAction":{"action":"PLOT","cost":C,"from":["HAND"],"timing":"SORCERY"}}`] with NO `cost` member (D-1); k1 STATIC [`CAST_PERMISSION` `{"from":["EXILE"],"timing":"SORCERY","afterTurnBecamePlotted":true,"requires":"PLOTTED"}`] |
+| SPREE (702.172) | none | k0 STATIC [`ADDITIONAL_COST_REQUIRE` `{"optional":false,"modeCosts":true}`] (no cost) |
+| SQUAD (702.157) | `cost` | k0 STATIC [`ADDITIONAL_COST_REQUIRE` `{"optional":true,"repeatable":true}` + C]; k1 ETB(squad, [REPEAT{"times":{"MEMORY":"costPaid.squad"},"body":[CREATE_COPY_TOKEN{"of":S}]}]) |
+| WARP (702.185) | `cost` | k0 STATIC [`ALT_COST_GRANT` `{"from":["HAND"]}` + C]; k1 ETB(warp, [NEXT_END($warpPermanent, MOVE{"objects":B,"toZone":"EXILE"})]); k2 STATIC [`CAST_PERMISSION` `{"from":["EXILE"],"afterTurnEnded":true,"requires":"WARPED"}`] |
+
+An instance's own `condition` is kept on every generated ability; where a gate is added it is
+`{"op":"AND","conditions":[<instance condition>, <gate>]}`.
+
+`cr_rules`: BUYBACK 702.27a; KICKER 702.33a-d; FLASHBACK 702.34a; MADNESS 702.35a-b; ENTWINE
+702.42a-b; EVOKE 702.74a; OVERLOAD 702.96a-b; BESTOW 702.103a; DASH 702.109a; ESCALATE 702.120a;
+ESCAPE 702.138a-c; FORETELL 702.143a-c; DISTURB 702.146a; BLITZ 702.152a-b; CASUALTY 702.153a-b;
+SQUAD 702.157a-b; BARGAIN 702.166a-b; PLOT 702.170a, b, d; SPREE 702.172a; FREERUNNING 702.173a;
+GIFT 702.174a, b, d-i, k; OFFSPRING 702.175a-b; IMPENDING 702.176a; HARMONIZE 702.180a-b; WARP
+702.185a-b. Not implemented (seam gaps): 702.96c, 702.103b-g, 702.138d, 702.146b, 702.174j.
+
+Parameter errors: an undeclared param is `UnknownParam` (BARGAIN and SPREE take none); a missing
+required `cost`, `n` or `kind` is `MissingParam`; `cost` that is `null`, not an array, empty, or
+has a non-CostAST element (including the `{"type":...}` shorthand) is `BadParam`; `n` that is not
+an integer in 1..=2^53-1 is `BadParam`; `multi` and `permanent` that are not booleans (`null`
+included) are `BadParam`; a GIFT `kind` that is not one of the six exact strings is `BadParam`;
+`counters` that is not an object with exactly `kind` (a non-empty string that is a valid DSL filter
+name, so not `ANY`, a zone word or a noncharacter) and `count` (integer 1..=2^53-1) is `BadParam`.
+Declared kinds (no new `ParamKind`): `cost` CostList, `n` Count, `multi`/`permanent` Flag, GIFT
+`kind` and ESCAPE `counters` Quality (the closest declared kind; the macro decodes the exact form).
+
+Casting-side API: `cost_kind` classifies exactly as pinned (Alternative 15, Additional 8,
+ModeCost ESCALATE and SPREE). `check_cost_choice` runs stage by stage over the whole input:
+unknown ids (alternatives first), `NotAlternative`, `MultipleAlternatives` (every id, input order,
+repeats included), `NotAdditional`, `ZeroTimes`, `NotRepeatable` (repeatable: KICKER, SQUAD,
+ESCALATE, SPREE). `record_spell_history` pushes the alternative's lowercase key first, then each
+additional key `times` times in input order, sets `additional_costs[key] = true` for additional
+payments only, sets `cast_face` only for BESTOW / DISTURB, and never touches `x_value` or
+`mana_spent`.
+
+Seam gaps (no consumer change was in this unit's paths; R1):
+
+1. Casting (CR 601.2b, 601.2f, 601.2i, 118.8, 118.9): `casting::announce` must read the
+   `ALT_COST_GRANT`, `ADDITIONAL_COST_REQUIRE` and `CAST_PERMISSION` nodes of the spell (and its
+   `from`, `requires`, `spellTypes`, `castMode`, `noTargets`, `withoutMana`, `repeatable`,
+   `allModes`, `perExtraMode`, `modeCosts`, `chooseOpponent` members) into `CostSpec` /
+   `CostChoice`, call `check_cost_choice` at 601.2b and `record_spell_history` at 601.2i.
+2. Memory reads (CR 400.7d, 607.2i): the macros read "cost paid" as `{"MEMORY":"costPaid.<key>"}`
+   and the harmonize reduction as `{"MEMORY":"harmonize.tappedPower"}`, but the interpreter's
+   `MEMORY` reads choices only. At 601.2i the caster must also write `costPaid.<key>` =
+   `paid_times` as a persistent `Number` choice of the object (or `MEMORY` must read the spell
+   history for that prefix), and write the tapped creature's power at 601.2b (CR 702.180b).
+3. Registration of the REPLACEMENT nodes (CR 614.1a, 614.1c): the leave-the-stack exile riders
+   (flashback, harmonize), buyback's stack-to-hand (needs a `resolving` event field), madness's
+   discard-to-exile (sets the `madness` field the k2 trigger filters on) and the enters-with
+   counters (escape, impending: `counterKind` / `counterCount`) need a consumer that compiles DSL
+   replacement abilities into the replacement bus (#70 seam gap 7).
+4. Special actions (CR 116, 702.143b, 702.170b): foretell and plot have no node kind; their cost
+   and timing ride on the grant's `specialAction` member. The priority legal-action generator must
+   offer them and mark the exiled card `FORETOLD` / `PLOTTED` (the grant's `requires`).
+5. Overload's text change (CR 702.96c, "target" to "each") needs the text-change layer (layer 3
+   `REPLACE_TEXT_WORD`) applied to the spell when the overload cost was paid; only `noTargets` is
+   generated.
+6. Gift on an instant or sorcery (CR 702.174j): the gift effect happens before every other spell
+   ability; no keyword-generated node can prepend to the card's SPELL ability.
+7. Bestow (CR 702.103b-g): the Aura characteristics (enchant creature) while bestowed, the copy
+   rule and ceasing to be bestowed need the layer system and the resolution procedure.
+8. Delayed triggers created as the spell resolves (CR 608.3g): dash, blitz and warp use an ETB
+   trigger that creates the delayed trigger; CR 608.3g creates it as the permanent enters, not on a
+   later resolution. The resolution procedure should create it directly from the static ability.
+9. Gift effects are performed by the chosen player (CR 702.174d-i): `CREATE_PREDEFINED_TOKEN` has
+   no creating-player member and `CREATE_TOKEN.controller` sets control, not ownership (CR 111.2);
+   no native effect is registered under `native.turn.extra_turn` (CR 702.174g).
+10. Per-instance payments (CR 702.152b, 702.153b, 702.157b, 702.175b): the spell-history key is
+    the keyword (pinned), so two instances of one keyword share `costPaid.<key>`. Instance-exact
+    tracking needs the key to include the instance's ability id.
+11. Warp's cast permission needs the exiled card marked `WARPED` by the warp delayed trigger
+    (CR 702.185b); impending's layer-4 `REMOVE_CARD_TYPES` op has no compiled layer modification
+    yet.
+
+**D-1 (decided): PLOT k0 has no `cost` member.** The brief pins `cost:[]`, but the DSL refuses an
+empty RULE `cost` (`RuleModification`: "RULE cost must not be empty"), so a `[]` cost would make
+the expansion fail to encode, breaking the canonical-JSON determinism property the same brief
+requires. `"withoutMana": true` carries "without paying its mana cost" (CR 702.170d); the casting
+consumer uses `CostBasis::free` for it. The Independent Tester's PLOT assertion (`cost: []`, see
+the Tester entry above) fails against this and needs the Orchestrator's call.
+
+**D-2 (decided): "cost paid" is a MEMORY comparison.** The DSL has no spell-history predicate; a
+`MEMORY` count keeps the expansion in existing wire forms and gives squad its per-payment count.
+
+**Rationale.** The cost calculator already reads `COST_REDUCTION` / `COST_INCREASE` from the typed
+`cost` member, so every keyword cost sits there; parameters the casting procedure does not read
+yet are flat and opaque (`from`, `requires`, `castMode` and the rest), as #70 and #71 did. Every
+pinned skeleton element is generated in the pinned order. Harmonize's reduction is variable, so it
+has no `cost` member (the calculator ignores it until the casting consumer instantiates a
+`PAY_MANA` reduction of the tapped creature's power, which the unit tests drive through
+`determine_total_cost`). Madness marks its own exile (`madness: true`) so its trigger fires only
+for "exiled this way". Buyback's replacement requires `resolving: true` because a countered spell
+with buyback still goes to the graveyard (CR 702.27a: "as it resolves").
+
+**Alternatives.** `cost: [{"cost":"PAY_MANA","mana":"{0}"}]` for PLOT (rejected: paying {0} is not
+"without paying its mana cost"); a new spell-history predicate (rejected: a DSL change, R2);
+`base.condition` "paid" for HARMONIZE's reduction (rejected: the spell history is recorded at
+601.2i, after 601.2f reads the reduction); an ETB trigger for escape's counters (rejected: CR
+614.1c makes "escapes with" a replacement); exile riders on escape and disturb (rejected: the
+baseline CR has none).
+
+## Process — PR wait watcher
+
+**Decision.** A Claude Code Orchestrator that waits on CI or CodeRabbit keeps a background
+`scripts/pr-wait.sh` watcher running (`run_in_background`) in addition to
+`subscribe_pr_activity`. `pr-wait.sh ci <PR>` exits when every check run on the head has finished
+(green or red), the head moves, or the PR closes or merges; `pr-wait.sh review <PR>` exits when
+`coderabbitai` reviews or comments on the head, or after 15 minutes (the "has not reviewed the
+head" case of the unavailable-CodeRabbit rule). Its exit re-invokes the session. A job cancelled
+with no steps run (no runner assigned) or a transient GitHub API error gets one re-run of the
+failed jobs before anyone investigates. If the re-run is also cancelled with no steps run, the
+job does not block the merge (decided by the repository owner on PR #323, after the macOS job got
+no runner on three heads in a row): it is treated as passing provided every other check on the
+head is green, and the PR comment and RUN_LOG row say so. A job that ran any step still blocks.
+
+**Rationale.** PR-activity subscriptions deliver CI failures, reviews and comments, but not CI
+turning green, and nothing delivers silence. Scheduled sessions repeatedly subscribed, ended their
+turn and never woke on a green routine PR (#323 sat green with no event), so the PR never merged
+and the merge-triggered chain stopped. A harness-tracked background command is the sanctioned way
+to wait (it is not a foreground sleep-poll) and needs no person.
+
+**Alternatives.** GitHub auto-merge (the repository has `allow_auto_merge` off and no branch
+protection, and it would skip the session's post-merge steps: late-gate check, unblock sweep,
+claim release). `send_later` / cron check-ins only (not available in every session, and they poll
+on a fixed clock rather than ending when CI does). Waiting for a subscription event (the failure
+mode being fixed).

@@ -57,7 +57,8 @@ documents `.pzl` scenario conventions.
   merge conditions hold (if CodeRabbit is rate-limited or otherwise unavailable, ask at most once,
   never wait on its quota, and merge as an `unreviewed` gate on the other P6 conditions; the next
   gate's review covers it); then close the review PR unmerged and tag `reviewed/<gate>` (not for
-  an `unreviewed` gate). Watch every PR (Claude Code: `subscribe_pr_activity` or `send_later`;
+  an `unreviewed` gate). Watch every PR (Claude Code: `subscribe_pr_activity` or `send_later`, plus a background
+  `scripts/pr-wait.sh` watcher, since subscriptions never report CI turning green;
   Gemini / Antigravity: `pr-watch` in `.agents/skills/pr-watch/SKILL.md`; never sleep-poll) and
   merge without waiting for a person.
 - **GitHub (P1).** Use the official `gh` CLI (`gh issue`, `gh pr`, `gh run`, `gh api`, with

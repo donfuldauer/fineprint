@@ -45,12 +45,15 @@ use serde_json::Value;
 use crate::combat::damage::Trample;
 
 mod combat;
+mod costs;
 mod evergreen;
 
 #[cfg(test)]
 mod combat_tests;
 #[cfg(test)]
 mod consumer_tests;
+#[cfg(test)]
+mod costs_tests;
 #[cfg(test)]
 mod evergreen_tests;
 #[cfg(test)]
@@ -59,6 +62,10 @@ mod registry_tests;
 mod test_support;
 
 pub use combat::{COMBAT_IDS, register_combat};
+pub use costs::{
+    AdditionalPayment, COST_IDS, CostChoiceError, CostKind, check_cost_choice, cost_kind,
+    paid_times, record_spell_history, register_costs, was_cast_with,
+};
 pub use evergreen::{EVERGREEN_IDS, register_evergreen};
 
 // ---------------------------------------------------------------------------------------------
@@ -567,6 +574,18 @@ impl KeywordRegistry {
         // The two families share no id, so this cannot fail on the evergreen registry.
         if register_combat(&mut r).is_err() {
             return KeywordRegistry::evergreen();
+        }
+        r
+    }
+
+    /// A registry with the evergreen, the combat and the cost macros ([`register_evergreen`],
+    /// [`register_combat`] then [`register_costs`]; REQ-DSL-014).
+    #[must_use]
+    pub fn with_costs() -> Self {
+        let mut r = KeywordRegistry::with_combat();
+        // The three families share no id, so this cannot fail on the combat registry.
+        if register_costs(&mut r).is_err() {
+            return KeywordRegistry::with_combat();
         }
         r
     }

@@ -270,7 +270,11 @@ explicitly on a gate review PR.)
 2. **PR watch / auto-fix.** Right after opening:
    - **Claude Code:** subscribe to the PR's activity (`subscribe_pr_activity`: comments, reviews,
      CI) if the session offers that; otherwise schedule `send_later` check-ins (about every 3–5
-     minutes while waiting on CI) until the PR merges.
+     minutes while waiting on CI) until the PR merges. In both cases also run
+     `scripts/pr-wait.sh ci <PR>` as a background command (`run_in_background`) before ending a
+     turn that waits on CI, and `scripts/pr-wait.sh review <PR>` while waiting on CodeRabbit:
+     subscriptions do not report CI turning green or CodeRabbit staying silent, so without the
+     watcher the session is never woken to merge (`work-issue` §5 step 4).
    - **Gemini / Antigravity:** run the `pr-watch` skill (`.agents/skills/pr-watch/SKILL.md`),
      which schedules non-blocking check-ins (`/schedule`, a single async background check-in, or a
      persistent `/automation` job across sessions), handles CI failures and repeats until the PR
@@ -280,7 +284,9 @@ explicitly on a gate review PR.)
    sleep-polls in a foreground loop. If CodeRabbit posts on a routine PR anyway (a person asked
    it to), its findings are accounted for under "Findings" below before merging.
 3. **Merge conditions**, all on the current head commit:
-   - every required CI check is green;
+   - every required CI check is green (a job whose every attempt, including its one re-run, was
+     cancelled with no steps run because no runner was assigned counts as passing; DECISIONS.md
+     "Process — PR wait watcher");
    - the branch is up to date with `main`;
    - the work-verifier's last result for the head is `pass`;
    - the issue is not a gate issue, or its gate review is approved (below).
