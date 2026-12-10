@@ -5222,6 +5222,14 @@
         "crates/fineprint-core/src/casting/activate_tests.rs:8",
         "crates/fineprint-core/src/casting/activate_tests.rs:953",
         "crates/fineprint-core/src/casting/activate_tests.rs:982",
+        "crates/fineprint-core/src/combat/attack.rs:113",
+        "crates/fineprint-core/src/combat/attack.rs:122",
+        "crates/fineprint-core/src/combat/attack.rs:125",
+        "crates/fineprint-core/src/combat/attack.rs:190",
+        "crates/fineprint-core/src/combat/attack.rs:364",
+        "crates/fineprint-core/src/combat/attack.rs:664",
+        "crates/fineprint-core/src/combat/attack_tests.rs:453",
+        "crates/fineprint-core/src/combat/attack_tests.rs:458",
         "crates/fineprint-core/src/effects/state.rs:149",
         "crates/fineprint-core/src/effects/state.rs:631",
         "crates/fineprint-core/src/effects/state.rs:653",
@@ -5242,6 +5250,9 @@
         "crates/fineprint-core/tests/spec_casting_activate.rs:678",
         "crates/fineprint-core/tests/spec_casting_activate_property.rs:334",
         "crates/fineprint-core/tests/spec_casting_activate_property.rs:337",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:70",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:75",
+        "crates/fineprint-core/tests/spec_combat_attack_support.rs:6",
         "crates/fineprint-core/tests/spec_effects_state.rs:753",
         "crates/fineprint-core/tests/spec_permanent_control.rs:176",
         "crates/fineprint-core/tests/spec_permanent_control.rs:204",
@@ -5689,6 +5700,22 @@
         "crates/fineprint-core/tests/spec_sba_support.rs:351"
       ]
     },
+    "310.9b": {
+      "sha256": "d9d5d27625147db83606476d26172905f59e7c21f150c77acc8da48532bb84e0",
+      "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:662",
+        "crates/fineprint-core/src/combat/attack_tests.rs:514",
+        "crates/fineprint-core/src/combat/attack_tests.rs:519",
+        "crates/fineprint-core/src/combat/attack_tests.rs:522",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:155",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:161",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:935",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:941",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:138",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:148",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:6"
+      ]
+    },
     "310.9e": {
       "sha256": "8c0118ee0cf2313b393868578b88da7168abf08a45a160570338f8694e83fbde",
       "locations": [
@@ -5990,7 +6017,7 @@
         "crates/fineprint-core/src/events/types.rs:674",
         "crates/fineprint-core/src/events/types.rs:740",
         "crates/fineprint-core/src/knowledge/mod.rs:11",
-        "crates/fineprint-core/src/lib.rs:57",
+        "crates/fineprint-core/src/lib.rs:59",
         "crates/fineprint-core/src/memory/error.rs:19",
         "crates/fineprint-core/src/memory/linked.rs:17",
         "crates/fineprint-core/src/memory/linked.rs:19",
@@ -7620,6 +7647,7 @@
     "506": {
       "sha256": "f43c50230ad035248ea00171fbf64e7e213f5f23d56141f91725753db76da707",
       "locations": [
+        "crates/fineprint-core/src/combat/mod.rs:6",
         "docs/SRS.md:255"
       ]
     },
@@ -7637,12 +7665,51 @@
         "crates/fineprint-core/tests/spec_turn_steps.rs:1706"
       ]
     },
+    "506.2": {
+      "sha256": "cb8f3942b84d7b8fba26e131385e92468596fb5a48bb43e7dfaf591908cef567",
+      "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:139",
+        "crates/fineprint-core/src/combat/attack.rs:18",
+        "crates/fineprint-core/src/combat/attack.rs:376",
+        "crates/fineprint-core/src/combat/attack.rs:5",
+        "crates/fineprint-core/src/combat/attack_tests.rs:5",
+        "crates/fineprint-core/src/combat/attack_tests.rs:519"
+      ]
+    },
+    "506.2a": {
+      "sha256": "0594d7efa391d8fb86100a2c55ea9a9ebfbf8bc269cf65c7b2ba4c3f711c74cb",
+      "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:147",
+        "crates/fineprint-core/src/combat/attack.rs:18"
+      ]
+    },
     "506.3": {
       "sha256": "0498ae4259abb5f148ecea38a404e4054a0cf1f9f64aa1b46be167be974d378a",
       "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:193",
+        "crates/fineprint-core/src/combat/attack.rs:304",
+        "crates/fineprint-core/src/combat/attack.rs:376",
+        "crates/fineprint-core/src/combat/attack.rs:662",
+        "crates/fineprint-core/src/combat/attack.rs:738",
+        "crates/fineprint-core/src/combat/attack_tests.rs:514",
+        "crates/fineprint-core/src/combat/attack_tests.rs:519",
+        "crates/fineprint-core/src/combat/attack_tests.rs:560",
         "crates/fineprint-core/src/permanent/container.rs:319",
         "crates/fineprint-core/src/permanent/mod.rs:53",
         "crates/fineprint-core/src/permanent/types.rs:67",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:132",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:136",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:155",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:161",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:187",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:191",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:6",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:935",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:941",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:138",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:148",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:6",
+        "crates/fineprint-core/tests/spec_combat_attack_support.rs:6",
         "crates/fineprint-core/tests/spec_permanent_combat.rs:58",
         "crates/fineprint-core/tests/spec_sba_battle.rs:352",
         "crates/fineprint-core/tests/spec_sba_support.rs:1998"
@@ -7651,6 +7718,10 @@
     "506.4": {
       "sha256": "eec67a0d300994fb25db41bc599f257883054b46ad3237e43a8bac3d3bc5c403",
       "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:1108",
+        "crates/fineprint-core/src/combat/attack.rs:1127",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1363",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1368",
         "crates/fineprint-core/src/effects/state.rs:144",
         "crates/fineprint-core/src/effects/state.rs:149",
         "crates/fineprint-core/src/effects/state.rs:631",
@@ -7679,6 +7750,13 @@
         "crates/fineprint-core/src/sba/perform.rs:361",
         "crates/fineprint-core/src/sba/registry.rs:1224",
         "crates/fineprint-core/src/sba/types.rs:686",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:1012",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:1017",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:1031",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:1034",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:1041",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:1045",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:6",
         "crates/fineprint-core/tests/spec_interp_references.rs:470",
         "crates/fineprint-core/tests/spec_interp_support.rs:169",
         "crates/fineprint-core/tests/spec_permanent_combat.rs:137",
@@ -7705,6 +7783,10 @@
     "506.4c": {
       "sha256": "06bfc7a229fcf2a8ea13bb95d40d68aa6639147b8f0a0d1015b83ad608ab72ea",
       "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:1108",
+        "crates/fineprint-core/src/combat/attack.rs:1127",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1363",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1368",
         "crates/fineprint-core/src/permanent/container.rs:363",
         "crates/fineprint-core/src/permanent/container.rs:376",
         "crates/fineprint-core/src/permanent/container.rs:70",
@@ -7719,12 +7801,27 @@
         "crates/fineprint-core/src/sba/registry.rs:1110",
         "crates/fineprint-core/src/sba/tests.rs:5041",
         "crates/fineprint-core/src/sba/types.rs:686",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:1012",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:1017",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:6",
         "crates/fineprint-core/tests/spec_permanent_combat.rs:161",
         "crates/fineprint-core/tests/spec_permanent_combat.rs:240",
         "crates/fineprint-core/tests/spec_permanent_control.rs:272",
         "crates/fineprint-core/tests/spec_permanent_control.rs:94",
         "crates/fineprint-core/tests/spec_sba_battle.rs:374",
         "crates/fineprint-core/tests/spec_sba_support.rs:2008"
+      ]
+    },
+    "506.5": {
+      "sha256": "8589eb6a1ea9a6338865fd446676fc0ab26403a105416b1aac28bdbb31e9ebb7",
+      "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:258",
+        "crates/fineprint-core/src/combat/attack.rs:37",
+        "crates/fineprint-core/src/combat/attack.rs:497",
+        "crates/fineprint-core/src/combat/attack.rs:5",
+        "crates/fineprint-core/src/combat/attack_tests.rs:5",
+        "crates/fineprint-core/src/combat/attack_tests.rs:568",
+        "crates/fineprint-core/src/combat/attack_tests.rs:672"
       ]
     },
     "507": {
@@ -7744,37 +7841,309 @@
       "locations": [
         "crates/fineprint-core/src/choice/mod.rs:168",
         "crates/fineprint-core/src/choice/request.rs:361",
+        "crates/fineprint-core/src/combat/attack.rs:1088",
+        "crates/fineprint-core/src/combat/attack.rs:185",
+        "crates/fineprint-core/src/combat/attack.rs:240",
+        "crates/fineprint-core/src/combat/attack.rs:243",
+        "crates/fineprint-core/src/combat/attack.rs:5",
+        "crates/fineprint-core/src/combat/attack.rs:683",
+        "crates/fineprint-core/src/combat/attack.rs:824",
+        "crates/fineprint-core/src/combat/attack.rs:847",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1026",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1051",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1152",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1304",
+        "crates/fineprint-core/src/combat/attack_tests.rs:5",
+        "crates/fineprint-core/src/combat/mod.rs:6",
         "crates/fineprint-core/src/sba/tests.rs:4646",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:307",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:311",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:6",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:696",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:701",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:800",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:804",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:821",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:825",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:845",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:849",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:6",
+        "crates/fineprint-core/tests/spec_combat_attack_support.rs:6",
         "docs/SRS.md:1135"
       ]
     },
     "508.1a": {
       "sha256": "24ddc9805c9db3ffafa68c6ab7965bf561d2377bf9e80751c4c7344d6a451e90",
       "locations": [
-        "crates/fineprint-core/src/permanent/mod.rs:25"
+        "crates/fineprint-core/src/combat/attack.rs:113",
+        "crates/fineprint-core/src/combat/attack.rs:118",
+        "crates/fineprint-core/src/combat/attack.rs:120",
+        "crates/fineprint-core/src/combat/attack.rs:122",
+        "crates/fineprint-core/src/combat/attack.rs:125",
+        "crates/fineprint-core/src/combat/attack.rs:190",
+        "crates/fineprint-core/src/combat/attack.rs:302",
+        "crates/fineprint-core/src/combat/attack.rs:364",
+        "crates/fineprint-core/src/combat/attack.rs:662",
+        "crates/fineprint-core/src/combat/attack.rs:664",
+        "crates/fineprint-core/src/combat/attack.rs:720",
+        "crates/fineprint-core/src/combat/attack.rs:724",
+        "crates/fineprint-core/src/combat/attack.rs:734",
+        "crates/fineprint-core/src/combat/attack.rs:827",
+        "crates/fineprint-core/src/combat/attack.rs:849",
+        "crates/fineprint-core/src/combat/attack_tests.rs:453",
+        "crates/fineprint-core/src/combat/attack_tests.rs:458",
+        "crates/fineprint-core/src/combat/attack_tests.rs:505",
+        "crates/fineprint-core/src/permanent/mod.rs:25",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:103",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:187",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:191",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:311",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:380",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:6",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:70",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:75",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:935",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:941",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:98",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:138",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:148",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:268",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:272",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:6",
+        "crates/fineprint-core/tests/spec_combat_attack_support.rs:6"
+      ]
+    },
+    "508.1b": {
+      "sha256": "5a23d5d1a5455ed1995158bcdda7887762c4419bb4dc9139012f60e09151e7b6",
+      "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:193",
+        "crates/fineprint-core/src/combat/attack.rs:304",
+        "crates/fineprint-core/src/combat/attack.rs:376",
+        "crates/fineprint-core/src/combat/attack.rs:725",
+        "crates/fineprint-core/src/combat/attack.rs:738",
+        "crates/fineprint-core/src/combat/attack_tests.rs:514",
+        "crates/fineprint-core/src/combat/attack_tests.rs:519",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:311",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:935",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:941",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:148"
       ]
     },
     "508.1c": {
       "sha256": "4a158654e246b85ecc114b82bf49087a2bb22d17c0d9d7908c27881e0c48cfbd",
       "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:196",
+        "crates/fineprint-core/src/combat/attack.rs:256",
+        "crates/fineprint-core/src/combat/attack.rs:258",
+        "crates/fineprint-core/src/combat/attack.rs:416",
+        "crates/fineprint-core/src/combat/attack.rs:471",
+        "crates/fineprint-core/src/combat/attack.rs:665",
+        "crates/fineprint-core/src/combat/attack.rs:726",
+        "crates/fineprint-core/src/combat/attack.rs:742",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1410",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1690",
+        "crates/fineprint-core/src/combat/attack_tests.rs:568",
+        "crates/fineprint-core/src/combat/attack_tests.rs:573",
+        "crates/fineprint-core/src/combat/attack_tests.rs:604",
+        "crates/fineprint-core/src/combat/attack_tests.rs:617",
+        "crates/fineprint-core/src/combat/attack_tests.rs:642",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:203",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:206",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:223",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:227",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:256",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:260",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:279",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:283",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:293",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:297",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:311",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:341",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:395",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:399",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:821",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:825",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:148",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:347",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:352",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:411",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:417",
         "docs/SRS.md:259"
       ]
     },
     "508.1d": {
       "sha256": "734639155f2031d35a5b7bf4e395695ffefb4a7905e996c2dd56cfbdca369792",
       "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:198",
+        "crates/fineprint-core/src/combat/attack.rs:430",
+        "crates/fineprint-core/src/combat/attack.rs:447",
+        "crates/fineprint-core/src/combat/attack.rs:520",
+        "crates/fineprint-core/src/combat/attack.rs:53",
+        "crates/fineprint-core/src/combat/attack.rs:558",
+        "crates/fineprint-core/src/combat/attack.rs:60",
+        "crates/fineprint-core/src/combat/attack.rs:601",
+        "crates/fineprint-core/src/combat/attack.rs:662",
+        "crates/fineprint-core/src/combat/attack.rs:705",
+        "crates/fineprint-core/src/combat/attack.rs:711",
+        "crates/fineprint-core/src/combat/attack.rs:720",
+        "crates/fineprint-core/src/combat/attack.rs:727",
+        "crates/fineprint-core/src/combat/attack.rs:746",
+        "crates/fineprint-core/src/combat/attack.rs:827",
+        "crates/fineprint-core/src/combat/attack.rs:849",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1256",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1410",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1690",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1723",
+        "crates/fineprint-core/src/combat/attack_tests.rs:713",
+        "crates/fineprint-core/src/combat/attack_tests.rs:718",
+        "crates/fineprint-core/src/combat/attack_tests.rs:740",
+        "crates/fineprint-core/src/combat/attack_tests.rs:764",
+        "crates/fineprint-core/src/combat/attack_tests.rs:776",
+        "crates/fineprint-core/src/combat/attack_tests.rs:792",
+        "crates/fineprint-core/src/combat/attack_tests.rs:800",
+        "crates/fineprint-core/src/combat/attack_tests.rs:805",
+        "crates/fineprint-core/src/combat/attack_tests.rs:820",
+        "crates/fineprint-core/src/combat/attack_tests.rs:843",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:279",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:283",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:311",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:337",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:341",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:360",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:364",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:376",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:380",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:395",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:399",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:410",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:414",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:431",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:435",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:442",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:447",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:457",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:461",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:487",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:504",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:508",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:518",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:522",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:536",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:6",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:845",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:849",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:138",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:148",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:272",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:347",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:352",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:411",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:417",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:6",
+        "crates/fineprint-core/tests/spec_combat_attack_support.rs:6",
         "docs/SRS.md:259"
+      ]
+    },
+    "508.1f": {
+      "sha256": "c59698a4c39f8414b290c2208baf2721118eab4411752729f5b0a3e1705b2efc",
+      "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:207",
+        "crates/fineprint-core/src/combat/attack.rs:216",
+        "crates/fineprint-core/src/combat/attack.rs:235",
+        "crates/fineprint-core/src/combat/attack.rs:824",
+        "crates/fineprint-core/src/combat/attack.rs:828",
+        "crates/fineprint-core/src/combat/attack.rs:860",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1002",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1013",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1034",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:6",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:713",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:718",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:780",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:784",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:867",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:871",
+        "crates/fineprint-core/tests/spec_combat_attack_support.rs:6"
+      ]
+    },
+    "508.1g": {
+      "sha256": "7f5a7faa2720b84b313858234f4dfc41d446ca24257a4821ae911166c0c8a603",
+      "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:875"
       ]
     },
     "508.1h": {
       "sha256": "d577e9fa55f6e1f67aa37c7c67cf11ef5abd9d7ed9ff0549e3abdce95c99c318",
       "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:1038",
+        "crates/fineprint-core/src/combat/attack.rs:755",
+        "crates/fineprint-core/src/combat/attack.rs:775",
+        "crates/fineprint-core/src/combat/attack.rs:829",
+        "crates/fineprint-core/src/combat/attack.rs:921",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1168",
+        "crates/fineprint-core/src/combat/attack_tests.rs:940",
+        "crates/fineprint-core/src/combat/attack_tests.rs:952",
+        "crates/fineprint-core/src/combat/attack_tests.rs:966",
+        "crates/fineprint-core/src/combat/attack_tests.rs:996",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:508",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:518",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:522",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:532",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:536",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:554",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:559",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:6",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:696",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:701",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:713",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:718",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:753",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:757",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:138",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:148",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:347",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:352",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:6",
+        "crates/fineprint-core/tests/spec_combat_attack_support.rs:6",
         "docs/SRS.md:260"
+      ]
+    },
+    "508.1i": {
+      "sha256": "ee29fb916ec5e11db659abef4cee6614281c6b2c07e77849a1082801398a615d",
+      "locations": [
+        "crates/fineprint-core/src/combat/attack_tests.rs:1073",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1118"
+      ]
+    },
+    "508.1j": {
+      "sha256": "80aac3612f8291e6ec8b32f5c8f61050a9367c7d93d74ac3253fde19eba89dd6",
+      "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:1038",
+        "crates/fineprint-core/src/combat/attack.rs:829",
+        "crates/fineprint-core/src/combat/attack.rs:875",
+        "crates/fineprint-core/src/combat/attack.rs:921",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1073",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:6",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:696",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:701",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:713",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:718",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:753",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:757",
+        "crates/fineprint-core/tests/spec_combat_attack_support.rs:6"
       ]
     },
     "508.1k": {
       "sha256": "eb1b08a5d1a79510c299a430f741a0930d71c82d6b5123ae24c89cc462b0c6a0",
       "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:222",
+        "crates/fineprint-core/src/combat/attack.rs:831",
+        "crates/fineprint-core/src/combat/attack.rs:894",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1013",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1034",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1193",
+        "crates/fineprint-core/src/combat/attack_tests.rs:182",
+        "crates/fineprint-core/src/combat/attack_tests.rs:358",
         "crates/fineprint-core/src/interp/expr.rs:148",
         "crates/fineprint-core/src/permanent/container.rs:318",
         "crates/fineprint-core/src/permanent/container.rs:381",
@@ -7782,7 +8151,37 @@
         "crates/fineprint-core/src/permanent/tests.rs:763",
         "crates/fineprint-core/src/permanent/tests.rs:863",
         "crates/fineprint-core/src/permanent/tests.rs:880",
-        "crates/fineprint-core/src/permanent/types.rs:122"
+        "crates/fineprint-core/src/permanent/types.rs:122",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:6",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:713",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:718",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:780",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:784",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:867",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:871",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:887",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:890",
+        "crates/fineprint-core/tests/spec_combat_attack_support.rs:6"
+      ]
+    },
+    "508.1m": {
+      "sha256": "7ab8b7aa19db08c2bef5735ff94b4be6e92d33b76f4067f3ec6ef0d9cc3693eb",
+      "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:207",
+        "crates/fineprint-core/src/combat/attack.rs:226",
+        "crates/fineprint-core/src/combat/attack.rs:235",
+        "crates/fineprint-core/src/combat/attack.rs:824",
+        "crates/fineprint-core/src/combat/attack.rs:831",
+        "crates/fineprint-core/src/combat/attack.rs:905",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1002",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1013",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:713",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:718",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:867",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:871",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:887",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:890",
+        "crates/fineprint-core/tests/spec_combat_attack_support.rs:6"
       ]
     },
     "508.5": {
@@ -8491,6 +8890,7 @@
         "crates/fineprint-core/src/casting/cost.rs:657",
         "crates/fineprint-core/src/casting/cost.rs:702",
         "crates/fineprint-core/src/casting/mod.rs:21",
+        "crates/fineprint-core/src/combat/attack.rs:777",
         "crates/fineprint-core/src/layers/mod.rs:142",
         "crates/fineprint-core/src/layers/post/cost.rs:15",
         "crates/fineprint-core/src/layers/post/cost.rs:17",
@@ -14350,6 +14750,7 @@
       "sha256": "751278309d9710973daefe67a9d39b1b11df8041e989db9885a9018884cd6452",
       "locations": [
         "crates/fineprint-core/src/casting/announce.rs:144",
+        "crates/fineprint-core/src/combat/attack.rs:136",
         "crates/fineprint-core/src/effects/continuous.rs:230",
         "crates/fineprint-core/src/effects/continuous.rs:365",
         "crates/fineprint-core/src/layers/mod.rs:137",
@@ -16503,6 +16904,11 @@
     "701.15": {
       "sha256": "40acc58ad7306ac6870e1619c95c188bd89df955596471c27350543905a3b160",
       "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:17",
+        "crates/fineprint-core/src/combat/attack.rs:53",
+        "crates/fineprint-core/src/combat/attack.rs:705",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1690",
+        "crates/fineprint-core/src/combat/attack_tests.rs:5",
         "docs/SRS.md:121",
         "docs/SRS.md:1464",
         "docs/SRS.md:259"
@@ -16522,24 +16928,64 @@
     "701.15b": {
       "sha256": "530ba22937fb1770960ee5146c083c4d32353e99781671ba3b22d0c4653d39b8",
       "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:158",
+        "crates/fineprint-core/src/combat/attack.rs:447",
+        "crates/fineprint-core/src/combat/attack.rs:520",
+        "crates/fineprint-core/src/combat/attack.rs:530",
+        "crates/fineprint-core/src/combat/attack.rs:532",
+        "crates/fineprint-core/src/combat/attack.rs:711",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1410",
+        "crates/fineprint-core/src/combat/attack_tests.rs:865",
+        "crates/fineprint-core/src/combat/attack_tests.rs:870",
+        "crates/fineprint-core/src/combat/attack_tests.rs:885",
+        "crates/fineprint-core/src/combat/attack_tests.rs:902",
+        "crates/fineprint-core/src/combat/attack_tests.rs:931",
         "crates/fineprint-core/src/effects/state.rs:159",
-        "crates/fineprint-core/src/effects/state.rs:694"
+        "crates/fineprint-core/src/effects/state.rs:694",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:431",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:435",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:442",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:447",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:457",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:461",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:483",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:487",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:138",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:148",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:6"
       ]
     },
     "701.15c": {
       "sha256": "33327633f060382c7bc93481251a033eb63fc60fa197c5447edcbf21f27f6a10",
       "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:58",
+        "crates/fineprint-core/src/combat/attack_tests.rs:885",
         "crates/fineprint-core/src/effects/state.rs:694",
         "crates/fineprint-core/src/effects/state_tests.rs:1159",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:442",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:447",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:472",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:149",
         "crates/fineprint-core/tests/spec_effects_state.rs:886"
       ]
     },
     "701.15d": {
       "sha256": "1d0556fca93be00727b1c9d6e44c481a5ede57e12ff925e2ff7c34da33e136bd",
       "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:447",
+        "crates/fineprint-core/src/combat/attack.rs:520",
+        "crates/fineprint-core/src/combat/attack.rs:58",
+        "crates/fineprint-core/src/combat/attack.rs:711",
+        "crates/fineprint-core/src/combat/attack_tests.rs:865",
+        "crates/fineprint-core/src/combat/attack_tests.rs:920",
         "crates/fineprint-core/src/effects/state.rs:694",
         "crates/fineprint-core/src/effects/state.rs:706",
         "crates/fineprint-core/src/effects/state_tests.rs:1159",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:469",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:472",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:138",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:149",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:6",
         "crates/fineprint-core/tests/spec_effects_state.rs:886"
       ]
     },
@@ -17941,6 +18387,27 @@
         "crates/fineprint-core/tests/spec_sba_phasing.rs:150"
       ]
     },
+    "702.3b": {
+      "sha256": "4446dd32519c9fe3c0af9f871465d3aba9df89ee58868b8f3c5e60ac7f1b2909",
+      "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:113",
+        "crates/fineprint-core/src/combat/attack.rs:127",
+        "crates/fineprint-core/src/combat/attack.rs:190",
+        "crates/fineprint-core/src/combat/attack.rs:367",
+        "crates/fineprint-core/src/combat/attack.rs:48",
+        "crates/fineprint-core/src/combat/attack.rs:664",
+        "crates/fineprint-core/src/combat/attack_tests.rs:453",
+        "crates/fineprint-core/src/combat/attack_tests.rs:458",
+        "crates/fineprint-core/src/combat/attack_tests.rs:483",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:103",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:70",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:75",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:98",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:138",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:149",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:6"
+      ]
+    },
     "702.4": {
       "sha256": "e82e74339e13111cb489bdcc3acd42d262c8cbeead8e674ed47e1f224a13e35b",
       "locations": [
@@ -18221,6 +18688,21 @@
       "locations": [
         "crates/fineprint-dsl/tests/spec_dsl_vocab.rs:126",
         "docs/SRS.md:1020"
+      ]
+    },
+    "702.20b": {
+      "sha256": "4c5675a4bd2a66a9867c188a30f729472d6fb6dd1e85101dacd6aaa7e3fc546a",
+      "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:113",
+        "crates/fineprint-core/src/combat/attack.rs:129",
+        "crates/fineprint-core/src/combat/attack.rs:828",
+        "crates/fineprint-core/src/combat/attack.rs:860",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1013",
+        "crates/fineprint-core/src/combat/attack_tests.rs:453",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:70",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:75",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:780",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:784"
       ]
     },
     "702.21": {
@@ -19667,7 +20149,7 @@
     "704.5a": {
       "sha256": "c7194366d1f4f3ea1c396cd4d1699458364938d44a56dcee8600fa009fde87cf",
       "locations": [
-        "crates/fineprint-core/src/lib.rs:45",
+        "crates/fineprint-core/src/lib.rs:47",
         "crates/fineprint-core/src/sba/mod.rs:21",
         "crates/fineprint-core/src/sba/mod.rs:7",
         "crates/fineprint-core/src/sba/perform.rs:381",
@@ -20092,7 +20574,7 @@
       "sha256": "9cabfbdbdc750ad01f7a6a5e9f53d2f718510d23bc93b3bb299b3eabb7aa4942",
       "locations": [
         "crates/fineprint-core/src/events/types.rs:90",
-        "crates/fineprint-core/src/lib.rs:45",
+        "crates/fineprint-core/src/lib.rs:47",
         "crates/fineprint-core/src/sba/perform.rs:742",
         "crates/fineprint-core/src/sba/registry.rs:30",
         "crates/fineprint-core/src/sba/registry.rs:408",
@@ -25600,6 +26082,28 @@
         "crates/fineprint-core/src/casting/pay.rs:658",
         "crates/fineprint-core/src/casting/pay.rs:753",
         "crates/fineprint-core/src/casting/pay.rs:795",
+        "crates/fineprint-core/src/combat/attack.rs:1023",
+        "crates/fineprint-core/src/combat/attack.rs:1038",
+        "crates/fineprint-core/src/combat/attack.rs:1088",
+        "crates/fineprint-core/src/combat/attack.rs:185",
+        "crates/fineprint-core/src/combat/attack.rs:211",
+        "crates/fineprint-core/src/combat/attack.rs:243",
+        "crates/fineprint-core/src/combat/attack.rs:245",
+        "crates/fineprint-core/src/combat/attack.rs:5",
+        "crates/fineprint-core/src/combat/attack.rs:847",
+        "crates/fineprint-core/src/combat/attack.rs:922",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1002",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1051",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1073",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1137",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1152",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1168",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1182",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1214",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1236",
+        "crates/fineprint-core/src/combat/attack_tests.rs:1283",
+        "crates/fineprint-core/src/combat/attack_tests.rs:187",
+        "crates/fineprint-core/src/combat/attack_tests.rs:315",
         "crates/fineprint-core/src/mana/pay_unit_tests.rs:1035",
         "crates/fineprint-core/src/mana/pay_unit_tests.rs:110",
         "crates/fineprint-core/src/mana/pay_unit_tests.rs:1141",
@@ -25739,6 +26243,12 @@
         "crates/fineprint-core/tests/spec_casting_pay.rs:946",
         "crates/fineprint-core/tests/spec_casting_pay.rs:949",
         "crates/fineprint-core/tests/spec_casting_pay.rs:987",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:696",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:701",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:800",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:804",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:821",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:825",
         "crates/fineprint-core/tests/spec_mana_autotap_property.rs:604",
         "crates/fineprint-core/tests/spec_mana_autotap_property.rs:777",
         "crates/fineprint-core/tests/spec_mana_autotap_property.rs:780",
@@ -26077,6 +26587,67 @@
       "sha256": "94c636e0d1bb5f7ee69a4adc03f3deb9a3655ad9fe1ed0f09aa013aa6ec63e26",
       "locations": [
         "docs/SRS.md:589"
+      ]
+    },
+    "801.2": {
+      "sha256": "346a1ae9b1e6165dffe418284a84e38cb9c031e902fa2141e7dd8c1fdb92e2e0",
+      "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:18",
+        "crates/fineprint-core/src/combat/attack_tests.rs:553"
+      ]
+    },
+    "801.2d": {
+      "sha256": "41df0f6594c221afc0d39c701804e4850f4936ebbd7eabf64725d030c6ba77cc",
+      "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:18"
+      ]
+    },
+    "802.2": {
+      "sha256": "bb8a104c4e2c742f6e55b6c606889234412dc7d044630ab7280fba622aeb0576",
+      "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:147",
+        "crates/fineprint-core/src/combat/attack.rs:18",
+        "crates/fineprint-core/src/combat/attack_tests.rs:221",
+        "crates/fineprint-core/src/combat/attack_tests.rs:544"
+      ]
+    },
+    "802.3": {
+      "sha256": "058c6934b8692474cbb4d85fc82650f11e3b26c956901550a2c538bc334e1074",
+      "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:376",
+        "crates/fineprint-core/src/combat/attack.rs:662",
+        "crates/fineprint-core/src/combat/attack_tests.rs:514",
+        "crates/fineprint-core/src/combat/attack_tests.rs:544",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:132",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:136",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:155",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:161",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:935",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:941",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:138",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:149",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:6"
+      ]
+    },
+    "802.3a": {
+      "sha256": "d089fd73af4d671a2be6b22fbeb01bee3936f16279443a73ab6647cf91660c6b",
+      "locations": [
+        "crates/fineprint-core/src/combat/attack.rs:258",
+        "crates/fineprint-core/src/combat/attack.rs:31",
+        "crates/fineprint-core/src/combat/attack.rs:483",
+        "crates/fineprint-core/src/combat/attack_tests.rs:568",
+        "crates/fineprint-core/src/combat/attack_tests.rs:631",
+        "crates/fineprint-core/src/combat/attack_tests.rs:672",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:223",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:227",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:360",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:364",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:442",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:447",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:554",
+        "crates/fineprint-core/tests/spec_combat_attack.rs:559",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:138",
+        "crates/fineprint-core/tests/spec_combat_attack_props.rs:149"
       ]
     },
     "903": {
