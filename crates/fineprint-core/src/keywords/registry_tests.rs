@@ -410,6 +410,9 @@ fn req_dsl_014_facts_merge() {
         defender: true,
         vigilance: true,
         trample: Trample::None,
+        wither: true,
+        infect: true,
+        toxic: 0,
     };
     let mut a = KeywordFacts::default();
     a.merge(&flags);
