@@ -27,6 +27,11 @@
 //! immutable [`LockedCost`]. An unpayable cost stays unpayable (CR 118.6a). Its parameter
 //! conventions are documented on the `cost` module and in `docs/DECISIONS.md` ("#53 FP-051").
 //!
+//! Copying a spell or ability on the stack and changing its targets (REQ-CAST-003; CR 707.10,
+//! 707.10c-707.10e, 115.7) are [`copy_spell_or_ability`], [`copy_for_each`] and
+//! [`change_targets`], written against the host seam [`CopyState`]. A copy is never cast or
+//! activated.
+//!
 //! # Steps
 //!
 //! 1. **Begin check** (CR 601.3, 601.3a): before anything changes, every applicable
@@ -103,6 +108,7 @@
 
 mod activate;
 mod announce;
+mod copies;
 mod cost;
 mod pay;
 
@@ -110,11 +116,18 @@ mod pay;
 mod activate_tests;
 #[cfg(test)]
 mod announce_tests;
+#[cfg(test)]
+mod copies_tests;
 
 pub use crate::mana::PaymentMethodOffer;
 pub use announce::{
     AnnounceOutcome, CastKind, CastRequest, CastState, CastStep, CostChoice, CostSpec, ModeSpec,
     Proposal, RolledBack, StopReason, TargetSlotSpec, announce,
+};
+pub use copies::{
+    ChangeMode, ChangeOutcome, ChangeRequest, CopyForEachOutcome, CopyForEachRequest, CopyOutcome,
+    CopyRefusal, CopyRequest, CopyState, NewTargets, StackObjectKind, StackObjectView,
+    change_targets, copy_for_each, copy_spell_or_ability,
 };
 pub use cost::{
     CostBasis, CostError, LockedCost, ManaComponent, ManaPart, ReductionStep, SymbolChoice,
