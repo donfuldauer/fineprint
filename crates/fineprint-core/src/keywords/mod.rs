@@ -30,6 +30,8 @@
 //! `docs/DECISIONS.md`, "#70 FP-068 — Keyword macro registry".
 //! The payment-method macros and helpers ([`register_payment`]) are in "#73 FP-071 —
 //! Payment-method macros".
+//! The triggered and static macros ([`register_triggers`]) are in "#74 FP-072 — Triggered and
+//! static keyword macros".
 
 #![deny(missing_docs)]
 
@@ -50,6 +52,7 @@ mod combat;
 mod costs;
 mod evergreen;
 mod payment;
+mod triggers;
 
 #[cfg(test)]
 mod combat_tests;
@@ -65,6 +68,8 @@ mod payment_tests;
 mod registry_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod triggers_tests;
 
 pub use combat::{COMBAT_IDS, register_combat};
 pub use costs::{
@@ -76,6 +81,7 @@ pub use payment::{
     MethodUse, PAYMENT_IDS, PaymentMethod, PaymentMethodError, Pays, apply_assist, apply_method,
     method_offer, methods_of, register_payment, waterbend_portion,
 };
+pub use triggers::{TRIGGER_IDS, register_triggers};
 
 // ---------------------------------------------------------------------------------------------
 // Macro definitions
@@ -205,7 +211,7 @@ impl std::error::Error for KeywordError {}
 
 /// The keyword facts the engine seams read (REQ-DSL-014): combat damage
 /// ([`crate::combat::CombatantFacts`]), the attack solver ([`crate::combat::AttackCandidate`]),
-/// the SBA pass, lifelink and casting timing.
+/// the SBA pass, lifelink, the damage results and casting timing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeywordFacts {
     /// First strike (CombatantFacts::first_strike).
@@ -226,6 +232,13 @@ pub struct KeywordFacts {
     pub vigilance: bool,
     /// The trample variant (CombatantFacts::trample).
     pub trample: Trample,
+    /// Wither (CR 702.80, 120.3d: damage to a creature becomes -1/-1 counters).
+    pub wither: bool,
+    /// Infect (CR 702.90, 120.3b, 120.3d: damage to a player becomes poison counters, to a
+    /// creature -1/-1 counters).
+    pub infect: bool,
+    /// The total toxic value (CR 702.164b: the sum of every toxic N; CR 120.3g).
+    pub toxic: u64,
 }
 
 impl Default for KeywordFacts {
@@ -240,6 +253,9 @@ impl Default for KeywordFacts {
             defender: false,
             vigilance: false,
             trample: Trample::None,
+            wither: false,
+            infect: false,
+            toxic: 0,
         }
     }
 }
@@ -255,7 +271,8 @@ const fn trample_rank(t: Trample) -> u8 {
 
 impl KeywordFacts {
     /// Merges `other` into `self` (REQ-DSL-014): the OR of every flag; for trample,
-    /// `OverPlaneswalkers` beats `Trample`, which beats `None`.
+    /// `OverPlaneswalkers` beats `Trample`, which beats `None`; `toxic` is the saturating sum
+    /// (CR 702.164b: the total toxic value).
     pub fn merge(&mut self, other: &KeywordFacts) {
         self.first_strike |= other.first_strike;
         self.double_strike |= other.double_strike;
@@ -265,6 +282,9 @@ impl KeywordFacts {
         self.flash |= other.flash;
         self.defender |= other.defender;
         self.vigilance |= other.vigilance;
+        self.wither |= other.wither;
+        self.infect |= other.infect;
+        self.toxic = self.toxic.saturating_add(other.toxic);
         if trample_rank(other.trample) > trample_rank(self.trample) {
             self.trample = other.trample;
         }
@@ -608,6 +628,19 @@ impl KeywordRegistry {
         // The four families share no id, so this cannot fail on the cost registry.
         if register_payment(&mut r).is_err() {
             return KeywordRegistry::with_costs();
+        }
+        r
+    }
+
+    /// A registry with the evergreen, the combat, the cost, the payment-method and the
+    /// triggered and static macros ([`KeywordRegistry::with_payment`] then
+    /// [`register_triggers`]; REQ-DSL-014).
+    #[must_use]
+    pub fn with_triggers() -> Self {
+        let mut r = KeywordRegistry::with_payment();
+        // The five families share no id, so this cannot fail on the payment registry.
+        if register_triggers(&mut r).is_err() {
+            return KeywordRegistry::with_payment();
         }
         r
     }
