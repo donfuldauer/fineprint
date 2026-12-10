@@ -15103,3 +15103,26 @@ with buyback still goes to the graveyard (CR 702.27a: "as it resolves").
 601.2i, after 601.2f reads the reduction); an ETB trigger for escape's counters (rejected: CR
 614.1c makes "escapes with" a replacement); exile riders on escape and disturb (rejected: the
 baseline CR has none).
+
+## Process — PR wait watcher
+
+**Decision.** A Claude Code Orchestrator that waits on CI or CodeRabbit keeps a background
+`scripts/pr-wait.sh` watcher running (`run_in_background`) in addition to
+`subscribe_pr_activity`. `pr-wait.sh ci <PR>` exits when every check run on the head has finished
+(green or red), the head moves, or the PR closes or merges; `pr-wait.sh review <PR>` exits when
+`coderabbitai` reviews or comments on the head, or after 15 minutes (the "has not reviewed the
+head" case of the unavailable-CodeRabbit rule). Its exit re-invokes the session. A job cancelled
+with no steps run (no runner assigned) or a transient GitHub API error gets one re-run of the
+failed jobs before anyone investigates.
+
+**Rationale.** PR-activity subscriptions deliver CI failures, reviews and comments, but not CI
+turning green, and nothing delivers silence. Scheduled sessions repeatedly subscribed, ended their
+turn and never woke on a green routine PR (#323 sat green with no event), so the PR never merged
+and the merge-triggered chain stopped. A harness-tracked background command is the sanctioned way
+to wait (it is not a foreground sleep-poll) and needs no person.
+
+**Alternatives.** GitHub auto-merge (the repository has `allow_auto_merge` off and no branch
+protection, and it would skip the session's post-merge steps: late-gate check, unblock sweep,
+claim release). `send_later` / cron check-ins only (not available in every session, and they poll
+on a fixed clock rather than ending when CI does). Waiting for a subscription event (the failure
+mode being fixed).
