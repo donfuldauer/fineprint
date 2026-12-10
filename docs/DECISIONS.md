@@ -14899,3 +14899,35 @@ landwalk's empty selector (rejected: relies on blockers being creatures); traini
 (rejected: counts other attackers' blockers); a `REMEMBER`/`MEMORY` step for rampage's one-time
 read (rejected: unnecessary, the executor already reads values once); a new
 `BECOMES_BLOCKED_BY` event kind (rejected: a DSL change, R2).
+
+**Independent Tester choices (#71).** **Decision.** (1) The spec tests
+(`crates/fineprint-core/tests/spec_keywords_combat_family.rs`) evaluate every generated selector,
+predicate and value expression with the real interpreter (`fineprint_core::interp`) over a
+synthetic `InterpEnv` board (`spec_keywords_combat_family_support.rs`), not with #70's hand-written
+JSON evaluator: `SELF` is the rule entry's source and a creature's `DEFENDING_PLAYER` is the other
+player (seam gap 7). The block host's `pair_matches` reads `blockedOnlyBy` with the blocker as
+subject in the entry source's context. (2) The pinned table allows a `MODIFY_PT` amount as
+`{"LITERAL":N}` or the integer N, so the tests normalise exactly that position before comparing the
+whole canonical JSON of each TRIGGERED ability with the pinned shape; everything else is compared
+exactly. (3) Rampage's bonus is checked by evaluating the pinned X with `$rampageBlockers` bound
+to one, two and three blockers (0, N, 2N); the single-binding limit of `triggers::detect` (seam
+gap 2) and the read-once-on-resolution half of CR 702.23b are marked `// GAP:`. (4) Provoke's
+resolved `BLOCK_REQUIREMENT` is registered as a rule effect with `TARGET` slot 0 bound by the test
+host (the binding seam gap 4 assigns to the registering step) and driven through
+`check_block_declaration`. (5) Banding is driven through the real `combat_damage_step` with a
+`DamageHost` that derives `banding_chooser` / `blocks_banding` from the expansion's
+`DAMAGE_ASSIGNMENT` entries (seam gap 5), asserting the request's chooser, CR reason and
+recipients; nothing is asserted about floors under banding (D-A); band declaration and band-mate
+blocking (D-B) are a `// GAP:` note only. (6) The two `.pzl` scenarios
+(`tests/scenarios/keywords/combat_family_evasion_shadow.pzl`,
+`combat_family_triggered_exalted.pzl`) use the existing vanilla fixture cards with `shadow` and
+`exalted` keyword counters (CR 122.1b), because the fixture library has no combat-family keyword
+card and a new one needs an `EXPECTED` entry outside the Tester's owned paths; the reference host
+cannot declare blockers or run combat damage, so the evasion relations and the banding chooser are
+Rust tests instead of `.pzl` scenarios. (7) The pump order test applies two generated layer 7c
+`MODIFY_PT` amounts through the real `ContinuousEffects` / `evaluate` in both timestamp orders.
+**Rationale.** The real interpreter makes the evasion and trigger tests exercise the selectors as
+the engine will, instead of a second evaluator that could share a misreading; the other choices
+follow the pinned table and the brief's "test what is pinned, mark the gap". **Alternatives.**
+Reusing #70's JSON evaluator (rejected: it lacks COMPARE, COUNT, POWER, ATTR, CONTROLS and the
+land type predicates); adding a combat-family fixture card (rejected: outside the owned paths).
