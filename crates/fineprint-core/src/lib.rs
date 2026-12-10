@@ -12,6 +12,8 @@ pub mod actions;
 pub mod casting;
 /// The choice protocol: pending choice requests, responses, generation from choice specs, validation and deterministic suspend/resume (REQ-NET-003, REQ-DSL-011).
 pub mod choice;
+/// Combat: the declare-attackers constraint solver, attack costs and the DECLARE_ATTACKERS payload (REQ-TURN-002).
+pub mod combat;
 /// Game, player and permanent designations: monarch, initiative, dungeons and venture, day/night, the Ring, speed, the city's blessing (REQ-SUB-003).
 pub mod designations;
 /// Effect instructions: the zone family and the damage, life and removal family over an effect host, every change through the replacement bus (REQ-DSL-010, REQ-DSL-011).

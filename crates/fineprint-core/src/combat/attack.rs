@@ -1,0 +1,1136 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! The declare-attackers step (REQ-TURN-002; CR 506.2-506.5, 508.1, 734.1): who can attack
+//! what, the constraint solver for restrictions and requirements, attack costs and the
+//! declaration as one reversible action.
+//!
+//! # Seam
+//!
+//! Everything is written against [`AttackHost`], an object-safe, card-agnostic seam (R4): the
+//! host supplies the [`RuleSet`] of pass B, the attacking player, the creatures that player
+//! controls with the facts only the state knows ([`AttackCandidate`]), the defending players,
+//! the planeswalkers and battles on the battlefield, goad data and the evaluation of the
+//! selectors of the attack rule effects. The solver consults only the rule kinds
+//! `ATTACK_RESTRICTION`, `ATTACK_REQUIREMENT`, `ATTACK_COST` and `ATTACK_AS_THOUGH` (SRS 14.4.3)
+//! applying to the attacking player ([`RuleSet::applying`]), plus goad (CR 701.15). Which players
+//! are defending players (CR 506.2, 506.2a, 802.2, 801.2, 801.2d) is the host's job; the solver
+//! never assumes two players.
+//!
+//! # Parameter conventions (untrusted JSON, R12)
+//!
+//! For all attack kinds, [`RuleModification::cost`](fineprint_dsl::ability::RuleModification)
+//! holds the cost list and the params hold:
+//!
+//! - `"attackers"`: a selector, evaluated ONLY by [`AttackHost::attacker_matches`]. Absent means
+//!   every creature (the host is not called).
+//! - `"attackTarget"`: a selector, evaluated ONLY by [`AttackHost::target_matches`]. Absent means
+//!   every target (the host is not called).
+//! - `ATTACK_RESTRICTION` with no other recognised param: "the selected creatures can't attack
+//!   [the selected targets]" (a pair restriction). Group forms (CR 802.3a: evaluated over the
+//!   whole declaration; an entry with `"attackTarget"` counts only the attackers whose declared
+//!   target it selects):
+//!   - `"maxAttackers": n` (unsigned JSON integer): no more than `n` declared attackers that the
+//!     `"attackers"` selector selects (all if absent) can attack;
+//!   - `"notAlone": true`: a selected creature can't be declared if it would be the only
+//!     declared (counted) attacker (CR 506.5).
+//!
+//!   Both group params may be present; both then apply. A `"maxAttackers"` that is not an
+//!   unsigned integer, or a `"notAlone"` that is not `true`, makes the whole entry ignored.
+//! - `ATTACK_REQUIREMENT`: "the selected creatures attack [the selected targets] if able": one
+//!   requirement per selected creature, obeyed iff the creature is declared (attacking a
+//!   selected target when `"attackTarget"` is present).
+//! - `ATTACK_COST`: "the selected creatures can't attack [the selected targets] unless their
+//!   controller pays the cost": the cost list once per matching declared attacker. `"per"` is
+//!   `"EACH_ATTACKER"`, the only value; any other value or none is read as `"EACH_ATTACKER"`.
+//!   An entry without a cost list has no effect.
+//! - `ATTACK_AS_THOUGH`: `"ignore": "DEFENDER"` removes the CR 702.3b bar from the selected
+//!   creatures; any other value does nothing.
+//!
+//! Unknown keys are ignored; nothing in a param ever panics.
+//!
+//! # Requirements and the maximum (CR 508.1d, 701.15)
+//!
+//! The score unit is one requirement per creature: each `ATTACK_REQUIREMENT` entry selecting it,
+//! and for each player goading it two requirements: "attacks each combat if able" (obeyed iff
+//! declared) and "attacks a player other than that goader if able" (obeyed iff declared
+//! attacking a player other than the goader). The goader set is a set (CR 701.15c, 701.15d).
+//! [`max_requirements`] is the maximum, over every declaration that disobeys no restriction and
+//! needs no attack cost to be paid (CR 508.1d second sentence), of [`requirements_obeyed`]. A
+//! declaration is legal iff it disobeys no restriction and obeys at least that many
+//! requirements: for a declaration without an attack cost "at least" is "exactly" (the maximum
+//! is taken over it); a declaration that pays a cost voluntarily may obey more (see
+//! `docs/DECISIONS.md`, "#67 FP-065 — Attack costs do not use 118.12a; cost-gated attacks are
+//! never obligations").
+//!
+//! **Exactness and complexity.** The score is separable per creature, so the maximum is an
+//! exact dynamic programme over the creatures in ascending id order whose state is the count of
+//! counted attackers of each binding `"maxAttackers"` restriction (capped at its limit) and a
+//! four-valued state per `"notAlone"` restriction. A creature's options with the same effect on
+//! the state are merged (only the best score is kept), and a `"maxAttackers"` limit at or above
+//! the number of eligible creatures is dropped. The worst case is
+//! `O(C × O × Π(n_k + 1) × 4^J)` for `C` creatures with at most `O` distinct options each, `K`
+//! binding limits `n_k` and `J` `"notAlone"` restrictions: polynomial for a fixed number of
+//! group restrictions, exponential in their number (the general problem is NP-hard). With a few
+//! group restrictions, 40 creatures and 4 targets take milliseconds; dozens of distinct binding
+//! group restrictions at once would be slow, but the answer is never approximated.
+//!
+//! **Determinism (R3).** Only `Vec`, `BTreeMap` and `BTreeSet`; no floats; every iteration is in
+//! ascending id or application order, so the output never depends on the host's list order.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fineprint_base::ids::{EffectId, ObjectId, PlayerId};
+use fineprint_dsl::ability::{CostAST, RuleKind};
+use serde_json::Value;
+
+use crate::casting::{
+    CostBasis, CostError, LockedCost, ManaActivation, ManaComponent, PayError, PayOutcome,
+    PayRolledBack, PayState, PayStopReason, determine_total_cost, pay_total_cost,
+};
+use crate::choice::{ChoiceContext, ChoiceError, ChoicePayload, ChoiceTarget, Interrupt};
+use crate::layers::{CostStages, RuleEntry, RuleSet};
+use crate::mana::{ManaPool, PaymentMethodOffer, SpendPurpose};
+use crate::memory::SpellHistory;
+use crate::permanent::{AttackState as PermanentAttack, AttackTarget, PermanentError, Permanents};
+use crate::txn::{Transactional, Transactions, TxnError, TxnId};
+
+/// The `"attackers"` selector param.
+const ATTACKERS: &str = "attackers";
+/// The `"attackTarget"` selector param.
+const ATTACK_TARGET: &str = "attackTarget";
+/// The `"maxAttackers"` group restriction param.
+const MAX_ATTACKERS: &str = "maxAttackers";
+/// The `"notAlone"` group restriction param.
+const NOT_ALONE: &str = "notAlone";
+/// The `"ignore"` param of `ATTACK_AS_THOUGH`.
+const IGNORE: &str = "ignore";
+/// The only recognised `"ignore"` value.
+const IGNORE_DEFENDER: &str = "DEFENDER";
+
+/// One creature the attacking player controls, with the facts only the state knows
+/// (REQ-TURN-002; CR 508.1a, 302.6, 702.3b, 702.20b).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttackCandidate {
+    /// The creature.
+    pub id: ObjectId,
+    /// Whether it is tapped (CR 508.1a: attackers must be untapped).
+    pub tapped: bool,
+    /// Whether it is also a battle (CR 508.1a: it can't attack).
+    pub is_battle: bool,
+    /// Whether it has haste (CR 508.1a, 302.6).
+    pub has_haste: bool,
+    /// Whether the attacking player has controlled it continuously since their most recent turn
+    /// began (CR 302.6, 508.1a).
+    pub controlled_since_turn_began: bool,
+    /// Whether it has defender (CR 702.3b: it can't attack).
+    pub has_defender: bool,
+    /// Whether it has vigilance (CR 702.20b: attacking doesn't tap it).
+    pub has_vigilance: bool,
+}
+
+/// The host seam of the declare-attackers solver (REQ-TURN-002). Object-safe: used as
+/// `&dyn AttackHost`. Card-agnostic: the solver never branches on a card id or name (R4).
+pub trait AttackHost {
+    /// The rule set of pass B (CR 613.11) in force now.
+    fn rule_set(&self) -> &RuleSet;
+
+    /// The attacking player: the active player (CR 506.2).
+    fn attacking_player(&self) -> PlayerId;
+
+    /// Every creature the attacking player controls, in any order. An id listed more than once
+    /// is merged conservatively (eligible only if every listing is; vigilance only if every
+    /// listing has it).
+    fn candidates(&self) -> Vec<AttackCandidate>;
+
+    /// The players that may be attacked this combat. The host applies CR 506.2a, 802.2 and
+    /// 801.2 (range of influence); the solver does not. The attacking player is never a target,
+    /// even if listed.
+    fn defending_players(&self) -> BTreeSet<PlayerId>;
+
+    /// `(planeswalker, its controller)` for every planeswalker on the battlefield.
+    fn planeswalkers(&self) -> Vec<(ObjectId, PlayerId)>;
+
+    /// `(battle, its protector)` for every battle on the battlefield.
+    fn battles(&self) -> Vec<(ObjectId, PlayerId)>;
+
+    /// The players goading `creature` (CR 701.15b).
+    fn goaded_by(&self, creature: ObjectId) -> BTreeSet<PlayerId>;
+
+    /// Whether the entry's `"attackers"` selector selects `creature`. Called only when the param
+    /// is present; the selector JSON is untrusted (R12): a selector the host can't read selects
+    /// nothing.
+    fn attacker_matches(&self, entry: &RuleEntry, creature: ObjectId) -> bool;
+
+    /// Whether the entry's `"attackTarget"` selector selects `target` for `creature`. Called only
+    /// when the param is present; a selector the host can't read selects nothing.
+    fn target_matches(&self, entry: &RuleEntry, creature: ObjectId, target: AttackTarget) -> bool;
+}
+
+/// A proposed attack declaration: each attacker with what it attacks (SRS 5.2 step 1).
+pub type Declaration = BTreeMap<ObjectId, AttackTarget>;
+
+/// The eligible attackers with their legal targets and the maximum number of requirements that
+/// can be obeyed (REQ-TURN-002; the `DECLARE_ATTACKERS` payload, SRS 15.3).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AttackOptions {
+    /// Each eligible attacker with at least one legal target, ascending id; its targets players
+    /// ascending, then permanents ascending.
+    pub attackers: Vec<(ObjectId, Vec<AttackTarget>)>,
+    /// [`max_requirements`].
+    pub max_requirements: u64,
+}
+
+/// Why a declaration is illegal (CR 508.1, 734.1). Reported for the first failure in the order
+/// 508.1a, 508.1b, 508.1c, 508.1d.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AttackIllegal {
+    /// The creature can't attack at all (CR 508.1a, 302.6, 702.3b): not a candidate, tapped, a
+    /// battle, summoning sick without haste, or with defender.
+    NotEligible(ObjectId),
+    /// The creature can't attack that player, planeswalker or battle (CR 506.3, 508.1b,
+    /// 310.9b).
+    IllegalTarget(ObjectId, AttackTarget),
+    /// The `ATTACK_RESTRICTION` entry is disobeyed (CR 508.1c). Goad imposes no restriction.
+    RestrictionDisobeyed(EffectId),
+    /// Fewer requirements are obeyed than the maximum (CR 508.1d).
+    FewerRequirementsThanMax {
+        /// Requirements this declaration obeys.
+        obeyed: u64,
+        /// The maximum without breaking a restriction or paying a cost.
+        max: u64,
+    },
+}
+
+/// The host operations of [`declare_attackers`] (REQ-TURN-002; CR 508.1f-m).
+///
+/// [`PayState`] pays the attack costs through [`pay_total_cost`], run on a copy of the state
+/// whose cast hooks are no-ops: [`PayState::record_cast`] and [`PayState::queue_cast_triggers`]
+/// of the host are never called (no spell is cast). The durable steps of the payment (CR 734.1)
+/// are replayed on the caller's transactions with [`Transactional::carry_durable`].
+/// [`PayState::purpose`], [`PayState::pay_cost_item`] and [`PayState::payment_methods`] receive
+/// the lowest-id declared attacker as their `stack_object`.
+pub trait AttackState: PayState + AttackHost {
+    /// Taps a declared attacker (CR 508.1f: not a cost).
+    ///
+    /// # Errors
+    /// A host failure; the whole declaration is then reversed.
+    fn tap_creature(&mut self, id: ObjectId) -> Result<(), PayError>;
+
+    /// Makes the creature an attacking creature attacking `target` (CR 508.1k).
+    fn set_attacking(&mut self, id: ObjectId, target: AttackTarget);
+
+    /// Puts the abilities that trigger on attackers being declared into the waiting queue
+    /// (CR 508.1m). Called once, with the creatures that became attacking, only if there is one.
+    fn queue_attack_triggers(&mut self, declaration: &Declaration);
+}
+
+/// The result of [`declare_attackers`] (REQ-TURN-002).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AttackOutcome {
+    /// The declaration is done: the creatures are tapped (except vigilance), the costs paid and
+    /// the attackers marked attacking (CR 508.1f-m).
+    Declared {
+        /// The creatures tapped, ascending.
+        tapped: Vec<ObjectId>,
+    },
+    /// The declaration is illegal (CR 508.1); nothing changed.
+    Illegal(AttackIllegal),
+    /// The costs could not be paid: the whole declaration was reversed, taps included
+    /// (CR 508.1, 734.1).
+    RolledBack(PayRolledBack),
+    /// The player cancelled in the payment window: the same reversal (CR 734.1).
+    Cancelled(PayRolledBack),
+}
+
+// ---------------------------------------------------------------------------------------------
+// The model
+// ---------------------------------------------------------------------------------------------
+
+/// A parsed `ATTACK_RESTRICTION` entry.
+#[derive(Clone, Copy)]
+enum Restriction<'h> {
+    /// "The selected creatures can't attack the selected targets" (CR 508.1c).
+    Pair(&'h RuleEntry),
+    /// A whole-declaration restriction (CR 508.1c, 506.5, 802.3a).
+    Group {
+        entry: &'h RuleEntry,
+        max: Option<u64>,
+        not_alone: bool,
+    },
+}
+
+impl<'h> Restriction<'h> {
+    /// Parses `entry`; `None` when it is malformed (ignored, R12).
+    fn parse(entry: &'h RuleEntry) -> Option<Restriction<'h>> {
+        let params = &entry.modification.params;
+        let max = match params.get(MAX_ATTACKERS) {
+            None => None,
+            Some(v) => Some(v.as_u64()?),
+        };
+        let not_alone = match params.get(NOT_ALONE) {
+            None => false,
+            Some(Value::Bool(true)) => true,
+            Some(_) => return None,
+        };
+        if max.is_none() && !not_alone {
+            Some(Restriction::Pair(entry))
+        } else {
+            Some(Restriction::Group {
+                entry,
+                max,
+                not_alone,
+            })
+        }
+    }
+
+    fn entry(&self) -> &'h RuleEntry {
+        match self {
+            Restriction::Pair(e) | Restriction::Group { entry: e, .. } => e,
+        }
+    }
+}
+
+/// Everything the solver reads from the host, gathered once.
+struct Model<'h> {
+    host: &'h dyn AttackHost,
+    /// Merged candidates, ascending id.
+    candidates: BTreeMap<ObjectId, AttackCandidate>,
+    /// The eligible creatures (CR 508.1a), ascending.
+    eligible: BTreeSet<ObjectId>,
+    /// Every player, planeswalker and battle that may be attacked (CR 506.3, 508.1b).
+    targets: BTreeSet<AttackTarget>,
+    /// The applicable restrictions, in application order.
+    restrictions: Vec<Restriction<'h>>,
+    /// The applicable requirements, in application order.
+    requirements: Vec<&'h RuleEntry>,
+    /// The applicable attack costs with a cost list, in application order.
+    costs: Vec<&'h RuleEntry>,
+}
+
+/// Merges duplicate listings of one id conservatively (order-independent, R3).
+fn merge(a: AttackCandidate, b: AttackCandidate) -> AttackCandidate {
+    AttackCandidate {
+        id: a.id,
+        tapped: a.tapped || b.tapped,
+        is_battle: a.is_battle || b.is_battle,
+        has_haste: a.has_haste && b.has_haste,
+        controlled_since_turn_began: a.controlled_since_turn_began && b.controlled_since_turn_began,
+        has_defender: a.has_defender || b.has_defender,
+        has_vigilance: a.has_vigilance && b.has_vigilance,
+    }
+}
+
+/// Whether `entry`'s `"attackers"` selector selects `creature` (absent: every creature).
+fn selects_attacker(host: &dyn AttackHost, entry: &RuleEntry, creature: ObjectId) -> bool {
+    !entry.modification.params.contains_key(ATTACKERS) || host.attacker_matches(entry, creature)
+}
+
+/// Whether `entry`'s `"attackTarget"` selector selects `target` (absent: every target).
+fn selects_target(
+    host: &dyn AttackHost,
+    entry: &RuleEntry,
+    creature: ObjectId,
+    target: AttackTarget,
+) -> bool {
+    !entry.modification.params.contains_key(ATTACK_TARGET)
+        || host.target_matches(entry, creature, target)
+}
+
+impl<'h> Model<'h> {
+    fn new(host: &'h dyn AttackHost) -> Model<'h> {
+        let rules: &'h RuleSet = host.rule_set();
+        let attacker = host.attacking_player();
+        let mut candidates: BTreeMap<ObjectId, AttackCandidate> = BTreeMap::new();
+        for c in host.candidates() {
+            let merged = match candidates.get(&c.id) {
+                Some(prev) => merge(*prev, c),
+                None => c,
+            };
+            candidates.insert(c.id, merged);
+        }
+        let as_though: Vec<&RuleEntry> = rules
+            .applying(RuleKind::AttackAsThough, attacker)
+            .filter(|e| {
+                e.modification.params.get(IGNORE).and_then(Value::as_str) == Some(IGNORE_DEFENDER)
+            })
+            .collect();
+        let eligible = candidates
+            .values()
+            .filter(|c| {
+                // CR 508.1a, 302.6: untapped, not a battle, haste or continuous control.
+                let basic =
+                    !c.tapped && !c.is_battle && (c.has_haste || c.controlled_since_turn_began);
+                // CR 702.3b: defender can't attack, unless an effect lets it attack as though
+                // it didn't have defender.
+                let defender_ok =
+                    !c.has_defender || as_though.iter().any(|e| selects_attacker(host, e, c.id));
+                basic && defender_ok
+            })
+            .map(|c| c.id)
+            .collect();
+
+        // CR 506.2, 506.3, 508.1b, 802.3: players, their planeswalkers and the battles they
+        // protect; the attacking player is never attacked (310.9b: a protector never attacks
+        // its own battle).
+        let mut defenders = host.defending_players();
+        defenders.remove(&attacker);
+        let mut targets: BTreeSet<AttackTarget> =
+            defenders.iter().map(|&p| AttackTarget::Player(p)).collect();
+        for (pw, controller) in host.planeswalkers() {
+            if defenders.contains(&controller) {
+                targets.insert(AttackTarget::Permanent(pw));
+            }
+        }
+        for (battle, protector) in host.battles() {
+            if defenders.contains(&protector) {
+                targets.insert(AttackTarget::Permanent(battle));
+            }
+        }
+
+        let restrictions = rules
+            .applying(RuleKind::AttackRestriction, attacker)
+            .filter_map(Restriction::parse)
+            .collect();
+        let requirements = rules
+            .applying(RuleKind::AttackRequirement, attacker)
+            .collect();
+        let costs = rules
+            .applying(RuleKind::AttackCost, attacker)
+            .filter(|e| e.modification.cost.as_ref().is_some_and(|c| !c.is_empty()))
+            .collect();
+        Model {
+            host,
+            candidates,
+            eligible,
+            targets,
+            restrictions,
+            requirements,
+            costs,
+        }
+    }
+
+    /// CR 508.1c: whether a pair restriction forbids `creature` attacking `target`; the first
+    /// such entry in application order.
+    fn forbidding(&self, creature: ObjectId, target: AttackTarget) -> Option<EffectId> {
+        self.restrictions.iter().find_map(|r| match r {
+            Restriction::Pair(e)
+                if selects_attacker(self.host, e, creature)
+                    && selects_target(self.host, e, creature, target) =>
+            {
+                Some(e.id)
+            }
+            _ => None,
+        })
+    }
+
+    /// CR 508.1d second sentence: whether attacking `target` with `creature` needs a cost.
+    fn cost_gated(&self, creature: ObjectId, target: AttackTarget) -> bool {
+        self.costs.iter().any(|e| {
+            selects_attacker(self.host, e, creature)
+                && selects_target(self.host, e, creature, target)
+        })
+    }
+
+    /// The targets `creature` may attack without disobeying a pair restriction, ascending.
+    fn allowed(&self, creature: ObjectId) -> Vec<AttackTarget> {
+        self.targets
+            .iter()
+            .copied()
+            .filter(|&t| self.forbidding(creature, t).is_none())
+            .collect()
+    }
+
+    /// The scorer of `creature`'s requirements (CR 508.1d, 701.15b-d).
+    fn scorer(&self, creature: ObjectId) -> Scorer<'_, 'h> {
+        let selecting = self
+            .requirements
+            .iter()
+            .copied()
+            .filter(|e| selects_attacker(self.host, e, creature))
+            .collect();
+        Scorer {
+            model: self,
+            creature,
+            selecting,
+            goaders: self.host.goaded_by(creature),
+        }
+    }
+
+    /// The number of requirements `declaration` obeys.
+    fn obeyed(&self, declaration: &Declaration) -> u64 {
+        declaration
+            .iter()
+            .map(|(&c, &t)| self.scorer(c).score(t))
+            .fold(0, u64::saturating_add)
+    }
+
+    /// CR 508.1c: the first disobeyed restriction in application order.
+    fn disobeyed(&self, declaration: &Declaration) -> Option<EffectId> {
+        self.restrictions.iter().find_map(|r| {
+            let broken = match *r {
+                Restriction::Pair(e) => declaration.iter().any(|(&c, &t)| {
+                    selects_attacker(self.host, e, c) && selects_target(self.host, e, c, t)
+                }),
+                Restriction::Group {
+                    entry,
+                    max,
+                    not_alone,
+                } => {
+                    // CR 802.3a: an entry about specific targets counts only the creatures
+                    // attacking them.
+                    let counted: Vec<ObjectId> = declaration
+                        .iter()
+                        .filter(|&(&c, &t)| selects_target(self.host, entry, c, t))
+                        .map(|(&c, _)| c)
+                        .collect();
+                    let over = max.is_some_and(|n| {
+                        let k = counted
+                            .iter()
+                            .filter(|&&c| selects_attacker(self.host, entry, c))
+                            .count();
+                        u64::try_from(k).unwrap_or(u64::MAX) > n
+                    });
+                    // CR 506.5: a selected creature can't attack alone.
+                    let alone = not_alone
+                        && counted.len() == 1
+                        && counted
+                            .first()
+                            .is_some_and(|&c| selects_attacker(self.host, entry, c));
+                    over || alone
+                }
+            };
+            broken.then(|| r.entry().id)
+        })
+    }
+}
+
+/// The requirements of one creature.
+struct Scorer<'m, 'h> {
+    model: &'m Model<'h>,
+    creature: ObjectId,
+    selecting: Vec<&'h RuleEntry>,
+    goaders: BTreeSet<PlayerId>,
+}
+
+impl Scorer<'_, '_> {
+    /// The requirements obeyed if the creature attacks `target` (CR 508.1d, 701.15b-d).
+    fn score(&self, target: AttackTarget) -> u64 {
+        let host = self.model.host;
+        let mut n: u64 = 0;
+        for e in &self.selecting {
+            if selects_target(host, e, self.creature, target) {
+                n = n.saturating_add(1);
+            }
+        }
+        for &g in &self.goaders {
+            // CR 701.15b: "attacks each combat if able".
+            n = n.saturating_add(1);
+            // CR 701.15b: "attacks a player other than [the goader] if able".
+            if matches!(target, AttackTarget::Player(p) if p != g) {
+                n = n.saturating_add(1);
+            }
+        }
+        n
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The exact maximum
+// ---------------------------------------------------------------------------------------------
+
+/// The `"notAlone"` state: no counted attacker yet.
+const NA_NONE: u32 = 0;
+/// One counted attacker, selected by the entry (illegal if final).
+const NA_ONE_SELECTED: u32 = 1;
+/// One counted attacker, not selected.
+const NA_ONE_OTHER: u32 = 2;
+/// Two or more counted attackers.
+const NA_MANY: u32 = 3;
+
+/// How one option of a creature changes the solver state: for each binding limit whether it
+/// counts, then for each `"notAlone"` restriction whether it is counted and selected.
+type Signature = (Vec<bool>, Vec<(bool, bool)>);
+
+/// CR 508.1d: the exact maximum of the requirements obeyed over every declaration that
+/// disobeys no restriction and needs no cost (dynamic programme, see the module doc).
+fn solve_max(model: &Model<'_>) -> u64 {
+    let host = model.host;
+    let creatures: Vec<ObjectId> = model.eligible.iter().copied().collect();
+    let creature_count = u64::try_from(creatures.len()).unwrap_or(u64::MAX);
+    // Binding limits and "not alone" restrictions.
+    let mut limits: Vec<(&RuleEntry, u32)> = Vec::new();
+    let mut alones: Vec<&RuleEntry> = Vec::new();
+    for r in &model.restrictions {
+        if let Restriction::Group {
+            entry,
+            max,
+            not_alone,
+        } = *r
+        {
+            // A limit at or above the number of creatures never binds.
+            if let Some(n) = max
+                && n < creature_count
+            {
+                limits.push((entry, u32::try_from(n).unwrap_or(u32::MAX)));
+            }
+            if not_alone {
+                alones.push(entry);
+            }
+        }
+    }
+
+    let start: Vec<u32> = vec![0; limits.len() + alones.len()];
+    let mut states: BTreeMap<Vec<u32>, u64> = BTreeMap::new();
+    states.insert(start, 0);
+    for &c in &creatures {
+        // The options of c, merged by signature (best score kept); staying home changes nothing.
+        let mut options: BTreeMap<Signature, u64> = BTreeMap::new();
+        options.insert(
+            (
+                vec![false; limits.len()],
+                vec![(false, false); alones.len()],
+            ),
+            0,
+        );
+        let scorer = model.scorer(c);
+        for t in model.allowed(c) {
+            // CR 508.1d: a cost-gated attack is never needed to reach the maximum.
+            if model.cost_gated(c, t) {
+                continue;
+            }
+            let sig: Signature = (
+                limits
+                    .iter()
+                    .map(|(e, _)| selects_attacker(host, e, c) && selects_target(host, e, c, t))
+                    .collect(),
+                alones
+                    .iter()
+                    .map(|e| (selects_target(host, e, c, t), selects_attacker(host, e, c)))
+                    .collect(),
+            );
+            let score = scorer.score(t);
+            let best = options.entry(sig).or_insert(0);
+            *best = (*best).max(score);
+        }
+        let mut next: BTreeMap<Vec<u32>, u64> = BTreeMap::new();
+        for (state, &value) in &states {
+            'option: for ((counts, alone), &score) in &options {
+                let mut s = state.clone();
+                for (k, &member) in counts.iter().enumerate() {
+                    if member {
+                        let v = s[k].saturating_add(1);
+                        if v > limits[k].1 {
+                            continue 'option;
+                        }
+                        s[k] = v;
+                    }
+                }
+                for (j, &(counted, selected)) in alone.iter().enumerate() {
+                    if counted {
+                        let slot = &mut s[limits.len() + j];
+                        *slot = match *slot {
+                            NA_NONE if selected => NA_ONE_SELECTED,
+                            NA_NONE => NA_ONE_OTHER,
+                            _ => NA_MANY,
+                        };
+                    }
+                }
+                let total = value.saturating_add(score);
+                let best = next.entry(s).or_insert(0);
+                *best = (*best).max(total);
+            }
+        }
+        states = next;
+    }
+    states
+        .iter()
+        .filter(|(s, _)| s[limits.len()..].iter().all(|&v| v != NA_ONE_SELECTED))
+        .map(|(_, &v)| v)
+        .max()
+        .unwrap_or(0)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Public functions
+// ---------------------------------------------------------------------------------------------
+
+/// The eligible attackers with their legal targets and the maximum number of requirements
+/// (REQ-TURN-002; CR 508.1a-d, 506.3, 310.9b, 802.3).
+///
+/// A creature is listed iff it is eligible (CR 508.1a, 302.6, 702.3b) and has at least one
+/// target that no pair restriction forbids (CR 508.1c). Group restrictions (`"maxAttackers"`,
+/// `"notAlone"`) are not applied to the list; cost-gated targets are listed (the cost may be
+/// paid).
+#[must_use]
+pub fn attack_options(host: &dyn AttackHost) -> AttackOptions {
+    let model = Model::new(host);
+    let attackers = model
+        .eligible
+        .iter()
+        .map(|&c| (c, model.allowed(c)))
+        .filter(|(_, targets)| !targets.is_empty())
+        .collect();
+    AttackOptions {
+        attackers,
+        max_requirements: solve_max(&model),
+    }
+}
+
+/// The `DECLARE_ATTACKERS` payload of `options` (REQ-TURN-002, SRS 15.3; CR 508.1).
+#[must_use]
+pub fn declare_attackers_payload(options: &AttackOptions) -> ChoicePayload {
+    ChoicePayload::DeclareAttackers {
+        attackers: options
+            .attackers
+            .iter()
+            .map(|(c, targets)| (*c, targets.iter().map(|&t| choice_target(t)).collect()))
+            .collect(),
+        max_requirements: options.max_requirements,
+    }
+}
+
+/// The choice-protocol form of an attack target.
+fn choice_target(target: AttackTarget) -> ChoiceTarget {
+    match target {
+        AttackTarget::Player(p) => ChoiceTarget::Player(p),
+        AttackTarget::Permanent(o) => ChoiceTarget::Object(o),
+    }
+}
+
+/// The maximum number of requirements that can be obeyed by a declaration that disobeys no
+/// restriction and needs no attack cost (REQ-TURN-002; CR 508.1d, 701.15). Exact.
+#[must_use]
+pub fn max_requirements(host: &dyn AttackHost) -> u64 {
+    solve_max(&Model::new(host))
+}
+
+/// The number of requirements `declaration` obeys (REQ-TURN-002; CR 508.1d, 701.15b-d): one per
+/// `ATTACK_REQUIREMENT` entry selecting a declared creature whose declared target it selects,
+/// and for each goader of a declared creature one, plus one more if it attacks a player other
+/// than that goader. Eligibility and targets are not checked here.
+#[must_use]
+pub fn requirements_obeyed(host: &dyn AttackHost, declaration: &Declaration) -> u64 {
+    Model::new(host).obeyed(declaration)
+}
+
+/// Checks `declaration` (REQ-TURN-002; CR 508.1a-d) and returns the number of requirements it
+/// obeys.
+///
+/// # Errors
+/// The first failure in the order: [`AttackIllegal::NotEligible`] (CR 508.1a, ascending id),
+/// [`AttackIllegal::IllegalTarget`] (CR 508.1b, ascending id),
+/// [`AttackIllegal::RestrictionDisobeyed`] (CR 508.1c, application order),
+/// [`AttackIllegal::FewerRequirementsThanMax`] (CR 508.1d: fewer than [`max_requirements`]; a
+/// declaration paying an attack cost may obey more than it).
+pub fn check_declaration(
+    host: &dyn AttackHost,
+    declaration: &Declaration,
+) -> Result<u64, AttackIllegal> {
+    let model = Model::new(host);
+    // CR 508.1a.
+    if let Some(&c) = declaration.keys().find(|c| !model.eligible.contains(c)) {
+        return Err(AttackIllegal::NotEligible(c));
+    }
+    // CR 508.1b, 506.3.
+    if let Some((&c, &t)) = declaration.iter().find(|(_, t)| !model.targets.contains(t)) {
+        return Err(AttackIllegal::IllegalTarget(c, t));
+    }
+    // CR 508.1c.
+    if let Some(id) = model.disobeyed(declaration) {
+        return Err(AttackIllegal::RestrictionDisobeyed(id));
+    }
+    // CR 508.1d.
+    let obeyed = model.obeyed(declaration);
+    let max = solve_max(&model);
+    if obeyed < max {
+        return Err(AttackIllegal::FewerRequirementsThanMax { obeyed, max });
+    }
+    Ok(obeyed)
+}
+
+/// The attack cost items of `declaration` (REQ-TURN-002; CR 508.1h): for each applicable
+/// `ATTACK_COST` entry in application order, its cost list once per declared attacker it
+/// selects whose declared target it selects, ascending attacker id.
+#[must_use]
+pub fn attack_costs(host: &dyn AttackHost, declaration: &Declaration) -> Vec<CostAST> {
+    let model = Model::new(host);
+    let mut out = Vec::new();
+    for e in &model.costs {
+        let Some(items) = e.modification.cost.as_ref() else {
+            continue;
+        };
+        for (&c, &t) in declaration {
+            if selects_attacker(host, e, c) && selects_target(host, e, c, t) {
+                out.extend(items.iter().cloned());
+            }
+        }
+    }
+    out
+}
+
+/// The locked total attack cost of `items` (REQ-TURN-002; CR 508.1h): each `PAY_MANA` item is
+/// one additional cost, the other items are paid in order. No cost increase, reduction or
+/// total-cost effect applies to attack costs (they are not spells, CR 601.2f does not apply).
+///
+/// # Errors
+/// [`CostError`] if a mana item can't be resolved without a choice (`{X}`, `{Y}`, `{Z}`, a
+/// hybrid or Phyrexian symbol); [`declare_attackers`] then reverses the declaration.
+pub fn total_attack_cost(items: &[CostAST]) -> Result<LockedCost, CostError> {
+    let mut other = Vec::new();
+    let mut additional = Vec::new();
+    for item in items {
+        match item {
+            CostAST::PayMana { mana } => {
+                additional.push(CostBasis::from_mana_cost(
+                    Some(mana),
+                    None,
+                    &[],
+                    Vec::new(),
+                )?);
+            }
+            _ => other.push(item.clone()),
+        }
+    }
+    determine_total_cost(
+        &CostBasis::free(other),
+        &additional,
+        &CostStages::default(),
+        &[],
+    )
+}
+
+/// A transaction error as a procedure error.
+fn txn_error(e: &TxnError) -> Interrupt {
+    Interrupt::Error(ChoiceError::Procedure(format!("declare_attackers: {e}")))
+}
+
+/// Rolls `checkpoint` back.
+fn undo<S: AttackState>(
+    txn: &mut Transactions<S>,
+    checkpoint: TxnId,
+) -> Result<PayRolledBack, Interrupt> {
+    let report = txn.rollback(checkpoint).map_err(|e| txn_error(&e))?;
+    Ok(PayRolledBack {
+        reason: PayStopReason::UnpayableCost,
+        state_hash: report.state_hash,
+        priority_player: report.priority_player,
+    })
+}
+
+/// Declares attackers as one reversible turn-based action (REQ-TURN-002; CR 508.1, 508.1f-m,
+/// 734.1).
+///
+/// Takes a checkpoint (innermost) on `txn`, checks the declaration (CR 508.1a-d), taps every
+/// declared creature without vigilance (CR 508.1f, 702.20b), pays the total attack cost
+/// (CR 508.1h-j) through [`pay_total_cost`] with the lowest-id attacker as its `stack_object`,
+/// then makes each declared creature the attacking player still controls an attacking creature
+/// (CR 508.1k) and queues the attack triggers (CR 508.1m). No partial effect survives an outcome
+/// other than [`AttackOutcome::Declared`], and no checkpoint is left open.
+///
+/// A total cost that can't be determined ([`total_attack_cost`] fails) reverses the declaration
+/// as [`AttackOutcome::RolledBack`] with [`PayStopReason::UnpayableCost`].
+///
+/// # Errors
+/// [`Interrupt::Pending`] when the player must decide in the payment window (propagate it;
+/// nothing has changed, the run is replay-safe), and [`Interrupt::Error`] for a protocol error
+/// or a host failure to tap (the declaration is then reversed).
+pub fn declare_attackers<S: AttackState>(
+    txn: &mut Transactions<S>,
+    ctx: &mut ChoiceContext<'_>,
+    declaration: &Declaration,
+) -> Result<AttackOutcome, Interrupt> {
+    let depth = txn.depth();
+    // CR 508.1, 734.1: the whole declaration is one action that can be reversed.
+    let checkpoint = txn.checkpoint();
+    // CR 508.1a-d.
+    if let Err(illegal) = check_declaration(txn.state(), declaration) {
+        undo(txn, checkpoint)?;
+        return Ok(AttackOutcome::Illegal(illegal));
+    }
+    let vigilant: BTreeSet<ObjectId> = Model::new(txn.state())
+        .candidates
+        .values()
+        .filter(|c| c.has_vigilance)
+        .map(|c| c.id)
+        .collect();
+    // CR 508.1f, 702.20b: tapping isn't a cost; vigilance doesn't tap.
+    let mut tapped = Vec::new();
+    for &c in declaration.keys() {
+        if vigilant.contains(&c) {
+            continue;
+        }
+        if let Err(e) = txn.state_mut().tap_creature(c) {
+            undo(txn, checkpoint)?;
+            return Err(Interrupt::Error(ChoiceError::Procedure(format!(
+                "declare_attackers: object {} could not be tapped: {e:?}",
+                c.get()
+            ))));
+        }
+        tapped.push(c);
+    }
+    // CR 508.1g-j: total cost, locked in, mana abilities, then payment; no partial payment.
+    let items = attack_costs(txn.state(), declaration);
+    if items.is_empty() {
+        txn.commit(checkpoint).map_err(|e| txn_error(&e))?;
+    } else {
+        let Ok(locked) = total_attack_cost(&items) else {
+            return undo(txn, checkpoint).map(AttackOutcome::RolledBack);
+        };
+        let player = txn.state().attacking_player();
+        // Non-empty: a cost needs a declared attacker.
+        let Some(&stack_object) = declaration.keys().next() else {
+            return undo(txn, checkpoint).map(AttackOutcome::RolledBack);
+        };
+        match pay_attack_cost(txn, checkpoint, depth, ctx, player, stack_object, &locked)? {
+            Paid::Done => {}
+            Paid::RolledBack(r) => return Ok(AttackOutcome::RolledBack(r)),
+            Paid::Cancelled(r) => return Ok(AttackOutcome::Cancelled(r)),
+        }
+    }
+    // CR 508.1k: each chosen creature still controlled by the active player attacks.
+    let still: BTreeSet<ObjectId> = txn.state().candidates().into_iter().map(|c| c.id).collect();
+    let attacking: Declaration = declaration
+        .iter()
+        .filter(|(c, _)| still.contains(c))
+        .map(|(&c, &t)| (c, t))
+        .collect();
+    let state = txn.state_mut();
+    for (&c, &t) in &attacking {
+        state.set_attacking(c, t);
+    }
+    // CR 508.1m.
+    if !attacking.is_empty() {
+        state.queue_attack_triggers(&attacking);
+    }
+    Ok(AttackOutcome::Declared { tapped })
+}
+
+/// The payment of the attack cost, as far as [`declare_attackers`] needs it.
+enum Paid {
+    Done,
+    RolledBack(PayRolledBack),
+    Cancelled(PayRolledBack),
+}
+
+/// The state seen by [`pay_total_cost`] while an attack cost is paid: the host state with its
+/// cast hooks ([`PayState::record_cast`], [`PayState::queue_cast_triggers`]) replaced by no-ops,
+/// since no spell is cast (CR 508.1h-j), plus the durable steps carried by a rollback
+/// (CR 734.1), recorded so they can be replayed on the caller's transactions. The record is not
+/// part of the state hash.
+#[derive(Clone)]
+struct NoCastHooks<S> {
+    inner: S,
+    carried: Vec<(S, S)>,
+}
+
+impl<S: Transactional> Transactional for NoCastHooks<S> {
+    fn state_hash(&self) -> fineprint_base::hash::Digest {
+        self.inner.state_hash()
+    }
+
+    fn priority_player(&self) -> Option<PlayerId> {
+        self.inner.priority_player()
+    }
+
+    fn carry_durable(restored: Self, before: &Self, after: &Self) -> Self {
+        let mut carried = restored.carried;
+        carried.push((before.inner.clone(), after.inner.clone()));
+        NoCastHooks {
+            inner: S::carry_durable(restored.inner, &before.inner, &after.inner),
+            carried,
+        }
+    }
+}
+
+impl<S: PayState> PayState for NoCastHooks<S> {
+    fn mana_pool(&self, player: PlayerId) -> &ManaPool {
+        self.inner.mana_pool(player)
+    }
+
+    fn mana_pool_mut(&mut self, player: PlayerId) -> &mut ManaPool {
+        self.inner.mana_pool_mut(player)
+    }
+
+    fn available_mana_abilities(&self, player: PlayerId) -> Vec<(ObjectId, String)> {
+        self.inner.available_mana_abilities(player)
+    }
+
+    fn activate_mana_ability(
+        &mut self,
+        player: PlayerId,
+        source: ObjectId,
+        ability_id: &str,
+    ) -> Result<ManaActivation, PayError> {
+        self.inner.activate_mana_ability(player, source, ability_id)
+    }
+
+    fn last_activation_removed(&self, player: PlayerId) -> Option<Vec<usize>> {
+        self.inner.last_activation_removed(player)
+    }
+
+    fn cost_is_late(&self, player: PlayerId, item: &CostAST) -> bool {
+        self.inner.cost_is_late(player, item)
+    }
+
+    fn pay_cost_item(
+        &mut self,
+        player: PlayerId,
+        stack_object: ObjectId,
+        item: &CostAST,
+    ) -> Result<ManaActivation, PayError> {
+        self.inner.pay_cost_item(player, stack_object, item)
+    }
+
+    fn pay_life(&mut self, player: PlayerId, amount: u64) -> Result<(), PayError> {
+        self.inner.pay_life(player, amount)
+    }
+
+    fn payment_methods(
+        &self,
+        player: PlayerId,
+        stack_object: ObjectId,
+        cost: &LockedCost,
+    ) -> Vec<PaymentMethodOffer> {
+        self.inner.payment_methods(player, stack_object, cost)
+    }
+
+    fn apply_payment_method(
+        &mut self,
+        player: PlayerId,
+        stack_object: ObjectId,
+        offer: &PaymentMethodOffer,
+        objects: &[ObjectId],
+        remaining: &ManaComponent,
+    ) -> Result<ManaComponent, PayError> {
+        self.inner
+            .apply_payment_method(player, stack_object, offer, objects, remaining)
+    }
+
+    // No spell is cast: the host's cast hooks are never reached.
+    fn record_cast(&mut self, _player: PlayerId, _stack_object: ObjectId, _history: SpellHistory) {}
+
+    fn queue_cast_triggers(&mut self, _player: PlayerId, _stack_object: ObjectId) {}
+
+    fn purpose(&self, player: PlayerId, stack_object: ObjectId) -> SpendPurpose {
+        self.inner.purpose(player, stack_object)
+    }
+}
+
+/// Replays durable steps on `txn` as durable sub-transactions (CR 734.1), so they survive the
+/// rollback of the declaration and of any ancestor.
+fn replay_durable<S: AttackState>(
+    txn: &mut Transactions<S>,
+    steps: &[(S, S)],
+) -> Result<(), Interrupt> {
+    for (before, after) in steps {
+        let nested = txn.checkpoint();
+        let carried = S::carry_durable(txn.state().clone(), before, after);
+        *txn.state_mut() = carried;
+        txn.commit_durable(nested).map_err(|e| txn_error(&e))?;
+    }
+    Ok(())
+}
+
+/// CR 508.1h-j, 734.1: pays `locked` through [`pay_total_cost`] on a [`NoCastHooks`] copy of
+/// the state and transfers the result to `txn`, closing `checkpoint` (innermost): committed
+/// after a payment, rolled back otherwise. Durable steps of the payment (library-touching mana
+/// activations and cost items) are replayed as durable sub-transactions in both cases.
+fn pay_attack_cost<S: AttackState>(
+    txn: &mut Transactions<S>,
+    checkpoint: TxnId,
+    depth: usize,
+    ctx: &mut ChoiceContext<'_>,
+    player: PlayerId,
+    stack_object: ObjectId,
+    locked: &LockedCost,
+) -> Result<Paid, Interrupt> {
+    let mut scratch = Transactions::new(NoCastHooks {
+        inner: txn.state().clone(),
+        carried: Vec::new(),
+    });
+    // The root frame collects the durable steps of a committed payment.
+    let root = scratch.checkpoint();
+    let pay = scratch.checkpoint();
+    let paid = pay_total_cost(
+        &mut scratch,
+        pay,
+        ctx,
+        player,
+        stack_object,
+        locked,
+        SpellHistory::default(),
+    );
+    let reversed = |txn: &mut Transactions<S>, r: PayRolledBack, steps: &[(S, S)]| {
+        let report = undo(txn, checkpoint)?;
+        replay_durable(txn, steps)?;
+        Ok::<_, Interrupt>(PayRolledBack {
+            reason: r.reason,
+            state_hash: txn.state().state_hash(),
+            priority_player: report.priority_player,
+        })
+    };
+    match paid {
+        Ok(PayOutcome::Committed { .. }) => {
+            // Which steps were durable: a probe rollback of the root carries exactly them.
+            let mut probe = scratch.clone();
+            probe.rollback(root).map_err(|e| txn_error(&e))?;
+            let steps = probe.state().carried.clone();
+            let final_state = scratch.state().inner.clone();
+            replay_durable(txn, &steps)?;
+            *txn.state_mut() = final_state;
+            txn.commit(checkpoint).map_err(|e| txn_error(&e))?;
+            Ok(Paid::Done)
+        }
+        // CR 508.1, 734.1: the entire declaration is reversed, taps included.
+        Ok(PayOutcome::RolledBack(r)) => {
+            let steps = scratch.state().carried.clone();
+            Ok(Paid::RolledBack(reversed(txn, r, &steps)?))
+        }
+        Ok(PayOutcome::Cancelled(r)) => {
+            let steps = scratch.state().carried.clone();
+            Ok(Paid::Cancelled(reversed(txn, r, &steps)?))
+        }
+        Err(interrupt) => {
+            // Pending: nothing may change (replay-safe); close our checkpoint.
+            if txn.depth() > depth {
+                undo(txn, checkpoint)?;
+            }
+            Err(interrupt)
+        }
+    }
+}
+
+/// Applies the protector changes reported by the state-based-action pass to combat
+/// (REQ-TURN-002; CR 506.4, 506.4c): each listed battle that is being attacked is removed from
+/// combat, so it stops being attacked and its attackers keep attacking nothing. Battles not
+/// being attacked are left alone. Ascending battle id.
+///
+/// # Errors
+/// [`PermanentError`] from [`Permanents::remove_from_combat`].
+pub fn apply_protector_changes(
+    permanents: &mut Permanents,
+    protectors_chosen: &[(ObjectId, PlayerId)],
+) -> Result<(), PermanentError> {
+    let battles: BTreeSet<ObjectId> = protectors_chosen.iter().map(|&(b, _)| b).collect();
+    for battle in battles {
+        let attacked = PermanentAttack::Attacking(Some(AttackTarget::Permanent(battle)));
+        let is_attacked = permanents
+            .ids()
+            .into_iter()
+            .filter_map(|id| permanents.get(id))
+            .any(|p| p.combat().attack == attacked);
+        if is_attacked {
+            // CR 506.4: its protector changed; CR 506.4c: its attackers stay attacking.
+            permanents.remove_from_combat(battle)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "attack_tests.rs"]
+mod attack_tests;
