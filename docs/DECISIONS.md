@@ -14334,3 +14334,71 @@ working for callers and for the Independent Tester.
 Decision: gate 06-turn finding F5 (deferred to #65) is resolved by registering `UNLOCK_LEFT` and `UNLOCK_RIGHT` as additive special-action kinds (CR-020), landed as this separate contract-only PR (R2); `UNLOCK` and `ChoiceResponse::SpecialAction { kind, object }` stay unchanged. The code (registry entries, the `layouts::actions` mapping and the tests) lands with #65's PR.
 Rationale: a `half` field on the wire contract would be breaking (merges only between phases) and a follow-up choice after a special action has begun does not fit CR 116; two kinds keep every existing consumer unchanged and make the two halves distinct responses.
 Alternatives: a `half` field on `ChoiceResponse::SpecialAction`; a follow-up CHOOSE_OPTION_OR_VALUE request; removing `UNLOCK`.
+
+## CI — PR tiers
+
+**Context.** Pull-request CI took 20–45 minutes. In the two latest full PR runs (December 2026),
+`test (windows-latest)` took 21–42 minutes. In one of them, 19 of those minutes went to saving a
+`target/` cache that only that PR could ever restore. The Linux suite also ran three times
+(`test`, `coverage` instrumented, `differential` in full-recompute mode). The repository owner
+asked for all four changes below (2026-12-09).
+
+**Decision.**
+1. **One Linux test run.** `test (ubuntu-latest)` runs the suite under `cargo llvm-cov`, then
+   the doctests (`--all-targets` skips them), then checks the coverage floors. The separate
+   `coverage (ubuntu-latest)` job is gone. Coverage floors are now enforced by a required check.
+   They were not before, because `coverage` never became one (HUMAN_QUEUE).
+2. **Differential runs only when its inputs change.** On a pull request, `differential` runs when
+   `crates/fineprint-base/**`, `crates/fineprint-dsl/**`, `crates/fineprint-core/**`, `tests/**` or
+   a build file (`rust-toolchain.toml`, `Cargo.lock`, any `Cargo.toml`, `.cargo/**`, `ci.yml`)
+   changes. Those are core's code, the crates it depends on, and the scenarios its tests read.
+   Otherwise it succeeds with its steps skipped. Changes to the crates that depend on core (ffi,
+   wasm, bot, cli, xtask) cannot make cached and full-recompute results diverge.
+3. **Windows and macOS tests run on `main`, nightly and on demand.** On a pull request they run
+   only with the `ci:full` label or when a build file above changes. Otherwise they succeed with
+   their steps skipped and a notice, under the same required names, so the ruleset does not
+   change. Every push to `main` (one concurrency group per commit, never cancelled) and the nightly
+   schedule run everything. When such a run fails, job `main-status` opens a `ci:main-broken`
+   issue, or comments on the open one. A passing run closes it. `work-issue` §1 step 0 works that
+   issue before any plan issue. Gate PRs and platform-specific changes carry `ci:full`
+   (`work-issue` §5).
+4. **Caching.** Caches are restored on every run but saved only on runs that are not pull
+   requests (`actions/cache/restore` and `actions/cache/save`). `CARGO_INCREMENTAL=0` and
+   `CARGO_PROFILE_DEV_DEBUG=line-tables-only` shrink `target/` and link time.
+
+**Relation to the SRS.** REQ-NFR-003 ("CI SHALL build, run the full test suite … on every
+platform") still holds: every commit on `main` is tested on all three systems. REQ-NFR-011 makes
+those jobs required checks on `main`. Under change 3, the Windows and macOS checks on most pull
+requests pass without running, as the documentation-only skip already does ("CI — PR load").
+That reads REQ-NFR-011 as "checked on `main`", not "checked before merge", which goes further
+than the owner-confirmed documentation-only skip. The SRS is changed only by a person, so the
+wording was proposed in docs/HUMAN_QUEUE.md; the repository owner had it applied to REQ-NFR-011
+on 2026-12-09.
+
+**Residual risk.** A Windows- or macOS-only break can reach `main`. It is detected by the
+`main` run for that commit, usually within an hour, and fixed first through `ci:main-broken`. It
+is not prevented. Issues that start before the fix lands may branch from a broken `main`. Labels
+are read when `changes` starts, so a `ci:full` label added after that needs a re-run or a push.
+
+**Alternatives.** Heavy checks only at release prep: rejected, because routine PRs merge on CI
+alone (P6), so breaks would go undetected across many merges. A GitHub merge queue (full checks
+on the merge commit only): a ruleset change only a person can make, and it serializes the
+parallel `run-plan` merges. It may be worth revisiting.
+
+## Process — commit subjects
+
+**Decision:** Commit subjects use Conventional Commits with the issue number at the end,
+`<type>(<scope>): <summary> (#<N>)` (e.g. `fix(fineprint-core): … (#64)`), replacing the `[#<N>]` / `[sp X.Y]` /
+`[cr NNN]` prefixes. Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `ci`, `build`,
+`style`, `chore`; the scope is the crate or area. A CodeRabbit finding is
+`fix(<scope>): CR thread … (#<N>)`. Earlier commits keep their prefixes; nothing parses them.
+`work-issue` §3 step 6, `task-executor` "Git" and `docs/PROCESS.md` say so.
+
+**Rationale:** The owner asked for one format across their repositories (the Kggml one).
+The prefix existed so per-subphase history on a single session branch could be split later; with
+one issue, one branch and one PR, the branch already groups the work. The type-first subject is
+the widely used convention and reads by kind of change; GitHub still links `(#<N>)`, and
+`git log --grep '(#<N>)'` still finds an issue's commits.
+
+**Alternatives:** Keeping `[#<N>]` (rejected: the owner chose one format). Type first with the
+issue in a `Refs: #<N>` trailer only (rejected: the number would leave the one-line log).

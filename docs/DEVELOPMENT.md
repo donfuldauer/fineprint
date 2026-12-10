@@ -410,39 +410,64 @@ Lands later:
 ## CI
 
 The workflow is `.github/workflows/ci.yml` (owned by #3 FP-002). It runs on every
-`pull_request` and on pushes to `main` only (a push to a pull-request branch is already covered
-by its `pull_request` run); a newer run on the same ref cancels the superseded one (concurrency
-group per workflow and ref). The first job, `changes`, decides whether a pull request changes
-anything besides documentation: Markdown files other than `docs/SRS.md` (which the xtask `cr`
-tests read), and `.claude/**`. If it changes only documentation, `fmt`, `clippy` and `test` still
-report success under their required names but skip their steps, and `coverage` is skipped;
-`guards` and `req-coverage` always run, and every push to `main` runs everything
-(docs/DECISIONS.md "CI — PR load"). The toolchain comes from `rust-toolchain.toml` (no version is repeated in
-the workflow). Caches of the cargo registry and `target/` are keyed on OS, toolchain and
-`Cargo.lock`, with a fallback to the same OS and toolchain. Line endings are checked out as
-committed (`core.autocrlf false`) so all three systems see the same bytes.
+`pull_request`, on pushes to `main`, nightly on `main` (schedule) and on `workflow_dispatch` (a
+push to a pull-request branch is already covered by its `pull_request` run). On a pull request a
+newer push cancels the superseded run; runs on `main` are never cancelled (one concurrency group
+per commit), because they are the cross-platform gate.
+
+**Tiers** (docs/DECISIONS.md "CI — PR load" and "CI — PR tiers"). The first job, `changes`,
+classifies a pull request with three outputs:
+
+- `code`: anything besides documentation (Markdown files other than `docs/SRS.md`, which the
+  xtask `cr` tests read, and `.claude/**`). When false, every job except `guards` and
+  `req-coverage` reports success under its name with its steps skipped.
+- `full`: Windows and macOS tests. True when the PR carries the `ci:full` label (read through the
+  API when the job starts, so a re-run sees a label added later) or changes `rust-toolchain.toml`,
+  `Cargo.lock`, any `Cargo.toml`, `.cargo/**` or `ci.yml`. When false, `test (windows-latest)` and
+  `test (macos-latest)` report success with their steps skipped and a notice.
+- `differential`: true when the PR changes `crates/fineprint-base/**`, `crates/fineprint-dsl/**`,
+  `crates/fineprint-core/**` (Markdown excepted), `tests/**`, or the build files listed under
+  `full`. When false, `differential (ubuntu-latest)` reports success with its steps skipped.
+
+Pushes to `main`, the nightly run and `workflow_dispatch` set all three to true and run
+everything. Job `main-status` (runs on `main` only, permission `issues: write`) opens an issue
+labelled `ci:main-broken` when such a run fails, comments on it when one is already open, and
+closes it when a run passes; `work-issue` §1 step 0 works that issue before any plan issue. Gate
+PRs and platform-specific changes carry `ci:full` (`work-issue` §5).
+
+The toolchain comes from `rust-toolchain.toml` (no version is repeated in the workflow). Caches of
+the cargo registry and `target/` are keyed on OS, toolchain, job and `Cargo.lock`, with a fallback
+to the same OS, toolchain and job; every run restores them, but only runs that are not pull
+requests save them (`actions/cache/restore` and `actions/cache/save`: a pull request's cache is
+visible only to that pull request, and saving the Windows `target/` took up to 19 minutes). The
+workflow sets `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=line-tables-only` (smaller
+`target/`, faster links; panics keep file and line). Line endings are checked out as committed
+(`core.autocrlf false`) so all three systems see the same bytes.
 
 | Job name | Command |
 |---|---|
-| `changes` | `git diff --no-renames --name-only` between the pull request's base and head; outputs `code` (always `true` on a push) |
+| `changes` | `git diff --no-renames --name-only` between the pull request's base and head, and the PR's labels; outputs `code`, `full` and `differential` (all `true` when not a pull request) |
 | `fmt (ubuntu-latest)` | `cargo fmt --all --check` |
 | `clippy (ubuntu-latest)` | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
-| `test (ubuntu-latest)` | `cargo test --workspace --locked` |
-| `test (windows-latest)` | `cargo test --workspace --locked` |
-| `test (macos-latest)` | `cargo test --workspace --locked` |
-| `coverage (ubuntu-latest)` | `cargo llvm-cov --workspace --locked --all-targets --no-default-ignore-filename-regex --ignore-filename-regex '(/\.cargo/(registry\|git)/\|/\.rustup/\|/rustc/)' --json --summary-only --output-path target/llvm-cov-summary.json`, then `cargo xtask coverage --input target/llvm-cov-summary.json` (cargo-llvm-cov 0.9.1, `llvm-tools` added in the job) |
+| `test (ubuntu-latest)` | The suite under coverage: `cargo llvm-cov --workspace --locked --all-targets --no-default-ignore-filename-regex --ignore-filename-regex '(/\.cargo/(registry\|git)/\|/\.rustup/\|/rustc/)' --json --summary-only --output-path target/llvm-cov-summary.json`, then `cargo test --workspace --locked --doc` (`--all-targets` runs no doctests), then `cargo xtask coverage --input target/llvm-cov-summary.json` (cargo-llvm-cov 0.9.1, `llvm-tools` added in the job). This replaced the separate `coverage (ubuntu-latest)` job, which ran the same suite a second time |
+| `test (windows-latest)` | `cargo test --workspace --locked`; on a pull request only when `full` (above) |
+| `test (macos-latest)` | `cargo test --workspace --locked`; on a pull request only when `full` (above) |
 | `guards` | `cargo xtask guard all` |
 | `pzl (ubuntu-latest)` | `cargo xtask pzl tests/scenarios` (the sample scenarios; #51 FP-049). Skips its steps on documentation-only pull requests like `test`. NOT a required status check yet |
-| `differential (ubuntu-latest)` | `cargo test --workspace --locked --features fineprint-core/full-recompute`, then `spec_layers_cache_diff` (layer-result `*.digest` files) and `spec_layers_cache_diff_state` (`GameState::state_hash` `*.statehash` files) in both modes with an absolute `FINEPRINT_DIFF_DIR` (`target/differential/cached` and `target/differential/full`), then a step that fails unless both directories hold the same files with identical bytes and at least 7 `*.statehash` files (REQ-LAYER-005; the cached-mode suite is the `test` job). Skips its steps on documentation-only pull requests like `test` |
+| `differential (ubuntu-latest)` | `cargo test --workspace --locked --features fineprint-core/full-recompute`, then `spec_layers_cache_diff` (layer-result `*.digest` files) and `spec_layers_cache_diff_state` (`GameState::state_hash` `*.statehash` files) in both modes with an absolute `FINEPRINT_DIFF_DIR` (`target/differential/cached` and `target/differential/full`), then a step that fails unless both directories hold the same files with identical bytes and at least 7 `*.statehash` files (REQ-LAYER-005; the cached-mode suite is the `test` job). On a pull request, only when `differential` (above) |
 | `bench (ubuntu-latest)` | `cargo bench --locked -p fineprint-core --bench layers_recompute -- --noplot`; Criterion writes to `$RUNNER_TEMP/criterion` (`CRITERION_HOME`, outside the cached `target`, so no earlier result is published); the summary step fails unless all four groups have results, writes their median table to the job summary, and that directory is uploaded as an artifact (actions/upload-artifact v4.6.2) for the trend (REQ-NFR-009). NOT a required status check |
 | `req-coverage` | `python3 scripts/req_coverage.py` (whole plan, `GH_TOKEN` from `github.token`, permissions `contents: read`, `issues: read`) |
+| `main-status` | `main` only (skipped on pull requests): opens, comments on or closes the `ci:main-broken` issue from the other jobs' results (permission `issues: write`). NOT a required status check |
 | `cr` (workflow `.github/workflows/cr.yml`) | `cargo xtask cr fetch` (pull requests; `--force` on the weekly schedule and `workflow_dispatch`), then `cargo xtask cr check`, then `cargo run --locked -p fineprint-ingest -- vocab --cr cr-cache/rules.txt --check` (runs even if the citation check failed), then `cargo test --locked -p fineprint-ingest --test spec_ingest_vocab` with `FINEPRINT_REQUIRE_CR_CACHE=1` (step `env:`; the real-CR test fails instead of skipping when `cr-cache/rules.txt` is missing; also runs even if an earlier check failed); `cr-cache/` cached with actions/cache. Runs on pull requests touching `docs/SRS.md`, `docs/cr-citations.json`, `xtask/src/cr/**`, `crates/fineprint-dsl/data/vocab.json`, `crates/fineprint-dsl/src/vocab/**`, `crates/fineprint-ingest/src/vocab/**`, `**/*.rs` or the workflow, and weekly (Monday). NOT a required status check (it depends on the network) |
 
 `fmt` and `clippy` run on Linux only: formatting and lints do not depend on the OS, and `test`
-builds and runs the whole workspace on all three systems (REQ-NFR-003). The five job names
-`fmt (ubuntu-latest)`, `clippy (ubuntu-latest)` and `test (ubuntu-latest|windows-latest|macos-latest)`
-are the contexts listed as required status checks on `main` (REQ-NFR-011); the maintainer adds `coverage (ubuntu-latest)`, `guards` and `req-coverage`
-after #4 merges (docs/HUMAN_QUEUE.md). Do not rename them without updating branch protection. Binding and
+builds and runs the whole workspace on all three systems (REQ-NFR-003). Ruleset "main" requires
+eight contexts on `main` (REQ-NFR-011; checked 2026-12-09): `fmt (ubuntu-latest)`,
+`clippy (ubuntu-latest)`, `test (ubuntu-latest|windows-latest|macos-latest)`, `guards`,
+`req-coverage` and `differential (ubuntu-latest)`. Coverage floors are enforced by the required
+`test (ubuntu-latest)`. Not required: `pzl`, `bench`, `cr` (path-filtered, needs the network) and
+`main-status` (skipped on pull requests). Do not rename a required job without updating the
+ruleset. Binding and
 browser jobs are added by later issues (#6, #104).
 
 ## Coverage floors (REQ-NFR-008)

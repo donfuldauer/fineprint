@@ -4,62 +4,107 @@
 
 # Job names below are the required status checks on main (REQ-NFR-011).
 # Do not rename them without updating branch protection; see docs/DEVELOPMENT.md "CI".
-# Triggers: pull requests, and pushes to main only (a push to a PR branch already runs through
-# its pull_request event; see docs/DECISIONS.md "CI — PR load"). On a pull request whose changes
-# are documentation only (job `changes`), fmt, clippy and test still report success but skip
-# their steps, and coverage is skipped; pushes to main always run everything.
-# Jobs `differential` (cached versus full-recompute layer results and GameState state hashes,
-# REQ-LAYER-005) and `bench`
-# (layer recompute benchmark, REQ-NFR-009; not a required check) follow the same gating as test.
-# Third-party actions: actions/checkout, actions/cache and actions/upload-artifact only, all
-# first-party, pinned to exact version tags (checkout v4.2.2, cache v4.2.0, upload-artifact
-# v4.6.2).
+# Triggers: pull requests, pushes to main, a nightly schedule and workflow_dispatch (a push to a
+# PR branch already runs through its pull_request event; see docs/DECISIONS.md "CI — PR load"
+# and "CI — PR tiers").
+# Pull-request tiers (job `changes`):
+# - documentation only: fmt, clippy, test, pzl, differential and bench report success but skip
+#   their steps.
+# - code: fmt, clippy, pzl, bench and test (ubuntu-latest) run. test (ubuntu-latest) runs the
+#   suite under cargo-llvm-cov and checks the coverage floors (there is no separate coverage job).
+#   test (windows-latest) and test (macos-latest) report success but skip their steps unless the
+#   PR is labelled `ci:full` or changes the toolchain, Cargo.lock, Cargo.toml, .cargo/ or this
+#   workflow. differential runs only when fineprint-base, -dsl or -core, tests/ or one of those
+#   build files changes.
+# - pushes to main, the nightly schedule and workflow_dispatch run everything; job
+#   `main-status` opens (or comments on) a `ci:main-broken` issue when such a run fails and
+#   closes it when one passes.
+# Caches are restored on every run but saved only on non-PR runs (a PR's cache is visible only to
+# that PR, and saving the Windows target took up to 19 minutes).
+# Third-party actions: actions/checkout, actions/cache (with its restore and save sub-actions) and
+# actions/upload-artifact only, all first-party, pinned to exact version tags (checkout v4.2.2,
+# cache v4.2.0, upload-artifact v4.6.2).
 name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # Nightly full run (all platforms) on main.
+    - cron: "17 7 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: never
+  # Incremental state is useless in CI and bloats the cached target; line tables keep file:line
+  # in panics and backtraces at a fraction of full debug info (smaller cache, faster links).
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
+# A newer push to a pull request cancels its superseded run. Runs on main are never cancelled:
+# each commit gets its own group, because those runs are the cross-platform gate.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.event_name, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
     name: changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      full: ${{ steps.diff.outputs.full }}
+      differential: ${{ steps.diff.outputs.differential }}
     steps:
       - uses: actions/checkout@v4.2.2
         with:
           fetch-depth: 0
-      - name: Decide whether anything but documentation changed
+      - name: Classify the change
         id: diff
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$EVENT" != "pull_request" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "code=true"
+              echo "full=true"
+              echo "differential=true"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # --no-renames: a rename lists both the old and the new path, so code moved to a .md still counts.
           files=$(git diff --no-renames --name-only "$BASE...$HEAD")
           printf '%s\n' "$files"
-          # Documentation only: Markdown files and .claude/ (agent and skill text), which no build,
-          # test or tool reads. docs/SRS.md is read by the xtask cr tests, so it counts as code.
+          # code: anything but documentation. Documentation is Markdown and .claude/ (agent and
+          # skill text), which no build, test or tool reads. docs/SRS.md is read by the xtask cr
+          # tests, so it counts as code.
+          # full: Windows and macOS tests on this PR. Build inputs that can break one platform
+          # alone: toolchain, lockfile, manifests, cargo config, this workflow; or the ci:full label.
+          # differential: inputs of the cached versus full-recompute comparison (REQ-LAYER-005):
+          # fineprint-core, the crates it depends on, tests/ (the core scenario tests read it) and
+          # the build files above.
+          # Labels are read now, not from the event payload, so a label added just after the PR
+          # opened, or before a re-run of this workflow, counts.
+          full=false
+          if gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name' | grep -qx 'ci:full'; then
+            full=true
+          fi
           code=false
+          differential=false
           while IFS= read -r f; do
             [ -z "$f" ] && continue
             case "$f" in
@@ -67,9 +112,24 @@ jobs:
               *.md|.claude/*) ;;
               *) code=true ;;
             esac
+            case "$f" in
+              rust-toolchain.toml|Cargo.lock|Cargo.toml|*/Cargo.toml|.cargo/*|.github/workflows/ci.yml)
+                full=true
+                differential=true ;;
+              crates/fineprint-base/*|crates/fineprint-dsl/*|crates/fineprint-core/*|tests/*)
+                case "$f" in *.md) ;; *) differential=true ;; esac ;;
+            esac
           done <<< "$files"
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "code changed: $code"
+          if [ "$code" != "true" ]; then
+            full=false
+            differential=false
+          fi
+          {
+            echo "code=$code"
+            echo "full=$full"
+            echo "differential=$differential"
+          } >> "$GITHUB_OUTPUT"
+          echo "code changed: $code; all platforms: $full; differential: $differential"
 
   fmt:
     name: fmt (${{ matrix.os }})
@@ -123,9 +183,9 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustc --version
           cargo --version
-      - name: Cache cargo registry and target
+      - name: Restore cargo registry and target
         if: needs.changes.outputs.code == 'true'
-        uses: actions/cache@v4.2.0
+        uses: actions/cache/restore@v4.2.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -138,46 +198,124 @@ jobs:
       - name: cargo clippy
         if: needs.changes.outputs.code == 'true'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-  test:
-    name: test (${{ matrix.os }})
-    needs: changes
-    runs-on: ${{ matrix.os }}
-    # A cold-cache Windows build exceeds 30 minutes, and a cancelled job never saves its cache.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 60 || 30 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    steps:
-      - name: Keep line endings as committed
-        if: needs.changes.outputs.code == 'true'
-        shell: bash
-        run: git config --global core.autocrlf false
-      - uses: actions/checkout@v4.2.2
-        if: needs.changes.outputs.code == 'true'
-      - name: Install pinned toolchain (rust-toolchain.toml)
-        if: needs.changes.outputs.code == 'true'
-        shell: bash
-        run: |
-          rustup show active-toolchain || rustup toolchain install
-          rustc --version
-          cargo --version
-      - name: Cache cargo registry and target
-        if: needs.changes.outputs.code == 'true'
-        uses: actions/cache@v4.2.0
+      - name: Save cargo registry and target (not on pull requests)
+        if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
+        uses: actions/cache/save@v4.2.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-test-${{ hashFiles('Cargo.lock') }}
+          key: ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-clippy-${{ hashFiles('Cargo.lock') }}
+
+  test:
+    name: test (${{ matrix.os }})
+    needs: changes
+    runs-on: ${{ matrix.os }}
+    # A cold-cache Windows build exceeds 30 minutes, and a cancelled job never saves its cache.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 60 || 40 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          # Linux runs the suite once, instrumented, and checks the coverage floors
+          # (REQ-NFR-008); a separate plain cargo test run on Linux would repeat it.
+          - os: ubuntu-latest
+            coverage: true
+            cache: coverage
+          - os: windows-latest
+            coverage: false
+            cache: test
+          - os: macos-latest
+            coverage: false
+            cache: test
+    steps:
+      - name: Decide whether this platform runs
+        id: gate
+        shell: bash
+        env:
+          CODE: ${{ needs.changes.outputs.code }}
+          FULL: ${{ needs.changes.outputs.full }}
+          COVERAGE: ${{ matrix.coverage }}
+        run: |
+          if [ "$CODE" != "true" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Documentation-only pull request: test steps skipped."
+          elif [ "$COVERAGE" = "true" ] || [ "$FULL" = "true" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::${{ matrix.os }} tests run on pushes to main and nightly, not on this pull request (label it ci:full to run them here; docs/DECISIONS.md \"CI — PR tiers\")."
+          fi
+      - name: Keep line endings as committed
+        if: steps.gate.outputs.run == 'true'
+        shell: bash
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4.2.2
+        if: steps.gate.outputs.run == 'true'
+      - name: Install pinned toolchain (rust-toolchain.toml)
+        if: steps.gate.outputs.run == 'true'
+        shell: bash
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version
+          cargo --version
+      - name: Restore cargo registry and target
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/cache/restore@v4.2.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cache }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-test-
+            ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cache }}-
       - name: cargo test
-        if: needs.changes.outputs.code == 'true'
+        if: steps.gate.outputs.run == 'true' && !matrix.coverage
         run: cargo test --workspace --locked
+      # cargo-llvm-cov 0.9.1: newest release at the time of writing; its minimum Rust is 1.87,
+      # below the pinned 1.97.0. Bump deliberately (docs/DECISIONS.md FP-003).
+      - name: Cache cargo-llvm-cov binary
+        if: steps.gate.outputs.run == 'true' && matrix.coverage
+        id: llvm-cov-cache
+        uses: actions/cache@v4.2.0
+        with:
+          path: ~/.cargo/bin/cargo-llvm-cov
+          key: ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-cargo-llvm-cov-0.9.1
+      - name: Add llvm-tools component
+        if: steps.gate.outputs.run == 'true' && matrix.coverage
+        run: rustup component add llvm-tools
+      - name: Install cargo-llvm-cov
+        if: steps.gate.outputs.run == 'true' && matrix.coverage && steps.llvm-cov-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-llvm-cov --locked --version 0.9.1
+      - name: cargo test under coverage (measure line coverage)
+        if: steps.gate.outputs.run == 'true' && matrix.coverage
+        run: >-
+          cargo llvm-cov --workspace --locked --all-targets
+          --no-default-ignore-filename-regex
+          --ignore-filename-regex '(/\.cargo/(registry|git)/|/\.rustup/|/rustc/)'
+          --json --summary-only --output-path target/llvm-cov-summary.json
+      # --all-targets does not run doctests (cargo-llvm-cov measures them only on nightly).
+      - name: cargo test --doc
+        if: steps.gate.outputs.run == 'true' && matrix.coverage
+        run: cargo test --workspace --locked --doc
+      - name: Check per-crate coverage floors
+        if: steps.gate.outputs.run == 'true' && matrix.coverage
+        run: cargo xtask coverage --input target/llvm-cov-summary.json
+      - name: Save cargo registry and target (not on pull requests)
+        if: steps.gate.outputs.run == 'true' && github.event_name != 'pull_request'
+        uses: actions/cache/save@v4.2.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ matrix.cache }}-${{ hashFiles('Cargo.lock') }}
 
   pzl:
     name: pzl (ubuntu-latest)
@@ -198,9 +336,9 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustc --version
           cargo --version
-      - name: Cache cargo registry and target
+      - name: Restore cargo registry and target
         if: needs.changes.outputs.code == 'true'
-        uses: actions/cache@v4.2.0
+        uses: actions/cache/restore@v4.2.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -213,56 +351,16 @@ jobs:
       - name: cargo xtask pzl tests/scenarios
         if: needs.changes.outputs.code == 'true'
         run: cargo xtask pzl tests/scenarios
-
-  coverage:
-    name: coverage (ubuntu-latest)
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Keep line endings as committed
-        shell: bash
-        run: git config --global core.autocrlf false
-      - uses: actions/checkout@v4.2.2
-      - name: Install pinned toolchain (rust-toolchain.toml)
-        shell: bash
-        run: |
-          rustup show active-toolchain || rustup toolchain install
-          rustc --version
-          cargo --version
-      - name: Cache cargo registry and target
-        uses: actions/cache@v4.2.0
+      - name: Save cargo registry and target (not on pull requests)
+        if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
+        uses: actions/cache/save@v4.2.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-coverage-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-coverage-
-      # cargo-llvm-cov 0.9.1: newest release at the time of writing; its minimum Rust is 1.87,
-      # below the pinned 1.97.0. Bump deliberately (docs/DECISIONS.md FP-003).
-      - name: Cache cargo-llvm-cov binary
-        id: llvm-cov-cache
-        uses: actions/cache@v4.2.0
-        with:
-          path: ~/.cargo/bin/cargo-llvm-cov
-          key: ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-cargo-llvm-cov-0.9.1
-      - name: Add llvm-tools component
-        run: rustup component add llvm-tools
-      - name: Install cargo-llvm-cov
-        if: steps.llvm-cov-cache.outputs.cache-hit != 'true'
-        run: cargo install cargo-llvm-cov --locked --version 0.9.1
-      - name: Measure line coverage
-        run: >-
-          cargo llvm-cov --workspace --locked --all-targets
-          --no-default-ignore-filename-regex
-          --ignore-filename-regex '(/\.cargo/(registry|git)/|/\.rustup/|/rustc/)'
-          --json --summary-only --output-path target/llvm-cov-summary.json
-      - name: Check per-crate floors
-        run: cargo xtask coverage --input target/llvm-cov-summary.json
+          key: ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-pzl-${{ hashFiles('Cargo.lock') }}
 
   guards:
     name: guards
@@ -301,30 +399,33 @@ jobs:
     needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      # Keep incremental compiler state for the two feature modes out of the archived target.
-      CARGO_INCREMENTAL: "0"
+    # On pull requests it runs only when its inputs change (job `changes`, output
+    # `differential`); otherwise it reports success with its steps skipped. Pushes to main and the
+    # nightly run always run it.
     # REQ-LAYER-005: the whole suite also runs in full-recompute mode (the cached mode is the
     # test job), and the layer results (`.digest`) and GameState state hashes (`.statehash`) of
     # the differential scenarios must be byte-identical in both modes. Linux only: the comparison is platform-independent. FINEPRINT_DIFF_DIR is
     # absolute because cargo runs a test binary in its package directory.
     steps:
+      - name: Skipped on this pull request
+        if: needs.changes.outputs.differential != 'true'
+        run: echo "::notice::No input of the cached versus full-recompute comparison changed; it runs on pushes to main and nightly."
       - name: Keep line endings as committed
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.differential == 'true'
         shell: bash
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4.2.2
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.differential == 'true'
       - name: Install pinned toolchain (rust-toolchain.toml)
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.differential == 'true'
         shell: bash
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustc --version
           cargo --version
-      - name: Cache cargo registry and target
-        if: needs.changes.outputs.code == 'true'
-        uses: actions/cache@v4.2.0
+      - name: Restore cargo registry and target
+        if: needs.changes.outputs.differential == 'true'
+        uses: actions/cache/restore@v4.2.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -335,24 +436,24 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-differential-
       - name: cargo test (full-recompute mode)
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.differential == 'true'
         run: cargo test --workspace --locked --features fineprint-core/full-recompute
       - name: Clear restored differential outputs
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.differential == 'true'
         shell: bash
         run: rm -rf target/differential
       - name: Scenario digests and state hashes (cached mode)
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.differential == 'true'
         env:
           FINEPRINT_DIFF_DIR: ${{ github.workspace }}/target/differential/cached
         run: cargo test --locked -p fineprint-core --test spec_layers_cache_diff --test spec_layers_cache_diff_state
       - name: Scenario digests and state hashes (full-recompute mode)
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.differential == 'true'
         env:
           FINEPRINT_DIFF_DIR: ${{ github.workspace }}/target/differential/full
         run: cargo test --locked -p fineprint-core --features full-recompute --test spec_layers_cache_diff --test spec_layers_cache_diff_state
       - name: Compare digests and state hashes
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.differential == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -385,6 +486,16 @@ jobs:
             exit 1
           fi
           echo "all $count scenario digests and $shcount state hashes are identical in both modes"
+      - name: Save cargo registry and target (not on pull requests)
+        if: needs.changes.outputs.differential == 'true' && github.event_name != 'pull_request'
+        uses: actions/cache/save@v4.2.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-differential-${{ hashFiles('Cargo.lock') }}
 
   bench:
     name: bench (ubuntu-latest)
@@ -407,9 +518,9 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustc --version
           cargo --version
-      - name: Cache cargo registry and target
+      - name: Restore cargo registry and target
         if: needs.changes.outputs.code == 'true'
-        uses: actions/cache@v4.2.0
+        uses: actions/cache/restore@v4.2.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -459,3 +570,62 @@ jobs:
           path: ${{ runner.temp }}/criterion
           if-no-files-found: error
           retention-days: 90
+      - name: Save cargo registry and target (not on pull requests)
+        if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
+        uses: actions/cache/save@v4.2.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-bench-${{ hashFiles('Cargo.lock') }}
+
+  main-status:
+    name: main-status
+    # Pull requests skip this job. On main (push, nightly, workflow_dispatch from main) a failed
+    # run opens or comments on the `ci:main-broken` issue, and a passing run closes it, so a
+    # Windows- or macOS-only break that the pull-request tier did not run is fixed first
+    # (docs/DECISIONS.md "CI — PR tiers").
+    needs: [changes, fmt, clippy, test, pzl, guards, req-coverage, differential, bench]
+    if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update or close the ci:main-broken issue
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          FAILED: ${{ contains(needs.*.result, 'failure') }}
+          CANCELLED: ${{ contains(needs.*.result, 'cancelled') }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          label="ci:main-broken"
+          open=$(gh api "repos/$REPO/issues?labels=$label&state=open&per_page=100" --jq '.[].number')
+          if [ "$FAILED" = "true" ]; then
+            gh api "repos/$REPO/labels" -f name="$label" -f color=B60205 \
+              -f description="CI fails on main; fix before starting new work" > /dev/null 2>&1 || true
+            msg="CI failed on main at $SHA ($EVENT): $RUN_URL"
+            if [ -n "$open" ]; then
+              for n in $open; do
+                gh api "repos/$REPO/issues/$n/comments" -f body="$msg" > /dev/null
+              done
+            else
+              body=$(printf '%s\n\n%s\n' "$msg" "Pull requests run Windows and macOS tests and the differential check only when their inputs change (docs/DECISIONS.md \"CI — PR tiers\"), so this break can be from any commit since the last green run on main. Fix it before starting new work; a passing run on main closes this issue.")
+              gh api "repos/$REPO/issues" -f title="CI failing on main" -f body="$body" \
+                -f "labels[]=$label" > /dev/null
+            fi
+          elif [ "$CANCELLED" = "true" ]; then
+            echo "Run cancelled; leaving any ci:main-broken issue as it is."
+          else
+            for n in $open; do
+              gh api "repos/$REPO/issues/$n/comments" -f body="CI passed on main at $SHA: $RUN_URL" > /dev/null
+              gh api -X PATCH "repos/$REPO/issues/$n" -f state=closed -f state_reason=completed > /dev/null
+            done
+          fi

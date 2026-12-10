@@ -18,6 +18,12 @@ REST (`gh api repos/donfuldauer/fineprint/...`) and the session's `ccr` routes f
 ## 1. Load and check the issue
 
 0. **No issue number** ("the next ready issue", "the next issue", "Work on the next issue"):
+   - **A broken `main` comes first.** If an issue labelled `ci:main-broken` is open (opened by
+     ci.yml's `main-status` job when a run on `main` fails; pull requests skip the Windows,
+     macOS and differential checks unless their inputs change, DECISIONS.md "CI — PR tiers"),
+     work it before any plan issue: investigate the failed run, fix on an `issue/` branch whose
+     PR carries the `ci:full` label (and says `Refs #<n>`; the next green run on `main` closes
+     the issue), then continue below.
    - **Finish unblocking first.** A merge starts this session (§8), sometimes before the
      merging session reaches §7 step 3, and a session can end before finishing it. So run §7
      step 3's sweep, with its exceptions, before choosing.
@@ -190,8 +196,10 @@ single-checkout fallback below). One branch, one PR, one issue.
 5. Agent reports with `rules questions` → rules-researcher → classifier follow-up brief.
    `engine gaps` or `requests outside owned paths` that this issue cannot absorb become a
    **new GitHub issue** (labelled like this one, "Depends on" filled in) linked from the PR.
-6. Commit the work (one commit per role or deliverable, subject prefixed `[#<N>]`), unless the
-   brief said the executor commits.
+6. Commit the work (one commit per role or deliverable, subject `<type>(<scope>): <summary> (#<N>)`:
+   Conventional Commits type `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `ci`, `build`,
+   `style` or `chore`; scope the crate or area, e.g. `fix(fineprint-core): … (#<N>)`), unless the
+   brief said the executor commits. DECISIONS.md "Process — commit subjects".
    Run `./scripts/install-git-hooks.sh` first (idempotent) so the `commit-msg` hook credits the
    contributor; after committing, `git log -1 --format=%B | grep -iF "Co-authored-by: $(git config
    fineprint.coauthor)"` must match on every agent-authored commit. Never use `--no-verify`.
@@ -223,7 +231,12 @@ P7 failure policy. Three failed attempts plus one tier-up attempt → mark the i
    review-mode note on the issue.
 3. Create the PR with `gh pr create --base main --head <branch> --title … --body-file <file>` or
    REST (`gh api repos/donfuldauer/fineprint/pulls -X POST -f title=… -f head=<branch> -f base=main
-   -F body=@<file>`). No `review:*` label. The body follows `.github/pull_request_template.md`,
+   -F body=@<file>`). No `review:*` label. Add the `ci:full` label right after creating the PR
+   when this is a gate issue or the change
+   is platform-specific (paths, files, processes, `cfg(target_os)`), so Windows and macOS run on
+   the PR (DECISIONS.md "CI — PR tiers"). CI reads labels when its `changes` job starts; if the
+   label came later, re-run that CI run (`gh api -X POST
+   repos/donfuldauer/fineprint/actions/runs/<id>/rerun`) or push again. The body follows `.github/pull_request_template.md`,
    starts with `Closes #<N>`, says under `## Work item` whether this is a gate issue (and links
    its gate review PR once open) or "routine (no code review)", and fills every section (write
    "not applicable" with a reason rather than leaving one empty). Bot names go in backticks.
