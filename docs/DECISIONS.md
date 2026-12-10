@@ -14402,3 +14402,19 @@ the widely used convention and reads by kind of change; GitHub still links `(#<N
 
 **Alternatives:** Keeping `[#<N>]` (rejected: the owner chose one format). Type first with the
 issue in a `Refs: #<N>` trailer only (rejected: the number would leave the one-line log).
+
+## CI — auto-assign workflow trigger
+
+**Decision:** `.github/workflows/auto-assign-pr.yml` runs on `pull_request` (`opened`) instead of
+`pull_request_target`. Fork PRs, whose token is read-only under `pull_request`, are skipped with a
+log line rather than failing.
+
+**Rationale:** The repository is public, and every `pull_request_target` run of this workflow since
+2026-12-03 ended in `startup_failure` (GitHub's default policy blocks the trigger), so no PR was
+being assigned. Plan PRs come from branches in this repository, where `pull_request` gets the
+`issues`/`pull-requests: write` token the workflow declares. The same defect was found in another
+of the owner's repositories with an identical workflow.
+
+**Alternatives:** Changing the repository's Actions settings to allow `pull_request_target`
+(rejected: an owner-only setting, and it widens a privileged trigger for a convenience job).
+Deleting the workflow (rejected: assignment is still wanted for same-repository PRs).
