@@ -14633,3 +14633,125 @@ Alternatives: none that compile against the public API.
 **Decision:** an attacker counts as blocked if `is_blocked` is true or `blockers_of` reports a blocker; a creature is never its own recipient; an attacked object that is also one of the attacker's blockers is listed once, as a blocker; a blocker's recipients are only creatures that `attackers()` also lists; the request reason is the CR rule that governs the division (`CR 510.1c`, `CR 510.1d`, `CR 702.19b`, `CR 702.19c`, `CR 702.22j`, `CR 702.22k`) with the assigning creature as source; requests are public (`hidden = false`, no `reveal_to`).
 **Rationale:** R12 (host values untrusted, `DIVIDE_VALUE` recipients must be distinct); combat damage assignment is public information.
 **Alternatives:** trust `is_blocked` alone (rejected: a reported blocker with `is_blocked` false would lose its damage).
+
+## #70 FP-068 — Keyword macro registry
+
+**Decision.** `fineprint_core::keywords` (REQ-DSL-014) is built to the pinned API: `KeywordMacro`
+{`id`, `name`, `cr_ref`, `cr_rules`, `params: &[ParamSpec]`, `multiplicity`, `expand: fn(&KeywordArgs)
+-> Result<Expansion, KeywordError>`}, `ParamSpec`, `ParamKind`, `Multiplicity`, `KeywordArgs`,
+`Expansion` (`rules()`, `triggered()`), `KeywordFacts` (`merge`), `KeywordError` (Display, Error),
+`KeywordRegistry` (`new`, `evergreen`, `register`, `get`, `ids`, `iter`, `expand`, `expand_all`),
+`register_evergreen`, `EVERGREEN_IDS`. Additions: `Expansion::activated()` and
+`Expansion::replacements()`; `KeywordArgs::new(instance)` and the decoding accessors `raw`, `flag`,
+`count`, `cost`, `cost_list`, `selector`, `selector_of`, `player_selector_of`, `quality_list`,
+`bad`, `missing`, `ability_id(n)`, `base(n)`; `KeywordFacts: Default` (all false, `Trample::None`).
+`KeywordRegistry::expand` refuses an unregistered keyword (`UnknownKeyword`), then undeclared params
+(`UnknownParam`, ascending name), then absent required ones (`MissingParam`, declaration order);
+the macro's accessors refuse bad shapes (`BadParam`). Values are decoded by reference with the DSL's
+depth-bounded decoders, so no params value panics. Generated abilities clone the instance's
+`AbilityBase` (condition, text span, ability word kept) with id `"<instance id>.k<N>"`.
+`expand_all` concatenates in input order and merges facts; for a `Redundant` macro an instance whose
+keyword and params (absent = empty) equal an earlier instance's adds nothing; `Independent` (WARD,
+ENCHANT, EQUIP) always adds. Within one HEXPROOF or PROTECTION instance a repeated quality (same
+canonical JSON) is dropped (CR 702.11h, 702.16m).
+
+Parameter schemas (JSON values of `KeywordInstanceAST.params`; every other evergreen macro takes
+none, any param is `UnknownParam`):
+
+- WARD: `cost` required, non-empty array of `CostAST` objects in the CostAST wire form, e.g.
+  `[{"cost":"PAY_LIFE","amount":{"LITERAL":3}}]` (the brief's shorthand `{"type":"PAY_LIFE",
+  "amount":3}` is not that form and is `BadParam`); a cost with X (`"amount":"X"`, `"mana":"{X}"`)
+  stays unevaluated (CR 702.21b).
+- EQUIP: `cost` as ward (required); `restriction` optional filter `ObjectSelectorAST` with a
+  predicate, no count/ordering, zones absent or `["BATTLEFIELD"]`; `planeswalker` optional bool.
+- ENCHANT: `object` required: an `ObjectSelectorAST`, or the player form `{"player": true}` (any
+  player) or `{"player": PlayerSelectorAST}`. An object with the single member `player` is the
+  player form; `{"player": false}` is `BadParam`.
+- HEXPROOF: `from` optional, non-empty array of qualities (`ObjectSelectorAST`s describing the
+  source).
+- PROTECTION: `from` required: a non-empty array whose elements are qualities, the string
+  `"EVERYTHING"` or `{"player": PlayerSelectorAST}`; a lone `"EVERYTHING"` or player object may be
+  given without the array.
+- TRAMPLE: `overPlaneswalkers` optional bool.
+
+Expansions (`S` = `{"ref":"SELF"}`; RULE params shown without `type`):
+
+| Keyword | Nodes | Facts |
+| :--- | :--- | :--- |
+| DEATHTOUCH, DOUBLE_STRIKE, FIRST_STRIKE, FLASH, INDESTRUCTIBLE, LIFELINK, VIGILANCE | none | the flag of the same name |
+| REACH | none (the FLYING selector admits `HAS_KEYWORD REACH`, CR 702.17b) | none |
+| DEFENDER | k0 STATIC [RULE `ATTACK_RESTRICTION` `{"attackers":S,"keyword":"DEFENDER"}`] | `defender` |
+| FLYING | k0 STATIC [RULE `EVASION` `{"attackers":S,"blockedOnlyBy":{"op":"OR","conditions":[{"pred":"HAS_KEYWORD","keyword":"FLYING"},{"pred":"HAS_KEYWORD","keyword":"REACH"}]}}`] | none |
+| MENACE | k0 STATIC [RULE `EVASION` `{"attackers":S,"minBlockers":2}`] | none |
+| HASTE | k0 STATIC [RULE `HASTE_AS_THOUGH` `{"objects":S}`] (attack and tap/untap-symbol abilities, CR 302.6) | none |
+| TRAMPLE | k0 STATIC [RULE `DAMAGE_ASSIGNMENT` `{"objects":S,"assignment":"TRAMPLE"}` or `"TRAMPLE_OVER_PLANESWALKERS"`] | `trample` |
+| HEXPROOF | k0 STATIC [RULE `TARGETING_RULE` `{"keyword":"HEXPROOF","sources":"OPPONENTS"}`]; with `from`, one STATIC kN per distinct quality adding `"quality"`: the RFC 8785 canonical JSON text of the quality selector | none |
+| SHROUD | k0 STATIC [RULE `TARGETING_RULE` `{"keyword":"SHROUD"}`] | none |
+| PROTECTION | per distinct `from` element n: k(2n) STATIC [`TARGETING_RULE` `{"keyword":"PROTECTION"}` + `"quality"` (canonical text) or `"source_player"` (the PlayerSelector JSON); `BLOCK_RESTRICTION` `{"attackers":S}` + `"blockers"`: sources; `SBA_RULE` `{"rule":"PROTECTION","host":S}` + `"attachments"`: sources], k(2n+1) REPLACEMENT `{match:{event:DAMAGE_DEALT, filters:{"recipient":{"pred":"SAME_AS","ref":"SELF"}}, affected: sources}, replaceWith:[{"op":"PREVENT"}]}` | none |
+| WARD | k0 TRIGGERED: trigger EVENT `BECAME_TARGET`, subject S, filters `{"by":{"pred":"CONTROLLED_BY","player":{"ref":"EACH_OPPONENT"}}}`, bind `{"by":"$wardTarget"}`; effect `[COUNTER_SPELL{objects:{"ref":"BOUND","var":"$wardTarget"}, unless: cost}]` | none |
+| ENCHANT | k0 STATIC [RULE `SBA_RULE` `{"rule":"ENCHANT","attachment":S,"object":selector}` or `...,"player":true|PlayerSelector}`] | none |
+| EQUIP | k0 ACTIVATED: cost, timing `SORCERY`, targets `[{"slot":0,"min":1,"max":1,"selector":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[{"pred":"IS_CREATURE"} or {"pred":"HAS_CARD_TYPE","value":{"name":"Planeswalker"}}, {"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}}, restriction predicate?]}}]`, effect `[ATTACH{objects:S, to:{"ref":"TARGET","slot":0}}]` | none |
+
+"Sources" of a protection element: a quality is its selector; `EVERYTHING` has none (no
+`quality`, `blockers` or `attachments` member: everything; the REPLACEMENT's `affected` is
+`{"zones":[all nine zones]}`); a player `P` is `{"op":"OR","conditions":[{"pred":"CONTROLLED_BY",
+"player":P},{"op":"AND","conditions":[{"pred":"OWNED_BY","player":P},{"op":"NOT","condition":
+{"pred":"CONTROLLED_BY","player":{"players":"ALL_PLAYERS"}}}]}]}` (CR 702.16k).
+
+Seam gaps found (no consumer change was in scope):
+
+1. `TARGETING_RULE` (casting, `announce.rs`) needs `target_object` or `target_player` as a JSON
+   integer id and protection's `source_player` as an integer; a keyword macro expands a definition,
+   not an object, so it cannot know them. The step that turns a static ability of an object (or a
+   player hexproof) into a `RuleEffect` must bind `target_object`/`target_player` and resolve the
+   `source_player` selector to an id. No such step exists yet; an unbound entry is inert (it admits
+   nothing), as the unit test `req_dsl_014_unbound_targeting_rule_is_inert` shows.
+2. `TARGETING_RULE` `"quality"` is a string the host's `CastState::source_has_quality` interprets.
+   The macro writes the canonical JSON text of the quality selector there (one spelling per value);
+   the host parses it and evaluates it on the source.
+3. `HASTE_AS_THOUGH` and `DAMAGE_ASSIGNMENT` have no rule-set consumer: the attack solver reads
+   `AttackCandidate::has_haste` and the damage step `CombatantFacts::trample` from the host. The
+   RULE nodes are generated per SRS 14.7 for a later consumer; the trample fact is what is read now.
+4. VIGILANCE: there is no `ATTACK` rule kind (SRS 14.7 names `RULE{ATTACK: ...}`), so vigilance is
+   the fact only, read as `AttackCandidate::has_vigilance` (CR 702.20b, 508.1f).
+5. DEFENDER has two routes the attack solver reads: the `ATTACK_RESTRICTION` node and the
+   `has_defender` fact. `ATTACK_AS_THOUGH` `"ignore":"DEFENDER"` clears only the fact route, so a
+   host that registers the restriction makes "as though it didn't have defender" ineffective. The
+   node carries `"keyword":"DEFENDER"` (as TARGETING_RULE entries carry their keyword) so the attack
+   solver can skip it for creatures an `ATTACK_AS_THOUGH ignore DEFENDER` entry selects. Until that
+   solver change lands, a host feeds the fact route only.
+6. Attachment legality (protection CR 702.16c-d, enchant CR 702.5a/c/d): no rule kind is about
+   attachments, and the SBA registry has no 704.5m/704.5n entry yet. The nodes use `SBA_RULE` with a
+   `"rule"` discriminator (`"PROTECTION"` / `"ENCHANT"`); the attach procedures (CR 303.4j, 301.5b)
+   and the Aura target check (CR 303.4a) read the same node. A dedicated rule kind would be a
+   contract change (R2).
+7. The protection PREVENT node is a DSL REPLACEMENT ability; the replacement bus uses its own typed
+   matcher and nothing compiles a DSL replacement ability into it yet.
+8. Ward: nothing in the engine emits a `BECAME_TARGET` trigger event yet; the macro fixes its
+   fields (subject = the targeted object, `"by"` = the targeting spell or ability). The
+   `COUNTER_SPELL` executor counters only spells ("#59 FP-057 - COUNTER_SPELL: what is a spell"),
+   so countering a targeting ability needs that executor extended (CR 702.21a).
+9. EVASION entries are read through `RuleSet::entries` (any player); `BLOCK_RESTRICTION` and
+   `ATTACK_RESTRICTION` through `RuleSet::applying(kind, player)`: the instantiation step must make
+   keyword rule effects apply to every player (the tests use both players).
+10. Equip planeswalker (CR 702.6e) "as though that planeswalker were a creature" has no member on
+    `ATTACH`; the activation and attach procedures must allow it for this ability.
+
+INTIMIDATE (702.13) and LANDWALK (702.14) are not in this issue: the issue lists nineteen keywords
+and the CR has no "evergreen" category to derive a list from; both are evasion keywords left to the
+evasion family in #71-#76 on the same API.
+
+**Rationale.** The consumers fix the param keys (`attackers`, `blockers`, `blockedOnlyBy`,
+`minBlockers`, `keyword`, `sources`, `quality`, `source_player`), so the expansions reuse them; keys
+with no consumer are flat and opaque (`objects`, `assignment`, `rule`, `host`, `attachments`,
+`attachment`, `object`, `player`). Protection's PREVENT is a REPLACEMENT ability, not a fourth RULE
+node as the brief's wording suggests: no rule kind is a prevention effect, SRS 14.7 says "`PREVENT`
+replacement" and CR 615.1 makes prevention effects a kind of replacement-like continuous effect.
+DEFENDER keeps both the brief's RULE node and the fact; the tag makes the conflict fixable in the
+attack solver rather than in the macro.
+
+**Alternatives.** A per-keyword bespoke host API (rejected: R4 and SRS 14.6, the seams read rule
+kinds); storing the quality as a nested JSON value under a new key (rejected: the casting procedure
+reads only the string `quality`); a fourth STATIC RULE node of an unrelated kind for prevention
+(rejected: no kind fits); DEFENDER as the fact only (rejected: the brief requires the
+`ATTACK_RESTRICTION` node).

@@ -1,0 +1,628 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! The keyword macro registry (REQ-DSL-014, SRS 14.7): every keyword ability is defined once, as
+//! a parameterized [`KeywordMacro`] that carries its CR reference, parses its parameters from a
+//! [`KeywordInstanceAST`]'s `params` and expands into generic AST nodes (STATIC `RULE` effects,
+//! TRIGGERED, ACTIVATED and REPLACEMENT abilities) plus the engine-facing [`KeywordFacts`] the
+//! combat, damage, SBA and casting seams read.
+//!
+//! # Extension pattern
+//!
+//! A keyword family is a `register_<family>(&mut KeywordRegistry)` function that calls
+//! [`KeywordRegistry::register`] once per macro ([`register_evergreen`] is the first). Later
+//! families add their own function on the same API; a repeated id is
+//! [`KeywordError::DuplicateMacro`].
+//!
+//! # Rules (R3, R4, R12)
+//!
+//! - The registry is a `BTreeMap`: iteration and [`KeywordRegistry::ids`] are in ascending id
+//!   order. No floats, no hash containers, no I/O.
+//! - The module branches on keyword ids only (rules vocabulary, SRS 14.6), never on a card id or
+//!   name.
+//! - `params` are untrusted JSON: every parse failure is a [`KeywordError`], nothing panics.
+//!   Values are decoded by reference with the DSL's own depth-bounded decoders.
+//! - Generated abilities take the instance's [`AbilityBase`] with the ability id
+//!   `"<instance ability id>.k<N>"`, `N` counting from 0 in expansion order.
+//!
+//! The expansion shapes and parameter keys of the evergreen macros are listed in
+//! `docs/DECISIONS.md`, "#70 FP-068 — Keyword macro registry".
+
+#![deny(missing_docs)]
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use fineprint_dsl::ability::{
+    AbilityAST, AbilityBase, ActivatedAbilityAST, CostAST, KeywordInstanceAST,
+    ReplacementAbilityAST, RuleModification, StaticEffect, TriggeredAbilityAST,
+};
+use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST};
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::combat::damage::Trample;
+
+mod evergreen;
+
+#[cfg(test)]
+mod consumer_tests;
+#[cfg(test)]
+mod evergreen_tests;
+#[cfg(test)]
+mod registry_tests;
+#[cfg(test)]
+mod test_support;
+
+pub use evergreen::{EVERGREEN_IDS, register_evergreen};
+
+// ---------------------------------------------------------------------------------------------
+// Macro definitions
+// ---------------------------------------------------------------------------------------------
+
+/// The JSON shape a keyword parameter takes (REQ-DSL-014). The macro's accessors on
+/// [`KeywordArgs`] do the decoding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ParamKind {
+    /// One `CostAST` object.
+    Cost,
+    /// A non-empty JSON array of `CostAST` objects.
+    CostList,
+    /// One quality: an `ObjectSelectorAST` describing a source.
+    Quality,
+    /// A non-empty JSON array of qualities (some macros accept more forms; see the macro).
+    QualityList,
+    /// An `ObjectSelectorAST` (some macros accept more forms; see the macro).
+    Selector,
+    /// A JSON boolean.
+    Flag,
+    /// A non-negative JSON integer.
+    Count,
+}
+
+/// One parameter of a keyword macro (REQ-DSL-014).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ParamSpec {
+    /// The member name in `params`.
+    pub name: &'static str,
+    /// Its JSON shape.
+    pub kind: ParamKind,
+    /// Whether the instance must carry it.
+    pub required: bool,
+}
+
+/// How several instances of one keyword on the same object combine (REQ-DSL-014).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Multiplicity {
+    /// The keyword's own rule says "Multiple instances ... are redundant": an instance equal to
+    /// an earlier one (same keyword, same params) adds nothing.
+    Redundant,
+    /// No redundancy rule: each instance functions independently (CR 113.2c).
+    Independent,
+}
+
+/// A keyword macro (REQ-DSL-014, SRS 14.7): defined once, with its CR reference, its parameters
+/// and its expansion.
+#[derive(Clone, Copy, Debug)]
+pub struct KeywordMacro {
+    /// The vocab keyword id, `[A-Z][A-Z0-9_]*`, e.g. `"FIRST_STRIKE"`.
+    pub id: &'static str,
+    /// The CR heading text, e.g. `"First Strike"`.
+    pub name: &'static str,
+    /// The CR heading rule, e.g. `"702.7"`.
+    pub cr_ref: &'static str,
+    /// Every sub-rule the macro implements, e.g. `["702.7a", "702.7b", "702.7c", "702.7d"]`.
+    pub cr_rules: &'static [&'static str],
+    /// The parameters.
+    pub params: &'static [ParamSpec],
+    /// How several instances combine.
+    pub multiplicity: Multiplicity,
+    /// The expansion. [`KeywordRegistry::expand`] has already refused unknown and missing
+    /// parameters; the function decodes them and refuses bad values.
+    pub expand: fn(&KeywordArgs<'_>) -> Result<Expansion, KeywordError>,
+}
+
+/// Why a keyword could not be registered or expanded (REQ-DSL-014). Never a panic (R12).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeywordError {
+    /// No macro is registered under this keyword id.
+    UnknownKeyword(String),
+    /// A macro with this id is already registered.
+    DuplicateMacro(String),
+    /// A required parameter is absent.
+    MissingParam {
+        /// The keyword id.
+        keyword: String,
+        /// The parameter.
+        param: String,
+    },
+    /// The instance carries a parameter the macro does not declare.
+    UnknownParam {
+        /// The keyword id.
+        keyword: String,
+        /// The parameter.
+        param: String,
+    },
+    /// A parameter value has the wrong shape.
+    BadParam {
+        /// The keyword id.
+        keyword: String,
+        /// The parameter.
+        param: String,
+        /// What is wrong.
+        reason: String,
+    },
+}
+
+impl fmt::Display for KeywordError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            KeywordError::UnknownKeyword(k) => write!(f, "unknown keyword {k:?}"),
+            KeywordError::DuplicateMacro(k) => {
+                write!(f, "a keyword macro {k:?} is already registered")
+            }
+            KeywordError::MissingParam { keyword, param } => {
+                write!(f, "keyword {keyword}: missing parameter {param:?}")
+            }
+            KeywordError::UnknownParam { keyword, param } => {
+                write!(f, "keyword {keyword}: unknown parameter {param:?}")
+            }
+            KeywordError::BadParam {
+                keyword,
+                param,
+                reason,
+            } => write!(f, "keyword {keyword}: parameter {param:?}: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for KeywordError {}
+
+// ---------------------------------------------------------------------------------------------
+// Facts and expansions
+// ---------------------------------------------------------------------------------------------
+
+/// The keyword facts the engine seams read (REQ-DSL-014): combat damage
+/// ([`crate::combat::CombatantFacts`]), the attack solver ([`crate::combat::AttackCandidate`]),
+/// the SBA pass, lifelink and casting timing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeywordFacts {
+    /// First strike (CombatantFacts::first_strike).
+    pub first_strike: bool,
+    /// Double strike (CombatantFacts::double_strike).
+    pub double_strike: bool,
+    /// Deathtouch (CombatantFacts::deathtouch; the SBA for deathtouch damage).
+    pub deathtouch: bool,
+    /// Lifelink (the damage results of the damage events).
+    pub lifelink: bool,
+    /// Indestructible (the lethal-damage and deathtouch SBAs, destroy).
+    pub indestructible: bool,
+    /// Flash (the casting timing check).
+    pub flash: bool,
+    /// Defender (AttackCandidate::has_defender).
+    pub defender: bool,
+    /// Vigilance (AttackCandidate::has_vigilance).
+    pub vigilance: bool,
+    /// The trample variant (CombatantFacts::trample).
+    pub trample: Trample,
+}
+
+impl Default for KeywordFacts {
+    fn default() -> Self {
+        KeywordFacts {
+            first_strike: false,
+            double_strike: false,
+            deathtouch: false,
+            lifelink: false,
+            indestructible: false,
+            flash: false,
+            defender: false,
+            vigilance: false,
+            trample: Trample::None,
+        }
+    }
+}
+
+/// The rank of a trample variant for [`KeywordFacts::merge`].
+const fn trample_rank(t: Trample) -> u8 {
+    match t {
+        Trample::None => 0,
+        Trample::Trample => 1,
+        Trample::OverPlaneswalkers => 2,
+    }
+}
+
+impl KeywordFacts {
+    /// Merges `other` into `self` (REQ-DSL-014): the OR of every flag; for trample,
+    /// `OverPlaneswalkers` beats `Trample`, which beats `None`.
+    pub fn merge(&mut self, other: &KeywordFacts) {
+        self.first_strike |= other.first_strike;
+        self.double_strike |= other.double_strike;
+        self.deathtouch |= other.deathtouch;
+        self.lifelink |= other.lifelink;
+        self.indestructible |= other.indestructible;
+        self.flash |= other.flash;
+        self.defender |= other.defender;
+        self.vigilance |= other.vigilance;
+        if trample_rank(other.trample) > trample_rank(self.trample) {
+            self.trample = other.trample;
+        }
+    }
+}
+
+/// The result of expanding keyword instances (REQ-DSL-014): generic abilities and facts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Expansion {
+    /// The generated abilities, in expansion order.
+    pub abilities: Vec<AbilityAST>,
+    /// The keyword facts.
+    pub facts: KeywordFacts,
+}
+
+impl Expansion {
+    /// Every `RULE` effect of the generated STATIC abilities, in order (REQ-DSL-014).
+    #[must_use]
+    pub fn rules(&self) -> Vec<&RuleModification> {
+        self.abilities
+            .iter()
+            .filter_map(|a| match a {
+                AbilityAST::Static(s) => Some(s),
+                _ => None,
+            })
+            .flat_map(|s| s.effects.iter())
+            .filter_map(|e| match e {
+                StaticEffect::Rule(r) => Some(r),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The generated TRIGGERED abilities, in order (REQ-DSL-014).
+    #[must_use]
+    pub fn triggered(&self) -> Vec<&TriggeredAbilityAST> {
+        self.abilities
+            .iter()
+            .filter_map(|a| match a {
+                AbilityAST::Triggered(t) => Some(t),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The generated ACTIVATED abilities, in order (REQ-DSL-014).
+    #[must_use]
+    pub fn activated(&self) -> Vec<&ActivatedAbilityAST> {
+        self.abilities
+            .iter()
+            .filter_map(|a| match a {
+                AbilityAST::Activated(t) => Some(t),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The generated REPLACEMENT abilities, in order (REQ-DSL-014).
+    #[must_use]
+    pub fn replacements(&self) -> Vec<&ReplacementAbilityAST> {
+        self.abilities
+            .iter()
+            .filter_map(|a| match a {
+                AbilityAST::Replacement(t) => Some(t),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Appends `other` (its abilities after these; facts merged).
+    fn absorb(&mut self, other: Expansion) {
+        self.abilities.extend(other.abilities);
+        self.facts.merge(&other.facts);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Arguments
+// ---------------------------------------------------------------------------------------------
+
+/// The arguments of one expansion (REQ-DSL-014): the keyword instance and decoding accessors
+/// for its `params`. Every accessor returns [`KeywordError::BadParam`] for a value of the wrong
+/// shape and never panics (R12).
+#[derive(Clone, Copy, Debug)]
+pub struct KeywordArgs<'a> {
+    /// The keyword instance being expanded.
+    pub instance: &'a KeywordInstanceAST,
+}
+
+impl<'a> KeywordArgs<'a> {
+    /// The arguments for `instance` (REQ-DSL-014).
+    #[must_use]
+    pub const fn new(instance: &'a KeywordInstanceAST) -> KeywordArgs<'a> {
+        KeywordArgs { instance }
+    }
+
+    /// The keyword id of the instance.
+    #[must_use]
+    pub fn keyword(&self) -> &'a str {
+        &self.instance.keyword
+    }
+
+    /// The raw value of parameter `name`, if present.
+    #[must_use]
+    pub fn raw(&self, name: &str) -> Option<&'a Value> {
+        self.instance.params.as_ref().and_then(|p| p.get(name))
+    }
+
+    /// A [`KeywordError::BadParam`] for parameter `name`.
+    #[must_use]
+    pub fn bad(&self, name: &str, reason: impl Into<String>) -> KeywordError {
+        KeywordError::BadParam {
+            keyword: self.instance.keyword.clone(),
+            param: name.to_owned(),
+            reason: reason.into(),
+        }
+    }
+
+    /// A [`KeywordError::MissingParam`] for parameter `name`.
+    #[must_use]
+    pub fn missing(&self, name: &str) -> KeywordError {
+        KeywordError::MissingParam {
+            keyword: self.instance.keyword.clone(),
+            param: name.to_owned(),
+        }
+    }
+
+    /// Decodes `v` as a DSL value (the DSL's strict, depth-bounded decoder; by reference, so a
+    /// hostile value is never copied).
+    fn decode<T: for<'de> Deserialize<'de>>(
+        &self,
+        name: &str,
+        v: &Value,
+    ) -> Result<T, KeywordError> {
+        T::deserialize(v).map_err(|e| self.bad(name, e.to_string()))
+    }
+
+    /// Parameter `name` as a [`ParamKind::Flag`].
+    ///
+    /// # Errors
+    /// [`KeywordError::BadParam`] when present and not a boolean.
+    pub fn flag(&self, name: &str) -> Result<Option<bool>, KeywordError> {
+        match self.raw(name) {
+            None => Ok(None),
+            Some(Value::Bool(b)) => Ok(Some(*b)),
+            Some(_) => Err(self.bad(name, "must be a boolean")),
+        }
+    }
+
+    /// Parameter `name` as a [`ParamKind::Count`].
+    ///
+    /// # Errors
+    /// [`KeywordError::BadParam`] when present and not a non-negative integer.
+    pub fn count(&self, name: &str) -> Result<Option<u64>, KeywordError> {
+        match self.raw(name) {
+            None => Ok(None),
+            Some(v) => v
+                .as_u64()
+                .map(Some)
+                .ok_or_else(|| self.bad(name, "must be a non-negative integer")),
+        }
+    }
+
+    /// Parameter `name` as a [`ParamKind::Cost`].
+    ///
+    /// # Errors
+    /// [`KeywordError::BadParam`] when present and not a `CostAST` object.
+    pub fn cost(&self, name: &str) -> Result<Option<CostAST>, KeywordError> {
+        self.raw(name).map(|v| self.decode(name, v)).transpose()
+    }
+
+    /// Parameter `name` as a [`ParamKind::CostList`]: a non-empty array of `CostAST` objects.
+    /// Costs with X stay unevaluated.
+    ///
+    /// # Errors
+    /// [`KeywordError::BadParam`] when present and not a non-empty array of costs.
+    pub fn cost_list(&self, name: &str) -> Result<Option<Vec<CostAST>>, KeywordError> {
+        let Some(v) = self.raw(name) else {
+            return Ok(None);
+        };
+        let Value::Array(items) = v else {
+            return Err(self.bad(name, "must be a non-empty array of costs"));
+        };
+        if items.is_empty() {
+            return Err(self.bad(name, "must not be empty"));
+        }
+        items
+            .iter()
+            .map(|i| self.decode(name, i))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some)
+    }
+
+    /// Parameter `name` as a [`ParamKind::Selector`] or [`ParamKind::Quality`].
+    ///
+    /// # Errors
+    /// [`KeywordError::BadParam`] when present and not an `ObjectSelectorAST`.
+    pub fn selector(&self, name: &str) -> Result<Option<ObjectSelectorAST>, KeywordError> {
+        self.raw(name).map(|v| self.decode(name, v)).transpose()
+    }
+
+    /// Decodes `v` (a part of parameter `name`) as an `ObjectSelectorAST`.
+    ///
+    /// # Errors
+    /// [`KeywordError::BadParam`] when it is not one.
+    pub fn selector_of(&self, name: &str, v: &Value) -> Result<ObjectSelectorAST, KeywordError> {
+        self.decode(name, v)
+    }
+
+    /// Decodes `v` (a part of parameter `name`) as a `PlayerSelectorAST`.
+    ///
+    /// # Errors
+    /// [`KeywordError::BadParam`] when it is not one.
+    pub fn player_selector_of(
+        &self,
+        name: &str,
+        v: &Value,
+    ) -> Result<PlayerSelectorAST, KeywordError> {
+        self.decode(name, v)
+    }
+
+    /// Parameter `name` as a [`ParamKind::QualityList`]: a non-empty array of qualities
+    /// (`ObjectSelectorAST`s).
+    ///
+    /// # Errors
+    /// [`KeywordError::BadParam`] when present and not a non-empty array of selectors.
+    pub fn quality_list(&self, name: &str) -> Result<Option<Vec<ObjectSelectorAST>>, KeywordError> {
+        let Some(v) = self.raw(name) else {
+            return Ok(None);
+        };
+        let Value::Array(items) = v else {
+            return Err(self.bad(name, "must be a non-empty array of qualities"));
+        };
+        if items.is_empty() {
+            return Err(self.bad(name, "must not be empty"));
+        }
+        items
+            .iter()
+            .map(|i| self.selector_of(name, i))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some)
+    }
+
+    /// The ability id of the `n`-th generated ability: `"<instance ability id>.k<n>"`.
+    #[must_use]
+    pub fn ability_id(&self, n: usize) -> String {
+        format!("{}.k{n}", self.instance.base.ability_id)
+    }
+
+    /// The base of the `n`-th generated ability: the instance's base with
+    /// [`KeywordArgs::ability_id`].
+    #[must_use]
+    pub fn base(&self, n: usize) -> AbilityBase {
+        let mut base = self.instance.base.clone();
+        base.ability_id = self.ability_id(n);
+        base
+    }
+}
+
+/// Refuses unknown parameters (ascending name), then missing required ones (declaration order).
+fn check_declared(m: &KeywordMacro, k: &KeywordInstanceAST) -> Result<(), KeywordError> {
+    if let Some(params) = &k.params
+        && let Some(extra) = params
+            .keys()
+            .find(|name| !m.params.iter().any(|p| p.name == name.as_str()))
+    {
+        return Err(KeywordError::UnknownParam {
+            keyword: k.keyword.clone(),
+            param: extra.clone(),
+        });
+    }
+    for p in m.params.iter().filter(|p| p.required) {
+        if !k.params.as_ref().is_some_and(|ps| ps.contains_key(p.name)) {
+            return Err(KeywordError::MissingParam {
+                keyword: k.keyword.clone(),
+                param: p.name.to_owned(),
+            });
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// The registry
+// ---------------------------------------------------------------------------------------------
+
+/// The keyword macro registry (REQ-DSL-014): macros by id, in ascending id order.
+#[derive(Clone, Debug, Default)]
+pub struct KeywordRegistry {
+    macros: BTreeMap<&'static str, KeywordMacro>,
+}
+
+impl KeywordRegistry {
+    /// An empty registry (REQ-DSL-014).
+    #[must_use]
+    pub fn new() -> Self {
+        KeywordRegistry::default()
+    }
+
+    /// A registry with the evergreen macros ([`register_evergreen`]).
+    #[must_use]
+    pub fn evergreen() -> Self {
+        let mut r = KeywordRegistry::new();
+        // The evergreen ids are distinct constants, so this cannot fail on an empty registry.
+        if register_evergreen(&mut r).is_err() {
+            return KeywordRegistry::new();
+        }
+        r
+    }
+
+    /// Registers `m` (REQ-DSL-014).
+    ///
+    /// # Errors
+    /// [`KeywordError::DuplicateMacro`] when a macro with the same id is registered; the
+    /// registry is then unchanged.
+    pub fn register(&mut self, m: KeywordMacro) -> Result<(), KeywordError> {
+        if self.macros.contains_key(m.id) {
+            return Err(KeywordError::DuplicateMacro(m.id.to_owned()));
+        }
+        self.macros.insert(m.id, m);
+        Ok(())
+    }
+
+    /// The macro registered under `id`, if any.
+    #[must_use]
+    pub fn get(&self, id: &str) -> Option<&KeywordMacro> {
+        self.macros.get(id)
+    }
+
+    /// Every registered id, ascending.
+    #[must_use]
+    pub fn ids(&self) -> Vec<&'static str> {
+        self.macros.keys().copied().collect()
+    }
+
+    /// Every registered macro, in ascending id order.
+    pub fn iter(&self) -> impl Iterator<Item = &KeywordMacro> {
+        self.macros.values()
+    }
+
+    /// Expands one keyword instance (REQ-DSL-014).
+    ///
+    /// # Errors
+    /// [`KeywordError::UnknownKeyword`] for an unregistered keyword;
+    /// [`KeywordError::UnknownParam`], [`KeywordError::MissingParam`] and
+    /// [`KeywordError::BadParam`] for its parameters.
+    pub fn expand(&self, k: &KeywordInstanceAST) -> Result<Expansion, KeywordError> {
+        let m = self
+            .get(&k.keyword)
+            .ok_or_else(|| KeywordError::UnknownKeyword(k.keyword.clone()))?;
+        check_declared(m, k)?;
+        (m.expand)(&KeywordArgs::new(k))
+    }
+
+    /// Expands several keyword instances of one object (REQ-DSL-014): abilities concatenated in
+    /// input order, facts merged. For a [`Multiplicity::Redundant`] macro an instance with the
+    /// same keyword and the same params as an earlier one adds nothing (absent and empty params
+    /// are the same); [`Multiplicity::Independent`] instances always add (CR 113.2c).
+    ///
+    /// # Errors
+    /// The first error of [`KeywordRegistry::expand`], in input order.
+    pub fn expand_all(&self, ks: &[KeywordInstanceAST]) -> Result<Expansion, KeywordError> {
+        let empty = BTreeMap::new();
+        let mut seen: Vec<(&str, &BTreeMap<String, Value>)> = Vec::new();
+        let mut out = Expansion::default();
+        for k in ks {
+            let params = k.params.as_ref().unwrap_or(&empty);
+            let redundant = self
+                .get(&k.keyword)
+                .is_some_and(|m| m.multiplicity == Multiplicity::Redundant);
+            if redundant && seen.contains(&(k.keyword.as_str(), params)) {
+                continue;
+            }
+            out.absorb(self.expand(k)?);
+            if redundant {
+                seen.push((k.keyword.as_str(), params));
+            }
+        }
+        Ok(out)
+    }
+}
