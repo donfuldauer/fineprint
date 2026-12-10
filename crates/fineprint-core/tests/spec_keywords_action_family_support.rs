@@ -958,14 +958,14 @@ impl Gen {
     /// A random valid parameter set for macro `id` (E).
     pub fn valid(&mut self, id: &str) -> Option<Value> {
         let mut m = Map::new();
-        for &(name, required) in param_table(id) {
+        for &(param, required) in param_table(id) {
             if id == "DOUBLE" || id == "TRIPLE" {
                 break;
             }
             if !required && self.chance(1, 3) {
                 continue;
             }
-            let v = match name {
+            let v = match param {
                 "n" => json!(self.n()),
                 "objects" | "quality" => self.objects(),
                 "player" | "opponent" => self.player(),
@@ -986,7 +986,7 @@ impl Gen {
                 }
                 other => panic!("no generator for {other}"),
             };
-            m.insert(name.to_owned(), v);
+            m.insert(param.to_owned(), v);
         }
         if id == "DOUBLE" || id == "TRIPLE" {
             let whats: &[&str] = if id == "DOUBLE" {

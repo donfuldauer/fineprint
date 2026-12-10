@@ -402,18 +402,18 @@ fn req_dsl_014_b5_refused_selectors_are_bad_params() {
     // (macro, param, base params, decoder is a player selector?)
     let mut cases: Vec<(&str, &str, Map<String, Value>, bool)> = Vec::new();
     for id in MACROS {
-        for &(name, _) in param_table(id) {
-            let player = match name {
+        for &(param, _) in param_table(id) {
+            let player = match param {
                 "objects" | "quality" => false,
                 "player" | "opponent" => true,
                 _ => continue,
             };
             let mut base = obj(valid_params(id, 2));
-            if id == "DOUBLE" && name == "player" {
+            if id == "DOUBLE" && param == "player" {
                 // `player` belongs to the LIFE form (CR 701.10d).
                 base = obj(Some(json!({"what": "LIFE"})));
             }
-            cases.push((id, name, base, player));
+            cases.push((id, param, base, player));
         }
     }
     assert_eq!(cases.len(), 18, "selector and player params in the table");
