@@ -15113,7 +15113,10 @@ baseline CR has none).
 `coderabbitai` reviews or comments on the head, or after 15 minutes (the "has not reviewed the
 head" case of the unavailable-CodeRabbit rule). Its exit re-invokes the session. A job cancelled
 with no steps run (no runner assigned) or a transient GitHub API error gets one re-run of the
-failed jobs before anyone investigates.
+failed jobs before anyone investigates. If the re-run is also cancelled with no steps run, the
+job does not block the merge (decided by the repository owner on PR #323, after the macOS job got
+no runner on three heads in a row): it is treated as passing provided every other check on the
+head is green, and the PR comment and RUN_LOG row say so. A job that ran any step still blocks.
 
 **Rationale.** PR-activity subscriptions deliver CI failures, reviews and comments, but not CI
 turning green, and nothing delivers silence. Scheduled sessions repeatedly subscribed, ended their

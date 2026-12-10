@@ -284,7 +284,9 @@ explicitly on a gate review PR.)
    sleep-polls in a foreground loop. If CodeRabbit posts on a routine PR anyway (a person asked
    it to), its findings are accounted for under "Findings" below before merging.
 3. **Merge conditions**, all on the current head commit:
-   - every required CI check is green;
+   - every required CI check is green (a job whose every attempt, including its one re-run, was
+     cancelled with no steps run because no runner was assigned counts as passing; DECISIONS.md
+     "Process — PR wait watcher");
    - the branch is up to date with `main`;
    - the work-verifier's last result for the head is `pass`;
    - the issue is not a gate issue, or its gate review is approved (below).

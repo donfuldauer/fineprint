@@ -262,8 +262,11 @@ P7 failure policy. Three failed attempts plus one tier-up attempt → mark the i
      once (`POST actions/runs/<id>/rerun-failed-jobs`), re-arm the watcher with
      `PR_WAIT_AFTER_RERUN=1` (so it ignores the superseded attempt), and investigate only if the
      re-run fails the same way. A runner-less cancellation that repeats on the re-run is a runner
-     shortage, not a defect: leave the PR open with the watcher re-armed on the next head, and
-     say so once on the PR and to the owner (PushNotification in a scheduled session).
+     shortage, not a defect, and **does not block the merge** (owner decision, DECISIONS.md
+     "Process — PR wait watcher"): when every other check on the head is green and the job's
+     every attempt ended `cancelled` with no steps run (`GET actions/runs/<id>/jobs`: `steps`
+     empty), treat it as passing for §7, say so once on the PR, and record it in the RUN_LOG row.
+     A job that ran any step and failed, or was cancelled after starting, still blocks.
    - **Gemini / Antigravity:** run the `pr-watch` skill (`.agents/skills/pr-watch/SKILL.md`), which
      schedules non-blocking check-ins (`/schedule` or a single async background check-in), handles
      CI failures and, on a gate review PR, CodeRabbit findings, and drives the PR to completion.
