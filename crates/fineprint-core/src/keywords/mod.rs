@@ -33,6 +33,8 @@
 //! The triggered and static macros ([`register_triggers`]) are in "#74 FP-072 — Triggered and
 //! static keyword macros".
 //! The keyword actions ([`expand_action`], CR 701) are in "#75 FP-073 — Keyword actions".
+//! The remaining keyword families (`ext_a` to `ext_e`, [`KeywordRegistry::with_all`]) and the
+//! deferred list ([`DEFERRED_KEYWORDS`]) are in "#76 FP-074".
 
 #![deny(missing_docs)]
 
@@ -52,7 +54,13 @@ use crate::combat::damage::Trample;
 mod actions;
 mod combat;
 mod costs;
+mod deferred;
 mod evergreen;
+mod ext_a;
+mod ext_b;
+mod ext_c;
+mod ext_d;
+mod ext_e;
 mod payment;
 mod triggers;
 
@@ -61,11 +69,25 @@ mod actions_tests;
 #[cfg(test)]
 mod combat_tests;
 #[cfg(test)]
+mod completeness_tests;
+#[cfg(test)]
 mod consumer_tests;
 #[cfg(test)]
 mod costs_tests;
 #[cfg(test)]
+mod deferred_tests;
+#[cfg(test)]
 mod evergreen_tests;
+#[cfg(test)]
+mod ext_a_tests;
+#[cfg(test)]
+mod ext_b_tests;
+#[cfg(test)]
+mod ext_c_tests;
+#[cfg(test)]
+mod ext_d_tests;
+#[cfg(test)]
+mod ext_e_tests;
 #[cfg(test)]
 mod payment_tests;
 #[cfg(test)]
@@ -83,7 +105,13 @@ pub use costs::{
     AdditionalPayment, COST_IDS, CostChoiceError, CostKind, check_cost_choice, cost_kind,
     paid_times, record_spell_history, register_costs, was_cast_with,
 };
+pub use deferred::{DEFERRED_KEYWORDS, DeferredKeyword, deferred_keyword};
 pub use evergreen::{EVERGREEN_IDS, register_evergreen};
+pub use ext_a::{EXT_A_IDS, register_ext_a};
+pub use ext_b::{EXT_B_IDS, register_ext_b};
+pub use ext_c::{EXT_C_IDS, register_ext_c};
+pub use ext_d::{EXT_D_IDS, register_ext_d};
+pub use ext_e::{EXT_E_IDS, register_ext_e};
 pub use payment::{
     MethodUse, PAYMENT_IDS, PaymentMethod, PaymentMethodError, Pays, apply_assist, apply_method,
     method_offer, methods_of, register_payment, waterbend_portion,
@@ -656,6 +684,24 @@ impl KeywordRegistry {
         // The five families share no id, so this cannot fail on the payment registry.
         if register_triggers(&mut r).is_err() {
             return KeywordRegistry::with_payment();
+        }
+        r
+    }
+
+    /// A registry with every family: [`KeywordRegistry::with_triggers`] then [`register_ext_a`]
+    /// to [`register_ext_e`] (REQ-DSL-014). The keyword actions are not registry macros; see
+    /// [`expand_action`].
+    #[must_use]
+    pub fn with_all() -> Self {
+        let mut r = KeywordRegistry::with_triggers();
+        // The families share no id, so this cannot fail on the triggers registry.
+        let ok = register_ext_a(&mut r).is_ok()
+            && register_ext_b(&mut r).is_ok()
+            && register_ext_c(&mut r).is_ok()
+            && register_ext_d(&mut r).is_ok()
+            && register_ext_e(&mut r).is_ok();
+        if !ok {
+            return KeywordRegistry::with_triggers();
         }
         r
     }
