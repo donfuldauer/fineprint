@@ -28,6 +28,8 @@
 //!
 //! The expansion shapes and parameter keys of the evergreen macros are listed in
 //! `docs/DECISIONS.md`, "#70 FP-068 — Keyword macro registry".
+//! The payment-method macros and helpers ([`register_payment`]) are in "#73 FP-071 —
+//! Payment-method macros".
 
 #![deny(missing_docs)]
 
@@ -47,6 +49,7 @@ use crate::combat::damage::Trample;
 mod combat;
 mod costs;
 mod evergreen;
+mod payment;
 
 #[cfg(test)]
 mod combat_tests;
@@ -56,6 +59,8 @@ mod consumer_tests;
 mod costs_tests;
 #[cfg(test)]
 mod evergreen_tests;
+#[cfg(test)]
+mod payment_tests;
 #[cfg(test)]
 mod registry_tests;
 #[cfg(test)]
@@ -67,6 +72,10 @@ pub use costs::{
     paid_times, record_spell_history, register_costs, was_cast_with,
 };
 pub use evergreen::{EVERGREEN_IDS, register_evergreen};
+pub use payment::{
+    MethodUse, PAYMENT_IDS, PaymentMethod, PaymentMethodError, Pays, apply_assist, apply_method,
+    method_offer, methods_of, register_payment, waterbend_portion,
+};
 
 // ---------------------------------------------------------------------------------------------
 // Macro definitions
@@ -586,6 +595,19 @@ impl KeywordRegistry {
         // The three families share no id, so this cannot fail on the combat registry.
         if register_costs(&mut r).is_err() {
             return KeywordRegistry::with_combat();
+        }
+        r
+    }
+
+    /// A registry with the evergreen, the combat, the cost and the payment-method macros
+    /// ([`register_evergreen`], [`register_combat`], [`register_costs`] then
+    /// [`register_payment`]; REQ-DSL-014).
+    #[must_use]
+    pub fn with_payment() -> Self {
+        let mut r = KeywordRegistry::with_costs();
+        // The four families share no id, so this cannot fail on the cost registry.
+        if register_payment(&mut r).is_err() {
+            return KeywordRegistry::with_costs();
         }
         r
     }
