@@ -15129,3 +15129,76 @@ protection, and it would skip the session's post-merge steps: late-gate check, u
 claim release). `send_later` / cron check-ins only (not available in every session, and they poll
 on a fixed clock rather than ending when CI does). Waiting for a subscription event (the failure
 mode being fixed).
+
+## #73 FP-071 — Independent Tester: payment-method spec-test readings
+
+**Decision.** The spec tests in `crates/fineprint-core/tests/spec_keywords_payment_family.rs` read
+the brief as follows. (1) "Property test (proptest)" is a seeded deterministic loop over
+`Pcg64Dxsm` with fixed seeds, as the crate's other property tests are: the crate has no proptest
+dev-dependency and adding one is outside the tester's owned paths. (2) `apply_method(Assist, &[],
+..)` is not pinned (the brief puts `WrongMethod` among the per-use checks and also says empty
+`uses` returns `remaining`): the tests accept either `Ok(remaining)` or `WrongMethod(Assist)` and
+pin `WrongMethod(Assist)` only when there is at least one use. (3) Error precedence: the error of
+the first failing use, in `uses` order, is asserted exactly; within one use the exact variant is
+asserted only when a single condition holds, otherwise the error must be one of the conditions
+that hold. (4) The waterbend limit is exercised with a locked total cost whose additional cost is
+`CostBasis::free(vec![WATERBEND {6}])` (mana part `{0}`, the waterbend node among the non-mana
+items), and the portion is read back from `LockedCost::other()` with `waterbend_portion`.
+(5) The generated ability id of a redundant pair is not pinned beyond "one `.k0` ability", so only
+the count is asserted; two ASSIST instances give `p1.k0` and `p2.k0`. (6) A macro has no params
+means `KeywordMacro::params` is empty; a non-empty params map always gives `UnknownParam` naming
+one of its keys (which key is not pinned). (7) `{C}` and `{S}` are neither colored nor generic,
+so no method reduces them.
+
+**Rationale.** Each reading asserts exactly what the brief pins and no more (R10), keeps the tests
+deterministic (R3) and inside the tester's owned paths (R1).
+
+**Alternatives.** Adding proptest (outside owned paths, new dependency); pinning one reading of
+the empty-assist case (the brief does not decide it); asserting a specific key for
+`UnknownParam` with several unknown keys (not pinned).
+
+## #73 FP-071 — Payment-method macros
+
+**Decision.** (1) **Expansions.** ASSIST, CONVOKE, DELVE and IMPROVISE (`keywords/payment.rs`,
+`register_payment`, `KeywordRegistry::with_payment()` = evergreen, combat, costs, payment) take
+no parameters (any param is `UnknownParam`) and each expands into exactly one ability, k0
+(`"<instance ability id>.k0"`): a STATIC whose only effect is a RULE of kind `PAYMENT_METHOD`
+with no `cost` member and the params `keyword` (the id), `objects` `{"ref":"SELF"}`, `method`
+(the lowercase id), `changesTotalCost: false`, `timing: "AFTER_TOTAL_COST_LOCKED"`, `action`
+(`TAP` for convoke and improvise, `EXILE` for delve, `OTHER_PLAYER_PAYS` for assist),
+`objectKind` (`CREATURE`, `ARTIFACT`, `CARD_IN_OWN_GRAVEYARD`, `PLAYER`) and `pays`
+(`["COLORED","GENERIC"]` for convoke, `["GENERIC"]` otherwise). No macro sets a `KeywordFacts`
+flag or generates a cost-stage RULE (COST_*, ALT_COST_GRANT, ADDITIONAL_COST_REQUIRE). Convoke,
+improvise and delve are `Redundant` (CR 702.51d, 702.126c, 702.66c); assist is `Independent`
+(CR 702.132 has no redundancy sub-rule; the #70 registry convention). (2) **Waterbend has no
+macro.** CR 701.67 is a keyword action, already modelled as the cost node `CostAST::Waterbend`; it
+appears only as `PaymentMethod::Waterbend` and in the helpers. `waterbend_portion` gives the
+node's mana as a `ManaComponent` and the caller passes that portion (never the spell's whole mana
+part) as the `remaining` of `apply_method(Waterbend, ..)`, which is what enforces CR 701.67b.
+A waterbend mana cost that needs an announced choice (`{X}`, hybrid, Phyrexian) gives `None`: the
+helper has no choices to apply, and the host resolves such a cost itself. (3) **Strict helpers.**
+`apply_method` and `apply_assist` refuse rather than clamp: each use pays exactly one mana, so
+on success `result.total() == remaining.total() - uses.len()`. Checks: `WrongMethod(Assist)`
+first (also with empty `uses`: assist is never an object method), then per use in order
+`DuplicateObject`, `GenericOnly`, `ColorNotHeld`, `NothingToPay`; `apply_assist` returns only
+`AssistTooMuch`. The host's seam (`PayState::apply_payment_method`, #54) still clamps and rolls
+back as before. Nothing in `payment.rs` takes or returns a `LockedCost`. (4) `methods_of` reads a
+RULE's `method` label first, then its `keyword` id, so hand-written `PAYMENT_METHOD` RULEs (for
+example a waterbend one) are recognised; unknown values are skipped. (5) **Wiring outside the
+issue's owned-paths list:** `keywords/mod.rs` gains `mod payment;`, `#[cfg(test)] mod
+payment_tests;`, the `pub use payment::{..}` line, `KeywordRegistry::with_payment()` and one
+module-doc line, as in "#54 FP-052 — wiring outside the issue's owned-paths list". (6) **Property
+test** is a seeded `SplitMix64` loop (the crate has no proptest dependency; the crate's other
+property tests use the same pattern). (7) **No `.pzl` scenario:** the reference host refuses every
+priority action, so no cast can reach 601.2h from a scenario yet.
+
+**Rationale.** SRS 7.1 step 8, 14.2, 14.6 and erratum 10 make these payment methods consulted in
+601.2h that never change the total cost (CR 702.51b, 702.126b, 702.66b, 601.2f); a RULE with no
+`cost` member and `changesTotalCost: false` cannot feed the CR 601.2f calculator. Strict helpers
+give the host exact errors to surface and make the "one mana per object" invariant testable;
+clamping already lives in the seam. Modelling waterbend as the cost node it already is avoids a
+second representation.
+
+**Alternatives.** A WATERBEND keyword macro (no keyword ability exists; it is a cost). Clamping
+helpers (would hide an over-payment request). Parameterised macros (no sub-rule needs a
+parameter). Letting `apply_method(Assist, &[])` return `Ok` (inconsistent with non-empty uses).
