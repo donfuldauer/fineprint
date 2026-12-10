@@ -14432,3 +14432,19 @@ Alternatives: assert the literal "ONE CHOOSE_TARGETS request" for this degenerat
 Decision: the spec-test session procedure clones the fake before each call and panics if the call returns `Interrupt::Pending` or `Interrupt::Error` with a state (or state hash) different from the clone; rejected answers are additionally checked to leave the session's hash at the base hash and the same request pending.
 Rationale: `ChoiceSession` discards the run's state on a suspension or error, so a test that only looks at the session could not see a procedure that mutates before suspending; the brief requires "Nothing is changed in the state if a question suspends or errors".
 Alternatives: check only the session hash (cannot observe the discarded run state).
+
+## CI — auto-assign workflow trigger
+
+**Decision:** `.github/workflows/auto-assign-pr.yml` runs on `pull_request` (`opened`) instead of
+`pull_request_target`. Fork PRs, whose token is read-only under `pull_request`, are skipped with a
+log line rather than failing.
+
+**Rationale:** The repository is public, and every `pull_request_target` run of this workflow since
+2026-12-03 ended in `startup_failure` (GitHub's default policy blocks the trigger), so no PR was
+being assigned. Plan PRs come from branches in this repository, where `pull_request` gets the
+`issues`/`pull-requests: write` token the workflow declares. The same defect was found in another
+of the owner's repositories with an identical workflow.
+
+**Alternatives:** Changing the repository's Actions settings to allow `pull_request_target`
+(rejected: an owner-only setting, and it widens a privileged trigger for a convenience job).
+Deleting the workflow (rejected: assignment is still wanted for same-repository PRs).

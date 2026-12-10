@@ -6,11 +6,14 @@ name: Auto-Assign PR Author
 
 # Automatically assigns newly opened pull requests (both ready-for-review and
 # draft) to the user who opened the PR when that user is assignable in this
-# repository. Uses `pull_request_target` so the assignment works for fork PRs
-# as well; never checks out or executes PR code.
+# repository. Uses `pull_request`, not `pull_request_target`: this repository is
+# public, and GitHub's default policy blocks `pull_request_target` runs there
+# (every run since 2026-12-03 ended in `startup_failure`). Same-repository PRs
+# get the write token below; fork PRs get a read-only token, so the assignment
+# is skipped for them. Never checks out or executes PR code.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened]
 
 permissions:
@@ -34,6 +37,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           GITHUB_API_URL: ${{ github.api_url }}
         run: |
           set -euo pipefail
@@ -50,6 +54,7 @@ jobs:
           pr_number = os.environ["PR_NUMBER"]
           author = os.environ["PR_AUTHOR"].strip()
           author_type = os.environ.get("PR_AUTHOR_TYPE", "")
+          head_repo = os.environ.get("PR_HEAD_REPO", "")
           api_base = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
 
           if not author or author_type == "Bot" or author.endswith("[bot]"):
@@ -78,6 +83,9 @@ jobs:
               if exc.code == 404:
                   print(f"User {author!r} is not assignable to PR #{pr_number} in {repo}; skipping.")
                   sys.exit(0)
+              if exc.code == 403 and head_repo != repo:
+                  print(f"PR #{pr_number} is from fork {head_repo!r}; token is read-only; skipping.")
+                  sys.exit(0)
               err_body = exc.read().decode("utf-8", errors="replace")
               print(f"Failed checking assignability of {author!r}: HTTP {exc.code}: {err_body}", file=sys.stderr)
               raise
@@ -92,6 +100,9 @@ jobs:
               with urllib.request.urlopen(assign_req, timeout=30) as resp:
                   data = json.loads(resp.read().decode("utf-8"))
           except urllib.error.HTTPError as exc:
+              if exc.code == 403 and head_repo != repo:
+                  print(f"PR #{pr_number} is from fork {head_repo!r}; token is read-only; skipping.")
+                  sys.exit(0)
               err_body = exc.read().decode("utf-8", errors="replace")
               print(f"Failed assigning PR #{pr_number} to {author!r}: HTTP {exc.code}: {err_body}", file=sys.stderr)
               raise
