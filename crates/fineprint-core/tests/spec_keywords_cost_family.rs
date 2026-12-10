@@ -780,7 +780,8 @@ fn req_dsl_014_warp_hand_alternative_exile_trigger_and_permission() {
     }
 }
 
-/// REQ-DSL-014 (CR 702.170a, 702.170b, 702.170d): PLOT = a no-mana alternative cost from exile
+/// REQ-DSL-014 (CR 702.170a, 702.170b, 702.170d): PLOT = a no-mana alternative cost (no `cost`
+/// member, `withoutMana`) from exile
 /// for a plotted card (with a `specialAction` member, the plot special action), and a
 /// sorcery-timing cast permission from exile after the turn it became plotted.
 #[test]
@@ -799,9 +800,9 @@ fn req_dsl_014_plot_free_alternative_and_sorcery_permission() {
         has(&p, "timing", json!("SORCERY"), "PLOT");
         has(&p, "afterTurnBecamePlotted", json!(true), "PLOT");
         assert_round_trips(&e, "PLOT");
-        // The brief pins `cost:[]` on k0 (checked last so the rest of the skeleton is
-        // verified first).
-        has(&r, "cost", json!([]), "PLOT");
+        // Amended contract (Orchestrator, R8): no `cost` member; `withoutMana` is the free cast
+        // (the DSL refuses an empty RULE `cost`).
+        lacks(&r, "cost", "PLOT");
     }
 }
 

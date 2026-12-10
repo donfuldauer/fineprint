@@ -14945,19 +14945,14 @@ ability has no free members. (4) BLITZ k3's "graveyard-arrival event" is any of 
 `PUT_INTO_GRAVEYARD` or `ZONE_CHANGE`, with subject SELF and a non-empty ability `condition`.
 (5) `record_spell_history` with both an alternative and additional payments: the tests do not
 pin where the alternative key sits relative to the additional keys in `costs_paid` (the contract
-says only "push once"); the additional keys keep their input order. (6) PLOT k0 is asserted with
-`"cost": []` exactly as pinned, even though the DSL refuses an empty RULE `cost`
-(`fineprint_dsl::ability::RuleModification`: "RULE cost must not be empty") so a `[]` cost cannot
-also round-trip; the failing assertion is reported to the Orchestrator as a brief inconsistency,
-not weakened (R10). (7) No `.pzl` scenario: the reference scenario host refuses casting actions,
+says only "push once"); the additional keys keep their input order. (6) PLOT k0: the brief pinned `"cost": []`, which the DSL refuses (`fineprint_dsl::ability::RuleModification`: "RULE cost must not be empty"; `cost` is a reserved member) and so could not also round-trip. Resolved by the Orchestrator (R8): the DSL contract wins, no contract change; the amended pinned contract is that PLOT k0 ALT_COST_GRANT carries no `cost` member and `withoutMana: true` expresses the free cast, and the test asserts the member is absent. (7) No `.pzl` scenario: the reference scenario host refuses casting actions,
 cost-choice answers and battlefield objects with static, triggered or replacement abilities
 (`unsupported by the reference host`), so no cost keyword can be driven by the format today.
 **Rationale.** Each reading is the one most consistent with the brief's text, the existing
 registry behaviour (#70: unknown params ascending, then missing ones) and the DSL schema.
 **Alternatives.** Treating `cost` as optional (rejected: a cost keyword without its cost has no
 meaning in CR 702.27a and the other quoted rules); per-entry validation order (rejected: the
-contract lists stages); accepting an absent PLOT `cost` (rejected for the tester: it is the
-Orchestrator's call, R10).
+contract lists stages); asserting `"cost": []` for PLOT (superseded by the Orchestrator's amendment).
 
 ## #72 FP-070 — Cost keyword macros
 
