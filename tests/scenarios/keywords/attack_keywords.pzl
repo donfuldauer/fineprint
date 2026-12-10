@@ -1,0 +1,116 @@
+{
+  "pzlVersion": 1,
+  "title": "Attack keyword family: haste and vigilance creatures keep their keyword abilities",
+  "requirements": [
+    "REQ-DSL-014",
+    "REQ-TEST-001"
+  ],
+  "cr": [
+    "702.10a",
+    "702.20a",
+    "613.1f"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.haste_2_1": "bfeefeb814ab4b78d69a126809bcf49742f1c687b61e8685ea004ae74f39d52a",
+      "test.vigilance_2_3": "b18dc3501073a4ae41a9f3b534917d02590763246c1bdfa88366b68ef4b16588"
+    }
+  },
+  "prngSeed": 70,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "o1",
+      "card": "test.haste_2_1",
+      "owner": "p1",
+      "controller": "p1"
+    },
+    {
+      "id": "o2",
+      "card": "test.vigilance_2_3",
+      "owner": "p1",
+      "controller": "p1"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 2,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "chooser": "p1",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "characteristics",
+      "object": "o1",
+      "expect": {
+        "abilities": [
+          "HASTE"
+        ],
+        "power": 2,
+        "toughness": 1,
+        "controller": "p1"
+      },
+      "note": "the HASTE keyword instance is an ability of the object (REQ-DSL-014)"
+    },
+    {
+      "kind": "absent",
+      "what": "zoneMember",
+      "owner": "p1",
+      "zone": "graveyard",
+      "object": "o1",
+      "note": "the state-based actions leave it on the battlefield"
+    },
+    {
+      "kind": "characteristics",
+      "object": "o2",
+      "expect": {
+        "abilities": [
+          "VIGILANCE"
+        ],
+        "power": 2,
+        "toughness": 3,
+        "controller": "p1"
+      },
+      "note": "the VIGILANCE keyword instance is an ability of the object (REQ-DSL-014)"
+    },
+    {
+      "kind": "absent",
+      "what": "zoneMember",
+      "owner": "p1",
+      "zone": "graveyard",
+      "object": "o2",
+      "note": "the state-based actions leave it on the battlefield"
+    },
+    {
+      "kind": "pendingChoice",
+      "chooser": "p2",
+      "choiceType": "PRIORITY_ACTION",
+      "note": "priority passed to the next player"
+    }
+  ]
+}

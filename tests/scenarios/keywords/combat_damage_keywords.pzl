@@ -1,0 +1,174 @@
+{
+  "pzlVersion": 1,
+  "title": "Combat damage keyword family: first strike, deathtouch, trample and lifelink creatures keep their keyword abilities",
+  "requirements": [
+    "REQ-DSL-014",
+    "REQ-TEST-001"
+  ],
+  "cr": [
+    "702.7a",
+    "702.2a",
+    "702.19a",
+    "702.15a",
+    "613.1f"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.deathtouch_1_1": "705c478f85df22d68efbadd085dcdcd6c603df7be754d38132ecd925de6420d0",
+      "test.first_strike_2_1": "c342ffc7495f68fc3f14fe98d2695573940b2ec519c4c9e1f76698a6230063bd",
+      "test.lifelink_2_2": "e5f6e5370b0f3a381fec9a703e2a28a25e35fb3b2ce89e153ea8d76ded4b2963",
+      "test.trample_3_3": "59779917294e6e4a5afc41902c7582900299e21241fd704d60a59965d5cf207a"
+    }
+  },
+  "prngSeed": 70,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "o1",
+      "card": "test.first_strike_2_1",
+      "owner": "p1",
+      "controller": "p1"
+    },
+    {
+      "id": "o2",
+      "card": "test.deathtouch_1_1",
+      "owner": "p2",
+      "controller": "p2"
+    },
+    {
+      "id": "o3",
+      "card": "test.trample_3_3",
+      "owner": "p1",
+      "controller": "p1"
+    },
+    {
+      "id": "o4",
+      "card": "test.lifelink_2_2",
+      "owner": "p2",
+      "controller": "p2"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 2,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "chooser": "p1",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "characteristics",
+      "object": "o1",
+      "expect": {
+        "abilities": [
+          "FIRST_STRIKE"
+        ],
+        "power": 2,
+        "toughness": 1,
+        "controller": "p1"
+      },
+      "note": "the FIRST_STRIKE keyword instance is an ability of the object (REQ-DSL-014)"
+    },
+    {
+      "kind": "absent",
+      "what": "zoneMember",
+      "owner": "p1",
+      "zone": "graveyard",
+      "object": "o1",
+      "note": "the state-based actions leave it on the battlefield"
+    },
+    {
+      "kind": "characteristics",
+      "object": "o2",
+      "expect": {
+        "abilities": [
+          "DEATHTOUCH"
+        ],
+        "power": 1,
+        "toughness": 1,
+        "controller": "p2"
+      },
+      "note": "the DEATHTOUCH keyword instance is an ability of the object (REQ-DSL-014)"
+    },
+    {
+      "kind": "absent",
+      "what": "zoneMember",
+      "owner": "p2",
+      "zone": "graveyard",
+      "object": "o2",
+      "note": "the state-based actions leave it on the battlefield"
+    },
+    {
+      "kind": "characteristics",
+      "object": "o3",
+      "expect": {
+        "abilities": [
+          "TRAMPLE"
+        ],
+        "power": 3,
+        "toughness": 3,
+        "controller": "p1"
+      },
+      "note": "the TRAMPLE keyword instance is an ability of the object (REQ-DSL-014)"
+    },
+    {
+      "kind": "absent",
+      "what": "zoneMember",
+      "owner": "p1",
+      "zone": "graveyard",
+      "object": "o3",
+      "note": "the state-based actions leave it on the battlefield"
+    },
+    {
+      "kind": "characteristics",
+      "object": "o4",
+      "expect": {
+        "abilities": [
+          "LIFELINK"
+        ],
+        "power": 2,
+        "toughness": 2,
+        "controller": "p2"
+      },
+      "note": "the LIFELINK keyword instance is an ability of the object (REQ-DSL-014)"
+    },
+    {
+      "kind": "absent",
+      "what": "zoneMember",
+      "owner": "p2",
+      "zone": "graveyard",
+      "object": "o4",
+      "note": "the state-based actions leave it on the battlefield"
+    },
+    {
+      "kind": "pendingChoice",
+      "chooser": "p2",
+      "choiceType": "PRIORITY_ACTION",
+      "note": "priority passed to the next player"
+    }
+  ]
+}
