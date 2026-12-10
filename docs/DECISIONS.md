@@ -14931,3 +14931,30 @@ the engine will, instead of a second evaluator that could share a misreading; th
 follow the pinned table and the brief's "test what is pinned, mark the gap". **Alternatives.**
 Reusing #70's JSON evaluator (rejected: it lacks COMPARE, COUNT, POWER, ATTR, CONTROLS and the
 land type predicates); adding a combat-family fixture card (rejected: outside the owned paths).
+
+## #72 FP-070 — Independent Tester: cost keyword spec-test readings
+
+**Decision.** The black-box spec tests (`crates/fineprint-core/tests/spec_keywords_cost_family*.rs`)
+read the pinned contract of the #72 brief as follows. (1) `cost` is a required param of every
+macro that lists it (all but BARGAIN, CASUALTY, GIFT, SPREE), so removing it is `MissingParam`;
+IMPENDING requires both `cost` and `n`. (2) `check_cost_choice` runs each validation stage over
+all entries before the next stage (an unknown id anywhere beats NotAlternative; NotAdditional on
+any entry beats ZeroTimes on an earlier entry; ZeroTimes beats NotRepeatable). (3) "with a
+`specialAction` member" (FORETELL, PLOT) is a member of the RULE object, because a STATIC
+ability has no free members. (4) BLITZ k3's "graveyard-arrival event" is any of `DIES`,
+`PUT_INTO_GRAVEYARD` or `ZONE_CHANGE`, with subject SELF and a non-empty ability `condition`.
+(5) `record_spell_history` with both an alternative and additional payments: the tests do not
+pin where the alternative key sits relative to the additional keys in `costs_paid` (the contract
+says only "push once"); the additional keys keep their input order. (6) PLOT k0 is asserted with
+`"cost": []` exactly as pinned, even though the DSL refuses an empty RULE `cost`
+(`fineprint_dsl::ability::RuleModification`: "RULE cost must not be empty") so a `[]` cost cannot
+also round-trip; the failing assertion is reported to the Orchestrator as a brief inconsistency,
+not weakened (R10). (7) No `.pzl` scenario: the reference scenario host refuses casting actions,
+cost-choice answers and battlefield objects with static, triggered or replacement abilities
+(`unsupported by the reference host`), so no cost keyword can be driven by the format today.
+**Rationale.** Each reading is the one most consistent with the brief's text, the existing
+registry behaviour (#70: unknown params ascending, then missing ones) and the DSL schema.
+**Alternatives.** Treating `cost` as optional (rejected: a cost keyword without its cost has no
+meaning in CR 702.27a and the other quoted rules); per-entry validation order (rejected: the
+contract lists stages); accepting an absent PLOT `cost` (rejected for the tester: it is the
+Orchestrator's call, R10).
