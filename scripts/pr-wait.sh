@@ -10,6 +10,10 @@
 #   scripts/pr-wait.sh ci <pr> [max-minutes]       # every check run on the head has finished
 #   scripts/pr-wait.sh review <pr> [max-minutes]   # `coderabbitai` reviewed or commented on the head
 #
+# Arm `ci` right after `POST actions/runs/<id>/rerun-failed-jobs` with PR_WAIT_AFTER_RERUN=1: a CI
+# run that is still marked completed when the watcher starts then counts only once a newer attempt
+# of it has finished, so the watcher never reports the superseded attempt.
+#
 # Also exits when the PR is merged or closed, when its head commit changes (a push restarts CI),
 # or after max-minutes (default: ci 110, review 15). The last line is always one of:
 #   PR_WAIT ci green|red|timeout|head-moved|closed|merged pr=<n> sha=<sha> [failed=<names>]
@@ -35,6 +39,8 @@ REPO=${FINEPRINT_REPO:-donfuldauer/fineprint}
 POLL=${PR_WAIT_POLL_SECONDS:-60}
 START=$(date +%s)
 START_ISO=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+AFTER_RERUN=${PR_WAIT_AFTER_RERUN:-0}
+STALE_ATTEMPT=""
 
 pr_field() { gh api "repos/$REPO/pulls/$PR" --jq "$1" 2>/dev/null; }
 
@@ -72,10 +78,16 @@ while :; do
     # Wait for the CI workflow run to exist (a fresh push has none for a moment), for every
     # workflow run on the head to finish (a re-run reopens its run), then for every check run.
     wf=$(gh api "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" \
-      --jq '"\([.workflow_runs[] | select(.name == "CI")] | length) \([.workflow_runs[] | select(.status != "completed")] | length)"' \
-      2>/dev/null || echo "0 1")
+      --jq '"\([.workflow_runs[] | select(.name == "CI")] | length) \([.workflow_runs[] | select(.status != "completed")] | length) \([.workflow_runs[] | select(.name == "CI") | .run_attempt] | max // 0)"' \
+      2>/dev/null || echo "0 1 0")
     set -- $wf
-    if [ "$1" -gt 0 ] && [ "$2" -eq 0 ] && runs=$(check_runs) && [ -n "$runs" ] \
+    # After a re-run request, a still-completed CI run is the superseded attempt: remember its
+    # attempt number on the first poll and wait for a later one.
+    if [ "$AFTER_RERUN" = 1 ] && [ -z "$STALE_ATTEMPT" ]; then
+      if [ "$2" -eq 0 ]; then STALE_ATTEMPT=$3; else STALE_ATTEMPT=-1; fi
+    fi
+    if [ "$1" -gt 0 ] && [ "$2" -eq 0 ] && [ "$3" -gt "${STALE_ATTEMPT:--1}" ] \
+        && runs=$(check_runs) && [ -n "$runs" ] \
         && ! printf '%s\n' "$runs" | grep -qv '^completed '; then
       failed=$(printf '%s\n' "$runs" \
         | awk '$2 != "success" && $2 != "skipped" && $2 != "neutral" { $1 = ""; $2 = ""; sub(/^  /, ""); print }' \

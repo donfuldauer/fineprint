@@ -259,8 +259,11 @@ P7 failure policy. Three failed attempts plus one tier-up attempt → mark the i
      On `green`, go straight to §7.
    - **Infrastructure failures.** A job that ends `cancelled` with no steps run (no runner was
      assigned) or a transient GitHub API error is not a defect in the PR: re-run the failed jobs
-     once (`POST actions/runs/<id>/rerun-failed-jobs`), re-arm the watcher, and investigate only
-     if the re-run fails the same way.
+     once (`POST actions/runs/<id>/rerun-failed-jobs`), re-arm the watcher with
+     `PR_WAIT_AFTER_RERUN=1` (so it ignores the superseded attempt), and investigate only if the
+     re-run fails the same way. A runner-less cancellation that repeats on the re-run is a runner
+     shortage, not a defect: leave the PR open with the watcher re-armed on the next head, and
+     say so once on the PR and to the owner (PushNotification in a scheduled session).
    - **Gemini / Antigravity:** run the `pr-watch` skill (`.agents/skills/pr-watch/SKILL.md`), which
      schedules non-blocking check-ins (`/schedule` or a single async background check-in), handles
      CI failures and, on a gate review PR, CodeRabbit findings, and drives the PR to completion.
