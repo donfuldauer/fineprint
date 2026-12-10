@@ -14448,3 +14448,18 @@ of the owner's repositories with an identical workflow.
 **Alternatives:** Changing the repository's Actions settings to allow `pull_request_target`
 (rejected: an owner-only setting, and it widens a privileged trigger for a convenience job).
 Deleting the workflow (rejected: assignment is still wanted for same-repository PRs).
+
+## #67 FP-065 — attack options: S1/S2 as necessary conditions (spec tests)
+Decision: the acceptance property asserts that every creature and target `attack_options` lists is S1-eligible and S2-legal (ascending ids, players then permanents) and that every pair of every declaration `check_declaration` accepts is listed (S8: a legal declaration's `SubmitAttackers` must validate). It does not assert that every S1/S2 pair is listed: the solver may leave out a creature that no restriction-respecting declaration lets attack (observed: a "can't attack" restriction selecting every creature removes it from the options). The unit tests of items 1, 2 and 9 still pin the exact lists for hosts without restrictions.
+Rationale: S1 says "listed only if", a necessary condition; listing a creature that can never legally attack is not required by the SRS, and dropping it never hides a legal declaration (S8).
+Alternatives: assert exact equality with the structural S1/S2 lists (stronger than the brief's wording); assert only the subset direction (would not catch a solver that hides legal attacks).
+
+## #67 FP-065 — paid-tax declarations in the open band are not pinned (spec tests)
+Decision: for a declaration that needs an attack cost, the acceptance property asserts acceptance when the requirements obeyed by its cost-free attackers reach the maximum, rejection when even all its obeyed requirements stay below the maximum, and nothing in between (cost-free part below the maximum, total at or above it; about 1.4% of the enumerated declarations). That band is reported to the Orchestrator as a rules question.
+Rationale: the brief's oracle rule counts only the cost-free part, while CR 508.1d compares "the number of requirements that are being obeyed" with the cost-free maximum, which would count a requirement obeyed by a creature that pays; the brief also says not to pin "a declaration that pays a tax and thereby obeys more", and what a rule says is not the tester's call.
+Alternatives: pin the brief's literal "cost-free part" count (may encode a rules error); pin the CR reading (contradicts the brief's oracle wording).
+
+## #67 FP-065 — DECLARE_ATTACKERS validation goes through `PendingChoiceRequest::validate` (spec tests)
+Decision: test 9 wraps the payload of `declare_attackers_payload` in a `PendingChoiceRequest` (type `DECLARE_ATTACKERS`, empty enumerated options) and calls `PendingChoiceRequest::validate`.
+Rationale: the brief names `ChoicePayload::validate`, which does not exist; validation of a payload lives on the request (`choice::request`), whose `DeclareAttackers`/`SubmitAttackers` arm checks exactly the listed attackers and targets.
+Alternatives: none that compile against the public API.
