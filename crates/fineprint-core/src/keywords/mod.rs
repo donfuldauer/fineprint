@@ -44,8 +44,11 @@ use serde_json::Value;
 
 use crate::combat::damage::Trample;
 
+mod combat;
 mod evergreen;
 
+#[cfg(test)]
+mod combat_tests;
 #[cfg(test)]
 mod consumer_tests;
 #[cfg(test)]
@@ -55,6 +58,7 @@ mod registry_tests;
 #[cfg(test)]
 mod test_support;
 
+pub use combat::{COMBAT_IDS, register_combat};
 pub use evergreen::{EVERGREEN_IDS, register_evergreen};
 
 // ---------------------------------------------------------------------------------------------
@@ -551,6 +555,18 @@ impl KeywordRegistry {
         // The evergreen ids are distinct constants, so this cannot fail on an empty registry.
         if register_evergreen(&mut r).is_err() {
             return KeywordRegistry::new();
+        }
+        r
+    }
+
+    /// A registry with the evergreen and the combat macros ([`register_evergreen`] then
+    /// [`register_combat`]; REQ-DSL-014).
+    #[must_use]
+    pub fn with_combat() -> Self {
+        let mut r = KeywordRegistry::evergreen();
+        // The two families share no id, so this cannot fail on the evergreen registry.
+        if register_combat(&mut r).is_err() {
+            return KeywordRegistry::evergreen();
         }
         r
     }

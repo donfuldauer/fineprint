@@ -1,0 +1,115 @@
+{
+  "pzlVersion": 1,
+  "title": "Evasion keyword family: a shadow counter gives a vanilla creature the SHADOW keyword ability; a creature without one has none",
+  "requirements": [
+    "REQ-DSL-014",
+    "REQ-TEST-001"
+  ],
+  "cr": [
+    "122.1b",
+    "702.28a",
+    "613.1f"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.vanilla_green_2_2": "e8744f6f3091b0523468ddb9b545c8a7213bdc9828ed949e50d7ea6450b2ffa4",
+      "test.vanilla_white_1_1": "168ce6ad9b4766080ac7d9c8f678a991278faabc2ee1e4927880e05c3637dece"
+    }
+  },
+  "prngSeed": 71,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "o1",
+      "card": "test.vanilla_green_2_2",
+      "owner": "p1",
+      "controller": "p1",
+      "counters": {
+        "shadow": 1
+      }
+    },
+    {
+      "id": "o2",
+      "card": "test.vanilla_white_1_1",
+      "owner": "p2",
+      "controller": "p2"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 2,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "chooser": "p1",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "characteristics",
+      "object": "o1",
+      "expect": {
+        "abilities": [
+          "SHADOW"
+        ],
+        "power": 2,
+        "toughness": 2,
+        "controller": "p1"
+      },
+      "note": "a shadow keyword counter grants SHADOW in layer 6 (CR 122.1b, 613.1f); the SHADOW macro keys on this keyword (REQ-DSL-014)"
+    },
+    {
+      "kind": "counters",
+      "target": "o1",
+      "counter": "shadow",
+      "equals": 1
+    },
+    {
+      "kind": "characteristics",
+      "object": "o2",
+      "expect": {
+        "abilities": [],
+        "power": 1,
+        "toughness": 1,
+        "controller": "p2"
+      },
+      "note": "a creature without the counter has no keyword ability"
+    },
+    {
+      "kind": "absent",
+      "what": "zoneMember",
+      "owner": "p1",
+      "zone": "graveyard",
+      "object": "o1",
+      "note": "the state-based actions leave it on the battlefield"
+    },
+    {
+      "kind": "pendingChoice",
+      "chooser": "p2",
+      "choiceType": "PRIORITY_ACTION",
+      "note": "priority passed to the next player"
+    }
+  ]
+}

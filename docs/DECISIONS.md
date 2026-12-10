@@ -14763,3 +14763,171 @@ fixture cards, because a new library card also needs an `EXPECTED` entry in
 `crates/fineprint-dsl/tests/spec_dsl_card_library.rs`, outside the Tester's owned paths. The seam
 gaps listed above, and the consumer requests outside #70's owned paths, are carried by follow-up
 issue #315 (FP-184).
+
+## #71 FP-069 — Combat keyword macros
+
+**Decision.** `fineprint_core::keywords` gains the combat and evasion family (REQ-DSL-014) on the #70
+registry API: `register_combat(&mut KeywordRegistry) -> Result<(), KeywordError>`, `COMBAT_IDS` (15
+ids, ascending: AFFLICT, BANDING, BUSHIDO, EXALTED, FEAR, FLANKING, HORSEMANSHIP, INTIMIDATE,
+LANDWALK, MENTOR, PROVOKE, RAMPAGE, SHADOW, SKULK, TRAINING; each a RulesVocabulary keyword ability
+with the same name and heading rule) and `KeywordRegistry::with_combat()` (evergreen then combat;
+`evergreen()` is unchanged). A repeated id is `DuplicateMacro`; evergreen and combat share no id and
+compose in either order. No macro sets a `KeywordFacts` flag (`KeywordFacts` is not extended).
+
+**#71 pinned expansions** (`S` = `{"ref":"SELF"}`; `T0` = `{"ref":"TARGET","slot":0}`; `HK(X)` =
+`{"pred":"HAS_KEYWORD","keyword":"X"}`; `PUMP(sel,P,T)` = `CREATE_CONTINUOUS_EFFECT{"effects":[{"type":
+"CHAR","layer":"7c","affected":sel,"modification":{"op":"MODIFY_PT","power":P,"toughness":T}}],
+"duration":{"kind":"UNTIL_END_OF_TURN"}}` with no `lockAffectedSet` and no `isCDA`; RULE params
+shown without `type`/`kind`; a TRIGGERED ability has no `interveningIf`, `limit` or `modes`, and no
+`optional`/`targets` unless shown; `N` is the `n` param as `{"LITERAL":N}` or the integer N; `OP{...}` is the instruction object
+`{"op":"OP",...}`; checked against the canonical JSON of the expansions):
+
+| Keyword | Params | Nodes and their exact param keys | Facts | Multiplicity |
+| :--- | :--- | :--- | :--- | :--- |
+| AFFLICT (702.130) | `n` required, integer 1..=2^53-1 | k0 TRIGGERED: EVENT `BECOMES_BLOCKED`, subject S, batch `ONE_OR_MORE`; effect `[LOSE_LIFE{"player":{"ref":"DEFENDING_PLAYER"},"amount":{"LITERAL":N}}]` | none | Independent |
+| BANDING (702.22) | `bandsWithOther` optional quality (`ObjectSelectorAST`) | k0 STATIC [RULE `DAMAGE_ASSIGNMENT` `{"objects":S,"assignment":"BANDING"}`]; with the quality `{"objects":S,"assignment":"BANDS_WITH_OTHER","quality":<RFC 8785 canonical JSON text of the quality>}` | none | Redundant |
+| BUSHIDO (702.45) | `n` as AFFLICT | k0 TRIGGERED: EVENT `BLOCKS`, subject S, batch `ONE_OR_MORE`; effect `[PUMP(S,N,N)]`. k1 TRIGGERED: EVENT `BECOMES_BLOCKED`, subject S, batch `ONE_OR_MORE`; effect `[PUMP(S,N,N)]` | none | Independent |
+| EXALTED (702.83) | none | k0 TRIGGERED: EVENT `ATTACKS_ALONE`, subject `{"op":"AND","conditions":[{"pred":"IS_CREATURE"},{"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}}]}`, bind `{"object":"$exaltedAttacker"}`; effect `[PUMP({"ref":"BOUND","var":"$exaltedAttacker"},1,1)]` | none | Independent |
+| FEAR (702.36) | none | k0 STATIC [RULE `EVASION` `{"attackers":S,"blockedOnlyBy":{"op":"OR","conditions":[{"op":"AND","conditions":[{"pred":"IS_CREATURE"},{"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}}]},{"op":"AND","conditions":[{"pred":"IS_CREATURE"},{"pred":"HAS_COLOR","value":{"name":"black"}}]}]}}`] | none | Redundant |
+| FLANKING (702.25) | none | k0 TRIGGERED: EVENT `BECOMES_BLOCKED`, subject S, batch `EACH`, filters `{"by":{"op":"NOT","condition":HK(FLANKING)}}`, bind `{"by":"$flankingBlocker"}`; effect `[PUMP({"ref":"BOUND","var":"$flankingBlocker"},-1,-1)]` | none | Independent |
+| HORSEMANSHIP (702.31) | none | k0 STATIC [RULE `EVASION` `{"attackers":S,"blockedOnlyBy":HK(HORSEMANSHIP)}`] | none | Redundant |
+| INTIMIDATE (702.13) | none | k0 STATIC [RULE `EVASION` `{"attackers":S,"blockedOnlyBy":{"op":"OR","conditions":[<artifact creature as in FEAR>, SHARES(white), SHARES(blue), SHARES(black), SHARES(red), SHARES(green)]}}`], SHARES(C) = `{"op":"AND","conditions":[{"pred":"IS_CREATURE"},{"pred":"HAS_COLOR","value":{"name":C}},{"pred":"COMPARE","cmp":"GE","lhs":{"COUNT":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[{"pred":"SAME_AS","ref":"SELF"},{"pred":"HAS_COLOR","value":{"name":C}}]}},"rhs":{"LITERAL":1}}]}` (colors from `fineprint_dsl::vocab::COLOR_WORDS`, in that order) | none | Redundant |
+| LANDWALK (702.14) | `types` required, non-empty array; each element a string (a land subtype) or `{"kind":"SUBTYPE"\|"TYPE"\|"SUPERTYPE","value":<non-empty word>,"not":<bool, optional>}`; all elements describe ONE land | k0 STATIC [RULE `EVASION` `{"attackers":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[{"pred":"SAME_AS","ref":"SELF"},{"pred":"CONTROLS","selector":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[{"pred":"IS_LAND"},W1,...,Wn]},"player":{"ref":"DEFENDING_PLAYER"}}]},"blockedOnlyBy":{"op":"AND","conditions":[{"pred":"IS_CREATURE"},{"op":"NOT","condition":{"pred":"IS_CREATURE"}}]}}`], Wi = `{"pred":"HAS_SUBTYPE"\|"HAS_CARD_TYPE"\|"HAS_SUPERTYPE","value":{"name":word}}` in input order, wrapped in `{"op":"NOT","condition":Wi}` when `"not": true`. "snow swampwalk" = `[{"kind":"SUPERTYPE","value":"Snow"},{"kind":"SUBTYPE","value":"Swamp"}]`; "nonbasic landwalk" = `[{"kind":"SUPERTYPE","value":"Basic","not":true}]` | none | Redundant |
+| MENTOR (702.134) | none | k0 TRIGGERED: EVENT `ATTACKS`, subject S; targets `[{"slot":0,"min":1,"max":1,"selector":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[{"pred":"IS_CREATURE"},{"pred":"ATTACKING"},{"pred":"POWER","cmp":"LT","value":{"ATTR":{"ref":"SELF","attr":"POWER"}}}]}}]`; effect `[PUT_COUNTERS{"objects":T0,"kind":"+1/+1","count":{"LITERAL":1}}]` | none | Independent |
+| PROVOKE (702.39) | none | k0 TRIGGERED: EVENT `ATTACKS`, subject S, `optional: true`; targets `[{"slot":0,"min":1,"max":1,"selector":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[{"pred":"IS_CREATURE"},{"pred":"CONTROLLED_BY","player":{"ref":"DEFENDING_PLAYER"}}]}}]`; effect `[CREATE_CONTINUOUS_EFFECT{"effects":[{"type":"RULE","kind":"BLOCK_REQUIREMENT","blockers":T0,"attackers":S}],"duration":{"kind":"UNTIL_END_OF_COMBAT"}}, TAP_OR_UNTAP{"objects":T0,"action":"UNTAP"}]` | none | Independent |
+| RAMPAGE (702.23) | `n` as AFFLICT | k0 TRIGGERED: EVENT `BECOMES_BLOCKED`, subject S, batch `ONE_OR_MORE`, bind `{"by":"$rampageBlockers"}`; effect `[PUMP(S,X,X)]`, X = `{"MATH":{"op":"MUL","lhs":{"LITERAL":N},"rhs":{"MATH":{"op":"MAX","lhs":{"MATH":{"op":"SUB","lhs":{"COUNT":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[{"pred":"IS_CREATURE"},{"pred":"BLOCKING"},{"pred":"SAME_AS","ref":"BOUND","var":"$rampageBlockers"}]}},"rhs":{"LITERAL":1}}},"rhs":{"LITERAL":0}}}}}` (read once when the effect is created on resolution, CR 702.23b) | none | Independent |
+| SHADOW (702.28) | none | k0 STATIC [RULE `EVASION` `{"attackers":S,"blockedOnlyBy":HK(SHADOW)}`, RULE `BLOCK_RESTRICTION` `{"attackers":{"op":"NOT","condition":HK(SHADOW)},"blockers":HK(SHADOW)}`] (one STATIC, two effects, in that order) | none | Redundant |
+| SKULK (702.118) | none | k0 STATIC [RULE `EVASION` `{"attackers":S,"blockedOnlyBy":{"pred":"POWER","cmp":"LE","value":{"ATTR":{"ref":"SELF","attr":"POWER"}}}}`] | none | Redundant |
+| TRAINING (702.149) | none | k0 TRIGGERED: EVENT `ATTACKS`, subject `{"op":"AND","conditions":[{"pred":"SAME_AS","ref":"SELF"},{"pred":"COMPARE","cmp":"GE","lhs":{"COUNT":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[{"pred":"IS_CREATURE"},{"pred":"ATTACKING"},{"op":"NOT","condition":{"pred":"SAME_AS","ref":"SELF"}},{"pred":"POWER","cmp":"GT","value":{"ATTR":{"ref":"SELF","attr":"POWER"}}}]}},"rhs":{"LITERAL":1}}]}`; effect `[PUT_COUNTERS{"objects":S,"kind":"+1/+1","count":{"LITERAL":1}}]` | none | Independent |
+
+`cr_rules`: INTIMIDATE 702.13a-c; LANDWALK 702.14a-e; BANDING 702.22a, b, j, k, m; RAMPAGE 702.23a-c;
+FLANKING 702.25a-b; SHADOW 702.28a-c; HORSEMANSHIP 702.31a-c; FEAR 702.36a-c; PROVOKE 702.39a-b;
+BUSHIDO 702.45a-b; EXALTED 702.83a-b; SKULK 702.118a-c; AFFLICT 702.130a-b; MENTOR 702.134a-b;
+TRAINING 702.149a-b (702.134c and 702.149c, the "mentors" and "trains" trigger events, are not
+implemented: they belong to the abilities that trigger on them).
+
+Parameter errors: an undeclared param is `UnknownParam`; a missing `n`/`types` is `MissingParam`;
+`n` that is not an integer from 1 to 2^53 - 1 (0, negative, float, string, `null`, bool, array,
+2^53) is `BadParam`. `types` that is not a non-empty array, or an element that is not a non-empty
+string or an object with exactly the members `kind` (one of the three), `value` (non-empty string)
+and optionally `not` (bool; `null` is `BadParam`), or a word the DSL refuses (e.g. a noncharacter),
+is `BadParam` on `types`. `bandsWithOther` that is not an `ObjectSelectorAST` (`null` included) is
+`BadParam`.
+
+Trigger conventions the macros fix (the event emitters do not exist yet, see seam gap 1):
+`BECOMES_BLOCKED` has one occurrence per (attacker, blocker) pair (`BlockEvents::blocked_by`,
+CR 509.3d) with subject the attacker and field `"by"` the blocking creature; an attacker that
+becomes blocked by an effect, without a blocking creature, has an occurrence without `"by"`.
+"Becomes blocked" (CR 509.3c: once per combat even with several blockers) is that kind with batch
+`ONE_OR_MORE` (one trigger per batch); "becomes blocked by a creature" (CR 509.3d: once per
+blocker) is batch `EACH` with a `"by"` filter, which an occurrence without `"by"` never passes.
+`BLOCKS` (subject the blocker) uses `ONE_OR_MORE`, so one trigger results whether the emitter sends
+one occurrence per blocker (`BlockEvents::blocks`) or one per blocked attacker (CR 509.3a).
+
+Seam gaps (no consumer change was in scope; R2):
+
+1. No engine code emits `ATTACKS`, `ATTACKS_ALONE`, `BLOCKS` or `BECOMES_BLOCKED` trigger events:
+   `declare_blockers` hands `BlockEvents` to the host (`BlockState::queue_block_triggers`), and the
+   attack declaration has no trigger-event output. The integration that turns them into
+   `TriggerEvent`s must use the shapes above (`ATTACKS` per declared attacker, CR 508.1m, 508.2a;
+   `ATTACKS_ALONE` for the only declared attacker, CR 702.83b).
+2. Rampage: `triggers::detect` binds fields from the first matching event of a `ONE_OR_MORE` batch
+   only (`EventField` holds one value), so `$rampageBlockers` holds one blocker; the bonus needs the
+   `"by"` blocker of every matching event (the interpreter's bindings already hold a list,
+   `EvalContext::bindings: Vec<Referent>`). Consumer change: detect collects a bound field over
+   all events of a `ONE_OR_MORE` trigger. Until then a rampage bonus counts at most one blocker
+   (bonus 0). The DSL has no "blocking <reference>" predicate (that would be a DSL change, R2).
+3. CR 509.3c: "becomes blocked" by a later effect or blocker triggers only if the attacker was
+   unblocked at that time, while CR 509.3d triggers for every added blocker. With the shapes above
+   a later batch adding a blocker to an already-blocked attacker would retrigger a `ONE_OR_MORE`
+   "becomes blocked" ability. The emitter must mark such occurrences (e.g. a field saying the
+   attacker was already blocked) and the three "becomes blocked" macros then add the matching
+   filter; neither exists yet.
+4. Provoke: the RULE part of the continuous effect keeps `T0` and `S`; the step that registers a
+   resolving ability's RULE part as a `RuleEffect` must bind the target (as #70 seam gap 1) and
+   make it apply to the defending player (#70 seam gap 9).
+5. Banding: no `DamageHost` derives `banding_chooser` / `blocks_banding` from the
+   `DAMAGE_ASSIGNMENT` nodes yet (#70 seam gap 3: no rule-set consumer of `DAMAGE_ASSIGNMENT`);
+   the host must read `"assignment"` (`BANDING`, `BANDS_WITH_OTHER`) and evaluate `"quality"`
+   (canonical selector text) on the creatures, as the unit test's host does. CR 702.22b (losing
+   banding loses "bands with other") is the layer system's ability removal.
+6. Banding (D-B): band declaration (CR 508.1e, 702.22c-f) and band members becoming blocked
+   together (CR 702.22h-i) are not modelled; `// GAP:` comments name CR 508.1e and 702.22h. Follow-up
+   by the Orchestrator.
+7. The evasion selectors are evaluated by the host in the context of the entry's source: `SELF` is
+   the attacker and `DEFENDING_PLAYER` its defending player (`InterpEnv::defending_player`), as the
+   unit tests do with the real interpreter. Intimidate, skulk and landwalk needed no `"keyword"`
+   tag: COMPARE/COUNT/SAME_AS, ATTR and CONTROLS express their pair relations exactly. SHADOW's
+   `BLOCK_RESTRICTION` is read through `RuleSet::applying`, so it must apply to the defending
+   player (#70 seam gap 9).
+
+**D-A (decided).** The BANDING macro sets no lethal floor and no trample rule: CR 702.22j is an
+exception to who chooses under CR 510.1c only; `combat::damage` (#69 D5) decides what the defending
+player may assign (blockers only).
+
+**D-B (decided).** Band declaration (CR 508.1e, 702.22c-f) and band-mate blocking (CR 702.22h-i) are
+deferred as documented seam gaps, consistent with #67's scope limit.
+
+**Rationale.** The block solver already reads `EVASION` (`attackers`, `blockedOnlyBy`) and
+`BLOCK_RESTRICTION` (`attackers`, `blockers`) pair forms, so every evasion keyword is one or two
+of those entries; shadow's second sentence is a `BLOCK_RESTRICTION` without `notAlone`, i.e. a pair
+restriction on blockers with shadow against attackers without it. Every pair relation the CR states
+is expressible with existing predicates evaluated in the attacker's context (intimidate's shared
+color as five per-color tests over `COLOR_WORDS`, skulk's power comparison as `POWER LE ATTR SELF
+POWER`, landwalk's condition as `CONTROLS` with `DEFENDING_PLAYER`), so no opaque key was invented.
+Landwalk restricts the attacker only while the condition holds by putting the condition in
+`attackers` and an unsatisfiable `blockedOnlyBy` (a contradiction, independent of how a host treats
+non-creatures). A bare landwalk word is a land subtype because CR 702.14a says the word is usually
+a land type; `ParamKind::QualityList` is the closest declared kind (its doc admits other forms;
+`ParamKind` is outside the owned paths). Triggered keywords each trigger separately, hence
+`Independent`; batch `ONE_OR_MORE` versus `EACH` on one event kind gives both CR 509.3c and
+509.3d without a new event kind. Training's "and at least one other creature with greater power
+attack" is part of the trigger event, not an intervening "if" (the CR text has no "if"), so it is
+a predicate of the trigger's subject, evaluated at detection only (CR 508.2a); an
+`interveningIf` would also be rechecked on resolution. Rampage's bonus is a value expression
+inside `MODIFY_PT`, which the continuous-effect executor reads once when the effect is created,
+matching CR 702.23b; `MAX(...,0)` keeps one blocker at 0. Exalted binds the event's subject
+(`"object"`, a reserved binding) so the pump hits the lone attacker, not the exalted permanent.
+`n` stops at 2^53 - 1 because DSL integers are bounded there (a larger literal would not encode).
+
+**Alternatives.** A "keyword" tag plus opaque relation members for intimidate, skulk and landwalk
+(rejected: expressible exactly today; the brief allows tags only when not expressible); a
+`BLOCK_RESTRICTION` with `blockers: S` for shadow's second direction (rejected: the brief pins
+`HAS_KEYWORD SHADOW`, which is also the CR wording "creatures with shadow"); `NOT IS_CREATURE` as
+landwalk's empty selector (rejected: relies on blockers being creatures); training with
+`interveningIf` (rejected, above); rampage counting `BLOCKING` creatures without the binding
+(rejected: counts other attackers' blockers); a `REMEMBER`/`MEMORY` step for rampage's one-time
+read (rejected: unnecessary, the executor already reads values once); a new
+`BECOMES_BLOCKED_BY` event kind (rejected: a DSL change, R2).
+
+**Independent Tester choices (#71).** **Decision.** (1) The spec tests
+(`crates/fineprint-core/tests/spec_keywords_combat_family.rs`) evaluate every generated selector,
+predicate and value expression with the real interpreter (`fineprint_core::interp`) over a
+synthetic `InterpEnv` board (`spec_keywords_combat_family_support.rs`), not with #70's hand-written
+JSON evaluator: `SELF` is the rule entry's source and a creature's `DEFENDING_PLAYER` is the other
+player (seam gap 7). The block host's `pair_matches` reads `blockedOnlyBy` with the blocker as
+subject in the entry source's context. (2) The pinned table allows a `MODIFY_PT` amount as
+`{"LITERAL":N}` or the integer N, so the tests normalise exactly that position before comparing the
+whole canonical JSON of each TRIGGERED ability with the pinned shape; everything else is compared
+exactly. (3) Rampage's bonus is checked by evaluating the pinned X with `$rampageBlockers` bound
+to one, two and three blockers (0, N, 2N); the single-binding limit of `triggers::detect` (seam
+gap 2) and the read-once-on-resolution half of CR 702.23b are marked `// GAP:`. (4) Provoke's
+resolved `BLOCK_REQUIREMENT` is registered as a rule effect with `TARGET` slot 0 bound by the test
+host (the binding seam gap 4 assigns to the registering step) and driven through
+`check_block_declaration`. (5) Banding is driven through the real `combat_damage_step` with a
+`DamageHost` that derives `banding_chooser` / `blocks_banding` from the expansion's
+`DAMAGE_ASSIGNMENT` entries (seam gap 5), asserting the request's chooser, CR reason and
+recipients; nothing is asserted about floors under banding (D-A); band declaration and band-mate
+blocking (D-B) are a `// GAP:` note only. (6) The two `.pzl` scenarios
+(`tests/scenarios/keywords/combat_family_evasion_shadow.pzl`,
+`combat_family_triggered_exalted.pzl`) use the existing vanilla fixture cards with `shadow` and
+`exalted` keyword counters (CR 122.1b), because the fixture library has no combat-family keyword
+card and a new one needs an `EXPECTED` entry outside the Tester's owned paths; the reference host
+cannot declare blockers or run combat damage, so the evasion relations and the banding chooser are
+Rust tests instead of `.pzl` scenarios. (7) The pump order test applies two generated layer 7c
+`MODIFY_PT` amounts through the real `ContinuousEffects` / `evaluate` in both timestamp orders.
+**Rationale.** The real interpreter makes the evasion and trigger tests exercise the selectors as
+the engine will, instead of a second evaluator that could share a misreading; the other choices
+follow the pinned table and the brief's "test what is pinned, mark the gap". **Alternatives.**
+Reusing #70's JSON evaluator (rejected: it lacks COMPARE, COUNT, POWER, ATTR, CONTROLS and the
+land type predicates); adding a combat-family fixture card (rejected: outside the owned paths).
