@@ -32,6 +32,7 @@
 //! Payment-method macros".
 //! The triggered and static macros ([`register_triggers`]) are in "#74 FP-072 — Triggered and
 //! static keyword macros".
+//! The keyword actions ([`expand_action`], CR 701) are in "#75 FP-073 — Keyword actions".
 
 #![deny(missing_docs)]
 
@@ -48,12 +49,15 @@ use serde_json::Value;
 
 use crate::combat::damage::Trample;
 
+mod actions;
 mod combat;
 mod costs;
 mod evergreen;
 mod payment;
 mod triggers;
 
+#[cfg(test)]
+mod actions_tests;
 #[cfg(test)]
 mod combat_tests;
 #[cfg(test)]
@@ -71,6 +75,9 @@ mod test_support;
 #[cfg(test)]
 mod triggers_tests;
 
+pub use actions::{
+    ACTION_IDS, ACTION_MACRO_IDS, ActionImpl, ActionMacro, action_impl, action_macro, expand_action,
+};
 pub use combat::{COMBAT_IDS, register_combat};
 pub use costs::{
     AdditionalPayment, COST_IDS, CostChoiceError, CostKind, check_cost_choice, cost_kind,
@@ -105,6 +112,14 @@ pub enum ParamKind {
     Flag,
     /// A non-negative JSON integer.
     Count,
+    /// A `PlayerSelectorAST` (keyword actions, REQ-DSL-014).
+    Player,
+    /// A non-empty JSON string naming a form or a kind (keyword actions, REQ-DSL-014).
+    Name,
+    /// A `DurationAST` (keyword actions, REQ-DSL-014).
+    Duration,
+    /// A non-empty JSON array of `Instruction` objects (keyword actions, REQ-DSL-014).
+    Instructions,
 }
 
 /// One parameter of a keyword macro (REQ-DSL-014).
