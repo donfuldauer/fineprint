@@ -14755,3 +14755,11 @@ kinds); storing the quality as a nested JSON value under a new key (rejected: th
 reads only the string `quality`); a fourth STATIC RULE node of an unrelated kind for prevention
 (rejected: no kind fits); DEFENDER as the fact only (rejected: the brief requires the
 `ATTACK_RESTRICTION` node).
+
+**Independent Tester choices (#70).** An optional flag param given as `null` counts as present and
+is `BadParam`; when a params object has both unknown and missing keys, the unknown-param error comes
+first (as above). The `.pzl` scenarios in `tests/scenarios/keywords/` use only the existing keyword
+fixture cards, because a new library card also needs an `EXPECTED` entry in
+`crates/fineprint-dsl/tests/spec_dsl_card_library.rs`, outside the Tester's owned paths. The seam
+gaps listed above, and the consumer requests outside #70's owned paths, are carried by follow-up
+issue #315 (FP-184).
