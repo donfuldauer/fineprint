@@ -222,6 +222,9 @@ fn facts_merge_is_field_wise_or() {
         defender: true,
         vigilance: true,
         trample: Trample::None,
+        wither: false,
+        infect: false,
+        toxic: 0,
     };
     assert_eq!(acc, want);
     let ks: Vec<KeywordInstanceAST> = flags.iter().map(|k| bare(k)).collect();
