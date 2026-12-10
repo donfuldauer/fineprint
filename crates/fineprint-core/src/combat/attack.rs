@@ -809,7 +809,7 @@ fn txn_error(e: &TxnError) -> Interrupt {
 }
 
 /// Rolls `checkpoint` back.
-fn undo<S: AttackState>(
+pub(super) fn undo<S: PayState>(
     txn: &mut Transactions<S>,
     checkpoint: TxnId,
 ) -> Result<PayRolledBack, Interrupt> {
@@ -910,9 +910,12 @@ pub fn declare_attackers<S: AttackState>(
 }
 
 /// The payment of the attack cost, as far as [`declare_attackers`] needs it.
-enum Paid {
+pub(super) enum Paid {
+    /// The cost was paid; the checkpoint is committed.
     Done,
+    /// The cost could not be paid; the checkpoint is rolled back.
     RolledBack(PayRolledBack),
+    /// The player cancelled; the checkpoint is rolled back.
     Cancelled(PayRolledBack),
 }
 
@@ -922,7 +925,7 @@ enum Paid {
 /// (CR 734.1), recorded so they can be replayed on the caller's transactions. The record is not
 /// part of the state hash.
 #[derive(Clone)]
-struct NoCastHooks<S> {
+pub(super) struct NoCastHooks<S> {
     inner: S,
     carried: Vec<(S, S)>,
 }
@@ -1022,7 +1025,7 @@ impl<S: PayState> PayState for NoCastHooks<S> {
 
 /// Replays durable steps on `txn` as durable sub-transactions (CR 734.1), so they survive the
 /// rollback of the declaration and of any ancestor.
-fn replay_durable<S: AttackState>(
+pub(super) fn replay_durable<S: PayState>(
     txn: &mut Transactions<S>,
     steps: &[(S, S)],
 ) -> Result<(), Interrupt> {
@@ -1039,7 +1042,7 @@ fn replay_durable<S: AttackState>(
 /// the state and transfers the result to `txn`, closing `checkpoint` (innermost): committed
 /// after a payment, rolled back otherwise. Durable steps of the payment (library-touching mana
 /// activations and cost items) are replayed as durable sub-transactions in both cases.
-fn pay_attack_cost<S: AttackState>(
+pub(super) fn pay_attack_cost<S: PayState>(
     txn: &mut Transactions<S>,
     checkpoint: TxnId,
     depth: usize,
