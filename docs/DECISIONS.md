@@ -15202,3 +15202,147 @@ second representation.
 **Alternatives.** A WATERBEND keyword macro (no keyword ability exists; it is a cost). Clamping
 helpers (would hide an over-payment request). Parameterised macros (no sub-rule needs a
 parameter). Letting `apply_method(Assist, &[])` return `Ok` (inconsistent with non-empty uses).
+
+## #74 FP-072 — Independent Tester: trigger-family spec-test readings
+
+**Decision.** The spec tests in `crates/fineprint-core/tests/spec_keywords_trigger_family.rs`
+read the brief as follows. (1) "Property tests" are seeded deterministic `SplitMix64` loops with
+fixed seeds (the crate has no proptest dev-dependency). (2) "Effect contains X" is checked on the
+serialized effect: every JSON object whose `op` is one of `Instruction::NAMES`, collected in
+pre-order at any depth (so an instruction wrapped in `IF`, `MAY` or `FOR_EACH` still counts;
+selector and modification `op`s are ignored). "Contains one PUT_COUNTERS" (EVOLVE, INCREMENT)
+means exactly one such instruction. (3) CASCADE order: the first `EXILE_UNTIL` precedes the first
+`CAST_FROM`, which precedes the last `MOVE`/`PUT_ON_TOP_OR_BOTTOM`; the serialized effect names
+`LIBRARY` (702.85a: bottom of the library). (4) Counter kinds are spelt as the engine spells them
+elsewhere (`"+1/+1"`, `"-1/-1"`): every `PUT_COUNTERS` of EVOLVE, INCREMENT and MODULAR k1 uses
+`"+1/+1"` (702.100a, 702.191a, 702.43a), PERSIST's serialized ability contains `-1/-1` and
+UNDYING's `+1/+1`. (5) PROWESS's "+1/+1 until end of turn" is a `MODIFY_PT` modification whose
+`power` and `toughness` are each `1` or `{"LITERAL":1}` somewhere in the effect, plus the string
+`UNTIL_END_OF_TURN`. (6) MODULAR k1's subject is asserted to be `{"ref":"SELF"}` (702.43a "this
+permanent"), as for PERSIST and UNDYING, though the brief pins it only for those; EVOLVE,
+INCREMENT and PROWESS subjects are not asserted (not pinned). (7) "n appears" means the integer n
+occurs anywhere in the serialized node (bare or inside `{"LITERAL":n}`), and the node differs for
+n = 1, 2, 7. (8) n at u64::MAX: TOXIC must accept it (`toxic = u64::MAX`); ANNIHILATOR and MODULAR
+may either refuse it with `BadParam { param: "n" }` or expand to abilities that round-trip
+canonically, because the DSL value expressions hold only ±(2^53 − 1); 2^53 − 1 itself must be
+accepted by all three. Superseded by the Orchestrator's R8 decision: every Count param shares the
+`count_n` bound 1 ≤ n ≤ 2^53 − 1 (BUSHIDO precedent, #71), so n above 2^53 − 1 (2^53, u64::MAX)
+is `BadParam { param: "n" }` for TOXIC, ANNIHILATOR and MODULAR alike; "including u64 maximum
+for n" asks for that case to be tested, not accepted, and toxic saturation is tested through
+`KeywordFacts::merge` only. (9) AFFINITY's quality "appears" when the selector JSON passed in, or its
+DSL-normalised re-serialization, is a sub-value of the serialized ability. (10) Malformed
+qualities are checked against the DSL decoder first (a precondition), so the test only demands
+`BadParam` for JSON the DSL itself refuses. (11) R12 hostile runs also apply property (e) to every
+`Ok` expansion: an accepted hostile param must still give abilities that round-trip.
+(12) "Old facts of the earlier families unchanged" is checked by expanding every earlier-family id
+with absent params in both `with_payment()` and `with_triggers()` and requiring equal results and
+none of the new facts.
+
+**Rationale.** Each reading asserts what the brief pins without guessing member names the brief
+left open (R10), keeps the tests deterministic (R3) and stays inside the tester's owned paths (R1).
+The u64::MAX reading follows the DSL's integer bound, which the brief does not override.
+
+**Alternatives.** Only top-level effect instructions (too strict about wrappers); demanding `Ok`
+at u64::MAX for every count macro (unrepresentable in a value expression); not asserting the
+counter kind (weaker than the CR text the brief quotes).
+
+## #74 FP-072 — Triggered and static keyword macros
+
+**Decision.** (1) **Surface.** `keywords/triggers.rs` adds `TRIGGER_IDS` (AFFINITY, ANNIHILATOR,
+CASCADE, CHANGELING, DEVOID, EVOLVE, INCREMENT, INFECT, MODULAR, PERSIST, PROWESS, STORM, TOXIC,
+UNDYING, WITHER; each a RulesVocabulary keyword ability with the same name and heading rule),
+`register_triggers` and `KeywordRegistry::with_triggers()` (= `with_payment()` then
+`register_triggers`). WITHER and INFECT are `Redundant` (CR 702.80d "Multiple instances of wither
+on the same object are redundant.", 702.90f); the other thirteen are `Independent` (702.40b,
+702.41b, 702.43b, 702.85c, 702.86b, 702.100d, 702.108b, 702.191b; 702.164b sums; CHANGELING,
+DEVOID, PERSIST and UNDYING by 113.2c "If an object has multiple instances of the same ability,
+each instance functions independently."). ANNIHILATOR, MODULAR and TOXIC take a required `n`
+validated by the BUSHIDO `count_n` helper (1 to 2^53 - 1, as the brief requires; this also bounds
+TOXIC, whose `n` is only a fact); AFFINITY takes a required `quality` (`ObjectSelectorAST`).
+(2) **Wiring outside the issue's owned-paths list** (as "#73 FP-071" item 5): `keywords/mod.rs`
+gains `mod triggers;`, `#[cfg(test)] mod triggers_tests;`, the `pub use triggers::{..}` line,
+`with_triggers()`, one module-doc line and the `KeywordFacts` fields `wither: bool`,
+`infect: bool`, `toxic: u64` (default false, false, 0; `merge` ORs wither and infect and adds
+toxic with `saturating_add`, 702.164b "A creature's total toxic value is the sum of all N values
+of toxic abilities that creature has."); `registry_tests.rs` adds the three fields to the one full
+`KeywordFacts` literal.
+
+**Expansions** (`S` = `{"ref":"SELF"}`, `C` = `CONTROLLED_BY {"ref":"CONTROLLER"}`, `L` =
+`{"ref":"SOURCE_LKI"}`, `+` = `"+1/+1"`, `-` = `"-1/-1"`; every ability uses `a.base(N)`; no
+TRIGGERED has `limit` or `modes`; `optional`, `targets` and `interveningIf` only where listed):
+
+| Keyword | Nodes |
+| :--- | :--- |
+| STORM | k0 TRIGGERED `CAST` subject S; effect `[REPEAT{"times":{"MATH":{"op":"SUB","lhs":{"HISTORY":{"SPELLS_CAST_THIS_TURN":{}}},"rhs":{"LITERAL":1}}},"body":[COPY_SPELL_OR_ABILITY{"objects":S,"newTargets":true}]}]` (builder `copy_self_times(times)`, reusable by gravestorm) |
+| AFFINITY | k0 STATIC [RULE `COST_REDUCTION`, no `cost` member, params `keyword` "AFFINITY", `objects` S, `functionsIn` `["STACK"]`, `quality` (as given), `genericAmount` `{"COUNT": Q}`] with Q the quality plus C (a filter keeps its zones, default `["BATTLEFIELD"]`, count and ordering; a reference `r` becomes `{"zones":["BATTLEFIELD"],"op":"AND","conditions":[SAME_AS r, C]}`) |
+| ANNIHILATOR | k0 TRIGGERED `ATTACKS` subject S; effect `[SACRIFICE{"player":{"ref":"DEFENDING_PLAYER"},"selector":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[IS_PERMANENT, CONTROLLED_BY DEFENDING_PLAYER]},"count":{"LITERAL":N}}]` |
+| CASCADE | k0 TRIGGERED `CAST` subject S, not optional; with `LT` = `MANA_VALUE LT {"ATTR":{L,"attr":"MANA_VALUE"}}` and `X` = `SAME_AS {"ref":"REMEMBERED","key":"cascade.exiled"}`: `[EXILE_UNTIL{"objects":{"zones":["LIBRARY"],"count":{"LITERAL":1},"ordering":{"by":"ZONE_POSITION","direction":"ASC"},"op":"AND","conditions":[OWNED_BY CONTROLLER, NOT IS_LAND, LT]},"duration":{"kind":"PERMANENT"}}, CAST_FROM{"objects":{"zones":["EXILE"],"op":"AND","conditions":[X, NOT IS_LAND, LT]},"withoutPaying":true}, MOVE{"objects":{"zones":["EXILE"]} + X,"toZone":"LIBRARY","position":"BOTTOM"}]` |
+| CHANGELING | k0 STATIC [CHAR layer `4`, affected S, `{"op":"ADD_ALL_CREATURE_TYPES"}`, `isCDA` true] |
+| DEVOID | k0 STATIC [CHAR layer `5`, affected S, `{"op":"SET_COLORS","colors":[]}`, `isCDA` true] |
+| EVOLVE | k0 TRIGGERED `ENTERS` subject `AND[IS_CREATURE, C]`, bind `{"object":"$evolveCreature"}`; `interveningIf` `OR[COMPARE GT ATTR($evolveCreature, POWER) ATTR(S, POWER), same for TOUGHNESS]`; effect `[PUT_COUNTERS{S, +, 1}]` |
+| INCREMENT | k0 TRIGGERED `CAST` subject C (any spell type), bind `{"object":"$incrementSpell"}`; `interveningIf` `AND[COMPARE GE COUNT({"zones":["BATTLEFIELD"]} AND[SAME_AS SELF, IS_CREATURE]) 1, OR[COMPARE GT M ATTR(S, POWER), COMPARE GT M ATTR(S, TOUGHNESS)]]` with M = `{"HISTORY":{"MANA_SPENT_TO_CAST":{"ref":"BOUND","var":"$incrementSpell"}}}`; effect `[PUT_COUNTERS{S, +, 1}]` |
+| MODULAR | k0 REPLACEMENT `{"event":"ENTERS","affected":S}`, `replaceWith [MODIFY_EVENT {"counterKind":"+1/+1","counterCount":N}]` (the #72 "enters with" shape, unconditional); k1 TRIGGERED `DIES` subject S, `optional` true, target slot 0 (min 1, max 1) `{"zones":["BATTLEFIELD"]}` AND[IS_CREATURE, HAS_CARD_TYPE Artifact]; effect `[PUT_COUNTERS{TARGET 0, +, {"ATTR":{L,"attr":{"COUNTERS":"+1/+1"}}}}]` |
+| PERSIST / UNDYING | k0 TRIGGERED `DIES` subject S; `interveningIf` `COMPARE EQ {"ATTR":{L,"attr":{"COUNTERS":K}}} {"LITERAL":0}`; effect `[MOVE{"objects":S,"toZone":"BATTLEFIELD","underControlOf":{"ref":"OWNER"}}, PUT_COUNTERS{S, K, 1}]`; K = `-` (persist) or `+` (undying) |
+| PROWESS | k0 TRIGGERED `CAST` subject `AND[NOT IS_CREATURE, C]`; effect `[CREATE_CONTINUOUS_EFFECT{CHAR 7c MODIFY_PT +1/+1 on S, UNTIL_END_OF_TURN}]` |
+| WITHER / INFECT / TOXIC | no ability; facts `wither: true` / `infect: true` / `toxic: N` |
+
+**Rationale.** The node choices follow the #70 to #73 idioms (EXALTED's "a creature you control"
+subject and bind, the combat pump, the #72 `genericAmount` cost reduction and "enters with"
+replacement, `facts_only` for DEATHTOUCH-style keywords). "When this permanent is put into a
+graveyard from the battlefield" looks back in time (603.10a "Some zone-change triggers look back
+in time. These are leaves-the-battlefield abilities, ..."), so persist, undying and modular read
+counters from `SOURCE_LKI`, which the interpreter resolves to last known information first.
+Cascade's threshold is this spell's mana value on the stack, `SOURCE_LKI` so a countered spell
+still has one (202.3e "X is treated as the number chosen for it while the object is on the
+stack"). The CR 603.4 intervening-if rule makes evolve, increment, persist and undying check
+their conditions both when the event occurs and on resolution, which `interveningIf` expresses.
+**Inferences recorded, not CR sentences:** changeling is a layer 4 CDA and devoid a layer 5 CDA
+(from 613.1d "Layer 4: Type-changing effects are applied." and 613.1e "Layer 5: Color-changing
+effects are applied." with 613.3 "Within layers 2-6, apply effects from characteristic-defining
+abilities first"); changeling gives creature types only to an object whose types take creature
+types (from 205.3d "An object can't gain a subtype that doesn't correspond to one of that
+object's types.").
+
+**Seam gaps for the follow-up issue** (nothing below is built here):
+1. The damage-result code does not read `wither`, `infect` or `toxic` yet (120.3b, 120.3d, 120.3g;
+   120.3f lifelink still applies with infect); it must use last known information for wither and
+   infect (702.80b, 702.90d) and count one set of -1/-1 counters for a source with both.
+2. Storm and cascade need the spell-history and the resolvers for `REPEAT` of
+   `COPY_SPELL_OR_ABILITY` (707.10, 707.10c) and `CAST_FROM` without paying during resolution
+   (608.2g). Storm's count is `SPELLS_CAST_THIS_TURN - 1` evaluated on resolution; the resolver
+   must count only the spells cast before this one (a spell cast in response to the trigger must
+   not count), for example by evaluating the history as of the trigger's 601.2i. Increment needs
+   `MANA_SPENT_TO_CAST` of the bound spell recorded at 601.2i.
+3. Persist, undying and modular need the trigger resolver to read counters as last known
+   information (`SOURCE_LKI`, 603.10a) and to follow `{"ref":"SELF"}` from the battlefield object
+   to the card now in the graveyard (the "it" that returns).
+4. Modular's k0 needs the "enters with" consumer of `MODIFY_EVENT {counterKind, counterCount}`
+   on `ENTERS` (603.6d), as #72's escape and impending.
+5. Affinity needs the CR 601.2f cost calculator to read `genericAmount` (a `COUNT` evaluated at
+   cost determination) and `functionsIn: ["STACK"]`; today `casting::cost` reads only a typed
+   `PAY_MANA` cost member, as for harmonize (#72).
+6. Changeling and devoid need the layer pipeline to compile the layer 4 op
+   `ADD_ALL_CREATURE_TYPES` (no `LayerModification` says "every creature type"; it needs the
+   creature-type list of the rules vocabulary) and the layer 5 op `SET_COLORS {"colors":[]}`
+   (to `SetColors` of the empty mask), applying CDAs first within the layer (613.3) and in every
+   zone (604.3).
+7. DSL nodes that could not be expressed exactly (no DSL edit; nearest node used): (a) cascade's
+   "exile cards from the top until you exile a nonland card ..." has no instruction; `EXILE_UNTIL`
+   is a duration exile, so its `objects` names the stop card (topmost, `ZONE_POSITION ASC`, read as
+   "from the top") and `duration` is `PERMANENT`; the resolver must exile every card above it too,
+   record all of them under memory key `cascade.exiled`, check the resulting spell's mana value
+   again when casting (702.85a "if the resulting spell's mana value is less than this spell's mana
+   value"), offer the 702.85b "as you cascade" window, and order the `MOVE` to the bottom
+   randomly with the state's PRNG (R3); MOVE has no random-order member. (b) MOVE has no "with
+   counters" member, so persist and undying put the counter with a following `PUT_COUNTERS`; the
+   resolver must apply it as the permanent enters. (c) Evolve's 702.100c (a noncreature has no
+   greater power or toughness) is not in the predicate: `ATTR POWER` of a noncreature reads its
+   printed value or 0, so the resolver must treat a noncreature's power and toughness as not
+   greater. (d) The storm "before it" restriction (item 2).
+
+**Alternatives.** `REPEAT_WHILE` + `MOVE` + `REMEMBER` for cascade (closer to the text, but much
+larger and still unresolvable today; the brief names `EXILE_UNTIL`). A `MEMORY` key recorded at
+601.2i for the storm count (exact, but invents a key no resolver writes; the history query is the
+DSL's own vocabulary for spells cast this turn). Setting `functionsIn` on affinity's
+`AbilityBase` (would change the instance's base, against the "`a.base(N)`" convention). Allowing
+TOXIC `n` above 2^53 - 1 (the brief requires the shared `count_n` helper).
