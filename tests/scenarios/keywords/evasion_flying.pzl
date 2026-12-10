@@ -1,0 +1,88 @@
+{
+  "pzlVersion": 1,
+  "title": "Evasion keyword family: a flying creature keeps its FLYING keyword ability",
+  "requirements": [
+    "REQ-DSL-014",
+    "REQ-TEST-001"
+  ],
+  "cr": [
+    "702.9a",
+    "702.9b",
+    "613.1f"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.flier_2_2": "fd2d5eeeeb17df2cfc75df291119a8c5aeeabc8fc565a711c8f8d7dbf1b1c24e"
+    }
+  },
+  "prngSeed": 70,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "o1",
+      "card": "test.flier_2_2",
+      "owner": "p1",
+      "controller": "p1"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 2,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "chooser": "p1",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "characteristics",
+      "object": "o1",
+      "expect": {
+        "abilities": [
+          "FLYING"
+        ],
+        "power": 2,
+        "toughness": 2,
+        "controller": "p1"
+      },
+      "note": "the FLYING keyword instance is an ability of the object (REQ-DSL-014)"
+    },
+    {
+      "kind": "absent",
+      "what": "zoneMember",
+      "owner": "p1",
+      "zone": "graveyard",
+      "object": "o1",
+      "note": "the state-based actions leave it on the battlefield"
+    },
+    {
+      "kind": "pendingChoice",
+      "chooser": "p2",
+      "choiceType": "PRIORITY_ACTION",
+      "note": "priority passed to the next player"
+    }
+  ]
+}
