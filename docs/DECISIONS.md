@@ -14553,3 +14553,83 @@ Alternatives: none that compile against the public API.
 **Decision:** the spec tests do not pin (1) which restriction is reported when a BLOCK_RESTRICTION and an EVASION entry are both disobeyed (only the order within one kind, by application order), (2) whether `set_blocked(_, true)` and `set_blocked(_, false)` calls are interleaved by attacker id or issued in two passes (each group must be ascending and every attacker is set exactly once), and (3) which `PermanentError` `apply_blocks` returns for an unknown object (only that it errs). Under a reversed rule registration order the property test compares acceptance and the obeyed count, not the reported `BlockIllegal`. The brute-force property test enumerates every declaration of boards with at most 5 blockers and 4 attackers and at most 2^12 declarations each (5 blockers with up to 2 attackers, 4 with up to 3, 3 or fewer with up to 4). The test host's `"blockedOnlyBy"` selector is `{"ids": [...]}` (allowed blockers) or `{"pairs": [[blocker, attacker], ...]}`.
 **Rationale:** the brief fixes the failure category order and "both ascending" but not the order across kinds or between the two flag groups; the brute force has to finish in a debug test run.
 **Alternatives:** pin the implementer's order (rejected: the tester has not seen it and the brief does not fix it); enumerate 5 blockers x 4 attackers fully (rejected: 2^20 declarations per board).
+
+## #69 FP-067 — D1 second-step membership (SRS 5.2 line 269)
+**Decision:** the second combat damage step's creatures are the remaining attackers and blockers that had neither first strike nor double strike as the first step began, plus the remaining ones that have double strike now (`participants`, `DamageStep::Second`). Whether a creature dealt damage in the first step is not a criterion: a first striker that dealt nothing in the first step does not assign in the second.
+**Rationale:** CR 510.4, 702.7c, 702.4c-d (verbatim in the brief); the CR wins over the SRS 5.2 line 269 wording. The Orchestrator proposes the SRS edit (P8).
+**Alternatives:** "creatures that did not deal damage in the first step" (rejected: contradicts CR 510.4 and 702.7c).
+
+## #69 FP-067 — D2 banding chooser (SRS 5.2 line 275)
+**Decision:** an attacker blocked by a banding blocker (or a "bands with other" pair) has its damage divided by the defending player named by `DamageHost::banding_chooser`; a blocker blocking a banding attacker has its damage divided by the active player (`blocks_banding`).
+**Rationale:** CR 702.22j, 702.22k win over the SRS 5.2 line 275 wording.
+**Alternatives:** the SRS wording (rejected: contradicts the CR).
+
+## #69 FP-067 — D3 DIVIDE_VALUE minimums for combat damage
+**Decision:** combat `DIVIDE_VALUE` requests have minimum 0 per recipient for attackers and blockers; only trample sets lethal floors (and the planeswalker loyalty under trample over planeswalkers).
+**Rationale:** CR 510.1c-d say "divided as its controller chooses" with no minimum; floors come from CR 702.19b-c only. Corrects the SRS 15.3 row's "0 for blockers" to cover attackers too.
+**Alternatives:** minimum 1 per recipient as for spells (rejected: CR 601.2d is for spells, not combat).
+
+## #69 FP-067 — D4 banding changes the chooser only
+**Decision:** banding never changes the order in which creatures assign (attackers ascending, then blockers by controller in APNAP order); only the player who answers that creature's request changes. Validation groups stay per 510.1 player turn (see the grouping entry below).
+**Rationale:** CR 702.22j-k state an exception to who chooses (510.1c-d), not to the 510.1 order.
+**Alternatives:** moving banded creatures into the chooser's turn (rejected: no CR text).
+
+## #69 FP-067 — D5 banding division goes to blockers only
+**Decision:** under CR 702.22j the defending player divides the attacker's damage among the creatures blocking it only; nothing goes to the attacked player, planeswalker or battle, even if the attacker has trample. With no blocker left the normal rules apply (CR 702.19d for a trampler, nothing otherwise).
+**Rationale:** CR 702.22j: "among any creatures blocking it"; the CR does not say otherwise.
+**Alternatives:** keep trample excess available under banding (rejected: not in the CR text).
+
+## #69 FP-067 — D6 evaluation order of "other creatures being assigned"
+**Decision:** a trampler's request counts, for each blocker's lethal floor and for the planeswalker's loyalty minimum, only the damage already assigned earlier in this pass (earlier creatures in the 510.1 order, earlier players' groups included). `check_assignment` counts every other creature's assignment and is the authority (CR 510.1e). This narrows the choice: a trampler whose floor would have been smaller once a later creature's damage is counted still gets the stricter floor.
+**Rationale:** CR 702.19b; the CR does not fix an evaluation order (rules-researcher). Earlier-only floors are never looser than the final check, so a request answer that meets its minimums always passes the check (except in the D8 case).
+**Alternatives:** iterate to a fixed point over all creatures (rejected: requests would depend on answers not yet given).
+
+## #69 FP-067 — D7 a creature both attacking and blocking
+**Decision:** it assigns once per role, attacker role first; its `Assignment` entry holds both roles' pairs. `check_assignment` requires the sum to be its power once per role that has a legal recipient and every recipient to be legal for one of the roles; the trample checks apply to the attacker role.
+**Rationale:** CR 510.1a gives "each attacking creature and each blocking creature" its power; the CR is silent on a creature in both roles. The pinned `Assignment` type has one entry per creature.
+**Alternatives:** assign only as an attacker (rejected: drops a 510.1a assignment).
+
+## #69 FP-067 — D8 lethal floors are hard minimums
+**Decision:** the floors in a trample request are hard minimums (`validate_division` enforces them). When the sum of all minimums exceeds the total, every minimum is 0 and `check_assignment` forbids damage to the attacked object(s) unless every blocker has lethal damage (and, for the planeswalker's controller under trample over planeswalkers, unless the loyalty is assigned). So "skip lethal on a blocker and assign nothing beyond the blockers" is expressible only when the total is below the sum of the minimums.
+**Rationale:** SRS 15.3 / 5.2: `DIVIDE_VALUE` "SHALL carry the lethal-damage floor"; this narrows CR 702.19b ("need not assign lethal damage to all those blocking creatures") whenever the total covers every floor. Recorded for the Orchestrator's P8 SRS line.
+**Alternatives:** minimums 0 always with a post-check only (rejected: the request would not carry the floors, against SRS 15.3).
+
+## #69 FP-067 — D9 one batch per damage step; redo cap
+**Decision:** all combat damage of one damage step is dealt by ONE `DamageState::deal_combat_damage` call, sorted by (source, target), merged per (source, target), only when non-empty. An illegal player's assignment is asked again from that player's first creature at most `MAX_ASSIGNMENT_ATTEMPTS` (4) times in total; after that every request of that group takes its default answer (minimums first, the remainder to the first recipient), which is always legal, and is accepted without further asks.
+**Rationale:** SRS 5.2 "dealt simultaneously as one event", CR 510.2 "simultaneously"; the CR does not speak of batching per source. The cap keeps a misbehaving client from stalling the game (R12) and is deterministic (R3).
+**Alternatives:** one batch per source (rejected: SRS 5.2); unbounded redo (rejected: R12).
+
+## #69 FP-067 — D10 another source's deathtouch damage counts by amount
+**Decision:** damage already assigned to a blocker by another creature counts toward the trampler's lethal floor by its amount only; the other creature's deathtouch does not make it lethal for the trampler. Only the trampler's own deathtouch lowers its floor to 1.
+**Rationale:** CR 702.2c speaks of "a source with deathtouch" for the damage it assigns; CR 702.19b counts damage amounts.
+**Alternatives:** treat any deathtouch damage already assigned as lethal (rejected: not in the CR text quoted).
+
+## #69 FP-067 — D11 "as though it weren't blocked" out of scope
+**Decision:** not implemented.
+**Rationale:** no CR text (rules-researcher); it is card text, a later engine extension.
+**Alternatives:** none.
+
+## #69 FP-067 — D12 banding quality evaluation is the host's
+**Decision:** whether a blocker has banding or "bands with other [quality]" and which quality applies is decided by the host (`banding_chooser`, `blocks_banding`); in multiplayer `banding_chooser` names the banding blocker's controller.
+**Rationale:** R4 (no keyword reads in the engine procedure); the CR does not say which defending player chooses in multiplayer.
+**Alternatives:** read rule kinds here (rejected: R4 seam style of block.rs).
+
+## #69 FP-067 — DamageState is Transactional (pinned API deviation)
+**Decision:** `pub trait DamageState: DamageHost + Transactional` instead of the pinned `DamageState: DamageHost`.
+**Rationale:** `combat_damage_step` takes `&mut Transactions<S>`, which requires `S: Transactional`; a supertrait (as `BlockState: PayState`, which is `Transactional`) keeps the pinned function signature `combat_damage_step<S: DamageState>` verbatim. A host that builds a `Transactions<S>` implements `Transactional` anyway.
+**Alternatives:** an extra `+ Transactional` bound on the function only (rejected: a caller generic over `S: DamageState` would then not compile).
+
+## #69 FP-067 — validation groups and APNAP order
+**Decision:** the 510.1 sequence is: participating attackers ascending, then participating blockers grouped by controller in the order active player, `defending_players()` (duplicates dropped), then any other controller ascending; ascending id within a controller. Validation (CR 510.1e) runs per player turn: the first group is every attacker plus the active player's own blockers, then one group per other controller. Each check runs `check_assignment` over everything assigned so far (earlier groups included; more damage from others only loosens floors, so earlier groups stay legal).
+**Rationale:** CR 510.1, 510.1e ("once a player has assigned ... from each attacking or blocking creature they control"), 802.5.
+**Alternatives:** validate per creature (rejected: 510.1e checks the total assignment).
+
+## #69 FP-067 — trample over planeswalkers attacking a removed planeswalker, unblocked
+**Decision:** an unblocked attacker with trample over planeswalkers whose planeswalker was removed from combat (`Attacked::RemovedPlaneswalker`) assigns all its damage to the defending player; with plain trample or none it assigns nothing.
+**Rationale:** CR 702.19e: "if there are no blocking creatures when damage is assigned, all its damage is assigned to the defending player. This is an exception to rule 506.4c" (506.4c's unblocked case). Reported to the Orchestrator as a rules question for confirmation because the rules-researcher's note says an unblocked trampler "uses 510.1b only".
+**Alternatives:** assign nothing (rejected pending the rules answer: it ignores 702.19e's stated exception to 506.4c).
+
+## #69 FP-067 — defensive host readings
+**Decision:** an attacker counts as blocked if `is_blocked` is true or `blockers_of` reports a blocker; a creature is never its own recipient; an attacked object that is also one of the attacker's blockers is listed once, as a blocker; a blocker's recipients are only creatures that `attackers()` also lists; the request reason is the CR rule that governs the division (`CR 510.1c`, `CR 510.1d`, `CR 702.19b`, `CR 702.19c`, `CR 702.22j`, `CR 702.22k`) with the assigning creature as source; requests are public (`hidden = false`, no `reveal_to`).
+**Rationale:** R12 (host values untrusted, `DIVIDE_VALUE` recipients must be distinct); combat damage assignment is public information.
+**Alternatives:** trust `is_blocked` alone (rejected: a reported blocker with `is_blocked` false would lose its damage).

@@ -8628,6 +8628,7 @@
     "510": {
       "sha256": "bd7d730592ac362116da3e49c07da051e6aae2355f484ed7ef6a341df031cd86",
       "locations": [
+        "crates/fineprint-core/src/combat/mod.rs:9",
         "docs/SRS.md:268"
       ]
     },
@@ -8737,6 +8738,7 @@
     "511.3": {
       "sha256": "cf576eea1009a8f50a447ca885d227aff5a4eff452754def69bd71be99531da3",
       "locations": [
+        "crates/fineprint-core/src/combat/mod.rs:9",
         "docs/SRS.md:280"
       ]
     },
