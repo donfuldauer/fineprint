@@ -43,8 +43,9 @@ const fn kind(id: &'static str, cr: &'static str, timing: SpecialTiming) -> Spec
 }
 
 /// The standard kinds: CR 116.2b-k and 116.2m (there is no 116.2l; 116.2a, playing a land, is
-/// the `PLAY_LAND` response, not a special-action kind).
-const STANDARD: [SpecialActionKind; 11] = [
+/// the `PLAY_LAND` response, not a special-action kind). CR 116.2m has three kinds: `UNLOCK`
+/// (no half) and the per-half `UNLOCK_LEFT` and `UNLOCK_RIGHT`.
+const STANDARD: [SpecialActionKind; 13] = [
     // CR 116.2b: turning a face-down creature face up, any time with priority.
     kind("TURN_FACE_UP", "CR 116.2b", SpecialTiming::AnyPriority),
     // CR 116.2c: ending an effect or stopping a delayed trigger; the host does not list it when
@@ -85,10 +86,15 @@ const STANDARD: [SpecialActionKind; 11] = [
     kind("PLOT", "CR 116.2k", SpecialTiming::SorceryTiming),
     // CR 116.2m: paying an unlock cost, main phase of own turn, empty stack.
     kind("UNLOCK", "CR 116.2m", SpecialTiming::SorceryTiming),
+    // CR 116.2m, 709.5e: paying the unlock cost of the left half, then of the right half; one
+    // kind per half so that both halves of a Room can be offered at once (CR-020).
+    kind("UNLOCK_LEFT", "CR 116.2m", SpecialTiming::SorceryTiming),
+    kind("UNLOCK_RIGHT", "CR 116.2m", SpecialTiming::SorceryTiming),
 ];
 
 impl SpecialActionRegistry {
-    /// The eleven standard kinds of CR 116.2 (b-k, m), in rule order.
+    /// The thirteen standard kinds of CR 116.2 (b-k, m), in rule order; `UNLOCK_LEFT` and
+    /// `UNLOCK_RIGHT` follow `UNLOCK`.
     #[must_use]
     pub fn standard() -> SpecialActionRegistry {
         SpecialActionRegistry {

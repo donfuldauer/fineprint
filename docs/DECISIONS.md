@@ -14258,6 +14258,78 @@ Decision: a hand-delegating `Combo` (`EffectHost` + `InterpEnv` over `Host`, plu
 Rationale: the brief allows hand delegation and prefers it to dropping the wrapper tests.
 Alternatives: cover the wrappers only with the no-seam failures.
 
+## #65 FP-063 — Unlocking an unlocked half or locking a locked half is a no-op
+
+**Decision.** `unlock_half` on an already unlocked half and `lock_half` on an already locked half
+return `DoorChange { changed: false, fully_unlocked: false }` with the doors unchanged, and
+`unlock_triggers` of such a change is empty.
+**Rationale.** CR 709.5f and 709.5g say the player *chooses* a locked (unlocked) half; with no such
+half there is nothing to choose, so nothing happens. This is an inference from those rules, not CR
+text, and the code does not cite it as quoted text. It matches the pinned API in the brief.
+**Alternatives.** Report an error (the effect would then need an error path the CR never
+describes); treat the call as a change and fire triggers (contradicts CR 709.5h, which ties the
+trigger to the designation being given).
+
+## #65 FP-063 — `unlock_cost` validates with the bundled vocabulary
+
+**Decision.** `unlock_cost(def, half)` runs the full Room selection (`RoomLayout` base
+characteristics in a non-battlefield zone) with `RulesVocabulary::bundled()`, so it returns the
+same errors in the same order as `RoomLayout` (LayoutMismatch, BadFaces including the CR 709.5a
+shared type line, then Object for a type line the vocabulary rejects), and otherwise the half's
+printed mana cost.
+**Rationale.** The brief pins both the signature (no `RulesVocabulary` parameter) and the error
+set including `Object`. `bundled()` is a write-once memo of the embedded vocabulary file whose
+value depends only on those bytes, so it does not affect determinism (R3); engine code already
+uses it (`scenario/host.rs`). If it ever failed to load, only the face checks run.
+**Alternatives.** Add a `vocab` parameter (deviates from the pinned API); never return `Object`
+(contradicts the brief, as the Independent Tester's run showed).
+
+## #65 FP-063 — A negative station value adds no counters
+
+**Decision.** `station_activate` adds `max(0, value)` charge counters, where value is the tapped
+creature's power or the `power_for_station` substitute (CR 702.184c). A power of 0 adds 0.
+**Rationale.** CR 702.184a says "a number of charge counters ... equal to the tapped creature's
+power" and is silent on a negative number; a negative number of counters cannot be put on a
+permanent. This is an inference, recorded here and not cited as CR text. The activation stays
+legal (its cost, tapping the creature, is still paid).
+**Alternatives.** Refuse the activation for negative power (no CR basis); subtract counters (no CR
+basis).
+
+## #65 FP-063 — Re-exports of the layout actions
+
+**Decision.** `fineprint_core::layouts` re-exports every public item of
+`fineprint_core::layouts::actions` (types, constants and functions), in addition to the module
+being public.
+**Rationale.** The brief requires the types to be reachable from `fineprint_core::layouts`; no
+name collides with an existing `layouts` item, so re-exporting the functions too keeps both paths
+working for callers and for the Independent Tester.
+**Alternatives.** Re-export only the types (callers would need two import paths).
+
+## #65 FP-063 tester — unlock or lock of a half already in that state
+**Decision.** The tests assert that `unlock_half` on an unlocked half and `lock_half` on a locked half return `changed == false`, the doors unchanged, `fully_unlocked == false` and no trigger.
+**Rationale.** The brief fixes this as an inference from CR 709.5f-g (the player chooses a locked or unlocked half; with none to choose, nothing happens). It is not quoted CR text and no test cites it as such.
+**Alternatives.** Treat the call as an error (the brief pins a no-op `DoorChange`).
+
+## #65 FP-063 tester — negative station power adds no counters
+**Decision.** The tests assert that a negative power, or a negative substituted value, adds 0 charge counters and leaves `counters_after == counters_before`.
+**Rationale.** The brief fixes the clamp; the CR is silent on negative values, so the tests cite CR 702.184a and 702.184c only for the power and substitution behaviour.
+**Alternatives.** Subtract counters (not supported by the quoted CR text).
+
+## #65 FP-063 tester — position of the two new registry kinds
+**Decision.** `spec_actions_unlock_halves` asserts the 13 standard kinds are the original eleven in order, then `UNLOCK_LEFT`, then `UNLOCK_RIGHT`.
+**Rationale.** The brief says the new entries are appended after the existing eleven and names them in that order (Left, Right), the same order `unlockable_halves` uses.
+**Alternatives.** Assert only membership of the two kinds after index 10 (weaker than the brief's "appended").
+
+## #65 FP-063 tester — unlock_cost errors include Object
+**Decision.** `req_obj_002_unlock_cost_errors` expects `LayoutError::Object(_)` for a Room whose two halves share a type line the vocabulary rejects.
+**Rationale.** Brief U3: `unlock_cost` errors "as RoomLayout selection (LayoutMismatch, BadFaces, Object)"; `RoomLayout` rejects such a definition with `Object`.
+**Alternatives.** Expect `Ok` with the half's cost (what a selection that skips type-line validation gives; contradicts the brief's error list).
+
+## #65 FP-063 tester — shared synthetic cards
+**Decision.** The six `spec_layouts_actions_*` files include the existing `spec_layouts_composite_support.rs` with `#[path]` (read-only) and add the few extra synthetic definitions they need locally; no `tests/support/layouts_actions.rs` file.
+**Rationale.** The existing composite support already holds the synthetic Room, meld, station, preparation and mutate cards; the F5 test reuses `spec_actions_support.rs` and its `FakeHost`.
+**Alternatives.** A new shared support file (duplicates the existing builders).
+
 ## #65 FP-063 — Room halves unlock through two new special-action kinds (CR-020)
 Decision: gate 06-turn finding F5 (deferred to #65) is resolved by registering `UNLOCK_LEFT` and `UNLOCK_RIGHT` as additive special-action kinds (CR-020), landed as this separate contract-only PR (R2); `UNLOCK` and `ChoiceResponse::SpecialAction { kind, object }` stay unchanged. The code (registry entries, the `layouts::actions` mapping and the tests) lands with #65's PR.
 Rationale: a `half` field on the wire contract would be breaking (merges only between phases) and a follow-up choice after a special action has begun does not fit CR 116; two kinds keep every existing consumer unchanged and make the two halves distinct responses.

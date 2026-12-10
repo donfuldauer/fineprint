@@ -527,7 +527,7 @@ property test, `spec_mana_autotap_property.rs`, already match: its host has no l
 the facade unit FP-080 maps the session onto the preview later.
 
 ## CR-020 — SpecialActionRegistry: per-half Room unlock kinds `UNLOCK_LEFT` / `UNLOCK_RIGHT` (REQ-OBJ-002, REQ-API-002)
-Requested by: #65 FP-063 (deferred finding F5 of gate 06-turn, PR #280)   Kind: additive   Status: open
+Requested by: #65 FP-063 (deferred finding F5 of gate 06-turn, PR #280)   Kind: additive   Status: merged (#304)
 Change: `SpecialActionRegistry::standard()` registers two additional special-action kinds, `UNLOCK_LEFT` and
 `UNLOCK_RIGHT` (both "CR 116.2m" like `UNLOCK`, `SpecialTiming::SorceryTiming`); the `STANDARD` array grows
 from 11 to 13 entries, appended after the existing entries so the order of the existing eleven is unchanged. `UNLOCK`

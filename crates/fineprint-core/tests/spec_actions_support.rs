@@ -530,8 +530,9 @@ impl Rng {
     }
 }
 
-/// The eleven special-action kind ids of the registry table, in order.
-pub const KIND_IDS: [&str; 11] = [
+/// The thirteen special-action kind ids of the registry table, in order (REQ-OBJ-002, CR-020:
+/// `UNLOCK_LEFT` and `UNLOCK_RIGHT` follow `UNLOCK`).
+pub const KIND_IDS: [&str; 13] = [
     "TURN_FACE_UP",
     "END_EFFECT",
     "IGNORE_STATIC_EFFECT",
@@ -543,4 +544,6 @@ pub const KIND_IDS: [&str; 11] = [
     "TURN_CONSPIRACY_FACE_UP",
     "PLOT",
     "UNLOCK",
+    "UNLOCK_LEFT",
+    "UNLOCK_RIGHT",
 ];
