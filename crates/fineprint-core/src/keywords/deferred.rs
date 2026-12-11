@@ -36,7 +36,7 @@ pub const DEFERRED_KEYWORDS: &[DeferredKeyword] = &[
         cr_ref: "702.106",
         cr_rules: &["702.106a"],
         reason: "conspiracy cards only; CR 315.1: conspiracy cards are not used in constructed play",
-        milestone: "M3 (variants)",
+        milestone: "M3 (variants, #137 FP-135)",
     },
     // CR 702.124a.
     DeferredKeyword {
@@ -45,7 +45,7 @@ pub const DEFERRED_KEYWORDS: &[DeferredKeyword] = &[
         cr_ref: "702.124",
         cr_rules: &["702.124a"],
         reason: "modifies Commander deck construction (702.124a), not a two-player constructed rule",
-        milestone: "M3 (variants)",
+        milestone: "M2 (Commander, #127 FP-125)",
     },
     // CR 702.159a, CR 718.1.
     DeferredKeyword {
@@ -54,7 +54,7 @@ pub const DEFERRED_KEYWORDS: &[DeferredKeyword] = &[
         cr_ref: "702.159",
         cr_rules: &["702.159a", "718.1"],
         reason: "found on Attraction cards only (702.159a, 718.1)",
-        milestone: "M3 (variants)",
+        milestone: "M3 (variants, #139 FP-137)",
     },
 ];
 
