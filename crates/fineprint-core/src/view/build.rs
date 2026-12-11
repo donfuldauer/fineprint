@@ -1,0 +1,737 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Building the redacted views and the omniscient state from a [`ViewSource`] (REQ-NET-001,
+//! REQ-NET-002, REQ-CORE-004).
+//!
+//! A redacted view is built ON TOP of the projection `V(S, P)` ([`Knowledge::project`]): which
+//! objects are visible as objects, and which of them the viewer may identify, comes only from
+//! the projection's [`ZonesView`]. Engine components are then read only for objects the
+//! projection lists (public facts such as status and counters) and, for identity facts, only
+//! for objects it marks identifiable.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fineprint_base::ids::{CardId, EffectId, ObjectId, PlayerId};
+use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL};
+use fineprint_dsl::expr::ObjectSelectorAST;
+use fineprint_dsl::vocab::RulesVocabulary;
+
+use super::ids::{card_wire, effect_wire, hand_slot_wire, object_wire, player_wire};
+use super::memory::choices_of;
+use super::schema::{
+    AbilityDescriptorView, CombatStateView, DesignationValueView, EvaluatedCharacteristicsView,
+    HandEntryView, HiddenCardView, LibraryView, ObjectEntryView, OmniscientGameState,
+    OmniscientZonesView, PlayerDesignationsView, PlayerView, RedactedGameStateView,
+    RedactedZonesView, StatusView, TurnInfoView,
+};
+use super::{ViewError, ViewSource, Viewer};
+use crate::designations::{CITYS_BLESSING, INITIATIVE, MONARCH, RING_TEMPT_COUNT};
+use crate::events::{GameEvent, Outcome, Phase, Step};
+use crate::format::RULES_BASELINE;
+use crate::knowledge::{HandView, Knowledge, ObjectView, PlayerZonesView, ZonesView};
+use crate::layers::{
+    DEFAULT_LAND_PLAYS, DEFAULT_MAX_HAND_SIZE, Evaluated, LayerModification, MatchContext,
+    ObjectBase, OrderItem, evaluate, evaluate_all, evaluate_with_order, keyword_id, literal_of,
+};
+use crate::layouts::{LayoutQuery, LayoutStatus, base_characteristics};
+use crate::objects::{Characteristics, ManaValueContext};
+use crate::permanent::{AttachTarget, AttackState, AttackTarget};
+use crate::sba::{LOST_THE_GAME, SPEED};
+use crate::state::{DesignationValue, GameEnvironment, ObjectWorld};
+use crate::zones::{ZoneId, ZoneKind};
+
+/// The objects of a [`ViewSource`] as the layer system reads them (the same composition as
+/// the engine hosts' boards).
+struct Board<'a> {
+    src: &'a ViewSource<'a>,
+    vocab: Option<&'static RulesVocabulary>,
+}
+
+impl ObjectWorld for Board<'_> {
+    fn objects(&self) -> Vec<ObjectId> {
+        self.src.zones.all_object_ids()
+    }
+
+    fn base(&self, id: ObjectId) -> Option<ObjectBase> {
+        let record = self.src.zones.object(id)?;
+        let def = self.src.defs.get(&record.card)?;
+        let permanent = self.src.permanents.get(id);
+        let status = LayoutStatus {
+            flipped: permanent.is_some_and(|p| p.status().flipped),
+            ..LayoutStatus::default()
+        };
+        let kind = record.zone.kind();
+        let query = LayoutQuery::new(kind).with_status(status);
+        let characteristics = base_characteristics(def, &query, self.vocab?).ok()?;
+        let controller = match permanent {
+            Some(p) => Some(p.controller()),
+            None => record.rules_controller(),
+        };
+        Some(ObjectBase {
+            characteristics,
+            controller,
+            on_battlefield: kind == ZoneKind::Battlefield,
+        })
+    }
+
+    fn counters(&self, id: ObjectId) -> BTreeMap<String, i64> {
+        self.src
+            .events
+            .map(|e| e.markers().counters(id))
+            .unwrap_or_default()
+    }
+
+    fn attached_here(&self, id: ObjectId) -> Vec<ObjectId> {
+        self.src
+            .permanents
+            .attachments_of(AttachTarget::Permanent(id))
+    }
+
+    /// No general selector matcher exists in the engine yet (the engine hosts answer `false`
+    /// too), so a selector effect applies to nothing here.
+    fn matches(&self, _selector: &ObjectSelectorAST, _ctx: &MatchContext<'_>) -> bool {
+        false
+    }
+}
+
+/// Who the entries are built for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Audience {
+    /// The omniscient state.
+    Omniscient,
+    /// A player's view.
+    Player(PlayerId),
+    /// The spectator view.
+    Spectator,
+}
+
+/// The per-call context: the source and the layer system's results for every object.
+struct Builder<'a> {
+    src: &'a ViewSource<'a>,
+    board: Board<'a>,
+    evaluated: BTreeMap<ObjectId, Evaluated>,
+}
+
+impl<'a> Builder<'a> {
+    fn new(src: &'a ViewSource<'a>) -> Builder<'a> {
+        let board = Board {
+            src,
+            vocab: RulesVocabulary::bundled().ok(),
+        };
+        let evaluated = {
+            let env = GameEnvironment::new(src.game, &board);
+            let effects = src.game.effects();
+            // REQ-LAYER-001: one layer-major pass; one object at a time if a base is missing.
+            evaluate_all(effects, &env).unwrap_or_else(|_| {
+                src.zones
+                    .all_object_ids()
+                    .into_iter()
+                    .filter_map(|id| evaluate(effects, &env, id).ok().map(|e| (id, e)))
+                    .collect()
+            })
+        };
+        Builder {
+            src,
+            board,
+            evaluated,
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Root and players (public information only)
+    // ---------------------------------------------------------------------------------------
+
+    /// `0x` and the lowercase hex of the game state hash (REQ-NET-001).
+    fn state_hash(&self) -> String {
+        format!("0x{}", self.src.game.state_hash().to_hex())
+    }
+
+    fn rules_baseline(&self) -> String {
+        self.src
+            .format
+            .map_or_else(|| RULES_BASELINE.to_owned(), |f| f.rules_baseline.clone())
+    }
+
+    /// The first player in turn order holding the player designation `key`.
+    fn holder_of(&self, key: &str) -> Option<String> {
+        self.src
+            .game
+            .turn_order()
+            .iter()
+            .copied()
+            .find(|&p| {
+                self.src
+                    .game
+                    .player(p)
+                    .is_some_and(|s| s.designation(key).is_some())
+            })
+            .map(player_wire)
+    }
+
+    fn turn_info(&self) -> TurnInfoView {
+        let turn = self.src.game.turn();
+        TurnInfoView {
+            turn_number: turn.turn_number(),
+            active_player_id: turn.active_player().map(player_wire),
+            priority_player_id: turn.priority_player().map(player_wire),
+            phase: self.src.events.and_then(|e| e.phase()).map(phase_wire),
+            step: self.src.events.and_then(|e| e.step()).map(step_wire),
+            day_night: None,
+            monarch: self.holder_of(MONARCH),
+            initiative: self.holder_of(INITIATIVE),
+        }
+    }
+
+    fn players(&self) -> Vec<PlayerView> {
+        let game = self.src.game;
+        game.turn_order()
+            .iter()
+            .filter_map(|&p| game.player(p).map(|s| (p, s)))
+            .map(|(p, s)| {
+                let int = |key: &str| match s.designation(key) {
+                    Some(DesignationValue::Int(i)) => Some(*i),
+                    _ => None,
+                };
+                PlayerView {
+                    player_id: player_wire(p),
+                    life: s.life(),
+                    in_game: s.designation(LOST_THE_GAME).is_none(),
+                    mana_pool: Vec::new(),
+                    counters: s.counters().clone(),
+                    designations: PlayerDesignationsView {
+                        speed: int(SPEED),
+                        citys_blessing: s.designation(CITYS_BLESSING).is_some(),
+                        ring_tempt_count: int(RING_TEMPT_COUNT).unwrap_or(0),
+                    },
+                    lands_played_this_turn: None,
+                    land_plays_allowed: DEFAULT_LAND_PLAYS,
+                    max_hand_size: DEFAULT_MAX_HAND_SIZE,
+                    hand_count: count(self.src.zones.len(ZoneId::Hand(p))),
+                    library_count: count(self.src.zones.len(ZoneId::Library(p))),
+                    commander_damage_taken: BTreeMap::new(),
+                }
+            })
+            .collect()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Objects
+    // ---------------------------------------------------------------------------------------
+
+    fn def_of(&self, card: CardId) -> Option<&'a CardDefinitionDSL> {
+        self.src.defs.get(&card)
+    }
+
+    /// The turn number of `player`'s most recent turn: the current turn when they are active,
+    /// else the last `TurnBegins` of theirs in the event log; `None` if they had none.
+    fn most_recent_turn(&self, player: PlayerId) -> Option<u64> {
+        let turn = self.src.game.turn();
+        if turn.active_player() == Some(player) {
+            return Some(turn.turn_number());
+        }
+        self.src.events?.log().batches().iter().rev().find_map(|b| {
+            b.events
+                .iter()
+                .rev()
+                .find_map(|e| match (e.instance.event(), &e.outcome) {
+                    (GameEvent::TurnBegins { player: p }, Outcome::TurnBegan { turn })
+                        if *p == player =>
+                    {
+                        Some(*turn)
+                    }
+                    _ => None,
+                })
+        })
+    }
+
+    /// The effect that granted `ability` to `id` in layer 6, if one did (the last such effect
+    /// in application order).
+    fn granted_by(&self, id: ObjectId, ability: &AbilityAST) -> Option<EffectId> {
+        let env = GameEnvironment::new(self.src.game, &self.board);
+        let effects = self.src.game.effects();
+        let (_, order) = evaluate_with_order(effects, &env, id).ok()?;
+        order
+            .steps
+            .iter()
+            .rev()
+            .filter_map(|s| match &s.item {
+                OrderItem::Effect(eid) => Some(*eid),
+                OrderItem::Counter(_) => None,
+            })
+            .find(|eid| {
+                effects.get(*eid).is_some_and(
+                    |e| matches!(&e.modification, LayerModification::AddAbility(a) if a == ability),
+                )
+            })
+    }
+
+    fn abilities(
+        &self,
+        id: ObjectId,
+        evaluated: &Characteristics,
+        base: Option<&Characteristics>,
+        activatable: Option<bool>,
+    ) -> Vec<AbilityDescriptorView> {
+        evaluated
+            .abilities
+            .iter()
+            .map(|a| {
+                let b = a.base();
+                let printed = base.is_some_and(|c| c.abilities.contains(a));
+                let granted = if printed {
+                    None
+                } else {
+                    self.granted_by(id, a)
+                };
+                AbilityDescriptorView {
+                    ability_id: b.ability_id.clone(),
+                    kind: a.kind().to_owned(),
+                    text_span: b.text_span.map(|(s, e)| [s, e]),
+                    keyword: match a {
+                        AbilityAST::Keyword(k) => Some(keyword_id(&k.keyword)),
+                        _ => None,
+                    },
+                    is_activatable_now: match a {
+                        AbilityAST::Activated(_) => activatable,
+                        _ => None,
+                    },
+                    granted_by: granted.map(effect_wire),
+                }
+            })
+            .collect()
+    }
+
+    /// The evaluated characteristics of `id`, if the layer system knows it.
+    fn characteristics(
+        &self,
+        id: ObjectId,
+        on_battlefield: bool,
+        activatable: Option<bool>,
+    ) -> Option<EvaluatedCharacteristicsView> {
+        let evaluated = self.evaluated.get(&id)?;
+        let c = &evaluated.characteristics;
+        let base = self.board.base(id).map(|b| b.characteristics);
+        let pt = |chars: &Characteristics| {
+            if chars.pt_applies(on_battlefield) {
+                (
+                    chars.power.as_ref().and_then(literal_of),
+                    chars.toughness.as_ref().and_then(literal_of),
+                )
+            } else {
+                (None, None)
+            }
+        };
+        let (power, toughness) = pt(c);
+        let (base_power, base_toughness) = base.as_ref().map_or((None, None), pt);
+        let names: Vec<&str> = c.names.iter().map(String::as_str).collect();
+        Some(EvaluatedCharacteristicsView {
+            name: (!names.is_empty()).then(|| names.join(" // ")),
+            mana_cost: c.mana_cost.as_ref().map(ToString::to_string),
+            mana_value: evaluated.mana_value(ManaValueContext::OffStack),
+            colors: color_letters(c.colors.bits()),
+            card_types: c.card_types.iter().map(|t| t.to_uppercase()).collect(),
+            subtypes: c.subtypes.iter().cloned().collect(),
+            power,
+            toughness,
+            base_power,
+            base_toughness,
+            abilities: self.abilities(id, c, base.as_ref(), activatable),
+        })
+    }
+
+    /// CR 302.6, 702.10c: a creature is summoning sick unless it has haste or has been under
+    /// its controller's control continuously since their most recent turn began.
+    fn summoning_sick(&self, id: ObjectId) -> bool {
+        let Some(permanent) = self.src.permanents.get(id) else {
+            return false;
+        };
+        let Some(evaluated) = self.evaluated.get(&id) else {
+            return false;
+        };
+        let c = &evaluated.characteristics;
+        let creature = c.card_types.contains("Creature");
+        let haste = c.abilities.iter().any(|a| match a {
+            AbilityAST::Keyword(k) => keyword_id(&k.keyword) == "HASTE",
+            _ => false,
+        });
+        let continuous = self
+            .most_recent_turn(permanent.controller())
+            .is_some_and(|t| permanent.controlled_continuously_since_start_of(t));
+        creature && !haste && !continuous
+    }
+
+    /// The entry of object `id`; identity facts only when `identified`.
+    fn entry(&self, id: ObjectId, identified: bool, audience: Audience) -> Option<ObjectEntryView> {
+        let src = self.src;
+        let record = *src.zones.object(id)?;
+        let permanent = src.permanents.get(id);
+        let on_battlefield = record.zone.kind() == ZoneKind::Battlefield;
+        let controller = permanent.map_or(record.controller, |p| p.controller());
+        let status = permanent.map_or(
+            StatusView {
+                face_down: record.face_down,
+                ..StatusView::default()
+            },
+            |p| {
+                let s = p.status();
+                StatusView {
+                    tapped: s.tapped,
+                    flipped: s.flipped,
+                    face_down: s.face_down || record.face_down,
+                    phased_out: s.phased_out,
+                }
+            },
+        );
+        let combat_state = permanent.map_or_else(CombatStateView::default, |p| {
+            let combat = p.combat();
+            let attacking = match combat.attack {
+                AttackState::NotAttacking => None,
+                AttackState::Attacking(Some(AttackTarget::Player(t))) => Some(player_wire(t)),
+                AttackState::Attacking(Some(AttackTarget::Permanent(t))) => Some(object_wire(t)),
+                AttackState::Attacking(None) => Some("REMOVED".to_owned()),
+            };
+            CombatStateView {
+                blocked: attacking.as_ref().map(|_| combat.blocked),
+                attacking,
+                blocking: combat.blocking.iter().map(|&o| object_wire(o)).collect(),
+            }
+        });
+        let designations = permanent.map_or_else(BTreeMap::new, |p| {
+            p.designations()
+                .iter()
+                .map(|(k, v)| (k.clone(), designation_view(v)))
+                .collect()
+        });
+        let attachments = if on_battlefield {
+            let mut a: Vec<ObjectId> = src.permanents.attachments_of(AttachTarget::Permanent(id));
+            a.sort_unstable();
+            a.into_iter().map(object_wire).collect()
+        } else {
+            Vec::new()
+        };
+        let mut entry = ObjectEntryView {
+            object_id: object_wire(id),
+            card_id: None,
+            card_def_id: None,
+            definition_hash: None,
+            support_status: None,
+            owner_id: player_wire(record.owner),
+            controller_id: player_wire(controller),
+            evaluated_characteristics: None,
+            status,
+            summoning_sick: false,
+            designations,
+            memory: BTreeMap::new(),
+            counters: src
+                .events
+                .map(|e| e.markers().counters(id))
+                .unwrap_or_default(),
+            marked_damage: src.events.map_or(0, |e| e.markers().damage(id)),
+            combat_state,
+            attached_to: permanent.and_then(|p| p.attached_to()).map(attach_wire),
+            attachments,
+        };
+        if identified {
+            // R11: the support status is the loaded definition's, never set or upgraded here.
+            let def = self.def_of(record.card);
+            let activatable = match audience {
+                Audience::Omniscient => Some(false),
+                Audience::Player(p) if p == controller => Some(false),
+                Audience::Player(_) | Audience::Spectator => None,
+            };
+            entry.card_id = Some(card_wire(record.card));
+            entry.card_def_id = def.map(|d| d.card_def_id.clone());
+            entry.definition_hash = def.map(|d| format!("sha256:{}", d.definition_hash));
+            entry.support_status = def.map(|d| d.support_status.as_str().to_owned());
+            entry.evaluated_characteristics = self.characteristics(id, on_battlefield, activatable);
+            entry.summoning_sick = on_battlefield && self.summoning_sick(id);
+            entry.memory = src.memories.get(id).map(choices_of).unwrap_or_default();
+        }
+        Some(entry)
+    }
+
+    /// The entries of the projection's `objects`, identity iff the projection identified them.
+    fn entries(&self, objects: &[ObjectView], audience: Audience) -> Vec<ObjectEntryView> {
+        objects
+            .iter()
+            .filter_map(|o| self.entry(o.id, o.card.is_some(), audience))
+            .collect()
+    }
+
+    /// Every object of `zone` in full (omniscient).
+    fn all_entries(&self, zone: ZoneId) -> Vec<ObjectEntryView> {
+        self.src
+            .zones
+            .contents(zone)
+            .into_iter()
+            .filter_map(|id| self.entry(id, true, Audience::Omniscient))
+            .collect()
+    }
+
+    /// The sorted `cardDefId`s of `cards` (one per card; unknown definitions skipped).
+    fn def_ids(&self, cards: &BTreeSet<CardId>) -> Vec<String> {
+        let mut ids: Vec<String> = cards
+            .iter()
+            .filter_map(|c| self.def_of(*c).map(|d| d.card_def_id.clone()))
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Redacted zones
+    // ---------------------------------------------------------------------------------------
+
+    /// The hand of `owner` in a redacted view.
+    fn hand(&self, owner: PlayerId, view: &HandView, audience: Audience) -> Vec<HandEntryView> {
+        match view {
+            HandView::Own(objects) => self
+                .entries(objects, audience)
+                .into_iter()
+                .map(|e| HandEntryView::Visible(Box::new(e)))
+                .collect(),
+            HandView::Opponent { count, known_cards } => {
+                // Identified cards first (sorted by cardDefId), then the hidden ones: the order
+                // carries nothing beyond the projection's set knowledge.
+                let known = self.def_ids(known_cards);
+                let hidden = count.saturating_sub(known.len());
+                let mut out: Vec<HandEntryView> = known
+                    .into_iter()
+                    .map(|def| {
+                        (
+                            false,
+                            Some(def),
+                            Some("REVEALED".to_owned()), // the reveal or look that made it known
+                        )
+                    })
+                    .chain((0..hidden).map(|_| (true, None, None)))
+                    .enumerate()
+                    .map(|(slot, (hidden, card_def_id, known_because))| {
+                        HandEntryView::Hidden(HiddenCardView {
+                            slot_id: hand_slot_wire(owner, slot),
+                            hidden,
+                            card_def_id,
+                            known_because,
+                        })
+                    })
+                    .collect();
+                out.truncate(*count);
+                out
+            }
+        }
+    }
+
+    /// The library of `owner` in a redacted view: count and set knowledge; known positions
+    /// only in the viewer's own library (SRS 2.4).
+    fn library(&self, owner: PlayerId, zones: &PlayerZonesView, audience: Audience) -> LibraryView {
+        let known_positions = match audience {
+            Audience::Player(p) if p == owner => Some(
+                self.src
+                    .knowledge
+                    .position_known(self.src.zones, p, owner)
+                    .into_iter()
+                    .filter_map(|(index, id)| {
+                        let card = self.src.zones.object(id)?.card;
+                        let def = self.def_of(card)?;
+                        Some((u64::try_from(index).ok()?, def.card_def_id.clone()))
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        };
+        LibraryView {
+            count: count(zones.library.count),
+            known_contents: self.def_ids(&zones.library.known_cards),
+            known_positions,
+        }
+    }
+
+    fn redacted_zones(&self, zv: &ZonesView, audience: Audience) -> RedactedZonesView {
+        let mut hands = BTreeMap::new();
+        let mut libraries = BTreeMap::new();
+        let mut graveyards = BTreeMap::new();
+        for (&p, pz) in &zv.players {
+            hands.insert(player_wire(p), self.hand(p, &pz.hand, audience));
+            libraries.insert(player_wire(p), self.library(p, pz, audience));
+            graveyards.insert(player_wire(p), self.entries(&pz.graveyard, audience));
+        }
+        RedactedZonesView {
+            battlefield: self.entries(&zv.battlefield, audience),
+            stack: self.entries(&zv.stack, audience),
+            hands,
+            libraries,
+            graveyards,
+            exile: self.entries(&zv.exile, audience),
+            command: self.entries(&zv.command, audience),
+        }
+    }
+}
+
+/// The projection a spectator sees: that of a player who knows nothing beyond public
+/// information. It is the empty-knowledge projection for a seat with that seat's own
+/// entitlements removed: its hand becomes a count (CR 402.3 gives the hand only to its owner)
+/// and the face-down objects it controls lose their identity (CR 708.5 gives them only to the
+/// controller). With empty knowledge nothing else is identifiable beyond public information
+/// (CR 400.2).
+fn spectator_projection(src: &ViewSource<'_>) -> Result<ZonesView, ViewError> {
+    let Some(&seat) = src.zones.players().first() else {
+        return Ok(ZonesView {
+            viewer: PlayerId::new(0),
+            players: BTreeMap::new(),
+            battlefield: Vec::new(),
+            stack: Vec::new(),
+            exile: Vec::new(),
+            command: Vec::new(),
+        });
+    };
+    let mut zv = Knowledge::new()
+        .project(src.zones, seat)
+        .map_err(|_| ViewError::UnknownPlayer(seat))?;
+    let strip = |objects: &mut Vec<ObjectView>| {
+        for o in objects.iter_mut() {
+            if o.face_down {
+                o.card = None;
+            }
+        }
+    };
+    for pz in zv.players.values_mut() {
+        if let HandView::Own(objects) = &pz.hand {
+            pz.hand = HandView::Opponent {
+                count: objects.len(),
+                known_cards: BTreeSet::new(),
+            };
+        }
+        pz.library.known_cards.clear();
+        strip(&mut pz.graveyard);
+    }
+    strip(&mut zv.battlefield);
+    strip(&mut zv.stack);
+    strip(&mut zv.exile);
+    strip(&mut zv.command);
+    Ok(zv)
+}
+
+/// Builds the redacted view of `viewer` (see [`super::project_view`]).
+pub(super) fn project(
+    src: &ViewSource<'_>,
+    viewer: Viewer,
+) -> Result<RedactedGameStateView, ViewError> {
+    let (zv, audience, viewer_id) = match viewer {
+        Viewer::Player(p) => {
+            // REQ-CORE-004: the projection V(S, P) decides what the viewer can see.
+            let zv = src
+                .knowledge
+                .project(src.zones, p)
+                .map_err(|_| ViewError::UnknownPlayer(p))?;
+            if src.game.player(p).is_none() {
+                return Err(ViewError::UnknownPlayer(p));
+            }
+            (zv, Audience::Player(p), Some(player_wire(p)))
+        }
+        Viewer::Spectator => (spectator_projection(src)?, Audience::Spectator, None),
+    };
+    let b = Builder::new(src);
+    Ok(RedactedGameStateView {
+        match_id: src.match_id.clone(),
+        state_version: src.state_version,
+        state_hash: b.state_hash(),
+        rules_baseline: b.rules_baseline(),
+        sandboxed: src.sandboxed,
+        viewer_id,
+        turn_info: b.turn_info(),
+        players: b.players(),
+        zones: b.redacted_zones(&zv, audience),
+    })
+}
+
+/// Builds the omniscient state (see [`super::omniscient_state`]).
+pub(super) fn omniscient(src: &ViewSource<'_>) -> OmniscientGameState {
+    let b = Builder::new(src);
+    let mut hands = BTreeMap::new();
+    let mut libraries = BTreeMap::new();
+    let mut graveyards = BTreeMap::new();
+    for p in src.zones.players() {
+        hands.insert(player_wire(p), b.all_entries(ZoneId::Hand(p)));
+        libraries.insert(player_wire(p), b.all_entries(ZoneId::Library(p)));
+        graveyards.insert(player_wire(p), b.all_entries(ZoneId::Graveyard(p)));
+    }
+    OmniscientGameState {
+        match_id: src.match_id.clone(),
+        state_version: src.state_version,
+        state_hash: b.state_hash(),
+        rules_baseline: b.rules_baseline(),
+        sandboxed: src.sandboxed,
+        turn_info: b.turn_info(),
+        players: b.players(),
+        zones: OmniscientZonesView {
+            battlefield: b.all_entries(ZoneId::Battlefield),
+            stack: b.all_entries(ZoneId::Stack),
+            hands,
+            libraries,
+            graveyards,
+            exile: b.all_entries(ZoneId::Exile),
+            command: b.all_entries(ZoneId::Command),
+        },
+    }
+}
+
+/// A zone size as a wire count.
+fn count(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
+}
+
+/// `W`, `U`, `B`, `R`, `G` for the bits of a color mask (W 1, U 2, B 4, R 8, G 16).
+fn color_letters(bits: u8) -> Vec<String> {
+    [(1, "W"), (2, "U"), (4, "B"), (8, "R"), (16, "G")]
+        .iter()
+        .filter(|(bit, _)| bits & bit != 0)
+        .map(|(_, l)| (*l).to_owned())
+        .collect()
+}
+
+fn attach_wire(t: AttachTarget) -> String {
+    match t {
+        AttachTarget::Permanent(o) => object_wire(o),
+        AttachTarget::Player(p) => player_wire(p),
+    }
+}
+
+fn designation_view(v: &DesignationValue) -> DesignationValueView {
+    match v {
+        DesignationValue::Flag => DesignationValueView::Flag(true),
+        DesignationValue::Int(i) => DesignationValueView::Int(*i),
+        DesignationValue::Text(t) => DesignationValueView::Text(t.clone()),
+    }
+}
+
+/// The SRS 15.2 phase names.
+pub(super) fn phase_wire(p: Phase) -> String {
+    match p {
+        Phase::Beginning => "BEGINNING",
+        Phase::PrecombatMain => "PRECOMBAT_MAIN",
+        Phase::Combat => "COMBAT",
+        Phase::PostcombatMain => "POSTCOMBAT_MAIN",
+        Phase::Ending => "ENDING",
+    }
+    .to_owned()
+}
+
+/// The SRS 15.2 step names.
+pub(super) fn step_wire(s: Step) -> String {
+    match s {
+        Step::Untap => "UNTAP",
+        Step::Upkeep => "UPKEEP",
+        Step::Draw => "DRAW",
+        Step::BeginningOfCombat => "BEGINNING_OF_COMBAT",
+        Step::DeclareAttackers => "DECLARE_ATTACKERS",
+        Step::DeclareBlockers => "DECLARE_BLOCKERS",
+        Step::FirstStrikeDamage => "FIRST_STRIKE_DAMAGE",
+        Step::CombatDamage => "COMBAT_DAMAGE",
+        Step::EndOfCombat => "END_OF_COMBAT",
+        Step::End => "END",
+        Step::Cleanup => "CLEANUP",
+    }
+    .to_owned()
+}

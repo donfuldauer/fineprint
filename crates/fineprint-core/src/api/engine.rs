@@ -29,6 +29,7 @@ use crate::format::{
     DeckSubmission, DeckValidationResult, FormatConfig, IssueSeverity, RULES_BASELINE,
     TimeoutPolicy, validate_deck,
 };
+use crate::knowledge::Knowledge;
 use crate::layers::StampReason;
 use crate::memory::{LkiStore, MemoryTable};
 use crate::permanent::Permanents;
@@ -36,6 +37,10 @@ use crate::replacement::ReplacementRegistry;
 use crate::sba::StoredSbaEnvironment;
 use crate::state::GameState;
 use crate::turn::{PlayerControl, StartOptions, TurnState};
+use crate::view::{
+    OmniscientGameState, RedactedGameStateView, ViewError, ViewSource, Viewer, omniscient_state,
+    project_view,
+};
 use crate::zones::{MoveRequest, Position, ZoneKind, Zones, ZonesConfig};
 
 /// The only number of seats this version supports.
@@ -176,6 +181,36 @@ pub trait IRulesEngine {
     /// # Errors
     /// [`ApiError::CorruptState`] for any payload that is not a consistent session.
     fn deserialize_state(&mut self, payload: &[u8]) -> Result<MatchSessionId, ApiError>;
+
+    /// `getOmniscientState`: the unredacted state of the match, every object of every zone in
+    /// full (REQ-NET-001). **For trusted hosts and tests only: it must never be sent to a
+    /// client** (R12, REQ-CORE-004); clients get [`IRulesEngine::get_player_view`]. Carries
+    /// the same `matchId`, `stateVersion` and `stateHash` as every view at the same moment.
+    /// Pure.
+    ///
+    /// `stateVersion` is the number of answers the match has accepted, plus 1 once a
+    /// concession or a timeout loss ended the game; `stateHash` is `0x` and the lowercase hex
+    /// of the game state hash; `matchId` is `match-<session id>`.
+    ///
+    /// # Errors
+    /// [`ApiError::UnknownSession`], [`ApiError::Internal`].
+    fn get_omniscient_state(
+        &self,
+        session: MatchSessionId,
+    ) -> Result<OmniscientGameState, ApiError>;
+
+    /// `getPlayerView`: the SRS 15.2 redacted view of `viewer` (a player of the match or a
+    /// spectator), containing nothing the viewer is not entitled to (REQ-NET-002,
+    /// REQ-CORE-004). Pure.
+    ///
+    /// # Errors
+    /// [`ApiError::UnknownSession`], [`ApiError::UnknownPlayer`] (a player viewer who is not a
+    /// player of the match; a spectator is always valid), [`ApiError::Internal`].
+    fn get_player_view(
+        &self,
+        session: MatchSessionId,
+        viewer: Viewer,
+    ) -> Result<RedactedGameStateView, ApiError>;
 }
 
 /// What a match is created from.
@@ -321,6 +356,31 @@ impl Session {
         Err(ApiError::Internal(
             "the game did not reach a decision within the run budget".to_owned(),
         ))
+    }
+
+    /// The state version (REQ-NET-001): the accepted answers, plus 1 once a concession or a
+    /// timeout loss ended the game. Every state-changing call raises it.
+    fn state_version(&self) -> u64 {
+        let answers = u64::try_from(self.answers.len()).unwrap_or(u64::MAX);
+        answers.saturating_add(u64::from(self.terminal.is_some()))
+    }
+
+    /// The view source over the live world with `knowledge`.
+    fn view_source<'a>(&'a self, id: MatchSessionId, knowledge: &'a Knowledge) -> ViewSource<'a> {
+        let w = &self.live;
+        ViewSource::new(
+            &w.game,
+            &w.zones,
+            &w.permanents,
+            &w.memories,
+            knowledge,
+            &w.defs,
+        )
+        .with_events(&w.events)
+        .with_format(&w.format)
+        .with_state_version(self.state_version())
+        .with_match_id(&format!("match-{}", id.0))
+        .with_sandboxed(false)
     }
 
     fn is_over(&self) -> bool {
@@ -904,6 +964,34 @@ impl IRulesEngine for RulesEngine {
     fn deserialize_state(&mut self, payload: &[u8]) -> Result<MatchSessionId, ApiError> {
         let session = RulesEngine::restore(payload).map_err(ApiError::CorruptState)?;
         self.insert(session)
+    }
+
+    fn get_omniscient_state(
+        &self,
+        session: MatchSessionId,
+    ) -> Result<OmniscientGameState, ApiError> {
+        let s = self.session(session)?;
+        let knowledge = Knowledge::new();
+        omniscient_state(&s.view_source(session, &knowledge)).map_err(internal)
+    }
+
+    fn get_player_view(
+        &self,
+        session: MatchSessionId,
+        viewer: Viewer,
+    ) -> Result<RedactedGameStateView, ApiError> {
+        let s = self.session(session)?;
+        if let Viewer::Player(p) = viewer {
+            s.check_player(p)?;
+        }
+        // The host does not track knowledge yet: the empty knowledge state never reveals more
+        // than the implicit entitlements (docs/DECISIONS.md "#80 FP-078 — Knowledge in the
+        // facade").
+        let knowledge = Knowledge::new();
+        project_view(&s.view_source(session, &knowledge), viewer).map_err(|e| match e {
+            ViewError::UnknownPlayer(_) => ApiError::UnknownPlayer,
+            other => internal(other),
+        })
     }
 }
 

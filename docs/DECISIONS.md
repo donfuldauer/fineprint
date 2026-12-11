@@ -16186,3 +16186,51 @@ The frozen `state_hash` layout is untouched (the "#18 FP-017 — Full state hash
 **Decision.** `MatchConfig.starting_player` is `Option<PlayerId>`: seat `i` (0-based) is `PlayerId::new(i + 1)`, the ids `GameState::new` issues; an id outside the seats is `UnknownPlayer`. Exactly two seats within `players.min..=players.max`, else `UnsupportedPlayerCount`. A main deck of more than `MAX_LIBRARY_CARDS` (1000) cards is refused with `InvalidDeck` (`MAIN_TOO_LARGE`), a guard against untrusted counts. `MatchSessionId` is issued from a counter starting at 1. `RulesEngine::players`, `player_yields` and `game_over` are inherent read helpers.
 **Rationale.** One player-id type across the API; untrusted inputs bounded (R12).
 **Alternatives.** A seat index (`usize`) (rejected: a second way to name a player).
+
+## #80 FP-078 — stateVersion and stateHash definitions
+
+**Decision.** `stateHash` is `"0x"` followed by the 64 lowercase hex digits of `GameState::state_hash()` of the live game. `stateVersion` in the facade is the number of answers the match has accepted, plus 1 once a concession or a timeout loss ended the game (`Session::state_version`); a view built directly through `ViewSource` reports whatever `with_state_version` sets (default 0). Both are read from the omniscient state only, never from knowledge, so they are identical for every viewer and for the omniscient state at the same moment, and a restored session reports the same values.
+**Rationale.** REQ-NET-001: every message carries a version and a hash; the accepted-answer count is the only state-changing input of a session besides the terminal entry, so it strictly increases on every state-changing call and is replay-stable. The game-state hash is the canonical REQ-NFR-006 hash; the SRS 15.2 example shows a `0x` prefix.
+**Alternatives.** The facade's internal world digest (rejected: not the canonical state hash and not exposed elsewhere). A counter stored in the session (rejected: not restored by `deserializeState`, which rebuilds from answers).
+
+## #80 FP-078 — Wire id strings
+
+**Decision.** Ids are `PLAYER_<n>`, `OBJ_<n>`, `CARD_<n>`, `EFF_<n>` with `n` the id's numeric value, as in the SRS 15.2 example (`fineprint_base` ids define no display or wire form). `definitionHash` is `sha256:<hex>` of the definition's stored hash, as in the example; `cardTypes` are upper case (`CREATURE`), colors are `W U B R G` letters.
+**Rationale.** SRS 15.2 example forms; one spelling everywhere.
+**Alternatives.** Bare numbers (rejected: ambiguous between id kinds).
+
+## #80 FP-078 — Opaque slot ids for hidden hand entries
+
+**Decision.** Another player's hand is emitted as one entry per card, `{slotId: "HAND_<owner>_<slot>", hidden: true}`, or `{slotId, hidden: false, cardDefId, knownBecause: "REVEALED"}` for a card the viewer can identify. Known cards come first, sorted by `cardDefId`; slots number the list from 0. The member is `slotId`, not `objectId`, so no client can mistake it for an engine id. `knownBecause` is always `REVEALED`: `Knowledge` records who knows a card, not why, and a look at another player's card is a reveal to that player (`Knowledge::add_known`).
+**Rationale.** DECISIONS "#25 FP-024: The view exposes library knowledge as a set of CardIds": the projection exposes no object id of a hidden object; a per-view slot carries nothing beyond the projection's count and set knowledge, and its order does not correlate with identity.
+**Alternatives.** Emitting the engine object id (rejected: lets a viewer track hidden cards). Opaque ids stable across views (rejected: would require state the engine does not have and would link hidden cards over time).
+
+## #80 FP-078 — SRS 15.2 example vs 2.4
+
+**Decision.** The SRS 15.2 example shows `objectId` on opponent hand entries and `knownPositions` with an `ObjectId`. Views follow SRS 2.4 and FP-024 instead: opponent hand entries carry opaque `slotId`s (above), and `knownPositions` appears only in the viewer's own library entry, mapping index to `cardDefId` (never an object id), filled from `Knowledge::position_known`. Other players' libraries and the spectator's views carry `count` and `knownContents` only.
+**Rationale.** SRS 2.4 ("A redacted library view SHALL expose that set knowledge, never position") and FP-024 forbid exposing hidden object ids and positions to someone who does not know them; R12: when in doubt, withhold.
+**Alternatives.** Following the example literally (rejected: leaks hidden object ids).
+
+## #80 FP-078 — isActivatableNow policy
+
+**Decision.** `isActivatableNow` is present only on `ACTIVATED` ability descriptors and only for the object's controller (and in the omniscient state), and is always `false` in this version; it is absent for everyone else. No activation legality query is wired into the facade (activating abilities is refused as unsupported), so `true` is never emitted on a guess.
+**Rationale.** Brief requirement 6; SRS 15.2 notes; never claim an action is legal without the engine's legality check.
+**Alternatives.** Computing it from `casting::check_activation` facts here (rejected: the facts need a host the facade does not have; a guess could mislead a client).
+
+## #80 FP-078 — Knowledge in the facade
+
+**Decision.** The facade host (`api/host.rs`) has no `Knowledge`, and this unit adds none: views are built with `Knowledge::new()`. Draws, mulligans and discards move cards inside event execution (`EventContext`, `GameEvent::Draw`, `ZoneChange`) and `set_library` repositions through `Zones::move_object`; keeping a `Knowledge` correct would need notifications at every move inside the events module (not owned here) or a diff of zones after each run, with observer and index-disclosure decisions per move. The empty knowledge state is conservative: it never reveals more than the implicit entitlements (public zones, the viewer's own hand, the controller's face-down objects) and only withholds what a player would know through reveals, looks or tracking (for example the cards they put on the bottom of their library after a mulligan). Known limitation until the host tracks knowledge.
+**Rationale.** Brief requirement 9 (if the notifications cannot be added without changing the session format, hashes or existing tests, build with `Knowledge::new()`); R12: a view must never be more revealing than the real knowledge.
+**Alternatives.** A `knowledge` field in `World` updated by diffing zones after each event batch (rejected for this unit: the diff cannot tell observed from unobserved moves or disclosed indices, and getting it wrong would leak; it belongs with the event-stream / host-knowledge work).
+
+## #80 FP-078 — Null-today fields and other fixed values
+
+**Decision.** Values the engine does not track yet: `turnInfo.dayNight` is `null` (no game-level day/night store; `null` rather than a guessed `NEITHER`), `landsPlayedThisTurn` is `null`, `manaPool` is `[]`, `commanderDamageTaken` is `{}`; `landPlaysAllowed` and `maxHandSize` are the rule defaults `DEFAULT_LAND_PLAYS` and `DEFAULT_MAX_HAND_SIZE` (no post-layer player effects are evaluated); `manaValue` is computed off the stack. `monarch` and `initiative` are the first player in turn order holding the `monarch` / `initiative` player designation, else `null`. `summoningSick` is `false` for objects the viewer cannot identify and for objects off the battlefield; for an identified permanent it is computed from continuous control (CR 302.6, 702.10c): the controller's most recent turn is the current turn when they are active, else the last `TurnBegins` of theirs in the event log, and no such turn counts as none. `memory` exposes only the remembered choices, read from the canonical encoding of `Memory` (it has no public key iterator); spell history and Linked Store references are never exposed. Selector effects are not matched by the view's object world (no general matcher exists; the engine hosts do the same). A face-down object the viewer cannot identify carries no characteristics at all (not even the face-down 2/2).
+**Rationale.** Brief requirements 3, 4 and 7: report `null` rather than invent; withhold when in doubt (R12).
+**Alternatives.** Emitting `NEITHER` for day/night (rejected: a claim the state cannot back). Adding a `Memory::choices()` accessor (rejected here: `memory/` is read-only for this unit; requested as a follow-up).
+
+## #80 FP-078 — Extra owned paths touched
+
+**Decision.** Besides `view/`, this unit changed `lib.rs` (the `pub mod view;` declaration), `api/engine.rs` (two `IRulesEngine` methods, their implementation and the private `Session::state_version` / `Session::view_source` helpers), `api/mod.rs` (re-exports and the module docs), `api/engine_tests.rs` (new tests only), `docs/DEVELOPMENT.md` (the new section and the `view/` row) and the append-only `contracts/CHANGE_REQUESTS.md` (CR-021). `api/host.rs` is unchanged (no `Knowledge` field, see above).
+**Rationale.** Brief owned paths; R1.
+**Alternatives.** None.
