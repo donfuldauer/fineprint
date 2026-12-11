@@ -841,3 +841,9 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | 11-loops | #77 FP-075 | Orchestrator | inherit | 1 | done | cr index regenerated (1939 cited rules), cr check ok | routine (not a gate: #78 and #331 open in 11-loops); follow-up #331 FP-192 filed (heartbeat wiring, draw result, EngineFaultEvent, .pzl loop scenarios; blocked on #77) |
 | 11-loops | #77 FP-075 | work-verifier | inherit | 1 | fail | all gates pass except `cr check` (CR 104.1, 104.4f uncited in index); fineprint-core 97.55% lines | stale docs/cr-citations.json |
 | 11-loops | #77 FP-075 | Orchestrator (triage fast path) | inherit | 1 | done | `cr index` regenerated (1941 cited rules), `cr check` ok | fix for verifier round 1 |
+| 11-loops | #78 FP-076 | work-classifier | inherit | 1 | needs-rules | — | T2 planned; CR 733.1-733.6 questions, no CR text vendored; Fable not considered (allowance unknown) |
+| 11-loops | #78 FP-076 | rules-researcher | inherit | 1 | done | CR 733.1-733.6 quoted from CR 2026-11-06 | no SRS discrepancy |
+| 11-loops | #78 FP-076 | work-classifier | inherit | 2 | routed | — | Implementer + Independent Tester, T2 (opus); verifier T1 |
+| 11-loops | #78 FP-076 | task-executor (Implementer) | opus | 1 | done | fmt, clippy, workspace tests (9039), full-recompute tests, guard all, cr check ok; shortcut.rs 98.41% lines, fineprint-core 97.68% | 7 DECISIONS entries; worktree target filled disk once, `cargo clean` and re-run |
+| 11-loops | #78 FP-076 | task-executor (Independent Tester) | opus | 1 | done | spec_loops_shortcut 29 passed | no implementation-fails-brief findings |
+| 11-loops | #78 FP-076 | Orchestrator | inherit | 1 | done | cr index regenerated (1942 cited rules) with tester file tracked, cr check ok | routine (not a gate: #331 open in 11-loops, M1 has open issues) |
