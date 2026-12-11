@@ -1,0 +1,472 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! The serialized match session (REQ-API-002 `serializeState` / `deserializeState`, R12).
+//!
+//! # Envelope (format version 1)
+//!
+//! One MessagePack value (structs as maps keyed by member name, `rmp_serde::to_vec_named`),
+//! with no trailing bytes:
+//!
+//! - `magic`: the text `fineprint.match-session`; `formatVersion`: 1;
+//! - `rulesBaseline`, `dslVersion`, `prngAlgorithm`: the engine's values, checked on read;
+//! - `seed`, `format`, `decks`, `startingPlayer`: the match configuration;
+//! - `cards`: the RFC 8785 canonical JSON of every card definition the decks name, ascending
+//!   `cardDefId` (re-loaded with the strict loader, so every `definitionHash` is re-verified);
+//! - `answers`: every answer the match accepted, in order (passes included: a replay never
+//!   depends on yield settings);
+//! - `terminal`: a concession or a timeout loss that ended the game outside the choice
+//!   protocol, if any;
+//! - `yields`: each player's stored yield settings, ascending player id;
+//! - `state`: `GameState::serialize` of the live state, checked against the state the replay
+//!   reaches.
+//!
+//! A session is restored by re-creating the match from its configuration and replaying the
+//! answers (the engine is deterministic, R3): the zones, permanents and event state have no
+//! wire form of their own. No floats; no hash-ordered containers.
+
+use std::io::Cursor;
+
+use fineprint_base::ids::{ObjectId, PlayerId};
+use serde::{Deserialize, Serialize};
+
+use super::types::PriorityYieldConfig;
+use crate::choice::{ChoiceResponse, ChoiceTarget, ChoiceValue};
+use crate::format::{DeckSubmission, FormatConfig};
+
+/// The envelope's magic text.
+pub(super) const MAGIC: &str = "fineprint.match-session";
+
+/// The envelope's format version.
+pub(super) const FORMAT_VERSION: u32 = 1;
+
+/// The serialized session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct SessionWire {
+    pub(super) magic: String,
+    pub(super) format_version: u32,
+    pub(super) rules_baseline: String,
+    pub(super) dsl_version: String,
+    pub(super) prng_algorithm: String,
+    pub(super) seed: u64,
+    pub(super) format: FormatConfig,
+    pub(super) decks: Vec<DeckSubmission>,
+    pub(super) starting_player: Option<u64>,
+    pub(super) cards: Vec<String>,
+    pub(super) answers: Vec<AnswerWire>,
+    pub(super) terminal: Option<TerminalWire>,
+    pub(super) yields: Vec<(u64, PriorityYieldConfig)>,
+    pub(super) state: Vec<u8>,
+}
+
+impl SessionWire {
+    /// The MessagePack bytes.
+    pub(super) fn to_bytes(&self) -> Result<Vec<u8>, String> {
+        rmp_serde::to_vec_named(self).map_err(|e| e.to_string())
+    }
+
+    /// Decodes exactly one value spanning all of `bytes` (untrusted, R12).
+    pub(super) fn from_bytes(bytes: &[u8]) -> Result<SessionWire, String> {
+        let mut de = rmp_serde::Deserializer::new(Cursor::new(bytes));
+        let wire = SessionWire::deserialize(&mut de).map_err(|e| e.to_string())?;
+        if usize::try_from(de.position()).ok() != Some(bytes.len()) {
+            return Err("trailing bytes after the session".to_owned());
+        }
+        Ok(wire)
+    }
+}
+
+/// How a game ended outside the choice protocol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) enum TerminalWire {
+    /// The player conceded.
+    Concede(u64),
+    /// The player timed out under the game-loss policy.
+    TimeoutLoss(u64),
+}
+
+/// A choice target on the wire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) enum TargetWire {
+    Player(u64),
+    Object(u64),
+}
+
+impl From<&ChoiceTarget> for TargetWire {
+    fn from(t: &ChoiceTarget) -> TargetWire {
+        match t {
+            ChoiceTarget::Player(p) => TargetWire::Player(p.get()),
+            ChoiceTarget::Object(o) => TargetWire::Object(o.get()),
+        }
+    }
+}
+
+impl From<TargetWire> for ChoiceTarget {
+    fn from(t: TargetWire) -> ChoiceTarget {
+        match t {
+            TargetWire::Player(p) => ChoiceTarget::Player(PlayerId::new(p)),
+            TargetWire::Object(o) => ChoiceTarget::Object(ObjectId::new(o)),
+        }
+    }
+}
+
+/// A chosen value on the wire.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) enum ValueWire {
+    Number(i64),
+    Text(String),
+}
+
+/// One accepted answer on the wire: a mirror of [`ChoiceResponse`], ids as raw `u64`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) enum AnswerWire {
+    PassPriority,
+    PlayLand {
+        object: u64,
+        face_index: u32,
+    },
+    InitiateCast {
+        object: u64,
+        face_index: u32,
+        cast_mode: String,
+    },
+    Activate {
+        object: u64,
+        ability_id: String,
+    },
+    SpecialAction {
+        kind: String,
+        object: u64,
+    },
+    SelectModes {
+        modes: Vec<u32>,
+    },
+    ConfigureCosts {
+        alternative: Option<u32>,
+        additional: Vec<u32>,
+        x: Option<u64>,
+        symbol_options: Vec<u32>,
+        harmonize: Option<u64>,
+    },
+    SelectTargets {
+        targets: Vec<Vec<TargetWire>>,
+    },
+    SubmitDivision {
+        assignments: Vec<(TargetWire, u64)>,
+    },
+    PayCosts {
+        auto_pay: bool,
+        methods: Vec<(u32, Vec<u64>)>,
+        mana_abilities: Vec<(u64, String)>,
+    },
+    DeclineOptionalPayment,
+    CancelAndRollback,
+    SubmitAttackers {
+        attacks: Vec<(u64, TargetWire)>,
+    },
+    SubmitBlockers {
+        blocks: Vec<(u64, Vec<u64>)>,
+    },
+    OrderTriggers {
+        order: Vec<u32>,
+    },
+    Yes,
+    No,
+    SelectReplacement {
+        index: u32,
+    },
+    SubmitObjectSelection {
+        objects: Vec<u64>,
+    },
+    SubmitOrdering {
+        top: Vec<u64>,
+        bottom: Vec<u64>,
+        graveyard: Vec<u64>,
+    },
+    SubmitPlayer {
+        player: u64,
+    },
+    SubmitChoiceValue {
+        value: ValueWire,
+    },
+    SubmitCardName {
+        name: String,
+    },
+    SubmitSet {
+        objects: Vec<u64>,
+    },
+    Accept,
+    Shorten {
+        at_index: u64,
+    },
+    KeepHand {
+        bottom: Vec<u64>,
+    },
+    TakeMulligan,
+    SubmitPregame {
+        objects: Vec<u64>,
+    },
+}
+
+fn raw(objects: &[ObjectId]) -> Vec<u64> {
+    objects.iter().map(|o| o.get()).collect()
+}
+
+fn ids(raw: Vec<u64>) -> Vec<ObjectId> {
+    raw.into_iter().map(ObjectId::new).collect()
+}
+
+impl From<&ChoiceResponse> for AnswerWire {
+    fn from(r: &ChoiceResponse) -> AnswerWire {
+        match r {
+            ChoiceResponse::PassPriority => AnswerWire::PassPriority,
+            ChoiceResponse::PlayLand { object, face_index } => AnswerWire::PlayLand {
+                object: object.get(),
+                face_index: *face_index,
+            },
+            ChoiceResponse::InitiateCast {
+                object,
+                face_index,
+                cast_mode,
+            } => AnswerWire::InitiateCast {
+                object: object.get(),
+                face_index: *face_index,
+                cast_mode: cast_mode.clone(),
+            },
+            ChoiceResponse::Activate { object, ability_id } => AnswerWire::Activate {
+                object: object.get(),
+                ability_id: ability_id.clone(),
+            },
+            ChoiceResponse::SpecialAction { kind, object } => AnswerWire::SpecialAction {
+                kind: kind.clone(),
+                object: object.get(),
+            },
+            ChoiceResponse::SelectModes { modes } => AnswerWire::SelectModes {
+                modes: modes.clone(),
+            },
+            ChoiceResponse::ConfigureCosts {
+                alternative,
+                additional,
+                x,
+                symbol_options,
+                harmonize,
+            } => AnswerWire::ConfigureCosts {
+                alternative: *alternative,
+                additional: additional.clone(),
+                x: *x,
+                symbol_options: symbol_options.clone(),
+                harmonize: harmonize.map(ObjectId::get),
+            },
+            ChoiceResponse::SelectTargets { targets } => AnswerWire::SelectTargets {
+                targets: targets
+                    .iter()
+                    .map(|slot| slot.iter().map(TargetWire::from).collect())
+                    .collect(),
+            },
+            ChoiceResponse::SubmitDivision { assignments } => AnswerWire::SubmitDivision {
+                assignments: assignments
+                    .iter()
+                    .map(|(t, n)| (TargetWire::from(t), *n))
+                    .collect(),
+            },
+            ChoiceResponse::PayCosts {
+                auto_pay,
+                methods,
+                mana_abilities,
+            } => AnswerWire::PayCosts {
+                auto_pay: *auto_pay,
+                methods: methods.iter().map(|(i, o)| (*i, raw(o))).collect(),
+                mana_abilities: mana_abilities
+                    .iter()
+                    .map(|(o, a)| (o.get(), a.clone()))
+                    .collect(),
+            },
+            ChoiceResponse::DeclineOptionalPayment => AnswerWire::DeclineOptionalPayment,
+            ChoiceResponse::CancelAndRollback => AnswerWire::CancelAndRollback,
+            ChoiceResponse::SubmitAttackers { attacks } => AnswerWire::SubmitAttackers {
+                attacks: attacks
+                    .iter()
+                    .map(|(o, t)| (o.get(), TargetWire::from(t)))
+                    .collect(),
+            },
+            ChoiceResponse::SubmitBlockers { blocks } => AnswerWire::SubmitBlockers {
+                blocks: blocks.iter().map(|(o, a)| (o.get(), raw(a))).collect(),
+            },
+            ChoiceResponse::OrderTriggers { order } => AnswerWire::OrderTriggers {
+                order: order.clone(),
+            },
+            ChoiceResponse::Yes => AnswerWire::Yes,
+            ChoiceResponse::No => AnswerWire::No,
+            ChoiceResponse::SelectReplacement { index } => {
+                AnswerWire::SelectReplacement { index: *index }
+            }
+            ChoiceResponse::SubmitObjectSelection { objects } => {
+                AnswerWire::SubmitObjectSelection {
+                    objects: raw(objects),
+                }
+            }
+            ChoiceResponse::SubmitOrdering {
+                top,
+                bottom,
+                graveyard,
+            } => AnswerWire::SubmitOrdering {
+                top: raw(top),
+                bottom: raw(bottom),
+                graveyard: raw(graveyard),
+            },
+            ChoiceResponse::SubmitPlayer { player } => AnswerWire::SubmitPlayer {
+                player: player.get(),
+            },
+            ChoiceResponse::SubmitChoiceValue { value } => AnswerWire::SubmitChoiceValue {
+                value: match value {
+                    ChoiceValue::Number(n) => ValueWire::Number(*n),
+                    ChoiceValue::Text(t) => ValueWire::Text(t.clone()),
+                },
+            },
+            ChoiceResponse::SubmitCardName { name } => {
+                AnswerWire::SubmitCardName { name: name.clone() }
+            }
+            ChoiceResponse::SubmitSet { objects } => AnswerWire::SubmitSet {
+                objects: raw(objects),
+            },
+            ChoiceResponse::Accept => AnswerWire::Accept,
+            ChoiceResponse::Shorten { at_index } => AnswerWire::Shorten {
+                at_index: *at_index,
+            },
+            ChoiceResponse::KeepHand { bottom } => AnswerWire::KeepHand {
+                bottom: raw(bottom),
+            },
+            ChoiceResponse::TakeMulligan => AnswerWire::TakeMulligan,
+            ChoiceResponse::SubmitPregame { objects } => AnswerWire::SubmitPregame {
+                objects: raw(objects),
+            },
+        }
+    }
+}
+
+impl From<AnswerWire> for ChoiceResponse {
+    fn from(w: AnswerWire) -> ChoiceResponse {
+        match w {
+            AnswerWire::PassPriority => ChoiceResponse::PassPriority,
+            AnswerWire::PlayLand { object, face_index } => ChoiceResponse::PlayLand {
+                object: ObjectId::new(object),
+                face_index,
+            },
+            AnswerWire::InitiateCast {
+                object,
+                face_index,
+                cast_mode,
+            } => ChoiceResponse::InitiateCast {
+                object: ObjectId::new(object),
+                face_index,
+                cast_mode,
+            },
+            AnswerWire::Activate { object, ability_id } => ChoiceResponse::Activate {
+                object: ObjectId::new(object),
+                ability_id,
+            },
+            AnswerWire::SpecialAction { kind, object } => ChoiceResponse::SpecialAction {
+                kind,
+                object: ObjectId::new(object),
+            },
+            AnswerWire::SelectModes { modes } => ChoiceResponse::SelectModes { modes },
+            AnswerWire::ConfigureCosts {
+                alternative,
+                additional,
+                x,
+                symbol_options,
+                harmonize,
+            } => ChoiceResponse::ConfigureCosts {
+                alternative,
+                additional,
+                x,
+                symbol_options,
+                harmonize: harmonize.map(ObjectId::new),
+            },
+            AnswerWire::SelectTargets { targets } => ChoiceResponse::SelectTargets {
+                targets: targets
+                    .into_iter()
+                    .map(|slot| slot.into_iter().map(ChoiceTarget::from).collect())
+                    .collect(),
+            },
+            AnswerWire::SubmitDivision { assignments } => ChoiceResponse::SubmitDivision {
+                assignments: assignments
+                    .into_iter()
+                    .map(|(t, n)| (ChoiceTarget::from(t), n))
+                    .collect(),
+            },
+            AnswerWire::PayCosts {
+                auto_pay,
+                methods,
+                mana_abilities,
+            } => ChoiceResponse::PayCosts {
+                auto_pay,
+                methods: methods.into_iter().map(|(i, o)| (i, ids(o))).collect(),
+                mana_abilities: mana_abilities
+                    .into_iter()
+                    .map(|(o, a)| (ObjectId::new(o), a))
+                    .collect(),
+            },
+            AnswerWire::DeclineOptionalPayment => ChoiceResponse::DeclineOptionalPayment,
+            AnswerWire::CancelAndRollback => ChoiceResponse::CancelAndRollback,
+            AnswerWire::SubmitAttackers { attacks } => ChoiceResponse::SubmitAttackers {
+                attacks: attacks
+                    .into_iter()
+                    .map(|(o, t)| (ObjectId::new(o), ChoiceTarget::from(t)))
+                    .collect(),
+            },
+            AnswerWire::SubmitBlockers { blocks } => ChoiceResponse::SubmitBlockers {
+                blocks: blocks
+                    .into_iter()
+                    .map(|(o, a)| (ObjectId::new(o), ids(a)))
+                    .collect(),
+            },
+            AnswerWire::OrderTriggers { order } => ChoiceResponse::OrderTriggers { order },
+            AnswerWire::Yes => ChoiceResponse::Yes,
+            AnswerWire::No => ChoiceResponse::No,
+            AnswerWire::SelectReplacement { index } => ChoiceResponse::SelectReplacement { index },
+            AnswerWire::SubmitObjectSelection { objects } => {
+                ChoiceResponse::SubmitObjectSelection {
+                    objects: ids(objects),
+                }
+            }
+            AnswerWire::SubmitOrdering {
+                top,
+                bottom,
+                graveyard,
+            } => ChoiceResponse::SubmitOrdering {
+                top: ids(top),
+                bottom: ids(bottom),
+                graveyard: ids(graveyard),
+            },
+            AnswerWire::SubmitPlayer { player } => ChoiceResponse::SubmitPlayer {
+                player: PlayerId::new(player),
+            },
+            AnswerWire::SubmitChoiceValue { value } => ChoiceResponse::SubmitChoiceValue {
+                value: match value {
+                    ValueWire::Number(n) => ChoiceValue::Number(n),
+                    ValueWire::Text(t) => ChoiceValue::Text(t),
+                },
+            },
+            AnswerWire::SubmitCardName { name } => ChoiceResponse::SubmitCardName { name },
+            AnswerWire::SubmitSet { objects } => ChoiceResponse::SubmitSet {
+                objects: ids(objects),
+            },
+            AnswerWire::Accept => ChoiceResponse::Accept,
+            AnswerWire::Shorten { at_index } => ChoiceResponse::Shorten { at_index },
+            AnswerWire::KeepHand { bottom } => ChoiceResponse::KeepHand {
+                bottom: ids(bottom),
+            },
+            AnswerWire::TakeMulligan => ChoiceResponse::TakeMulligan,
+            AnswerWire::SubmitPregame { objects } => ChoiceResponse::SubmitPregame {
+                objects: ids(objects),
+            },
+        }
+    }
+}

@@ -1,0 +1,289 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Unit tests of `serialize_state` / `deserialize_state` and the session envelope
+//! (REQ-API-002, R12). Synthetic cards only (R5).
+
+use fineprint_base::ids::{ObjectId, PlayerId};
+use fineprint_base::prng::Pcg64Dxsm;
+
+use super::test_support::{P1, P2, play, started};
+use super::wire::{AnswerWire, SessionWire, TerminalWire};
+use super::{ApiError, IRulesEngine, MatchSessionId, PriorityYieldConfig, RulesEngine, YieldPoint};
+use crate::choice::{ChoiceResponse, ChoiceTarget, ChoiceValue};
+use crate::format::TimeoutPolicy;
+
+/// Restores `id` of `e` into `e` and checks the round trip: same pending choice, byte-stable
+/// re-serialization; then plays both sessions on and compares every result.
+fn check_round_trip(e: &mut RulesEngine, id: MatchSessionId, then: usize) {
+    let bytes = e.serialize_state(id).expect("bytes");
+    let copy = e.deserialize_state(&bytes).expect("restores");
+    assert_ne!(copy, id);
+    assert_eq!(e.get_pending_choice(copy), e.get_pending_choice(id));
+    assert_eq!(e.serialize_state(copy).expect("bytes"), bytes);
+    // A fresh engine (no registered cards) restores it too: the payload is self-contained.
+    let mut fresh = RulesEngine::new();
+    let other = fresh.deserialize_state(&bytes).expect("restores");
+    assert_eq!(fresh.serialize_state(other).expect("bytes"), bytes);
+    let a = play(e, id, then);
+    let b = play(e, copy, then);
+    let c = play(&mut fresh, other, then);
+    assert_eq!(a, b);
+    assert_eq!(a, c);
+    assert_eq!(e.serialize_state(id), e.serialize_state(copy));
+}
+
+/// REQ-API-002: round trips at the start, mid-mulligan, mid-turn and after the game.
+#[test]
+fn req_api_002_round_trip_at_several_points() {
+    for (steps, then) in [(0, 5), (1, 5), (9, 12), (25, 40)] {
+        let (mut e, id) = started(TimeoutPolicy::AutoPass, 31);
+        play(&mut e, id, steps);
+        check_round_trip(&mut e, id, then);
+    }
+    // After the game.
+    let (mut e, id) = started(TimeoutPolicy::AutoPass, 31);
+    play(&mut e, id, 10_000);
+    assert!(e.get_pending_choice(id).expect("s").is_none());
+    check_round_trip(&mut e, id, 1);
+    let bytes = e.serialize_state(id).expect("bytes");
+    let copy = e.deserialize_state(&bytes).expect("restores");
+    assert_eq!(e.game_over(copy), e.game_over(id));
+}
+
+/// REQ-API-002: a concession, a timeout loss and stored yields survive the round trip.
+#[test]
+fn req_api_002_round_trip_terminal_and_yields() {
+    let (mut e, id) = started(TimeoutPolicy::AutoPass, 37);
+    play(&mut e, id, 4);
+    e.set_player_yields(
+        id,
+        P2,
+        PriorityYieldConfig {
+            auto_pass_until: Some(YieldPoint::OwnNextTurn),
+        },
+    )
+    .expect("yields");
+    let with_yields = e.serialize_state(id).expect("bytes");
+    let copy = e.deserialize_state(&with_yields).expect("restores");
+    assert_eq!(e.player_yields(copy, P2), e.player_yields(id, P2));
+    e.concede(id, P1).expect("concede");
+    check_round_trip(&mut e, id, 1);
+    let bytes = e.serialize_state(id).expect("bytes");
+    let copy = e.deserialize_state(&bytes).expect("restores");
+    assert_eq!(e.game_over(copy), e.game_over(id));
+    assert_eq!(e.concede(copy, P2), Err(ApiError::GameOver));
+
+    let (mut e, id) = started(TimeoutPolicy::GameLoss, 37);
+    let chooser = e.get_pending_choice(id).expect("s").expect("p").chooser;
+    e.submit_timeout(id, chooser).expect("loss");
+    let bytes = e.serialize_state(id).expect("bytes");
+    let copy = e.deserialize_state(&bytes).expect("restores");
+    assert_eq!(e.game_over(copy), e.game_over(id));
+}
+
+/// REQ-API-002, R12: empty, truncated and random payloads are refused without a panic.
+#[test]
+fn req_api_002_corrupt_payloads_are_refused() {
+    let (mut e, id) = started(TimeoutPolicy::AutoPass, 41);
+    play(&mut e, id, 6);
+    let bytes = e.serialize_state(id).expect("bytes");
+    assert!(matches!(
+        e.deserialize_state(&[]),
+        Err(ApiError::CorruptState(_))
+    ));
+    // Every truncation (in steps, to bound the run time) and one trailing byte.
+    let step = (bytes.len() / 64).max(1);
+    for len in (0..bytes.len()).step_by(step) {
+        assert!(
+            matches!(
+                e.deserialize_state(&bytes[..len]),
+                Err(ApiError::CorruptState(_))
+            ),
+            "prefix {len}"
+        );
+    }
+    let mut longer = bytes.clone();
+    longer.push(0);
+    assert!(matches!(
+        e.deserialize_state(&longer),
+        Err(ApiError::CorruptState(_))
+    ));
+    // Bounded random bytes from a literal-seeded PRNG.
+    let mut prng = Pcg64Dxsm::from_u64_seed(0x5eed_0079);
+    for round in 0..300 {
+        let len = usize::try_from(prng.next_u64() % 512).expect("small");
+        let junk: Vec<u8> = (0..len).map(|_| prng.next_u64().to_le_bytes()[0]).collect();
+        assert!(
+            matches!(e.deserialize_state(&junk), Err(ApiError::CorruptState(_))),
+            "round {round}"
+        );
+    }
+    // Random single-byte corruptions of a real payload never panic; anything accepted is a
+    // working session.
+    for _ in 0..200 {
+        let mut flipped = bytes.clone();
+        let at = usize::try_from(prng.next_u64() % u64::try_from(bytes.len()).expect("len"))
+            .expect("index");
+        flipped[at] ^= prng.next_u64().to_le_bytes()[0] | 1;
+        if let Ok(copy) = e.deserialize_state(&flipped) {
+            e.get_pending_choice(copy).expect("a working session");
+            e.serialize_state(copy).expect("a working session");
+        }
+    }
+}
+
+/// One edit of an envelope.
+type Edit = Box<dyn FnOnce(&mut SessionWire)>;
+
+/// Re-encodes `bytes` after `edit` changed the envelope.
+fn edited(bytes: &[u8], edit: impl FnOnce(&mut SessionWire)) -> Vec<u8> {
+    let mut wire = SessionWire::from_bytes(bytes).expect("decodes");
+    edit(&mut wire);
+    wire.to_bytes().expect("encodes")
+}
+
+/// REQ-API-002, R11, R12: well-formed but inconsistent envelopes are refused.
+#[test]
+fn req_api_002_inconsistent_envelopes_are_refused() {
+    let (mut e, id) = started(TimeoutPolicy::AutoPass, 43);
+    play(&mut e, id, 3);
+    let bytes = e.serialize_state(id).expect("bytes");
+    let refused: Vec<Edit> = vec![
+        Box::new(|w| w.magic = "other".to_owned()),
+        Box::new(|w| w.format_version = 2),
+        Box::new(|w| w.rules_baseline = "other".to_owned()),
+        Box::new(|w| w.seed ^= 1),
+        Box::new(|w| w.state.push(0)),
+        Box::new(|w| w.cards[0] = w.cards[0].replacen("\"name\":\"", "\"name\":\"x", 1)),
+        Box::new(|w| w.cards[0] = w.cards[0].replace("AUTO_PARSED", "PARTIAL")),
+        Box::new(|w| {
+            let first = w.cards[0].clone();
+            w.cards.push(first);
+        }),
+        Box::new(|w| w.cards.clear()),
+        Box::new(|w| w.answers.push(AnswerWire::TakeMulligan)),
+        Box::new(|w| w.answers.insert(0, AnswerWire::PassPriority)),
+        Box::new(|w| w.answers.push(AnswerWire::KeepHand { bottom: vec![1] })),
+        Box::new(|w| w.starting_player = Some(9)),
+        Box::new(|w| w.decks.pop().map(|_| ()).unwrap_or(())),
+        Box::new(|w| w.terminal = Some(TerminalWire::Concede(9))),
+        Box::new(|w| w.yields = vec![(9, PriorityYieldConfig::default())]),
+        Box::new(|w| {
+            w.yields = vec![
+                (1, PriorityYieldConfig::default()),
+                (1, PriorityYieldConfig::default()),
+            ];
+        }),
+    ];
+    for (i, edit) in refused.into_iter().enumerate() {
+        let payload = edited(&bytes, edit);
+        assert!(
+            matches!(
+                e.deserialize_state(&payload),
+                Err(ApiError::CorruptState(_))
+            ),
+            "edit {i}"
+        );
+    }
+    // The unchanged envelope still restores.
+    assert!(e.deserialize_state(&bytes).is_ok());
+    // A terminal entry after a game that already ended by a state-based action.
+    play(&mut e, id, 10_000);
+    let over = e.serialize_state(id).expect("bytes");
+    let late = edited(&over, |w| w.terminal = Some(TerminalWire::Concede(1)));
+    assert!(matches!(
+        e.deserialize_state(&late),
+        Err(ApiError::CorruptState(_))
+    ));
+}
+
+/// REQ-API-002: every answer variant survives the wire mirror.
+#[test]
+fn req_api_002_answer_wire_mirror_round_trips() {
+    let o = ObjectId::new(3);
+    let t = ChoiceTarget::Player(PlayerId::new(2));
+    let u = ChoiceTarget::Object(o);
+    let all = vec![
+        ChoiceResponse::PassPriority,
+        ChoiceResponse::PlayLand {
+            object: o,
+            face_index: 1,
+        },
+        ChoiceResponse::InitiateCast {
+            object: o,
+            face_index: 0,
+            cast_mode: "m".to_owned(),
+        },
+        ChoiceResponse::Activate {
+            object: o,
+            ability_id: "a".to_owned(),
+        },
+        ChoiceResponse::SpecialAction {
+            kind: "k".to_owned(),
+            object: o,
+        },
+        ChoiceResponse::SelectModes { modes: vec![0, 2] },
+        ChoiceResponse::ConfigureCosts {
+            alternative: Some(1),
+            additional: vec![0],
+            x: Some(3),
+            symbol_options: vec![1],
+            harmonize: Some(o),
+        },
+        ChoiceResponse::SelectTargets {
+            targets: vec![vec![t, u]],
+        },
+        ChoiceResponse::SubmitDivision {
+            assignments: vec![(t, 2), (u, 1)],
+        },
+        ChoiceResponse::PayCosts {
+            auto_pay: false,
+            methods: vec![(0, vec![o])],
+            mana_abilities: vec![(o, "m".to_owned())],
+        },
+        ChoiceResponse::DeclineOptionalPayment,
+        ChoiceResponse::CancelAndRollback,
+        ChoiceResponse::SubmitAttackers {
+            attacks: vec![(o, t)],
+        },
+        ChoiceResponse::SubmitBlockers {
+            blocks: vec![(o, vec![ObjectId::new(4)])],
+        },
+        ChoiceResponse::OrderTriggers { order: vec![1, 0] },
+        ChoiceResponse::Yes,
+        ChoiceResponse::No,
+        ChoiceResponse::SelectReplacement { index: 2 },
+        ChoiceResponse::SubmitObjectSelection { objects: vec![o] },
+        ChoiceResponse::SubmitOrdering {
+            top: vec![o],
+            bottom: vec![ObjectId::new(5)],
+            graveyard: vec![ObjectId::new(6)],
+        },
+        ChoiceResponse::SubmitPlayer {
+            player: PlayerId::new(1),
+        },
+        ChoiceResponse::SubmitChoiceValue {
+            value: ChoiceValue::Number(-4),
+        },
+        ChoiceResponse::SubmitChoiceValue {
+            value: ChoiceValue::Text("v".to_owned()),
+        },
+        ChoiceResponse::SubmitCardName {
+            name: "test.name".to_owned(),
+        },
+        ChoiceResponse::SubmitSet { objects: vec![o] },
+        ChoiceResponse::Accept,
+        ChoiceResponse::Shorten { at_index: 7 },
+        ChoiceResponse::KeepHand { bottom: vec![o] },
+        ChoiceResponse::TakeMulligan,
+        ChoiceResponse::SubmitPregame { objects: vec![o] },
+    ];
+    for r in all {
+        let wire = AnswerWire::from(&r);
+        let encoded = rmp_serde::to_vec_named(&wire).expect("encodes");
+        let decoded: AnswerWire = rmp_serde::from_slice(&encoded).expect("decodes");
+        assert_eq!(ChoiceResponse::from(decoded), r);
+    }
+}
