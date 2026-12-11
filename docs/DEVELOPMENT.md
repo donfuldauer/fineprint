@@ -117,7 +117,7 @@ the first issue that needs it.
 | `loops/` | loop detection and shortcuts; created by the first issue that needs it |
 | `scenario/` | the `.pzl` scenario format: the defensive loader (`parse_scenario`), the runner (`run_scenario`, `evaluate_assertions`), the `ScenarioHost` seam and the reference host `StateHost` (#51 FP-049; see "`.pzl` scenarios" below) |
 | `api/` | the public engine facade; created by the first issue that needs it |
-| `view/` | redacted per-player views; created by the first issue that needs it |
+| `view/` | redacted player and spectator views, the omniscient state and their SRS 15.2 wire schema (JSON, MessagePack): `Viewer`, `ViewSource`, `project_view`, `omniscient_state` (#80 FP-078; see "Wire protocol and redacted views" below) |
 | `replay/` | replay recording and playback; created by the first issue that needs it |
 | `sandbox/` | what-if evaluation; created by the first issue that needs it |
 | `fork/` | state forking; created by the first issue that needs it |
@@ -159,6 +159,110 @@ Deferred keywords (`DEFERRED_KEYWORDS`, `deferred_keyword(id)`):
 A keyword with no macro that is listed as deferred makes a card UNSUPPORTED (SRS REQ-ING-005);
 expanding it gives `KeywordError::UnknownKeyword`. `docs/cr-citations.json` must contain every
 macro's `cr_ref` and `cr_rules`: run `cargo xtask cr index`, then `cargo xtask cr check`.
+
+## Wire protocol and redacted views (#80 FP-078)
+
+The `view` module (`crates/fineprint-core/src/view/`) is the engine's security boundary: what a
+client may see (REQ-NET-001, REQ-NET-002, REQ-CORE-004; SRS 2.4, 15.1, 15.2).
+
+**API.** `ViewSource::new(game, zones, permanents, memories, knowledge, defs)` borrows the engine
+components; builder setters `with_events` (phase, step, counters, marked damage, the turn log;
+default none: phase and step `null`), `with_format` (`rulesBaseline`; default
+`RULES_BASELINE`), `with_state_version` (default 0), `with_match_id` (default `match-0`) and
+`with_sandboxed` (default false). `project_view(&src, Viewer::Player(p) | Viewer::Spectator)`
+returns the `RedactedGameStateView`; `omniscient_state(&src)` returns the `OmniscientGameState`.
+The facade exposes both as `IRulesEngine::get_player_view(session, viewer)` (`getPlayerView`) and
+`IRulesEngine::get_omniscient_state(session)` (`getOmniscientState`), re-exporting `Viewer`,
+`RedactedGameStateView`, `OmniscientGameState` and `ViewError` from `api`. Errors:
+`UnknownSession`; `UnknownPlayer` for a player viewer who is not in the match (a spectator is
+always valid). Both calls are pure and deterministic.
+
+**Never client-safe.** The omniscient state, `ViewSource` and the omniscient
+`StepResult.events` must never be sent to a client. Per-viewer redaction of event deltas
+(SRS 15.1, second bullet) belongs to the event-stream unit; until it exists, clients get state
+through `getPlayerView` only.
+
+**Root** (every view and the omniscient state): `matchId` (`match-<session id>` in the facade),
+`stateVersion` (u64), `stateHash`, `rulesBaseline`, `sandboxed`; views add `viewerId`
+(`PLAYER_<n>`, `null` for the spectator). Then `turnInfo`, `players[]` (turn order) and `zones`.
+
+- `stateHash` = `"0x"` + the 64 lowercase hex digits of `GameState::state_hash()` of the live
+  game (the canonical game-state hash, not the facade's internal world digest).
+- `stateVersion` (facade) = the number of answers the match has accepted, plus 1 once a
+  concession or a timeout loss ended the game. Every state-changing call raises it; a restored
+  session (`deserializeState`) reports the same value.
+- Both are computed from the omniscient state only and are identical for every viewer and for
+  the omniscient state at the same moment.
+
+**`turnInfo`**: `turnNumber`, `activePlayerId`, `priorityPlayerId`, `phase` (`BEGINNING`,
+`PRECOMBAT_MAIN`, `COMBAT`, `POSTCOMBAT_MAIN`, `ENDING`), `step` (`UNTAP`, `UPKEEP`, `DRAW`,
+`BEGINNING_OF_COMBAT`, `DECLARE_ATTACKERS`, `DECLARE_BLOCKERS`, `FIRST_STRIKE_DAMAGE`,
+`COMBAT_DAMAGE`, `END_OF_COMBAT`, `END`, `CLEANUP`), `dayNight`, `monarch`, `initiative` (the
+first player in turn order holding the `monarch` / `initiative` player designation).
+
+**`players[]`**: `playerId`, `life`, `inGame` (no `lostTheGame` designation), `manaPool[{color,
+amount, restrictions[]}]`, `counters` (player counters by kind), `designations{speed,
+citysBlessing, ringTemptCount}` (from the player designations `speed`, `citysBlessing`,
+`ringTemptCount`), `landsPlayedThisTurn`, `landPlaysAllowed`, `maxHandSize`, `handCount`,
+`libraryCount`, `commanderDamageTaken` (by `CARD_<n>`).
+
+**Not tracked yet** (fixed values until a later unit wires them): `dayNight` is `null` (the game
+state has no game-level day/night store); `landsPlayedThisTurn` is `null`; `manaPool` is `[]`
+(no pool in the game state); `commanderDamageTaken` is `{}`; `landPlaysAllowed` and
+`maxHandSize` are the rule defaults `DEFAULT_LAND_PLAYS` (1) and `DEFAULT_MAX_HAND_SIZE` (7)
+(no post-layer player effect is evaluated); `manaValue` is computed off the stack (X = 0);
+`isActivatableNow` is never `true` (no activation legality query exists).
+
+**Zones**: `battlefield`, `stack` (top first), `hands` and `libraries` and `graveyards` (maps by
+`PLAYER_<n>`), `exile`, `command`. An object entry has `objectId`, `ownerId`, `controllerId`,
+`status{tapped, flipped, faceDown, phasedOut}`, `summoningSick`, `designations` (permanent
+designations: `true`, an integer or a text), `memory`, `counters`, `markedDamage`,
+`combatState{attacking, blocking, blocked}` (`attacking` is `PLAYER_<n>`, `OBJ_<n>`, `REMOVED`
+for an attacker whose target left combat, or `null`; `blocked` is `null` unless attacking),
+`attachedTo`, `attachments`; and, only when the viewer may identify it, `cardId`, `cardDefId`,
+`definitionHash` (`sha256:<hex>`), `supportStatus` (as loaded; nothing here sets `VERIFIED`) and
+`evaluatedCharacteristics{name, manaCost, manaValue, colors, cardTypes, subtypes, power,
+toughness, basePower, baseToughness, abilities[]}`. Characteristics come from the layer
+evaluator (`evaluate_all` over a `GameEnvironment`); `cardTypes` are upper case, `colors` are
+`W U B R G` letters. `summoningSick` (identified battlefield objects only) is computed: a
+creature without haste that has not been under its controller's control continuously since
+their most recent turn began (`Permanent::controlled_continuously_since_start_of`, the turn
+taken from the active player or the event log). Ability descriptors are `{abilityId, kind,
+textSpan?, keyword?, isActivatableNow?, grantedBy?}` with `kind` the DSL kind (`SPELL`,
+`ACTIVATED`, `TRIGGERED`, `STATIC`, `REPLACEMENT`, `KEYWORD`), `textSpan` the definition's own
+span when present, `keyword` the keyword id, `grantedBy` the `EFF_<n>` of the layer-6 effect
+that added it, `isActivatableNow` (`ACTIVATED` only) `false` for the object's controller and in
+the omniscient state, absent for everyone else. No rules text. `memory` holds the remembered
+choices (`{kind, value}` with `kind` `COLOR`, `CREATURE_TYPE`, `CARD_NAME`, `PLAYER`, `NUMBER`,
+`MODE`, `ANCHOR`) of identifiable objects only; spell history and Linked Store references are
+never exposed.
+
+**Id strings**: `PLAYER_<n>`, `OBJ_<n>`, `CARD_<n>`, `EFF_<n>` with `n` the numeric id
+(`fineprint_base` ids define no display form). Opaque hand slots: `HAND_<owner>_<slot>`.
+
+**Redaction per viewer** (built on `Knowledge::project`, the projection V(S, P)):
+
+- *Player*: the own hand in full; another player's hand as one entry per card, `{slotId,
+  hidden: true}`, or `{slotId, hidden: false, cardDefId, knownBecause: "REVEALED"}` for a card
+  the viewer knows; identified cards first, sorted by `cardDefId`. Slot ids are per view and are
+  never engine object ids. Libraries: `{count, knownContents}` (sorted `cardDefId`s, set
+  knowledge only); the viewer's own library adds `knownPositions` (index to `cardDefId`, from
+  `Knowledge::position_known`). Public-zone objects carry identity unless face down and not
+  identifiable (CR 708.5: the controller identifies its face-down permanents and spells).
+- *Spectator*: what a player who knows nothing beyond public information sees: every hand as
+  hidden slots, no library knowledge, no positions, no face-down identities, `viewerId: null`.
+- The facade does not track knowledge yet: it builds views with an empty `Knowledge`, which
+  withholds everything beyond the implicit entitlements (public zones, the own hand, the
+  controller's face-down objects). See `docs/DECISIONS.md` "#80 FP-078 — Knowledge in the
+  facade".
+
+**Encodings.** JSON: `to_json` / `from_json`; MessagePack: `to_msgpack` / `from_msgpack`
+(`rmp_serde::to_vec_named`, structs as maps keyed by member name). Keys are camelCase; enums are
+UPPER_SNAKE strings; every map is ordered (`BTreeMap`), so repeated encodings of the same value
+are byte-identical (R3). No floating point. MessagePack is transport only and never feeds a
+hash. The decoders take untrusted input (R12): unknown members are refused, input is capped at
+`MAX_VIEW_BYTES` (16 MiB), MessagePack nesting at `MAX_VIEW_DEPTH` (64), JSON nesting at
+`serde_json`'s 128; trailing bytes are refused; they never panic.
 
 ## Tests
 

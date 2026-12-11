@@ -62,5 +62,7 @@ pub mod triggers;
 pub mod turn;
 /// Checkpoints, rollback, nested durable sub-transactions and the sandbox snapshot store (REQ-CORE-005).
 pub mod txn;
+/// Redacted player and spectator views, the omniscient state and their wire schema (REQ-NET-001, REQ-NET-002, REQ-CORE-004).
+pub mod view;
 /// Zones, the zone-move primitive and the CR 400.7 exception registry (REQ-ZONE-001, REQ-CORE-002).
 pub mod zones;

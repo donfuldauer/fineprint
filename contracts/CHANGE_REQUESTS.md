@@ -546,3 +546,22 @@ backed out mid-way); removing `UNLOCK` (breaking).
 Consumers affected: `actions::registry` (`STANDARD`, count 11 -> 13) and its tests; the action generator offers whatever
 kinds the host's `special_candidates` returns, so no generator change; `layouts::actions` (the mapping helpers); the
 facade unit FP-080 maps hosts onto the candidates later. No binding, replay or hash change (no state field changes).
+
+## CR-021 — IRulesEngine (SRS 13.2): `get_player_view` and `get_omniscient_state` (REQ-NET-001, REQ-NET-002, REQ-CORE-004)
+Requested by: #80 FP-078   Kind: additive   Status: open (owner FP-077 #79; applied by FP-078 #80)
+Change: two methods appended to `fineprint_core::api::IRulesEngine`, implemented on `RulesEngine`; every
+existing method, type and the session serialization format are unchanged:
+`fn get_omniscient_state(&self, session: MatchSessionId) -> Result<OmniscientGameState, ApiError>`
+(`getOmniscientState`; for trusted hosts and tests only, never sent to a client) and
+`fn get_player_view(&self, session: MatchSessionId, viewer: Viewer) -> Result<RedactedGameStateView, ApiError>`
+(`getPlayerView`; `viewer` is `Viewer::Player(PlayerId)` or `Viewer::Spectator`). Both are pure. Errors:
+`ApiError::UnknownSession`; `ApiError::UnknownPlayer` for a player viewer not in the match; `ApiError::Internal`.
+`api` re-exports `Viewer`, `RedactedGameStateView`, `OmniscientGameState` and `ViewError` from the new `view`
+module. Every view and the omniscient state carry `matchId` (`match-<session id>`), `stateVersion` (accepted
+answers, plus 1 after a concession or timeout loss) and `stateHash` (`0x` + hex of `GameState::state_hash()`).
+Why: REQ-NET-001 (every message carries `stateVersion` and `stateHash`), REQ-NET-002 (`getPlayerView` emits the
+SRS 15.2 `RedactedGameStateView`), REQ-CORE-004 (the projection V(S, P)); issue #80 deliverable
+"getPlayerView / getOmniscientState".
+Consumers affected: `api` (trait, `RulesEngine`); any other `IRulesEngine` implementor (none in the tree) must
+add the two methods; the FFI, .NET and WebAssembly bindings wrap them later. No hash, replay or session-format
+change.

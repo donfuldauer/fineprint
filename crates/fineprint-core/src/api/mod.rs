@@ -7,7 +7,8 @@
 //! [`IRulesEngine`] is the Rust rendering of the SRS 13.2 interface for the methods of this
 //! unit (`getEngineInfo`, `registerCardDatabase`, `validateDeck`, `createMatch`,
 //! `submitAction`, `concede`, `submitTimeout`, `setPlayerYields`, `getPendingChoice`,
-//! `serializeState` / `deserializeState`); [`RulesEngine`] implements it. The FFI, .NET and
+//! `serializeState` / `deserializeState`, `getPlayerView`, `getOmniscientState`);
+//! [`RulesEngine`] implements it. The FFI, .NET and
 //! WebAssembly bindings wrap this trait later.
 //!
 //! # A synchronous state-transition library
@@ -35,6 +36,16 @@
 //! are refused with an [`ApiError::IllegalResponse`] whose message starts
 //! `unsupported by the engine host:`. Rules parity is reported as
 //! [`ParityLevel::Partial`] with the missing areas listed.
+//!
+//! # Views
+//!
+//! [`IRulesEngine::get_player_view`] returns the SRS 15.2 [`RedactedGameStateView`] of a
+//! player or a spectator ([`Viewer`]), built by the `view` module on the projection `V(S, P)`;
+//! [`IRulesEngine::get_omniscient_state`] returns the unredacted [`OmniscientGameState`] for
+//! trusted hosts and tests only. The engine host tracks no knowledge beyond the implicit
+//! entitlements yet (public information, the own hand, the controller of a face-down
+//! permanent), so views withhold anything else. The events of a [`StepResult`] are omniscient
+//! and are never client-safe.
 
 #![deny(missing_docs)]
 
@@ -50,6 +61,7 @@ mod test_support;
 #[cfg(test)]
 mod wire_tests;
 
+pub use crate::view::{OmniscientGameState, RedactedGameStateView, ViewError, Viewer};
 pub use engine::{IRulesEngine, MAX_LIBRARY_CARDS, RulesEngine, SUPPORTED_SEATS};
 pub use fineprint_base::ids::PlayerId;
 pub use host::UNSUPPORTED;

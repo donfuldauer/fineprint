@@ -16,7 +16,7 @@ use super::test_support::{
 use super::{
     ApiError, CardDatabaseArtifact, GameOverReason, IRulesEngine, MAX_LIBRARY_CARDS, MatchConfig,
     MatchSessionId, ParityLevel, PlayerAction, PriorityYieldConfig, RulesEngine, UNSUPPORTED,
-    YieldPoint,
+    Viewer, YieldPoint,
 };
 use crate::choice::{ChoiceResponse, ChoiceType, RequestId};
 use crate::events::{GameEvent, Step};
@@ -731,5 +731,253 @@ fn req_api_002_error_display() {
     for err in errors {
         let e: &dyn std::error::Error = &err;
         assert!(!e.to_string().is_empty());
+    }
+}
+
+// -------------------------------------------------------------------------------------------
+// getPlayerView / getOmniscientState (REQ-NET-001, REQ-NET-002, REQ-CORE-004)
+// -------------------------------------------------------------------------------------------
+
+/// Every viewer of a two-player match.
+const VIEWERS: [Viewer; 3] = [Viewer::Player(P1), Viewer::Player(P2), Viewer::Spectator];
+
+/// REQ-NET-002, REQ-NET-001: unknown sessions and players are refused; a spectator is always
+/// valid; the calls are pure (the serialized session is unchanged).
+#[test]
+fn req_net_002_view_errors_and_purity() {
+    let (e, id) = started(TimeoutPolicy::AutoPass, 3);
+    let unknown = MatchSessionId(99);
+    assert_eq!(
+        e.get_player_view(unknown, Viewer::Spectator),
+        Err(ApiError::UnknownSession)
+    );
+    assert_eq!(
+        e.get_omniscient_state(unknown),
+        Err(ApiError::UnknownSession)
+    );
+    assert_eq!(
+        e.get_player_view(id, Viewer::Player(PlayerId::new(3))),
+        Err(ApiError::UnknownPlayer)
+    );
+    let before = e.serialize_state(id).expect("bytes");
+    for viewer in VIEWERS {
+        let v = e.get_player_view(id, viewer).expect("view");
+        assert_eq!(v.match_id, format!("match-{}", id.0));
+        assert_eq!(e.get_player_view(id, viewer).expect("view"), v);
+    }
+    let o = e.get_omniscient_state(id).expect("omniscient");
+    assert_eq!(e.get_omniscient_state(id).expect("omniscient"), o);
+    assert_eq!(e.serialize_state(id).expect("bytes"), before);
+    assert_eq!(
+        e.get_player_view(id, Viewer::Spectator)
+            .expect("view")
+            .viewer_id,
+        None
+    );
+}
+
+/// REQ-NET-001: stateVersion strictly increases across every accepted answer and the final
+/// concession, and stateVersion and stateHash are equal for every viewer and the omniscient
+/// state at the same moment; the hash changes as the game state changes; a restored session
+/// reports the same version and hash.
+#[test]
+fn req_net_001_state_version_and_hash() {
+    let (mut e, id) = started(TimeoutPolicy::AutoPass, 11);
+    let mut last = e.get_omniscient_state(id).expect("o");
+    assert_eq!(last.state_version, 0);
+    let mut hashes = std::collections::BTreeSet::from([last.state_hash.clone()]);
+    for _ in 0..40 {
+        let Some((player, action)) = scripted(&e, id) else {
+            break;
+        };
+        e.submit_action(id, player, action).expect("answer");
+        let o = e.get_omniscient_state(id).expect("o");
+        assert!(o.state_version > last.state_version);
+        assert_eq!(o.state_version, last.state_version + 1);
+        for viewer in VIEWERS {
+            let v = e.get_player_view(id, viewer).expect("view");
+            assert_eq!(v.state_version, o.state_version);
+            assert_eq!(v.state_hash, o.state_hash);
+        }
+        hashes.insert(o.state_hash.clone());
+        last = o;
+    }
+    assert!(hashes.len() > 1, "the hash follows the game state");
+    let restored = {
+        let bytes = e.serialize_state(id).expect("bytes");
+        e.deserialize_state(&bytes).expect("restores")
+    };
+    let r = e.get_omniscient_state(restored).expect("o");
+    assert_eq!(r.state_version, last.state_version);
+    assert_eq!(r.state_hash, last.state_hash);
+    e.concede(id, P1).expect("concede");
+    let o = e.get_omniscient_state(id).expect("o");
+    assert_eq!(o.state_version, last.state_version + 1);
+    assert!(!o.players[0].in_game);
+    assert_eq!(
+        e.get_player_view(id, Viewer::Player(P2))
+            .expect("view")
+            .state_version,
+        o.state_version
+    );
+}
+
+/// The `cardDefId`s a view names anywhere (object entries, opponent slots, library knowledge).
+fn named_defs(v: &serde_json::Value, out: &mut std::collections::BTreeSet<String>) {
+    match v {
+        serde_json::Value::Object(o) => {
+            for (k, val) in o {
+                match (k.as_str(), val) {
+                    ("cardDefId", serde_json::Value::String(s)) => {
+                        out.insert(s.clone());
+                    }
+                    ("knownContents", serde_json::Value::Array(a)) => {
+                        out.extend(a.iter().filter_map(|s| s.as_str().map(str::to_owned)));
+                    }
+                    ("knownPositions", serde_json::Value::Object(m)) => {
+                        out.extend(m.values().filter_map(|s| s.as_str().map(str::to_owned)));
+                    }
+                    _ => named_defs(val, out),
+                }
+            }
+        }
+        serde_json::Value::Array(a) => a.iter().for_each(|x| named_defs(x, out)),
+        _ => {}
+    }
+}
+
+/// REQ-CORE-004, REQ-NET-002: compares every view with the omniscient state: no hidden
+/// object id or card id appears, every named definition is one the viewer may see (public
+/// zones and, for a player, their own hand), and the public counts agree.
+fn assert_no_leak(e: &RulesEngine, id: MatchSessionId) {
+    let omni = e.get_omniscient_state(id).expect("omniscient");
+    let public: Vec<&crate::view::ObjectEntryView> = omni
+        .zones
+        .battlefield
+        .iter()
+        .chain(&omni.zones.stack)
+        .chain(&omni.zones.exile)
+        .chain(&omni.zones.command)
+        .chain(omni.zones.graveyards.values().flatten())
+        .filter(|o| !o.status.face_down)
+        .collect();
+    for viewer in VIEWERS {
+        let v = e.get_player_view(id, viewer).expect("view");
+        let json = v.to_json().expect("json");
+        assert_eq!(v.state_hash, omni.state_hash);
+        let own = match viewer {
+            Viewer::Player(p) => Some(crate::view::player_wire(p)),
+            Viewer::Spectator => None,
+        };
+        let mut allowed: std::collections::BTreeSet<String> = public
+            .iter()
+            .filter_map(|o| o.card_def_id.clone())
+            .collect();
+        for (owner, hand) in &omni.zones.hands {
+            let hidden = own.as_ref() != Some(owner);
+            for o in hand {
+                if hidden {
+                    assert!(
+                        !json.contains(&format!("\"{}\"", o.object_id)),
+                        "{viewer:?}"
+                    );
+                    let card = o.card_id.as_ref().expect("omniscient card id");
+                    assert!(!json.contains(&format!("\"{card}\"")), "{viewer:?}");
+                } else {
+                    allowed.extend(o.card_def_id.clone());
+                }
+            }
+            assert_eq!(v.zones.hands[owner].len(), hand.len());
+        }
+        for (owner, lib) in &omni.zones.libraries {
+            for o in lib {
+                assert!(
+                    !json.contains(&format!("\"{}\"", o.object_id)),
+                    "{viewer:?}"
+                );
+                let card = o.card_id.as_ref().expect("omniscient card id");
+                assert!(!json.contains(&format!("\"{card}\"")), "{viewer:?}");
+            }
+            assert_eq!(v.zones.libraries[owner].count, lib.len() as u64);
+        }
+        let mut named = std::collections::BTreeSet::new();
+        named_defs(&serde_json::from_str(&json).expect("json"), &mut named);
+        assert!(
+            named.is_subset(&allowed),
+            "{viewer:?} names {:?} beyond {:?}",
+            named,
+            allowed
+        );
+        assert_eq!(v.players, omni.players);
+        assert_eq!(
+            crate::view::RedactedGameStateView::from_msgpack(&v.to_msgpack().expect("mp"))
+                .expect("decodes"),
+            v
+        );
+    }
+}
+
+/// REQ-CORE-004, REQ-NET-002 (leak property test over random games): through random seeds,
+/// random mulligans and timeouts and games played to their end, no player's view and no
+/// spectator view ever contains anything hidden from that viewer.
+#[test]
+fn req_core_004_leak_property_over_random_games() {
+    let mut rng = fineprint_base::prng::SplitMix64::new(0x0078_1eac);
+    let mut base = engine();
+    let p2_defs: Vec<_> = (0..5)
+        .map(|i| variant(&format!("test.leak_only_p2_{i}"), SupportStatus::AutoParsed))
+        .collect();
+    let p2_deck = crate::format::DeckSubmission {
+        main: p2_defs
+            .iter()
+            .map(|d| crate::format::DeckEntry {
+                card_def_id: d.card_def_id.clone(),
+                count: 1,
+            })
+            .collect(),
+        sideboard: Vec::new(),
+    };
+    assert!(base.register_card_definitions(p2_defs).rejected.is_empty());
+    for game in 0..6 {
+        let seed = rng.next_u64();
+        let config = MatchConfig {
+            format: format(TimeoutPolicy::AutoPass),
+            decks: vec![mixed_deck(), p2_deck.clone()],
+            starting_player: None,
+        };
+        let id = base.create_match(config, seed).expect("match");
+        assert_no_leak(&base, id);
+        let mut mulligans = 0;
+        for _ in 0..400 {
+            let Some((player, action)) = scripted(&base, id) else {
+                break;
+            };
+            let pending = base
+                .get_pending_choice(id)
+                .expect("session")
+                .expect("pending");
+            let roll = rng.next_u64() % 8;
+            if pending.choice_type == ChoiceType::MulliganDecision && roll < 3 && mulligans < 2 {
+                mulligans += 1;
+                let take = PlayerAction::Respond {
+                    request_id: pending.request_id,
+                    response: ChoiceResponse::TakeMulligan,
+                };
+                if base.submit_action(id, player, take).is_ok() {
+                    assert_no_leak(&base, id);
+                    continue;
+                }
+            }
+            if roll == 7 {
+                base.submit_timeout(id, pending.chooser).expect("timeout");
+            } else {
+                base.submit_action(id, player, action).expect("answer");
+            }
+            assert_no_leak(&base, id);
+        }
+        if base.get_pending_choice(id).expect("session").is_some() && game % 2 == 0 {
+            base.concede(id, P2).expect("concede");
+        }
+        assert_no_leak(&base, id);
     }
 }
