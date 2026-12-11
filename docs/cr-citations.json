@@ -641,6 +641,13 @@
         "docs/SRS.md:535"
       ]
     },
+    "104.1": {
+      "sha256": "9cdd385178556688a58aa5a0f2f7ce5f1c8196154f18eab6659c88a9713b7cdc",
+      "locations": [
+        "crates/fineprint-core/src/loops/mod.rs:65",
+        "crates/fineprint-core/tests/spec_loops_budget.rs:7"
+      ]
+    },
     "104.3a": {
       "sha256": "be8af187d8c6df0fc804550d8383c09e7a218307e970bb663c8edfd850748366",
       "locations": [
@@ -665,9 +672,36 @@
     "104.4b": {
       "sha256": "0c657d9b5c2fca89c59452526eca350c898f3b62abff00af61ac69da42b8e2e1",
       "locations": [
+        "crates/fineprint-core/src/loops/detector.rs:115",
+        "crates/fineprint-core/src/loops/detector.rs:130",
+        "crates/fineprint-core/src/loops/detector.rs:20",
+        "crates/fineprint-core/src/loops/detector_tests.rs:102",
+        "crates/fineprint-core/src/loops/detector_tests.rs:5",
+        "crates/fineprint-core/src/loops/detector_tests.rs:59",
+        "crates/fineprint-core/src/loops/detector_tests.rs:86",
+        "crates/fineprint-core/src/loops/mod.rs:26",
+        "crates/fineprint-core/src/loops/mod.rs:60",
+        "crates/fineprint-core/src/loops/types.rs:119",
+        "crates/fineprint-core/src/loops/types.rs:135",
+        "crates/fineprint-core/tests/spec_loops_budget.rs:109",
+        "crates/fineprint-core/tests/spec_loops_choice.rs:6",
+        "crates/fineprint-core/tests/spec_loops_choice.rs:62",
+        "crates/fineprint-core/tests/spec_loops_choice.rs:73",
+        "crates/fineprint-core/tests/spec_loops_detect.rs:44",
+        "crates/fineprint-core/tests/spec_loops_detect.rs:5",
+        "crates/fineprint-core/tests/spec_loops_detect.rs:56",
+        "crates/fineprint-core/tests/spec_loops_detect.rs:65",
+        "crates/fineprint-core/tests/spec_loops_detect.rs:93",
+        "crates/fineprint-core/tests/spec_loops_support.rs:6",
         "docs/SRS.md:1470",
         "docs/SRS.md:606",
         "docs/SRS.md:608"
+      ]
+    },
+    "104.4f": {
+      "sha256": "3c0d62cc329ba706dce36b501b35cdf4ff246239893561ca63f73d0183dff54d",
+      "locations": [
+        "crates/fineprint-core/src/loops/mod.rs:61"
       ]
     },
     "105": {
@@ -15381,6 +15415,7 @@
         "crates/fineprint-core/tests/spec_layers_timestamps.rs:1033",
         "crates/fineprint-core/tests/spec_layers_timestamps.rs:586",
         "crates/fineprint-core/tests/spec_layers_timestamps.rs:650",
+        "crates/fineprint-core/tests/spec_loops_hash.rs:302",
         "docs/SRS.md:80"
       ]
     },
@@ -34042,6 +34077,7 @@
     "733.2": {
       "sha256": "97ec81016689f08d284a994f660e53dec201a1eb826182aab4fa7b2cde2cc697",
       "locations": [
+        "crates/fineprint-core/src/loops/mod.rs:63",
         "docs/SRS.md:610"
       ]
     },
@@ -34069,6 +34105,7 @@
     "733.3": {
       "sha256": "c090e040dd12c154c176eed15607528e15ba6aeefd97e6305585a0680515306c",
       "locations": [
+        "crates/fineprint-core/src/loops/mod.rs:63",
         "docs/SRS.md:610",
         "docs/SRS.md:614"
       ]
@@ -34076,6 +34113,25 @@
     "733.4": {
       "sha256": "8d867c655ccfcb1a9f925b79ee31337a40b8cf08026d871523b9b8e63e00bcdc",
       "locations": [
+        "crates/fineprint-core/src/loops/detector.rs:115",
+        "crates/fineprint-core/src/loops/detector.rs:130",
+        "crates/fineprint-core/src/loops/detector.rs:21",
+        "crates/fineprint-core/src/loops/detector_tests.rs:5",
+        "crates/fineprint-core/src/loops/detector_tests.rs:59",
+        "crates/fineprint-core/src/loops/detector_tests.rs:86",
+        "crates/fineprint-core/src/loops/mod.rs:26",
+        "crates/fineprint-core/src/loops/mod.rs:60",
+        "crates/fineprint-core/src/loops/types.rs:119",
+        "crates/fineprint-core/src/loops/types.rs:135",
+        "crates/fineprint-core/tests/spec_loops_budget.rs:109",
+        "crates/fineprint-core/tests/spec_loops_choice.rs:62",
+        "crates/fineprint-core/tests/spec_loops_detect.rs:44",
+        "crates/fineprint-core/tests/spec_loops_detect.rs:5",
+        "crates/fineprint-core/tests/spec_loops_detect.rs:56",
+        "crates/fineprint-core/tests/spec_loops_detect.rs:65",
+        "crates/fineprint-core/tests/spec_loops_detect.rs:74",
+        "crates/fineprint-core/tests/spec_loops_detect.rs:93",
+        "crates/fineprint-core/tests/spec_loops_support.rs:6",
         "docs/SRS.md:1470",
         "docs/SRS.md:608"
       ]
@@ -34083,12 +34139,47 @@
     "733.5": {
       "sha256": "e3b902ef9674d088646520d43ade6cab2f42b81bf46f0a2c170f903b1517372e",
       "locations": [
+        "crates/fineprint-core/src/loops/detector.rs:150",
+        "crates/fineprint-core/src/loops/detector.rs:154",
+        "crates/fineprint-core/src/loops/detector.rs:166",
+        "crates/fineprint-core/src/loops/detector.rs:179",
+        "crates/fineprint-core/src/loops/detector.rs:21",
+        "crates/fineprint-core/src/loops/detector_tests.rs:247",
+        "crates/fineprint-core/src/loops/detector_tests.rs:262",
+        "crates/fineprint-core/src/loops/detector_tests.rs:6",
+        "crates/fineprint-core/src/loops/mod.rs:42",
+        "crates/fineprint-core/src/loops/mod.rs:55",
+        "crates/fineprint-core/src/loops/types.rs:141",
+        "crates/fineprint-core/src/loops/types.rs:146",
+        "crates/fineprint-core/tests/spec_loops_choice.rs:228",
+        "crates/fineprint-core/tests/spec_loops_choice.rs:5",
+        "crates/fineprint-core/tests/spec_loops_choice.rs:99",
+        "crates/fineprint-core/tests/spec_loops_support.rs:6",
+        "crates/fineprint-core/tests/spec_loops_support.rs:93",
         "docs/SRS.md:609"
       ]
     },
     "733.6": {
       "sha256": "107ea07bdf89a7482ee5687aff653ca10c7080721e876b5f886a8a077354fead",
       "locations": [
+        "crates/fineprint-core/src/loops/detector.rs:150",
+        "crates/fineprint-core/src/loops/detector.rs:155",
+        "crates/fineprint-core/src/loops/detector.rs:166",
+        "crates/fineprint-core/src/loops/detector.rs:179",
+        "crates/fineprint-core/src/loops/detector.rs:21",
+        "crates/fineprint-core/src/loops/detector_tests.rs:278",
+        "crates/fineprint-core/src/loops/detector_tests.rs:300",
+        "crates/fineprint-core/src/loops/detector_tests.rs:314",
+        "crates/fineprint-core/src/loops/detector_tests.rs:6",
+        "crates/fineprint-core/src/loops/mod.rs:42",
+        "crates/fineprint-core/src/loops/mod.rs:56",
+        "crates/fineprint-core/src/loops/types.rs:141",
+        "crates/fineprint-core/src/loops/types.rs:148",
+        "crates/fineprint-core/tests/spec_loops_choice.rs:123",
+        "crates/fineprint-core/tests/spec_loops_choice.rs:228",
+        "crates/fineprint-core/tests/spec_loops_choice.rs:5",
+        "crates/fineprint-core/tests/spec_loops_support.rs:101",
+        "crates/fineprint-core/tests/spec_loops_support.rs:6",
         "crates/fineprint-dsl/src/effect/decode.rs:180",
         "crates/fineprint-dsl/src/effect/mod.rs:839",
         "crates/fineprint-dsl/src/effect/tests.rs:1466",
