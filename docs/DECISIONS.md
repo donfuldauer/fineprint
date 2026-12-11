@@ -16067,3 +16067,50 @@ The frozen `state_hash` layout is untouched (the "#18 FP-017 — Full state hash
 
 **Rationale.** SRS 12.1 item 5 says the engine "pause[s] for the host to decide". Clearing the window lets the host resume without an immediate repeat of the fault on the next step, and the bounded window keeps memory bounded by `K_max`.
 **Alternatives.** Keep the window and fault on every later step (rejected: the host could not resume). Stop the detector permanently (rejected: the host may choose to continue).
+
+## #78 FP-076 — Shorten semantics and the meaning of at_index
+
+**Decision.**
+- `at_index` (in `ShortcutResponse::Shorten` and `ChoiceResponse::Shorten`) is an index into the expanded sequence. The shortcut stops at the priority point before step `at_index`: steps `0..at_index` are taken as proposed, and the player of step `at_index` makes a different choice there. The unshortened ending point is `total_len()`, the priority point after the last step.
+- A shortening is valid only when `at_index` is below the current ending point (`ShortenNotEarlier` otherwise). The named place becomes the new ending point, so with several shortenings the smallest index wins, and a later responder may shorten an already shortened proposal further. Shortening at 0 is allowed.
+- `ShortcutOutcome::must_differ` is `Some` exactly when the proposal was shortened. It names the player of step `end_index`, the index and the proposed step. `check_choice` rejects a choice by another player (`WrongPlayer`) and the proposed choice itself (`SameChoiceAsProposed`).
+- `ShortcutRound::new` rejects a duplicate player first, then fewer than two players, then a proposer missing from the turn order. Error variants without data are unit variants.
+
+**Rationale.** CR 733.2b says a responder names "a place where they will make a game choice that's different than what's been proposed" and that "This place becomes the new ending point". CR 733.2c says "the player who now has priority must make a different game choice than what was originally proposed for that player". At step `at_index` that player is `step_at(at_index).player`. A shortening at or after the current end would not shorten anything.
+**Alternatives.** `at_index` as the last step taken, so the stop is after it (rejected: it would make "shorten at 0" mean taking one step, and it disagrees with the existing `ChoiceResponse::Shorten` doc "where the shortcut stops"). Treat a non-earlier shortening as an accept (rejected: it hides a client error).
+
+## #78 FP-076 — Fragmented-loop chooser and turn order
+
+**Decision.** `fragmented_loop_chooser` returns the active player when the active player is involved. Otherwise it returns the first involved player found by scanning the turn order from the active player's seat and wrapping around.
+**Rationale.** CR 733.3 says "the active player (or, if the active player is not involved in the loop, the first player in turn order who is involved)". Reading "first player in turn order" as "starting from the active player" is the rules-researcher's inference, not CR text. It matches how turn order is otherwise counted from the active player.
+**Alternatives.** Scan from seat 0 of the given list (rejected: it depends on how the host happens to rotate the list).
+
+## #78 FP-076 — Shortcut interruption policy
+
+**Decision.** `ShortcutCursor` yields the agreed steps `0..end_index`. The host calls `interrupt()` and the shortcut stops at the current position in two cases: when the game reaches a point that needs a choice the proposal does not contain, or when the game ends. The steps already taken stand. This is an engine decision.
+**Rationale.** The CR is silent on interruptions. CR 733.2a forbids conditional actions and requires the sequence to follow from "the predictable results" of the choices, so an unforeseen choice means the proposal no longer describes the game. Stopping there is the only safe point.
+**Alternatives.** Roll back the whole shortcut (rejected: the engine does not roll back taken choices). Skip the unforeseen choice (rejected: a player would lose a decision).
+
+## #78 FP-076 — SHORTCUT_RESPONSE payload format and limit
+
+**Decision.** `ShortcutProposal::to_payload(limit)` builds `ChoicePayload::ShortcutResponse { sequence }` with one string per expanded step, in order. Each string is `"<player>:<choice>"`, where `<player>` is the `Debug` form of `PlayerId` (for example `PlayerId(1):pass`) and `<choice>` is the host's description unchanged. When `total_len() > limit`, or the vector cannot be allocated, it returns `SequenceTooLong { len, limit }`. It never allocates more than `limit` entries.
+**Rationale.** `PlayerId` has no `Display`, and its derived `Debug` is stable. The payload is the full expanded sequence (SRS 15.3), so a huge loop must be refused rather than expanded. The caller picks the limit.
+**Alternatives.** Send the compressed item tree (rejected: the payload contract is `Vec<String>` and must not change, R2). Add a `Display` to `PlayerId` (rejected: not owned).
+
+## #78 FP-076 — Tournament loop policy shape
+
+**Decision.** `TournamentLoopPolicy { enabled, max_expanded_steps, max_repeat_count, max_nesting_depth }` is its own configuration value. It is not part of `LoopConfig` or `LoopDetector`. It is passed only to `propose_shortcut` and is applied once, at proposal time. A disabled policy, or none, changes nothing. An enabled policy rejects a proposal with `PolicyViolation` when a limit is exceeded; a value equal to a limit is accepted. The engine ships no Tournament Rules text and no default numbers: every limit is supplied by the host. A policy nesting cap below `MAX_NESTING_DEPTH` (64) is reported as a policy violation. A policy cap above it does not lift the engine cap.
+**Rationale.** SRS 12.1 item 6 requires "a separate configuration layer", and CR 733.1c says the Tournament Rules take precedence during tournaments. R5 forbids shipping rules text that is not the CR.
+**Alternatives.** Put the policy fields in `LoopConfig` (rejected: SRS 12.1 item 6). Ship tournament default numbers (rejected: not CR text, and could go stale).
+
+## #78 FP-076 — Repeat count of zero
+
+**Decision.** `Repeat { count: 0, .. }` is allowed and contributes no steps. So does a `Repeat` whose body expands to nothing. A proposal whose whole expansion is empty is rejected with `EmptySequence`. A conditional action inside a zero-count repeat is still rejected, and a zero count still counts toward the nesting depth and the policy repeat-count check.
+**Rationale.** CR 733.2a allows "a loop that repeats a specified number of times", and zero is a specified number. Rejecting it would gain nothing, while the conditional ban applies to what the player described.
+**Alternatives.** Reject `count == 0` as an error (rejected: needless strictness for hosts that build proposals from computed counts).
+
+## #78 FP-076 — .pzl shortcut scenarios deferred to the heartbeat wiring
+
+**Decision.** This unit adds no `.pzl` scenario. The shortcut protocol, fragmented loops and fast-forwarding are covered by unit tests in `loops::shortcut`. Scenario-level tests, covering a shortcut proposed and taken in a game, a shortened shortcut, and a fragmented loop, belong to issue #331 FP-192, which wires the loop module into the heartbeat.
+**Rationale.** It is the same reason as "#77 FP-075 — .pzl loop scenarios deferred to the wiring follow-up": the `.pzl` runner drives `run_heartbeat`, which does not call this module yet, and `scenario/**` and `turn/**` are not owned here.
+**Alternatives.** Add a scenario-runner hook (rejected: not owned).

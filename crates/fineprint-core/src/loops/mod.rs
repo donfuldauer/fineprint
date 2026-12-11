@@ -2,9 +2,10 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-//! Loop detection (REQ-LOOP-001 items 1, 2, 3 and 5; REQ-NFR-006; SRS 12.1): the canonical
-//! rules-relevant hash, mandatory-loop detection, choices that cannot break a loop and the
-//! `K_max` step budget.
+//! Loop detection and shortcuts (REQ-LOOP-001 items 1 to 6; REQ-NFR-006; REQ-NET-003;
+//! SRS 12.1): the canonical rules-relevant hash, mandatory-loop detection, choices that cannot
+//! break a loop, the `K_max` step budget, the shortcut protocol, fragmented loops,
+//! fast-forwarding and the tournament loop policy.
 //!
 //! **The rules-relevant hash** ([`rules_relevant_hash`], [`rules_relevant_tree`]) is the root
 //! of a Merkle tree over the rules-relevant parts of the [`GameState`](crate::state::GameState)
@@ -56,13 +57,40 @@
 //!   of "[A] unless [B]" (CR 733.6). A "[B]" the player cannot perform is not offered at all
 //!   (it is left out of the answers), so it counts as not chosen.
 //!
+//! **Shortcuts** (REQ-LOOP-001 item 4, CR 733.1b, CR 733.2, CR 733.3):
+//!
+//! ```text
+//!   propose_shortcut(proposer, items, policy)          (CR 733.2a: no conditional actions;
+//!             |                                          CR 733.1c: an enabled policy applies)
+//!             v
+//!   ShortcutRound::new(proposal, turn_order)
+//!             |  each other player in turn order, starting after the proposer (CR 733.2b):
+//!             |  respond(Accept) or respond(Shorten { at_index < current end })
+//!             v
+//!   RoundStatus::Agreed(ShortcutOutcome { end_index, shortened, must_differ })   (CR 733.2c)
+//!             |  ShortcutCursor yields steps 0..end_index; the host takes them
+//!             |  (interrupt() at a choice the proposal does not contain, or at game end)
+//!             v
+//!   must_differ: Some(proposed step)  -> check_choice / forbidden_choice: the player now with
+//!                                        priority must make a different game choice
+//! ```
+//!
+//! A fragmented loop (CR 733.3) is broken by [`fragmented_loop_chooser`] and
+//! [`check_different_choice`]. A known loop is fast-forwarded by [`fast_forward_linear`] (closed
+//! form over a linear per-iteration [`StateDelta`]) or [`fast_forward_iterative`] (bounded by a
+//! step count, not a clock). [`TournamentLoopPolicy`] is a separate configuration layer, not
+//! part of [`LoopConfig`]; all of its limits are host-supplied (CR 733.1c, REQ-LOOP-001 item 6).
+//! The `SHORTCUT_RESPONSE` choice (REQ-NET-003) maps to [`ShortcutResponse`] and
+//! [`ShortcutProposal::to_payload`].
+//!
 //! **Scope.** Only games without the limited range of influence option (including two-player
 //! games) are handled: a mandatory loop is a draw for the game (CR 104.4b, CR 733.4). The
 //! limited-range variant (CR 104.4f: a draw only for the players involved and those within
-//! their range of influence) is NOT handled (M1 is 1v1). Out of scope as well: the shortcut
-//! protocol and fragmented loops (CR 733.2, CR 733.3; plan issue #78 FP-076), fast-forwarding
-//! a known loop, wiring the detector into `crate::turn::run_heartbeat`, the game-result draw
-//! itself (CR 104.1) and the `EngineFaultEvent` emission (a follow-up wiring issue).
+//! their range of influence) is NOT handled (M1 is 1v1). The shortcut module is standalone:
+//! the host checks that proposed choices are legal and performs the agreed steps. Out of scope:
+//! wiring the detector and the shortcut protocol into `crate::turn::run_heartbeat`, the
+//! game-result draw itself (CR 104.1) and the `EngineFaultEvent` emission (a follow-up wiring
+//! issue).
 //!
 //! **Determinism.** SHA-256 digests through `fineprint_base`, ordered containers only, no
 //! floats, clock, globals or I/O; a bad component name is an error, never a panic
@@ -72,6 +100,7 @@
 
 mod detector;
 mod hash;
+mod shortcut;
 mod types;
 
 #[cfg(test)]
@@ -81,6 +110,12 @@ mod hash_tests;
 
 pub use detector::LoopDetector;
 pub use hash::{rules_relevant_hash, rules_relevant_tree};
+pub use shortcut::{
+    FastForwardError, MAX_NESTING_DEPTH, MustDiffer, PolicyViolation, RoundStatus, ShortcutCursor,
+    ShortcutError, ShortcutItem, ShortcutOutcome, ShortcutProposal, ShortcutResponse,
+    ShortcutRound, ShortcutStep, StateDelta, TournamentLoopPolicy, check_different_choice,
+    fast_forward_iterative, fast_forward_linear, fragmented_loop_chooser, propose_shortcut,
+};
 pub use types::{
     AnswerRelation, ChoiceAnswer, ChoiceClass, DEFAULT_K_MAX, EngineFault, LoopComponents,
     LoopConfig, LoopDraw, LoopError, LoopVerdict, STEP_BUDGET_EXCEEDED,
