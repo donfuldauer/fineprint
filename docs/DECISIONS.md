@@ -15977,3 +15977,93 @@ R10 corrections (the same three, in detail):
 **Decision:** The deferred-table test requires every cr_rules entry to start with the entry's cr_ref, except the pinned cross-references "315.1" and "718.1". It also requires at least one rule under cr_ref.
 **Rationale:** Brief clause 1c conflicts with the brief's own CR references, which cite 718.1 as VISIT's justification. VISIT's cr_ref is 702.159, so 718.1 cannot start with it.
 **Alternatives:** Remove 718.1 from the table (rejected: the brief lists it). Drop the prefix check (rejected: weaker).
+
+## #77 FP-075 — Toy loop component name (spec tests)
+**Decision:** The loop spec tests name the toy engine's cycling host component `toy.counter`, not `toy/counter`.
+**Rationale:** The brief's requirement 5 names the component `toy/counter`, but the same brief's PUBLIC API makes a component name containing '/' invalid (`LoopError::InvalidComponentName`). With `toy/counter`, the draw scenario would be an `Err`, not a verdict. The tests also assert that `toy/counter` is rejected.
+**Alternatives:** Use `toy/counter` and expect an error (rejected: it would not test the draw scenario). Ask for '/' to be allowed in names (rejected: the API block is fixed, and '/' separates path labels).
+
+## #77 FP-075 — lib.rs owned-path extension for the loops module
+
+**Decision.** `crates/fineprint-core/src/lib.rs` gains exactly one module declaration, `pub mod loops;`, with a `///` doc line in the style of its siblings, inserted in alphabetical order. Nothing else in `lib.rs` changes. The module lives entirely under `crates/fineprint-core/src/loops/`.
+**Rationale.** A new top-level module of the rules crate needs a declaration in `lib.rs`; the brief lists this one line as an owned-path extension. Every sibling declaration carries a one-line `///` doc, and `lib.rs` keeps them alphabetical.
+**Alternatives.** Nest the detector under `turn/` (rejected: `turn/**` is not owned and wiring is a separate follow-up). Put it in `state/` (rejected: `state/**` is frozen for this unit).
+
+## #77 FP-075 — Effects and timestamps as dense ranks in the loop hash
+
+**Decision.** The loop hash (`loops::rules_relevant_hash`) does not use the frozen `/effects` and `/timestamps` payloads of `GameState::merkle_tree`. It builds its own leaves:
+- `/game/timestamp_order` is the timestamp ledger with each timestamp replaced by its dense rank.
+- `/game/effects` is the continuous effects with three kinds of value replaced by dense ranks: the effect id, the effect timestamp and `granted_at`, and the `SameAsLayer` anchor id.
+- `/game/generators` is the generating-ability links keyed by effect-id rank.
+
+Two universes are ranked:
+- The timestamp universe is every timestamp the ledger stores (objects, counters, stickers) plus every effect's `timestamp` and `granted_at`.
+- The effect-id universe is every registered effect id plus every generator key.
+
+Distinct values in ascending order get ranks 0, 1, 2, and so on. Equal values share a rank, so relative order is kept exactly, including ties (a static effect can share its object's timestamp). The `Affected` set and the `LayerModification` reuse the `crate::layers` canonical encoding, and the layer uses the same tag table.
+**Rationale.** SRS 12.1 item 1 excludes "the timestamp counter" and other monotonic bookkeeping but includes "relative timestamp order". The design gives these properties:
+- An effect-creating loop with identical relative structure repeats its hash. The test `req_loop_001_effect_churn_repeats_the_hash` removes and re-registers an effect four times with growing ids and timestamps.
+- Shifting every timestamp or effect id by a constant does not change the hash.
+- Swapping two timestamps does change the hash.
+
+The frozen `state_hash` layout is untouched (the "#18 FP-017 — Full state hash vs the loop-detection hash" entry).
+**Limits.**
+- Object ids (`ObjectId`, in `source`, `Affected::Objects`, ledger keys and host components) and player ids stay absolute. A loop that creates a new object every iteration, such as a token that is created and then dies, gets a fresh id each time and never repeats. A future unit can canonicalise object ids by rank or by zone position. It would need host cooperation, because host components carry object ids too.
+- The ranks are global. Re-stamping one object can shift the ranks of unrelated entries, which changes leaves that did not change semantically. This affects incrementality only, never correctness.
+- Ranks are computed over the whole universe on every call, which costs O(effects + ledger) per observe.
+
+**Alternatives.**
+- Hash the frozen `/effects` and `/timestamps` leaves (rejected: they contain absolute timestamps and effect ids, so an effect-creating loop never repeats).
+- Store offsets from the smallest timestamp (rejected: an offset still grows with gaps left by removed entries, and ranks do not).
+- Rank each universe per leaf (rejected: it would lose the order between an effect and an object timestamp, which layer ordering by timestamp depends on).
+
+## #77 FP-075 — History ledger in the loop hash
+
+**Decision.** The loop hash excludes `GameState::history()` (`/history` in the full layout).
+**Evidence.** `state/placeholders.rs` defines `HistoryLedger {}` as an empty `#[non_exhaustive]` placeholder: `is_empty()` always returns `true`, and its canonical encoding is always `put_len(0)`. It currently carries no state, so including or excluding it gives the same loop behaviour. The ledger it stands for ("the ledger of game history the rules look back on") will be append-only event history, and that grows every iteration.
+**Rationale.** Appending every iteration's events would make every iteration's hash distinct, so no mandatory loop could ever be detected. That is the monotonic-bookkeeping case of SRS 12.1 item 1. Whatever part of the history the rules do read (for example, per-turn facts that a condition checks) must be supplied in a non-monotonic projection. The unit that fills the history ledger adds that projection, either as a `/game/history` leaf here or as a host component, and records the choice.
+**Alternatives.** Include the empty placeholder now (rejected: once the ledger fills, its growth would silently disable loop detection). Include the whole future ledger (rejected for the same reason).
+
+## #77 FP-075 — Choice classification and the unperformable "[B]"
+
+**Decision.**
+- `LoopDetector::judge_choice` returns Mandatory exactly when two things hold: at least one answer is `CalledForByLoop`, and every `CalledForByLoop` answer's resulting hash is already in the visited window. `Unrelated` answers (CR 733.5) and `UnlessAlternative` answers (CR 733.6) are ignored.
+- `choice_answered` keeps the window only when the choice is Mandatory and the player took a `CalledForByLoop` answer. Otherwise it clears the window.
+- A "[B]" of "[A] unless [B]" that the player cannot perform is not offered: the host leaves it out of `answers`. It therefore counts as "not chosen", and the loop is mandatory and ends in a draw.
+
+**Rationale.**
+- SRS 12.1 item 3 says "a choice whose only legal option, for every possible answer, leads to the same repeating cycle counts as mandatory". That is an engine interpretation, not CR text, so the code does not cite it as CR 733.4.
+- CR 733.5 says no player can be forced to take an action that would end a loop other than actions called for by objects in the loop, so `Unrelated` answers cannot make a choice optional.
+- CR 733.6 says no player can be forced to perform [B], and that if no player chooses [B] the loop continues as though [A] were mandatory.
+- Taking an `Unrelated` or `UnlessAlternative` answer does change the game, so clearing the window then is the conservative reading.
+- A choice whose loop answers lead outside the window is a real way out. Clearing the window then avoids a false draw, at the price of re-detecting the loop over a later window.
+
+**Host obligation (for the wiring follow-up).** For each pending choice the host lists every answer with the rules-relevant hash it leads to, computed with `LoopDetector::hash_of` on a sandbox copy. It labels each answer with one of the following relations, then calls `choice_answered` with the index taken:
+- `CalledForByLoop` for answers the loop's own objects call for (a pass, declining [B], the forced option);
+- `Unrelated` for actions of objects not involved in the loop;
+- `UnlessAlternative` for [B].
+
+**Alternatives.** Treat every choice as breaking the loop (rejected: SRS 12.1 item 3 and CR 733.5 / 733.6 require the opposite). Offer an unperformable [B] as an answer (rejected: an answer that cannot be taken is not a legal option).
+
+## #77 FP-075 — SRS 12.1 item 2 cites 104.4b for the limited range of influence variant
+
+**Decision.** The code and docs cite CR 104.4f for the limited range of influence loop variant, as quoted by the rules-researcher from CR 2026-11-06. SRS 12.1 item 2 says "(With the limited range of influence option, the 104.4b variant applies.)", but CR 104.4b covers games that do *not* use that option, and the variant is CR 104.4f. The recommendation, which is final, is to change the SRS wording to "104.4f" in a later docs-only change. This unit does not edit `docs/SRS.md`, and no `docs/HUMAN_QUEUE.md` line is needed. The limited-range variant itself is not implemented (M1 is 1v1), and the module docs say so.
+**Rationale.** R6: cite the rule numbering of the baseline, not a paraphrase. `docs/SRS.md` is outside this unit's owned paths.
+**Alternatives.** Cite 104.4b as the SRS does (rejected: wrong rule). Edit the SRS here (rejected: not owned).
+
+## #77 FP-075 — .pzl loop scenarios deferred to the wiring follow-up
+
+**Decision.** This unit adds no `.pzl` scenario. The mandatory-loop draw and the long finite chain are covered by unit tests of `LoopDetector` (`loops::detector_tests`). The scenario-level tests (a mandatory-loop draw, a long finite chain that is not drawn, an unless-loop) belong to the follow-up issue that wires `LoopDetector::observe` into the heartbeat.
+**Rationale.** The `.pzl` runner and its reference host drive `run_heartbeat`, which this unit may not edit. Nothing in a scenario run calls the detector yet, so a scenario could not observe a draw.
+**Alternatives.** Add a scenario-runner hook (rejected: `scenario/**` and `turn/**` are not owned).
+
+## #77 FP-075 — Window handling after a step-budget fault and after a draw
+
+**Decision.**
+- After `StepBudgetExceeded`, the detector clears its window (visited hashes emptied, `steps` set to 0) and keeps its incremental tree. The next `observe` starts a fresh window of up to `K_max` steps. If the host lets the engine continue, a long chain therefore gets another `K_max` budget, and a loop longer than `K_max` is still caught once it repeats inside one window.
+- After `MandatoryLoop`, the window is left unchanged and nothing is recorded, so repeated `observe` calls give the same verdict. Ending the game in a draw is the caller's job (CR 104.1, CR 104.4b).
+- The fault's `details` string is `k_max=<K> steps=<N>: <N> choice-free steps without a repeated rules-relevant hash`. It is deterministic.
+- The fault is never a game result (SRS 12.1 item 5).
+
+**Rationale.** SRS 12.1 item 5 says the engine "pause[s] for the host to decide". Clearing the window lets the host resume without an immediate repeat of the fault on the next step, and the bounded window keeps memory bounded by `K_max`.
+**Alternatives.** Keep the window and fault on every later step (rejected: the host could not resume). Stop the detector permanently (rejected: the host may choose to continue).
