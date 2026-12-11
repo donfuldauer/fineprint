@@ -440,7 +440,13 @@ fn is_bad(e: &KeywordError, param: &str) -> bool {
 /// The CR text of the cached rules file, `None` when the cache is absent.
 fn rules_text() -> Option<String> {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cr-cache/rules.txt");
-    std::fs::read_to_string(path).ok()
+    let text = std::fs::read_to_string(path).ok();
+    // FINEPRINT_REQUIRE_CR_CACHE=1 (the `cr` workflow) makes a missing cache a failure.
+    assert!(
+        text.is_some() || std::env::var("FINEPRINT_REQUIRE_CR_CACHE").as_deref() != Ok("1"),
+        "cr-cache/rules.txt is missing: run `cargo xtask cr fetch` (FINEPRINT_REQUIRE_CR_CACHE=1)"
+    );
+    text
 }
 
 /// Whether the rule `r` (e.g. "702.137" or "702.137a") starts a line of the CR text.

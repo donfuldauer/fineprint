@@ -357,8 +357,8 @@ fn valid_value(name: &str, variant: u8) -> Value {
 
 /// Wrong-shaped values for parameter `name` (brief: "a string for a count, a number for a cost,
 /// etc.").
-fn wrong_values(name: &str) -> Vec<Value> {
-    match name {
+fn wrong_values(param: &str) -> Vec<Value> {
+    match param {
         "n" => vec![
             json!("2"),
             json!(-1),
@@ -385,7 +385,7 @@ fn wrong_values(name: &str) -> Vec<Value> {
             json!({"kind": "ACTIVATED"}),
             spell_ability(),
         ],
-        _ => panic!("no wrong values for parameter {name}"),
+        _ => panic!("no wrong values for parameter {param}"),
     }
 }
 
@@ -875,7 +875,8 @@ fn check_params(id: &str) {
     assert_eq!(m.params.len(), t.params.len(), "{id}: no duplicate param");
     // The parameter name convention of the brief fixes these kinds.
     for p in m.params {
-        let want_kind = match p.name {
+        let param = p.name;
+        let want_kind = match param {
             "n" => Some(ParamKind::Count),
             "cost" => Some(ParamKind::Cost),
             "megamorph" => Some(ParamKind::Flag),

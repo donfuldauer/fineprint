@@ -354,7 +354,14 @@ fn want(id: &str) -> Want {
 /// removed), or `None` when the cache is absent.
 fn cr_rule_numbers() -> Option<BTreeSet<String>> {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cr-cache/rules.txt");
-    let text = std::fs::read_to_string(path).ok()?;
+    let Ok(text) = std::fs::read_to_string(path) else {
+        // FINEPRINT_REQUIRE_CR_CACHE=1 (the `cr` workflow) makes a missing cache a failure.
+        assert!(
+            std::env::var("FINEPRINT_REQUIRE_CR_CACHE").as_deref() != Ok("1"),
+            "cr-cache/rules.txt is missing: run `cargo xtask cr fetch` (FINEPRINT_REQUIRE_CR_CACHE=1)"
+        );
+        return None;
+    };
     Some(
         text.lines()
             .filter_map(|l| l.split_whitespace().next())

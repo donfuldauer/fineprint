@@ -430,7 +430,13 @@ fn rules_text() -> Option<&'static str> {
     TEXT.get_or_init(|| {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cr-cache/rules.txt");
-        std::fs::read_to_string(path).ok()
+        let text = std::fs::read_to_string(path).ok();
+        // FINEPRINT_REQUIRE_CR_CACHE=1 (the `cr` workflow) makes a missing cache a failure.
+        assert!(
+            text.is_some() || std::env::var("FINEPRINT_REQUIRE_CR_CACHE").as_deref() != Ok("1"),
+            "cr-cache/rules.txt is missing: run `cargo xtask cr fetch` (FINEPRINT_REQUIRE_CR_CACHE=1)"
+        );
+        text
     })
     .as_deref()
 }

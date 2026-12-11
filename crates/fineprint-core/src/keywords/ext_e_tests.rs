@@ -295,6 +295,11 @@ fn req_dsl_014_ext_e_metadata() {
 fn req_dsl_014_ext_e_rules_exist_in_cr_text() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cr-cache/rules.txt");
     let Ok(text) = std::fs::read_to_string(&path) else {
+        // FINEPRINT_REQUIRE_CR_CACHE=1 (the `cr` workflow) makes a missing cache a failure.
+        assert!(
+            std::env::var("FINEPRINT_REQUIRE_CR_CACHE").as_deref() != Ok("1"),
+            "cr-cache/rules.txt is missing: run `cargo xtask cr fetch` (FINEPRINT_REQUIRE_CR_CACHE=1)"
+        );
         eprintln!(
             "SKIPPED: {} is absent (run `cargo xtask cr fetch`)",
             path.display()

@@ -324,14 +324,14 @@ fn q_artifact() -> Value {
 }
 
 /// A valid value for parameter `name` of class `p`.
-fn valid(name: &str, p: P) -> Value {
+fn valid(param: &str, p: P) -> Value {
     match p {
         P::Cost => cost_a(),
         P::Condition => json!("test.condition.even_mana_values"),
         P::Effect => json!([draw(1)]),
         P::N => json!(3),
         P::NZero => {
-            if name == "power" {
+            if param == "power" {
                 json!(4)
             } else {
                 json!(5)
@@ -493,16 +493,26 @@ fn repo(parts: &[&str]) -> PathBuf {
 }
 
 /// Every rule number in cr-cache/rules.txt (e.g. "702.137", "702.137a").
-fn cr_rules() -> &'static BTreeSet<String> {
-    static RULES: OnceLock<BTreeSet<String>> = OnceLock::new();
+///
+/// `None` when the git-ignored cache is absent (only the rule-exists checks are then skipped);
+/// with `FINEPRINT_REQUIRE_CR_CACHE=1` (the `cr` workflow's convention, docs/DECISIONS.md
+/// "#15 FP-014") a missing cache is a failure.
+fn cr_rules() -> &'static Option<BTreeSet<String>> {
+    static RULES: OnceLock<Option<BTreeSet<String>>> = OnceLock::new();
     RULES.get_or_init(|| {
         let path = repo(&["cr-cache", "rules.txt"]);
-        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
-            panic!(
-                "cannot read {} ({e}): run `cargo xtask cr fetch` to fetch the CR",
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            let msg = format!(
+                "cr-cache/rules.txt is missing at {}: run `cargo xtask cr fetch`",
                 path.display()
-            )
-        });
+            );
+            assert!(
+                std::env::var("FINEPRINT_REQUIRE_CR_CACHE").as_deref() != Ok("1"),
+                "{msg}"
+            );
+            eprintln!("{msg} (rule-existence check skipped)");
+            return None;
+        };
         let mut out = BTreeSet::new();
         for line in text.lines() {
             let line = line.trim_start_matches('\u{feff}').trim();
@@ -527,8 +537,13 @@ fn cr_rules() -> &'static BTreeSet<String> {
             "{} does not look like the CR: run `cargo xtask cr fetch`",
             path.display()
         );
-        out
+        Some(out)
     })
+}
+
+/// True when `rule` is in the CR cache, or when the cache is absent (existence check skipped).
+fn in_cr(rule: &str) -> bool {
+    cr_rules().as_ref().is_none_or(|r| r.contains(rule))
 }
 
 /// keywordAbilities of crates/fineprint-dsl/data/vocab.json: id -> name.
@@ -564,17 +579,10 @@ fn check_metadata(id: &str) {
     let t = row(id);
     assert_eq!(m.id, id);
     assert_eq!(m.cr_ref, t.cr, "{id}: cr_ref is the CR heading rule");
-    assert!(
-        cr_rules().contains(m.cr_ref),
-        "{id}: {} is a CR rule",
-        m.cr_ref
-    );
+    assert!(in_cr(m.cr_ref), "{id}: {} is a CR rule", m.cr_ref);
     assert!(!m.cr_rules.is_empty(), "{id}: cr_rules is non-empty");
     for rule in m.cr_rules {
-        assert!(
-            cr_rules().contains(*rule),
-            "{id}: cr_rules entry {rule} is not in the CR"
-        );
+        assert!(in_cr(rule), "{id}: cr_rules entry {rule} is not in the CR");
         let rest = rule.strip_prefix(m.cr_ref).unwrap_or_else(|| {
             panic!(
                 "{id}: cr_rules entry {rule} does not start with {}",
@@ -1512,11 +1520,44 @@ fn req_dsl_014_disguise_carries_cost() {
 /// means "[Ability text]. Activate only if this Case is solved."
 #[test]
 fn req_dsl_014_solved_wraps_given_ability() {
-    carries_and_varies(
-        "SOLVED",
-        "ability",
-        granted("test.granted.a0", 1),
-        granted("test.granted.a1", 2),
+    // R10 correction (tester brief R4-test.md: "Generated ability ids are <instance ability
+    // id>.k<N>"; R2-test.md requirement 7: do not assert node field names the brief does not
+    // give): CR 702.169d "[Ability text]. Activate only if this Case is solved." adds a
+    // restriction and the id is re-issued, so the given ability cannot appear verbatim as a
+    // subtree (the former carries_and_varies call required that). The assertions below keep the
+    // brief's "carries the given value, different values differ" and prove the restriction.
+    let cost = json!([{"cost": "TAP_SOURCE"}]);
+    let mut expansions = Vec::new();
+    for (aid, n) in [("test.granted.a0", 1), ("test.granted.a1", 2)] {
+        let given = granted(aid, n);
+        let mut p = valid_params("SOLVED");
+        p.insert("ability".to_owned(), given.clone());
+        let e = try_ex("SOLVED", p).unwrap_or_else(|e| panic!("SOLVED: {e:?}"));
+        assert!(
+            contains(&js(&e), &cost),
+            "SOLVED: the given cost appears in {}",
+            js(&e)
+        );
+        assert!(
+            contains(&js(&e), &json!([draw(n)])),
+            "SOLVED: the given effect draw({n}) appears in {}",
+            js(&e)
+        );
+        // The generated ACTIVATED ability is not the given one re-identified as
+        // "<instance ability id>.k0": a CR 702.169d restriction was added.
+        let mut reidentified = given;
+        reidentified["abilityId"] = json!("test.card.a0.k0");
+        let acts = abilities_of(&e, A);
+        assert!(
+            !acts.is_empty() && acts.iter().all(|a| ajs(a) != reidentified),
+            "SOLVED: the ACTIVATED ability carries an added restriction (702.169d): {}",
+            js(&e)
+        );
+        expansions.push(e);
+    }
+    assert_ne!(
+        expansions[0], expansions[1],
+        "SOLVED: different abilities give different expansions"
     );
     let e = ex_valid("SOLVED");
     let acts = abilities_of(&e, A);

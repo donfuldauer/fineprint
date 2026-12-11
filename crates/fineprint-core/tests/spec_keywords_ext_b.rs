@@ -162,8 +162,8 @@ fn life_cost(n: i64) -> Value {
 }
 
 /// A valid value of a parameter by its conventional name.
-fn valid_value(name: &str) -> Value {
-    match name {
+fn valid_value(param: &str) -> Value {
+    match param {
         "n" => json!(2),
         "cost" => mana_cost("{2}"),
         "quality" => quality_a(),
@@ -274,6 +274,28 @@ fn has_text(v: &Value, needle: &str) -> bool {
     }
 }
 
+/// Whether some JSON object key or string value in `v` contains `needle`, ignoring ASCII case.
+/// (The DSL's `ReplacementOp` has no node that performs an instruction alongside an event, so
+/// a macro may name an instruction as a key of a `MODIFY_EVENT` `set` map.)
+fn names_text(v: &Value, needle: &str) -> bool {
+    let n = needle.to_ascii_lowercase();
+    match v {
+        Value::String(s) => s.to_ascii_lowercase().contains(&n),
+        Value::Object(m) => m
+            .iter()
+            .any(|(k, x)| k.to_ascii_lowercase().contains(&n) || names_text(x, needle)),
+        Value::Array(a) => a.iter().any(|x| names_text(x, needle)),
+        _ => false,
+    }
+}
+
+/// The canonical JSON of the predicate of a quality selector (`{"pred": ..}`).
+fn quality_pred(quality: &Value) -> Value {
+    let q = canon_quality(quality);
+    let pred = q.get("pred").cloned().expect("a quality with a pred");
+    json!({"pred": pred})
+}
+
 /// The DSL's canonical JSON of a cost value.
 fn canon_cost(v: &Value) -> Value {
     let c: CostAST = serde_json::from_value(v.clone()).expect("a valid CostAST");
@@ -370,19 +392,35 @@ fn req_dsl_014_ext_b_all_keywords_register_twice_is_duplicate() {
 // =============================================================================================
 
 /// Every rule number of cr-cache/rules.txt (heading and sub-rule numbers, trailing dot removed).
-fn cr_rule_numbers() -> BTreeSet<String> {
+/// Returns `None` when the git-ignored cache is absent (only the rule-exists checks are then
+/// skipped); with `FINEPRINT_REQUIRE_CR_CACHE=1` (the `cr` workflow's convention, docs/DECISIONS.md
+/// "#15 FP-014") a missing cache is a failure.
+fn cr_rule_numbers() -> Option<BTreeSet<String>> {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cr-cache/rules.txt");
-    let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
-        panic!("cannot read {path} ({e}): run `cargo xtask cr fetch` to fetch the CR text")
-    });
-    text.lines()
-        .filter_map(|l| l.split_whitespace().next())
-        .map(|t| t.trim_end_matches('.').to_owned())
-        .filter(|t| {
-            t.chars().next().is_some_and(|c| c.is_ascii_digit())
-                && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '.')
-        })
-        .collect()
+    let Ok(text) = std::fs::read_to_string(path) else {
+        let msg = format!("cr-cache/rules.txt is missing at {path}: run `cargo xtask cr fetch`");
+        assert!(
+            std::env::var("FINEPRINT_REQUIRE_CR_CACHE").as_deref() != Ok("1"),
+            "{msg}"
+        );
+        eprintln!("{msg} (rule-existence check skipped)");
+        return None;
+    };
+    Some(
+        text.lines()
+            .filter_map(|l| l.split_whitespace().next())
+            .map(|t| t.trim_end_matches('.').to_owned())
+            .filter(|t| {
+                t.chars().next().is_some_and(|c| c.is_ascii_digit())
+                    && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '.')
+            })
+            .collect(),
+    )
+}
+
+/// True when `rule` is in the CR cache, or when the cache is absent (existence check skipped).
+fn in_cr(rules: &Option<BTreeSet<String>>, rule: &str) -> bool {
+    rules.as_ref().is_none_or(|r| r.contains(rule))
 }
 
 /// The vocab names of the keyword abilities (crates/fineprint-dsl/data/vocab.json).
@@ -421,11 +459,11 @@ fn req_dsl_014_req_doc_001_ext_b_all_keywords_metadata() {
         let m = get(&r, row.id);
         assert_eq!(m.id, row.id);
         assert_eq!(m.cr_ref, row.cr_ref, "{}: cr_ref", row.id);
-        assert!(rules.contains(row.cr_ref), "{}: heading in CR", row.id);
+        assert!(in_cr(&rules, row.cr_ref), "{}: heading in CR", row.id);
         assert!(!m.cr_rules.is_empty(), "{}: cr_rules non-empty", row.id);
         for rule in m.cr_rules {
             assert!(
-                rules.contains(*rule),
+                in_cr(&rules, rule),
                 "{}: cr_rules entry {rule} is not a rule of cr-cache/rules.txt",
                 row.id
             );
@@ -452,8 +490,8 @@ fn req_dsl_014_req_doc_001_ext_b_all_keywords_metadata() {
 // =============================================================================================
 
 /// The conventional kind of each parameter name (brief: PARAMETER NAME CONVENTION).
-fn conventional_kind(name: &str) -> ParamKind {
-    match name {
+fn conventional_kind(param: &str) -> ParamKind {
+    match param {
         "n" => ParamKind::Count,
         "cost" => ParamKind::Cost,
         "quality" => ParamKind::Quality,
@@ -586,15 +624,15 @@ fn req_dsl_014_ext_b_all_keywords_unknown_param() {
 }
 
 /// Wrong-typed values for a parameter of conventional name `name`.
-fn wrong_values(name: &str) -> Vec<Value> {
+fn wrong_values(param: &str) -> Vec<Value> {
     let mut v = vec![
         Value::Null,
         json!(true),
         json!([]),
         json!({"test": 1}),
-        json!([valid_value(name)]),
+        json!([valid_value(param)]),
     ];
-    match name {
+    match param {
         "n" => v.extend([
             json!("2"),
             json!("seven"),
@@ -1114,12 +1152,14 @@ fn req_dsl_014_champion_cr_702_72_two_triggers_quality() {
         aj(&ea)
     );
     assert_ne!(ea, eb, "CHAMPION: different qualities differ");
-    let qa = canon_quality(&quality_a());
+    // R10 correction (tester brief R2-test.md requirement 7: "do not assert node field names the
+    // brief does not give"): CR 702.72a "sacrifice it unless you exile another [object] you
+    // control" makes the selector "[quality], not this, controlled by you", so the whole
+    // quality selector cannot appear verbatim; its predicate does.
+    let qa = quality_pred(&quality_a());
     assert!(
-        of_kind(&ea, T)
-            .iter()
-            .any(|a| has_value(a, &qa) || has_value(a, &quality_a())),
-        "CHAMPION: a TRIGGERED carries the quality: {}",
+        of_kind(&ea, T).iter().any(|a| has_value(a, &qa)),
+        "CHAMPION: a TRIGGERED carries the quality predicate: {}",
         aj(&ea)
     );
     assert_text("CHAMPION", &ea, "exile");
@@ -1184,16 +1224,24 @@ fn req_dsl_014_retrace_cr_702_81_land_graveyard() {
 fn req_dsl_014_devour_cr_702_82_n_quality_sacrifice() {
     assert_n_shown("DEVOUR", R);
     let plain = ex("DEVOUR", Some(json!({"n": 2})));
-    assert_text("DEVOUR", &plain, "sacrifice");
+    // R10 correction (R2-test.md requirement 7: "do not assert node field names the brief does
+    // not give"): the CR 702.82a sacrifice is an object key of the MODIFY_EVENT set (the DSL has
+    // no node that performs an instruction alongside ENTERS), not a string value.
+    assert!(
+        names_text(&aj(&plain), "sacrifice"),
+        "DEVOUR: the expansion names a sacrifice: {}",
+        aj(&plain)
+    );
     assert_text("DEVOUR", &plain, "+1/+1");
     let q = ex("DEVOUR", Some(json!({"n": 2, "quality": quality_b()})));
     assert_ne!(plain, q, "DEVOUR [quality] differs from DEVOUR");
-    let qb = canon_quality(&quality_b());
+    // R10 correction (same clause; CR 702.82a, 702.82c "Devour [quality] N"): the quality is
+    // folded into AND[IS_PERMANENT, <quality predicate>, CONTROLLED_BY CONTROLLER], so the
+    // quality's canonical predicate (not the whole selector) appears in the REPLACEMENT.
+    let qb = quality_pred(&quality_b());
     assert!(
-        of_kind(&q, R)
-            .iter()
-            .any(|a| has_value(a, &qb) || has_value(a, &quality_b())),
-        "DEVOUR: the REPLACEMENT carries the quality: {}",
+        of_kind(&q, R).iter().any(|a| has_value(a, &qb)),
+        "DEVOUR: the REPLACEMENT carries the quality predicate: {}",
         aj(&q)
     );
 }
@@ -1376,11 +1424,11 @@ fn req_dsl_014_ext_b_all_keywords_test_inputs_are_sound() {
     for sub in [
         "702.64a", "702.64c", "702.82c", "702.88c", "702.99c", "113.2c",
     ] {
-        assert!(rules.contains(sub), "{sub} in the CR file");
+        assert!(in_cr(&rules, sub), "{sub} in the CR file");
     }
     let vocab = vocab_names();
     for row in TABLE {
-        assert!(rules.contains(row.cr_ref), "{}", row.cr_ref);
+        assert!(in_cr(&rules, row.cr_ref), "{}", row.cr_ref);
         assert!(vocab.contains_key(row.id), "{}", row.id);
     }
     for w in wrong_values("cost") {

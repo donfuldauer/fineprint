@@ -89,3 +89,16 @@ jobs:
         env:
           FINEPRINT_REQUIRE_CR_CACHE: "1"
         run: cargo test --locked -p fineprint-ingest --test spec_ingest_vocab
+      - name: Real-CR keyword macro tests with the cache required (FP-074)
+        # The same convention as the step above: with FINEPRINT_REQUIRE_CR_CACHE=1 the rule-exists
+        # checks of the keyword macro tests run (the CI test jobs skip only those checks). The
+        # spec_keywords_completeness and spec_keywords_citations test files are added by the last
+        # FP-074 task; they stay in the command.
+        if: ${{ !cancelled() }}
+        env:
+          FINEPRINT_REQUIRE_CR_CACHE: "1"
+        run: >-
+          cargo test --locked -p fineprint-core --lib keywords:: &&
+          cargo test --locked -p fineprint-core --test spec_keywords_ext_a --test spec_keywords_ext_b
+          --test spec_keywords_ext_c --test spec_keywords_ext_d --test spec_keywords_ext_e
+          --test spec_keywords_completeness --test spec_keywords_citations

@@ -251,8 +251,8 @@ fn effect_b() -> Value {
 }
 
 /// A valid value for parameter `name`.
-fn valid(name: &str) -> Value {
-    match name {
+fn valid(param: &str) -> Value {
+    match param {
         "cost" => cost_a(),
         "n" => json!(3),
         "ability" => ability_a(),
@@ -262,8 +262,8 @@ fn valid(name: &str) -> Value {
 }
 
 /// A value of the wrong JSON type for parameter `name`.
-fn wrong_type(name: &str) -> Value {
-    match name {
+fn wrong_type(param: &str) -> Value {
+    match param {
         "cost" | "ability" => json!(5),
         "n" => json!("3"),
         "effect" => json!("DRAW"),
@@ -585,20 +585,36 @@ fn req_dsl_014_ext_e_all_keywords_register_twice_is_duplicate() {
 // =============================================================================================
 
 /// The rule numbers of `cr-cache/rules.txt` (headings without their trailing dot).
-fn cr_rules_in_cache() -> BTreeSet<String> {
+/// Returns `None` when the git-ignored cache is absent (only the rule-exists checks are then
+/// skipped); with `FINEPRINT_REQUIRE_CR_CACHE=1` (the `cr` workflow's convention, docs/DECISIONS.md
+/// "#15 FP-014") a missing cache is a failure.
+fn cr_rules_in_cache() -> Option<BTreeSet<String>> {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cr-cache/rules.txt");
-    let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
-        panic!("{path} is missing ({e}): run `cargo xtask cr fetch` to download the CR text")
-    });
-    text.lines()
-        .filter_map(|l| {
-            let l = l.trim_start_matches('\u{feff}').trim();
-            let tok = l.split_whitespace().next()?;
-            let tok = tok.trim_end_matches('.');
-            (tok.starts_with(|c: char| c.is_ascii_digit()) && tok.contains('.'))
-                .then(|| tok.to_owned())
-        })
-        .collect()
+    let Ok(text) = std::fs::read_to_string(path) else {
+        let msg = format!("cr-cache/rules.txt is missing at {path}: run `cargo xtask cr fetch`");
+        assert!(
+            std::env::var("FINEPRINT_REQUIRE_CR_CACHE").as_deref() != Ok("1"),
+            "{msg}"
+        );
+        eprintln!("{msg} (rule-existence check skipped)");
+        return None;
+    };
+    Some(
+        text.lines()
+            .filter_map(|l| {
+                let l = l.trim_start_matches('\u{feff}').trim();
+                let tok = l.split_whitespace().next()?;
+                let tok = tok.trim_end_matches('.');
+                (tok.starts_with(|c: char| c.is_ascii_digit()) && tok.contains('.'))
+                    .then(|| tok.to_owned())
+            })
+            .collect(),
+    )
+}
+
+/// True when `rule` is in the CR cache, or when the cache is absent (existence check skipped).
+fn in_cr(rules: &Option<BTreeSet<String>>, rule: &str) -> bool {
+    rules.as_ref().is_none_or(|r| r.contains(rule))
 }
 
 /// The vocab keyword-ability names by id (crates/fineprint-dsl/data/vocab.json).
@@ -628,7 +644,7 @@ fn vocab_names() -> BTreeMap<String, String> {
 #[test]
 fn req_dsl_014_req_doc_001_ext_e_all_keywords_metadata() {
     let rules = cr_rules_in_cache();
-    assert!(rules.contains("702.177a"), "the CR cache holds 702.177a");
+    assert!(in_cr(&rules, "702.177a"), "the CR cache holds 702.177a");
     let names = vocab_names();
     let r = reg();
     for row in &TABLE {
@@ -638,7 +654,7 @@ fn req_dsl_014_req_doc_001_ext_e_all_keywords_metadata() {
         assert_eq!(m.id, row.id);
         assert_eq!(m.cr_ref, row.cr_ref, "{}: cr_ref", row.id);
         assert!(
-            rules.contains(m.cr_ref),
+            in_cr(&rules, m.cr_ref),
             "{}: {} is a CR rule",
             row.id,
             m.cr_ref
@@ -646,7 +662,7 @@ fn req_dsl_014_req_doc_001_ext_e_all_keywords_metadata() {
         assert!(!m.cr_rules.is_empty(), "{}: cr_rules non-empty", row.id);
         for rule in m.cr_rules {
             assert!(
-                rules.contains(*rule),
+                in_cr(&rules, rule),
                 "{}: {rule} exists in the CR text",
                 row.id
             );
@@ -693,7 +709,8 @@ fn req_dsl_014_ext_e_all_keywords_param_specs() {
             row.id
         );
         for p in m.params {
-            let want_kind = match p.name {
+            let param = p.name;
+            let want_kind = match param {
                 "cost" => Some(ParamKind::Cost),
                 "n" => Some(ParamKind::Count),
                 "effect" => Some(ParamKind::Instructions),
@@ -783,24 +800,28 @@ fn req_dsl_014_ext_e_all_keywords_unknown_param() {
 #[test]
 fn req_dsl_014_ext_e_all_keywords_wrong_type_is_bad_param() {
     for row in &TABLE {
-        for (name, _) in row.params {
-            let mut bads = vec![wrong_type(name), Value::Null, json!([]), json!({})];
-            if *name == "ability" {
+        for (param, _) in row.params {
+            let mut bads = vec![wrong_type(param), Value::Null, json!([]), json!({})];
+            if *param == "ability" {
                 bads.push(json!({"abilityId": "test.granted.a0", "kind": "NOT_A_KIND"}));
             }
-            if *name == "effect" {
+            if *param == "effect" {
                 bads.push(json!([{"op": "NOT_AN_OP"}]));
             }
-            if *name == "cost" {
+            if *param == "cost" {
                 bads.push(json!({"cost": "NOT_A_COST"}));
             }
             for bad in bads {
                 let mut p = all_params(row);
-                p.insert((*name).to_owned(), bad.clone());
+                p.insert((*param).to_owned(), bad.clone());
                 let got = ex(row.id, Some(p));
                 match got {
-                    Err(e) => assert!(is_bad(&e, row.id, name), "{}: {name}={bad}: {e:?}", row.id),
-                    Ok(_) => panic!("{}: {name}={bad} must be BadParam", row.id),
+                    Err(e) => assert!(
+                        is_bad(&e, row.id, param),
+                        "{}: {param}={bad}: {e:?}",
+                        row.id
+                    ),
+                    Ok(_) => panic!("{}: {param}={bad} must be BadParam", row.id),
                 }
             }
         }

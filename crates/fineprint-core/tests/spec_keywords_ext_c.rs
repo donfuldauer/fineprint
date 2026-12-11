@@ -507,16 +507,32 @@ fn assert_cost_observable(id: &str) {
 }
 
 /// The rule numbers in cr-cache/rules.txt (the first token of each line, without a trailing dot).
-fn cr_rule_numbers() -> BTreeSet<String> {
+/// Returns `None` when the git-ignored cache is absent (only the rule-exists checks are then
+/// skipped); with `FINEPRINT_REQUIRE_CR_CACHE=1` (the `cr` workflow's convention, docs/DECISIONS.md
+/// "#15 FP-014") a missing cache is a failure.
+fn cr_rule_numbers() -> Option<BTreeSet<String>> {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cr-cache/rules.txt");
-    let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
-        panic!("cannot read {path} ({e}): run `cargo xtask cr fetch` to download the CR first")
-    });
-    text.lines()
-        .filter_map(|l| l.split_whitespace().next())
-        .filter(|t| t.starts_with(|c: char| c.is_ascii_digit()))
-        .map(|t| t.trim_end_matches('.').to_owned())
-        .collect()
+    let Ok(text) = std::fs::read_to_string(path) else {
+        let msg = format!("cr-cache/rules.txt is missing at {path}: run `cargo xtask cr fetch`");
+        assert!(
+            std::env::var("FINEPRINT_REQUIRE_CR_CACHE").as_deref() != Ok("1"),
+            "{msg}"
+        );
+        eprintln!("{msg} (rule-existence check skipped)");
+        return None;
+    };
+    Some(
+        text.lines()
+            .filter_map(|l| l.split_whitespace().next())
+            .filter(|t| t.starts_with(|c: char| c.is_ascii_digit()))
+            .map(|t| t.trim_end_matches('.').to_owned())
+            .collect(),
+    )
+}
+
+/// True when `rule` is in the CR cache, or when the cache is absent (existence check skipped).
+fn in_cr(rules: &Option<BTreeSet<String>>, rule: &str) -> bool {
+    rules.as_ref().is_none_or(|r| r.contains(rule))
 }
 
 /// The vocab.json keywordAbilities names by id.
@@ -639,11 +655,11 @@ fn req_dsl_014_ext_c_every_keyword_metadata_matches_cr_and_vocab() {
         let m = mac(&r, row.id);
         assert_eq!(m.id, row.id, "{}: id", row.id);
         assert_eq!(m.cr_ref, row.cr_ref, "{}: cr_ref", row.id);
-        assert!(rules.contains(row.cr_ref), "{}: heading exists", row.id);
+        assert!(in_cr(&rules, row.cr_ref), "{}: heading exists", row.id);
         assert!(!m.cr_rules.is_empty(), "{}: cr_rules non-empty", row.id);
         for rule in m.cr_rules {
             assert!(
-                rules.contains(*rule),
+                in_cr(&rules, rule),
                 "{}: cr_rules entry {rule} exists in cr-cache/rules.txt",
                 row.id
             );
