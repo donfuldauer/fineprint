@@ -124,6 +124,42 @@ the first issue that needs it.
 | `support/` | support-report data; created by the first issue that needs it |
 | `format/` | shared formatting helpers; created by the first issue that needs it |
 
+### Keyword macro registry (REQ-DSL-014)
+
+Every CR 702 keyword ability is defined once, as a macro in `crates/fineprint-core/src/keywords/`,
+or is deferred. `KeywordRegistry::with_all()` holds every family. The unit tests in
+`keywords/completeness_tests.rs` keep the registry and the bundled `RulesVocabulary` in step
+(registered + deferred = the vocabulary's keyword abilities, no overlap, no id outside it).
+
+| Family | File | Registry constructor / register function | Ids constant | CR range | Macros |
+|---|---|---|---|---|---|
+| evergreen | `evergreen.rs` | `KeywordRegistry::evergreen`, `register_evergreen` | `EVERGREEN_IDS` | CR 702 | 19 |
+| combat | `combat.rs` | `KeywordRegistry::with_combat`, `register_combat` | `COMBAT_IDS` | CR 702 | 15 |
+| costs | `costs.rs` | `KeywordRegistry::with_costs`, `register_costs` | `COST_IDS` | CR 702 | 25 |
+| payment | `payment.rs` | `KeywordRegistry::with_payment`, `register_payment` | `PAYMENT_IDS` | CR 702 | 4 |
+| triggers | `triggers.rs` | `KeywordRegistry::with_triggers`, `register_triggers` | `TRIGGER_IDS` | CR 702 | 15 |
+| ext_a | `ext_a.rs` | `register_ext_a` | `EXT_A_IDS` | 702.24-702.63 | 25 |
+| ext_b | `ext_b.rs` | `register_ext_b` | `EXT_B_IDS` | 702.64-702.99 | 25 |
+| ext_c | `ext_c.rs` | `register_ext_c` | `EXT_C_IDS` | 702.101-702.136 | 23 |
+| ext_d | `ext_d.rs` | `register_ext_d` | `EXT_D_IDS` | 702.137-702.171 | 24 |
+| ext_e | `ext_e.rs` | `register_ext_e` | `EXT_E_IDS` | 702.177-702.196 | 17 |
+| keyword actions | `actions.rs` | `expand_action` (not registry macros) | `ACTION_IDS` | CR 701 | 71 ids |
+
+The ten families total 192 macros (`KeywordRegistry::with_all().ids().len()`); with the three
+deferred keywords below they account for the vocabulary's 195 keyword abilities.
+
+Deferred keywords (`DEFERRED_KEYWORDS`, `deferred_keyword(id)`):
+
+| Id | CR ref | Reason | Milestone |
+|---|---|---|---|
+| `HIDDEN_AGENDA` | 702.106 | conspiracy cards only (CR 315.1, 702.106a) | M3 (variants, #137 FP-135) |
+| `PARTNER` | 702.124 | modifies Commander deck construction (702.124a) | M2 (Commander, #127 FP-125) |
+| `VISIT` | 702.159 | Attraction cards only (702.159a, 718.1) | M3 (variants, #139 FP-137) |
+
+A keyword with no macro that is listed as deferred makes a card UNSUPPORTED (SRS REQ-ING-005);
+expanding it gives `KeywordError::UnknownKeyword`. `docs/cr-citations.json` must contain every
+macro's `cr_ref` and `cr_rules`: run `cargo xtask cr index`, then `cargo xtask cr check`.
+
 ## Tests
 
 - Unit tests sit next to the code. Independent spec tests are named
