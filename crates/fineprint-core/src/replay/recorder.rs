@@ -1,0 +1,315 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! The recording engine wrapper (REQ-API-005, SRS 13.2 `exportReplayLog`).
+
+use std::collections::BTreeMap;
+
+use fineprint_base::ids::PlayerId;
+use fineprint_dsl::card::{CardDefinitionDSL, check_dsl_version};
+
+use super::types::{ReplayAction, ReplayError, ReplayHeader, ReplayLog, format_hash};
+use crate::api::{
+    ApiError, CardDatabaseArtifact, EngineInfo, IRulesEngine, MatchConfig, MatchSessionId,
+    OmniscientGameState, PlayerAction, PriorityYieldConfig, RedactedGameStateView,
+    RegistrationReport, StepResult, Viewer,
+};
+use crate::choice::PendingChoiceRequest;
+use crate::format::{DeckSubmission, DeckValidationResult, FormatConfig};
+
+/// The recording of one match.
+#[derive(Clone, Debug)]
+struct Recording {
+    config: MatchConfig,
+    seed: u64,
+    actions: Vec<ReplayAction>,
+    state_hashes: Vec<String>,
+    /// The first failure to read a state hash: the recording is then incomplete and cannot be
+    /// exported.
+    broken: Option<ApiError>,
+}
+
+/// An [`IRulesEngine`] wrapper that records every match created through it (REQ-API-005).
+///
+/// Every trait method delegates to the inner engine and returns exactly its result: the
+/// wrapper is observably transparent. It records:
+///
+/// - for `create_match` that succeeds: the configuration, the seed and the omniscient state
+///   hash right after creation;
+/// - for `submit_action`, `concede` and `submit_timeout` that succeed: the matching
+///   [`ReplayAction`] and the state hash after it (a call that fails records nothing);
+/// - for `register_card_definitions` / `register_card_database`: the `definitionHash` of every
+///   accepted definition.
+///
+/// `set_player_yields` is never recorded (a replay never depends on yields, SRS 13.2), and a
+/// session made by `deserialize_state` is not recorded. Card definitions registered on the
+/// inner engine before it was wrapped must be passed to [`ReplayRecorder::with_definitions`].
+#[derive(Debug)]
+pub struct ReplayRecorder<E: IRulesEngine> {
+    inner: E,
+    /// `cardDefId -> definitionHash` of every definition registered through the recorder.
+    definitions: BTreeMap<String, String>,
+    recordings: BTreeMap<MatchSessionId, Recording>,
+}
+
+impl<E: IRulesEngine> ReplayRecorder<E> {
+    /// Wraps `engine`; card definitions must then be registered through the recorder.
+    #[must_use]
+    pub fn new(engine: E) -> ReplayRecorder<E> {
+        ReplayRecorder {
+            inner: engine,
+            definitions: BTreeMap::new(),
+            recordings: BTreeMap::new(),
+        }
+    }
+
+    /// Wraps `engine` on which `registered` were already registered (the first definition of
+    /// an id wins, as in the engine).
+    #[must_use]
+    pub fn with_definitions(engine: E, registered: &[CardDefinitionDSL]) -> ReplayRecorder<E> {
+        let mut r = ReplayRecorder::new(engine);
+        for def in registered {
+            r.definitions
+                .entry(def.card_def_id.clone())
+                .or_insert_with(|| def.definition_hash.clone());
+        }
+        r
+    }
+
+    /// The inner engine.
+    #[must_use]
+    pub fn engine(&self) -> &E {
+        &self.inner
+    }
+
+    /// Unwraps the inner engine (the recordings are dropped).
+    #[must_use]
+    pub fn into_inner(self) -> E {
+        self.inner
+    }
+
+    /// The replay log of `session` so far (SRS 13.2 `exportReplayLog`); also works for a
+    /// finished game.
+    ///
+    /// # Errors
+    /// [`ReplayError::NotRecorded`] for a session the recorder did not see created (an unknown
+    /// id, or a session made by `deserialize_state`); [`ReplayError::MissingDefinition`] for a
+    /// main-deck card never registered through the recorder; [`ReplayError::Api`] when a state
+    /// read failed during the recording or now; [`ReplayError::Malformed`] when the format
+    /// cannot be hashed.
+    pub fn export_replay_log(&self, session: MatchSessionId) -> Result<ReplayLog, ReplayError> {
+        let rec = self
+            .recordings
+            .get(&session)
+            .ok_or(ReplayError::NotRecorded)?;
+        if let Some(e) = &rec.broken {
+            return Err(ReplayError::Api(e.clone()));
+        }
+        let info = self.inner.engine_info();
+        // SRS 13.5: every card definition instantiated in the match: today the main decks
+        // (sideboards are not instantiated; no conjured cards or tokens exist yet).
+        let mut definition_hashes = BTreeMap::new();
+        for entry in rec.config.decks.iter().flat_map(|d| &d.main) {
+            let hash = self
+                .definitions
+                .get(&entry.card_def_id)
+                .ok_or_else(|| ReplayError::MissingDefinition(entry.card_def_id.clone()))?;
+            definition_hashes.insert(entry.card_def_id.clone(), hash.clone());
+        }
+        let sandboxed = self
+            .inner
+            .get_omniscient_state(session)
+            .map_err(ReplayError::Api)?
+            .sandboxed;
+        Ok(ReplayLog {
+            header: ReplayHeader {
+                engine_version: info.engine_version,
+                rules_baseline: info.rules_baseline,
+                dsl_schema_version: info.dsl_schema_version,
+                prng_algorithm_id: info.prng_algorithm_id,
+                format: rec.config.format.clone(),
+                format_hash: format_hash(&rec.config.format)?,
+                definition_hashes,
+                sandboxed,
+            },
+            seed: rec.seed,
+            decks: rec.config.decks.clone(),
+            starting_player: rec.config.starting_player,
+            actions: rec.actions.clone(),
+            state_hashes: rec.state_hashes.clone(),
+        })
+    }
+
+    /// Remembers the hashes of the accepted definitions of one registration call.
+    ///
+    /// For each accepted id not known yet, the hash is the one of the first submitted
+    /// definition of that id the engine could have accepted (a supported DSL version and a
+    /// verifying hash), which is the one the engine keeps.
+    fn remember(&mut self, submitted: &[(String, String, bool)], report: &RegistrationReport) {
+        for id in &report.accepted {
+            if self.definitions.contains_key(id) {
+                continue;
+            }
+            let found = submitted
+                .iter()
+                .find(|(sid, _, plausible)| sid == id && *plausible)
+                .or_else(|| submitted.iter().find(|(sid, _, _)| sid == id));
+            if let Some((_, hash, _)) = found {
+                self.definitions.insert(id.clone(), hash.clone());
+            }
+        }
+    }
+
+    /// Appends `action` and the state hash after it to the recording of `session`.
+    fn record(&mut self, session: MatchSessionId, action: ReplayAction) {
+        let hash = self
+            .inner
+            .get_omniscient_state(session)
+            .map(|s| s.state_hash);
+        if let Some(rec) = self.recordings.get_mut(&session) {
+            rec.actions.push(action);
+            match hash {
+                Ok(h) => rec.state_hashes.push(h),
+                Err(e) => {
+                    rec.broken.get_or_insert(e);
+                }
+            }
+        }
+    }
+}
+
+/// `(cardDefId, definitionHash, could be accepted)` of each submitted definition.
+fn submitted(defs: &[CardDefinitionDSL]) -> Vec<(String, String, bool)> {
+    defs.iter()
+        .map(|d| {
+            let plausible = check_dsl_version(&d.dsl_version).is_ok() && d.verify_hash().is_ok();
+            (d.card_def_id.clone(), d.definition_hash.clone(), plausible)
+        })
+        .collect()
+}
+
+impl<E: IRulesEngine> IRulesEngine for ReplayRecorder<E> {
+    fn engine_info(&self) -> EngineInfo {
+        self.inner.engine_info()
+    }
+
+    fn register_card_database(&mut self, db: CardDatabaseArtifact) -> RegistrationReport {
+        let seen = submitted(&db.cards);
+        let report = self.inner.register_card_database(db);
+        self.remember(&seen, &report);
+        report
+    }
+
+    fn register_card_definitions(&mut self, defs: Vec<CardDefinitionDSL>) -> RegistrationReport {
+        let seen = submitted(&defs);
+        let report = self.inner.register_card_definitions(defs);
+        self.remember(&seen, &report);
+        report
+    }
+
+    fn validate_deck(&self, deck: &DeckSubmission, format: &FormatConfig) -> DeckValidationResult {
+        self.inner.validate_deck(deck, format)
+    }
+
+    fn create_match(&mut self, config: MatchConfig, seed: u64) -> Result<MatchSessionId, ApiError> {
+        let kept = config.clone();
+        let id = self.inner.create_match(config, seed)?;
+        let (state_hashes, broken) = match self.inner.get_omniscient_state(id) {
+            Ok(s) => (vec![s.state_hash], None),
+            Err(e) => (Vec::new(), Some(e)),
+        };
+        self.recordings.insert(
+            id,
+            Recording {
+                config: kept,
+                seed,
+                actions: Vec::new(),
+                state_hashes,
+                broken,
+            },
+        );
+        Ok(id)
+    }
+
+    fn submit_action(
+        &mut self,
+        session: MatchSessionId,
+        player: PlayerId,
+        action: PlayerAction,
+    ) -> Result<StepResult, ApiError> {
+        let PlayerAction::Respond {
+            request_id,
+            response,
+        } = &action;
+        let recorded = ReplayAction::Respond {
+            player,
+            request_id: *request_id,
+            response: response.clone(),
+        };
+        let result = self.inner.submit_action(session, player, action)?;
+        self.record(session, recorded);
+        Ok(result)
+    }
+
+    fn concede(
+        &mut self,
+        session: MatchSessionId,
+        player: PlayerId,
+    ) -> Result<StepResult, ApiError> {
+        let result = self.inner.concede(session, player)?;
+        self.record(session, ReplayAction::Concede { player });
+        Ok(result)
+    }
+
+    fn submit_timeout(
+        &mut self,
+        session: MatchSessionId,
+        player: PlayerId,
+    ) -> Result<StepResult, ApiError> {
+        let result = self.inner.submit_timeout(session, player)?;
+        self.record(session, ReplayAction::Timeout { player });
+        Ok(result)
+    }
+
+    fn set_player_yields(
+        &mut self,
+        session: MatchSessionId,
+        player: PlayerId,
+        yields: PriorityYieldConfig,
+    ) -> Result<(), ApiError> {
+        // Never recorded: a replay never depends on yield settings (SRS 13.2).
+        self.inner.set_player_yields(session, player, yields)
+    }
+
+    fn get_pending_choice(
+        &self,
+        session: MatchSessionId,
+    ) -> Result<Option<PendingChoiceRequest>, ApiError> {
+        self.inner.get_pending_choice(session)
+    }
+
+    fn serialize_state(&self, session: MatchSessionId) -> Result<Vec<u8>, ApiError> {
+        self.inner.serialize_state(session)
+    }
+
+    fn deserialize_state(&mut self, payload: &[u8]) -> Result<MatchSessionId, ApiError> {
+        // A restored session has no recorded origin here: it is not recorded.
+        self.inner.deserialize_state(payload)
+    }
+
+    fn get_omniscient_state(
+        &self,
+        session: MatchSessionId,
+    ) -> Result<OmniscientGameState, ApiError> {
+        self.inner.get_omniscient_state(session)
+    }
+
+    fn get_player_view(
+        &self,
+        session: MatchSessionId,
+        viewer: Viewer,
+    ) -> Result<RedactedGameStateView, ApiError> {
+        self.inner.get_player_view(session, viewer)
+    }
+}

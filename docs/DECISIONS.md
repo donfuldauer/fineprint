@@ -16270,3 +16270,69 @@ The frozen `state_hash` layout is untouched (the "#18 FP-017 — Full state hash
 **Decision.** Besides the new `view/events.rs`, this unit changed `view/mod.rs` (the `mod events;` declaration, re-exports and one module-doc paragraph), `view/build.rs` (only `spectator_projection` made `pub(super)` so events use exactly the spectator projection of the views), `crates/fineprint-core/Cargo.toml` (the default-off feature `rules-trace`), `docs/DEVELOPMENT.md` (the "Domain event stream" subsection and the sentence on event-delta redaction) and the append-only `contracts/CHANGE_REQUESTS.md` (CR-022).
 **Rationale.** Brief owned paths; R1, R2.
 **Alternatives.** None.
+
+## #83 FP-081 tester — Tampered answers are only required to be caught at or after their index
+
+**Decision.** The drift suite requires a tampered `request_id`, a tampered player and a substituted `Concede` to be refused at exactly the tampered index (`ActionRejected{index}` / `Diverged{applied: index+1}`); a tampered answer to a pending decision (for example `TakeMulligan` or `Yes` in place of the recorded answer) is required to be caught at that index or later and never to succeed. A wrong `formatVersion` of a non-integer type is only required to be an error.
+**Rationale.** The checkpoint is the hash of the game state, and a decision answered inside a run may only change that state when the run completes; the brief's "never success, never a panic" is the property that matters (REQ-API-005).
+**Alternatives.** Requiring detection at the exact index for every variant (rejected: depends on when the state first reflects an answer, which the brief does not pin).
+
+## #83 FP-081 tester — Reduced drift/golden assumptions where the brief is silent
+
+**Decision.** `check_golden` with an empty card list is only required to be an error (`Drift` or `CardDefinition`); the xtask suite accepts exit 1 or 2 for `--cards` pointing at a directory without any card file. The `MAX_ACTIONS` bound is not exercised with a 1,000,001-action body (the body would exceed `MAX_REPLAY_BYTES` together with the matching state hashes); the state-hash count check covers the semantic path.
+**Rationale.** The brief pins neither result; the chosen assertions are the properties it does pin.
+**Alternatives.** Asserting `Drift` for an empty list (rejected: an empty card library may be refused earlier as a card-definition error, as `record_scripted_game` does).
+
+## #83 FP-081 — A recording wrapper instead of trait methods
+
+**Decision.** Recording is done by `replay::ReplayRecorder<E: IRulesEngine>`, a transparent wrapper that implements `IRulesEngine` by delegation and records every match created through it; `export_replay_log` is a method of the wrapper and `load_replay_log` a free function over any `IRulesEngine`. `IRulesEngine` and `api/` are unchanged; adding `exportReplayLog` / `loadReplayLog` to the trait is requested as CR-023.
+**Rationale.** The facade is owned by FP-077 (#79); this unit does not own `api/` (R1, R2, as "#81 FP-079" did with CR-022). A wrapper records exactly what the host submitted through the public API, needs no engine internals, and works for any implementor.
+**Alternatives.** Adding the methods to `RulesEngine` directly (rejected: outside the owned paths, a contract change); reconstructing a log from `serialize_state` (rejected: the session envelope is private to `api` and has no per-action checkpoints).
+
+## #83 FP-081 — `up_to_action_index` semantics
+
+**Decision.** `None` replays every action; `Some(n)` replays exactly the first `n` actions (`Some(0)`: only the created match, checkpoint 0 still compared); `n > actions.len()` is `IndexOutOfRange { index: n, len }`, checked before drift and before anything touches the engine.
+**Rationale.** SRS 13.2 `loadReplayLog(replay, upToActionIndex?)` does not pin inclusive or exclusive; a count makes `Some(len)` equal to `None` and `Some(0)` meaningful (inspect the starting position) without an off-by-one special case.
+**Alternatives.** An inclusive index (rejected: no way to stop before the first action).
+
+## #83 FP-081 — State-hash checkpoints
+
+**Decision.** A log carries `actions.len() + 1` omniscient `stateHash` values: after `create_match` and after every accepted action. Replay compares each one and stops with `Diverged { applied }` at the first difference; `check_golden` and the acceptance criterion use the last one.
+**Rationale.** A per-action checkpoint pinpoints where a replay diverges (essential for troubleshooting engine drift); the omniscient `stateHash` is already the engine's public, deterministic state digest (DECISIONS "#80 FP-078 — stateHash and stateVersion"). Cost: 66 bytes per action.
+**Alternatives.** The final hash only (rejected: no localisation of divergence); full state bytes (rejected: size, and they are already in the session envelope).
+
+## #83 FP-081 — Strict-only replay and the drift entries
+
+**Decision.** `load_replay_log` has no non-strict mode. Drift entries, in this order: `EngineVersion`, `RulesBaseline`, `DslSchemaVersion`, `PrngAlgorithm`, `FormatHash` (header `formatHash` differs from `format_hash(&header.format)`), then `DefinitionChanged` / `DefinitionMissing` ascending by `cardDefId`. Definitions in the database that the log does not name are not drift. Any entry returns the report with `session: None`, `applied_actions: 0`, and leaves the engine untouched. The first definition of an id in the supplied database is the one compared (the engine keeps the first).
+**Rationale.** SRS 13.5: on any mismatch, return a drift report and refuse strict replay unless the caller loads the exact pinned database; R11: never run a missing or changed definition. An extra definition cannot affect a match that never instantiates it.
+**Alternatives.** A lenient mode that replays despite drift (rejected: R11, and the SRS only allows the exact pinned database); treating extra database definitions as drift (rejected: would refuse every replay loaded with a larger database).
+
+## #83 FP-081 — Own ChoiceResponse wire mirror, camelCase members
+
+**Decision.** `replay/codec.rs` has its own `ResponseWire` mirror of `ChoiceResponse` (plus `TargetWire` / `ValueWire`), with the variant spelling of `api/wire.rs` `AnswerWire`; struct-variant members are camelCase (`faceIndex`, `castMode`, `abilityId`, `symbolOptions`, `autoPay`, `manaAbilities`, `atIndex`), whereas `AnswerWire` leaves them snake_case (its `rename_all` is on the enum only). `Option` members are required on the wire (a missing one is `Malformed`, not `None`).
+**Rationale.** `AnswerWire` is `pub(super)` in `api/` (not owned here); the replay format's rule is camelCase member names throughout. A follow-up can deduplicate the two mirrors once `api/` exposes one (requested in the report).
+**Alternatives.** Making `AnswerWire` public (rejected: outside the owned paths); snake_case members copied from `AnswerWire` (rejected: inconsistent with the rest of the replay body).
+
+## #83 FP-081 — Trailer framing and decoder order
+
+**Decision.** `.fpreplay` = MessagePack body (`rmp_serde::to_vec_named`) + 32-byte SHA-256 of the body, verified before any decoding (the FP-077 session-envelope framing). Decode order: size bound (`TooLarge`), framing (`Malformed`), the body must start with a map marker and its `magic` (probed while ignoring other members) must be `fineprint.replay`, then `formatVersion` (`UnsupportedVersion` if present and not 1), then the strict decode and the structural checks. MessagePack nesting is capped at 32 levels (the schema needs fewer than 10). Nested structs are accepted in either of rmp-serde's struct encodings (map or positional array) and in any member order: the bytes `encode` writes are canonical, but `decode` does not require canonical input.
+**Rationale.** The trailer catches every accidental corruption before untrusted bytes reach the parser (R12); probing the version first reports a future format as a version problem. Rejecting non-canonical nested encodings would need hand-written deserializers for every wire type; `decode(encode(x)) == x` and determinism of `encode` hold either way.
+**Alternatives.** Re-encoding and comparing with the body to require canonical bytes (rejected for now: stricter than the brief, and would refuse hand-crafted but well-formed bodies).
+
+## #83 FP-081 — Definition map: main decks only; sandbox flag
+
+**Decision.** `definitionHashes` holds the distinct `cardDefId`s of every deck's `main` list, each with the `definitionHash` the recorder saw accepted at registration. Sideboards are not included (the engine does not instantiate them). Conjured cards and tokens defined by the database do not exist in the engine yet, so they cannot be recorded; when they land, the map must grow to cover them (SRS 13.5). `sandboxed` is read from the omniscient state, which is always false until sandbox commands exist (SRS 13.3). When a registration call accepts an id the recorder does not know yet, the remembered hash is that of the first submitted definition of the id with a supported DSL version and a verifying hash (the one the engine keeps).
+**Rationale.** SRS 13.5 requires every definition instantiated in the match; today that is exactly the main decks.
+**Alternatives.** All registered definitions (rejected: unrelated definitions would cause spurious drift); including sideboards (rejected: not instantiated).
+
+## #83 FP-081 — Owned xtask files; the corpus is left to #106
+
+**Decision.** This unit adds `xtask/src/golden.rs` and the `golden` arm, usage text and dispatch-test assertions in `xtask/src/main.rs`. It commits no golden corpus and changes no CI workflow: `tests/golden/` and the CI jobs belong to #106 FP-104. The card library of `cargo xtask golden` is validated with the scenario host's strict loader (`StateHost::add_card_json`, as `cargo xtask pzl` does) before anything is replayed, so an invalid library is exit 2 rather than a per-file failure. A recording that fails (for example a library the engine cannot build a valid deck from) is exit 1.
+**Rationale.** Brief owned paths; R1. xtask does not depend on `fineprint-dsl`, and `fineprint-core` already exposes the strict loader through `StateHost`.
+**Alternatives.** A corpus in this unit (rejected: owned by #106); exit 2 for a failed recording (rejected: it is not a usage or I/O problem).
+
+## #83 FP-081 — The scripted golden game
+
+**Decision.** `record_scripted_game(card_json, seed)`: cards loaded with the strict loader and sorted by `cardDefId`; each seat gets the same 20-card deck (`SCRIPTED_DECK_SIZE`) built round-robin over the sorted cards; the format is `preset("standard")` with `deck.minMain` = 20, `deck.maxCopies` = the most copies of one card the round-robin needs (at least 1), `startingHandSize` 3, `banlistRef` null and `timeoutPolicy` `AUTO_PASS_THEN_DEFAULT_CHOICE` (the preset's); the starting player is `None` (drawn by the match PRNG, so the seed matters there too). The driver calls `submit_timeout(pending.chooser)` until the step result reports the game over (or nothing is pending), failing with `Api(ApiError::Internal(..))` after `MAX_ACTIONS` steps. With the repository library a game is about 590 actions.
+**Rationale.** The engine host only passes (DECISIONS "#79 FP-077 — Engine host scope"), so a game ends by decking; 20 cards and 3-card hands keep a game short while exercising mulligans, draws, cleanup and SBAs. Timeouts go through the normal answer path and are recorded as `timeout` actions, exercising the timeout policy on replay. Sorting by id makes the bytes independent of the file order.
+**Alternatives.** The preset's 60-card decks and 7-card hands (rejected: games three times longer, slower checks); scripted `respond` answers (rejected: the brief pins the timeout driver).
