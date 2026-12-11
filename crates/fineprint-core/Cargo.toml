@@ -20,6 +20,9 @@ serde_json = { workspace = true }
 # Full-recompute debug mode of the layer cache (REQ-LAYER-005): the cache stores nothing and
 # every evaluation is computed afresh. Not a default; CI's `differential` job enables it.
 full-recompute = []
+# The debug-only `RulesTraceEvent` of the domain event stream (REQ-NET-004) in release builds
+# too; debug builds always have it. Not a default.
+rules-trace = []
 
 [dev-dependencies]
 # Benchmark harness (REQ-NFR-009); exact pin, no plotters or rayon (docs/DECISIONS.md
