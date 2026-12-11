@@ -18,20 +18,29 @@
 //!   depends on yield settings);
 //! - `terminal`: a concession or a timeout loss that ended the game outside the choice
 //!   protocol, if any;
-//! - `yields`: each player's stored yield settings, ascending player id;
 //! - `state`: `GameState::serialize` of the live state, checked against the state the replay
 //!   reaches.
 //!
 //! A session is restored by re-creating the match from its configuration and replaying the
 //! answers (the engine is deterministic, R3): the zones, permanents and event state have no
 //! wire form of their own. No floats; no hash-ordered containers.
+//!
+//! Yield settings (`setPlayerYields`) are host-side client settings: they are deliberately not
+//! serialized (a replay never depends on them), and a deserialized session starts with none.
+//!
+//! # Framing and integrity
+//!
+//! The serialized bytes are `body` (the MessagePack value above) followed by a 32-byte SHA-256
+//! of `body` as a trailer. Reading refuses input shorter than 33 bytes, compares the digest in
+//! full, and only then decodes the body, so any single-byte change, truncation or appended byte
+//! is refused (R12).
 
 use std::io::Cursor;
 
+use fineprint_base::hash::sha256;
 use fineprint_base::ids::{ObjectId, PlayerId};
 use serde::{Deserialize, Serialize};
 
-use super::types::PriorityYieldConfig;
 use crate::choice::{ChoiceResponse, ChoiceTarget, ChoiceValue};
 use crate::format::{DeckSubmission, FormatConfig};
 
@@ -57,26 +66,40 @@ pub(super) struct SessionWire {
     pub(super) cards: Vec<String>,
     pub(super) answers: Vec<AnswerWire>,
     pub(super) terminal: Option<TerminalWire>,
-    pub(super) yields: Vec<(u64, PriorityYieldConfig)>,
     pub(super) state: Vec<u8>,
 }
 
 impl SessionWire {
-    /// The MessagePack bytes.
+    /// The body's MessagePack bytes followed by the 32-byte SHA-256 of the body.
     pub(super) fn to_bytes(&self) -> Result<Vec<u8>, String> {
-        rmp_serde::to_vec_named(self).map_err(|e| e.to_string())
+        let mut out = rmp_serde::to_vec_named(self).map_err(|e| e.to_string())?;
+        let digest = *sha256(&out).as_bytes();
+        out.extend_from_slice(&digest);
+        Ok(out)
     }
 
-    /// Decodes exactly one value spanning all of `bytes` (untrusted, R12).
+    /// Verifies the digest trailer, then decodes exactly one value spanning the whole body
+    /// (untrusted input, R12).
     pub(super) fn from_bytes(bytes: &[u8]) -> Result<SessionWire, String> {
-        let mut de = rmp_serde::Deserializer::new(Cursor::new(bytes));
+        let body_len = match bytes.len().checked_sub(DIGEST_LEN) {
+            Some(n) if n > 0 => n,
+            _ => return Err("the payload is too short".to_owned()),
+        };
+        let (body, trailer) = bytes.split_at(body_len);
+        if sha256(body).as_bytes().as_slice() != trailer {
+            return Err("the payload's integrity digest does not match".to_owned());
+        }
+        let mut de = rmp_serde::Deserializer::new(Cursor::new(body));
         let wire = SessionWire::deserialize(&mut de).map_err(|e| e.to_string())?;
-        if usize::try_from(de.position()).ok() != Some(bytes.len()) {
+        if usize::try_from(de.position()).ok() != Some(body.len()) {
             return Err("trailing bytes after the session".to_owned());
         }
         Ok(wire)
     }
 }
+
+/// The length of the SHA-256 trailer.
+const DIGEST_LEN: usize = 32;
 
 /// How a game ended outside the choice protocol.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

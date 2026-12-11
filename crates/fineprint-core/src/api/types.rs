@@ -50,7 +50,8 @@ pub struct ParityReport {
 /// definition carries (R11).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CoverageReport {
-    /// Whether any card database or card definition has been registered.
+    /// True only after a `register_card_database` call (even one that accepts nothing). Loose
+    /// definitions from `register_card_definitions` count in the totals but do not set it.
     pub database_loaded: bool,
     /// The number of registered definitions.
     pub cards_total: u64,
@@ -208,7 +209,8 @@ pub enum YieldPoint {
 ///
 /// A client convenience only: the engine stores it per player, but in this version it does
 /// NOT change what the engine does. Every pass is still a recorded answer of the player, so a
-/// replay never depends on yield settings (SRS 13.2).
+/// replay never depends on yield settings (SRS 13.2). Not serialized with a session: a restored
+/// session has no yields.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PriorityYieldConfig {

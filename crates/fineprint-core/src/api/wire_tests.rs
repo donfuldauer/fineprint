@@ -52,11 +52,13 @@ fn req_api_002_round_trip_at_several_points() {
     assert_eq!(e.game_over(copy), e.game_over(id));
 }
 
-/// REQ-API-002: a concession, a timeout loss and stored yields survive the round trip.
+/// REQ-API-002: a concession and a timeout loss survive the round trip; yields are not
+/// serialized (bytes identical with and without them; a restored session has none).
 #[test]
-fn req_api_002_round_trip_terminal_and_yields() {
+fn req_api_002_round_trip_terminal_and_unserialized_yields() {
     let (mut e, id) = started(TimeoutPolicy::AutoPass, 37);
     play(&mut e, id, 4);
+    let without_yields = e.serialize_state(id).expect("bytes");
     e.set_player_yields(
         id,
         P2,
@@ -67,7 +69,8 @@ fn req_api_002_round_trip_terminal_and_yields() {
     .expect("yields");
     let with_yields = e.serialize_state(id).expect("bytes");
     let copy = e.deserialize_state(&with_yields).expect("restores");
-    assert_eq!(e.player_yields(copy, P2), e.player_yields(id, P2));
+    assert_eq!(with_yields, without_yields);
+    assert_eq!(e.player_yields(copy, P2), Ok(None));
     e.concede(id, P1).expect("concede");
     check_round_trip(&mut e, id, 1);
     let bytes = e.serialize_state(id).expect("bytes");
@@ -169,13 +172,6 @@ fn req_api_002_inconsistent_envelopes_are_refused() {
         Box::new(|w| w.starting_player = Some(9)),
         Box::new(|w| w.decks.pop().map(|_| ()).unwrap_or(())),
         Box::new(|w| w.terminal = Some(TerminalWire::Concede(9))),
-        Box::new(|w| w.yields = vec![(9, PriorityYieldConfig::default())]),
-        Box::new(|w| {
-            w.yields = vec![
-                (1, PriorityYieldConfig::default()),
-                (1, PriorityYieldConfig::default()),
-            ];
-        }),
     ];
     for (i, edit) in refused.into_iter().enumerate() {
         let payload = edited(&bytes, edit);
@@ -286,4 +282,59 @@ fn req_api_002_answer_wire_mirror_round_trips() {
         let decoded: AnswerWire = rmp_serde::from_slice(&encoded).expect("decodes");
         assert_eq!(ChoiceResponse::from(decoded), r);
     }
+}
+
+/// REQ-API-002, R12: a flipped bit at every byte offset is refused.
+#[test]
+fn req_api_002_every_flipped_byte_is_refused() {
+    let (mut e, id) = started(TimeoutPolicy::AutoPass, 47);
+    play(&mut e, id, 5);
+    let bytes = e.serialize_state(id).expect("bytes");
+    for at in 0..bytes.len() {
+        for mask in [0x01u8, 0x20, 0xFF] {
+            let mut bad = bytes.clone();
+            bad[at] ^= mask;
+            assert!(
+                matches!(e.deserialize_state(&bad), Err(ApiError::CorruptState(_))),
+                "offset {at} mask {mask:#x}"
+            );
+        }
+    }
+}
+
+/// REQ-API-002, R12: every proper prefix and one appended byte are refused.
+#[test]
+fn req_api_002_every_prefix_and_appended_byte_is_refused() {
+    let (mut e, id) = started(TimeoutPolicy::AutoPass, 47);
+    play(&mut e, id, 5);
+    let bytes = e.serialize_state(id).expect("bytes");
+    for len in 0..bytes.len() {
+        assert!(
+            matches!(
+                e.deserialize_state(&bytes[..len]),
+                Err(ApiError::CorruptState(_))
+            ),
+            "prefix {len}"
+        );
+    }
+    for extra in [0u8, 1, 0xFF] {
+        let mut longer = bytes.clone();
+        longer.push(extra);
+        assert!(matches!(
+            e.deserialize_state(&longer),
+            Err(ApiError::CorruptState(_))
+        ));
+    }
+}
+
+/// REQ-API-002: serialize(deserialize(serialize(x))) == serialize(x).
+#[test]
+fn req_api_002_serialization_is_byte_stable() {
+    let (mut e, id) = started(TimeoutPolicy::AutoPass, 47);
+    play(&mut e, id, 8);
+    let first = e.serialize_state(id).expect("bytes");
+    let copy = e.deserialize_state(&first).expect("restores");
+    assert_eq!(e.serialize_state(copy).expect("bytes"), first);
+    let wire = SessionWire::from_bytes(&first).expect("decodes");
+    assert_eq!(wire.to_bytes().expect("encodes"), first);
 }

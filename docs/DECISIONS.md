@@ -16117,7 +16117,7 @@ The frozen `state_hash` layout is untouched (the "#18 FP-017 — Full state hash
 
 ## #79 FP-077 — Session envelope format
 
-**Decision.** `serialize_state` writes one MessagePack value (`rmp_serde::to_vec_named`, no trailing bytes) with: a magic text `fineprint.match-session` and `formatVersion` 1; the rules baseline, DSL version and PRNG algorithm id (checked on read); the match configuration (`seed`, `format`, `decks`, `startingPlayer`); the RFC 8785 canonical JSON of every card definition the decks name, ascending `cardDefId`; every accepted answer in order (a mirror of `ChoiceResponse` with raw ids); the concession or timeout loss that ended the game, if any; the stored yields, ascending player id; and `GameState::serialize` of the live state. `deserialize_state` reloads every definition with the strict loader (so each `definitionHash` is re-verified, R11), re-runs the configuration checks (ban list excepted: it was checked at creation and the engine may not have it), re-creates the match from the seed and replays the answers through the normal submit path, applies the terminal entry and the yields, and refuses the payload with `CorruptState` unless the replayed `GameState` bytes equal the recorded ones. The payload is self-contained: a fresh engine restores it.
+**Decision.** `serialize_state` writes one MessagePack value (`rmp_serde::to_vec_named`, no trailing bytes) with: a magic text `fineprint.match-session` and `formatVersion` 1; the rules baseline, DSL version and PRNG algorithm id (checked on read); the match configuration (`seed`, `format`, `decks`, `startingPlayer`); the RFC 8785 canonical JSON of every card definition the decks name, ascending `cardDefId`; every accepted answer in order (a mirror of `ChoiceResponse` with raw ids); the concession or timeout loss that ended the game, if any; and `GameState::serialize` of the live state. Yields are not serialized (see "Session integrity trailer" below). `deserialize_state` reloads every definition with the strict loader (so each `definitionHash` is re-verified, R11), re-runs the configuration checks (ban list excepted: it was checked at creation and the engine may not have it), re-creates the match from the seed and replays the answers through the normal submit path, applies the terminal entry, and refuses the payload with `CorruptState` unless the replayed `GameState` bytes equal the recorded ones. The payload is self-contained: a fresh engine restores it.
 **Rationale.** Only `GameState` has a wire form; `Zones`, `Permanents` and `EventState` do not, and adding one is another unit's contract (R2). The engine is deterministic (R3), so configuration plus answers is a complete, compact record, and the recorded state bytes detect any inconsistency. Canonical inputs make re-serialization byte-stable.
 **Alternatives.** Serialize every component (rejected: no wire form exists, R2). Require the cards to be registered on the restoring engine (rejected: a restore would then depend on unrelated engine state). Keep the ban-list check on restore (rejected: ban lists are client data the restoring engine may lack).
 
@@ -16147,9 +16147,21 @@ The frozen `state_hash` layout is untouched (the "#18 FP-017 — Full state hash
 
 ## #79 FP-077 — Yields are stored but inert
 
-**Decision.** `set_player_yields` stores a `PriorityYieldConfig { auto_pass_until: Option<YieldPoint> }` per player (serialized with the session). In this version it does not change engine behaviour: every pass is an explicit answer the host submits and the engine records.
+**Decision.** `set_player_yields` stores a `PriorityYieldConfig { auto_pass_until: Option<YieldPoint> }` per player (held by the live session only; not serialized, a restored session has none). In this version it does not change engine behaviour: every pass is an explicit answer the host submits and the engine records.
 **Rationale.** SRS: yields are a client convenience and "the engine SHALL still record every pass explicitly ... so that a replay never depends on client yield settings".
 **Alternatives.** Auto-passing inside the engine (rejected for now: it would make the answer log depend on yields unless each auto-pass were also logged; a later unit can add it with that logging).
+
+## #79 FP-077 — Session integrity trailer and unserialized yields
+
+**Decision.** Serialized bytes are the MessagePack envelope followed by a 32-byte SHA-256 (`fineprint_base::hash::sha256`) of that body as a trailer; `deserialize_state` refuses input under 33 bytes, compares the whole digest, and only then decodes. Yield settings are client-side conveniences and are not written to the envelope; a restored session reports `Ok(None)` yields. `FORMAT_VERSION` stays 1 (nothing released).
+**Rationale.** Contract: corrupt, truncated and random bytes give `CorruptState`; the independent spec test flips every byte, and the envelope's text fields had no integrity check. SRS 13.2: a replay never depends on client yield settings, so identical games must serialize identically with or without yields.
+**Alternatives.** A fixed-size digest prefix (equivalent; the trailer leaves body decoding unchanged). A CRC (rejected: SHA-256 is already available and deterministic). Serializing yields (rejected by the spec test and the SRS).
+
+## #79 FP-077 — database_loaded semantics
+
+**Decision.** `CoverageReport::database_loaded` is true only after a `register_card_database` call (even one that accepts nothing); `register_card_definitions` alone never sets it, though its cards count in the totals.
+**Rationale.** Contract: "`database_loaded` is true only after a `register_card_database` call"; REQ-ARCH-000: coverage is a property of the separate card database artifact.
+**Alternatives.** Deriving it from a non-empty card set (rejected: loose definitions are not a database).
 
 ## #79 FP-077 — CardDatabaseArtifact placeholder and ban lists
 

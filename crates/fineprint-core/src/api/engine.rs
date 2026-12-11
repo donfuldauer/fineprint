@@ -423,11 +423,6 @@ impl Session {
                 Terminal::Concede(p) => TerminalWire::Concede(p.get()),
                 Terminal::TimeoutLoss(p) => TerminalWire::TimeoutLoss(p.get()),
             }),
-            yields: self
-                .yields
-                .iter()
-                .map(|(p, y)| (p.get(), y.clone()))
-                .collect(),
             state: self.live.game.serialize().map_err(internal)?,
         })
     }
@@ -599,7 +594,7 @@ impl RulesEngine {
     #[must_use]
     pub fn coverage(&self) -> CoverageReport {
         let mut c = CoverageReport {
-            database_loaded: self.database_loaded || !self.cards.is_empty(),
+            database_loaded: self.database_loaded,
             ..CoverageReport::default()
         };
         for def in self.cards.values() {
@@ -694,13 +689,6 @@ impl RulesEngine {
                 return Err("a terminal entry after the end of the game".to_owned());
             }
             session.end(terminal);
-        }
-        for (raw, yields) in wire.yields {
-            let p = PlayerId::new(raw);
-            session.check_player(p).map_err(|e| e.to_string())?;
-            if session.yields.insert(p, yields).is_some() {
-                return Err("a player's yields are listed twice".to_owned());
-            }
         }
         let state = session.live.game.serialize().map_err(|e| e.to_string())?;
         if state != wire.state {

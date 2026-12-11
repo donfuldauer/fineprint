@@ -70,7 +70,8 @@ fn req_arch_000_registration_and_coverage() {
     let report = e.register_card_definitions(defs());
     assert_eq!(report.accepted, vec![GREEN, RED, BLUE, WHITE, BLACK]);
     assert!(report.rejected.is_empty());
-    assert!(report.coverage.database_loaded);
+    // Loose definitions count in the totals but are not a database (REQ-ARCH-000).
+    assert!(!report.coverage.database_loaded);
     assert_eq!(report.coverage.cards_total, 5);
     assert_eq!(report.coverage.auto_parsed, 5);
     assert_eq!(report.coverage.verified, 0);
