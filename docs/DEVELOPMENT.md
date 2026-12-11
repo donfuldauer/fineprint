@@ -124,6 +124,42 @@ the first issue that needs it.
 | `support/` | support-report data; created by the first issue that needs it |
 | `format/` | shared formatting helpers; created by the first issue that needs it |
 
+### Keyword macro registry (REQ-DSL-014)
+
+Every CR 702 keyword ability is defined once, as a macro in `crates/fineprint-core/src/keywords/`,
+or is deferred. `KeywordRegistry::with_all()` holds every family. The unit tests in
+`keywords/completeness_tests.rs` keep the registry and the bundled `RulesVocabulary` in step
+(registered + deferred = the vocabulary's keyword abilities, no overlap, no id outside it).
+
+| Family | File | Registry constructor / register function | Ids constant | CR range | Macros |
+|---|---|---|---|---|---|
+| evergreen | `evergreen.rs` | `KeywordRegistry::evergreen`, `register_evergreen` | `EVERGREEN_IDS` | CR 702 | 19 |
+| combat | `combat.rs` | `KeywordRegistry::with_combat`, `register_combat` | `COMBAT_IDS` | CR 702 | 15 |
+| costs | `costs.rs` | `KeywordRegistry::with_costs`, `register_costs` | `COST_IDS` | CR 702 | 25 |
+| payment | `payment.rs` | `KeywordRegistry::with_payment`, `register_payment` | `PAYMENT_IDS` | CR 702 | 4 |
+| triggers | `triggers.rs` | `KeywordRegistry::with_triggers`, `register_triggers` | `TRIGGER_IDS` | CR 702 | 15 |
+| ext_a | `ext_a.rs` | `register_ext_a` | `EXT_A_IDS` | 702.24-702.63 | 25 |
+| ext_b | `ext_b.rs` | `register_ext_b` | `EXT_B_IDS` | 702.64-702.99 | 25 |
+| ext_c | `ext_c.rs` | `register_ext_c` | `EXT_C_IDS` | 702.101-702.136 | 23 |
+| ext_d | `ext_d.rs` | `register_ext_d` | `EXT_D_IDS` | 702.137-702.171 | 24 |
+| ext_e | `ext_e.rs` | `register_ext_e` | `EXT_E_IDS` | 702.177-702.196 | 17 |
+| keyword actions | `actions.rs` | `expand_action` (not registry macros) | `ACTION_IDS` | CR 701 | 71 ids |
+
+The ten families total 192 macros (`KeywordRegistry::with_all().ids().len()`); with the three
+deferred keywords below they account for the vocabulary's 195 keyword abilities.
+
+Deferred keywords (`DEFERRED_KEYWORDS`, `deferred_keyword(id)`):
+
+| Id | CR ref | Reason | Milestone |
+|---|---|---|---|
+| `HIDDEN_AGENDA` | 702.106 | conspiracy cards only (CR 315.1, 702.106a) | M3 (variants, #137 FP-135) |
+| `PARTNER` | 702.124 | modifies Commander deck construction (702.124a) | M2 (Commander, #127 FP-125) |
+| `VISIT` | 702.159 | Attraction cards only (702.159a, 718.1) | M3 (variants, #139 FP-137) |
+
+A keyword with no macro that is listed as deferred makes a card UNSUPPORTED (SRS REQ-ING-005);
+expanding it gives `KeywordError::UnknownKeyword`. `docs/cr-citations.json` must contain every
+macro's `cr_ref` and `cr_rules`: run `cargo xtask cr index`, then `cargo xtask cr check`.
+
 ## Tests
 
 - Unit tests sit next to the code. Independent spec tests are named
@@ -458,7 +494,7 @@ workflow sets `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=line-tables-onl
 | `bench (ubuntu-latest)` | `cargo bench --locked -p fineprint-core --bench layers_recompute -- --noplot`; Criterion writes to `$RUNNER_TEMP/criterion` (`CRITERION_HOME`, outside the cached `target`, so no earlier result is published); the summary step fails unless all four groups have results, writes their median table to the job summary, and that directory is uploaded as an artifact (actions/upload-artifact v4.6.2) for the trend (REQ-NFR-009). NOT a required status check |
 | `req-coverage` | `python3 scripts/req_coverage.py` (whole plan, `GH_TOKEN` from `github.token`, permissions `contents: read`, `issues: read`) |
 | `main-status` | `main` only (skipped on pull requests): opens, comments on or closes the `ci:main-broken` issue from the other jobs' results (permission `issues: write`). NOT a required status check |
-| `cr` (workflow `.github/workflows/cr.yml`) | `cargo xtask cr fetch` (pull requests; `--force` on the weekly schedule and `workflow_dispatch`), then `cargo xtask cr check`, then `cargo run --locked -p fineprint-ingest -- vocab --cr cr-cache/rules.txt --check` (runs even if the citation check failed), then `cargo test --locked -p fineprint-ingest --test spec_ingest_vocab` with `FINEPRINT_REQUIRE_CR_CACHE=1` (step `env:`; the real-CR test fails instead of skipping when `cr-cache/rules.txt` is missing; also runs even if an earlier check failed); `cr-cache/` cached with actions/cache. Runs on pull requests touching `docs/SRS.md`, `docs/cr-citations.json`, `xtask/src/cr/**`, `crates/fineprint-dsl/data/vocab.json`, `crates/fineprint-dsl/src/vocab/**`, `crates/fineprint-ingest/src/vocab/**`, `**/*.rs` or the workflow, and weekly (Monday). NOT a required status check (it depends on the network) |
+| `cr` (workflow `.github/workflows/cr.yml`) | `cargo xtask cr fetch` (pull requests; `--force` on the weekly schedule and `workflow_dispatch`), then `cargo xtask cr check`, then `cargo run --locked -p fineprint-ingest -- vocab --cr cr-cache/rules.txt --check` (runs even if the citation check failed), then `cargo test --locked -p fineprint-ingest --test spec_ingest_vocab` with `FINEPRINT_REQUIRE_CR_CACHE=1` (step `env:`; the real-CR test fails instead of skipping when `cr-cache/rules.txt` is missing; also runs even if an earlier check failed), then `cargo test --locked -p fineprint-core --lib keywords::` and the `spec_keywords_*` tests of `fineprint-core` (FP-074; the keyword macro tests) with the same `FINEPRINT_REQUIRE_CR_CACHE=1` step `env:` (their rule-exists checks skip without the cache in the CI test jobs and fail here; also runs even if an earlier check failed); `cr-cache/` cached with actions/cache. Runs on pull requests touching `docs/SRS.md`, `docs/cr-citations.json`, `xtask/src/cr/**`, `crates/fineprint-dsl/data/vocab.json`, `crates/fineprint-dsl/src/vocab/**`, `crates/fineprint-ingest/src/vocab/**`, `**/*.rs` or the workflow, and weekly (Monday). NOT a required status check (it depends on the network) |
 
 `fmt` and `clippy` run on Linux only: formatting and lints do not depend on the OS, and `test`
 builds and runs the whole workspace on all three systems (REQ-NFR-003). Ruleset "main" requires

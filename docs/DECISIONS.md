@@ -15370,3 +15370,610 @@ TOXIC `n` above 2^53 - 1 (the brief requires the shared `count_n` helper).
 **Rationale.** The brief pins the API and expansion shapes but not member names or wrapping order; the tests assert exactly what is pinned (R10) and nothing unpinned.
 
 **Alternatives.** Declaration-order checks (not visible to serde_json without `preserve_order`); asserting unpinned wrapping order or `keyword` fields.
+
+## #76 FP-074 — Keyword registry completion: structure, deferred keywords and routing
+
+**Decision.**
+- The 117 CR 702 keyword abilities that had no macro are split by CR range into five family files: `keywords/ext_a.rs` (702.24–702.63), `ext_b.rs` (702.64–702.99), `ext_c.rs` (702.101–702.136), `ext_d.rs` (702.137–702.171) and `ext_e.rs` (702.177–702.196). Together they hold 114 macros.
+- `KeywordRegistry::with_all()` chains every family after `with_triggers()`.
+- Three keywords are deferred with an UNSUPPORTED binding: `keywords/deferred.rs` (`DEFERRED_KEYWORDS`, `deferred_keyword`) records each with its CR rules, reason and milestone. They are never registered.
+  - HIDDEN_AGENDA (702.106a; CR 315.1, conspiracy cards aren't used in constructed play): M3, #137 FP-135.
+  - PARTNER (702.124a, Commander deck construction): M2, #127 FP-125.
+  - VISIT (702.159a, 718.1, Attraction cards only): M3, #139 FP-137.
+- Base keywords only. Variant sub-rules (commander ninjutsu 702.49d, Bloodthirst X 702.54b and similar) are listed per family under "Variants not modelled".
+- The parameter convention for the new families is fixed:
+  - `cost` is one CostAST object. Families R3 and R4 also accept a non-empty array, the #72 shape.
+  - `n` is 1..=2^53−1, using `count_n`.
+  - `quality` is a selector.
+  - `ability` and `effect` use the nearest closed `ParamKind` (`Instructions`), because the `ParamKind` enum is closed.
+- `spec_keywords_completeness.rs` proves that the registry and the deferred list partition the 195 CR 702 vocabulary entries. `spec_keywords_citations.rs` now checks every macro of `with_all()` and every deferred rule against `docs/cr-citations.json`.
+- **Seam gaps** (missing DSL nodes and engine consumers) are recorded per family below and filed as #329 FP-191. Nothing is absorbed here.
+
+**Rationale.**
+- One brief pair for 117 keywords was about five times the size of #74. Splitting by CR range gives disjoint owned paths, so five Implementer and Independent Tester pairs could run in parallel.
+- `keywords/mod.rs` was pre-wired first (W0) so that no two executors edited it.
+- The deferral rests on quoted CR text (rules-researcher, CR-2026-11-06). The milestones follow the plan issues that own each variant.
+
+**Alternatives.**
+- One Implementer for all 117 keywords. Rejected: too large for one unit, and serial.
+- Defer every multiplayer-flavoured keyword (MYRIAD, MELEE, UNDAUNTED, COMPANION). Rejected: the CR places no multiplayer-only restriction on them, and they work in two-player games.
+- A new `ParamKind::Ability`. Rejected: it changes the closed enum outside the families' owned paths.
+
+## #76 FP-074 — Keyword macros R1 (classic cost, counter and upkeep keywords)
+
+**Decision.**
+(1) **Surface.** `keywords/ext_a.rs` provides `EXT_A_IDS`: AMPLIFY, BLOODTHIRST, CUMULATIVE_UPKEEP, CYCLING, DREDGE, ECHO, EPIC, FADING, FORECAST, GRAFT, HAUNT, MORPH, NINJUTSU, OFFERING, PHASING, RECOVER, REPLICATE, RIPPLE, SOULSHIFT, SPLICE, SPLIT_SECOND, SUNBURST, SUSPEND, TRANSMUTE, VANISHING. It also provides `register_ext_a`. PHASING and SPLIT_SECOND are Redundant (702.26p, 702.61c). The other 23 are Independent: 702.24b, 702.38b, 702.44d, 702.46b, 702.54c, 702.56b, 702.58b, 702.60b and 702.63c say so explicitly, and the rest follow 113.2c.
+
+(2) **Params.** `cost` is one CostAST object (`ParamKind::Cost`), as the brief's convention says; the #72 families use a CostList. `n` is checked by the shared `count_n` rule (1 to 2^53-1); VANISHING's `n` is optional (702.63b). CYCLING's `quality` is optional (typecycling, 702.29e). MORPH's `megamorph` is an optional flag (702.37b). FORECAST's `ability` uses the nearest kind, `Instructions`: it is decoded by reference with the DSL's own AbilityAST decoder, must be ACTIVATED, and must have no timing or INSTANT timing (otherwise BadParam).
+
+(3) **Conventions.**
+- "At the beginning of your upkeep" is `PHASE_STEP UPKEEP` whose CONTROLLER.
+- Zone restrictions use the generated ability's own `functionsIn`.
+- "Enters with" uses the #72/#74 REPLACEMENT shape, `ENTERS` of S with `MODIFY_EVENT{counterKind, counterCount}`. A count that only the engine knows adds `counterMultiplier: <name>`.
+- "Cost was paid" is `{"MEMORY":"costPaid.<key>"}` (#72).
+- Turn-history facts with no DSL node are `{"MEMORY":"history.<fact>"}`.
+- "Sacrifice it" is `SACRIFICE{CONTROLLER, S, 1}`. "Unless you pay" is `UNLESS{CONTROLLER, [cost], body}`.
+- "When the last [kind] counter is removed" is `COUNTERS_REMOVED` of S with filters `{"kind": kind, "remaining": 0}`.
+- Special actions are carried as a `specialAction` RULE member, as PLOT does, using the special-action registry kinds TURN_FACE_UP and SUSPEND.
+
+**Expansions.** Notation: S = `{"ref":"SELF"}`, C = CONTROLLER, Y = `CONTROLLED_BY C`, `ew(kind,N)` = the enters-with REPLACEMENT. Every ability uses `a.base(N)`.
+
+| Keyword | Nodes |
+| :--- | :--- |
+| CUMULATIVE_UPKEEP | k0 TRIGGERED upkeep, interveningIf `COMPARE GE COUNT({BATTLEFIELD} SAME_AS S) 1`; effect `[PUT_COUNTERS{S,"age",1}, UNLESS{C,[cost],[SACRIFICE S]}]` |
+| ECHO | k0 TRIGGERED upkeep, interveningIf `MEMORY history.cameUnderControlSinceLastUpkeep ≥ 1`; effect `[UNLESS{C,[cost],[SACRIFICE S]}]` |
+| FADING | k0 `ew("fade",N)`; k1 TRIGGERED upkeep `[IF{COUNTERS fade ≥ 1, [REMOVE_COUNTERS{S,"fade",1}], else [SACRIFICE S]}]` |
+| VANISHING | with n: k0 `ew("time",N)`. Then TRIGGERED upkeep, interveningIf time ≥ 1, `[REMOVE_COUNTERS time 1]`. Then TRIGGERED `COUNTERS_REMOVED{kind time, remaining 0}` `[SACRIFICE S]`. Without n: the two triggers only, as k0 and k1 |
+| AMPLIFY | k0 REPLACEMENT ENTERS S `[CHOOSE{C, OBJECTS, {HAND} AND[OWNED_BY C, NOT SAME_AS S], min 0, revealTo ALL_PLAYERS, store "amplify.revealed"}, MODIFY_EVENT{+1/+1, N, counterMultiplier "amplify.revealed"}]` |
+| SUNBURST | k0 / k1 REPLACEMENT ENTERS S, filters `{from STACK, resolving true, asCreature true/false}`, `MODIFY_EVENT{"+1/+1"/"charge", 1, counterMultiplier "COLORS_SPENT_TO_CAST"}` |
+| BLOODTHIRST | k0 `ew("+1/+1",N)` with condition `MEMORY history.opponentDealtDamageThisTurn ≥ 1` |
+| GRAFT | k0 `ew("+1/+1",N)`; k1 TRIGGERED ENTERS subject AND[IS_CREATURE, NOT SAME_AS S], bind `$graftCreature`, optional, interveningIf +1/+1 ≥ 1, `[MOVE_COUNTERS{S → BOUND, "+1/+1", 1}]` |
+| PHASING | k0 STATIC RULE UNTAP_RULE `{keyword, objects S, phasing true}` |
+| CYCLING | k0 ACTIVATED functionsIn HAND, cost `[cost, DISCARD{S,1}]`, effect `[DRAW{C,1}]`. With quality: `[SEARCH_LIBRARY{C, quality as given, 1, HAND}, SHUFFLE{C}]` |
+| TRANSMUTE | k0 ACTIVATED functionsIn HAND, timing SORCERY, cost `[cost, DISCARD{S,1}]`, `[SEARCH_LIBRARY{C, {LIBRARY} MANA_VALUE EQ ATTR(SOURCE_LKI, MANA_VALUE), 1, HAND}, SHUFFLE]` |
+| NINJUTSU | k0 ACTIVATED functionsIn HAND, cost `[cost, REVEAL{S}, RETURN_TO_HAND{{BATTLEFIELD, count 1} AND[IS_CREATURE, ATTACKING, Y]}]`, `[MOVE{S, BATTLEFIELD, tapped true}]` |
+| FORECAST | k0 = the given ACTIVATED ability with the instance base, functionsIn HAND, timing YOUR_TURN, limits plus `{perTurn:1}`; its own condition is kept, ANDed with the instance's |
+| MORPH | k0 STATIC RULE ALT_COST_GRANT `{cost [PAY_MANA {3}], castFaceDown true, faceDownProfile "MORPH", specialAction {action TURN_FACE_UP, cost [cost], from [BATTLEFIELD], timing INSTANT, megamorph}}`. With megamorph: k1 REPLACEMENT TURNED_FACE_UP S, condition `costPaid.megamorph ≥ 1`, `MODIFY_EVENT{+1/+1, 1}` |
+| SPLICE | k0 STATIC functionsIn HAND, RULE ADDITIONAL_COST_REQUIRE `{cost [cost], objects quality on {STACK} AND Y, source S, optional, reveal, gainsRulesText, oncePerSpell}` |
+| OFFERING | k0 / k1 / k2 STATIC functionsIn STACK. k0: ADDITIONAL_COST_REQUIRE `{cost [SACRIFICE{quality on {BATTLEFIELD} AND Y, 1}], optional}`. k1 (if paid): COST_REDUCTION `{onlyWithAdditional OFFERING, reduceBy SACRIFICED_MANA_COST}`. k2 (if paid): TIMING_PERMISSION `{action CAST, timing INSTANT}` |
+| REPLICATE | k0 STATIC functionsIn STACK, ADDITIONAL_COST_REQUIRE `{cost [cost], optional, repeatable}`; k1 TRIGGERED functionsIn STACK, CAST S, interveningIf paid, `[copy_self_times(MEMORY costPaid.replicate)]` |
+| SPLIT_SECOND | k0 STATIC functionsIn STACK with two PROHIBITIONs `{players ALL_PLAYERS, action CAST}` and `{…, action ACTIVATE, exceptManaAbilities true}` |
+| EPIC | k0 SPELL `[CREATE_CONTINUOUS_EFFECT{[RULE PROHIBITION {players C, action CAST}], PERMANENT}]`; k1 SPELL `[CREATE_DELAYED_TRIGGER{upkeep, [COPY_SPELL_OR_ABILITY{BOUND $epicSpell, newTargets}], captures {$epicSpell: S}, oneShot false}]` |
+| SUSPEND | k0 STATIC functionsIn HAND, ALT_COST_GRANT `{withoutMana, specialAction {action SUSPEND, cost [cost], from [HAND], timing INSTANT, ifCouldBeginToCast, counterKind time, counterCount N}}`. k1 TRIGGERED functionsIn EXILE, upkeep, interveningIf time ≥ 1, `[REMOVE_COUNTERS time 1]`. k2 TRIGGERED functionsIn EXILE, COUNTERS_REMOVED{time, remaining 0}, interveningIf S in EXILE, `[CAST_FROM{S, withoutPaying}]`. k3 STATIC, condition `costPaid.suspend ≥ 1`, HASTE_AS_THOUGH |
+| SOULSHIFT | k0 TRIGGERED DIES S, optional, target `{GRAVEYARD} AND[HAS_SUBTYPE Spirit, MANA_VALUE LE N, OWNED_BY C]`, `[MOVE{TARGET 0, HAND}]` |
+| HAUNT | k0 TRIGGERED DIES S; k1 TRIGGERED ZONE_CHANGE S `{from STACK, to GRAVEYARD, resolving}`. Both target `{BATTLEFIELD} IS_CREATURE` and do `[MOVE{S, EXILE}, REMEMBER{"haunt.haunted", LINKED, TARGET 0}]` |
+| DREDGE | k0 REPLACEMENT functionsIn GRAVEYARD, condition `PLAYER_ATTR(C, LIBRARY_SIZE) ≥ N`, optional, match DRAWN affected C, `[INSTEAD [MILL{C,N}, MOVE{S, HAND}]]` |
+| RECOVER | k0 TRIGGERED functionsIn GRAVEYARD, DIES subject AND[IS_CREATURE, OWNED_BY C], `[UNLESS{C,[cost],[MOVE{S,EXILE}]}, IF{S in GRAVEYARD, [MOVE{S,HAND}]}]` |
+| RIPPLE | k0 TRIGGERED functionsIn STACK, CAST S, optional, `[REMEMBER{"ripple.revealed", MEMORY, top N of {LIBRARY} OWNED_BY C}, REVEAL{REMEMBERED}, CAST_FROM{{LIBRARY} SAME_AS REMEMBERED, withoutPaying}, MOVE{same, LIBRARY, BOTTOM}]` |
+
+**Rationale.**
+- The node choices follow the #72 to #75 idioms: the PLOT `specialAction`, the buyback filters, the `costPaid` memory, the enters-with replacement, and `copy_self_times`.
+- Zone restrictions are written as functionsIn because the CR text says "functions only while …": 702.29a, 702.49a, 702.52a, 702.53a, 702.59a, 702.60a, 702.61a and 702.62a.
+- Intervening ifs are used where the CR says "if": 702.24a, 702.30a, 702.58a, 702.62a and 702.63a.
+- RECOVER's "if you do … otherwise" is UNLESS (exile) followed by IF (S still in the graveyard → hand).
+- CYCLING's typecycling quality is the SEARCH_LIBRARY selector exactly as given, because the instruction already searches the library. The first version re-zoned it to LIBRARY; the Tester's spec test req_dsl_014_cycling_semantics expects the quality to appear unchanged.
+- FORECAST rejects an embedded timing because 702.57b fixes when the ability may be activated.
+
+**Alternatives.**
+- A CostList `cost`, as in #72. Rejected: the brief fixes `cost` as one CostAST object.
+- An intervening if "time counters = 0" for "last counter removed". Rejected: it would also be checked again on resolution, which the CR text does not say.
+- Invented predicates (HAS_DESIGNATION "UNBLOCKED", same-name). Rejected in favour of permissive nodes plus recorded seam gaps.
+- A separate CAST_PERMISSION for SUSPEND, as PLOT has. Rejected: the cast comes from the k2 trigger.
+
+**Seam gaps (follow-up #329 FP-191).**
+1. CUMULATIVE_UPKEEP: UNLESS has no multiplier. The cost must be paid once per age counter (702.24a), with choices made per counter and no partial payment. Nearest node: UNLESS with one copy of the cost.
+2. ECHO and BLOODTHIRST: there is no history node for "came under your control since the beginning of your last upkeep" (702.30a) or "an opponent was dealt damage this turn" (702.54a; LIFE_LOST_THIS_TURN would be wrong for infect, poison or prevented damage). Nearest: `MEMORY history.*` keys, which the engine must supply.
+3. PHASING: the untap step must read `UNTAP_RULE{phasing:true}` and phase out before untapping (702.26a). The phased-out status rules (702.26b–n) belong to the engine; the PHASE_OUT instruction and the PHASED_OUT/PHASED_IN events exist.
+4. AMPLIFY and SUNBURST: MODIFY_EVENT values are FilterValues and cannot hold expressions, so `counterMultiplier` (a choice-store name, or COLORS_SPENT_TO_CAST) must be read by the enters-with consumer. AMPLIFY has no "shares a creature type with" predicate, and cannot exclude other cards entering at the same time (702.38a). SUNBURST needs the ENTERS event's `asCreature` field ("ignoring type-changing effects", 702.44a), plus `from` and `resolving` (702.44b).
+5. NINJUTSU: there is no "unblocked" predicate (nearest: ATTACKING), and MOVE has no "attacking" member. It must enter attacking the same player, planeswalker or battle as the returned creature (702.49c), and the card stays revealed until the ability leaves the stack (702.49b).
+6. FORECAST: there is no step predicate or timing for "only during the owner's upkeep step" (702.57b; nearest: YOUR_TURN), and nothing for the reveal-until-not-upkeep.
+7. SPLICE: the consumer must apply the 612 text change, the per-spell ordering and reveal-all-at-once (702.47b), new targets (702.47d), and the loss on leaving the stack (702.47e). The DSL has no splice node, so the RULE carries `gainsRulesText` / `source`.
+8. OFFERING: the 601.2f calculator must read `reduceBy: SACRIFICED_MANA_COST` with the coloured-then-generic rule of 702.48c. The TIMING_PERMISSION and COST_REDUCTION are gated by `costPaid.offering`, but the cast must evaluate them on the intent announced at 601.2b, before 601.2i records history.
+9. REPLICATE: `costPaid.replicate` is per keyword, not per instance, so two instances would each copy for the total number of payments. 702.56b requires per-instance accounting.
+10. EPIC: there is no "copy except for its epic ability" node, and copying a spell that has left the stack needs LKI (707.10).
+11. HAUNT: the triggers of a haunting card that refer to the haunted creature from exile (702.55c), and the "creature it haunts" reference (702.55b), must read the LINKED key `haunt.haunted`.
+12. RIPPLE: there is no "same name as this spell" predicate, so CAST_FROM must be restricted to cards with the source's name.
+13. SUSPEND: the special-action consumer must read `specialAction{SUSPEND…}` (exile with N time counters, 702.62a and c). The COUNTERS_REMOVED filter `remaining` is new (as for VANISHING). The `costPaid.suspend` record for the trigger's cast (702.62d) and haste "until you lose control" must be set by the caster.
+14. MORPH: the turn-face-up special action must read `specialAction{TURN_FACE_UP}` and record `costPaid.megamorph`. Face-down cast characteristics (702.37c, 708) are needed. X in the morph cost (702.37f) is not modelled.
+15. CYCLING and TRANSMUTE: SEARCH_LIBRARY has no reveal member ("reveal it"). The CYCLED event (702.29c, 702.29d) must be emitted when the discard pays a cycling cost.
+16. DREDGE: the draw replacement must match DRAWN with affected `{"ref":"CONTROLLER"}`, the controller being the card's owner while it is in the graveyard.
+
+**Variants not modelled.** 702.49d (commander ninjutsu), 702.54b ("Bloodthirst X"), 702.44c (sunburst setting a variable for another ability), 702.37f (X in a morph cost), 702.30b (an errata note). These sub-rules are not in cr_rules and need engine consumers: 702.26b–702.26n, 702.29c, 702.29d, 702.47c–702.47e, 702.49b, 702.49c, 702.55c.
+
+## #76 FP-074 — Keyword macros R2 (keywords 702.64 to 702.99)
+
+**Decision.**
+
+(1) **Surface.** `keywords/ext_b.rs` provides `EXT_B_IDS` and `register_ext_b(&mut KeywordRegistry)`. The ids, in ascending order: ABSORB, AURA_SWAP, BATTLE_CRY, CHAMPION, CIPHER, CONSPIRE, DEVOUR, FORTIFY, FRENZY, GRAVESTORM, HIDEAWAY, LEVEL_UP, LIVING_WEAPON, MIRACLE, POISONOUS, PROWL, REBOUND, REINFORCE, RETRACE, SCAVENGE, SOULBOND, TRANSFIGURE, UMBRA_ARMOR, UNEARTH, UNLEASH. Each is a vocab keyword ability with the same name and heading rule. REBOUND is the only `Redundant` macro (702.88c); the other 24 are `Independent`.
+
+(2) **Parameters.**
+- `cost` is `ParamKind::Cost`: one CostAST object, as the brief's convention says. The generated cost list is `[cost]` plus the components the CR names. Note that this differs from the cost family (#72), whose `cost` is a CostList.
+- `n` uses the BUSHIDO/`count_n` bound, 1 to 2^53−1.
+- `quality` is an ObjectSelectorAST. A reference `r` becomes `SAME_AS r`. A filter contributes its predicate; its zones are ignored because the macro supplies the zone. A filter with a count or an ordering is BadParam.
+
+(3) **Conventions.**
+- Zone restrictions in the CR ("functions on the stack", "in a graveyard", "in a player's hand", "in the exile zone") go in the ability's own AbilityBase `functionsIn` (CR 113.6), not in a RULE param.
+- Linked abilities (CR 607) share `linkIds: ["<instance ability id>.link"]` and refer to `{"ref":"LINKED","linkId":…}`.
+- "Its conspire cost was paid" uses the #72 key `costPaid.conspire`.
+- "Enters with" uses the #72 `MODIFY_EVENT{counterKind,counterCount}`.
+- DEVOUR uses the same shape as sibling AMPLIFY: CHOOSE followed by MODIFY_EVENT with `counterMultiplier`.
+- Where no DSL node exists, two macros call native effects (precedent: the #72 gift extra turn): `native.damage.remove_all` (UMBRA_ARMOR) and `native.copy.cast_copy_of_card` (CIPHER).
+
+**Expansions** (S = `{"ref":"SELF"}`, C = `CONTROLLED_BY {"ref":"CONTROLLER"}`, L = link id):
+
+| Keyword | Nodes |
+| :--- | :--- |
+| ABSORB | k0 REPLACEMENT `DAMAGE_DEALT`, affected every object in every zone, filter `recipient: SAME_AS SELF`, `[PREVENT{amount:N}]` |
+| AURA_SWAP | k0 ACTIVATED cost `[cost]`, instant; `IF{AND[S on battlefield OWNED_BY CONTROLLER, an Aura card owned by CONTROLLER in HAND], [MAY{CONTROLLER,[MOVE{1 Aura card from HAND → BATTLEFIELD}, MOVE{S → HAND}]}]}` |
+| BATTLE_CRY | k0 TRIGGERED `ATTACKS` S; `CREATE_CONTINUOUS_EFFECT{CHAR 7c MODIFY_PT +1/+0 on BATTLEFIELD AND[IS_CREATURE, ATTACKING, NOT SAME_AS S], UNTIL_END_OF_TURN}` |
+| CHAMPION | k0 TRIGGERED `ENTERS` S, linkIds [L]: `UNLESS{CONTROLLER, [EXILE_FROM_ZONE{BATTLEFIELD, AND[quality, NOT SAME_AS S, C], 1}], [SACRIFICE{CONTROLLER, S, 1}]}`; k1 TRIGGERED `LEAVES_BATTLEFIELD` S, linkIds [L]: `MOVE{LINKED L → BATTLEFIELD, underControlOf OWNER}` |
+| CIPHER | k0 SPELL functionsIn [STACK], linkIds [L]: `IF{S on STACK is IS_CARD_OR_TOKEN, [MAY{CONTROLLER,[REMEMBER{L, LINKED, 1 creature you control}, MOVE{S → EXILE}]}]}`; k1 STATIC functionsIn [EXILE], linkIds [L], condition "LINKED L on battlefield": CHAR layer 6 on LINKED L `{"op":"ADD_ABILITY","ability":T}`, where T = TRIGGERED `DAMAGE_DEALT` S {combat:true, recipient:IS_PLAYER} → `MAY{CONTROLLER,[NATIVE_EFFECT native.copy.cast_copy_of_card{objects: LINKED L, withoutPaying:true}]}` |
+| CONSPIRE | k0 STATIC functionsIn [STACK]: RULE ADDITIONAL_COST_REQUIRE{cost [TAP_OBJECTS{BATTLEFIELD AND[IS_CREATURE, UNTAPPED, C, OR over the 5 colors of (HAS_COLOR c ∧ S on STACK HAS_COLOR c)], 2}], keyword, objects S, optional:true}; k1 TRIGGERED functionsIn [STACK] `CAST` S, interveningIf `MEMORY costPaid.conspire ≥ 1`: `COPY_SPELL_OR_ABILITY{S, newTargets:true}` |
+| DEVOUR | k0 REPLACEMENT `ENTERS` S: `[CHOOSE{CONTROLLER, OBJECTS, candidates BATTLEFIELD P, min 0, store "devour.devoured"}, MODIFY_EVENT{counterKind "+1/+1", counterCount N, counterMultiplier "devour.devoured", sacrifice "devour.devoured"}]`, where P = AND[IS_CREATURE, C], or AND[IS_PERMANENT, quality, C] when a quality is given |
+| FORTIFY | k0 ACTIVATED `[cost]`, SORCERY, target 0 BATTLEFIELD AND[IS_LAND, C]: `ATTACH{S → TARGET 0}` |
+| FRENZY | k0 TRIGGERED `ATTACKER_UNBLOCKED` S: pump +N/+0 on S, UNTIL_END_OF_TURN |
+| GRAVESTORM | k0 TRIGGERED functionsIn [STACK] `CAST` S: `copy_self_times({"HISTORY":{"CREATURES_DIED_THIS_TURN":{}}})` |
+| HIDEAWAY | k0 TRIGGERED `ENTERS` S, linkIds [L]: REMEMBER hideaway.looked = top N of LIBRARY owned by CONTROLLER; LOOK_AT; MOVE 1 looked → EXILE faceDown; REMEMBER{L, LINKED, the looked card in EXILE that is FACE_DOWN}; MOVE the rest → LIBRARY BOTTOM |
+| LEVEL_UP | k0 ACTIVATED `[cost]`, SORCERY: `PUT_COUNTERS{S, "level", 1}` |
+| LIVING_WEAPON | k0 TRIGGERED `ENTERS` S: `CREATE_TOKEN{inline 0/0 black Creature Phyrexian Germ, 1, modifiers {rememberAs:"livingWeapon.germ"}, controller CONTROLLER}`, `ATTACH{S → REMEMBERED livingWeapon.germ}` |
+| MIRACLE | k0 STATIC functionsIn [HAND], linkIds [L]: RULE DRAW_RULE{cost [cost], keyword, objects S, reveal "MAY", firstDrawThisTurn:true}; k1 TRIGGERED functionsIn [HAND], linkIds [L], `DRAWN` S filter {miracle:true}: `MAY{CONTROLLER,[CAST_FROM{S, altCost [cost]}]}` |
+| POISONOUS | k0 TRIGGERED `DAMAGE_DEALT` S {combat:true, recipient:IS_PLAYER}: `PUT_COUNTERS{THAT_PLAYER, "poison", N}` |
+| PROWL | k0 STATIC functionsIn [STACK], condition `MEMORY prowl.dealtCombatDamage ≥ 1`: RULE ALT_COST_GRANT{cost [cost], keyword, objects S} |
+| REBOUND | k0 REPLACEMENT functionsIn [STACK], `ZONE_CHANGE` S {from STACK, to GRAVEYARD, resolving:true, castFrom HAND}: `INSTEAD[MOVE{S → EXILE}, CREATE_DELAYED_TRIGGER{PHASE_STEP UPKEEP whose CONTROLLER, oneShot, captures $reboundCard=S, [MAY{CONTROLLER,[CAST_FROM{$reboundCard, withoutPaying:true}]}]}]` |
+| REINFORCE | k0 ACTIVATED functionsIn [HAND], `[cost, DISCARD{S,1}]`, instant, target 0 BATTLEFIELD IS_CREATURE: `PUT_COUNTERS{TARGET 0, +1/+1, N}` |
+| RETRACE | k0 STATIC functionsIn [GRAVEYARD]: RULE CAST_PERMISSION{keyword, objects S, from [GRAVEYARD]} and RULE ADDITIONAL_COST_REQUIRE{cost [DISCARD{HAND IS_LAND, 1}], from [GRAVEYARD], optional:false} |
+| SCAVENGE | k0 ACTIVATED functionsIn [GRAVEYARD], `[cost, EXILE_FROM_ZONE{GRAVEYARD, S, 1}]`, SORCERY, target 0 creature: `PUT_COUNTERS{TARGET 0, +1/+1, ATTR(SOURCE_LKI, POWER)}` |
+| SOULBOND | k0 TRIGGERED `ENTERS` S, optional, interveningIf AND[S is an unpaired creature you control, another such creature exists]: `SET_DESIGNATION{PAIRED, true, to 1 other unpaired creature you control}`; k1 TRIGGERED `ENTERS` of AND[IS_CREATURE, C, NOT SAME_AS S] bind $soulbondOther, optional, interveningIf AND[S unpaired, $soulbondOther unpaired]: `SET_DESIGNATION{PAIRED, true, to $soulbondOther}` (unpaired = NOT HAS_DESIGNATION PAIRED) |
+| TRANSFIGURE | k0 ACTIVATED `[cost, SACRIFICE{S,1}]`, SORCERY: `SEARCH_LIBRARY{CONTROLLER, LIBRARY AND[IS_CREATURE, MANA_VALUE EQ ATTR(SOURCE_LKI, MANA_VALUE)], 1, → BATTLEFIELD}`, `SHUFFLE{CONTROLLER}` |
+| UMBRA_ARMOR | k0 REPLACEMENT `DESTROYED` of ENCHANTED: `INSTEAD[NATIVE_EFFECT native.damage.remove_all{objects ENCHANTED}, DESTROY{S}]` |
+| UNEARTH | k0 ACTIVATED functionsIn [GRAVEYARD], `[cost]`, SORCERY: MOVE S → BATTLEFIELD; REMEMBER unearth.returned = 1; CREATE_CONTINUOUS_EFFECT{CHAR 6 S ADD_KEYWORD HASTE, PERMANENT}; CREATE_DELAYED_TRIGGER{END of any player, oneShot, $unearthed=S, MOVE → EXILE}; k1 REPLACEMENT, condition `MEMORY unearth.returned ≥ 1`, `ZONE_CHANGE` S {from BATTLEFIELD} → MODIFY_EVENT{to EXILE} |
+| UNLEASH | k0 REPLACEMENT `ENTERS` S, optional: `MODIFY_EVENT{+1/+1, 1}`; k1 STATIC, condition `ATTR(S, COUNTERS +1/+1) ≥ 1`: RULE BLOCK_RESTRICTION{keyword, objects S, blockers S} |
+
+**Rationale.** These follow the #70–#75 idioms. "As [this permanent] enters" and "enters with" are replacement effects (614.1c: Effects that read "[This permanent] enters with . . . ," "As [this permanent] enters . . . ,"), so DEVOUR and UNLEASH are REPLACEMENT abilities. ABSORB is a prevention effect (615.1). Conspire and soulbond carry their CR "if" conditions as intervening ifs (603.4). Rebound and unearth create one-shot delayed triggers (603.7). Unearth's haste and cipher's granted trigger are layer 6 ability-adding effects (613.1f). Gravestorm reuses storm's copy builder (707.10, 707.10c). The zone each ability functions in comes from its CR text, expressed with the DSL's own `functionsIn` (113.6).
+
+**Alternatives.**
+- `cost` as a CostList, as in #72. Rejected: the brief fixes one CostAST object.
+- Zone restrictions as a RULE `functionsIn` param, as AFFINITY does. Rejected: that only exists on RULE effects, not on triggered or activated abilities.
+- CAST_FROM for cipher. Rejected: it would cast the encoded card itself, not a copy.
+- REGENERATE for umbra armor. Rejected: it also taps the permanent and removes it from combat.
+- A memory key for the gravestorm count. Rejected: it would evaluate to nothing until the engine fills it.
+- An INSTEAD-based devour with a SACRIFICE instruction. Rejected: it would replace the entering event rather than accompany it.
+
+**Seam gaps (follow-up #329 FP-191).**
+1. ABSORB: the replacement/prevention consumer must prevent N per source per damage event (702.64b) and read the `recipient` filter.
+2. AURA_SWAP: no DSL node exchanges an object across zones.
+ - The two MOVEs must be atomic (702.65b). The IF guard does not check that the Aura card can legally enchant the same object.
+ - The incoming Aura must enter attached to whatever the outgoing Aura enchanted.
+3. BATTLE_CRY: no new consumer is needed.
+4. CHAMPION:
+ - The UNLESS cost resolver must record the exiled permanent in the Linked Store under L (607, 702.72c "championed").
+ - `underControlOf: OWNER` must resolve to the moved card's owner, not the source's owner.
+5. CIPHER:
+ - No DSL node casts a copy of a card. `native.copy.cast_copy_of_card` is not registered (REQ-DSL-015).
+ - k0 must run as the last part of the spell's resolution, and moving the card to exile must take the place of putting it into the graveyard.
+ - The layer pipeline has no compiler for the ADD_ABILITY layer 6 op.
+ - The granted trigger's LINKED ref must resolve through the cipher card, which is the grant's source.
+ - IS_CARD_OR_TOKEN stands in for "represented by a card"; a copy of the spell must fail it.
+6. CONSPIRE:
+ - `costPaid.conspire` is one key per keyword, but 702.78b needs a payment record per instance.
+ - costs.rs `cost_kind`, `check_cost_choice` and `record_spell_history` do not know CONSPIRE.
+7. DEVOUR:
+ - The replacement consumer must sacrifice the CHOOSE result (the MODIFY_EVENT `sacrifice` field) and apply `counterMultiplier` (N × the number chosen).
+ - "It devoured" (702.82b) must read the stored choice from the permanent's memory.
+ - No DSL node attaches an action to an as-enters replacement.
+8. FORTIFY: the attach legality check for a Fortification on a land.
+9. FRENZY: an ATTACKER_UNBLOCKED event must be emitted for each unblocked attacker.
+10. GRAVESTORM: there is no history query for "permanents put into a graveyard from the battlefield this turn" (any controller, tokens included). CREATURES_DIED_THIS_TURN undercounts noncreature permanents. This needs a HistoryQuery contract change.
+11. HIDEAWAY:
+ - The controller's choice of which card to exile (the MOVE has no `choice`).
+ - The random bottom order, drawn from the state PRNG.
+ - The "may look at this card in exile" permission for whoever controls the hideaway permanent has no node.
+12. LEVEL_UP: the level symbols (711) are separate abilities and are not part of this macro.
+13. LIVING_WEAPON: CREATE_TOKEN must honour `modifiers.rememberAs` so that ATTACH can find the token.
+14. MIRACLE:
+ - The draw procedure must read DRAW_RULE `reveal`/`firstDrawThisTurn` and mark the DRAWN event `miracle: true`.
+ - The card stays revealed until it leaves the hand or the ability leaves the stack (702.94b).
+ - The miracle cost (CAST_FROM altCost) is paid inside the trigger's resolution.
+15. POISONOUS: the trigger context must set THAT_PLAYER from the damage event's `recipient`, and PUT_COUNTERS must accept a player referent.
+16. PROWL: the casting seam must compute `prowl.dealtCombatDamage`: combat damage to a player this turn by a source you controlled then that shared a creature type with this spell. `cost_kind` does not know PROWL.
+17. REBOUND: the ZONE_CHANGE event must carry `castFrom`. The SELF capture must follow the card into exile (400.7).
+18. REINFORCE: the activation consumer must honour `functionsIn: [HAND]`, while "has an activated ability" queries still see the ability in every zone (702.77b).
+19. RETRACE: the graveyard-only ADDITIONAL_COST_REQUIRE must apply only when the card is cast through the retrace permission.
+20. SCAVENGE: SOURCE_LKI power of the card exiled as a cost must be available at resolution.
+21. SOULBOND:
+ - No node pairs two creatures. SET_DESIGNATION PAIRED must pair `to` with the source.
+ - Unpairing (702.95e) needs a continuous or SBA-style check.
+ - The 702.95c resolution checks are only partly covered by the intervening ifs.
+22. TRANSFIGURE: the SEARCH_LIBRARY choice, and the SOURCE_LKI mana value of the sacrificed permanent.
+23. UMBRA_ARMOR: `native.damage.remove_all` is not registered; no DSL instruction removes marked damage.
+24. UNEARTH:
+ - `unearth.returned` must be stored on the new battlefield object (400.7) for k1's condition.
+ - The `$unearthed` capture must follow the card.
+ - The layer pipeline needs to compile ADD_KEYWORD in layer 6.
+25. UNLEASH: the optional enters-with consumer (`optional: true` with MODIFY_EVENT counters), and the block solver reading the conditioned BLOCK_RESTRICTION.
+
+**Variants not modelled.** 
+- 702.75b: older "Hideaway" with no numeral. A card expresses it as `n: 4` plus a separate enters-tapped ability.
+- 702.87b, 702.87c: leveler cards (711) and Class cards (717). These are informational and not part of this macro.
+- 702.89b: the former name "totem armor". Naming only.
+- 702.67b: a cross-reference to rule 301 only.
+- 702.95e: unpairing. Seam gap 21.
+None of these is cited in cr_rules.
+
+## #76 FP-074 — Keyword macros R3 (keywords 702.101 to 702.136, excluding deferred HIDDEN_AGENDA and PARTNER)
+
+**Decision.**
+
+(1) **Surface.** `keywords/ext_c.rs` adds `EXT_C_IDS` and `register_ext_c`. The 23 ids are AFTERLIFE, AFTERMATH, ASCEND, AWAKEN, CREW, DETHRONE, EMBALM, EMERGE, ETERNALIZE, EXPLOIT, EXTORT, FABRICATE, FUSE, INGEST, JUMP_START, MELEE, MYRIAD, OUTLAST, RENOWN, RIOT, SURGE, TRIBUTE and UNDAUNTED, each with its vocab name and heading rule. All are `Independent`; no rule in 702.101–702.136 calls these keywords redundant. Sources: 113.2c, and 702.101b, 702.105b, 702.112c, 702.115b, 702.116b, 702.121b, 702.123b, 702.125c ("each of them applies"), 702.135b, 702.136b. No macro sets a KeywordFacts flag. HIDDEN_AGENDA (702.106) and PARTNER (702.124) are not registered.
+
+(2) **Parameters.** `n` is Count, required, 1..=2^53-1. `cost` is ParamKind::Cost and required: one CostAST object, also accepted as a non-empty array of CostAST, which is the shape the #70/#72 families and their spec tests use. EMERGE also takes an optional `quality` (Quality). A reference becomes `SAME_AS r`. A filter must name only BATTLEFIELD, have no count or ordering, and have a predicate; anything else is BadParam.
+
+(3) **Expansions.** Every ability uses `a.base(N)`.
+
+Abbreviations: S = `{"ref":"SELF"}`, C = `CONTROLLED_BY {"ref":"CONTROLLER"}`, `+` = "+1/+1", `fi` = `functionsIn`, `paid(K)` = `COMPARE GE {"MEMORY":"costPaid.<k>"} 1`.
+
+| Keyword | Nodes |
+| :--- | :--- |
+| EXTORT | k0 TRIGGERED `CAST` subject filter C; effect `[REMEMBER extort.declined=0, UNLESS{payer CONTROLLER, cost [PAY_MANA {W/B}], body [REMEMBER extort.declined=1]}, IF{COMPARE EQ MEMORY extort.declined 0, then [LOSE_LIFE{EACH_OPPONENT,1}, GAIN_LIFE{CONTROLLER, MEMORY extort.lifeLost}]}]` |
+| FUSE | k0 STATIC fi [HAND], RULE CAST_PERMISSION `{keyword, objects S, from [HAND], castMode "FUSED", combinedCost true, resolveOrder ["LEFT","RIGHT"]}` |
+| TRIBUTE | k0 REPLACEMENT `{event ENTERS, affected S}`, optional true, `MODIFY_EVENT {counterKind +, counterCount N, chooseOpponent true, decidedBy "CHOSEN_OPPONENT", remember "tribute.paid"}` |
+| DETHRONE | k0 TRIGGERED `ATTACKS` subject S, filters `{defender: IS_PLAYER, defenderHasMostLife: true}`; `[PUT_COUNTERS S + 1]` |
+| OUTLAST | k0 ACTIVATED cost `[cost…, TAP_SOURCE]`, timing SORCERY; `[PUT_COUNTERS S + 1]` |
+| EXPLOIT | k0 TRIGGERED `ENTERS` S; `[MAY{CONTROLLER, [SACRIFICE{CONTROLLER, BATTLEFIELD AND[IS_CREATURE, C], 1}]}]` |
+| RENOWN | k0 TRIGGERED `DAMAGE_DEALT` S, filters `{combat true, recipient IS_PLAYER}`; interveningIf `COMPARE EQ COUNT(BATTLEFIELD AND[SAME_AS SELF, HAS_DESIGNATION Renowned]) 0`; `[PUT_COUNTERS S + N, SET_DESIGNATION{Renowned, true, to S}]` |
+| AWAKEN | k0 STATIC fi [STACK], RULE ALT_COST_GRANT `{cost, keyword, objects S}`; k1 SPELL, condition paid(AWAKEN), target 0 = BATTLEFIELD AND[IS_LAND, C]; `[PUT_COUNTERS TARGET0 + N, CREATE_CONTINUOUS_EFFECT{[L4 ADD_TYPES Creature/Elemental, L6 ADD_KEYWORD HASTE, L7b SET_BASE_PT 0/0] on TARGET0, PERMANENT}]` |
+| INGEST | k0 TRIGGERED `DAMAGE_DEALT` S, filters as renown, bind `{recipient: $ingestPlayer}`; `[MOVE{top 1 of LIBRARY OWNED_BY BOUND $ingestPlayer, EXILE}]` |
+| MYRIAD | k0 TRIGGERED `ATTACKS` S; `[FOR_EACH{EACH_OPPONENT, $myriadOpponent, [MAY{CONTROLLER, [CREATE_COPY_TOKEN{S, except {tapped true, attacking "$myriadOpponent", exceptDefendingPlayer true}}]}]}, IF{COUNT(BATTLEFIELD SAME_AS REMEMBERED myriad.tokens) ≥ 1, then [CREATE_DELAYED_TRIGGER{PHASE_STEP END_OF_COMBAT ALL_PLAYERS, [MOVE BOUND $myriadTokens → EXILE], captures {$myriadTokens: REMEMBERED myriad.tokens}, oneShot}]}]` |
+| SURGE | k0 STATIC fi [STACK], condition `OR[SPELLS_CAST_THIS_TURN{player CONTROLLER} ≥ 1, SPELLS_CAST_THIS_TURN{player TEAMMATES} ≥ 1]`, RULE ALT_COST_GRANT `{cost}` |
+| EMERGE | k0 STATIC fi [STACK], RULE ALT_COST_GRANT cost `[cost…, SACRIFICE{BATTLEFIELD AND[IS_CREATURE (or IS_PERMANENT, Q), C], 1}]`; k1 STATIC fi [STACK], RULE COST_REDUCTION `{onlyWithAlternative "EMERGE", genericAmount MEMORY emerge.sacrificedManaValue}` |
+| MELEE | k0 TRIGGERED `ATTACKS` S; `[CREATE_CONTINUOUS_EFFECT{L7c MODIFY_PT power=toughness=MEMORY melee.opponentsAttacked on S, UNTIL_END_OF_TURN}]` |
+| CREW | k0 ACTIVATED (no timing) cost `[TAP_OBJECTS{BATTLEFIELD AND[IS_CREATURE, UNTAPPED, C, NOT SAME_AS SELF], count "X"}]`, activateOnlyIf `COMPARE GE MEMORY crew.tappedPower N`; `[CREATE_CONTINUOUS_EFFECT{L4 ADD_TYPES Artifact Creature on S, UNTIL_END_OF_TURN}]` |
+| FABRICATE | k0 TRIGGERED `ENTERS` S; `[CHOOSE_MODE{CONTROLLER,1,1,[counters: PUT_COUNTERS S + N, servos: CREATE_TOKEN inline Artifact Creature Servo, colorless, 1/1, count N]}]` |
+| UNDAUNTED | k0 STATIC fi [STACK], RULE COST_REDUCTION `{genericPerOpponent 1}` |
+| AFTERMATH | k0 STATIC fi [GRAVEYARD] CAST_PERMISSION `{from [GRAVEYARD]}`; k1 STATIC PROHIBITION `{action "CAST", exceptFrom [GRAVEYARD]}`; k2 REPLACEMENT fi [STACK] `ZONE_CHANGE` S filters `{from STACK, castFrom GRAVEYARD}` set `{to EXILE}` |
+| EMBALM | k0 ACTIVATED fi [GRAVEYARD], cost `[cost…, EXILE_FROM_ZONE{GRAVEYARD, S, 1}]`, SORCERY; `[CREATE_COPY_TOKEN{SOURCE_LKI, except {colors [white], noManaCost true, addSubtypes [Zombie]}}]` |
+| ETERNALIZE | as EMBALM, except `{colors [black], power 4, toughness 4, noManaCost true, addSubtypes [Zombie]}` |
+| ASCEND | k0 SPELL `[IF{COUNT(BATTLEFIELD AND[IS_PERMANENT, C]) ≥ 10, then [SET_DESIGNATION{citysBlessing, true, to CONTROLLER}]}]`; k1 STATIC fi [BATTLEFIELD] RULE SBA_RULE `{rule "ASCEND", designation "citysBlessing", player CONTROLLER, threshold 10}` |
+| JUMP_START | k0 STATIC fi [GRAVEYARD] CAST_PERMISSION `{from [GRAVEYARD], spellTypes [Instant, Sorcery]}`; k1 STATIC fi [STACK] ADDITIONAL_COST_REQUIRE cost `[DISCARD{HAND OWNED_BY CONTROLLER, 1}]` `{onlyWithPermission "JUMP_START"}`; k2 REPLACEMENT fi [STACK], condition paid(JUMP_START), ZONE_CHANGE from STACK set to EXILE |
+| AFTERLIFE | k0 TRIGGERED `DIES` S; `[CREATE_TOKEN inline Creature Spirit, [white, black], 1/1, abilities [FLYING], count N]` |
+| RIOT | k0 REPLACEMENT ENTERS S, optional true, `MODIFY_EVENT {counterKind +, counterCount 1, remember "riot.counter.<k0 id>"}`; k1 STATIC condition `COMPARE EQ MEMORY riot.counter.<k0 id> 0`: L6 ADD_KEYWORD HASTE on S |
+
+Every RULE effect also carries `keyword` and `objects S`.
+
+**Rationale.**
+- The node idioms are those of #72 to #75: ALT_COST_GRANT and ADDITIONAL_COST_REQUIRE, `costPaid.<key>`, the harmonize-style `onlyWithAlternative` and MEMORY reduction, the "enters with" MODIFY_EVENT, the #75 ADD_TYPES / ADD_KEYWORD / SET_BASE_PT ops, the actions-family designations, and the inline token keys effects/tokens.rs reads.
+- The zone restrictions follow the CR text: 702.102a "applies while the card with fuse is in a player's hand"; 702.113a / 702.117a / 702.119a / 702.125a "functions while the spell ... is on the stack"; 702.128a / 702.129a "functions while the card ... is in a graveyard"; 702.133a "one that functions while the card is in a player's graveyard and another that functions while the card is on the stack".
+- Renown uses an intervening if (603.4) because 702.112a says "if it isn't renowned".
+- Fabricate uses CHOOSE_MODE because the text is "you may put ... If you don't, create".
+- Extort is a resolution-time payment, not a cost (702.101a "you may pay {W/B}. If you do"). It is encoded as UNLESS with a flag that is reset first, because MEMORY is per source and two extort triggers must not share the flag.
+- Riot keys its memory by the instance's k0 id because 702.136b says "each works separately".
+- Ascend emits both forms because the macro cannot see whether the card is a permanent (702.131a vs 702.131b).
+- `cost` accepts both shapes because the brief's convention is "one CostAST object" while the earlier families' spec tests use arrays.
+
+**Alternatives.**
+- Requiring a `cost` array, as the cost family does. Rejected: it contradicts the brief's convention.
+- Exploit with `optional: true` instead of MAY. Rejected: 702.110b ties the sacrifice to resolution.
+- Ascend with a `permanent` flag param. Rejected: the table declares no params.
+- Crew with `count {"LITERAL":N}`. Rejected: that would mean N creatures, not total power N.
+- A NATIVE_EFFECT for extort, myriad or melee. Rejected: none is registered.
+
+**Seam gaps (follow-up #329 FP-191).**
+1. EXTORT: the DSL has no "you may pay; if you do" node, so UNLESS plus a REMEMBER flag is used. "Total life lost this way" has no value expression: GAIN_LIFE reads `{"MEMORY":"extort.lifeLost"}`, which the LOSE_LIFE resolver would have to record. Trigger detection must also match CAST with a filter subject.
+2. FUSE: no fused-split casting mode (709.4). The casting procedure must read CAST_PERMISSION castMode FUSED, combinedCost and resolveOrder. The DSL has no addressing of split-card halves.
+3. TRIBUTE: the "enters with" consumer must choose an opponent, let that opponent decide (`ReplacementAbilityAST.optional` assumes the controller decides; here `decidedBy CHOSEN_OPPONENT`), and write `tribute.paid` to the new permanent's memory so 702.104b conditions can read it.
+4. DETHRONE: no value expression for the greatest life total among players. ATTACKS events must carry `defender` and a boolean `defenderHasMostLife`. ATTACKS events are not emitted yet (triggers/event.rs).
+5. OUTLAST: no activation consumer for keyword-generated ACTIVATED abilities.
+6. EXPLOIT: 702.110b ("exploits a creature") is not modelled. The resolver must record a sacrifice made by this ability so "whenever ... exploits" triggers can match.
+7. RENOWN: the designation store must make "Renowned" non-copiable and clear it when the permanent leaves the battlefield (702.112b). DAMAGE_DEALT with a `recipient IS_PLAYER` filter must match player recipients.
+8. AWAKEN, SURGE, EMERGE, JUMP_START: `costs::cost_kind` and `record_spell_history` do not know these ids, so `costPaid.<key>` is never recorded. AWAKEN: casting must skip the target slot of a SPELL whose base condition is false (702.113b "cast as if it didn't have that target").
+9. INGEST: DAMAGE_DEALT must bind a player `recipient` into `$ingestPlayer` so it can be used as a `PlayerSelectorAST` BOUND.
+10. MYRIAD:
+  - FOR_EACH over EACH_OPPONENT cannot exclude the defending player: there is no player-set filter, and IF predicates are evaluated on the controller. A copy `except` member `exceptDefendingPlayer` is used instead.
+  - effects/tokens.rs `exceptions_of` rejects the `attacking` and `exceptDefendingPlayer` keys.
+  - CREATE_COPY_TOKEN cannot bind the tokens it creates; the resolver must remember them under `myriad.tokens`.
+  - "Tapped and attacking" without being declared is not modelled.
+11. MELEE: no history query for "opponents you attacked with a creature this combat". The combat consumer must provide `{"MEMORY":"melee.opponentsAttacked"}`.
+12. SURGE: it is unclear whether `SPELLS_CAST_THIS_TURN {player TEAMMATES}` includes the controller, so it is ORed with CONTROLLER. The alternative-cost consumer must evaluate the base condition at 601.2b.
+13. EMERGE: payment must record the sacrificed permanent's mana value under `emerge.sacrificedManaValue`, as harmonize does with `harmonize.tappedPower`. The cost calculator must read COST_REDUCTION `onlyWithAlternative` and `genericAmount`.
+14. CREW:
+  - TAP_OBJECTS has no minimum-total-power member (unlike EXILE_FROM_ZONE's `minTotalMV`), so the cost uses count "X" and `activateOnlyIf COMPARE GE MEMORY crew.tappedPower N`. The consumer must apply this as a payment constraint, not a pre-activation check, and record the tapped power.
+  - 702.122b–e (crews, crewed by, can't crew, becomes crewed) need the payer to record the tapped creatures. These sub-rules are not in cr_rules.
+15. UNDAUNTED: no value expression for the number of opponents, so `genericPerOpponent: 1` is used. The cost calculator must multiply it by the opponents still in the game (702.125b).
+16. AFTERMATH: split-card halves are not addressable. ZONE_CHANGE events need a `castFrom` field. There is no consumer for PROHIBITION `{action CAST, exceptFrom}`.
+17. EMBALM / ETERNALIZE: effects/tokens.rs rejects the copy exception `noManaCost`. 702.128b ("embalmed") is not recorded.
+18. ASCEND:
+  - There is no player HAS_DESIGNATION predicate, so "you don't have the city's blessing" relies on SET_DESIGNATION being idempotent.
+  - The SBA_RULE `rule ASCEND` consumer should call `designations::ascend_permanent_check`.
+  - The consumer must run k0 only for instants and sorceries and k1 only on permanents.
+  - 702.131d (continuous effects reapplied after gaining the blessing) is left to the engine.
+19. JUMP_START: the link between CAST_PERMISSION and ADDITIONAL_COST_REQUIRE (`onlyWithPermission`) has no consumer.
+20. RIOT and TRIBUTE: the replacement consumer must honour the MODIFY_EVENT `remember` key, writing 1 into the entering object's memory when the optional replacement is applied.
+21. FABRICATE / AFTERLIFE: only trigger detection and resolution wiring is missing; the nodes are supported by effects/tokens.rs (inline `abilities`, colors).
+
+**Variants not modelled.** 702.110b, 702.122b, 702.122c, 702.122d, 702.122e, 702.128b, 702.131d. These are not listed in cr_rules. HIDDEN_AGENDA (702.106) and PARTNER (702.124) are deferred and have no macro. 702.119b ("emerge from [quality]") is modelled.
+
+## #76 FP-074 — Keyword macros R4 (keywords 702.137 to 702.171, excluding deferred VISIT)
+
+**Decision.**
+
+(1) **Surface.** `keywords/ext_d.rs` has `EXT_D_IDS`: BACKUP, BOAST, CLEAVE, COMPANION, COMPLEATED, CRAFT, DAYBOUND_AND_NIGHTBOUND, DECAYED, DEMONSTRATE, DISGUISE, ENCORE, ENLIST, FOR_MIRRODIN, LIVING_METAL, MORE_THAN_MEETS_THE_EYE, MUTATE, PROTOTYPE, RAVENOUS, READ_AHEAD, RECONFIGURE, SADDLE, SOLVED, SPACE_SCULPTOR, SPECTACLE. It also has `register_ext_d`. Each id has its vocab name and heading rule. READ_AHEAD is `Redundant` (702.155c); the other 23 are `Independent` (702.154d for ENLIST, 113.2c for the rest).
+
+(2) **Parameters.**
+- `cost` is declared `ParamKind::Cost` and decoded as one CostAST object. A non-empty CostAST array is also accepted, giving the same node, because the #72 cost family and the existing spec tests use arrays.
+- `n` is 1 to 2^53−1 (the `count_n` rule).
+- PROTOTYPE `power` and `toughness` are 0 to 2^53−1.
+- COMPANION `condition` is `ParamKind::Name`: a non-empty string with no Unicode noncharacter.
+- BOAST `effect` is `ParamKind::Instructions`: a non-empty Instruction array.
+- `ability` (BACKUP optional, SOLVED required) is declared `ParamKind::Instructions`, the nearest closed kind. It is decoded as one AbilityAST; a SPELL ability is BadParam.
+- CRAFT `materials` is `ParamKind::QualityList`, one object per entry. A filter with a count or ordering, or with a zone other than BATTLEFIELD or GRAVEYARD, is BadParam.
+
+**Expansions.** Notation: S = `{"ref":"SELF"}`; C = `CONTROLLED_BY CONTROLLER`; PAID(k) = `COMPARE GE {"MEMORY":"costPaid.<k>"} 1`; SELFHAS(P) = `COMPARE GE COUNT({"zones":["BATTLEFIELD"]} AND[SAME_AS SELF, P]) 1`. Every RULE carries `keyword` and `objects` S. Every ability uses `a.base(N)`.
+
+| Keyword | Nodes |
+| :--- | :--- |
+| SPECTACLE | k0 STATIC functionsIn [STACK], condition `COMPARE GE {"HISTORY":{"LIFE_LOST_THIS_TURN":{"player":{"ref":"EACH_OPPONENT"}}}} 1`, RULE ALT_COST_GRANT {cost} |
+| COMPANION | k0 STATIC RULE ZONE_RULE {condition, startingDeck "AFTER_SIDEBOARD", revealBeforeGame true, specialAction {action "PUT_INTO_HAND", cost [PAY_MANA {3}], timing "MAIN_PHASE_YOUR_TURN_STACK_EMPTY", from "OUTSIDE_GAME", to "HAND", perGame 1, usesStack false}} |
+| MUTATE | k0 STATIC functionsIn [STACK], RULE ALT_COST_GRANT {cost, castMode "MUTATE", target {BATTLEFIELD AND[IS_CREATURE, NOT HAS_SUBTYPE Human, OWNED_BY OWNER]}}; k1 REPLACEMENT condition PAID(mutate), ENTERS of S, INSTEAD [MUTATE_MERGE{S, onto TARGET 0}] |
+| ENCORE | k0 ACTIVATED functionsIn [GRAVEYARD], SORCERY, cost [cost…, EXILE_FROM_ZONE{GRAVEYARD, S, 1}]; effect FOR_EACH{iterator EACH_OPPONENT, bind $encoreOpponent, body [CREATE_COPY_TOKEN{of SOURCE_LKI, except {attacksThisTurnIfAble: BOUND $encoreOpponent, rememberAs "encore.tokens"}}]}; then CREATE_CONTINUOUS_EFFECT{CHAR 6 ADD_KEYWORD HASTE on REMEMBERED encore.tokens, PERMANENT}; then a one-shot delayed END trigger SACRIFICE{CONTROLLER, $encoreTokens, COUNT($encoreTokens)} |
+| BOAST | k0 ACTIVATED {cost, effect, limits [{perTurn 1}], activateOnlyIf SELFHAS(HAS_DESIGNATION "attackedThisTurn")} |
+| DEMONSTRATE | k0 TRIGGERED CAST subject S; effect MAY{CONTROLLER, [COPY_SPELL_OR_ABILITY{S, newTargets}, COPY_SPELL_OR_ABILITY{S, newTargets}]} |
+| DAYBOUND_AND_NIGHTBOUND | k0 REPLACEMENT condition HAS_DESIGNATION "dayNight.NIGHT", ENTERS of S, MODIFY_EVENT {transformed true}; k1 STATIC [FRONT] SBA_RULE {face FRONT, transformWhen NIGHT, becomeIfNeither DAY, stateBased false}; k2 STATIC [FRONT] PROHIBITION {action TRANSFORM, exceptBy DAYBOUND}; k3 STATIC [BACK] SBA_RULE {face BACK, transformWhen DAY, becomeIfNeither NIGHT, onlyIfNoDaybound true, stateBased false}; k4 STATIC [BACK] PROHIBITION exceptBy NIGHTBOUND. BACK = SELFHAS(HAS_DESIGNATION "TRANSFORMED"); FRONT = NOT BACK |
+| DECAYED | k0 STATIC RULE BLOCK_RESTRICTION {blockers S}; k1 TRIGGERED ATTACKS subject S, effect: one-shot delayed END_OF_COMBAT trigger capturing $decayed, SACRIFICE{CONTROLLER, $decayed, 1} |
+| CLEAVE | k0 STATIC functionsIn [STACK] ALT_COST_GRANT {cost}; k1 STATIC functionsIn [STACK], condition PAID(cleave), CHAR layer 3 on S {op REMOVE_BRACKETED_TEXT} |
+| COMPLEATED | k0 REPLACEMENT condition `COMPARE GE {"MEMORY":"phyrexianLifePaid"} 1`, ENTERS of S, MODIFY_EVENT {counterKind "loyalty", counterReductionPerSymbol 2, perSymbolMemory "phyrexianLifePaid"} |
+| RECONFIGURE | k0 ACTIVATED SORCERY {cost, target 0 BATTLEFIELD AND[IS_CREATURE, C, NOT SAME_AS SELF], [ATTACH{S, TARGET 0}]}; k1 ACTIVATED SORCERY {cost, activateOnlyIf ATTACHED, [NATIVE_EFFECT native.permanent.unattach@1 {objects S}]}; k2 STATIC condition ATTACHED, CHAR 4 REMOVE_CARD_TYPES [Creature] on S. ATTACHED = COUNT(BATTLEFIELD AND[IS_CREATURE, SAME_AS ATTACHED_TO]) ≥ 1 |
+| ENLIST | Both abilities have linkIds ["<instance id>.enlist"]. k0 STATIC RULE ATTACK_COST {cost [TAP_OBJECTS{BATTLEFIELD AND[IS_CREATURE, UNTAPPED, C, NOT SAME_AS SELF, NOT ATTACKING, OR[HAS_KEYWORD HASTE, NOT ENTERED_THIS_TURN]], 1}], optional true, linkId}; k1 TRIGGERED TAPPED subject BATTLEFIELD AND[IS_CREATURE, C], filters {paidCost: link}, bind {object: $enlisted}, effect CREATE_CONTINUOUS_EFFECT{CHAR 7c MODIFY_PT power ATTR($enlisted, POWER), toughness 0 on S, UNTIL_END_OF_TURN} |
+| READ_AHEAD | k0 STATIC PROHIBITION {action CHAPTER_TRIGGER, whenEnteredThisTurn true, unlessLoreEquals CHAPTER_NUMBER}; k1 REPLACEMENT ENTERS of S, MODIFY_EVENT {counterKind lore, counterCountFrom CHOSEN_CHAPTER, choose ONE_TO_FINAL_CHAPTER} |
+| RAVENOUS | k0 REPLACEMENT ENTERS of S, MODIFY_EVENT {counterKind "+1/+1", counterCountFrom "X"}; k1 TRIGGERED ENTERS S, interveningIf `COMPARE GE "X" 5`, DRAW{CONTROLLER, 1} |
+| SPACE_SCULPTOR | k0 STATIC SBA_RULE {designation "sector", values [alpha, beta, gamma], creatures BATTLEFIELD AND[IS_CREATURE, NOT HAS_DESIGNATION sector], chooserOrder NON_SCULPTOR_CONTROLLERS_FIRST, keepWhileSculptorControlled true, copiable false} |
+| PROTOTYPE | k0 STATIC RULE CAST_PERMISSION {cost, castMode PROTOTYPED, power, toughness} |
+| LIVING_METAL | k0 STATIC condition SELFHAS(CONTROLLED_BY ACTIVE_PLAYER), CHAR 4 on S {op ADD_TYPES, cardTypes [Artifact, Creature]} |
+| MORE_THAN_MEETS_THE_EYE | k0 STATIC ALT_COST_GRANT {cost, castMode CONVERTED} (no functionsIn) |
+| FOR_MIRRODIN | k0 TRIGGERED ENTERS S; CREATE_TOKEN{inline {Creature, Rebel, red, 2/2}, 1, modifiers {rememberAs "forMirrodin.token"}}, then ATTACH{S, REMEMBERED forMirrodin.token} |
+| BACKUP | k0 TRIGGERED ENTERS S, target 0 BATTLEFIELD IS_CREATURE (1..1); PUT_COUNTERS{TARGET 0, "+1/+1", N}; with `ability`, also IF{COUNT(BATTLEFIELD AND[SAME_AS TARGET 0, SAME_AS SELF]) = 0, [CREATE_CONTINUOUS_EFFECT{CHAR 6 {op ADD_ABILITIES, abilities [ability]} on TARGET 0, UNTIL_END_OF_TURN}]} |
+| CRAFT | k0 ACTIVATED functionsIn [BATTLEFIELD], SORCERY, cost [cost…, EXILE_FROM_ZONE{BATTLEFIELD, S, 1}, then per material EXILE_FROM_ZONE{GRAVEYARD, {zones [BATTLEFIELD, GRAVEYARD]} AND[M, NOT SAME_AS SELF, OR[C, OWNED_BY CONTROLLER]], 1}]; effect MOVE{S, BATTLEFIELD, underControlOf OWNER, transformed true} |
+| DISGUISE | k0 STATIC ALT_COST_GRANT {cost [PAY_MANA {3}], faceDown true, profile DISGUISE, specialAction {action TURN_FACE_UP, cost (the disguise cost), timing ANY_PRIORITY, usesStack false}} |
+| SOLVED | The given ability as k0, keeping its own functionsIn, textSpan, linkIds, abilityWord, isManaAbility and condition (ANDed with the instance's). SOLVED = SELFHAS(HAS_DESIGNATION "solved"). ACTIVATED gets SOLVED ANDed into activateOnlyIf (702.169d); STATIC, TRIGGERED, REPLACEMENT and KEYWORD get it in condition (702.169b, 702.169c) |
+| SADDLE | k0 ACTIVATED SORCERY, cost [TAP_OBJECTS{BATTLEFIELD AND[IS_CREATURE, UNTAPPED, C, NOT SAME_AS SELF], "X"}], activateOnlyIf `COMPARE GE {"MEMORY":"saddle.tappedPower"} N`, effect SET_DESIGNATION{kind "saddled", value true, to S} |
+
+**Rationale.**
+- Alternative costs follow the #72 shape: ALT_COST_GRANT with a typed `cost`, the "paid" memory key, and `functionsIn` from the CR zone. Quotes: 702.137a "Spectacle is a static ability that functions on the stack."; 702.140a "functions while the spell with mutate is on the stack"; 702.148a "function while a spell with cleave is on the stack"; 702.141a "functions while the card with encore is in a graveyard".
+- Prototype is a cast permission, not an alternative cost (702.160a "the alternative set of its power, toughness, and mana cost characteristics are used").
+- Disguise pays {3} face down, with the face-up special action (702.168a, 702.168d), as FORETELL's specialAction member in #72.
+- ENLIST links its cost and trigger by a per-instance link id: 702.154d "The triggered ability represented by each instance of enlist triggers only once and only for the cost associated with that enlist ability." Also 702.154b and 607.2h.
+- RAVENOUS's draw is an intervening "if" (603.4), and X is the spell's X (107.3m).
+- Daybound and nightbound transformations "happen immediately and aren't a state-based action" (702.145c, 702.145f). The SBA_RULE node therefore carries `stateBased: false` and is only the nearest node.
+- Read ahead is the only Redundant macro (702.155c "Multiple instances of read ahead on the same object are redundant.").
+
+**Alternatives.**
+- `cost` as an array only: rejected, because the brief fixes "`cost` = one CostAST object". Object only: rejected, because it would break with #72-style inputs.
+- A new `ParamKind::Ability`: rejected, because it edits mod.rs (R2).
+- Omitting nodes with no exact DSL equivalent: rejected, because the brief requires the nearest node plus a recorded gap.
+- One macro per face for daybound and nightbound: rejected, because the vocab has a single id.
+
+**Seam gaps (follow-up #329 FP-191).**
+- **All alternative-cost macros (SPECTACLE, MUTATE, CLEAVE, MORE_THAN_MEETS_THE_EYE, DISGUISE):**
+1. `costs::cost_kind` and `check_cost_choice` match a fixed id list in `costs.rs`. They do not know these ids, so the "at most one alternative cost" check (118.9a) ignores them.
+2. `record_spell_history` sets `cast_face` only for bestow and disturb, so the mutate, converted, disguise and prototyped cast modes are not recorded.
+3. No consumer reads ALT_COST_GRANT `castMode`, `faceDown`, `profile` or `target`.
+- **SPECTACLE:**
+1. LIFE_LOST_THIS_TURN takes one player, so `EACH_OPPONENT` (summed or any) needs interpreter semantics.
+2. The casting procedure must evaluate the ability's `condition` at 601.2b.
+- **COMPANION:**
+1. There is no outside-the-game or sideboard zone (`from` is the opaque "OUTSIDE_GAME").
+2. There is no special-action node (116.2g); it is an opaque `specialAction` member.
+3. The deck-construction check of `condition` (103.2b) has no consumer.
+4. 702.139c (it stays in the game) is an engine rule.
+- **MUTATE:**
+1. No predicate checks target legality at resolution (702.140b); the resolver must apply it.
+2. Merging, 702.140d (mutate triggers), 702.140e (abilities and characteristics of the merged permanent) and 702.140f need the CR 731 merge consumer.
+3. k1 uses TARGET 0 of the spell inside a replacement, which the resolver must bind.
+- **ENCORE:**
+1. CREATE_COPY_TOKEN has no "remember" or attack-requirement members; `except` carries `rememberAs` and `attacksThisTurnIfAble` opaquely.
+2. FOR_EACH over `{"ref":"EACH_OPPONENT"}` as an object iterator needs interpreter support.
+3. The REMEMBERED "encore.tokens" key must be written by the token resolver.
+- **BOAST:**
+1. No "attacked this turn" history predicate; nearest is HAS_DESIGNATION "attackedThisTurn" on SELF, which the engine must set at 508.1.
+2. 702.142b (effects that refer to boasting) has no marker on the ability.
+- **DEMONSTRATE:** COPY_SPELL_OR_ABILITY has no copier/controller member and there is no "choose an opponent" instruction. The second copy must be created and controlled by an opponent the controller chooses.
+- **DAYBOUND_AND_NIGHTBOUND:**
+1. No predicate reads the game's day/night designation; nearest is HAS_DESIGNATION "dayNight.NIGHT".
+2. No predicate for "front/back face up"; nearest is SELFHAS(HAS_DESIGNATION "TRANSFORMED").
+3. "Represented by a double-faced card" is not checked.
+4. The immediate transform and day/night checks (702.145c, d, f, g) need a consumer that runs outside the SBA pass, though they use SBA_RULE as the nearest node.
+- **DECAYED:**
+1. BLOCK_RESTRICTION with `blockers` S needs the block-declaration consumer.
+2. The END_OF_COMBAT delayed trigger must be "this turn's" end of combat.
+- **CLEAVE:** Layer 3 op REMOVE_BRACKETED_TEXT is not compiled by the layer pipeline (only REPLACE_TEXT_WORD exists, CR 612), and card text has no bracket markup.
+- **COMPLEATED:** MODIFY_EVENT cannot hold an expression, so the loyalty reduction is opaque members. The memory key "phyrexianLifePaid" must be recorded at 601.2h, and the ETB consumer must compute the count minus 2 per symbol.
+- **RECONFIGURE:**
+1. There is no UNATTACH instruction; nearest is NATIVE_EFFECT native.permanent.unattach@1, which is not registered.
+2. The ATTACHED_TO reference must be resolved for SELF.
+- **ENLIST:**
+1. The ATTACK_COST consumer (508.1g) must offer the optional cost.
+2. The TAPPED event must carry `paidCost` equal to the link id when tapped for that cost.
+3. "Under your control continuously since this turn began" is approximated by NOT ENTERED_THIS_TURN, which misses control changes; a summoning-sickness predicate is needed.
+4. "Didn't choose to attack with" is approximated by NOT ATTACKING.
+- **READ_AHEAD:**
+1. There is no chapter-trigger prohibition consumer (715).
+2. MODIFY_EVENT cannot carry a choice; the ETB consumer must ask for 1..final chapter (`counterCountFrom` "CHOSEN_CHAPTER").
+- **RAVENOUS:** MODIFY_EVENT cannot carry X (`counterCountFrom` "X"); the ETB consumer must use the spell's X (107.3m), as must the interveningIf `"X"`.
+- **SPACE_SCULPTOR:** The SBA_RULE needs a consumer that adds the 704.5u action, and a "sector" designation with choices in APNAP-split order.
+- **PROTOTYPE:**
+1. The CAST_PERMISSION castMode PROTOTYPED needs a casting consumer.
+2. The layer-1 alternative characteristics and copiable values (719.2a, 719.3b, colour from 105.2) need the layer pipeline.
+- **LIVING_METAL:** "During your turn" is approximated by "SELF is controlled by the active player" (SELFHAS(CONTROLLED_BY ACTIVE_PLAYER)).
+- **MORE_THAN_MEETS_THE_EYE:** Casting converted needs the 701.28 convert cast consumer.
+- **FOR_MIRRODIN:** CREATE_TOKEN has no "remember the created token" member; `modifiers.rememberAs` is opaque and the token resolver must write REMEMBERED "forMirrodin.token".
+- **BACKUP:**
+1. Layer 6 op ADD_ABILITIES (granting a full AbilityAST) is not compiled by the layer pipeline.
+2. 702.165d (granted abilities fixed when put on the stack) and 702.165b (copy keeps printed order) need consumer support.
+- **CRAFT:**
+1. EXILE_FROM_ZONE names one zone; the material selector spans BATTLEFIELD and GRAVEYARD, so the payment consumer must honour the selector's zones.
+2. 702.167c (referring to the exiled cards) has no remember member.
+3. SELF after the cost exiled it must follow the card (400.7).
+- **DISGUISE:**
+1. The `specialAction` member is opaque (as with FORETELL).
+2. 702.168e (X in the disguise cost) is not modelled.
+3. The engine's facedown profile `FaceDownCause::Disguise` must be bound to profile "DISGUISE".
+- **SOLVED:**
+1. The "solved" designation (720.3) must be set by the Case's "To solve" ability.
+2. A wrapped KEYWORD instance is not re-expanded by the registry; its consumer must expand nested keywords.
+- **SADDLE:**
+1. TAP_OBJECTS has no total-power member (compare EXILE_FROM_ZONE minTotalMV). Nearest: count "X", with activateOnlyIf on MEMORY "saddle.tappedPower" ≥ N, which the activation procedure must record (like harmonize, #72).
+2. The "saddled" designation's end-of-turn and leaves-the-battlefield expiry (702.171b) needs the designation consumer.
+
+**Variants not modelled.** 
+- 702.139c and 702.139d
+- 702.140b, 702.140d, 702.140e, 702.140f
+- 702.142b
+- 702.158a (descriptive; its text names a card, so it is not quoted, R5), 702.158d, 702.158e
+- 702.165b, 702.165d
+- 702.167c
+- 702.168e, 702.168f
+- 702.171c
+- VISIT 702.159 is deferred (no macro)
+
+## #76 FP-074 — Keyword macros R5 (keywords 702.177 to 702.196)
+
+**Decision.** (1) **Surface.** `keywords/ext_e.rs` adds `EXT_E_IDS` and `register_ext_e`. The ids are BEAM_ME_UP, EXHAUST, FIREBENDING, INFINITY, JOB_SELECT, MAX_SPEED, MAYHEM, MOBILIZE, PARADIGM, POWER_UP, SNEAK, START_YOUR_ENGINES, STATION, STORIED, TEAMWORK, TIERED and WEB_SLINGING. Each has its vocab name (INFINITY is "∞ (Infinity)") and its heading rule. All 17 are `Independent`: no rule in the range makes instances redundant, so CR 113.2c applies.
+(2) **Parameters.** `cost` is one CostAST object (`ParamKind::Cost`, decoded with `a.cost`), per this issue's parameter convention. This differs from #72, which used a CostList. `n` goes through the `count_n` bound, 1 to 2^53-1. `effect` (EXHAUST) is a non-empty Instruction array (`ParamKind::Instructions`). `ability` (MAX_SPEED, INFINITY) is one AbilityAST, declared as `ParamKind::Instructions` because there is no ability kind; ext_a and ext_d chose the same kind. MAYHEM's `cost` is optional (702.187b with a cost, 702.187c without).
+(3) **Round-trip guard (R12).** Every expansion is re-encoded and decoded before it is returned. A failure is `BadParam` on the first parameter present, so an accepted parameter can never yield an ability the DSL refuses (for example an embedded ability that exceeds MAX_DEPTH).
+(4) **Zones.** A static ability the CR says "functions while" in a zone gets `AbilityBase.functionsIn`, the DSL's own CR 113.6 node; ext_c makes the same choice. This differs from #74 AFFINITY's RULE-param `functionsIn`. Cast-from zones stay the RULE `from` member, as in #72. For MAX_SPEED (702.178b), the granted ability's own `functionsIn`, when present, becomes k0's `functionsIn`.
+(5) **Other conventions.** "Activate only once" is `limits: [{"perGame":1}]`. "Has [ability]" is a layer 6 CHAR effect on SELF with `{"op":"ADD_ABILITY","ability":A}`, the same op as ext_b. "[keyword] cost paid" is `COMPARE GE {"MEMORY":"costPaid.<lowercase id>"} 1` (#72). Tokens are inline `{cardTypes, subtypes, colors, power, toughness}` (#72 gift).
+(6) **POWER_UP has no `effect` parameter**, because the interface table lists `cost*` only. k0's `effect` is `[]` (seam gap 14). The table was not widened.
+
+| Macro | Nodes |
+|---|---|
+| EXHAUST | k0 ACTIVATED {cost:[cost], limits:[{perGame:1}], effect} |
+| MAX_SPEED | k0 STATIC cond PLAYER_HAS_MAX_SPEED CONTROLLER; CHAR L6 ADD_ABILITY on SELF; functionsIn = granted ability's zones if stated |
+| START_YOUR_ENGINES | k0 STATIC RULE SBA_RULE {player CONTROLLER, ifNoSpeed:true, setSpeed:1} |
+| MOBILIZE | k0 TRIGGERED ATTACKS SELF: CREATE_TOKEN inline 1/1 red Warrior ×N, modifiers {tapped, attacking, rememberAs:"mobilize.tokens"}; CREATE_DELAYED_TRIGGER END (all players) oneShot, captures $mobilizeTokens = REMEMBERED on battlefield: SACRIFICE them |
+| JOB_SELECT | k0 TRIGGERED ENTERS SELF: CREATE_TOKEN inline 1/1 colorless Hero {rememberAs:"jobSelect.token"}; ATTACH SELF to it |
+| TIERED | k0 STATIC functionsIn [STACK]: ADDITIONAL_COST_REQUIRE {optional:false, modeCosts:true, chooseModes:1} |
+| STATION | k0 ACTIVATED {cost:[TAP_OBJECTS another untapped creature you control ×1], timing SORCERY, effect:[PUT_COUNTERS SELF "charge" {MEMORY:"station.counterAmount"}]} |
+| INFINITY | k0 STATIC cond COUNT(battlefield SAME_AS SELF ∧ HAS_DESIGNATION Harnessed) ≥ 1; CHAR L6 ADD_ABILITY on SELF |
+| MAYHEM | k0 STATIC functionsIn [GRAVEYARD]: with cost ALT_COST_GRANT {cost:[cost], from [GRAVEYARD], requires DISCARDED_THIS_TURN}; without cost PLAY_PERMISSION {from [GRAVEYARD], requires DISCARDED_THIS_TURN} |
+| WEB_SLINGING | k0 STATIC functionsIn [STACK]: ALT_COST_GRANT {cost:[cost, RETURN_TO_HAND tapped creature you control ×1]} |
+| FIREBENDING | k0 TRIGGERED ATTACKS SELF: NATIVE_EFFECT native.mana.add v1 {player CONTROLLER, mana "{R}", amount N, keepUntil END_OF_COMBAT, firebends:true} |
+| SNEAK | k0 STATIC functionsIn [STACK]: ALT_COST_GRANT {cost:[cost, RETURN_TO_HAND attacking creature you control ×1], timing INSTANT, step DECLARE_BLOCKERS, turn YOURS, returnedUnblocked:true}; k1 REPLACEMENT cond sneak paid: ENTERS SELF set {tapped:true, attacking:"SAME_AS_RETURNED"} |
+| PARADIGM | k0 SPELL: IF {MEMORY paradigm.sameNameResolvedBefore} = 0 then CREATE_DELAYED_TRIGGER PRECOMBAT_MAIN of CONTROLLER, oneShot false, captures $paradigmObject = SELF: CREATE_COPY_TOKEN {except {zone EXILE, rememberAs paradigm.copy}}, MAY CAST_FROM that copy withoutPaying; k1 SPELL: MOVE SELF → EXILE |
+| POWER_UP | k0 ACTIVATED {cost:[cost], limits:[{perGame:1}], effect:[]}; k1 STATIC cond SELF ENTERED_THIS_TURN: COST_REDUCTION {ability:<k0 id>, reduceByManaCostOf:SELF} |
+| TEAMWORK | k0 STATIC functionsIn [STACK]: ADDITIONAL_COST_REQUIRE {optional:true, tapCreatures: untapped creatures you control, minTotalPower:N} |
+| STORIED | k0 STATIC cond COUNT(your permanents that are Artifact ∨ Saga ∨ Legendary) ≥ 3: SBA_RULE {player CONTROLLER, unlessPlayerHas/setsDesignation "EnduringStory", forRestOfGame, reapplyBeforeTriggers} |
+| BEAM_ME_UP | k0 STATIC functionsIn [GRAVEYARD]: ALT_COST_GRANT {cost:[cost, RETURN_TO_HAND creature you control ×1], from [GRAVEYARD], spellTypes [Instant,Sorcery], excludeCantBeBeamedUp:true}; k1 REPLACEMENT functionsIn [STACK], cond beam me up paid: ZONE_CHANGE from STACK set to EXILE |
+
+**Rationale.** CR 702.177a ("Activate only once"), 702.178a and 702.178b, 702.179a and 702.179b, 702.181a, 702.182a, 702.183a, 702.184a and 702.184c, 702.186a and 702.186b, 702.187a to 702.187c, 702.188a, 702.189a and 702.189b, 702.190a and 702.190b, 702.192a, 702.193a and 702.193b, 702.194a and 702.194b, 702.195a to 702.195c, and 702.196a and 702.196b each map to the node in the table. The parameter shapes follow this issue's parameter convention. The idioms come from #72, #74 and #75. Where the DSL has no exact node, the nearest node is used and the gap is recorded below (as in #74).
+
+**Alternatives.** A CostList `cost`, as #72 (rejected: the issue convention says one object). The RULE-param `functionsIn`, as #74 AFFINITY (rejected: AbilityBase.functionsIn is the exact CR 113.6 node). Adding an optional `effect` to POWER_UP (rejected: it would change the interface table the tester writes against). `perTurn` for "activate only once" (wrong: that is a different restriction).
+
+**Seam gaps (follow-up #329 FP-191).**
+1. EXHAUST: (a) 702.177b needs the activation history to record "began to activate an exhaust ability this turn", and nothing marks an ability as an exhaust ability apart from its keyword origin. (b) `perGame:1` must reset for a new object.
+2. MAX_SPEED: the layer pipeline has no compiler from the `ADD_ABILITY{ability}` modification to `LayerModification::AddAbility`. Also, ext_d uses `ADD_ABILITIES{abilities:[...]}`, so the two op names need reconciling.
+3. START_YOUR_ENGINES: the SBA (sba/perform.rs) currently detects the keyword itself; no consumer reads the generated SBA_RULE. The inherent player trigger of 702.179d is engine-level and is not generated.
+4. MOBILIZE: CREATE_TOKEN has no member for "remember the created tokens" (`modifiers.rememberAs` is used) or for "enters attacking" (`modifiers.attacking` is used). The resolver must enter the tokens attacking and record them.
+5. JOB_SELECT: the same `rememberAs` modifier is needed so that ATTACH can find the new token.
+6. TIERED: ModeAST has no per-mode cost; the consumer must read `modeCosts` and `chooseModes`.
+7. STATION: the activation must write memory `station.counterAmount` (the tapped creature's power, or the STATION_SUBSTITUTE characteristic); `layouts/actions/station.rs::station_activate` is not wired to this expansion.
+8. INFINITY: the ADD_ABILITY compile (same as gap 2).
+9. MAYHEM: there is no "discarded this turn" predicate or history query (`requires: "DISCARDED_THIS_TURN"` is used); a PLAY_PERMISSION consumer for graveyard play is needed.
+10. WEB_SLINGING: the ALT_COST_GRANT consumer must accept a multi-part cost and consult a static with functionsIn [STACK] during 601.2b/601.2f.
+11. FIREBENDING: no native effect is registered as `native.mana.add`; mana persistence until end of combat is unhandled; the "player firebends" event (702.189b) is not emitted.
+12. SNEAK: there is no UNBLOCKED predicate (`returnedUnblocked:true` with an ATTACKING selector is used); the timing params (INSTANT, DECLARE_BLOCKERS, YOURS) have no consumer; nothing consumes the ENTERS `attacking:"SAME_AS_RETURNED"` field; `costPaid.sneak` must be recorded.
+13. PARADIGM: there is no history query for "spells you control with this name resolved this game" (memory `paradigm.sameNameResolvedBefore` is used); CREATE_COPY_TOKEN makes a battlefield token, so the exile copy relies on `except.zone`; the copy is located through the `rememberAs` modifier; casting a copy of a card in exile needs a resolver.
+14. POWER_UP: the effect is not an interface parameter, so k0's effect is empty and the card's effect cannot be carried yet. The calculator does not apply `COST_REDUCTION reduceByManaCostOf` with 702.193b typed reduction.
+15. TEAMWORK: there is no CostAST for "tap creatures with total power N or more"; 702.194c (targets chosen only if teamwork was used) is the casting procedure's job.
+16. STORIED: SBA_RULE is the nearest node for an "any time" game-state check; a player designation consumer and the 702.195c reapply-before-trigger-check ordering are needed.
+17. BEAM_ME_UP: no consumer handles the "can't be beamed up" exclusion flag, the `spellTypes` check, or the leave-stack exile replacement for this keyword.
+
+**Sub-rules not modelled (the brief's "variants not modelled"; none of these is a variant, each is described in my own words; the macros cite only the sub-rules they implement).** 
+- 702.177b: governs what other effects may do based on exhaust activations; seam 1a.
+- 702.179c, 702.179d, 702.179e, 702.179f: player-speed rules (increasing from no speed, the inherent speed trigger, max speed, speed treated as 0) that belong to the engine. 702.179e is used for the MAX_SPEED condition but is not in that macro's cr_rules.
+- 702.184b: the station-card layout, covered by CR 722 and the layouts module.
+- 702.194c: targets the casting procedure must handle; seam 15.
+
+## #76 FP-074 — R1 Independent Tester: CR-cache existence check
+**Decision.** The cr_rules existence check reads cr-cache/rules.txt. When the file is missing and FINEPRINT_REQUIRE_CR_CACHE=1, the test fails with "run `cargo xtask cr fetch`". When it is missing without the variable, the test prints that message and skips only the existence part. The structural checks (non-empty, each entry is cr_ref or a lettered sub-rule of it), cr_ref and the vocab name are always checked.
+**Rationale.** The cache is git-ignored, and ci.yml's `cargo test --workspace` never fetches it. Only cr.yml fetches it and sets FINEPRINT_REQUIRE_CR_CACHE=1 (the spec_ingest_vocab convention). A hard failure would break every CI test job. The cr.yml `cargo xtask cr check` already verifies citations against the real CR.
+**Alternatives.** Fail whenever the file is absent, as the brief literally says. That breaks CI unless ci.yml fetches the CR. If you prefer that, change the guard, or add `--test spec_keywords_ext_a` to the cr.yml step that sets the variable.
+
+## #76 FP-074 — R1 Independent Tester: VANISHING kinds without n
+**Decision.** The table's "R,T" for VANISHING applies when `n` is present. An instance without `n` must contain T and no Replacement.
+**Rationale.** CR 702.63b: "Vanishing without a number means" only the two triggered abilities. That is the instance "with all required params", since VANISHING has none.
+**Alternatives.** Require R without n too. That contradicts the quoted CR text.
+
+## #76 FP-074 — R2 Independent Tester: spec-test readings
+**Decision:**
+(1) "The cost appears in the serialised expansion" is checked on `serde_json::to_value(&expansion.abilities)`, because `Expansion` does not implement Serialize. The cost is matched either as passed or in its DSL canonical form (decode to CostAST, then re-encode); qualities likewise via ObjectSelectorAST.
+(2) The param specs also check the conventional ParamKind (n is Count, cost is Cost, quality is Quality), per the brief's PARAMETER NAME CONVENTION.
+(3) The per-keyword checks match CR vocabulary only inside string values, case-insensitively, never on field names. Where the CR says a keyword "represents two abilities" (702.72a, 702.95a, 702.98a, 702.99a), the expansion must have at least 2 of those abilities.
+(4) For GRAVESTORM, the expansion must differ from STORM's, because 702.69a and 702.40a count different things.
+**Rationale:** The brief allows asserting only what the CR text and the table require, with no node field names. Matching on values and counting abilities is the most that follows from them.
+**Alternatives:** Asserting specific op or event names, or `link_ids` for CHAMPION 702.72b. Rejected because the brief does not give those names.
+
+## #76 FP-074 — R3 spec tests: how a keyword's quality is checked
+**Decision:** For EMERGE's "from [quality]" variant (CR 702.119b), the spec test requires the quality to appear verbatim in the serialised expansion only for a quality with no zone filter (`{"pred":"HAS_CARD_TYPE",...}`). For every quality it requires that adding a quality changes the expansion and that two different qualities give different expansions. Costs are checked verbatim, raw or in the DSL's re-encoded form.
+**Rationale:** CR 702.119b says "sacrificing a [quality] permanent", so a macro rightly combines the quality with a permanent and controller filter, and may fold the quality's zone filter into the combined selector. The brief says not to assert node shapes it does not give. The difference checks still prove the quality is used.
+**Alternatives:** Require any quality verbatim. Rejected: it pins an internal selector shape the brief does not fix.
+
+## #76 FP-074 — R4 spec-test conventions
+**Decision:**
+- Per-keyword checks for requirements 2–5 are generated as modules `req_dsl_014_<keyword>`, so each failure names its keyword.
+- "Every cr_rules entry starts with the cr_ref" is read as "equals cr_ref or is cr_ref followed by lowercase sub-rule letters".
+- "Contains the cost" is checked as deep JSON sub-value equality with the CostAST object passed; the fixtures are shown to round-trip unchanged.
+- "Activate only as a sorcery" and "functions in a graveyard" are checked as the wire strings "SORCERY" and "GRAVEYARD" anywhere in the activated ability's JSON, not as named fields.
+- RAVENOUS's "if X is 5 or more" is accepted as either `interveningIf` or the base condition.
+
+**Rationale:** these assert only what the CR text and the table require, without depending on node field names the brief does not give. The strict prefix rule stops `702.15` from matching `702.150a`.
+
+**Alternatives:** a plain `starts_with` check (rejected: false positives); typed `ActivationTiming` and `functions_in` checks (rejected: they would fix one encoding).
+
+## #76 FP-074 — Independent Tester: R5 spec-test readings
+**Decision:**
+- "Kind X" is checked through the serialised `kind` member of each `AbilityAST`.
+- Static and triggered keywords also assert that there is no ACTIVATED or SPELL ability (the CR calls them static or triggered abilities).
+- "Carries the value" checks find the parameter anywhere in the serialised expansion. Costs are compared in the DSL's normal form (decoded to `CostAST` and re-serialised). For `ability`, the granted keyword's string must appear.
+- Where the CR text names the event or zone, the check is for the DSL enum strings: "ATTACKS" (702.181a, 702.189a), "ENTERS" (702.182a), "EXILE" (702.196a), and the brief's STATION shape "TAP_OBJECTS"/"PUT_COUNTERS"/"SORCERY".
+- PARADIGM must have at least two SPELL abilities (702.192a).
+- An explicit JSON null for any parameter, including MAYHEM's optional `cost`, is BadParam: a wrong shape, not absence.
+- Param kinds are asserted only where the naming convention pins them: `cost`=Cost, `n`=Count, `effect`=Instructions. `ability`'s kind is not asserted.
+
+**Rationale:**
+- These are observable without node field names and follow from the quoted CR text and the brief's convention.
+- The brief says "wrong shape => BadParam" and treats parameter values as untrusted (R12).
+
+**Alternatives:**
+- Assert exact node shapes: rejected, because the brief forbids assuming field names.
+- Treat null as absent for an optional param: rejected, because it conflicts with the brief's wrong-shape rule.
+
+## #76 FP-074 — CR-cache-dependent keyword tests skip unless FINEPRINT_REQUIRE_CR_CACHE=1
+- **Decision:** when `cr-cache/rules.txt` is absent, the keyword macro tests (spec_keywords_ext_a..e and the ext_a..e_tests lib tests) skip only the "rule exists in rules.txt" assertions and print a note. Every structural assertion still runs. With `FINEPRINT_REQUIRE_CR_CACHE=1` a missing file is a failure. The `cr` workflow runs these tests with the variable set (new step "Real-CR keyword macro tests with the cache required (FP-074)"). This supersedes the clause "if absent the test fails" in the R2..R5-test briefs.
+- **Rationale:** the required CI test jobs do not fetch the CR. The rule in "#15 FP-014 — CI step in the non-required cr workflow" is that every mandatory test passes without the cache and only the rule-exists check returns early. The previous literal reading hard-failed 28 tests in the CI test jobs. The R1 tester made the same deviation (R1-test.md DECISIONS ENTRY 1: ext_a skips the rule-exists check when the cache is absent and fails only under the variable, following spec_ingest_vocab.rs). This entry makes it the rule for the whole family.
+- **Alternatives:** keep the hard failure and fetch the CR in every CI job (rejected: it needs the network and contradicts #15). Skip the whole test when the cache is absent (rejected: it loses the structural assertions).
+
+Corrections:
+- **1a (devour):** the CR 702.82a sacrifice may be an object key of the MODIFY_EVENT set (the DSL has no node for an instruction alongside ENTERS). The quality is folded into AND[IS_PERMANENT, <pred>, CONTROLLED_BY CONTROLLER], so its predicate appears instead of the whole selector. CR 702.82a and 702.82c.
+- **1b (champion):** CR 702.72a forces not-SELF and controlled-by-you into the selector, so only the quality predicate can appear verbatim.
+- **1c (solved):** CR 702.169d adds a restriction and the id becomes `<instance id>.k0`, so verbatim containment is impossible.
+- Optional note: `ext_b.rs` `quality_predicate` drops a quality's zones. The objects are battlefield permanents anyway, so there is no change.
+
+R10 corrections (the same three, in detail):
+- `spec_keywords_ext_b::req_dsl_014_devour_cr_702_82_n_quality_sacrifice`
+- Brief clauses: R2-test.md requirement 7 ("do not assert node field names the brief does not give"); CR 702.82a, 702.82c.
+- Before: `has_text` (string values only) had to find "sacrifice", and `quality_b()` (or its canonical form) had to appear whole in the REPLACEMENT.
+- After: `names_text` (keys or values) finds "sacrifice", and `quality_pred(quality_b())` = `{"pred":"IS_LAND"}` appears in a REPLACEMENT.
+- A comment above each changed assertion names the clause and the CR rule.
+- `spec_keywords_ext_b::req_dsl_014_champion_cr_702_72_two_triggers_quality`
+- Brief clause: R2-test.md requirement 7; CR 702.72a.
+- Before: the whole quality selector had to appear in a TRIGGERED ability.
+- After: `quality_pred(quality_a())` = `{"pred":"IS_CREATURE"}` appears in a TRIGGERED ability.
+- `spec_keywords_ext_d::req_dsl_014_solved_wraps_given_ability`
+- Brief clauses: R4-test.md ("Generated ability ids are `<instance ability id>.k<N>`") and R2-test.md requirement 7; CR 702.169d.
+- Before: `carries_and_varies` required the given ability JSON, including its abilityId, as a subtree.
+- After: the three assertions listed under 1c above.
+- Each has a comment above the changed assertion naming the clause and the CR rule.
+
+## #76 FP-074 — deferred cr_rules cross-references
+**Decision:** The deferred-table test requires every cr_rules entry to start with the entry's cr_ref, except the pinned cross-references "315.1" and "718.1". It also requires at least one rule under cr_ref.
+**Rationale:** Brief clause 1c conflicts with the brief's own CR references, which cite 718.1 as VISIT's justification. VISIT's cr_ref is 702.159, so 718.1 cannot start with it.
+**Alternatives:** Remove 718.1 from the table (rejected: the brief lists it). Drop the prefix check (rejected: weaker).
