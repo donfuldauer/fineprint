@@ -29,12 +29,21 @@
 //! same value always gives the same bytes (R3). MessagePack is transport only and never feeds a
 //! hash. Decoding takes untrusted input: it is strict, bounded and never panics (R12).
 //!
+//! **Domain events.** [`redact_events`] turns a batch of trusted [`OmniscientEvent`]s (what
+//! happened in one engine call) into the ordered SRS 15.4 [`EngineDomainEvent`]s one viewer may
+//! see (REQ-NET-004), with the same projection as the views: one output event per input event,
+//! in order; hidden objects are withheld, and an event revealing hidden information to one
+//! player reaches the others only redacted ("P1 looked at a card"). `RulesTraceEvent` exists in
+//! debug builds and with the `rules-trace` feature only. Codecs: [`events_to_json`],
+//! [`events_to_msgpack`], [`events_from_json`], [`events_from_msgpack`].
+//!
 //! **Determinism.** Building a view reads nothing outside the [`ViewSource`] and changes
 //! nothing; every collection is ordered (R3).
 
 #![deny(missing_docs)]
 
 mod build;
+mod events;
 mod ids;
 mod memory;
 mod schema;
@@ -56,6 +65,13 @@ use crate::permanent::Permanents;
 use crate::state::GameState;
 use crate::zones::Zones;
 
+pub use events::{
+    EngineDomainEvent, EventZone, Holder, HolderKind, HolderView, OmniscientEvent,
+    PlayerLeftReason, TraceEffect, TraceLayerStep, TraceReplacementChoice, TriggerRemovedReason,
+    events_from_json, events_from_msgpack, events_to_json, events_to_msgpack, redact_events,
+};
+#[cfg(any(debug_assertions, feature = "rules-trace"))]
+pub use events::{RulesTraceInput, TraceLayerStepView, TraceReplacementChoiceView};
 pub use ids::{card_wire, effect_wire, hand_slot_wire, object_wire, player_wire};
 pub use schema::{
     AbilityDescriptorView, CombatStateView, DesignationValueView, EvaluatedCharacteristicsView,

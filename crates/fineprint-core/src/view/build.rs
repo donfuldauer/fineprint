@@ -575,7 +575,7 @@ impl<'a> Builder<'a> {
 /// and the face-down objects it controls lose their identity (CR 708.5 gives them only to the
 /// controller). With empty knowledge nothing else is identifiable beyond public information
 /// (CR 400.2).
-fn spectator_projection(src: &ViewSource<'_>) -> Result<ZonesView, ViewError> {
+pub(super) fn spectator_projection(src: &ViewSource<'_>) -> Result<ZonesView, ViewError> {
     let Some(&seat) = src.zones.players().first() else {
         return Ok(ZonesView {
             viewer: PlayerId::new(0),

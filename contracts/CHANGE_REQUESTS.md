@@ -565,3 +565,21 @@ SRS 15.2 `RedactedGameStateView`), REQ-CORE-004 (the projection V(S, P)); issue 
 Consumers affected: `api` (trait, `RulesEngine`); any other `IRulesEngine` implementor (none in the tree) must
 add the two methods; the FFI, .NET and WebAssembly bindings wrap them later. No hash, replay or session-format
 change.
+
+## CR-022 — view::events: the SRS 15.4 domain event stream (REQ-NET-004)
+Requested by: #81 FP-079   Kind: additive   Status: open (owner FP-078 #80; applied by FP-079 #81)
+Change: a new private module `view/events.rs`, its items re-exported from `fineprint_core::view`:
+the trusted input `OmniscientEvent` (with `Holder`, `TriggerRemovedReason`, `PlayerLeftReason`, `EventZone`,
+`TraceEffect`, `TraceLayerStep`, `TraceReplacementChoice`, and the debug-only `RulesTraceInput`), the wire output
+`EngineDomainEvent` (internally tagged by `type` with the SRS 15.4 names `TriggerPutOnStackEvent` ...
+`LookedAtCardsEvent`, plus `RulesTraceEvent` in debug builds or with the new `fineprint-core` feature `rules-trace`),
+`HolderView` / `HolderKind`, the debug-only `TraceLayerStepView` / `TraceReplacementChoiceView`, and the functions
+`redact_events(&ViewSource, &[OmniscientEvent], Viewer) -> Result<Vec<EngineDomainEvent>, ViewError>`,
+`events_to_json`, `events_to_msgpack`, `events_from_json`, `events_from_msgpack`. `view/build.rs`
+`spectator_projection` becomes `pub(super)` (module-internal). Nothing existing changes: `IRulesEngine`,
+`StepResult`, the redacted view and omniscient state schemas, state hashes, replay and session formats are
+unchanged; the facade does not call `redact_events` yet.
+Why: REQ-NET-004 (an ordered array of redacted `EngineDomainEvent`s, `RulesTraceEvent` in debug builds only),
+REQ-NET-001 (event deltas redacted per viewer with the projection V), REQ-CORE-004; issue #81 deliverables.
+Consumers affected: none today. A follow-up unit wires per-viewer events into `StepResult` (a change to the
+FP-077 contract, to be requested separately); the FFI, .NET and WebAssembly bindings wrap the events later.

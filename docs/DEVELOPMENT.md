@@ -179,8 +179,8 @@ always valid). Both calls are pure and deterministic.
 
 **Never client-safe.** The omniscient state, `ViewSource` and the omniscient
 `StepResult.events` must never be sent to a client. Per-viewer redaction of event deltas
-(SRS 15.1, second bullet) belongs to the event-stream unit; until it exists, clients get state
-through `getPlayerView` only.
+(SRS 15.1, second bullet) is `view::redact_events` (see "Domain event stream" below); it is not
+wired into the facade yet, so clients get state through `getPlayerView` only.
 
 **Root** (every view and the omniscient state): `matchId` (`match-<session id>` in the facade),
 `stateVersion` (u64), `stateHash`, `rulesBaseline`, `sandboxed`; views add `viewerId`
@@ -263,6 +263,79 @@ are byte-identical (R3). No floating point. MessagePack is transport only and ne
 hash. The decoders take untrusted input (R12): unknown members are refused, input is capped at
 `MAX_VIEW_BYTES` (16 MiB), MessagePack nesting at `MAX_VIEW_DEPTH` (64), JSON nesting at
 `serde_json`'s 128; trailing bytes are refused; they never panic.
+
+### Domain event stream (#81 FP-079)
+
+`view/events.rs` implements the SRS 15.4 event stream (REQ-NET-004) with per-viewer redaction
+(REQ-NET-001, REQ-CORE-004). **Not wired into the facade yet:** `StepResult` is unchanged and no
+engine path produces these events; a follow-up unit wires per-viewer events into the facade
+(see `docs/DECISIONS.md` "#81 FP-079 — Facade wiring and event producers deferred").
+
+**API** (all re-exported from `view`):
+
+- Input, trusted and omniscient, never sent to a client: `OmniscientEvent` (`TriggerPutOnStack`,
+  `TriggerRemoved`, `CostPaid`, `DesignationChanged`, `Transform`, `Merge`, `Meld`,
+  `ControlChanged`, `AttachmentChanged`, `PlayerLeftGame`, `ShortcutApplied`, `EngineFault`,
+  `CardsDrawn`, `LookedAtCards`, and `RulesTrace(RulesTraceInput)` in debug builds), with
+  `Holder`, `TriggerRemovedReason`, `PlayerLeftReason`, `EventZone`, `TraceEffect`,
+  `TraceLayerStep`, `TraceReplacementChoice`.
+- `redact_events(&src, &events, viewer) -> Result<Vec<EngineDomainEvent>, ViewError>`: exactly
+  one output event per input event, in the input order. `UnknownPlayer` for a player viewer not
+  in the match (the same checks as `project_view`). Pure and deterministic; never panics; ids
+  unknown to the zones count as not visible. It reads the CURRENT state of `src`: redact right
+  after the call that produced the events.
+- Codecs: `events_to_json`, `events_to_msgpack` (`rmp_serde::to_vec_named`), `events_from_json`,
+  `events_from_msgpack`. The encoding is a plain array of event objects; the decoders are strict
+  (unknown members and unknown `type` values refused), capped at `MAX_VIEW_BYTES`, MessagePack
+  nesting at `MAX_VIEW_DEPTH`, no trailing bytes, and never panic.
+
+**Wire shape.** Each event is an object with `type` the SRS name verbatim and camelCase members;
+every member is always present (`null` when withheld), so the shape is the same for every viewer.
+No floats; enum values are UPPER_SNAKE. `HolderView` is `{kind: "OBJECT" | "PLAYER", id}`.
+
+| `type` | members |
+|---|---|
+| `TriggerPutOnStackEvent` | `controllerId`, `sourceId`, `stackObjectId`, `abilityId` |
+| `TriggerRemovedEvent` | `controllerId`, `sourceId`, `abilityId`, `reason` (`INTERVENING_IF_FALSE`, `NO_LEGAL_TARGETS`) |
+| `CostPaidEvent` | `playerId`, `sourceId`, `costKinds`, `objectIds`, `withheldObjectCount` |
+| `DesignationChangedEvent` | `designation`, `holder`, `value` (`true`, an integer or a text) |
+| `TransformEvent` | `objectId`, `faceIndex` |
+| `MergeEvent` | `resultId`, `mergedIds`, `withheldCount` |
+| `MeldEvent` | `resultId`, `partIds`, `withheldCount` |
+| `ControlChangedEvent` | `objectId`, `fromPlayerId`, `toPlayerId` |
+| `AttachmentChangedEvent` | `attachmentId`, `from`, `to` (`HolderView` or `null`) |
+| `PlayerLeftGameEvent` | `playerId`, `reason` (`CONCEDED`, `TIMED_OUT`, `LOST_THE_GAME`) |
+| `ShortcutAppliedEvent` | `playerId`, `iterations` |
+| `EngineFaultEvent` | `kind`, `details` |
+| `CardsDrawnEvent` | `playerId`, `count`, `objectIds` |
+| `LookedAtCardsEvent` | `playerId`, `count`, `zone` (`LIBRARY`, `HAND`, `BATTLEFIELD`, `GRAVEYARD`, `STACK`, `EXILE`, `COMMAND`), `objectIds` |
+| `RulesTraceEvent` (debug) | `layerOrder[{layer, effectId}]`, `dependencyLoopsResolved[[effectId]]`, `replacementTierChoices[{tier, effectId}]` |
+
+**Redaction policy.** From the viewer's projection (`Knowledge::project` for a player, the
+spectator's public-only projection for a spectator): an object is *visible* iff the projection
+lists it as an object (the viewer's own hand, every graveyard, the battlefield, the stack, exile,
+the command zone), and *identified* iff visible with its card. Player ids are always public.
+"Withheld" means `null`, or omitted from a list and counted where a count exists.
+
+| event | policy |
+|---|---|
+| TriggerPutOnStack, TriggerRemoved | controller and reason always; `sourceId` / `stackObjectId` iff visible; `abilityId` iff the source is identified |
+| CostPaid | player and cost kinds always; `sourceId` iff visible; `objectIds` the visible ones in order, `withheldObjectCount` the rest |
+| DesignationChanged | player holder: all shown; visible object: all shown; hidden object: `designation` and `value` null, `holder` `{OBJECT, null}` |
+| Transform | `objectId` iff visible; `faceIndex` iff identified |
+| Merge, Meld | `resultId` iff visible; the list holds the visible ids in order; `withheldCount` the rest |
+| ControlChanged | `objectId` iff visible; both players always |
+| AttachmentChanged | `attachmentId` iff visible; `null` stays `null`; a player holder shown; an object holder `{OBJECT, id iff visible}` |
+| PlayerLeftGame, ShortcutApplied | everything always |
+| EngineFault | `kind` always; `details` always `null` (may contain hidden information) |
+| CardsDrawn | the drawing player: `count` and the visible drawn ids; everyone else: `count` only, `objectIds: []` |
+| LookedAtCards | the looking player: `count`, `zone` and the visible ids; everyone else: `count` and `zone`, `objectIds: []` ("P1 looked at a card") |
+| RulesTrace | structure preserved; `effectId` (`EFF_<n>`) iff the effect's source is identified |
+
+**Debug gate.** `RulesTraceEvent`, `RulesTraceInput`, `TraceLayerStepView` and
+`TraceReplacementChoiceView` exist under `cfg(any(debug_assertions, feature = "rules-trace"))`:
+in debug builds, and in release builds only with `--features fineprint-core/rules-trace` (default
+off). A release decoder without the feature refuses `RulesTraceEvent` as an unknown `type`.
 
 ## Tests
 

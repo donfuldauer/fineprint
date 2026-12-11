@@ -16234,3 +16234,39 @@ The frozen `state_hash` layout is untouched (the "#18 FP-017 — Full state hash
 **Decision.** Besides `view/`, this unit changed `lib.rs` (the `pub mod view;` declaration), `api/engine.rs` (two `IRulesEngine` methods, their implementation and the private `Session::state_version` / `Session::view_source` helpers), `api/mod.rs` (re-exports and the module docs), `api/engine_tests.rs` (new tests only), `docs/DEVELOPMENT.md` (the new section and the `view/` row) and the append-only `contracts/CHANGE_REQUESTS.md` (CR-021). `api/host.rs` is unchanged (no `Knowledge` field, see above).
 **Rationale.** Brief owned paths; R1.
 **Alternatives.** None.
+
+## #81 FP-079 — Event types and wire names
+
+**Decision.** `view::events` defines the trusted input `OmniscientEvent` and the wire output `EngineDomainEvent` with one variant per SRS 15.4 event type: `TriggerPutOnStack`, `TriggerRemoved`, `CostPaid`, `DesignationChanged`, `Transform`, `Merge`, `Meld`, `ControlChanged`, `AttachmentChanged`, `PlayerLeftGame`, `ShortcutApplied`, `EngineFault`, and the debug-only `RulesTrace`, plus `CardsDrawn` and `LookedAtCards` for the SRS 15.1 "P1 looked at a card" case. On the wire the enum is internally tagged by `type`, whose value is the SRS name verbatim (`TriggerPutOnStackEvent`, ..., `RulesTraceEvent`); members are camelCase, enum values UPPER_SNAKE, every struct and variant refuses unknown members, there are no floats and no `skip_serializing_if` (withheld values are `null`, so every viewer gets the same shape). Ids use the view spellings `PLAYER_<n>`, `OBJ_<n>`, `EFF_<n>`. Withheld list entries are counted (`withheldObjectCount`, `withheldCount`) so a viewer knows how many objects were involved without learning which.
+**Rationale.** SRS 15.4 lists the type names; the existing views' wire conventions (DECISIONS "#80 FP-078 — Wire id strings"); one shape for every viewer means the presence of a member never leaks anything.
+**Alternatives.** Externally tagged enums (rejected: the SRS names the event objects themselves); omitting withheld members (rejected: the shape would differ per viewer).
+
+## #81 FP-079 — Redaction against the current state
+
+**Decision.** `redact_events` decides visibility and identity from the viewer's projection of the state in the `ViewSource` at call time (after the engine call), not of the state at the moment each event happened. The caller must redact right after the call that produced the events. An object that has since moved to a hidden zone (for example drawn, then shuffled into a library) is withheld; an id unknown to the zones is withheld.
+**Rationale.** The projection V(S, P) of the current state is the only knowledge model the engine has; replaying intermediate states per event would need snapshots the engine does not keep. Using the final state is conservative for objects that went hidden (withheld). For objects that became public during the call, their ids are public anyway in the current view; the events that would reveal a hidden-at-the-time object to the wrong viewer (draws, looks) never give other viewers an id at all.
+**Alternatives.** Per-event state snapshots (rejected: cost and an engine change outside this unit); redacting at event production time (rejected: no producer exists yet; can be revisited when the facade is wired).
+
+## #81 FP-079 — EngineFault details always withheld
+
+**Decision.** `EngineFaultEvent.details` is `null` for every viewer, players and spectators alike; only `kind` is shown.
+**Rationale.** Fault details are free-form diagnostic text that may name hidden objects or card identities; when in doubt, withhold (R12). Trusted hosts read the details from the omniscient event.
+**Alternatives.** Showing details to the affected player only (rejected: no reliable way to know whom the text concerns).
+
+## #81 FP-079 — Draws and looks: a count for everyone else
+
+**Decision.** `CardsDrawnEvent` and `LookedAtCardsEvent` show the acting player the ids of the involved objects that are visible to them (their own hand, a public zone) and the count; every other viewer, including the spectator, gets the player, the count (and the zone for a look) and `objectIds: []`, never an id, even when the object is public by now.
+**Rationale.** SRS 15.1: "P1 looks at the top card" reaches the others as "P1 looked at a card". Giving another viewer the id of a card that was just drawn would link a public object to the hidden draw; the count is public (hand and library counts are public).
+**Alternatives.** Showing ids of objects that are public by now to everyone (rejected: links hidden history to public objects; withhold when in doubt).
+
+## #81 FP-079 — Facade wiring and event producers deferred
+
+**Decision.** This unit delivers the event types, the redaction function and the codecs only; it does not wire them into the facade (`api/`), and no engine path produces `OmniscientEvent`s yet. `StepResult` and `IRulesEngine` are unchanged. A follow-up work unit must add per-viewer redacted events to the results of `submitAction`, `concede`, `submitTimeout` and `executeSandboxCommand` (a change to the FP-077 contract, requested through `contracts/CHANGE_REQUESTS.md`) and produce the events from the engine.
+**Rationale.** The host cannot produce most listed events yet: it has no trigger queue, no casting, no transform, merge or meld (DECISIONS "#79 FP-077 — Engine host scope and unsupported operations"), and it has no `Knowledge` (DECISIONS "#80 FP-078 — Knowledge in the facade"), so wiring now would emit nearly empty streams and change a contract owned by another unit; `api/` is outside this unit's owned paths.
+**Alternatives.** Wiring a partial stream now (rejected: contract change outside the owned paths, little value without producers).
+
+## #81 FP-079 — Extra owned paths touched
+
+**Decision.** Besides the new `view/events.rs`, this unit changed `view/mod.rs` (the `mod events;` declaration, re-exports and one module-doc paragraph), `view/build.rs` (only `spectator_projection` made `pub(super)` so events use exactly the spectator projection of the views), `crates/fineprint-core/Cargo.toml` (the default-off feature `rules-trace`), `docs/DEVELOPMENT.md` (the "Domain event stream" subsection and the sentence on event-delta redaction) and the append-only `contracts/CHANGE_REQUESTS.md` (CR-022).
+**Rationale.** Brief owned paths; R1, R2.
+**Alternatives.** None.
