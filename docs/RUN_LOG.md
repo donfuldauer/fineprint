@@ -847,3 +847,9 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | 11-loops | #78 FP-076 | task-executor (Implementer) | opus | 1 | done | fmt, clippy, workspace tests (9039), full-recompute tests, guard all, cr check ok; shortcut.rs 98.41% lines, fineprint-core 97.68% | 7 DECISIONS entries; worktree target filled disk once, `cargo clean` and re-run |
 | 11-loops | #78 FP-076 | task-executor (Independent Tester) | opus | 1 | done | spec_loops_shortcut 29 passed | no implementation-fails-brief findings |
 | 11-loops | #78 FP-076 | Orchestrator | inherit | 1 | done | cr index regenerated (1942 cited rules) with tester file tracked, cr check ok | routine (not a gate: #331 open in 11-loops, M1 has open issues) |
+| 12-api | #79 FP-077 | work-classifier | inherit | 1 | routed | — | Implementer + Independent Tester, T2 (opus); verifier T1; no Fable (allowance unknown) |
+| 12-api | #79 FP-077 | task-executor (Implementer) | opus | 1 | done | fmt, clippy, guard all ok; split workspace test runs (7830 core + 1218 other) passed; fineprint-core --lib coverage 97.77% | 10 DECISIONS entries; shared target filled disk, incremental dir removed |
+| 12-api | #79 FP-077 | task-executor (Independent Tester) | opus | 1 | done | spec_api_* 47/51 passed | 4 implementation-fails-brief findings (yields serialized, no integrity check, database_loaded) |
+| 12-api | #79 FP-077 | work-classifier | inherit | 2 | routed | — | Fixer T1 (sonnet); brief clauses upheld, no spec test changes |
+| 12-api | #79 FP-077 | task-executor (Fixer) | sonnet | 1 | done | spec_api_* all pass; api:: 32 passed; workspace 9127 passed; fmt, clippy, guard all ok | SHA-256 integrity trailer, yields not serialized, database_loaded only via register_card_database |
+| 12-api | #79 FP-077 | Orchestrator | inherit | 1 | done | — | routine (not a gate: #292 open in 12-api, M1 has open issues) |

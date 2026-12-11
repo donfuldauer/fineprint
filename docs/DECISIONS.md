@@ -16114,3 +16114,75 @@ The frozen `state_hash` layout is untouched (the "#18 FP-017 — Full state hash
 **Decision.** This unit adds no `.pzl` scenario. The shortcut protocol, fragmented loops and fast-forwarding are covered by unit tests in `loops::shortcut`. Scenario-level tests, covering a shortcut proposed and taken in a game, a shortened shortcut, and a fragmented loop, belong to issue #331 FP-192, which wires the loop module into the heartbeat.
 **Rationale.** It is the same reason as "#77 FP-075 — .pzl loop scenarios deferred to the wiring follow-up": the `.pzl` runner drives `run_heartbeat`, which does not call this module yet, and `scenario/**` and `turn/**` are not owned here.
 **Alternatives.** Add a scenario-runner hook (rejected: not owned).
+
+## #79 FP-077 — Session envelope format
+
+**Decision.** `serialize_state` writes one MessagePack value (`rmp_serde::to_vec_named`, no trailing bytes) with: a magic text `fineprint.match-session` and `formatVersion` 1; the rules baseline, DSL version and PRNG algorithm id (checked on read); the match configuration (`seed`, `format`, `decks`, `startingPlayer`); the RFC 8785 canonical JSON of every card definition the decks name, ascending `cardDefId`; every accepted answer in order (a mirror of `ChoiceResponse` with raw ids); the concession or timeout loss that ended the game, if any; and `GameState::serialize` of the live state. Yields are not serialized (see "Session integrity trailer" below). `deserialize_state` reloads every definition with the strict loader (so each `definitionHash` is re-verified, R11), re-runs the configuration checks (ban list excepted: it was checked at creation and the engine may not have it), re-creates the match from the seed and replays the answers through the normal submit path, applies the terminal entry, and refuses the payload with `CorruptState` unless the replayed `GameState` bytes equal the recorded ones. The payload is self-contained: a fresh engine restores it.
+**Rationale.** Only `GameState` has a wire form; `Zones`, `Permanents` and `EventState` do not, and adding one is another unit's contract (R2). The engine is deterministic (R3), so configuration plus answers is a complete, compact record, and the recorded state bytes detect any inconsistency. Canonical inputs make re-serialization byte-stable.
+**Alternatives.** Serialize every component (rejected: no wire form exists, R2). Require the cards to be registered on the restoring engine (rejected: a restore would then depend on unrelated engine state). Keep the ban-list check on restore (rejected: ban lists are client data the restoring engine may lack).
+
+## #79 FP-077 — A match runs as a chain of choice sessions, one per turn
+
+**Decision.** A match is a sequence of `ChoiceSession` runs of one procedure over the engine components: the game start (`run_game_start`), then one run per turn (`TurnScheduler::next_turn` and `run_planned_turn`). When a run finishes, the next starts from its final state. The live state while a choice is pending is captured from the suspended run (a per-session `Arc<Mutex<Option<World>>>` written by the procedure; not global). Request ids returned by the API count the answers the match has accepted (the first request is 0); the engine translates them to the run-local ids of the choice protocol.
+**Rationale.** The choice protocol re-runs a procedure from its base for every answer (O(k^2)); one run per turn keeps k small for long games. Match-wide ids make a stale id from an earlier turn detectable.
+**Alternatives.** One run for the whole game (rejected: quadratic in the length of the game). Run-local request ids (rejected: ids would repeat each turn and a stale answer could be taken for the current one).
+
+## #79 FP-077 — StepResult event type
+
+**Decision.** `StepResult.events` is `Vec<ExecutedEvent>`: the executed-event log entries added by the call, in execution order (the event as submitted, its outcome with old and new object ids, the LKI flag and removed attachments). They are omniscient and documented as not for clients until the redacted view exists (R12).
+**Rationale.** `ExecutedEvent` is the engine's record of what actually happened (after no-op filtering), and the log is cumulative across runs, so "events since the previous call" is a slice of it.
+**Alternatives.** `GameEvent` (rejected: loses outcomes and new ids). A new API event type (rejected: a second event vocabulary before the view unit exists).
+
+## #79 FP-077 — Rules parity reported as PARTIAL
+
+**Decision.** `engine_info().rules_parity` is `{ baseline: RULES_BASELINE, level: Partial, not_implemented: [...] }` with a fixed list: playing lands, casting spells, activating abilities, special actions, stack resolution, triggered abilities, continuous effects, combat, games of more than two players. `card_coverage` is a separate `CoverageReport` counted from the `support_status` of the registered definitions; `database_loaded` is true once a database artifact was registered or any definition is registered.
+**Rationale.** REQ-ARCH-000 requires the two levels reported separately and never assumed. The API cannot run those areas yet, so `Full` would be false.
+**Alternatives.** A single combined score (rejected by REQ-ARCH-000). Deriving the list at run time (rejected: no registry of implemented areas exists).
+
+## #79 FP-077 — Timeout policy semantics
+
+**Decision.** `submit_timeout(session, player)` applies `FormatConfig.timeout_policy` to `player`'s pending choice (`NoPendingChoice` when nothing is pending for them). `AUTO_PASS`: a `PRIORITY_ACTION` is answered `PASS_PRIORITY`; any other request with its `default_on_timeout`. `AUTO_PASS_THEN_DEFAULT_CHOICE`: the same. `GAME_LOSS`: the player loses (`GameOverReason::Timeout`); in a game of two the other player wins. The answer goes through the normal submit path and is recorded like any other.
+**Rationale.** SRS 13.2: "applies FormatConfig.timeoutPolicy (auto-pass, default choice, or game loss)". Every request the engine raises carries a valid default (the choice protocol checks it), so "auto-pass" for a non-priority request can only mean taking that default; the two auto policies coincide until a request type without a usable default exists.
+**Alternatives.** `AUTO_PASS` refusing non-priority requests (rejected: a host clock would then stall the game). A distinct behaviour invented for `AUTO_PASS_THEN_DEFAULT_CHOICE` (rejected: no SRS basis).
+
+## #79 FP-077 — Yields are stored but inert
+
+**Decision.** `set_player_yields` stores a `PriorityYieldConfig { auto_pass_until: Option<YieldPoint> }` per player (held by the live session only; not serialized, a restored session has none). In this version it does not change engine behaviour: every pass is an explicit answer the host submits and the engine records.
+**Rationale.** SRS: yields are a client convenience and "the engine SHALL still record every pass explicitly ... so that a replay never depends on client yield settings".
+**Alternatives.** Auto-passing inside the engine (rejected for now: it would make the answer log depend on yields unless each auto-pass were also logged; a later unit can add it with that logging).
+
+## #79 FP-077 — Session integrity trailer and unserialized yields
+
+**Decision.** Serialized bytes are the MessagePack envelope followed by a 32-byte SHA-256 (`fineprint_base::hash::sha256`) of that body as a trailer; `deserialize_state` refuses input under 33 bytes, compares the whole digest, and only then decodes. Yield settings are client-side conveniences and are not written to the envelope; a restored session reports `Ok(None)` yields. `FORMAT_VERSION` stays 1 (nothing released).
+**Rationale.** Contract: corrupt, truncated and random bytes give `CorruptState`; the independent spec test flips every byte, and the envelope's text fields had no integrity check. SRS 13.2: a replay never depends on client yield settings, so identical games must serialize identically with or without yields.
+**Alternatives.** A fixed-size digest prefix (equivalent; the trailer leaves body decoding unchanged). A CRC (rejected: SHA-256 is already available and deterministic). Serializing yields (rejected by the spec test and the SRS).
+
+## #79 FP-077 — database_loaded semantics
+
+**Decision.** `CoverageReport::database_loaded` is true only after a `register_card_database` call (even one that accepts nothing); `register_card_definitions` alone never sets it, though its cards count in the totals.
+**Rationale.** Contract: "`database_loaded` is true only after a `register_card_database` call"; REQ-ARCH-000: coverage is a property of the separate card database artifact.
+**Alternatives.** Deriving it from a non-empty card set (rejected: loose definitions are not a database).
+
+## #79 FP-077 — CardDatabaseArtifact placeholder and ban lists
+
+**Decision.** `CardDatabaseArtifact { database_version, cards: Vec<CardDefinitionDSL> }` is a placeholder until the `.fpdb` format of FP-098 (#100) exists; the engine never reads files. Every definition is registered on its own: refused when its DSL version is unsupported, its `cardDefId` is empty, its `definitionHash` does not verify, or the id is registered with another hash; an identical re-registration is accepted and changes nothing. No ban list is bundled in `format/` (presets only reference them), so the engine has an inherent `RulesEngine::register_ban_list`; a `banlistRef` naming an unregistered list fails validation with `BAN_LIST_UNAVAILABLE`.
+**Rationale.** R11, R12; the brief's "bundled ban lists in format/" do not exist, and ban lists are client data.
+**Alternatives.** Put ban lists in the artifact (rejected: the artifact format belongs to FP-098). Ignore `banlistRef` (rejected: silently skips a check).
+
+## #79 FP-077 — Engine host scope and unsupported operations
+
+**Decision.** The API's host adapter (`api/host.rs`) implements `GameStartHost`, `HeartbeatHost` and `TurnHost` over `GameState`, `Zones`, `Permanents`, `EventState`, the replacement registry and the stored SBA environment, with the real state-based-action pass. Supported: game start and mulligans, the turn structure, untap, draw, cleanup discard (default maximum hand size of the layer rule set), priority passing, state-based actions, game end. Refused with `ApiError::IllegalResponse` starting `unsupported by the engine host:` before they reach the host: `PLAY_LAND`, `INITIATE_CAST`, `ACTIVATE`, `SPECIAL_ACTION` (refused for any pending request). Refused inside the host with the same prefix if ever reached (none can be in this version): resolving a stack object, pregame actions, lore counters, turn-skip follow-ups, a priority action. No-ops because nothing can create their inputs yet: effect expiry, mana pools, phasing, day/night, trigger placement (no queue), attackers (`attackers_declared` is false). Each gap needs a follow-up issue.
+**Rationale.** The brief requires an honest scope: nothing stubbed silently, the pass-only path complete.
+**Alternatives.** Stub casting or land plays (rejected: silent wrong behaviour).
+
+## #79 FP-077 — Game end and check order
+
+**Decision.** A game of two ends as soon as at most one player has not lost (`LOST_THE_GAME`): after a state-based-action pass with losses, or on a concession or timeout loss. Nobody left: `GameOverReason::Draw` with no winners. After the end every player counts as having left (CR 800.4 skipping) and every host operation is a no-op, so the rest of the run emits no event. A concession or timeout loss sets `LOST_THE_GAME` on the loser and clears priority. `submit_action` checks, in order: session, game over, player, pending request, stale id, answerer (`PlayerControl::check_answerer`, `NotYourChoice`), unsupported operation, `PendingChoiceRequest::validate`. A stale id is reported before the answerer check, so an old request of another player is `StaleRequest`.
+**Rationale.** CR 104.3a: concession at any time; the SRS names CR 800.4 for multiplayer. Checking staleness first gives the most specific error for an outdated answer.
+**Alternatives.** Answerer before staleness (rejected: an outdated answer from the previous chooser would read as `NotYourChoice`).
+
+## #79 FP-077 — Match configuration types and guards
+
+**Decision.** `MatchConfig.starting_player` is `Option<PlayerId>`: seat `i` (0-based) is `PlayerId::new(i + 1)`, the ids `GameState::new` issues; an id outside the seats is `UnknownPlayer`. Exactly two seats within `players.min..=players.max`, else `UnsupportedPlayerCount`. A main deck of more than `MAX_LIBRARY_CARDS` (1000) cards is refused with `InvalidDeck` (`MAIN_TOO_LARGE`), a guard against untrusted counts. `MatchSessionId` is issued from a counter starting at 1. `RulesEngine::players`, `player_yields` and `game_over` are inherent read helpers.
+**Rationale.** One player-id type across the API; untrusted inputs bounded (R12).
+**Alternatives.** A seat index (`usize`) (rejected: a second way to name a player).

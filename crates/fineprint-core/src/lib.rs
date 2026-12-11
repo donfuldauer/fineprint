@@ -8,6 +8,8 @@
 
 /// Legal-action generation for the priority player: land plays, casts, activations and special actions, prohibitions evaluated last (REQ-DSL-013, REQ-ARCH-002).
 pub mod actions;
+/// The public engine API facade: `IRulesEngine` and `RulesEngine`, a synchronous state-transition library with no I/O (REQ-API-001, REQ-API-002, REQ-ARCH-000).
+pub mod api;
 /// Casting a spell and activating an ability, steps 0-5: checkpoint, announce, modes, costs, targets, division and the legality check, with rollback (REQ-CAST-001).
 pub mod casting;
 /// The choice protocol: pending choice requests, responses, generation from choice specs, validation and deterministic suspend/resume (REQ-NET-003, REQ-DSL-011).
