@@ -1,0 +1,261 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Unit tests of the recording engine wrapper (REQ-API-005).
+
+use std::collections::BTreeMap;
+
+use super::test_support::{
+    BLUE, GREEN, P1, P2, RED, changed, config, defs, engine, play, recorder, scripted,
+};
+use super::{ReplayAction, ReplayError, ReplayRecorder, format_hash};
+use crate::api::{
+    ApiError, CardDatabaseArtifact, IRulesEngine, MatchSessionId, PlayerAction,
+    PriorityYieldConfig, RulesEngine, Viewer, YieldPoint,
+};
+use crate::choice::{ChoiceResponse, RequestId};
+use crate::format::TimeoutPolicy;
+
+/// REQ-API-005: a scripted game through the recorder gives exactly the results, pending
+/// choices, views and `serialize_state` bytes of the bare engine.
+#[test]
+fn req_api_005_recorder_is_transparent() {
+    let mut bare = engine();
+    let mut rec = recorder();
+    assert_eq!(rec.engine_info(), bare.engine_info());
+    let cfg = config(TimeoutPolicy::AutoPassThenDefaultChoice);
+    assert_eq!(
+        rec.validate_deck(&cfg.decks[0], &cfg.format),
+        bare.validate_deck(&cfg.decks[0], &cfg.format)
+    );
+    let a = bare.create_match(cfg.clone(), 11).expect("match");
+    let b = rec.create_match(cfg, 11).expect("match");
+    assert_eq!(a, b);
+    for _ in 0..40 {
+        let Some((player, action)) = scripted(&bare, a) else {
+            break;
+        };
+        assert_eq!(rec.get_pending_choice(b), bare.get_pending_choice(a));
+        let x = bare.submit_action(a, player, action.clone());
+        let y = rec.submit_action(b, player, action);
+        assert_eq!(x, y);
+    }
+    let x = bare.submit_timeout(a, P1);
+    assert_eq!(rec.submit_timeout(b, P1), x);
+    let x = bare.submit_timeout(a, P2);
+    assert_eq!(rec.submit_timeout(b, P2), x);
+    assert_eq!(rec.serialize_state(b), bare.serialize_state(a));
+    assert_eq!(rec.get_omniscient_state(b), bare.get_omniscient_state(a));
+    for viewer in [Viewer::Player(P1), Viewer::Player(P2), Viewer::Spectator] {
+        assert_eq!(
+            rec.get_player_view(b, viewer),
+            bare.get_player_view(a, viewer)
+        );
+    }
+    assert_eq!(rec.concede(b, P1), bare.concede(a, P1));
+    assert_eq!(rec.concede(b, P1), bare.concede(a, P1));
+    let payload = bare.serialize_state(a).expect("bytes");
+    assert_eq!(
+        rec.deserialize_state(&payload),
+        bare.deserialize_state(&payload)
+    );
+    assert_eq!(
+        rec.deserialize_state(b"junk"),
+        bare.deserialize_state(b"junk")
+    );
+    assert_eq!(rec.engine().coverage(), bare.coverage());
+    let inner: RulesEngine = rec.into_inner();
+    assert_eq!(inner.serialize_state(b), bare.serialize_state(a));
+}
+
+/// REQ-API-005: refused calls, yields and views are not recorded; accepted answers, timeouts
+/// and concessions are, each with the state hash after it.
+#[test]
+fn req_api_005_recorder_records_accepted_calls_only() {
+    let mut rec = recorder();
+    let id = rec
+        .create_match(config(TimeoutPolicy::AutoPassThenDefaultChoice), 5)
+        .expect("match");
+    let start = rec.export_replay_log(id).expect("export");
+    assert!(start.actions.is_empty());
+    assert_eq!(
+        start.state_hashes,
+        [rec.get_omniscient_state(id).expect("state").state_hash]
+    );
+    // Refused: a stale request, an unknown player, the wrong chooser.
+    let pending = rec.get_pending_choice(id).expect("ok").expect("pending");
+    let stale = PlayerAction::Respond {
+        request_id: RequestId::new(pending.request_id.get() + 1),
+        response: ChoiceResponse::PassPriority,
+    };
+    assert_eq!(
+        rec.submit_action(id, pending.chooser, stale),
+        Err(ApiError::StaleRequest)
+    );
+    assert!(
+        rec.submit_timeout(id, crate::api::PlayerId::new(9))
+            .is_err()
+    );
+    assert!(
+        rec.set_player_yields(
+            id,
+            P1,
+            PriorityYieldConfig {
+                auto_pass_until: Some(YieldPoint::EndOfTurn)
+            }
+        )
+        .is_ok()
+    );
+    let _ = rec.get_player_view(id, Viewer::Spectator);
+    assert_eq!(rec.export_replay_log(id).expect("export"), start);
+    // Accepted: one scripted answer, one timeout, one concession.
+    let (player, action) = scripted(&rec, id).expect("pending");
+    let PlayerAction::Respond {
+        request_id,
+        response,
+    } = action.clone();
+    rec.submit_action(id, player, action).expect("answer");
+    let h1 = rec.get_omniscient_state(id).expect("state").state_hash;
+    let chooser = rec
+        .get_pending_choice(id)
+        .expect("ok")
+        .expect("pending")
+        .chooser;
+    rec.submit_timeout(id, chooser).expect("timeout");
+    let h2 = rec.get_omniscient_state(id).expect("state").state_hash;
+    rec.concede(id, P2).expect("concede");
+    let h3 = rec.get_omniscient_state(id).expect("state").state_hash;
+    assert_eq!(rec.concede(id, P1), Err(ApiError::GameOver));
+    let log = rec
+        .export_replay_log(id)
+        .expect("export of a finished game");
+    assert_eq!(
+        log.actions,
+        [
+            ReplayAction::Respond {
+                player,
+                request_id,
+                response
+            },
+            ReplayAction::Timeout { player: chooser },
+            ReplayAction::Concede { player: P2 },
+        ]
+    );
+    assert_eq!(
+        log.state_hashes,
+        [start.state_hashes[0].clone(), h1, h2, h3]
+    );
+    assert_eq!(log.final_state_hash(), log.state_hashes[3]);
+    // A failed create_match records nothing.
+    let mut bad = config(TimeoutPolicy::AutoPass);
+    bad.decks.pop();
+    assert!(rec.create_match(bad, 1).is_err());
+    assert_eq!(
+        rec.export_replay_log(MatchSessionId(2)),
+        Err(ReplayError::NotRecorded)
+    );
+}
+
+/// REQ-API-005: the header equals `engine_info()`, the format and its hash, the seed, decks and
+/// starting player; the definition map covers the main decks only.
+#[test]
+fn req_api_005_recorder_header() {
+    let mut rec = recorder();
+    let cfg = config(TimeoutPolicy::AutoPass);
+    let id = rec.create_match(cfg.clone(), 99).expect("match");
+    play(&mut rec, id, 3);
+    let log = rec.export_replay_log(id).expect("export");
+    let info = rec.engine_info();
+    assert_eq!(log.header.engine_version, info.engine_version);
+    assert_eq!(log.header.rules_baseline, info.rules_baseline);
+    assert_eq!(log.header.dsl_schema_version, info.dsl_schema_version);
+    assert_eq!(log.header.prng_algorithm_id, info.prng_algorithm_id);
+    assert_eq!(log.header.format, cfg.format);
+    assert_eq!(
+        log.header.format_hash,
+        format_hash(&cfg.format).expect("hash")
+    );
+    assert!(!log.header.sandboxed);
+    assert_eq!(log.seed, 99);
+    assert_eq!(log.decks, cfg.decks);
+    assert_eq!(log.starting_player, Some(P1));
+    let expected: BTreeMap<String, String> = defs()
+        .into_iter()
+        .filter(|d| d.card_def_id == GREEN || d.card_def_id == RED)
+        .map(|d| (d.card_def_id, d.definition_hash))
+        .collect();
+    assert_eq!(log.header.definition_hashes, expected);
+    assert!(!log.header.definition_hashes.contains_key(BLUE));
+    assert_eq!(log.state_hashes.len(), log.actions.len() + 1);
+}
+
+/// REQ-API-005: sessions the recorder did not see created are `NotRecorded`.
+#[test]
+fn req_api_005_recorder_not_recorded() {
+    let mut rec = recorder();
+    assert_eq!(
+        rec.export_replay_log(MatchSessionId(1)),
+        Err(ReplayError::NotRecorded)
+    );
+    let id = rec
+        .create_match(config(TimeoutPolicy::AutoPass), 3)
+        .expect("match");
+    let payload = rec.serialize_state(id).expect("bytes");
+    let restored = rec.deserialize_state(&payload).expect("restored");
+    assert_ne!(restored, id);
+    assert_eq!(
+        rec.export_replay_log(restored),
+        Err(ReplayError::NotRecorded)
+    );
+    assert!(rec.export_replay_log(id).is_ok());
+}
+
+/// REQ-API-005: definitions registered before wrapping need `with_definitions`; without them
+/// the export is `MissingDefinition`. A database registration is remembered too, and a
+/// refused definition is not.
+#[test]
+fn req_api_005_recorder_definitions() {
+    let cfg = config(TimeoutPolicy::AutoPass);
+    // Registered on the bare engine, unknown to the recorder.
+    let mut rec = ReplayRecorder::new(engine());
+    let id = rec.create_match(cfg.clone(), 1).expect("match");
+    assert_eq!(
+        rec.export_replay_log(id),
+        Err(ReplayError::MissingDefinition(GREEN.to_owned()))
+    );
+    // Declared with with_definitions.
+    let mut rec = ReplayRecorder::with_definitions(engine(), &defs());
+    let id = rec.create_match(cfg.clone(), 1).expect("match");
+    let log = rec.export_replay_log(id).expect("export");
+    assert_eq!(log.header.definition_hashes.len(), 2);
+    // Through register_card_database, with a refused changed duplicate after the original.
+    let mut rec = ReplayRecorder::new(RulesEngine::new());
+    let mut cards = defs();
+    cards.push(changed(GREEN));
+    let report = rec.register_card_database(CardDatabaseArtifact {
+        database_version: "v1".to_owned(),
+        cards,
+    });
+    assert_eq!(report.rejected.len(), 1);
+    assert!(rec.engine_info().card_coverage.database_loaded);
+    let id = rec.create_match(cfg.clone(), 1).expect("match");
+    let log = rec.export_replay_log(id).expect("export");
+    let green = defs()
+        .into_iter()
+        .find(|d| d.card_def_id == GREEN)
+        .expect("fixture");
+    assert_eq!(log.header.definition_hashes[GREEN], green.definition_hash);
+    // A changed definition submitted first (with a tampered one before it) is the one kept.
+    let mut rec = ReplayRecorder::new(RulesEngine::new());
+    let mut tampered = changed(GREEN);
+    tampered.definition_hash = "0".repeat(64);
+    let first = changed(GREEN);
+    let mut cards = vec![tampered, first.clone()];
+    cards.extend(defs());
+    let report = rec.register_card_definitions(cards);
+    assert_eq!(report.rejected.len(), 2, "{report:?}");
+    let id = rec.create_match(cfg, 1).expect("match");
+    let log = rec.export_replay_log(id).expect("export");
+    assert_eq!(log.header.definition_hashes[GREEN], first.definition_hash);
+}

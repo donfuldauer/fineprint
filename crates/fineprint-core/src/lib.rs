@@ -48,6 +48,8 @@ pub mod objects;
 pub mod permanent;
 /// The replacement and prevention bus: collection, precedence tiers, choice, shields, child events (REQ-EVENT-001).
 pub mod replacement;
+/// Replay logs: the `.fpreplay` format and header, the recording engine wrapper, drift detection and strict replay, and the golden-replay harness (REQ-API-005).
+pub mod replay;
 /// Resolution of the top object of the stack: target and intervening-if rechecks, instructions and the final step (REQ-CAST-002).
 pub mod resolve;
 /// State-based actions: the data-driven registry of CR 704.5a-704.5i and the simultaneous check-and-perform pass (REQ-SBA-001).

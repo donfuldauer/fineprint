@@ -5,7 +5,8 @@
 //! Repository automation for Fine Print.
 //!
 //! Commands: `coverage [--input <file>]`, `guard <headers|card-data|card-branch|all>`,
-//! `cr <fetch|index|check>` and `pzl [--cards <dir>] <path>...`.
+//! `cr <fetch|index|check>`, `pzl [--cards <dir>] <path>...` and
+//! `golden <record|check> [options]` (replay logs, REQ-API-005).
 //! Run as `cargo xtask <command>` (alias in `.cargo/config.toml`).
 
 // non-rules crate: REQ-CORE-006 applies to the rules crates only
@@ -14,12 +15,13 @@
 
 mod coverage;
 mod cr;
+mod golden;
 mod guard;
 mod pzl;
 
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask <command>\n  coverage [--input <llvm-cov-summary.json>]\n  guard <headers|card-data|card-branch|all>\n  cr <fetch|index|check> [options]\n  pzl [--cards <dir>] <path.pzl|dir>...";
+const USAGE: &str = "usage: cargo xtask <command>\n  coverage [--input <llvm-cov-summary.json>]\n  guard <headers|card-data|card-branch|all>\n  cr <fetch|index|check> [options]\n  pzl [--cards <dir>] <path.pzl|dir>...\n  golden record [--cards <dir>] --out <dir> <seed>...\n  golden check [--cards <dir>] [--runs <n>] <path.fpreplay|dir>...";
 
 /// Dispatch a command line (without the program name) and return the exit code.
 fn dispatch(args: &[String]) -> u8 {
@@ -28,6 +30,7 @@ fn dispatch(args: &[String]) -> u8 {
         Some((cmd, rest)) if cmd == "guard" => guard::run(rest),
         Some((cmd, rest)) if cmd == "cr" => cr::run(rest),
         Some((cmd, rest)) if cmd == "pzl" => pzl::run(rest),
+        Some((cmd, rest)) if cmd == "golden" => golden::run(rest),
         _ => {
             eprintln!("{USAGE}");
             2
@@ -44,8 +47,8 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
-    /// REQ-NFR-008, REQ-TEST-001: unknown or missing commands, and `pzl` without a path or with
-    /// an unreadable path, exit 2.
+    /// REQ-NFR-008, REQ-TEST-001, REQ-API-005: unknown or missing commands, `pzl` without a path
+    /// or with an unreadable path, and `golden` without a valid subcommand, exit 2.
     #[test]
     fn req_nfr_008_dispatch_usage() {
         assert_eq!(dispatch(&[]), 2);
@@ -59,5 +62,7 @@ mod tests {
             dispatch(&["pzl".to_string(), "/nonexistent/xtask-pzl".to_string()]),
             2
         );
+        assert_eq!(dispatch(&["golden".to_string()]), 2);
+        assert_eq!(dispatch(&["golden".to_string(), "nope".to_string()]), 2);
     }
 }

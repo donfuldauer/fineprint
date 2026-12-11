@@ -583,3 +583,21 @@ Why: REQ-NET-004 (an ordered array of redacted `EngineDomainEvent`s, `RulesTrace
 REQ-NET-001 (event deltas redacted per viewer with the projection V), REQ-CORE-004; issue #81 deliverables.
 Consumers affected: none today. A follow-up unit wires per-viewer events into `StepResult` (a change to the
 FP-077 contract, to be requested separately); the FFI, .NET and WebAssembly bindings wrap the events later.
+
+## CR-023 — IRulesEngine (SRS 13.2): export_replay_log and load_replay_log (REQ-API-005)
+Requested by: #83 FP-081   Kind: additive for callers   Status: open (owner FP-077 #79)
+Change: two methods appended to `fineprint_core::api::IRulesEngine`, implemented on `RulesEngine`, with the
+signatures and semantics of the replay module's free-standing versions (`fineprint_core::replay`):
+`fn export_replay_log(&self, session: MatchSessionId) -> Result<ReplayLog, ReplayError>` (`exportReplayLog`; as
+`ReplayRecorder::export_replay_log`: the SRS 13.5 header, seed, decks, starting player, every accepted action and
+the omniscient state hash after each; `NotRecorded`, `MissingDefinition`) and
+`fn load_replay_log(&mut self, log: &ReplayLog, database: &[CardDefinitionDSL], up_to_action_index: Option<usize>) -> Result<ReplayLoadResult, ReplayError>`
+(`loadReplayLog`; as `replay::load_replay_log`: drift report, strict replay only on the exact pinned database,
+`up_to_action_index` = the number of actions to apply). No existing method, type, hash or session format
+changes. Until applied, hosts wrap an engine in `ReplayRecorder` and call `replay::load_replay_log`.
+Why: REQ-API-005 and SRS 13.2 list `exportReplayLog` and `loadReplayLog` on the engine interface; this unit
+does not own `api/` (R1, R2), so it delivered them in `replay/` (docs/DECISIONS.md "#83 FP-081 — A recording
+wrapper instead of trait methods").
+Consumers affected: `api/engine.rs` (trait and `RulesEngine`; the engine records actions and checkpoints
+natively or through the replay module), any other `IRulesEngine` implementor (`ReplayRecorder` delegates or
+answers from its recording), and the FFI, .NET and WebAssembly bindings, which wrap the methods later.

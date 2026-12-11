@@ -62,7 +62,7 @@ itself is the set of GitHub issues labelled `work-unit` (milestones M1-M3). Proc
 | `fineprint-wasm` | `crates/fineprint-wasm` | WebAssembly binding | core |
 | `fineprint-bot` | `crates/fineprint-bot` | reference bots | core |
 | `fineprint-cli` | `clients/cli` | terminal client (library stub now) | core, ingest, bot |
-| `xtask` | `xtask` | repository automation (binary) | core (only for `cargo xtask pzl`, which runs scenarios on the engine: docs/DECISIONS.md "#51 FP-049 — The runner command lives in xtask") |
+| `xtask` | `xtask` | repository automation (binary) | core (only for `cargo xtask pzl`, which runs scenarios on the engine: docs/DECISIONS.md "#51 FP-049 — The runner command lives in xtask", and `cargo xtask golden`, which records and replays games on the engine: #83 FP-081) |
 
 Dependency direction is downward only: base, dsl, core, then bindings and tools. The rules
 crates are base, dsl and core: no floats, no `HashMap`/`HashSet` (REQ-CORE-006, enforced by
@@ -118,7 +118,7 @@ the first issue that needs it.
 | `scenario/` | the `.pzl` scenario format: the defensive loader (`parse_scenario`), the runner (`run_scenario`, `evaluate_assertions`), the `ScenarioHost` seam and the reference host `StateHost` (#51 FP-049; see "`.pzl` scenarios" below) |
 | `api/` | the public engine facade; created by the first issue that needs it |
 | `view/` | redacted player and spectator views, the omniscient state and their SRS 15.2 wire schema (JSON, MessagePack): `Viewer`, `ViewSource`, `project_view`, `omniscient_state` (#80 FP-078; see "Wire protocol and redacted views" below) |
-| `replay/` | replay recording and playback; created by the first issue that needs it |
+| `replay/` | replay logs: the `.fpreplay` format (`ReplayLog`, `ReplayHeader`, `ReplayAction`, `encode` / `decode`, `format_hash`), the recording wrapper `ReplayRecorder` (`export_replay_log`), drift detection and strict replay (`load_replay_log`, `DriftReport`) and the golden harness (`replay::golden`: `record_scripted_game`, `check_golden`) (#83 FP-081; see "Replay logs" below) |
 | `sandbox/` | what-if evaluation; created by the first issue that needs it |
 | `fork/` | state forking; created by the first issue that needs it |
 | `support/` | support-report data; created by the first issue that needs it |
@@ -159,6 +159,66 @@ Deferred keywords (`DEFERRED_KEYWORDS`, `deferred_keyword(id)`):
 A keyword with no macro that is listed as deferred makes a card UNSUPPORTED (SRS REQ-ING-005);
 expanding it gives `KeywordError::UnknownKeyword`. `docs/cr-citations.json` must contain every
 macro's `cr_ref` and `cr_rules`: run `cargo xtask cr index`, then `cargo xtask cr check`.
+
+### Replay logs (#83 FP-081)
+
+`crates/fineprint-core/src/replay/` implements REQ-API-005 (SRS 13.2 `exportReplayLog` /
+`loadReplayLog`, SRS 13.5 drift). It does no I/O; the host reads and writes `.fpreplay` files.
+
+**Byte layout (format version 1).** `body ++ sha256(body)`: one MessagePack value
+(`rmp_serde::to_vec_named`, structs as maps, camelCase member names, no floats, no hash-ordered
+containers) followed by a 32-byte SHA-256 trailer (the session-envelope framing of FP-077 with its
+own magic). Body members, in order: `magic` (`fineprint.replay`), `formatVersion` (1), `header`,
+`seed`, `decks`, `startingPlayer` (raw id or nil), `actions`, `stateHashes`. Actions are
+externally tagged: `{"respond": {"player", "requestId", "response"}}`, `{"concede": {"player"}}`,
+`{"timeout": {"player"}}`; `response` mirrors every `ChoiceResponse` variant (camelCase variant
+and member names, unit variants as plain strings, ids as raw `u64`). `stateHashes` has
+`actions + 1` entries: the omniscient `stateHash` (`0x` + 64 lowercase hex) right after
+`create_match` and after every action.
+
+**Header** (SRS 13.5): `engineVersion`, `rulesBaseline`, `dslSchemaVersion`, `prngAlgorithmId`
+(from `engine_info()`), the full `format` and its `formatHash` (`sha256:` + hex SHA-256 of the
+RFC 8785 canonical JSON of the `FormatConfig`), `definitionHashes` (`cardDefId ->
+definitionHash`, copied verbatim, of every card definition instantiated in the match) and
+`sandboxed` (from the omniscient state).
+
+**Decoder** (`ReplayLog::decode`, untrusted input, R12), in this order: more than
+`MAX_REPLAY_BYTES` (64 MiB) is `TooLarge`; under 33 bytes or a trailer mismatch is `Malformed`;
+a body that is not a map whose `magic` is `fineprint.replay` is `Malformed`; another
+`formatVersion` is `UnsupportedVersion(v)` (probed before the full schema); then the strict decode
+(unknown, missing or mistyped members, trailing bytes: `Malformed`) and the structural checks (at
+most `MAX_ACTIONS` actions, `actions + 1` well-formed state hashes, a well-formed `formatHash`,
+non-empty definition ids and hashes). Declared lengths never drive allocation and MessagePack
+nesting is capped at 32; it never panics. `encode` applies the same structural checks and is
+deterministic; `decode(encode(x)) == x`. Whether `formatHash` matches `format` is drift, not
+malformedness.
+
+**Recorder.** `ReplayRecorder<E: IRulesEngine>` implements `IRulesEngine` by delegating every
+method and returning the inner result unchanged. It records each session created through it:
+`create_match` (configuration, seed, hash 0), and every `submit_action` (`respond`, every pass
+included), `concede` and `submit_timeout` that succeeds, with the hash after it; a refused call
+records nothing; `set_player_yields` is never recorded. It remembers the `definitionHash` of every
+definition registered through it (`with_definitions` declares definitions registered before
+wrapping). `export_replay_log(session)` works for finished games too; `NotRecorded` for a session
+it did not see created, `MissingDefinition(id)` for a deck card it never saw registered.
+
+**`load_replay_log(engine, log, database, up_to)`.** Checks the structural invariants
+(`Malformed`), then `up_to` (`None`: every action; `Some(n)`: exactly the first `n`, `0` = only
+the created match; `n > actions` is `IndexOutOfRange`, checked before drift), then drift: entries
+`EngineVersion`, `RulesBaseline`, `DslSchemaVersion`, `PrngAlgorithm`, `FormatHash`, then
+`DefinitionChanged` / `DefinitionMissing` ascending by `cardDefId` (database definitions the log
+does not name are not drift). Any drift returns the report with `session: None` and leaves the
+engine untouched. There is no non-strict mode: strict replay runs only on the exact pinned
+database. Otherwise it registers the database (`DatabaseRejected`), creates the match (`Api`),
+applies the actions (`ActionRejected { index }`) and compares every checkpoint
+(`Diverged { applied }`). A failed replay leaves its half-replayed session in the engine (the
+trait has no delete).
+
+**Limitations.** The definition map covers the main decks only (sideboards are not instantiated;
+conjured cards and tokens do not exist yet). `sandboxed` is always false (no sandbox commands
+exist yet). Sessions made by `deserialize_state` cannot be recorded. `exportReplayLog` and
+`loadReplayLog` are not `IRulesEngine` methods yet: requested as CR-023 in
+`contracts/CHANGE_REQUESTS.md`. The golden corpus and its CI jobs land with #106 FP-104.
 
 ## Wire protocol and redacted views (#80 FP-078)
 
@@ -482,6 +542,24 @@ every scenario passed (one summary line on stdout), 1 a scenario failed an asser
 error or did not parse, 2 usage or I/O error (no path, an unreadable path, a path with no `.pzl`
 file, an unreadable or invalid card library).
 
+## Golden replays
+
+### Command
+
+`cargo xtask golden record [--cards <dir>] --out <dir> <seed>...` plays, for each seed, the
+scripted pass-only game of `replay::golden::record_scripted_game` with every `*.json` card under
+`--cards` (default `tests/fixtures/cards` under the workspace root, sorted by path) and writes
+`<out>/pass_seed_<seed>.fpreplay` (creating `<out>`), printing `WROTE <file>`.
+`cargo xtask golden check [--cards <dir>] [--runs <n>] <path.fpreplay|dir>...` replays each file
+(or every `*.fpreplay` under a directory, recursive, sorted by path) `--runs` times (default 10) on
+fresh engines and requires the recorded final state hash every time; it prints `PASS <file>` or
+`FAIL <file>` on stdout, for a failure `<file>: <error>` on stderr, then a summary line. Exit
+codes: 0 every file passed (or every replay was written), 1 a file failed (malformed, drift,
+diverged) or a recording failed, 2 usage or I/O error (no subcommand, an unknown option, no seed
+or no path, a seed that is not a `u64`, `--runs` not a positive integer, an unreadable path, a
+path with no `.fpreplay` file, an unreadable or invalid card library, an unwritable `--out`).
+Files are read with a size bound. No golden corpus is committed yet (#106 FP-104).
+
 ## Commands
 
 Available now:
@@ -507,6 +585,10 @@ cargo xtask cr check [--cache <dir>] [--root <dir>] [--index <file>]
                                      # fail on a cited rule missing from the CR, not indexed, or with changed text
 cargo xtask pzl [--cards <dir>] <path.pzl|dir>...
                                      # run .pzl scenarios on the reference host (see ".pzl scenarios")
+cargo xtask golden record [--cards <dir>] --out <dir> <seed>...
+                                     # record scripted games as .fpreplay files (see "Golden replays")
+cargo xtask golden check [--cards <dir>] [--runs <n>] <path.fpreplay|dir>...
+                                     # replay .fpreplay files on fresh engines; identical final hash required
 cargo run --locked -p fineprint-ingest -- vocab --cr cr-cache/rules.txt
                                      # regenerate crates/fineprint-dsl/data/vocab.json (RulesVocabulary, #15 FP-014)
 cargo run --locked -p fineprint-ingest -- vocab --cr cr-cache/rules.txt --check
@@ -546,9 +628,9 @@ never line numbers.
 
 Environment: none needed. `RUSTFLAGS="-D warnings"` is optional; `CARGO_TERM_COLOR=never` for
 logs. xtask is run as `cargo xtask <command>` (alias in `.cargo/config.toml`);
-`cargo run -p xtask -- <command>` is equivalent. xtask uses the standard library only (apart from `pzl`) and takes
+`cargo run -p xtask -- <command>` is equivalent. xtask uses the standard library only (apart from `pzl` and `golden`) and takes
 its file list from `git ls-files`, so new files must be `git add`ed to be checked (`pzl` is
-the exception: it links `fineprint-core` and reads the paths it is given). Exit codes: 0
+the exception, as is `golden`: they link `fineprint-core` and read the paths they are given). Exit codes: 0
 success (one summary line on stdout), 1 violations (`path:line: message` per line on stderr),
 2 usage or input error.
 
@@ -610,7 +692,9 @@ Lands later:
 
 - `cargo run -p xtask -- check-paths`: not delivered by #4 FP-003 (its guards are the three
   above); a path check lands only if a later issue asks for it.
-- Replay and golden-hash verification: lands with #83 FP-081 and #106 FP-104.
+- Replay and golden-hash verification: the replay format, the recorder, drift detection and
+  `cargo xtask golden` landed with #83 FP-081; the golden corpus and its CI jobs land with
+  #106 FP-104.
 - Benchmarks beyond the layer recompute benchmark (#36 FP-035): land with #120 FP-118. Fuzzer: lands with #119 FP-117.
 - Toolchain CLI `fineprint-ingest`: the binary and its `vocab` subcommand landed with #15 FP-014
   and `fetch`/`import` (the Scryfall bulk import) with #87 FP-085; the card-database commands
