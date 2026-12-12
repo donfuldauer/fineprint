@@ -248,6 +248,15 @@ fn verdict(t: &Tally) {
     );
 }
 
+/// REQ-API-004, REQ-CORE-004: S7/S8 noninterference over random worlds 1001-1050, every P,
+/// both list modes, three variants; mutation check included.
+#[test]
+fn req_api_004_noninterference_worlds_1001_1050() {
+    let mut t = Tally::default();
+    run(1001..=1050, &mut t);
+    verdict(&t);
+}
+
 /// REQ-API-004, REQ-CORE-004: noninterference, worlds 1051-1100.
 #[test]
 fn req_api_004_noninterference_worlds_1051_1100() {
