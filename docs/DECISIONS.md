@@ -16378,3 +16378,16 @@ The frozen `state_hash` layout is untouched (the "#18 FP-017 — Full state hash
 **Decision.** `PermanentMutation::SetTransformed`, `Meld` and `Merge` return `SandboxError::Unsupported`: the components hold no transformed/converted state (it lives behind the `effects::StateHost` trait), no melded pair and no merged permanent (`permanent` and `zones` list merged permanents as out of scope). A command containing one changes nothing. They become follow-up work once those states exist as components.
 **Rationale.** The brief: a mutation with no representation is `Unsupported`, reported as a gap.
 **Alternatives.** Emulating them with designations (rejected: invents a representation other units would not read).
+
+## #84 FP-082 — Independent Tester judgement calls
+
+**Decision.** The black-box spec tests (`tests/spec_sandbox_*.rs`) check the snapshot count only
+right after `record_tick`, so the executor may take its own pre-call snapshot inside `execute`.
+They require a restore before the single settle of a successful rewind but not exactly one restore,
+since a failure rollback may add one. They check "store unchanged" through `snapshots_held` and a
+later rewind, not by reading the store. A failed rewind must not reach `apply` or the settle. The
+absence of an API that clears the `sandboxed` flag is checked by behaviour only (the `s3_*` tests).
+**Rationale.** These follow from the brief's E1-E6 without fixing internal call counts the brief
+leaves open.
+**Alternatives.** Asserting exact snapshot and restore counts, which would pin implementation
+details the brief does not state.
