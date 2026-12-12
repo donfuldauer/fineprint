@@ -22,6 +22,8 @@ pub mod designations;
 pub mod effects;
 /// Game events, execution primitives, the executed-event log and the history ledger (REQ-EVENT-001, REQ-DSL-003).
 pub mod events;
+/// Determinized forking: a deep copy, or a copy in which everything one player cannot know is resampled consistently with what they observed, reseeded from the fork salt (REQ-API-004, REQ-CORE-004).
+pub mod fork;
 /// Match configuration: FormatConfig, versioned ban-list references, constructed presets and deck validation (REQ-FMT-001, REQ-ING-008, REQ-FMT-004).
 pub mod format;
 /// The DSL interpreter's expression layer: references, selectors, predicates and integer value expressions (REQ-DSL-003, REQ-ARCH-002).
