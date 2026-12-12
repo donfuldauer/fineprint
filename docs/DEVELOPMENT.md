@@ -120,7 +120,7 @@ the first issue that needs it.
 | `view/` | redacted player and spectator views, the omniscient state and their SRS 15.2 wire schema (JSON, MessagePack): `Viewer`, `ViewSource`, `project_view`, `omniscient_state` (#80 FP-078; see "Wire protocol and redacted views" below) |
 | `replay/` | replay logs: the `.fpreplay` format (`ReplayLog`, `ReplayHeader`, `ReplayAction`, `encode` / `decode`, `format_hash`), the recording wrapper `ReplayRecorder` (`export_replay_log`), drift detection and strict replay (`load_replay_log`, `DriftReport`) and the golden harness (`replay::golden`: `record_scripted_game`, `check_golden`) (#83 FP-081; see "Replay logs" below) |
 | `sandbox/` | sandbox commands (REQ-API-003, SRS 13.3): the `SandboxCommand` set (eight groups), `SandboxRequest` with `run_sba_and_triggers_after`, the `SandboxHost` seam, the executor `SandboxMode` (sticky `sandboxed` flag, all-or-nothing commands, `RewindToSnapshot` through `txn::SnapshotStore`) and the reference host `StateSandboxHost` (#84 FP-082; see "Sandbox commands" below) |
-| `fork/` | state forking; created by the first issue that needs it |
+| `fork/` | determinized forking (REQ-API-004, SRS 13.4): `ForkComponents`, `ForkRequest`, `ForkContext` with `UnknownCardPrior`, `ForkError`, `fork_components` (plain deep copy, or a copy resampled for one player with the PRNG reseeded from the fork salt; LKI records of resampled cards dropped) (#85 FP-083; see "Determinized forking" below) |
 | `support/` | support-report data; created by the first issue that needs it |
 | `format/` | shared formatting helpers; created by the first issue that needs it |
 
@@ -245,6 +245,37 @@ engine-level tooling, not a CR procedure (SRS 2.5), and cites no rule.
 - **Not wired yet.** `IRulesEngine::execute_sandbox_command`, the `sandboxed` member of the view
   and the replay header, and the FormatConfig gate are the follow-up (CR-024 in
   `contracts/CHANGE_REQUESTS.md`).
+
+### Determinized forking (#85 FP-083)
+
+`crates/fineprint-core/src/fork/` implements SRS 13.4 (REQ-API-004) over the engine's public
+components. It is engine-level tooling, not a CR procedure, and cites no rule. The module
+documentation is the specification.
+
+- **API.** `fork_components(&ForkComponents, &ForkRequest, &ForkContext) -> Result<ForkComponents,
+  ForkError>`, pure (the parent is borrowed; an error changes nothing). `ForkComponents` holds the
+  game state, zones and id generator, permanents, Memory, LKI, event state, knowledge and `defs`
+  (`CardId` to `CardDefinitionDSL`). `ForkRequest { determinize_for, fork_salt }` defaults to a
+  plain fork with salt 0.
+- **Plain fork.** `determinize_for == None` returns `parent.clone()` exactly; the PRNG is not
+  reseeded.
+- **Determinized fork for P.** Objects P cannot identify (`Knowledge::can_identify`) are unknown
+  slots. Per owner, the list source is the exact deck list (P's own, or any owner's when
+  `deck_lists_open`) or the host `UnknownCardPrior`; minus P's identified cards it gives the
+  constrained multiset. The PRNG is reseeded with `Pcg64Dxsm::fork(fork_salt)`; identities are
+  drawn by rejection sampling (sequential draws without replacement, owner then object id
+  ascending, budget `FORK_SAMPLE_ATTEMPTS` = 64), then free library objects (positions P does not
+  know) are sorted by id and shuffled into the free indices. P's knowledge and view are unchanged;
+  other viewers lose their position entries for permuted libraries.
+- **No leak.** The output never depends on the true definitions of unknown slots or the parent
+  order of free library objects (property tests over 256 random worlds in
+  `src/fork/property_tests.rs`). LKI records of resampled cards are dropped from the fork with
+  `LkiStore::retain` (records of cards P identifies are kept exactly); a consistent context
+  never fails on LKI (see `docs/DECISIONS.md`, "#85 FP-083 — LKI of resampled cards is dropped
+  via LkiStore::retain").
+- **Not wired yet.** `IRulesEngine::fork_match` (`forkMatch`) and its prerequisites (knowledge
+  tracked by the facade, a state-rooted forked session, a way to supply the prior) are the
+  follow-up (CR-025 in `contracts/CHANGE_REQUESTS.md`).
 
 ## Wire protocol and redacted views (#80 FP-078)
 

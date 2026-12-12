@@ -16391,3 +16391,63 @@ absence of an API that clears the `sandboxed` flag is checked by behaviour only 
 leaves open.
 **Alternatives.** Asserting exact snapshot and restore counts, which would pin implementation
 details the brief does not state.
+
+## #85 FP-083 — A component-level fork instead of facade wiring
+
+**Decision.** Determinized forking is delivered as `fineprint_core::fork::fork_components` over a public component struct `ForkComponents` (game state, zones, id generator, permanents, Memory, LKI, event state, knowledge, `defs`), modelled on `sandbox::SandboxComponents`. `IRulesEngine::fork_match` is requested as CR-025 with its prerequisites (knowledge tracking in the facade, a state-rooted forked session, a way to pass the prior, the deck-list source, an LKI removal API).
+**Rationale.** The brief keeps `api/` out of scope; the facade tracks no `Knowledge` and re-executes sessions from the true decks, so a determinized state cannot be a facade session yet. The procedure can be specified, tested and frozen now.
+**Alternatives.** Wiring `fork_match` into `api/` (out of owned paths; also blocked by the missing knowledge tracking); a plain-clone-only `fork_match` (would ignore `determinizeFor`).
+
+## #85 FP-083 — Owner-partitioned list sources and the prior
+
+**Decision.** Sampling is partitioned by owner (ownership is public). For an owner O with unknown slots the source is `ctx.deck_lists[O]` when O is the fork's player or `deck_lists_open` (an exact list; absent: `MissingDeckList`), otherwise `ctx.prior.lists[O]` (`UnknownCardPrior`, absent: `MissingPrior`). Lists of owners without unknown slots are not consulted. The constrained multiset is the list minus O's non-token cards the player identifies anywhere (read from `defs` of identified cards only; an identified card without a definition counts for nothing); a negative count is `DeckListMismatch` for an exact list and is clamped at 0 for a prior. Every `cardDefId` of a consulted list must be in `ctx.catalog` (`UnknownCardDef`, first in ascending order); fewer candidates than slots is `PoolTooSmall`. All owners are checked before any draw.
+**Rationale.** SRS 13.4: the sample is consistent with known deck contents when lists are open and with the host prior otherwise; a player's own list is always known to them. A prior is a belief, so identified cards win over it; an exact list that contradicts identified cards is an input error.
+**Alternatives.** A single global pool (would give an opponent's card one of the player's identities); failing on a prior that undercounts identified cards (a prior is not authoritative).
+
+## #85 FP-083 — Rejection sampling, draw order and attempt budget
+
+**Decision.** The forked generator is `parent.game.prng().fork(fork_salt)`. Identities first: owners ascending; each owner's unknown slots in ascending `ObjectId`; a candidate is drawn by sequential sampling without replacement (per slot, `next_bounded(remaining)` over the remaining `cardDefId`s in ascending order weighted by remaining copies; no draw when one distinct `cardDefId` remains). The rejection predicate accepts iff the candidate has exactly k entries, each in the catalog and in the multiset, none over its count. Budget `FORK_SAMPLE_ATTEMPTS` = 64 candidates per owner, then `Unsatisfiable`. Then positions: libraries by owner ascending; with two or more free objects (indices the player has no live position entry for), the free objects are sorted by `ObjectId`, `Pcg64Dxsm::shuffle`d and placed into the free indices top to bottom. The draw scheme is frozen by `fork::tests::golden_sampling_scheme`.
+**Rationale.** Sequential draws without replacement are the hypergeometric "cards from a deck" distribution, need k draws regardless of pool size (no expansion of host-supplied counts), and satisfy the predicate by construction, so the predicate only guards invariants and the first candidate is accepted. Sorting by id before shuffling makes the result independent of the hidden parent order (S7). Skipping forced draws keeps a world with nothing to sample at exactly the reseeded generator (S2).
+**Alternatives.** With-replacement draws plus rejection on multiplicity (acceptance probability collapses for large pools, e.g. about 1e-16 for 40 distinct singletons); shuffling an expanded pool (cost proportional to host counts).
+
+## #85 FP-083 — Component audit (S8)
+
+**Decision.** Component by component: `game` (players, turn, effects, timestamps, ids): no card identity; only the PRNG changes. `zones`/`ids`: records unchanged; only the order of free library objects changes, by same-zone moves that keep every id. `permanents` (status, designations, control, attachments, combat): no identity; unchanged. `memories` (choices, persistent choices, spell history, linked store, link sources): announced values and generic rule identifiers (REQ-DSL-013), no definition; unchanged. `events` (markers: counters, damage, token and copy marks; executed-event log: ids, zones, amounts; history ledger): no definition; unchanged. `knowledge`: the player's `KnownTo` and position entries unchanged; other viewers' `KnownTo` kept (it names a card whose identity is now the sample, so it cannot contradict it); every viewer's position entries for a permuted library are cleared (`shuffle_library`) and the player's re-established, so no stale entry names a wrong object. `defs`: every unknown slot's card gets the sampled catalog definition. `lki`: an `LkiRecord` holds evaluated characteristics, so a record whose card is an unknown slot would reveal the true identity; `LkiStore` has no removal or filter API and records cannot be rebuilt bit-exactly through `capture_lki_on_move`, so such a fork returns `ForkError::Internal` (fail closed) instead of leaking. This is a BLOCKER for practical use: every zone exit, draws included, captures LKI, so most real game states hit it; CR-025 (e) requests the removal API. An unidentified token is also `Internal` (no deck list entry to sample from); identified tokens are kept and not counted against lists. A live position entry of the player naming an object the player cannot identify is `Internal` (the knowledge API never produces one).
+**Rationale.** S8: anything that could reveal or contradict a true identity must be removed, rebuilt or neutralised, and a component that cannot be made leak-free with its public API must not ship a leak.
+**Alternatives.** Dropping the whole `LkiStore` (breaks S4: LKI of cards the player knows would be lost and rules results would change); keeping the records (a leak); editing `memory/` (not an owned path).
+
+## #85 FP-083 — Default fork salt
+
+**Decision.** `ForkRequest::default()` is a plain fork with `fork_salt` 0, and CR-025's `ForkOptions.fork_salt: Option<u64>` maps `None` to 0.
+**Rationale.** SRS 13.2 makes `forkSalt` optional; 0 is the identity of the XOR in the reseed formula, so an omitted salt reseeds from the parent state alone, reproducibly.
+**Alternatives.** Deriving a salt from the session id or a counter (forks of the same state would differ without the host asking).
+
+## #85 FP-083 — A plain fork is an exact copy
+
+**Decision.** `determinize_for == None` returns `parent.clone()` exactly: the PRNG is not reseeded and `fork_salt` and the context are ignored.
+**Rationale.** SRS 13.2: "Deep copy of S_t. If determinizeFor is set, ... the PRNG is reseeded"; the reseed is conditional on determinization.
+**Alternatives.** Always reseeding (contradicts the SRS wording; a plain fork would diverge from its parent's future).
+
+## #85 FP-083 — Other viewers' knowledge in a fork
+
+**Decision.** Other viewers' `KnownTo` sets are kept unchanged; their position entries are cleared for every library whose free objects were permuted and kept for every other library (nothing moved there). Their knowledge about resampled cards then refers to the sampled identity.
+**Rationale.** The fork is for the player's search; other viewers' identity knowledge is a function of the public history (not of the hidden identities) and stays consistent with the fork, while their position entries in a permuted library would be stale. `Knowledge` has no public API to remove single `KnownTo` entries.
+**Alternatives.** Clearing all other viewers' knowledge (loses consistent information and is not possible per card with the public API); resampling other viewers' knowledge (no model of what they believe).
+
+## #85 FP-083 — Scope of the sampled pools
+
+**Decision.** Pools cover cards in zones only. Cards that ceased to exist or are outside the game are neither slots nor subtracted from lists; tokens are never sampled or subtracted. An exact list therefore may exceed the cards in zones (`|M_O| > k_O`), and a sub-multiset is sampled.
+**Rationale.** The brief: cards that ceased to exist or tokens are out of scope; objects in zones are the only identities a fork can change.
+**Alternatives.** Tracking cards outside the game as known removals (no public knowledge model for them yet).
+
+## #85 FP-083 — Module declaration order in lib.rs
+
+**Decision.** `pub mod fork;` is placed between `events` and `format`, not between `format` and `interp` as the brief's parenthesis suggested.
+**Rationale.** The brief also says to place it alphabetically and keep the file's order convention; "fork" sorts before "format".
+**Alternatives.** After `format` (breaks the alphabetical order of the file).
+
+## #85 FP-083 — LKI of resampled cards is dropped via LkiStore::retain
+
+**Decision.** Option A (Orchestrator decision, R8, final). `memory::LkiStore` gains an additive public method `retain(&mut self, keep: impl FnMut(&LkiRecord) -> bool)` (copy-on-write through `Arc::make_mut`, each record visited once in ascending id order, a store that keeps every record stays pointer-shared with its clones). The determinized fork applies `child.lki.retain(|r| !hidden.slot_cards.contains(&r.card()))` to the forked copy only: every LKI record whose card is an unknown slot for P is dropped; every other record is kept exactly. The predicate is a function of the SET of unknown-slot cards only (never of their `defs`, S7). This path never returns `ForkError::Internal`; the variant stays for its other uses (an unidentified token, an impossible position entry, internal inconsistencies). **Superseding note** for the earlier entry "#85 FP-083 — Component audit (S8)": its `lki` line (records of resampled cards return `ForkError::Internal`, a blocker requested in CR-025 (e)) is superseded by this entry; the rest of that entry stands. CR-025 (e) no longer lists an LKI removal API as a prerequisite. Ownership: `memory/` has no named contract owner in `docs/DEVELOPMENT.md` (the contracts table has no `memory` row), so the additive edit to `memory/lki.rs` was granted by the #85 fix brief without a further CR-protocol step; no state hash, replay or session format changes.
+**Rationale.** S5 lists the only errors of `fork_components` and a consistent context must fork Ok; SRS 13.4 says `forkMatch` with `determinizeFor` SHALL produce a state; S8 allows leaked data to be "removed, rebuilt or neutralised". Failing closed made about 15% of realistic forks fail, because every zone exit, draws included, captures a record. Dropping loses nothing P knows: P cannot identify those cards, so their last-known characteristics are information P could not see. A consumer asking for a dropped record gets what `memory::information_for` gives any object without a captured record: `Information::Current` while the id is still in its expected zone, otherwise `None` (no last-known information). The fork's state hash already differs from the parent's through the PRNG reseed, so the changed store changes no golden hash or replay.
+**Alternatives.** (B) Keep the records: a leak (they hold the true evaluated characteristics). (C) Keep failing closed: contradicts S5's closed list of errors and SRS 13.4. Resampling the LKI characteristics from the sampled definition: rejected, a record's characteristics are evaluated state (layers, counters, control) that cannot be reconstructed leak-free without evaluating the new definition in the old context, and a dropped record is a correct "no last-known information".

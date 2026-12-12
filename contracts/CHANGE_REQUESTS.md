@@ -617,3 +617,33 @@ seam plus a reference host; facade wiring deferred").
 Consumers affected: `api/engine.rs` (trait and `RulesEngine`), the view and replay recorder (read the flag), any other
 `IRulesEngine` implementor (`ReplayRecorder` delegates and must record sandbox use), and the FFI, .NET and WebAssembly
 bindings, which wrap the method later.
+
+## CR-025 — IRulesEngine (SRS 13.2): fork_match with determinizeFor (REQ-API-004)
+Requested by: #85 FP-083   Kind: additive   Status: open (owner FP-077 #79)
+Change: one method appended to `fineprint_core::api::IRulesEngine`, implemented on `RulesEngine`:
+`fn fork_match(&mut self, session: MatchSessionId, opts: ForkOptions) -> Result<MatchSessionId, ApiError>`
+(`forkMatch`, SRS 13.2 and 13.4), with `pub struct ForkOptions { pub determinize_for: Option<PlayerId>, pub fork_salt:
+Option<u64> }` (an omitted salt is 0). It builds `fineprint_core::fork::ForkComponents` from the session, calls
+`fork::fork_components` as delivered by #85 FP-083 and registers the result as a new session. Design requirements of
+the wiring: (a) the facade does not track `Knowledge` (`World` has no such field and views are built with
+`Knowledge::new()`), so it must track knowledge first, or a determinized fork would treat every library card and
+opponent card as unknown and nothing a player learned would be preserved; (b) `api::Session` is re-executed from
+(origin seed, true decks, answers), which a determinized state cannot be, and `origin.decks` holds the true hidden
+decks, so a forked session needs a state-rooted representation (a serialized state as its origin) and a defined
+interplay with serialize/deserialize and replay recording (a forked session is not a replay of the parent's decks);
+(c) the SRS `forkMatch` options carry no `UnknownCardPrior`, so a way to supply it (an extra option, or a per-session
+setter such as `set_unknown_card_prior(session, prior)`) is a contract addition; (d) the `ForkContext` deck lists are
+`FormatConfig.deck_lists_open` plus the session's decks (cardDefId counts of each main deck) and the catalog is the
+session's card database; (e) an LKI removal API is no longer a prerequisite: every zone exit (draws included)
+captures a record with evaluated characteristics, and `fork_components` drops the records of cards it resamples with
+`memory::LkiStore::retain`, an additive public method of `memory::lki` shipped by #85 FP-083 (no state hash, replay or
+session format change), so a consistent context never fails on LKI (docs/DECISIONS.md "#85 FP-083 — LKI of resampled
+cards is dropped via LkiStore::retain"). No existing method, type, state hash,
+replay format or session format changes.
+Why: REQ-API-004 and SRS 13.2 list `forkMatch` on the engine interface; this unit does not own `api/` or `memory/`
+(R1, R2), so it delivered the procedure in `fork/` (docs/DECISIONS.md "#85 FP-083 — A component-level fork instead of
+facade wiring").
+Consumers affected: `api/engine.rs` (trait, `RulesEngine`, `World`, `Session`) (`memory/lki.rs` no longer: its
+`LkiStore::retain` shipped with #85 FP-083), any other
+`IRulesEngine` implementor (`ReplayRecorder` delegates and must decide how a forked session records), and the FFI, .NET
+and WebAssembly bindings, which wrap the method later.
