@@ -601,3 +601,19 @@ wrapper instead of trait methods").
 Consumers affected: `api/engine.rs` (trait and `RulesEngine`; the engine records actions and checkpoints
 natively or through the replay module), any other `IRulesEngine` implementor (`ReplayRecorder` delegates or
 answers from its recording), and the FFI, .NET and WebAssembly bindings, which wrap the methods later.
+
+## CR-024 — IRulesEngine (SRS 13.2): execute_sandbox_command (REQ-API-003)
+Requested by: #84 FP-082   Kind: additive for callers   Status: open (owner FP-077 #79)
+Change: one method appended to `fineprint_core::api::IRulesEngine`, implemented on `RulesEngine`:
+`fn execute_sandbox_command(&mut self, session: MatchSessionId, request: &SandboxRequest) -> Result<StepResult, ApiError>`
+(`executeSandboxCommand`, SRS 13.2), with `fineprint_core::sandbox::{SandboxRequest, SandboxCommand}` as delivered by
+#84 FP-082. The session keeps a `sandbox::SandboxMode` (records one snapshot per decision tick, runs the command through
+`SandboxMode::execute` over a `SandboxHost` for the session's `World`, gated by FormatConfig per SRS 2.5); the `sandboxed`
+flag is set via `SandboxMode` and never cleared, and the view (`ViewSource::with_sandboxed`) and the replay header read
+it instead of the hardcoded `false`. No existing method, type, hash or replay-format change.
+Why: REQ-API-003 and SRS 13.2 list `executeSandboxCommand` on the engine interface; this unit does not own `api/`,
+`replay/` or `view/` (R1, R2), so it delivered the command layer in `sandbox/` (docs/DECISIONS.md "#84 FP-082 — A trait
+seam plus a reference host; facade wiring deferred").
+Consumers affected: `api/engine.rs` (trait and `RulesEngine`), the view and replay recorder (read the flag), any other
+`IRulesEngine` implementor (`ReplayRecorder` delegates and must record sandbox use), and the FFI, .NET and WebAssembly
+bindings, which wrap the method later.
