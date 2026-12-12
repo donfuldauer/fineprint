@@ -52,12 +52,12 @@ pub(super) fn determinize(
     for (&owner, slots) in &hidden.slots {
         pools.push((slots, pool_for(owner, slots.len(), viewer, &hidden, ctx)?));
     }
-    // 3. Audit.
-    audit_lki(parent, &hidden)?;
     let library_plans = plan_libraries(parent, viewer, &players)?;
     // 4. Reseed.
     let mut prng = parent.game.prng().fork(salt);
     let mut child = parent.clone();
+    // 3. Audit, applied to the fork only (the parent is borrowed).
+    drop_resampled_lki(&mut child, &hidden);
     // 5. Identities.
     for (slots, pool) in &pools {
         let chosen = rejection_sample(&mut prng, pool, slots.len(), FORK_SAMPLE_ATTEMPTS, |c| {
@@ -181,21 +181,14 @@ fn pool_for(
     Ok(pool)
 }
 
-/// Step 3: a last-known-information record of an unknown slot's card carries its true
-/// evaluated characteristics and cannot be removed through the public `LkiStore` API.
-fn audit_lki(parent: &ForkComponents, hidden: &Hidden) -> Result<(), ForkError> {
-    for id in parent.lki.ids() {
-        if let Some(record) = parent.lki.get(id)
-            && hidden.slot_cards.contains(&record.card())
-        {
-            return Err(ForkError::Internal(format!(
-                "last known information of object {} describes a resampled card; the LKI store \
-                 has no removal API (CR-025)",
-                id.get()
-            )));
-        }
-    }
-    Ok(())
+/// Step 3 (S8): a last-known-information record whose card is an unknown slot carries that
+/// card's true evaluated characteristics, so it is removed from the fork's store. The predicate
+/// reads only the SET of unknown-slot cards (never their `defs`, S7); records of every other
+/// card are kept unchanged (S4). Never fails.
+fn drop_resampled_lki(child: &mut ForkComponents, hidden: &Hidden) {
+    child
+        .lki
+        .retain(|record| !hidden.slot_cards.contains(&record.card()));
 }
 
 /// One candidate draw: `needed` `cardDefId`s sampled sequentially without replacement from

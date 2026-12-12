@@ -634,14 +634,16 @@ interplay with serialize/deserialize and replay recording (a forked session is n
 (c) the SRS `forkMatch` options carry no `UnknownCardPrior`, so a way to supply it (an extra option, or a per-session
 setter such as `set_unknown_card_prior(session, prior)`) is a contract addition; (d) the `ForkContext` deck lists are
 `FormatConfig.deck_lists_open` plus the session's decks (cardDefId counts of each main deck) and the catalog is the
-session's card database; (e) `memory::LkiStore` has no removal API, and every zone exit (draws included) captures a
-record with evaluated characteristics, so `fork_components` fails closed (`ForkError::Internal`) whenever an LKI record
-describes a card it must resample; the wiring needs a `LkiStore::retain`/`remove` (owner of `memory/`) so the fork can
-drop those records (docs/DECISIONS.md "#85 FP-083 — Component audit (S8)"). No existing method, type, state hash,
+session's card database; (e) an LKI removal API is no longer a prerequisite: every zone exit (draws included)
+captures a record with evaluated characteristics, and `fork_components` drops the records of cards it resamples with
+`memory::LkiStore::retain`, an additive public method of `memory::lki` shipped by #85 FP-083 (no state hash, replay or
+session format change), so a consistent context never fails on LKI (docs/DECISIONS.md "#85 FP-083 — LKI of resampled
+cards is dropped via LkiStore::retain"). No existing method, type, state hash,
 replay format or session format changes.
 Why: REQ-API-004 and SRS 13.2 list `forkMatch` on the engine interface; this unit does not own `api/` or `memory/`
 (R1, R2), so it delivered the procedure in `fork/` (docs/DECISIONS.md "#85 FP-083 — A component-level fork instead of
 facade wiring").
-Consumers affected: `api/engine.rs` (trait, `RulesEngine`, `World`, `Session`), `memory/lki.rs` (removal API), any other
+Consumers affected: `api/engine.rs` (trait, `RulesEngine`, `World`, `Session`) (`memory/lki.rs` no longer: its
+`LkiStore::retain` shipped with #85 FP-083), any other
 `IRulesEngine` implementor (`ReplayRecorder` delegates and must decide how a forked session records), and the FFI, .NET
 and WebAssembly bindings, which wrap the method later.

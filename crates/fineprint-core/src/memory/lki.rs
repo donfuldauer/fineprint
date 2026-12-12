@@ -213,8 +213,9 @@ impl CanonicalEncode for LkiRecord {
 }
 
 /// Every captured LKI record, keyed by the id the object had when it left its zone
-/// (REQ-CORE-003). Records are never overwritten or removed here: an object id names one zone
-/// residency and is never reused (CR 400.7).
+/// (REQ-CORE-003). Records are never overwritten: an object id names one zone residency and is
+/// never reused (CR 400.7). The rules procedures never remove a record; only
+/// [`LkiStore::retain`] does (used by determinized forking, REQ-API-004).
 ///
 /// Cloning is a cheap snapshot (`Arc` + `Arc::make_mut`); mutating a clone never changes the
 /// original.
@@ -255,6 +256,25 @@ impl LkiStore {
     #[must_use]
     pub fn ids(&self) -> Vec<ObjectId> {
         self.records.keys().copied().collect()
+    }
+
+    /// Keeps only the records for which `keep` returns true; copy-on-write (clones of the store are
+    /// unaffected). `keep` sees each record once, in ascending id order. When every record is
+    /// kept the store is left untouched and stays shared with its clones (REQ-API-004).
+    pub fn retain(&mut self, mut keep: impl FnMut(&LkiRecord) -> bool) {
+        let removed: Vec<ObjectId> = self
+            .records
+            .iter()
+            .filter(|(_, record)| !keep(record))
+            .map(|(&id, _)| id)
+            .collect();
+        if removed.is_empty() {
+            return;
+        }
+        let records = Arc::make_mut(&mut self.records);
+        for id in removed {
+            records.remove(&id);
+        }
     }
 }
 
@@ -680,5 +700,46 @@ mod evaluated_controller_tests {
         for _ in 0..4 {
             assert_eq!(run(), first);
         }
+    }
+
+    /// REQ-API-004, REQ-CORE-003: `LkiStore::retain` removes exactly the records its predicate
+    /// rejects, visits each record once in ascending id order, updates `len` and `ids`, and is
+    /// copy-on-write: a clone taken before is unchanged, and a store that keeps everything
+    /// stays equal to (and shared with) its clone.
+    #[test]
+    fn req_api_004_retain_removes_rejected_records_copy_on_write() {
+        let mut w = World::new();
+        let ids: Vec<ObjectId> = (1..=4)
+            .map(|card| {
+                let id = w.create(card, 1, 1, ZoneKind::Hand);
+                assert_eq!(w.capture(&BaseOnly, id, ZoneKind::Graveyard), Ok(true));
+                id
+            })
+            .collect();
+        let before = w.lki.clone();
+        // Keeping everything changes nothing.
+        let mut all = w.lki.clone();
+        all.retain(|_| true);
+        assert_eq!(all, before);
+        assert!(Arc::ptr_eq(&all.records, &before.records));
+        // Drop the records of cards 2 and 4.
+        let mut seen = Vec::new();
+        w.lki.retain(|record| {
+            seen.push(record.object());
+            record.card().get() % 2 == 1
+        });
+        assert_eq!(seen, ids, "each record once, ascending");
+        assert_eq!(w.lki.len(), 2);
+        assert_eq!(w.lki.ids(), vec![ids[0], ids[2]]);
+        assert!(w.lki.get(ids[1]).is_none());
+        assert!(w.lki.get(ids[3]).is_none());
+        assert_eq!(w.lki.get(ids[0]), before.get(ids[0]));
+        // The earlier clone still holds every record.
+        assert_eq!(before.len(), 4);
+        assert_eq!(before.ids(), ids);
+        // Dropping everything empties the store.
+        w.lki.retain(|_| false);
+        assert!(w.lki.is_empty());
+        assert_eq!(before.len(), 4);
     }
 }

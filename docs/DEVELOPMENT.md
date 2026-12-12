@@ -120,7 +120,7 @@ the first issue that needs it.
 | `view/` | redacted player and spectator views, the omniscient state and their SRS 15.2 wire schema (JSON, MessagePack): `Viewer`, `ViewSource`, `project_view`, `omniscient_state` (#80 FP-078; see "Wire protocol and redacted views" below) |
 | `replay/` | replay logs: the `.fpreplay` format (`ReplayLog`, `ReplayHeader`, `ReplayAction`, `encode` / `decode`, `format_hash`), the recording wrapper `ReplayRecorder` (`export_replay_log`), drift detection and strict replay (`load_replay_log`, `DriftReport`) and the golden harness (`replay::golden`: `record_scripted_game`, `check_golden`) (#83 FP-081; see "Replay logs" below) |
 | `sandbox/` | sandbox commands (REQ-API-003, SRS 13.3): the `SandboxCommand` set (eight groups), `SandboxRequest` with `run_sba_and_triggers_after`, the `SandboxHost` seam, the executor `SandboxMode` (sticky `sandboxed` flag, all-or-nothing commands, `RewindToSnapshot` through `txn::SnapshotStore`) and the reference host `StateSandboxHost` (#84 FP-082; see "Sandbox commands" below) |
-| `fork/` | determinized forking (REQ-API-004, SRS 13.4): `ForkComponents`, `ForkRequest`, `ForkContext` with `UnknownCardPrior`, `ForkError`, `fork_components` (plain deep copy, or a copy resampled for one player with the PRNG reseeded from the fork salt) (#85 FP-083; see "Determinized forking" below) |
+| `fork/` | determinized forking (REQ-API-004, SRS 13.4): `ForkComponents`, `ForkRequest`, `ForkContext` with `UnknownCardPrior`, `ForkError`, `fork_components` (plain deep copy, or a copy resampled for one player with the PRNG reseeded from the fork salt; LKI records of resampled cards dropped) (#85 FP-083; see "Determinized forking" below) |
 | `support/` | support-report data; created by the first issue that needs it |
 | `format/` | shared formatting helpers; created by the first issue that needs it |
 
@@ -269,12 +269,13 @@ documentation is the specification.
   other viewers lose their position entries for permuted libraries.
 - **No leak.** The output never depends on the true definitions of unknown slots or the parent
   order of free library objects (property tests over 256 random worlds in
-  `src/fork/property_tests.rs`). An LKI record of a resampled card cannot be removed with the
-  public `LkiStore` API, so such a fork fails closed with `ForkError::Internal` (see
-  `docs/DECISIONS.md`, "#85 FP-083 — Component audit (S8)").
+  `src/fork/property_tests.rs`). LKI records of resampled cards are dropped from the fork with
+  `LkiStore::retain` (records of cards P identifies are kept exactly); a consistent context
+  never fails on LKI (see `docs/DECISIONS.md`, "#85 FP-083 — LKI of resampled cards is dropped
+  via LkiStore::retain").
 - **Not wired yet.** `IRulesEngine::fork_match` (`forkMatch`) and its prerequisites (knowledge
-  tracked by the facade, a state-rooted forked session, a way to supply the prior, an LKI removal
-  API) are the follow-up (CR-025 in `contracts/CHANGE_REQUESTS.md`).
+  tracked by the facade, a state-rooted forked session, a way to supply the prior) are the
+  follow-up (CR-025 in `contracts/CHANGE_REQUESTS.md`).
 
 ## Wire protocol and redacted views (#80 FP-078)
 

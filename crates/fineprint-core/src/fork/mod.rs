@@ -42,9 +42,11 @@
 //!    [`ForkError::DeckListMismatch`]; for a prior it is clamped at 0. `|M_O| < k_O` is
 //!    [`ForkError::PoolTooSmall`]. Every owner is checked before any sampling.
 //! 3. **Audit (S8).** Every component that could still carry the true identity of an unknown
-//!    slot is checked (see "Component audit" below). A last-known-information record whose
-//!    card is an unknown slot cannot be removed through the public [`LkiStore`] API, so it is
-//!    [`ForkError::Internal`] (fail closed: never a leak; recorded as a blocker in CR-025).
+//!    slot is checked (see "Component audit" below). Every last-known-information record whose
+//!    card is an unknown slot is DROPPED from the fork's store with [`LkiStore::retain`]
+//!    (the predicate reads only the set of unknown-slot cards, never their `defs`); records of
+//!    every other card are kept exactly. This step never fails, and it changes only the fork
+//!    (the parent is borrowed). It draws no random number.
 //! 4. **Reseed (S2).** `prng = parent.game.prng().fork(fork_salt)`
 //!    ([`Pcg64Dxsm::fork`](fineprint_base::prng::Pcg64Dxsm::fork): SplitMix64 of the parent
 //!    state XOR the salt, bit-exact per `docs/DECISIONS.md` "FP-004 — Resolution of the queued
@@ -82,9 +84,9 @@
 //! Zone contents never change: every object keeps its id, zone, owner, controller, face-down
 //! flag and card; the object-id generator is unchanged. Only these change: `defs` of every
 //! unknown slot's card, the order of free library objects, position entries of permuted
-//! libraries for viewers other than P, and the PRNG. So for every identified object its
-//! record, definition, position (if P knows it), permanent state, Memory and LKI are those of
-//! the parent, and P's `KnownTo` memberships, position entries, `Knowledge::project` and
+//! libraries for viewers other than P, the LKI records of unknown slots' cards (dropped), and
+//! the PRNG. So for every identified object its record, definition, position (if P knows it),
+//! permanent state, Memory and the LKI records of its card are those of the parent, and P's `KnownTo` memberships, position entries, `Knowledge::project` and
 //! `project_view` (except `stateHash`, which covers the PRNG) are identical.
 //!
 //! # No leak (S7)
@@ -104,8 +106,11 @@
 //! - `memories`: choices are announced values and spell history uses generic rule identifiers
 //!   (never card names, REQ-DSL-013); no definition is stored. Unchanged.
 //! - `lki`: records hold evaluated characteristics, so a record of an unknown slot's card
-//!   would reveal its true identity. Such a record is [`ForkError::Internal`] (no public
-//!   removal API); records of other cards are unchanged.
+//!   would reveal its true identity. Such a record is removed ([`LkiStore::retain`]): the fork
+//!   has no last-known information for it, which is information P could not see anyway
+//!   ([`crate::memory::information_for`] then answers `None` for that id once the object has
+//!   left its expected zone, as for any object without a captured record). Records of every
+//!   other card are unchanged. No [`ForkError`] is returned for LKI.
 //! - `events`: markers (counters, damage, token and copy marks), the log of executed events
 //!   (object ids, zones, amounts) and the history ledger hold no definitions. Unchanged.
 //! - `knowledge`: P's knowledge is unchanged. Other viewers' `KnownTo` is kept (it names the

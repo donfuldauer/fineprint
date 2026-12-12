@@ -12,8 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use fineprint_base::ids::{ObjectId, PlayerId};
 use fineprint_base::prng::SplitMix64;
 
-use super::tests::{World, catalog, def, det, library, view_without_hash};
+use super::tests::{Blank, World, catalog, def, det, library, view_without_hash};
 use super::*;
+use crate::memory::{CharacteristicsProvider, LkiStore, capture_lki_on_move};
+use crate::objects::Characteristics;
 use crate::zones::{MoveRequest, Position, ZoneId, ZoneKind};
 
 /// Random worlds per property.
@@ -35,6 +37,38 @@ fn small(n: u64) -> usize {
 
 fn name(rng: &mut SplitMix64) -> &'static str {
     NAMES[small(below(rng, NAMES.len() as u64))]
+}
+
+/// A provider whose evaluated name is the object's TRUE `cardDefId`, so an LKI record carries
+/// the identity of the card it describes.
+struct TrueNames<'a>(&'a ForkComponents);
+
+impl CharacteristicsProvider for TrueNames<'_> {
+    fn characteristics(&self, id: ObjectId) -> Option<Characteristics> {
+        let card = self.0.zones.object(id)?.card;
+        let mut c = Blank.characteristics(id)?;
+        c.names = BTreeSet::from([self.0.defs.get(&card)?.card_def_id.clone()]);
+        Some(c)
+    }
+}
+
+/// `c.lki` rebuilt from scratch: a record for each of `ids`, captured through [`TrueNames`]
+/// as a zone change would (the object stays put, which is irrelevant to the store).
+fn capture_lki(c: &mut ForkComponents, ids: &[ObjectId]) {
+    let mut lki = LkiStore::new();
+    for &id in ids {
+        capture_lki_on_move(
+            &c.zones,
+            &c.permanents,
+            &c.memories,
+            &TrueNames(c),
+            &mut lki,
+            id,
+            &MoveRequest::new(ZoneKind::Graveyard),
+        )
+        .expect("captured");
+    }
+    c.lki = lki;
 }
 
 /// A random world, its fork context and the viewer.
@@ -122,6 +156,16 @@ fn random_world(seed: u64) -> (World, ForkContext, PlayerId) {
         catalog: catalog(&NAMES),
     };
     let viewer = players[small(below(&mut rng, players.len() as u64))];
+    // Last known information for about a third of the objects, carrying their true identity.
+    // A separate stream, so the rest of the world is as before.
+    let mut lki_rng = SplitMix64::new(seed ^ 0x1c1);
+    let lki_ids: Vec<ObjectId> =
+        w.c.zones
+            .all_object_ids()
+            .into_iter()
+            .filter(|_| chance(&mut lki_rng, 3))
+            .collect();
+    capture_lki(&mut w.c, &lki_ids);
     (w, ctx, viewer)
 }
 
@@ -137,11 +181,13 @@ fn unknown_slots(c: &ForkComponents, viewer: PlayerId) -> Vec<ObjectId> {
 /// REQ-API-004, REQ-CORE-004 (S4): over 256 random worlds, everything the viewer knows is
 /// identical in the fork: every object record, every identified definition, the viewer's
 /// KnownTo memberships and library positions, `Knowledge::project`, `project_view` (except
-/// the state hash), and the permanents, Memory, LKI, events and id generator; only unknown
-/// slots get new definitions, all from the catalog.
+/// the state hash), and the permanents, Memory, events and id generator; the LKI records of
+/// identified cards are kept exactly and those of unknown-slot cards are dropped (S8); only
+/// unknown slots get new definitions, all from the catalog.
 #[test]
 fn everything_the_player_knows_is_identical_in_the_fork() {
     let mut forked = 0;
+    let mut dropped = 0;
     for seed in 0..WORLDS {
         let (w, ctx, p) = random_world(seed);
         let x = &w.c;
@@ -207,7 +253,29 @@ fn everything_the_player_knows_is_identical_in_the_fork() {
         );
         assert_eq!(f.permanents, x.permanents);
         assert_eq!(f.memories, x.memories);
-        assert_eq!(f.lki, x.lki);
+        let slot_cards: BTreeSet<_> = unknown
+            .iter()
+            .map(|&id| x.zones.object(id).expect("o").card)
+            .collect();
+        let mut kept = Vec::new();
+        for id in x.lki.ids() {
+            let record = x.lki.get(id).expect("record");
+            if slot_cards.contains(&record.card()) {
+                dropped += 1;
+                assert!(
+                    f.lki.get(id).is_none(),
+                    "seed {seed}: LKI of a resampled card"
+                );
+            } else {
+                kept.push(id);
+                assert_eq!(
+                    f.lki.get(id),
+                    Some(record),
+                    "seed {seed}: LKI of a known card"
+                );
+            }
+        }
+        assert_eq!(f.lki.ids(), kept, "seed {seed}: no other LKI record");
         assert_eq!(f.events, x.events);
         assert_eq!(f.ids, x.ids);
         let mut game = f.game.clone();
@@ -215,16 +283,19 @@ fn everything_the_player_knows_is_identical_in_the_fork() {
         assert_eq!(game, x.game, "only the PRNG of the game state changes");
     }
     assert!(forked >= 150, "most worlds fork: {forked}");
+    assert!(dropped >= 100, "LKI records are dropped: {dropped}");
 }
 
-/// Y: `x` with every unknown slot of `viewer` given a random definition and the free library
-/// objects (for `viewer`) put in a random order. Knowledge is untouched.
+/// Y: `x` with every unknown slot of `viewer` given a random definition (and its LKI record,
+/// if any, recaptured with that identity) and the free library objects (for `viewer`) put in
+/// a random order. Knowledge is untouched.
 fn hidden_variant(x: &ForkComponents, viewer: PlayerId, rng: &mut SplitMix64) -> ForkComponents {
     let mut y = x.clone();
     for id in unknown_slots(x, viewer) {
         let card = x.zones.object(id).expect("o").card;
         y.defs.insert(card, def(name(rng)));
     }
+    capture_lki(&mut y, &x.lki.ids());
     for owner in x.zones.players() {
         let lib = library(x, owner);
         let known = x.knowledge.position_known(&x.zones, viewer, owner);
@@ -268,12 +339,13 @@ fn hidden_variant(x: &ForkComponents, viewer: PlayerId, rng: &mut SplitMix64) ->
     y
 }
 
-/// REQ-API-004, REQ-CORE-004 (S7, noninterference): over 256 random worlds, a parent whose
-/// unknown-slot definitions and free library order differ forks to exactly the same
-/// components (or the same error).
+/// REQ-API-004, REQ-CORE-004 (S7, S8, noninterference): over 256 random worlds, a parent whose
+/// unknown-slot definitions (and so the LKI records of those cards) and free library order
+/// differ forks to exactly the same components, `lki` included (or the same error).
 #[test]
 fn no_hidden_identity_or_order_influences_the_fork() {
     let mut forked = 0;
+    let mut lki_differs = 0;
     let mut differing_parents = 0;
     for seed in 0..WORLDS {
         let (w, ctx, p) = random_world(seed);
@@ -285,6 +357,9 @@ fn no_hidden_identity_or_order_influences_the_fork() {
             if y != w.c {
                 differing_parents += 1;
             }
+            if y.lki != w.c.lki {
+                lki_differs += 1;
+            }
             let fy = fork_components(&y, &request, &ctx);
             assert_eq!(fx, fy, "seed {seed}");
         }
@@ -293,6 +368,10 @@ fn no_hidden_identity_or_order_influences_the_fork() {
         }
     }
     assert!(forked >= 150, "most worlds fork: {forked}");
+    assert!(
+        lki_differs >= 50,
+        "variants differ in hidden LKI: {lki_differs}"
+    );
     assert!(
         differing_parents >= 300,
         "variants differ: {differing_parents}"

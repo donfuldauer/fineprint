@@ -419,7 +419,7 @@ fn rejection_predicate() {
 }
 
 /// Blank characteristics for any object.
-struct Blank;
+pub(super) struct Blank;
 
 impl CharacteristicsProvider for Blank {
     fn characteristics(&self, _id: ObjectId) -> Option<Characteristics> {
@@ -505,37 +505,111 @@ fn tokens() {
     ));
 }
 
-/// REQ-API-004 S8: an LKI record describing a card that is now an unknown slot cannot be
-/// removed through the public API, so the fork fails closed instead of leaking it; for a
-/// viewer who identifies the card it is kept unchanged.
-#[test]
-fn lki_of_a_resampled_card_fails_closed() {
-    let mut w = World::new(5, 2);
-    let lib = w.add("a", P2, ZoneKind::Library, false);
-    let req = MoveRequest::new(ZoneKind::Hand);
+/// Captures the LKI of `id` and moves it to `to` (a zone change, as the event executor does).
+fn capture_and_move(w: &mut World, id: ObjectId, to: ZoneKind) -> ObjectId {
+    let req = MoveRequest::new(to);
     capture_lki_on_move(
         &w.c.zones,
         &w.c.permanents,
         &w.c.memories,
         &Blank,
         &mut w.c.lki,
-        lib,
+        id,
         &req,
     )
     .expect("captured");
-    w.c.zones.move_object(&mut w.c.ids, lib, req).expect("draw");
+    w.c.zones
+        .move_object(&mut w.c.ids, id, req)
+        .expect("moved")
+        .new
+}
+
+/// REQ-API-004 S5, S8: an LKI record describing a card that is now an unknown slot (a card
+/// P2 drew, unknown to P1) is dropped from P1's fork instead of failing: the fork succeeds,
+/// its store no longer holds the record, and the parent's store still does. For P2, who
+/// identifies the card, the record is kept exactly.
+#[test]
+fn lki_of_a_resampled_card_is_dropped() {
+    let mut w = World::new(5, 2);
+    let lib = w.add("a", P2, ZoneKind::Library, false);
+    capture_and_move(&mut w, lib, ZoneKind::Hand);
     let ctx = ForkContext {
         deck_lists_open: true,
         deck_lists: BTreeMap::from([(P2, list(&[("a", 1)]))]),
         prior: UnknownCardPrior::default(),
         catalog: catalog(&["a"]),
     };
-    assert!(matches!(
-        fork_components(&w.c, &det(P1, 0), &ctx),
-        Err(ForkError::Internal(_))
-    ));
+    let parent = w.c.clone();
+    assert_eq!(parent.lki.len(), 1);
+    let fork = fork_components(&w.c, &det(P1, 0), &ctx).expect("a consistent context forks");
+    assert!(fork.lki.get(lib).is_none(), "the record is dropped");
+    assert_eq!(fork.lki.len(), 0);
+    assert!(w.c.lki.get(lib).is_some(), "the parent keeps it");
+    assert_eq!(w.c, parent, "the parent is unchanged");
     let fork = fork_components(&w.c, &det(P2, 0), &ctx).expect("fork");
     assert_eq!(fork.lki, w.c.lki);
+}
+
+/// REQ-API-004 S4, S8: when LKI records of identified and of unknown-slot cards coexist, only
+/// those of unknown-slot cards are dropped; the others are kept byte-for-byte (equal records).
+#[test]
+fn lki_of_identified_cards_is_kept_beside_dropped_records() {
+    let mut w = World::new(5, 2);
+    // P2 draws (hidden from P1), a P2 permanent dies (public), P1 draws (P1 knows it), and a
+    // P2 hand card is exiled face down (hidden from P1).
+    let drawn = w.add("a", P2, ZoneKind::Library, false);
+    capture_and_move(&mut w, drawn, ZoneKind::Hand);
+    let died = w.add("b", P2, ZoneKind::Battlefield, false);
+    capture_and_move(&mut w, died, ZoneKind::Graveyard);
+    let own = w.add("a", P1, ZoneKind::Library, false);
+    capture_and_move(&mut w, own, ZoneKind::Hand);
+    let hand = w.add("b", P2, ZoneKind::Hand, false);
+    let exile = MoveRequest {
+        face_down: true,
+        ..MoveRequest::new(ZoneKind::Exile)
+    };
+    capture_lki_on_move(
+        &w.c.zones,
+        &w.c.permanents,
+        &w.c.memories,
+        &Blank,
+        &mut w.c.lki,
+        hand,
+        &exile,
+    )
+    .expect("captured");
+    let exiled =
+        w.c.zones
+            .move_object(&mut w.c.ids, hand, exile)
+            .expect("exiled")
+            .new;
+    // Its owner looked at it; P1 did not.
+    w.c.knowledge
+        .add_known(&w.c.zones, exiled, P2)
+        .expect("known");
+    let ctx = ForkContext {
+        deck_lists_open: true,
+        deck_lists: BTreeMap::from([(P1, list(&[("a", 1)])), (P2, list(&[("a", 1), ("b", 2)]))]),
+        prior: UnknownCardPrior::default(),
+        catalog: catalog(&["a", "b"]),
+    };
+    assert_eq!(w.c.lki.len(), 4);
+    let parent = w.c.clone();
+    for salt in 0..4 {
+        let fork = fork_components(&w.c, &det(P1, salt), &ctx).expect("fork");
+        assert_eq!(fork.lki.ids(), vec![died, own]);
+        assert_eq!(fork.lki.get(died), w.c.lki.get(died));
+        assert_eq!(fork.lki.get(own), w.c.lki.get(own));
+        assert!(fork.lki.get(drawn).is_none());
+        assert!(fork.lki.get(hand).is_none());
+    }
+    assert_eq!(w.c, parent, "the parent is unchanged");
+    // P2 identifies every card but P1's drawn one.
+    let fork = fork_components(&w.c, &det(P2, 0), &ctx).expect("fork");
+    assert_eq!(fork.lki.ids(), vec![drawn, died, hand]);
+    // The plain fork is an exact clone, LKI included.
+    let plain = fork_components(&w.c, &ForkRequest::default(), &ctx).expect("fork");
+    assert_eq!(plain, w.c);
 }
 
 /// REQ-API-004 S5, S7: closed lists sample only from the prior; a true hidden identity absent
