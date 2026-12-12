@@ -52,6 +52,8 @@ pub mod replacement;
 pub mod replay;
 /// Resolution of the top object of the stack: target and intervening-if rechecks, instructions and the final step (REQ-CAST-002).
 pub mod resolve;
+/// Sandbox commands: developer and puzzle controls, the always-on `sandboxed` flag and snapshot rewind (REQ-API-003).
+pub mod sandbox;
 /// State-based actions: the data-driven registry of CR 704.5a-704.5i and the simultaneous check-and-perform pass (REQ-SBA-001).
 pub mod sba;
 /// The `.pzl` scenario format, its defensive loader, the runner and the reference host (REQ-TEST-001).

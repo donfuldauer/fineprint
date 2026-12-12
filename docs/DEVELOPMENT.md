@@ -119,7 +119,7 @@ the first issue that needs it.
 | `api/` | the public engine facade; created by the first issue that needs it |
 | `view/` | redacted player and spectator views, the omniscient state and their SRS 15.2 wire schema (JSON, MessagePack): `Viewer`, `ViewSource`, `project_view`, `omniscient_state` (#80 FP-078; see "Wire protocol and redacted views" below) |
 | `replay/` | replay logs: the `.fpreplay` format (`ReplayLog`, `ReplayHeader`, `ReplayAction`, `encode` / `decode`, `format_hash`), the recording wrapper `ReplayRecorder` (`export_replay_log`), drift detection and strict replay (`load_replay_log`, `DriftReport`) and the golden harness (`replay::golden`: `record_scripted_game`, `check_golden`) (#83 FP-081; see "Replay logs" below) |
-| `sandbox/` | what-if evaluation; created by the first issue that needs it |
+| `sandbox/` | sandbox commands (REQ-API-003, SRS 13.3): the `SandboxCommand` set (eight groups), `SandboxRequest` with `run_sba_and_triggers_after`, the `SandboxHost` seam, the executor `SandboxMode` (sticky `sandboxed` flag, all-or-nothing commands, `RewindToSnapshot` through `txn::SnapshotStore`) and the reference host `StateSandboxHost` (#84 FP-082; see "Sandbox commands" below) |
 | `fork/` | state forking; created by the first issue that needs it |
 | `support/` | support-report data; created by the first issue that needs it |
 | `format/` | shared formatting helpers; created by the first issue that needs it |
@@ -215,10 +215,36 @@ applies the actions (`ActionRejected { index }`) and compares every checkpoint
 trait has no delete).
 
 **Limitations.** The definition map covers the main decks only (sideboards are not instantiated;
-conjured cards and tokens do not exist yet). `sandboxed` is always false (no sandbox commands
-exist yet). Sessions made by `deserialize_state` cannot be recorded. `exportReplayLog` and
+conjured cards and tokens do not exist yet). `sandboxed` is still always false here: the flag is
+produced by `sandbox::SandboxMode` (#84 FP-082) but is not yet wired into the facade, the replay
+header or the views (follow-up issue; CR-024). Sessions made by `deserialize_state` cannot be recorded. `exportReplayLog` and
 `loadReplayLog` are not `IRulesEngine` methods yet: requested as CR-023 in
 `contracts/CHANGE_REQUESTS.md`. The golden corpus and its CI jobs land with #106 FP-104.
+
+### Sandbox commands (#84 FP-082)
+
+`crates/fineprint-core/src/sandbox/` implements the SRS 13.3 command layer (REQ-API-003). It is
+engine-level tooling, not a CR procedure (SRS 2.5), and cites no rule.
+
+- **Commands.** `SandboxRequest { command, run_sba_and_triggers_after }`; `SandboxCommand` has the
+  eight groups (`SpawnCard`, `MoveObject`, `MutatePlayer` with `PlayerMutation`, `MutatePermanent`
+  with `PermanentMutation`, `JumpToPhaseStep`, `InjectContinuousEffect` /
+  `InjectReplacementEffect` / `InjectTrigger`, `RewindToSnapshot`, `SetLibraryOrder` / `RevealTo`).
+- **Executor.** `SandboxMode<S>` holds the sticky `sandboxed` flag and a `SnapshotStore` of
+  decision ticks (`record_tick`, default capacity `DEFAULT_SNAPSHOT_CAPACITY` = 64).
+  `execute(host, request)` sets the flag first (even for a call that then fails), snapshots the
+  host, rewinds (on a clone of the store, committed on success) or calls `host.apply` once, then
+  runs `host.run_sba_and_triggers()` once when asked; any error restores the host and leaves the
+  store unchanged. Nothing lowers the flag.
+- **Reference host.** `StateSandboxHost` over `SandboxComponents` (game state, zones and id
+  generator, permanents, Memory, LKI, event state, knowledge, mana pools, lands played). Event-only
+  changes (moves, object counters and damage, face-down status, phase/step) go through
+  `EventContext`; only non-bypassed `MoveObject` batches are listed in `trigger_visible_batches()`.
+  Injected nodes are validated and stored (`injected()`). `SetTransformed`, `Meld` and `Merge`
+  are `Unsupported`. The settle runs an optional `SandboxHook` and counts calls (`after_runs()`).
+- **Not wired yet.** `IRulesEngine::execute_sandbox_command`, the `sandboxed` member of the view
+  and the replay header, and the FormatConfig gate are the follow-up (CR-024 in
+  `contracts/CHANGE_REQUESTS.md`).
 
 ## Wire protocol and redacted views (#80 FP-078)
 
