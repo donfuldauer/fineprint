@@ -900,3 +900,9 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | 13-toolchain | #91–97 FP-089–095 | task-executor | Codex | 1 | done | 172 ingest tests passed, grammar files 83.05–98.04% lines | Targeting citation indexed after CI finding, 1943 matched |
 | 12-api | #86 and #334 | work-verifier | Codex | 1 | fail | Registration rejected effect-bearing spells, sandbox marks failed on noncreatures | Reproduced with integration probes |
 | 12-api | #86 and #334 | task-executor | Codex | 2 | testing | Live resolver for smoke, separate raw sandbox damage edits | Integrated reruns pending |
+| 12-api | #338 FP-196 | Independent Tester | Codex | 1 | pass | 200 randomized games, 7 leak tests and 14 schema tests passed | Caught loss of library positions after drawing, fixed in 7b7721a |
+| 12-api | #86, #334, #338, #339 | work-verifier | Codex | 2 | pass | 185 targeted tests, 93.46% API and 95.47% support | 4fc90cd, includes plot registration and sandbox fixes |
+| 15-clients | #105 FP-103 | task-executor | Codex | 2 | done | 4 gameplay tests passed | Both seats play lands, cast, pay and attack |
+| 04-layers | #242, #251 | task-executor | Codex | 1 | done | 361 focused tests, 649 specs and 22 differential comparisons passed | Performance needs unloaded measurements |
+| 13-toolchain | #98 FP-096 | task-executor | Codex | 1 | done | 180 ingest tests passed, 91.68% status | Verified build-time evidence and stale overrides |
+| 12-api | #292 FP-182 | task-executor | Codex | 1 | done | 81 focused tests and live host preview passed | CR-026 |
