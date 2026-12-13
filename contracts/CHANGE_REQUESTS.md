@@ -704,3 +704,34 @@ venture (CR 701.49c). Retiring the card would prevent choosing it again.
 
 Consumers affected: zones, the dungeon state-based action and venture. Existing states
 encode identically. The action and venture wiring follow separately under #215.
+
+## CR-028 — Compiled card database and detailed coverage (REQ-ING-013, REQ-ING-014, REQ-API-002)
+Requested by: #100 FP-098 and #336 FP-195   Kind: breaking   Status: open
+
+Change: replace the placeholder `api::CardDatabaseArtifact` struct by an enum. Existing
+struct literals become `CardDatabaseArtifact::InMemory { database_version, cards }` with
+the same per-card registration policy. Add a compiled variant holding a validated,
+immutable database. Construct it from client-supplied bytes via
+`CardDatabaseArtifact::from_bytes`, or use `from_signed_bytes` with a client verifier.
+Keep `IRulesEngine::register_card_database` object-safe and its signature unchanged.
+Replay recording reads submitted definitions through `CardDatabaseArtifact::cards()`.
+
+The v1 .fpdb envelope binds a deterministic payload to a SHA-256 digest. The payload
+includes a SHA-256 Merkle root over definitions sorted by cardDefId, token records,
+rules vocabulary, behavioral suites, provenance for computing coverage and a coverage
+summary. Optional client signatures cover the payload digest. The host supplies a
+verifier for signed inputs. Reject malformed, noncanonical, incompatible, truncated or
+inconsistent packages. Treat every definition and test as untrusted even after signature
+verification. Stage compiled registration atomically and reproduce support evidence
+before changing the registry or setting database_loaded.
+
+Extend `CoverageReport` with a detailed breakdown by format and set, native-effect
+usage, ranked residue patterns and partial-card gaps. Existing totals remain available.
+The report is cloneable but no longer Copy. Recompute coverage after overrides.
+
+Why: the old pair of fields cannot carry provenance, integrity, tests or coverage.
+A host-only file loader would lose this evidence before the engine could validate it.
+The engine continues to perform no file I/O.
+
+Consumers affected: registration, replay recorder, support reports, artifact writer,
+bindings and their tests. Ban lists remain external versioned format data.
