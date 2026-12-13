@@ -475,3 +475,6 @@ export class RulesEngine {
     return this.#call("botStep", s, id(seed));
   }
 }
+
+/** Public engine contract for clients that accept an existing engine instance. */
+export type IRulesEngine = Omit<RulesEngine, "free">;
