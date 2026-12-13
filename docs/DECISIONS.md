@@ -16451,3 +16451,21 @@ details the brief does not state.
 **Decision.** Option A (Orchestrator decision, R8, final). `memory::LkiStore` gains an additive public method `retain(&mut self, keep: impl FnMut(&LkiRecord) -> bool)` (copy-on-write through `Arc::make_mut`, each record visited once in ascending id order, a store that keeps every record stays pointer-shared with its clones). The determinized fork applies `child.lki.retain(|r| !hidden.slot_cards.contains(&r.card()))` to the forked copy only: every LKI record whose card is an unknown slot for P is dropped; every other record is kept exactly. The predicate is a function of the SET of unknown-slot cards only (never of their `defs`, S7). This path never returns `ForkError::Internal`; the variant stays for its other uses (an unidentified token, an impossible position entry, internal inconsistencies). **Superseding note** for the earlier entry "#85 FP-083 — Component audit (S8)": its `lki` line (records of resampled cards return `ForkError::Internal`, a blocker requested in CR-025 (e)) is superseded by this entry; the rest of that entry stands. CR-025 (e) no longer lists an LKI removal API as a prerequisite. Ownership: `memory/` has no named contract owner in `docs/DEVELOPMENT.md` (the contracts table has no `memory` row), so the additive edit to `memory/lki.rs` was granted by the #85 fix brief without a further CR-protocol step; no state hash, replay or session format changes.
 **Rationale.** S5 lists the only errors of `fork_components` and a consistent context must fork Ok; SRS 13.4 says `forkMatch` with `determinizeFor` SHALL produce a state; S8 allows leaked data to be "removed, rebuilt or neutralised". Failing closed made about 15% of realistic forks fail, because every zone exit, draws included, captures a record. Dropping loses nothing P knows: P cannot identify those cards, so their last-known characteristics are information P could not see. A consumer asking for a dropped record gets what `memory::information_for` gives any object without a captured record: `Information::Current` while the id is still in its expected zone, otherwise `None` (no last-known information). The fork's state hash already differs from the parent's through the PRNG reseed, so the changed store changes no golden hash or replay.
 **Alternatives.** (B) Keep the records: a leak (they hold the true evaluated characteristics). (C) Keep failing closed: contradicts S5's closed list of errors and SRS 13.4. Resampling the LKI characteristics from the sampled definition: rejected, a record's characteristics are evaluated state (layers, counters, control) that cannot be reconstructed leak-free without evaluating the new definition in the old context, and a dropped record is a correct "no last-known information".
+
+## #237 FP-165 — Scryfall gzip JSONL bulk files
+
+**Decision.** On 2026-12-13 a single GET of the public Scryfall bulk-data index returned
+`jsonl_download_uri` and `compressed_size` for both `oracle_cards` and `rulings`. Neither entry
+contained `download_uri`. Use the legacy field when available and the JSONL field otherwise,
+applying the same URI checks before downloading. Keep the downloaded bytes under the fixed
+cache names. Detect gzip by its signature, read one JSON object per line, and enforce the
+4 GiB cap on both transfer and expanded data plus a 4 MiB cap per line including its delimiter.
+
+**Rationale.** Provenance (hash and size) stays reproducible from the exact file received.
+Streaming through `flate2` with the Rust backend checks member trailers without a system
+library. The line limit bounds memory even with no newline. The published Cargo manifests for
+`flate2` 1.1.11, `crc32fast` 1.5.6, `adler2` 2.0.1, `miniz_oxide` 0.9.1 and
+`simd-adler32` 0.3.10 all permit MIT, compatible with this MPL-2.0 tool.
+
+**Alternatives.** A system gzip process adds a platform prerequisite. Rewriting the download as
+a JSON array would change the recorded source bytes and require extra storage.
