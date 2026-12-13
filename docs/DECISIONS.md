@@ -16742,6 +16742,7 @@ submission on the original session would mutate its journal and request sequence
 
 
 
+
 ## #100 FP-098 and #336 FP-195 — Client database v1
 
 **Decision.** Use an FPDB magic and version byte 1, followed by the 32-byte SHA-256
@@ -16803,3 +16804,22 @@ Strict replay checks every native state hash, including games with a maximum 64-
 
 **Alternatives.** Independently implementing choice codecs per language risks drifting
 from the replay protocol. Ordinary JavaScript JSON parsing rounds 64-bit seeds and ids.
+
+
+## #102 FP-100 — C ABI call frames and ownership
+
+**Decision.** Export named methods and a general dispatcher over the same
+positional JSON or MessagePack values used by the shared bindings. Allow up to
+256 MiB of input per call and support direct binary import and export for database,
+state and replay blobs. Each result owns its buffer independently of the engine.
+The caller returns the original pointer and byte length together. The FFI catches
+unwinding panics, invalidates the affected engine and returns a fixed error.
+
+**Rationale.** Length-delimited frames preserve embedded zeroes and 64-bit integers,
+bound input reads and allow P/Invoke and C callers to share the same lifetime rules.
+Only the Rust side deallocates Rust storage. The native transcript checks all
+named exports and compares full wire results with the Rust dispatcher.
+
+**Alternatives.** A per-engine scratch buffer would invalidate outstanding results
+after each call. A second set of nested C structures for each choice type would
+duplicate the wire model and expose layout and allocation details.

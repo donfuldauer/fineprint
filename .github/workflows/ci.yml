@@ -131,6 +131,54 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "code changed: $code; all platforms: $full; differential: $differential"
 
+  c-abi:
+    name: c-abi (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - name: Check the generated C header
+        if: runner.os == 'Linux'
+        run: |
+          cargo install --locked --version 0.29.4 cbindgen
+          cbindgen --config crates/fineprint-ffi/cbindgen.toml --crate fineprint-ffi --output include/fineprint.h
+          git diff --exit-code -- include/fineprint.h
+      - name: Build the ABI and generate the native reference transcript
+        shell: bash
+        run: |
+          cargo build --locked -p fineprint-ffi
+          cargo run --locked -p fineprint-ffi --example ffi_vectors -- target/debug/ffi-vectors.tsv
+      - name: Compile and run the C caller under ASan on Linux and natively on macOS
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          flags=()
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            flags=(-fsanitize=address -fno-omit-frame-pointer)
+          fi
+          cc -std=c11 -Wall -Wextra -Wpedantic -Werror "${flags[@]}" -Iinclude \
+            crates/fineprint-ffi/tests/abi.c -Ltarget/debug -lfineprint_ffi \
+            -Wl,-rpath,"$PWD/target/debug" -o target/debug/ffi-caller
+          target/debug/ffi-caller target/debug/ffi-vectors.tsv
+      - name: Compile and run the C caller with MSVC
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'MSVC x64 tools not found' }
+          Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          cl /nologo /W4 /WX /std:c11 /D_CRT_SECURE_NO_WARNINGS /Iinclude crates\fineprint-ffi\tests\abi.c /Fo:target\debug\abi.obj /Fe:target\debug\ffi-caller.exe /link /STACK:16777216 target\debug\fineprint_ffi.dll.lib
+          if ($LASTEXITCODE -ne 0) { throw "cl failed with $LASTEXITCODE" }
+          & .\target\debug\ffi-caller.exe target\debug\ffi-vectors.tsv
+
   fmt:
     name: fmt (${{ matrix.os }})
     needs: changes
@@ -615,7 +663,7 @@ jobs:
     # run opens or comments on the `ci:main-broken` issue, and a passing run closes it, so a
     # Windows- or macOS-only break that the pull-request tier did not run is fixed first
     # (docs/DECISIONS.md "CI — PR tiers").
-    needs: [changes, fmt, clippy, test, pzl, guards, req-coverage, differential, bench, wasm]
+    needs: [changes, c-abi, fmt, clippy, test, pzl, guards, req-coverage, differential, bench, wasm]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
