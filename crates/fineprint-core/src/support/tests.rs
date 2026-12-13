@@ -474,3 +474,31 @@ fn pinned_interaction_definition() {
             .any(|r| r.card_def_id == d.card_def_id && r.faults[0].contains("interaction"))
     );
 }
+
+/// REQ-ING-010. The API host's opening-action markers have no expansion or params.
+/// Validate both host forms of a plot cost without letting bad keywords through.
+#[test]
+fn smoke_respects_host_keyword_forms() {
+    use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
+    for (name, params, ok) in [
+        ("BEGIN_ON_BATTLEFIELD", json!({}), true),
+        ("REVEAL_FROM_OPENING_HAND", json!({}), true),
+        ("REVEAL_FROM_OPENING_HAND", json!({"bad":1}), false),
+        ("PLOT", json!({"cost":"{0}"}), true),
+        (
+            "PLOT",
+            json!({"cost":[{"cost":"PAY_MANA","mana":"{0}"}]}),
+            true,
+        ),
+        ("PLOT", json!({"cost":"?"}), false),
+        ("FORETELL", json!({"cost":"{1}"}), true),
+        ("UNKNOWN_MARKER", json!({}), false),
+    ] {
+        let mut d = card();
+        let mut k = KeywordInstanceAST::new(AbilityBase::new("opening"), name);
+        k.params = Some(serde_json::from_value(params).unwrap());
+        d.faces[0].abilities.push(AbilityAST::Keyword(k));
+        let result = smoke::run(&d);
+        assert_eq!(result.is_ok(), ok, "{name}: {result:?}");
+    }
+}

@@ -32,10 +32,30 @@ fn check(d: &CardDefinitionDSL) -> Result<(), String> {
             return Err("duplicate ability id".into());
         }
         if let AbilityAST::Keyword(k) = a {
-            registry
-                .get_or_insert_with(KeywordRegistry::with_all)
-                .expand(k)
-                .map_err(|e| e.to_string())?;
+            // The API host handles the two parameterless opening actions directly,
+            // outside the expansion registry (api/host/play.rs: pregame_action).
+            if matches!(
+                k.keyword.as_str(),
+                "BEGIN_ON_BATTLEFIELD" | "REVEAL_FROM_OPENING_HAND"
+            ) {
+                if k.params.as_ref().is_some_and(|p| !p.is_empty()) {
+                    return Err("opening action takes no parameters".into());
+                }
+            } else {
+                // The host accepts either a cost list or compact printed mana for these
+                // special actions. Validate the latter through the same cost-list macro.
+                let mut normalized = k.clone();
+                if matches!(normalized.keyword.as_str(), "PLOT" | "FORETELL")
+                    && let Some(cost) = normalized.params.as_mut().and_then(|p| p.get_mut("cost"))
+                    && let Some(mana) = cost.as_str()
+                {
+                    *cost = serde_json::json!([{"cost":"PAY_MANA","mana":mana}]);
+                }
+                registry
+                    .get_or_insert_with(KeywordRegistry::with_all)
+                    .expand(&normalized)
+                    .map_err(|e| e.to_string())?;
+            }
         }
         for zone in a.base().functions_in.iter().flatten() {
             let zone = match zone {
