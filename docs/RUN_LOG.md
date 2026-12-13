@@ -873,3 +873,5 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | 12-api | #85 FP-083 | task-executor (Independent Tester) | opus | 1 | done | spec_fork_* 37/46 passed; 9 failed, all F1 (LKI of now-hidden card returns Internal) | F1 reported, tests left failing (R10) |
 | 12-api | #85 FP-083 | work-classifier | inherit | 2 | routed | — | Fixer T2 (opus): Orchestrator decision option A (LkiStore::retain, fork drops LKI of resampled slots), R8 recorded in DECISIONS |
 | 12-api | #85 FP-083 | task-executor (Fixer) | opus | 1 | done | spec_fork_* 46/46; workspace 9484 passed; full-recompute 9481 passed; fmt, clippy, guard ok; fineprint-core 97.69%, fork/ 98.98%, memory/lki.rs 98.78% | additive LkiStore::retain in memory/lki.rs (granted); CR-025 (e) rewritten; disk filled once, target cleaned |
+| 13-toolchain | #237 FP-165 | work-classifier | Codex | 1 | routed | T2 | Bulk metadata, fetch and import |
+| 13-toolchain | #237 FP-165 | task-executor | Codex | 1 | done | 150 tests passed, fmt and clippy clean, ingest 96.55%, reader 98.08% | Synthetic JSONL.gz and legacy arrays, live metadata checked |
