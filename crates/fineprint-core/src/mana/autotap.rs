@@ -6,7 +6,8 @@
 //! 118.3, 118.3c, 601.2g, 601.2h, 605.3a-c). The input, the rank key and the budget are
 //! documented on the [`mana`](super) module and on [`preview_auto_tap`].
 
-use fineprint_base::ids::ObjectId;
+use crate::casting::PayState;
+use fineprint_base::ids::{ObjectId, PlayerId};
 
 use super::{
     ManaComponent, ManaPool, ManaRestriction, ManaRider, ManaType, ManaUnit, PaymentPlan,
@@ -72,10 +73,14 @@ impl ManaOutput {
 /// same `(source, ability_id)` may be listed more than once; each entry is one activation
 /// (CR 605.3b, 605.3c).
 ///
-/// **Host conventions (CR-018).** An ability whose controller selects one of several outputs is
+/// **State-checked preview (CR-026).** List the alternatives of one ability in the order
+/// accepted by [`PayState::activate_mana_ability_with_output`]. Each multi-output activation
+/// prompts for its zero-based output index. [`preview_auto_tap_on`] simulates these choices.
+///
+/// **Raw solver conventions (CR-018).** An ability whose controller selects one of several outputs is
 /// listed as one entry per selectable output, each with its own ability id and one output;
 /// entries that share one `{T}` set `uses_tap` on each. An entry with more than one output is
-/// preview-only: `PAY_COSTS` carries `(source, ability_id)` and no output, so two solutions that
+/// preview-only on a legacy host: `PAY_COSTS` carries `(source, ability_id)` and no output, so two solutions that
 /// differ only in the chosen output give the same answer and at most one can be realised. An
 /// ability that can be activated only while its source is untapped but has no `{T}` in its cost
 /// is listed with `uses_tap = true` (it is then never paired with a `{T}` entry of the same
@@ -138,7 +143,7 @@ pub struct AutoTapActivation {
     /// The entry's ability identifier, copied from it.
     pub ability_id: String,
     /// The chosen alternative: an index into the entry's `outputs`. The player's choice among
-    /// alternative outputs; `PAY_COSTS` does not carry it (see [`ManaSource`]).
+    /// alternative outputs, submitted via the numeric follow-up request of CR-026.
     pub output: usize,
 }
 
@@ -439,6 +444,8 @@ impl Search<'_> {
 /// [`AutoTapSolution::pool_after`] (complete payments only, CR 601.2h) and every activation
 /// contributes at least one spent unit. A solution is therefore a valid preview.
 ///
+/// For selectable outputs or changes to other sources use [`preview_auto_tap_on`] (CR-026).
+///
 /// **Submission (conditional).** Answering the activations, in order, as the `mana_abilities` of
 /// one `PAY_MANA_AND_COSTS` request makes `casting::pay_total_cost` (CR-015; CR 601.2g, 605.3a)
 /// spend exactly the units `plan.spent` names in [`AutoTapSolution::pool_after`], only if (a)
@@ -592,6 +599,82 @@ pub fn preview_auto_tap(
     result
 }
 
+/// Last index representable as a numeric choice, shared by the window and preview.
+pub(crate) fn output_max(count: usize) -> Option<u64> {
+    let last = u64::try_from(count.checked_sub(1)?).ok()?;
+    i64::try_from(last).ok().map(|_| last)
+}
+
+/// Preview the mana spend against a payment host (REQ-API-002, CR-026). The cost pairs the
+/// stack object identifying the spend purpose with the locked mana component. This does not
+/// check life payments or other costs, which can still roll back the action (CR-019).
+///
+/// Take the first [`MAX_SOLUTIONS`] raw candidates regardless of the requested length, then
+/// filter on fresh clones, preserving rank. Each candidate has at most [`MAX_SOURCES`]
+/// activations. Smaller limits give prefixes, but an empty result does not prove impossibility.
+/// A host may change availability or produce extra mana, in which case the candidate is kept
+/// only if every activation succeeds and the simulated pool and plan exactly match.
+///
+/// From the same state, submit the activations in order in one PAY_COSTS, then each requested
+/// output index via CHOOSE_OPTION_OR_VALUE, and finally a plain payment. Pool-only solutions
+/// use a single plain payment, and a zero cost opens no payment window.
+#[must_use]
+pub fn preview_auto_tap_on<S: PayState>(
+    state: &S,
+    player: PlayerId,
+    (stack, cost): (ObjectId, &ManaComponent),
+    max_solutions: usize,
+) -> Vec<AutoTapSolution> {
+    if max_solutions == 0 {
+        return Vec::new();
+    }
+    let pool = state.mana_pool(player);
+    let candidates = preview_auto_tap(
+        pool,
+        &state.mana_sources(player),
+        cost,
+        &state.purpose(player, stack),
+        MAX_SOLUTIONS,
+    );
+    let initial = state.available_mana_abilities(player);
+    candidates
+        .into_iter()
+        .filter(|solution| {
+            let mut scratch = state.clone();
+            for a in &solution.activations {
+                let offered =
+                    |(id, name): &(ObjectId, String)| *id == a.source && *name == a.ability_id;
+                if !initial.iter().any(offered)
+                    || output_max(state.mana_output_count(player, a.source, &a.ability_id))
+                        .is_none()
+                    || !scratch.available_mana_abilities(player).iter().any(offered)
+                {
+                    return false;
+                }
+                let count = scratch.mana_output_count(player, a.source, &a.ability_id);
+                if output_max(count).is_none()
+                    || a.output >= count
+                    || scratch
+                        .activate_mana_ability_with_output(
+                            player,
+                            a.source,
+                            &a.ability_id,
+                            a.output,
+                        )
+                        .is_err()
+                {
+                    return false;
+                }
+            }
+            let after = scratch.mana_pool(player);
+            *after == solution.pool_after(pool)
+                && plan_payment(after, cost, &scratch.purpose(player, stack)).as_ref()
+                    == Some(&solution.plan)
+        })
+        .take(max_solutions)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     // Unit and property tests of the auto-tap solver: REQ-API-002 (`previewAutoTap`),
@@ -603,6 +686,17 @@ mod tests {
     use super::*;
 
     use ManaType::{Black, Blue, Colorless, Green, Red, White};
+
+    /// REQ-CAST-001. No empty range and no truncation of host-supplied output counts.
+    #[test]
+    fn req_cast_001_output_range_bounds() {
+        assert_eq!(output_max(0), None);
+        assert_eq!(output_max(1), Some(0));
+        if let Ok(last) = usize::try_from(i64::MAX) {
+            assert_eq!(output_max(last + 1), Some(i64::MAX.unsigned_abs()));
+            assert_eq!(output_max(last + 2), None);
+        }
+    }
 
     fn o(n: u64) -> ObjectId {
         ObjectId::new(n)

@@ -11,7 +11,7 @@ use crate::casting::*;
 use crate::events::CounterTarget;
 use crate::interp::{InterpEnv, eval_predicate_object, eval_value, select_objects};
 use crate::layers::CostStages;
-use crate::mana::{ManaPool, ManaUnit, SpendPurpose};
+use crate::mana::{ManaOutput, ManaPool, ManaSource, ManaUnit, SpendPurpose};
 use crate::memory::SpellHistory;
 use crate::triggers::TriggerEvent;
 use fineprint_dsl::ability::{ActivatedAbilityAST, ActivationLimit, CostAST, EventKind};
@@ -226,6 +226,19 @@ impl PayState for World {
     }
     fn available_mana_abilities(&self, p: PlayerId) -> Vec<(ObjectId, String)> {
         self.mana_abilities(p)
+    }
+    fn mana_sources(&self, p: PlayerId) -> Vec<ManaSource> {
+        self.mana_abilities(p)
+            .into_iter()
+            .filter_map(|(id, name)| {
+                let units = self.production(id, &name)?;
+                let mut entry = ManaSource::new(id, &name, vec![ManaOutput::new(&units)]).taps();
+                entry.source_is_snow = self
+                    .face(id)
+                    .is_some_and(|f| f.supertypes.iter().any(|s| s == "Snow"));
+                Some(entry)
+            })
+            .collect()
     }
     fn activate_mana_ability(
         &mut self,
@@ -516,4 +529,45 @@ impl CostHost for World {
         })
         .map_err(|_| PayError::Unpayable)
     }
+}
+
+/// REQ-API-002. The live World adapter reports the same output and snow status that
+/// activation supplies, without tapping the real permanent during preview.
+#[cfg(test)]
+#[test]
+fn req_api_002_host_mana_preview_matches_activation() {
+    use crate::mana::{ManaType, preview_auto_tap_on};
+    let (mut world, id) = super::host_tests::world(1, 0);
+    let p = PlayerId::new(1);
+    let card = world.zones.object(id).unwrap().card;
+    let face = &mut std::sync::Arc::make_mut(&mut world.defs)
+        .get_mut(&card)
+        .unwrap()
+        .faces[0];
+    face.card_types = vec!["Land".into()];
+    face.subtypes = vec!["Forest".into()];
+    face.supertypes = vec!["Snow".into()];
+    let cost = ManaComponent {
+        snow: 1,
+        ..ManaComponent::default()
+    };
+    assert!(preview_auto_tap_on(&world, p, (id, &cost), 1).is_empty());
+    world.permanents.set_tapped(id, false).unwrap();
+    let choices = preview_auto_tap_on(&world, p, (id, &cost), 1);
+    assert_eq!(choices.len(), 1);
+    assert_eq!(
+        choices[0].produced,
+        vec![ManaUnit::new(ManaType::Green, id).snow()]
+    );
+    assert!(!world.permanents.get(id).unwrap().status().tapped);
+    let name = &choices[0].activations[0].ability_id;
+    assert!(
+        world
+            .activate_mana_ability_with_output(p, id, name, 1)
+            .is_err()
+    );
+    world
+        .activate_mana_ability_with_output(p, id, name, 0)
+        .unwrap();
+    assert_eq!(world.mana_pool(p).units(), choices[0].produced);
 }

@@ -77,6 +77,10 @@
 //! at most [`SEARCH_BUDGET`] candidates are evaluated: the result is exact whenever the search
 //! ends within the budget and always sound.
 //!
+//! [`preview_auto_tap_on`] checks those candidates on the actual host, including output choices
+//! and availability after earlier activations. Its stronger promise covers the mana spend only
+//! (CR-019, CR-026).
+//!
 //! # Lifecycle
 //!
 //! [`ManaPool::empty`] empties a pool as a step or phase ends (CR 500.5, 703.4q). The turn
@@ -103,9 +107,10 @@ use fineprint_base::ids::ObjectId;
 use fineprint_dsl::mana::Color;
 
 pub use crate::casting::ManaComponent;
+pub(crate) use autotap::output_max;
 pub use autotap::{
     AutoTapActivation, AutoTapSolution, MAX_SOLUTIONS, MAX_SOURCES, ManaOutput, ManaSource,
-    SEARCH_BUDGET, preview_auto_tap,
+    SEARCH_BUDGET, preview_auto_tap, preview_auto_tap_on,
 };
 pub use plan::{PaymentPlan, plan_payment, spend};
 pub use pool::ManaPool;
