@@ -55,6 +55,7 @@ pub(crate) struct Play {
 impl Play {
     pub(super) fn encode(&self, out: &mut Vec<u8>) {
         self.combat.encode(out);
+        self.knowledge.encode_canonical(out);
         self.turns.encode_canonical(out);
         self.lands.encode_canonical(out);
         self.pools.encode_canonical(out);
@@ -367,6 +368,22 @@ impl ActionHost for World {
                 face_index: 0,
                 own_permission: None,
             })
+            .chain(self.play.hooks.grants.iter().filter_map(|(grant, _)| {
+                let object = grant.object;
+                let zone = self.zones.object(object)?.zone;
+                if grant.who != p
+                    || zone == ZoneId::Hand(p)
+                    || !has_type(self.face(object)?, "Land")
+                {
+                    return None;
+                }
+                Some(LandCandidate {
+                    object,
+                    zone: super::environment::zone(zone.kind()),
+                    face_index: 0,
+                    own_permission: Some("PLAY_PERMISSION".into()),
+                })
+            }))
             .collect()
     }
     fn cast_candidates(&self, p: PlayerId) -> Vec<CastCandidate> {
@@ -404,17 +421,17 @@ impl ActionHost for World {
                 if has_type(f, "Land") || !self.spell_supported(p, object, f) {
                     return None;
                 }
-                let basis = CostBasis::from_mana_cost(
-                    self.alternative_cost(object, mode).as_ref(),
-                    Some(0),
-                    &[],
-                    vec![],
-                )
-                .ok()?;
-                let ManaPart::Payable(cost) = basis.mana else {
-                    return None;
+                let req = CastRequest {
+                    caster: p,
+                    object,
+                    kind: CastKind::Spell {
+                        face_index: 0,
+                        cast_mode: mode.into(),
+                    },
                 };
-                plan_payment(&pool, &cost, &SpendPurpose::new(["spell"]))?;
+                if !self.affordable(&req, &pool) {
+                    return None;
+                }
                 Some(CastCandidate {
                     object,
                     face_index: 0,
@@ -479,28 +496,7 @@ impl ActionHost for World {
                 {
                     continue;
                 }
-                let costs = a.cost.iter().filter_map(|c| {
-                    if let CostAST::PayMana { mana } = c {
-                        Some(mana)
-                    } else {
-                        None
-                    }
-                });
-                if !costs.into_iter().all(|c| {
-                    let Ok(CostBasis {
-                        mana: ManaPart::Payable(m),
-                        ..
-                    }) = CostBasis::from_mana_cost(Some(c), Some(0), &[], vec![])
-                    else {
-                        return false;
-                    };
-                    plan_payment(
-                        &self.available_pool(p, tap.then_some(object)),
-                        &m,
-                        &SpendPurpose::new(["ability"]),
-                    )
-                    .is_some()
-                }) {
+                if !self.affordable(&req, &self.available_pool(p, tap.then_some(object))) {
                     continue;
                 }
                 out.push(AbilityCandidate {
@@ -530,9 +526,9 @@ impl ActionHost for World {
 
 impl World {
     // Alternative-cost actions take no stack slot. A player can float mana with priority first.
-    fn special_cost(&self, id: ObjectId, name: &str) -> Option<ManaCostDSL> {
+    fn special_cost(&self, id: ObjectId, action_kind: &str) -> Option<ManaCostDSL> {
         let a = self.face(id)?.abilities.iter().find_map(|a| match a {
-            AbilityAST::Keyword(k) if k.keyword.eq_ignore_ascii_case(name) => Some(k),
+            AbilityAST::Keyword(k) if k.keyword.eq_ignore_ascii_case(action_kind) => Some(k),
             _ => None,
         })?;
         let v = a.params.as_ref()?.get("cost")?;
@@ -549,10 +545,10 @@ impl World {
         &self,
         p: PlayerId,
         id: ObjectId,
-        name: &str,
+        action_kind: &str,
     ) -> Option<crate::mana::PaymentPlan> {
-        let alt = self.special_cost(id, name)?;
-        let cost = match name {
+        let alt = self.special_cost(id, action_kind)?;
+        let cost = match action_kind {
             "FORETELL" => ManaCostDSL::parse("{2}").ok()?,
             "PLOT" => alt,
             _ => return None,
@@ -590,11 +586,11 @@ impl World {
         &mut self,
         p: PlayerId,
         id: ObjectId,
-        name: &str,
+        action_kind: &str,
         _: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
         let plan = self
-            .special_payment(p, id, name)
+            .special_payment(p, id, action_kind)
             .ok_or_else(|| failure("special action cost".into()))?;
         crate::mana::spend(self.mana_pool_mut(p), &plan);
         let card = self
@@ -605,7 +601,7 @@ impl World {
         self.execute_one(GameEvent::ZoneChange {
             object: id,
             request: MoveRequest {
-                face_down: name == "FORETELL",
+                face_down: action_kind == "FORETELL",
                 ..MoveRequest::new(ZoneKind::Exile)
             },
             cause: ZoneChangeCause::Exile,
@@ -614,15 +610,16 @@ impl World {
             .zones
             .object_of_card(card)
             .ok_or_else(|| failure("missing exiled card".into()))?;
-        if name == "FORETELL" {
+        if action_kind == "FORETELL" {
             self.play
                 .knowledge
                 .grant_look(&self.zones, new, p)
                 .map_err(|e| failure(format!("{e:?}")))?;
         }
-        self.play
-            .exiled
-            .insert(new, (p, self.game.turn().turn_number(), name.to_owned()));
+        self.play.exiled.insert(
+            new,
+            (p, self.game.turn().turn_number(), action_kind.to_owned()),
+        );
         Ok(())
     }
     pub(super) fn alternative_cost(&self, object: ObjectId, mode: &str) -> Option<ManaCostDSL> {
