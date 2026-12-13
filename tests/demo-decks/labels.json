@@ -61,7 +61,7 @@
   },
   "test.lore_draw": {
     "name": "Tide Journal",
-    "description": "Tap to add lore. Draw when a counter is added."
+    "description": "Tap to add lore. Draw a card at chapters I and II."
   },
   "test.modal_guard": {
     "name": "Ember Guard",
