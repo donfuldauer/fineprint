@@ -691,3 +691,16 @@ for one output. Option (c) would still conflate different choices for one abilit
 Consumers affected: casting, mana, future host and inspection API (#82), clients and replay
 logs for hosts opting into multiple outputs. Existing hosts, single-output answers, pool-only
 payments and their golden replays retain the existing sequence.
+
+## CR-027 — `zones::OutsidePool` for dungeon cards (REQ-SBA-001, REQ-SUB-003)
+Requested by: #215 FP-159   Kind: additive   Status: open
+
+Change: append `Dungeon` to the non-exhaustive `OutsidePool` enum with canonical tag 6.
+Existing pool order and tags 0 through 5 stay unchanged. A dungeon card outside the game
+belongs to its owner's pool by `CardId`. Reentry creates a fresh command-zone object.
+
+Why: removing a completed dungeon (CR 704.5t, 309.7) must preserve the card for a later
+venture (CR 701.49c). Retiring the card would prevent choosing it again.
+
+Consumers affected: zones, the dungeon state-based action and venture. Existing states
+encode identically. The action and venture wiring follow separately under #215.
