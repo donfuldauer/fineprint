@@ -2,95 +2,18 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-//! Minimal two-seat smoke host. The generated cast starts with paid costs and no
-//! targets; the engine resolver chooses the destination. Never treat unsupported
-//! instructions or unanswered choices as a successful resolution.
-use crate::choice::{ChoiceContext, ChoiceError, ChoiceSession, Interrupt, Status};
+//! Minimal two-seat smoke host. Generated casts start with paid costs.
+use crate::api::SpellTrial;
 use crate::keywords::KeywordRegistry;
 use crate::layouts::{LayoutQuery, base_characteristics};
-use crate::resolve::{
-    EntryKind, EntryMode, PermanentSpellKind, ResolveState, SourceView, SpellDestination,
-    SpellFacts, StackEntry, TargetRecord, resolve_top,
-};
-use crate::txn::Transactional;
+use crate::state::GameState;
 use crate::zones::{MoveRequest, ZoneKind, Zones, ZonesConfig};
-use fineprint_base::encode::encode_to_vec;
-use fineprint_base::hash::{Digest, sha256};
-use fineprint_base::ids::{CardId, IdGenerator, ObjectId, PlayerId};
+use fineprint_base::ids::{IdGenerator, PlayerId};
 use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL};
 use fineprint_dsl::expr::Zone;
 use fineprint_dsl::vocab::RulesVocabulary;
-
-#[derive(Clone)]
-struct Host {
-    zones: Zones,
-    ids: IdGenerator<ObjectId>,
-    entry: StackEntry,
-    destination: Option<ZoneKind>,
-}
-
-impl Transactional for Host {
-    fn state_hash(&self) -> Digest {
-        sha256(&encode_to_vec(&self.zones))
-    }
-    fn priority_player(&self) -> Option<PlayerId> {
-        None
-    }
-    fn carry_durable(restored: Self, _: &Self, _: &Self) -> Self {
-        restored
-    }
-}
-
-impl Host {
-    fn finish(&mut self, id: ObjectId, zone: ZoneKind) -> bool {
-        self.destination = self
-            .zones
-            .move_object(&mut self.ids, id, MoveRequest::new(zone))
-            .ok()
-            .map(|m| m.to.kind());
-        self.destination == Some(zone)
-    }
-}
-
-impl ResolveState for Host {
-    fn stack_top(&self) -> Option<ObjectId> {
-        self.zones.object(self.entry.id).map(|o| o.id)
-    }
-    fn stack_entry(&self, id: ObjectId) -> Option<StackEntry> {
-        (id == self.entry.id).then(|| self.entry.clone())
-    }
-    fn source_in_original_zone(&self, _: &StackEntry) -> bool {
-        true
-    }
-    fn target_in_original_zone(&self, _: &StackEntry, _: &TargetRecord) -> bool {
-        false
-    }
-    fn target_still_matches(&self, _: &StackEntry, _: &TargetRecord, _: SourceView) -> bool {
-        false
-    }
-    fn intervening_if_holds(&self, _: &StackEntry, _: SourceView) -> bool {
-        false
-    }
-    fn remove_ability(&mut self, _: ObjectId) {}
-    fn move_spell(&mut self, id: ObjectId, to: SpellDestination) {
-        if to == SpellDestination::Graveyard {
-            self.finish(id, ZoneKind::Graveyard);
-        }
-    }
-    fn enter_battlefield(&mut self, id: ObjectId, _: EntryMode) -> bool {
-        self.finish(id, ZoneKind::Battlefield)
-    }
-    fn merge_with(
-        &mut self,
-        _: &mut ChoiceContext<'_>,
-        _: ObjectId,
-        _: ObjectId,
-    ) -> Result<(), Interrupt> {
-        Err(Interrupt::Error(ChoiceError::Procedure(
-            "smoke host cannot merge".into(),
-        )))
-    }
-}
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 pub(super) fn run(d: &CardDefinitionDSL) -> Result<(), String> {
     check(d).map_err(|e| format!("smoke test: {e}"))
@@ -108,19 +31,11 @@ fn check(d: &CardDefinitionDSL) -> Result<(), String> {
         if !seen.insert(&a.base().ability_id) {
             return Err("duplicate ability id".into());
         }
-        match a {
-            AbilityAST::Keyword(k) => {
-                registry
-                    .get_or_insert_with(KeywordRegistry::with_all)
-                    .expand(k)
-                    .map_err(|e| e.to_string())?;
-            }
-            AbilityAST::Spell(s)
-                if !s.effect.is_empty() || s.targets.is_some() || s.modes.is_some() =>
-            {
-                return Err("spell instructions need a scenario host supporting effects".into());
-            }
-            _ => {}
+        if let AbilityAST::Keyword(k) = a {
+            registry
+                .get_or_insert_with(KeywordRegistry::with_all)
+                .expand(k)
+                .map_err(|e| e.to_string())?;
         }
         for zone in a.base().functions_in.iter().flatten() {
             let zone = match zone {
@@ -139,15 +54,15 @@ fn check(d: &CardDefinitionDSL) -> Result<(), String> {
         }
     }
     let player = PlayerId::new(1);
-    let mut zones = Zones::new(&[player, PlayerId::new(2)], ZonesConfig::default());
+    let mut game = GameState::new(1, 2, 20).map_err(|e| e.to_string())?;
+    game.set_active_player(Some(player))
+        .map_err(|e| e.to_string())?;
+    let mut zones = Zones::new(game.turn_order(), ZonesConfig::default());
     let mut ids = IdGenerator::new();
-    let card = zones
-        .create_object(
-            &mut ids,
-            CardId::new(1),
-            player,
-            MoveRequest::new(ZoneKind::Hand),
-        )
+    let mut defs = BTreeMap::new();
+    let card = game.issue_card_id().map_err(|e| e.to_string())?;
+    let object = zones
+        .create_object(&mut ids, card, player, MoveRequest::new(ZoneKind::Hand))
         .map_err(|e| e.to_string())?;
     let to = if land {
         ZoneKind::Battlefield
@@ -155,56 +70,61 @@ fn check(d: &CardDefinitionDSL) -> Result<(), String> {
         ZoneKind::Stack
     };
     let id = zones
-        .move_object(&mut ids, card, MoveRequest::new(to))
+        .move_object(&mut ids, object, MoveRequest::new(to))
         .map_err(|e| e.to_string())?
         .new;
+    game.stamp_object(id, crate::layers::StampReason::EntersZone)
+        .map_err(|e| e.to_string())?;
     let c = chars(to)?;
     if land {
         return Ok(());
     }
-    let (facts, expected) = if c.card_types.contains("Instant") || c.card_types.contains("Sorcery")
-    {
-        (SpellFacts::instant_or_sorcery(), ZoneKind::Graveyard)
-    } else if c.subtypes.contains("Aura")
-        || ![
-            "Artifact",
-            "Battle",
-            "Creature",
-            "Enchantment",
-            "Planeswalker",
-        ]
-        .iter()
-        .any(|t| c.card_types.contains(*t))
+    let expected = if c.card_types.contains("Instant") || c.card_types.contains("Sorcery") {
+        // Materialize hands and libraries so draw, reveal and look effects have real inputs.
+        for owner in [player, PlayerId::new(2)] {
+            for zone in [ZoneKind::Hand, ZoneKind::Library, ZoneKind::Library] {
+                let other = game.issue_card_id().map_err(|e| e.to_string())?;
+                zones
+                    .create_object(&mut ids, other, owner, MoveRequest::new(zone))
+                    .map_err(|e| e.to_string())?;
+                defs.insert(other, d.clone());
+            }
+        }
+        ZoneKind::Graveyard
+    } else if ![
+        "Artifact",
+        "Battle",
+        "Creature",
+        "Enchantment",
+        "Planeswalker",
+    ]
+    .iter()
+    .any(|t| c.card_types.contains(*t))
     {
         return Err("no supported cast or play".into());
     } else {
-        (
-            SpellFacts::permanent(PermanentSpellKind::Plain),
-            ZoneKind::Battlefield,
-        )
+        ZoneKind::Battlefield
     };
-    let entry = StackEntry {
-        id,
-        controller: player,
-        owner: player,
-        source: None,
-        kind: EntryKind::Spell(facts),
-        targets: Vec::new(),
-        has_intervening_if: false,
-        instructions: Vec::new(),
-    };
-    let session = ChoiceSession::start(
-        Host {
-            zones,
-            ids,
-            entry,
-            destination: None,
-        },
-        resolve_top,
-    )
-    .map_err(|e| e.to_string())?;
-    if !matches!(session.status(),Status::Done{state,..} if state.destination==Some(expected)) {
-        return Err("spell did not resolve".into());
+    defs.insert(card, d.clone());
+    let trial = SpellTrial {
+        game,
+        zones,
+        ids,
+        defs: Arc::new(defs),
+        permanents: Default::default(),
+        memories: Default::default(),
+        lki: Default::default(),
+        events: Default::default(),
+        replacements: Default::default(),
+    }
+    .resolve(false)?;
+    let zone = trial
+        .zones
+        .object_of_card(card)
+        .and_then(|o| trial.zones.object(o))
+        .map(|o| o.zone.kind());
+    if zone != Some(expected) {
+        return Err("unexpected spell destination".into());
     }
     chars(expected)?;
     Ok(())

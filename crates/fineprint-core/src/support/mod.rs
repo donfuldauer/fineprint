@@ -382,7 +382,23 @@ impl RulesEngine {
             if s.setup.rules_baseline != RULES_BASELINE {
                 return Err("wrong rules baseline".into());
             }
-            let mut host = StateHost::new();
+            // A spell must change an observed result. Run the script again with
+            // identical setup, targets and routing, suppressing only the subject's
+            // instructions. A passing control exposes vacuous assertions.
+            let spell = d
+                .faces
+                .iter()
+                .flat_map(|f| &f.abilities)
+                .any(|a| matches!(a, AbilityAST::Spell(_)));
+            if spell && !matches!(&s.setup.stack[..],[entry] if entry.card==d.card_def_id) {
+                return Err("put the subject spell alone on the stack".into());
+            }
+            let mut host = if spell {
+                StateHost::for_spell_test(false)
+            } else {
+                StateHost::new()
+            };
+            let mut control = spell.then(|| StateHost::for_spell_test(true));
             for id in s.setup.card_database.definition_hashes.keys() {
                 let card = if id == &d.card_def_id {
                     d
@@ -395,6 +411,9 @@ impl RulesEngine {
                         .ok_or("unknown interaction card")?
                 };
                 host.add_card(card.clone())?;
+                if let Some(other) = &mut control {
+                    other.add_card(card.clone())?;
+                }
             }
             let objects = s.setup.objects();
             // An unrelated assertion, an empty expectation or a setup-only property
@@ -404,15 +423,23 @@ impl RulesEngine {
                 .filter(|o| o.card == d.card_def_id)
                 .map(|o| o.id.as_str())
                 .collect();
-            if !s.assertions.iter().any(|a| {
-                matches!(a,Assertion::Characteristics{object,expect,..}
+            if !spell
+                && !s.assertions.iter().any(|a| {
+                    matches!(a,Assertion::Characteristics{object,expect,..}
                 if subjects.contains(object.as_str()) && tests_subject(d,expect))
-            }) {
+                })
+            {
                 return Err("missing subject-specific assertion".into());
             }
             let report = run_scenario(&s, &mut host);
             if !report.passed {
                 return Err(report.to_text());
+            }
+            if let Some(mut other) = control {
+                let baseline = run_scenario(&s, &mut other);
+                if baseline.script_error.is_some() || baseline.outcomes.iter().all(|a| a.passed) {
+                    return Err("no assertion distinguishes the spell effect from resolving without instructions".into());
+                }
             }
             hashes.insert(sha256(bytes).to_hex());
         }

@@ -16504,8 +16504,11 @@ client inputs would change the games under test.
 **Decision.** Register client overrides and .pzl suites on RulesEngine. Reject VERIFIED
 declarations in both ordinary registration paths. A session containing VERIFIED definitions
 requires exact matches to this engine's tested definitions. Tests pin the sealed pre-promotion
-definition under the current rules baseline. Each must assert an evaluated characteristic of
-the subject and pass all assertions on StateHost. Hash the original .pzl bytes and store the
+definition under the current rules baseline. Each must pass all assertions on StateHost.
+For cards without spell instructions, require an evaluated characteristic of the subject.
+For a spell ability, put the subject alone on the stack and script passes to resolve it.
+Require an assertion to fail on a second run that suppresses the spell's instructions
+while retaining its targets and final zone move. Hash the original .pzl bytes and store the
 sorted distinct hashes. A changed interaction card revokes dependent evidence pending a new
 suite. Parser imports preserve overrides and demote them if the Oracle text hash changes.
 
@@ -16515,7 +16518,11 @@ REQ-ING-008 and R11 supersede that expectation, so the tests now require rejecti
 failures leave a smoke-tested override available at AUTO_PARSED and appear in the support
 report. A failed lint or smoke test rejects a replacement atomically. The minimal smoke
 host starts from paid costs, uses real zones and the resolver, and rejects spell instructions
-it cannot execute. The reference scenario host limits behavioral tests to supported actions.
+it cannot execute. Smoke tests and client spell tests share the live API host. When the
+scenario does not encode choices of modes or targets, take the first legal modes and
+targets in deterministic order, preferring another player over the controller. Exercise at
+least one optional selection when possible. Use at most 64 validated defaults for choices
+during resolution. The reference scenario host limits other tests to supported actions.
 
 **Alternatives.** Accepting a client's test hashes alone cannot establish that any test
 ran. Allowing unrelated life or empty assertions would make evidence independent of the

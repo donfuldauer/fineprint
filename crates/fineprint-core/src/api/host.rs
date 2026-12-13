@@ -33,6 +33,7 @@ mod instructions;
 mod payments;
 mod play;
 mod resolve;
+pub(crate) mod smoke;
 mod triggers;
 use super::types::{GameOver, GameOverReason};
 use crate::choice::{ChoiceContext, ChoiceError, ChoiceResponse, Interrupt};

@@ -325,3 +325,55 @@ fn parser_smoke_fault() {
     assert_eq!(report[0].status, SupportStatus::Unsupported);
     assert!(report[0].faults[0].starts_with("smoke test:"));
 }
+
+/// REQ-ING-007, REQ-ING-008, REQ-ING-010. The real resolver must cause the
+/// asserted observation. Unchanged life and the normal zone change prove nothing.
+#[test]
+fn only_an_effect_specific_spell_scenario_promotes() {
+    let mut d = CardDefinitionDSL::from_json(include_bytes!(
+        "../../../../tests/fixtures/cards/spells/burn_3_any_target.json"
+    ))
+    .unwrap();
+    // Move the effect and its target into a mode to exercise both bindings.
+    let AbilityAST::Spell(ability) = &mut d.faces[0].abilities[0] else {
+        panic!("expected a spell")
+    };
+    ability.modes = Some(fineprint_dsl::ability::ModeSetAST {
+        min: 1,
+        max: 1,
+        modes: vec![fineprint_dsl::ability::ModeAST {
+            id: "first".into(),
+            targets: ability.targets.take(),
+            effect: std::mem::take(&mut ability.effect),
+        }],
+    });
+    let d = d.seal().unwrap();
+    let mut e = engine(&d);
+    assert_eq!(
+        e.coverage().auto_parsed,
+        1,
+        "{:?}",
+        e.get_card_support_report()
+    );
+    let mut c = submission(&d);
+    c.change = Change::Definition(Box::new(d.clone()));
+    let accepted = e.register_card_overrides(vec![c]);
+    assert!(accepted.rejected.is_empty(), "{accepted:?}");
+    let subject = e.card_definition(&d.card_def_id).unwrap();
+    let mut s: serde_json::Value = serde_json::from_slice(&scenario(subject, 0)).unwrap();
+    s["stack"] = s["battlefield"].take();
+    s["battlefield"] = json!([]);
+    s["script"] = json!([{"answer":{"type":"PASS_PRIORITY"}},{"answer":{"type":"PASS_PRIORITY"}}]);
+    let mut c = submission(subject);
+    for (player, value, verified) in [("p2", 17, 1), ("p1", 20, 0), ("p2", 19, 0)] {
+        s["assertions"] = json!([{"kind":"life","player":player,"equals":value}]);
+        c.tests = vec![serde_json::to_vec(&s).unwrap()];
+        let report = e.register_card_overrides(vec![c.clone()]);
+        assert_eq!(
+            report.coverage.verified,
+            verified,
+            "{report:?} {:?}",
+            e.get_card_support_report()
+        );
+    }
+}
