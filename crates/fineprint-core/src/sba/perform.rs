@@ -34,7 +34,7 @@ use crate::replacement::{
     process_batch_refreshing,
 };
 use crate::state::{DesignationValue, GameState};
-use crate::zones::{MoveRequest, ZoneId, ZoneKind, Zones};
+use crate::zones::{MoveRequest, OutsidePool, ZoneId, ZoneKind, Zones};
 
 /// Checks every active entry of `registry` against one snapshot of the state (REQ-SBA-001,
 /// CR 704.3) and returns every applicable state-based action, without performing any.
@@ -363,9 +363,10 @@ impl Plan {
 ///   from [`SbaOutcome::protectors_chosen`], the pass does not touch combat state.
 /// - **Speed** (CR 704.5aa, CR 702.179a): each player found gets the [`SPEED`] designation
 ///   `Int(1)` once, reported in [`SbaOutcome::speed_set`]; not an event.
-/// - **Removing a dungeon from the game** (CR 704.5t, CR 309.7): like ceasing to exist below
-///   (no zone change, last known information captured), reported in
-///   [`SbaOutcome::removed_from_game`].
+/// - **Removing a dungeon from the game** (CR 704.5t, CR 309.7): capture last known
+///   information, return the card to its owner's [`OutsidePool::Dungeon`] for a later venture
+///   (CR 701.49c), and report its old object in [`SbaOutcome::removed_from_game`] without
+///   a zone change.
 /// - **Ceasing to exist** (CR 704.5d, CR 704.5e): after the batch, each such object
 ///   ceases to exist through [`Zones::cease_to_exist`](crate::zones::Zones::cease_to_exist)
 ///   (not a zone change: no `ZoneChange` event, nothing added to `executed`). Its last known
@@ -935,13 +936,14 @@ fn perform_findings(
                 .leave(id)
                 .map_err(|e| BusInterrupt::Error(BusError::Event(EventError::from(e))))?;
         }
-        // A dungeon removed from the game (CR 704.5t) should go outside the game and stay
-        // available to a later venture (CR 309.2a, CR 400.11, CR 701.49c); retiring it here is
-        // a placeholder until the dungeon outside-the-game pool lands (issue #215, decision
-        // "#42 FP-041 — Removing a dungeon from the game").
-        ctx.zones
-            .cease_to_exist(id)
-            .map_err(|e| BusInterrupt::Error(BusError::Event(EventError::from(e))))?;
+        // CR 704.5t, CR 701.49c: the owner can choose this dungeon again. Only
+        // objects ceasing under CR 704.5d/e retire their card ids.
+        if removed {
+            ctx.zones.send_outside(id, OutsidePool::Dungeon)
+        } else {
+            ctx.zones.cease_to_exist(id)
+        }
+        .map_err(|e| BusInterrupt::Error(BusError::Event(EventError::from(e))))?;
         if removed {
             removed_from_game.push(id);
         } else {

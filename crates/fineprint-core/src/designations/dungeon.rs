@@ -6,11 +6,16 @@
 //! venture marker and completing a dungeon (REQ-SUB-003). Dungeon layouts are untrusted host
 //! data (R12): a malformed one is an error, never a panic.
 
-use fineprint_base::ids::PlayerId;
+use std::collections::BTreeMap;
 
-use super::{DesignationChange, DesignationHost, DungeonLayout, choose_string, failure};
+use fineprint_base::ids::{CardId, IdGenerator, ObjectId, PlayerId};
+
+use super::{
+    DesignationChange, DesignationHost, DungeonLayout, DungeonProgress, choose_string, failure,
+};
 use crate::choice::{ChoiceContext, Interrupt};
 use crate::interp::EvalContext;
+use crate::zones::{MoveRequest, OutsidePool, ZoneKind, Zones};
 
 /// The `option_type` of a dungeon choice.
 const DUNGEON_CHOICE: &str = "DUNGEON";
@@ -98,17 +103,7 @@ fn enter_new_dungeon<H: DesignationHost>(
     quality: Option<&str>,
     record_venture: bool,
 ) -> Result<(), Interrupt> {
-    let mut candidates = host.dungeons_outside(player, quality);
-    candidates.sort_unstable();
-    candidates.dedup();
-    let chosen = choose_string(
-        choices,
-        ctx,
-        player,
-        candidates,
-        DUNGEON_CHOICE,
-        "CR 701.49a",
-    )?;
+    let chosen = choose_dungeon(choices, ctx, player, host.dungeons_outside(player, quality))?;
     let Some(dungeon) = chosen else {
         // CR 609.3: no dungeon to choose; the venture still happened.
         if record_venture {
@@ -143,4 +138,75 @@ fn checked_layout<H: DesignationHost>(host: &H, dungeon: &str) -> Result<Dungeon
         .validate()
         .map_err(|e| failure(format!("invalid dungeon layout: {e}")))?;
     Ok(layout)
+}
+
+/// CR 701.49a: one choice per distinct dungeon, in ascending order.
+fn choose_dungeon(
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    player: PlayerId,
+    mut candidates: Vec<String>,
+) -> Result<Option<String>, Interrupt> {
+    candidates.sort_unstable();
+    candidates.dedup();
+    choose_string(
+        choices,
+        ctx,
+        player,
+        candidates,
+        DUNGEON_CHOICE,
+        "CR 701.49a",
+    )
+}
+
+/// Choose and enter a dungeon from the owner's outside pool (REQ-SUB-003, CR 701.49a,c).
+/// Use this step when the player has no active dungeon, including after CR 704.5t removal.
+/// The caller supplies a layout for each eligible card, returning `None` for cards excluded
+/// by a quality restriction. Equal dungeon ids refer to the same layout. The lowest card id
+/// represents each distinct dungeon. The caller records the venture and, on entry, stores
+/// the returned marker on the new object and records [`DesignationChange::DungeonEntered`].
+/// With no eligible cards the result is `None` and zones remain unchanged.
+///
+/// # Errors
+/// Suspends for a choice among multiple dungeons. Invalid answers, malformed layouts and
+/// failures to allocate a command-zone object leave the pool unchanged.
+pub fn venture_from_outside<'a>(
+    zones: &mut Zones,
+    ids: &mut IdGenerator<ObjectId>,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    player: PlayerId,
+    eligible_layout: impl Fn(CardId) -> Option<&'a DungeonLayout>,
+) -> Result<Option<(ObjectId, DungeonProgress)>, Interrupt> {
+    let mut candidates = BTreeMap::new();
+    for card in zones.outside_cards(player, OutsidePool::Dungeon) {
+        if let Some(layout) = eligible_layout(card) {
+            candidates
+                .entry(layout.dungeon.clone())
+                .or_insert((card, layout));
+        }
+    }
+    let Some(dungeon) = choose_dungeon(choices, ctx, player, candidates.keys().cloned().collect())?
+    else {
+        return Ok(None);
+    };
+    let (card, layout) = candidates
+        .remove(&dungeon)
+        .ok_or_else(|| failure("unknown dungeon choice"))?;
+    layout.validate().map_err(failure)?;
+    let room = layout
+        .topmost()
+        .ok_or_else(|| failure("missing topmost room"))?
+        .id
+        .clone();
+    let object = zones
+        .enter_from_outside(
+            ids,
+            player,
+            card,
+            OutsidePool::Dungeon,
+            MoveRequest::new(ZoneKind::Command),
+        )
+        .map_err(|e| failure(format!("dungeon entry: {e:?}")))?;
+    Ok(Some((object, DungeonProgress { dungeon, room })))
 }
