@@ -72,8 +72,9 @@ pub trait IRulesEngine {
     /// extensions, and rules parity and card coverage reported separately (REQ-ARCH-000).
     fn engine_info(&self) -> EngineInfo;
 
-    /// `registerCardDatabase`: registers every definition of `db` (see
-    /// [`IRulesEngine::register_card_definitions`]) and records that a database was loaded.
+    /// `registerCardDatabase`: stage a complete compiled database atomically.
+    /// Existing definitions must match the new database. In-memory collections
+    /// use [`IRulesEngine::register_card_definitions`] per-card semantics.
     fn register_card_database(&mut self, db: CardDatabaseArtifact) -> RegistrationReport;
 
     /// Registers synthetic or client-supplied definitions (no `.fpdb` needed). Each definition
@@ -584,6 +585,7 @@ pub struct RulesEngine {
     pub(crate) evidence: crate::support::Evidence,
     pub(crate) cards: BTreeMap<String, CardDefinitionDSL>,
     database_loaded: bool,
+    printings: super::artifact::Printings,
     ban_lists: Vec<BanList>,
     sessions: BTreeMap<MatchSessionId, Session>,
     last_session: u64,
@@ -655,6 +657,7 @@ impl RulesEngine {
     pub fn coverage(&self) -> CoverageReport {
         let mut c = CoverageReport {
             database_loaded: self.database_loaded,
+            details: super::artifact::Breakdown::compute(self.cards.values(), &self.printings),
             ..CoverageReport::default()
         };
         for def in self.cards.values() {
@@ -781,8 +784,41 @@ impl IRulesEngine for RulesEngine {
     }
 
     fn register_card_database(&mut self, db: CardDatabaseArtifact) -> RegistrationReport {
-        self.database_loaded = true;
-        self.register_card_definitions(db.cards)
+        match db {
+            CardDatabaseArtifact::InMemory { cards, .. } => {
+                self.database_loaded = true;
+                self.register_card_definitions(cards)
+            }
+            CardDatabaseArtifact::Compiled(db) => {
+                let accepted = db.cards.iter().map(|d| d.card_def_id.clone()).collect();
+                match db.stage() {
+                    Ok(next)
+                        if self
+                            .cards
+                            .iter()
+                            .all(|(key, d)| next.cards.get(key) == Some(d)) =>
+                    {
+                        self.cards = next.cards;
+                        self.evidence = next.evidence;
+                        self.printings = db.manifest.sets;
+                        self.database_loaded = true;
+                        RegistrationReport {
+                            accepted,
+                            rejected: vec![],
+                            coverage: self.coverage(),
+                        }
+                    }
+                    result => RegistrationReport {
+                        accepted: vec![],
+                        rejected: vec![result.err().unwrap_or_else(|| RegistrationIssue {
+                            card_def_id: String::new(),
+                            reason: "database conflicts with registered definitions".into(),
+                        })],
+                        coverage: self.coverage(),
+                    },
+                }
+            }
+        }
     }
 
     fn register_card_definitions(&mut self, defs: Vec<CardDefinitionDSL>) -> RegistrationReport {

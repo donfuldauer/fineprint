@@ -420,3 +420,106 @@ impl Manifest {
         })
     }
 }
+
+// The decoder authenticates bytes, never support claims. Recreate the
+// pre-verification definitions first, install all overrides, then execute
+// behavioral suites against that exact catalog before accepting any results.
+impl CompiledDatabase {
+    pub(super) fn stage(&self) -> Result<super::RulesEngine, super::RegistrationIssue> {
+        use super::{IRulesEngine, RegistrationIssue, RulesEngine};
+        use crate::support::{CardOverride, Change};
+        use fineprint_dsl::{
+            card::Origin,
+            lint::{LintContext, lint_definition},
+        };
+        let mut staged = RulesEngine::new();
+        let mut parser = Vec::new();
+        let mut overrides = Vec::new();
+        let mut evidence = Vec::new();
+        let ctx = LintContext {
+            known_token_ids: Some(self.cards.iter().map(|d| d.card_def_id.clone()).collect()),
+            source: None,
+        };
+        for card in &self.cards {
+            let id = &card.card_def_id;
+            let invalid = |reason: &str| RegistrationIssue {
+                card_def_id: id.clone(),
+                reason: reason.into(),
+            };
+            let mut base = card.clone();
+            if base.support_status == SupportStatus::Verified {
+                base.support_status = SupportStatus::AutoParsed;
+                evidence.push(CardOverride {
+                    oracle_id: id.clone(),
+                    oracle_text_hash: base.source.oracle_text_hash.clone(),
+                    override_source: None,
+                    change: Change::TestsOnly,
+                    tests: self
+                        .manifest
+                        .tests
+                        .get(id)
+                        .ok_or_else(|| invalid("missing behavioral tests"))?
+                        .iter()
+                        .map(|s| s.as_bytes().to_vec())
+                        .collect(),
+                });
+            }
+            base.source.verified_by = None;
+            if base.support_status != SupportStatus::Unsupported
+                && lint_definition(&base, &ctx).has_errors()
+            {
+                return Err(invalid("artifact definition failed validation"));
+            }
+            if base.source.origin == Origin::ClientOverride {
+                overrides.push(CardOverride {
+                    oracle_id: id.clone(),
+                    oracle_text_hash: base.source.oracle_text_hash.clone(),
+                    override_source: base.source.override_source.clone(),
+                    change: Change::Definition(Box::new(card.clone())),
+                    tests: Vec::new(),
+                });
+                // The seed is never externally visible. Only the revalidated
+                // override is eligible to survive the equality check below.
+                base.source.origin = Origin::Parser;
+                base.source.override_source = None;
+                if let Some(current) = self.manifest.stale.get(id) {
+                    base.source.oracle_text_hash = current.clone();
+                }
+            } else if self.manifest.stale.contains_key(id) {
+                return Err(invalid("non-override marked stale"));
+            }
+            parser.push(
+                base.seal()
+                    .map_err(|_| invalid("invalid artifact definition"))?,
+            );
+        }
+        if let Some(e) = staged
+            .register_card_definitions(parser)
+            .rejected
+            .into_iter()
+            .next()
+        {
+            return Err(e);
+        }
+        for changes in [overrides, evidence] {
+            if !changes.is_empty()
+                && let Some(e) = staged
+                    .register_card_overrides(changes)
+                    .rejected
+                    .into_iter()
+                    .next()
+            {
+                return Err(e);
+            }
+        }
+        for card in &self.cards {
+            if staged.card_definition(&card.card_def_id) != Some(card) {
+                return Err(RegistrationIssue {
+                    card_def_id: card.card_def_id.clone(),
+                    reason: "artifact support evidence did not reproduce".into(),
+                });
+            }
+        }
+        Ok(staged)
+    }
+}

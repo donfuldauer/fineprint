@@ -182,3 +182,183 @@ fn offline_build() {
     assert!(options(&["--out".into()]).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+// REQ-API-002, REQ-ARCH-000, REQ-ING-013/014. The trait object accepts
+// complete synthetic files and reports exactly what the writer measured.
+#[test]
+fn compiled_registration() {
+    use fineprint_core::api::{CardDatabaseArtifact, IRulesEngine, RulesEngine};
+    let mut build = sample();
+    let sets = Printings::from([(ID.into(), ["demo".into()].into())]);
+    let bytes = encode(&build, &sets).unwrap();
+    let mut engine = RulesEngine::new();
+    let api: &mut dyn IRulesEngine = &mut engine;
+    assert!(CardDatabaseArtifact::from_bytes(&bytes[..bytes.len() - 1]).is_err());
+    assert!(!api.engine_info().card_coverage.database_loaded);
+    let artifact = CardDatabaseArtifact::from_bytes(&bytes).unwrap();
+    assert_eq!(artifact.cards().len(), 2);
+    let report = api.register_card_database(artifact);
+    assert!(report.rejected.is_empty(), "{report:?}");
+    assert_eq!(report.accepted, [ID, OTHER]);
+    assert!(report.coverage.database_loaded);
+    let db = CompiledDatabase::decode(&bytes).unwrap();
+    assert_eq!(
+        report.coverage.auto_parsed,
+        db.manifest().counts.auto_parsed
+    );
+    assert_eq!(report.coverage.details, db.manifest().coverage);
+    assert_eq!(api.engine_info().card_coverage, report.coverage);
+    let signed = encode_signed(&build, &sets, |d| Ok(d.to_vec())).unwrap();
+    let again = api.register_card_database(
+        CardDatabaseArtifact::from_signed_bytes(&signed, |d, s| d == s).unwrap(),
+    );
+    assert_eq!(again, report);
+    build.definitions.remove(OTHER);
+    let conflicting = api.register_card_database(
+        CardDatabaseArtifact::from_bytes(&encode(&build, &sets).unwrap()).unwrap(),
+    );
+    assert!(conflicting.accepted.is_empty());
+    assert_eq!(conflicting.rejected.len(), 1);
+    assert_eq!(api.engine_info().card_coverage, report.coverage);
+}
+
+// REQ-ING-008, REQ-ING-014, REQ-API-002. Even a valid checksum and fresh
+// verification hash cannot substitute for passing the original behavior.
+#[test]
+fn reexecutes_behavioral_tests_atomically() {
+    use fineprint_core::{
+        api::{CardDatabaseArtifact, IRulesEngine, RulesEngine},
+        support::{CardOverride, Change},
+    };
+    let mut build = sample();
+    let mut engine = RulesEngine::new();
+    let base = &build.definitions[ID];
+    let test = serde_json::to_vec(&json!({
+        "pzlVersion":1,"title":"subject characteristics","requirements":["REQ-ING-010"],"cr":[],
+        "format":"testformat","rulesBaseline":fineprint_core::format::RULES_BASELINE,
+        "cardDatabase":{"version":"1","definitionHashes":{(ID):base.definition_hash}},
+        "prngSeed":1,"players":[{"id":"p1","life":20},{"id":"p2","life":20}],
+        "battlefield":[{"id":"o","owner":"p1","card":ID}],"stack":[],
+        "turn":{"number":1,"activePlayer":"p1","phase":"PRECOMBAT_MAIN","step":"MAIN"},
+        "priority":"p1","script":[],
+        "assertions":[{"kind":"characteristics","object":"o","expect":{"power":2}}]
+    }))
+    .unwrap();
+    engine.register_card_definitions(vec![base.clone()]);
+    let submission = CardOverride {
+        oracle_id: ID.into(),
+        oracle_text_hash: base.source.oracle_text_hash.clone(),
+        override_source: None,
+        change: Change::TestsOnly,
+        tests: vec![test.clone()],
+    };
+    assert_eq!(
+        engine
+            .register_card_overrides(vec![submission.clone()])
+            .coverage
+            .verified,
+        1
+    );
+    build
+        .definitions
+        .insert(ID.into(), engine.card_definition(ID).unwrap().clone());
+    build.behavioral_tests.insert(ID.into(), vec![test]);
+    let sets = Printings::from([(ID.into(), ["demo".into()].into())]);
+    let mut loaded = RulesEngine::new();
+    let db = CardDatabaseArtifact::from_bytes(&encode(&build, &sets).unwrap()).unwrap();
+    let report = loaded.register_card_database(db);
+    assert_eq!(report.coverage.verified, 1, "{report:?}");
+    let revoked = loaded.register_card_overrides(vec![CardOverride {
+        tests: vec![],
+        ..submission
+    }]);
+    assert_eq!(revoked.coverage.verified, 0);
+    assert_eq!(revoked.coverage.details.by_set["demo"].auto_parsed, 1);
+    build
+        .behavioral_tests
+        .insert(ID.into(), vec![b"{}".to_vec()]);
+    let db = CardDatabaseArtifact::from_bytes(&encode(&build, &sets).unwrap()).unwrap();
+    let mut fresh = RulesEngine::new();
+    let report = fresh.register_card_database(db);
+    assert_eq!(report.rejected.len(), 1);
+    assert_eq!(report.accepted.len(), 0);
+    assert_eq!(report.coverage.cards_total, 0);
+    assert!(!report.coverage.database_loaded);
+}
+
+// REQ-ING-007/012. Stale and current client definitions must survive a round trip.
+#[test]
+fn client_definition_and_stale_marker() {
+    use fineprint_core::{
+        api::{CardDatabaseArtifact, IRulesEngine, RulesEngine},
+        support::{CardOverride, Change},
+    };
+    let mut build = sample();
+    let mut engine = RulesEngine::new();
+    let d = &build.definitions[ID];
+    engine.register_card_definitions(vec![d.clone()]);
+    engine.register_card_overrides(vec![CardOverride {
+        oracle_id: ID.into(),
+        oracle_text_hash: d.source.oracle_text_hash.clone(),
+        override_source: Some("local".into()),
+        change: Change::Definition(Box::new(d.clone())),
+        tests: vec![],
+    }]);
+    let mut changed = d.clone();
+    changed.source.oracle_text_hash = "0".repeat(64);
+    for stale in [false, true] {
+        if stale {
+            engine.register_card_definitions(vec![changed.clone().seal().unwrap()]);
+            build.changes.insert(
+                ID.into(),
+                status::ChangeDiff {
+                    previous_hash: build.definitions[ID].source.oracle_text_hash.clone(),
+                    current_hash: changed.source.oracle_text_hash.clone(),
+                    face_hashes: vec![],
+                    fields: vec![],
+                    stale_override: true,
+                },
+            );
+        }
+        build
+            .definitions
+            .insert(ID.into(), engine.card_definition(ID).unwrap().clone());
+        let mut loaded = RulesEngine::new();
+        let bytes = encode(&build, &Printings::new()).unwrap();
+        let report =
+            loaded.register_card_database(CardDatabaseArtifact::from_bytes(&bytes).unwrap());
+        assert!(report.rejected.is_empty(), "{report:?}");
+        assert_eq!(loaded.card_definition(ID), engine.card_definition(ID));
+        assert_eq!(loaded.get_card_support_report()[0].stale, stale);
+    }
+}
+
+// REQ-ING-013/014. Tokens live in the record stream and the token index,
+// independently of the predefined-token vocabulary.
+#[test]
+fn token_index_native_counts_and_bad_keys() {
+    use fineprint_dsl::card::{CardDefinitionDSL, LayoutBehavior};
+    let mut b = sample();
+    let mut land = CardDefinitionDSL::from_json(include_bytes!(
+        "../../../../tests/fixtures/cards/lands/mana_land_green.json"
+    ))
+    .unwrap();
+    land.source.rules_baseline = fineprint_core::format::RULES_BASELINE.into();
+    b.definitions
+        .insert(land.card_def_id.clone(), land.seal().unwrap());
+    let mut token = b.definitions.remove(OTHER).unwrap();
+    token.layout = LayoutBehavior::Token;
+    b.definitions.insert(OTHER.into(), token.seal().unwrap());
+    let bytes = encode(&b, &Printings::new()).unwrap();
+    let db = CompiledDatabase::decode(&bytes).unwrap();
+    assert_eq!(db.manifest().tokens, [OTHER]);
+    assert_eq!(db.manifest().coverage.native_cards, 1);
+    assert_eq!(db.manifest().coverage.native_effects, 1);
+    let mut invalid = b.definitions.remove(OTHER).unwrap();
+    invalid.source.rules_baseline = "wrong".into();
+    b.definitions.insert(OTHER.into(), invalid.seal().unwrap());
+    assert!(encode(&b, &Printings::new()).is_err());
+    let moved = b.definitions.remove(OTHER).unwrap();
+    b.definitions.insert("wrong".into(), moved);
+    assert!(encode(&b, &Printings::new()).is_err());
+}

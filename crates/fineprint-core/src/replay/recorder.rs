@@ -195,7 +195,7 @@ impl<E: IRulesEngine> IRulesEngine for ReplayRecorder<E> {
     }
 
     fn register_card_database(&mut self, db: CardDatabaseArtifact) -> RegistrationReport {
-        let seen = submitted(&db.cards);
+        let seen = submitted(db.cards());
         let report = self.inner.register_card_database(db);
         self.remember(&seen, &report);
         report
