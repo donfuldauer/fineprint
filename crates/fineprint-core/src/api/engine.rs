@@ -13,7 +13,7 @@ use fineprint_base::ids::{IdGenerator, PlayerId};
 use fineprint_base::prng::ALGORITHM_ID;
 use fineprint_dsl::card::{CardDefinitionDSL, DSL_VERSION, SupportStatus, check_dsl_version};
 
-use super::host::{Procedure, Tap, UNSUPPORTED, World, procedure, read_tap, write_tap};
+use super::host::{Procedure, Tap, World, procedure, read_tap, write_tap};
 use super::types::{
     ApiError, CardDatabaseArtifact, CoverageReport, EngineInfo, GameOverReason, MatchConfig,
     MatchSessionId, ParityLevel, ParityReport, PlayerAction, PriorityYieldConfig,
@@ -54,15 +54,12 @@ pub const MAX_LIBRARY_CARDS: u64 = 1_000;
 const MAX_RUNS: usize = 100_000;
 
 /// The rules areas the API cannot run yet (REQ-ARCH-000), in a fixed order.
-const NOT_IMPLEMENTED: [&str; 9] = [
-    "playing lands",
-    "casting spells",
-    "activating abilities",
-    "special actions",
-    "stack resolution",
-    "triggered abilities",
+const NOT_IMPLEMENTED: [&str; 6] = [
+    "alternate casting costs and layouts",
+    "special actions outside supported abilities",
+    "triggered abilities outside supported events",
     "continuous effects",
-    "combat",
+    "multiplayer combat",
     "games of more than two players",
 ];
 
@@ -305,6 +302,7 @@ impl Session {
             starting_player: None,
             turn_state: TurnState::new(),
             scheduler: None,
+            play: Default::default(),
             game_over: None,
         };
         let tap: Tap = Arc::new(Mutex::new(None));
@@ -377,6 +375,7 @@ impl Session {
             &w.defs,
         )
         .with_events(&w.events)
+        .with_play_state(&w.play.pools, &w.play.lands, &w.play.rules)
         .with_format(&w.format)
         .with_state_version(self.state_version())
         .with_match_id(&format!("match-{}", id.0))
@@ -758,18 +757,6 @@ impl RulesEngine {
     }
 }
 
-/// The message of a response the engine host cannot perform yet, if it is one.
-fn unsupported_response(response: &ChoiceResponse) -> Option<String> {
-    let what = match response {
-        ChoiceResponse::PlayLand { .. } => "playing a land (PLAY_LAND)",
-        ChoiceResponse::InitiateCast { .. } => "casting a spell (INITIATE_CAST)",
-        ChoiceResponse::Activate { .. } => "activating an ability (ACTIVATE)",
-        ChoiceResponse::SpecialAction { .. } => "a special action (SPECIAL_ACTION)",
-        _ => return None,
-    };
-    Some(format!("{UNSUPPORTED}{what}"))
-}
-
 impl IRulesEngine for RulesEngine {
     fn engine_info(&self) -> EngineInfo {
         EngineInfo {
@@ -889,9 +876,6 @@ impl IRulesEngine for RulesEngine {
         s.control
             .check_answerer(&pending, player)
             .map_err(|_| ApiError::NotYourChoice)?;
-        if let Some(message) = unsupported_response(&response) {
-            return Err(ApiError::IllegalResponse(message));
-        }
         // R12: the answer is untrusted; validated against the pending request first.
         pending
             .validate(&response)
@@ -971,8 +955,8 @@ impl IRulesEngine for RulesEngine {
         session: MatchSessionId,
     ) -> Result<OmniscientGameState, ApiError> {
         let s = self.session(session)?;
-        let knowledge = Knowledge::new();
-        omniscient_state(&s.view_source(session, &knowledge)).map_err(internal)
+        let knowledge = &s.live.play.knowledge;
+        omniscient_state(&s.view_source(session, knowledge)).map_err(internal)
     }
 
     fn get_player_view(
@@ -984,11 +968,8 @@ impl IRulesEngine for RulesEngine {
         if let Viewer::Player(p) = viewer {
             s.check_player(p)?;
         }
-        // The host does not track knowledge yet: the empty knowledge state never reveals more
-        // than the implicit entitlements (docs/DECISIONS.md "#80 FP-078 — Knowledge in the
-        // facade").
-        let knowledge = Knowledge::new();
-        project_view(&s.view_source(session, &knowledge), viewer).map_err(|e| match e {
+        let knowledge = &s.live.play.knowledge;
+        project_view(&s.view_source(session, knowledge), viewer).map_err(|e| match e {
             ViewError::UnknownPlayer(_) => ApiError::UnknownPlayer,
             other => internal(other),
         })

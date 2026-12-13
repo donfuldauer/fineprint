@@ -11,18 +11,6 @@
 //! `ChoiceSession` runs: the game start first, then one whole turn per run
 //! ([`TurnScheduler::next_turn`] and [`run_planned_turn`]).
 //!
-//! # Scope
-//!
-//! Supported: the game start (starting player, shuffles, starting life, opening hands,
-//! mulligans), the turn structure, untapping, drawing, the cleanup discard, priority passing,
-//! the real state-based-action pass before every priority, and the end of the game.
-//!
-//! Not supported yet, and refused with a message that starts [`UNSUPPORTED`]: playing a land,
-//! casting a spell, activating an ability, special actions, resolving a stack object, pregame
-//! actions, lore counters and turn-skip follow-ups. None of these can arise from a game the
-//! API creates until the first four are wired; the API refuses those four answers before they
-//! reach the host.
-//!
 //! # Game end
 //!
 //! A game of two ends as soon as at most one player has not lost (`LOST_THE_GAME`). From then
@@ -39,6 +27,13 @@ use fineprint_dsl::card::CardDefinitionDSL;
 use fineprint_dsl::expr::ObjectSelectorAST;
 use fineprint_dsl::vocab::RulesVocabulary;
 
+mod combat;
+mod environment;
+mod instructions;
+mod payments;
+mod play;
+mod resolve;
+mod triggers;
 use super::types::{GameOver, GameOverReason};
 use crate::choice::{ChoiceContext, ChoiceError, ChoiceResponse, Interrupt};
 use crate::events::{
@@ -46,8 +41,7 @@ use crate::events::{
 };
 use crate::format::{FirstTurnDrawRule, FormatConfig};
 use crate::layers::{
-    ContinuousEffects, DEFAULT_MAX_HAND_SIZE, LayerEnvironment, LayeredProvider, MatchContext,
-    ObjectBase,
+    ContinuousEffects, LayerEnvironment, LayeredProvider, MatchContext, ObjectBase,
 };
 use crate::layouts::{LayoutQuery, LayoutStatus, base_characteristics};
 use crate::memory::{LkiStore, MemoryTable};
@@ -63,6 +57,7 @@ use crate::turn::{
 };
 use crate::txn::Transactional;
 use crate::zones::{MoveRequest, Position, ZoneId, ZoneKind, Zones};
+use play::Play;
 
 /// The prefix of every message about an operation the engine host cannot perform yet.
 pub const UNSUPPORTED: &str = "unsupported by the engine host: ";
@@ -80,6 +75,7 @@ fn failure(message: String) -> Interrupt {
 /// Every engine component of one match (REQ-API-002).
 #[derive(Clone, Debug)]
 pub(super) struct World {
+    pub(super) play: Play,
     /// The root game state.
     pub(super) game: GameState,
     /// The zones.
@@ -94,7 +90,7 @@ pub(super) struct World {
     pub(super) lki: LkiStore,
     /// Object markers, the executed-event log, history, phase and step.
     pub(super) events: EventState,
-    /// The replacement registry (empty: nothing registers effects yet).
+    /// Registered replacement and prevention effects.
     pub(super) replacements: ReplacementRegistry,
     /// The state-based-action environment.
     pub(super) sba_env: StoredSbaEnvironment,
@@ -202,15 +198,19 @@ impl World {
         if events.is_empty() {
             return Ok(());
         }
+        let before = self.clone();
         let batch = EventBatch::from_events(events);
         self.with_context(|ctx| ctx.execute_batch(&batch).map(|_| ()))
-            .map_err(|e| failure(format!("event: {e}")))
+            .map_err(|e| failure(format!("event: {e}")))?;
+        self.observe_batches(&before)
     }
 
     /// Executes one event.
     fn execute_one(&mut self, event: GameEvent) -> Result<(), Interrupt> {
+        let before = self.clone();
         self.with_context(|ctx| ctx.execute(EventInstance::new(event)).map(|_| ()))
-            .map_err(|e| failure(format!("event: {e}")))
+            .map_err(|e| failure(format!("event: {e}")))?;
+        self.observe_batches(&before)
     }
 
     /// Whether `player` has lost the game (the `LOST_THE_GAME` designation).
@@ -303,6 +303,7 @@ impl Transactional for World {
         self.zones.encode_canonical(&mut out);
         self.permanents.encode_canonical(&mut out);
         self.events.encode_canonical(&mut out);
+        self.play.encode(&mut out);
         sha256(&out)
     }
 
@@ -352,6 +353,10 @@ impl GameStartHost for World {
                 .move_object(&mut self.ids, object, request)
                 .map_err(|e| failure(format!("library order: {e}")))?;
         }
+        self.play
+            .knowledge
+            .shuffle_library(&self.zones, player, &[])
+            .map_err(|e| failure(format!("{e:?}")))?;
         Ok(())
     }
 
@@ -378,10 +383,26 @@ impl GameStartHost for World {
 
     fn put_on_library_bottom(
         &mut self,
-        _player: PlayerId,
+        player: PlayerId,
         cards: &[ObjectId],
     ) -> Result<(), Interrupt> {
-        self.put_library_bottom(cards)
+        let physical: Vec<_> = cards
+            .iter()
+            .filter_map(|&id| self.zones.object(id).map(|r| r.card))
+            .collect();
+        self.put_library_bottom(cards)?;
+        let library = self.library(player);
+        for card in physical {
+            if let Some(id) = self.zones.object_of_card(card)
+                && let Some(index) = library.iter().position(|&o| o == id)
+            {
+                self.play
+                    .knowledge
+                    .set_position_known(&self.zones, player, player, index, id)
+                    .map_err(|e| failure(format!("bottom: {e:?}")))?;
+            }
+        }
+        Ok(())
     }
 
     fn set_starting_player(&mut self, player: PlayerId) -> Result<(), Interrupt> {
@@ -398,17 +419,17 @@ impl GameStartHost for World {
         Ok(())
     }
 
-    fn pregame_eligible(&self, _player: PlayerId) -> Vec<ObjectId> {
-        Vec::new()
+    fn pregame_eligible(&self, player: PlayerId) -> Vec<ObjectId> {
+        self.pregame(player)
     }
 
     fn perform_pregame_actions(
         &mut self,
-        _player: PlayerId,
-        _cards: &[ObjectId],
+        player: PlayerId,
+        cards: &[ObjectId],
         _choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
-        Err(unsupported("pregame actions"))
+        self.pregame_action(player, cards)
     }
 }
 
@@ -501,45 +522,64 @@ impl HeartbeatHost for World {
                 choices,
             )
         };
+        if out.is_ok()
+            && let Err(e) = self.observe_batches(&snap)
+        {
+            self.play.error = Some(e);
+        }
         if out.as_ref().is_ok_and(|o| !o.lost_players.is_empty()) {
             self.check_game_over();
         }
         out
     }
 
-    /// No waiting-trigger queue is wired: no object with a triggered ability can reach the
-    /// battlefield or the stack through this host, so nothing ever waits.
     fn place_triggers(
         &mut self,
-        _apnap: &[PlayerId],
-        _choices: &mut ChoiceContext<'_>,
+        apnap: &[PlayerId],
+        choices: &mut ChoiceContext<'_>,
     ) -> Result<TriggerPlacement, Interrupt> {
-        Ok(TriggerPlacement::default())
+        self.check_action()?;
+        self.play.rules = self.live_rules()?;
+        self.stack_waiting(apnap, choices)
     }
 
     fn stack_is_empty(&self) -> bool {
-        self.zones.is_empty(ZoneId::Stack)
+        self.play.stack.is_empty()
     }
 
-    fn resolve_top(&mut self, _choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
-        Err(unsupported("resolving the top object of the stack"))
+    fn resolve_top(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        if self.stack_is_empty() {
+            return Err(unsupported("no stack object"));
+        }
+        crate::resolve::resolve_top(self, choices)?;
+        self.check_action()
     }
 
-    /// No action is offered yet: playing lands, casting and activating are not wired.
-    fn priority_actions(&self, _player: PlayerId) -> Vec<ChoiceResponse> {
-        Vec::new()
+    fn priority_actions(&self, player: PlayerId) -> Vec<ChoiceResponse> {
+        crate::actions::priority_actions(self, player)
     }
 
     fn take_action(
         &mut self,
-        _player: PlayerId,
+        player: PlayerId,
         action: &ChoiceResponse,
-        _choices: &mut ChoiceContext<'_>,
+        choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
-        Err(unsupported(&format!(
-            "the priority action {}",
-            action.wire_name()
-        )))
+        self.perform(player, action, choices)
+    }
+    fn try_take_action(
+        &mut self,
+        player: PlayerId,
+        action: &ChoiceResponse,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<crate::turn::ActionOutcome, Interrupt> {
+        self.play.reversed = false;
+        self.take_action(player, action, choices)?;
+        Ok(if self.play.reversed {
+            crate::turn::ActionOutcome::RolledBack
+        } else {
+            crate::turn::ActionOutcome::Taken
+        })
     }
 }
 
@@ -548,6 +588,18 @@ impl TurnHost for World {
         if self.game_over.is_some() {
             return Ok(());
         }
+        self.fire_hooks(crate::effects::TurnEvent::TurnBegins {
+            player: active,
+            turn: self.game.turn().turn_number(),
+        })?;
+        self.play
+            .turns
+            .insert(active, self.game.turn().turn_number());
+        self.play.lands.clear();
+        self.play.cast.clear();
+        self.play.died.clear();
+        self.play.used_turn.clear();
+        self.play.loyalty.clear();
         self.execute_one(GameEvent::TurnBegins { player: active })
     }
 
@@ -565,18 +617,16 @@ impl TurnHost for World {
         self.execute_one(GameEvent::StepBegins { step })
     }
 
-    /// No continuous effect can exist yet (nothing resolves), so nothing expires.
-    fn expire_effects(&mut self, _at: ExpiryPoint) -> Result<(), Interrupt> {
-        Ok(())
+    fn expire_effects(&mut self, at: ExpiryPoint) -> Result<(), Interrupt> {
+        self.expire(at)
     }
 
-    /// No mana can be produced yet (no ability activates), so the pools are always empty.
     fn empty_mana_pools(&mut self) -> Result<(), Interrupt> {
+        self.play.pools.clear();
         Ok(())
     }
 
-    /// No permanent can phase yet (the battlefield only ever holds what effects put there,
-    /// and none resolve).
+    /// Phasing effects are outside the current action catalog.
     fn apply_phasing(&mut self, _active: PlayerId) -> Result<(), Interrupt> {
         Ok(())
     }
@@ -643,13 +693,15 @@ impl TurnHost for World {
         self.zones.contents(ZoneId::Hand(player))
     }
 
-    /// The default maximum hand size of the layer system's rule set (no effect changes it
-    /// yet); none once the game is over.
-    fn max_hand_size(&self, _player: PlayerId) -> Option<u64> {
+    /// The evaluated hand size limit, or no limit after the game ends.
+    fn max_hand_size(&self, player: PlayerId) -> Option<u64> {
         if self.game_over.is_some() {
             return None;
         }
-        u64::try_from(DEFAULT_MAX_HAND_SIZE).ok()
+        self.play
+            .rules
+            .max_hand_size(player)
+            .and_then(|n| u64::try_from(n).ok())
     }
 
     fn discard_cards(
@@ -669,9 +721,10 @@ impl TurnHost for World {
         self.execute(events)
     }
 
-    /// Removes all marked damage; no "this turn" effect can exist yet.
+    /// Clears damage and expires effects that end in cleanup.
     fn end_of_turn_cleanup(&mut self) -> Result<(), Interrupt> {
         self.events.markers_mut().clear_all_damage();
+        self.fire_hooks(crate::effects::TurnEvent::CleanupStep)?;
         Ok(())
     }
 
@@ -687,9 +740,28 @@ impl TurnHost for World {
         Err(unsupported("lore counters"))
     }
 
-    /// No attack declaration is wired yet, so no creature ever attacks.
+    fn first_strike_damage_step(&self) -> bool {
+        self.needs_first_strike()
+    }
+
+    fn combat_step_actions(
+        &mut self,
+        step: Step,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        if self.game_over.is_some() {
+            return Ok(());
+        }
+        let active = self
+            .game
+            .turn()
+            .active_player()
+            .ok_or_else(|| failure("missing active player".into()))?;
+        self.combat_step(step, active, choices)
+    }
+
     fn attackers_declared(&self) -> bool {
-        false
+        self.has_attackers()
     }
 
     fn perform_follow_up(

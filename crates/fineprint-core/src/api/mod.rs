@@ -30,21 +30,16 @@
 //!
 //! # Scope of this version
 //!
-//! Passing priority, the game start and mulligans, the turn structure, drawing (and losing by
-//! drawing from an empty library), state-based actions, concessions, timeouts and the end of a
-//! game of two work. Playing lands, casting spells, activating abilities and special actions
-//! are refused with an [`ApiError::IllegalResponse`] whose message starts
-//! `unsupported by the engine host:`. Rules parity is reported as
-//! [`ParityLevel::Partial`] with the missing areas listed.
+//! Two-player games run from opening hands through priority, spell and ability payment,
+//! stack resolution, combat and state-based actions. The host offers only supported
+//! action families. Rules parity remains [`ParityLevel::Partial`].
 //!
 //! # Views
 //!
 //! [`IRulesEngine::get_player_view`] returns the SRS 15.2 [`RedactedGameStateView`] of a
 //! player or a spectator ([`Viewer`]), built by the `view` module on the projection `V(S, P)`;
 //! [`IRulesEngine::get_omniscient_state`] returns the unredacted [`OmniscientGameState`] for
-//! trusted hosts and tests only. The engine host tracks no knowledge beyond the implicit
-//! entitlements yet (public information, the own hand, the controller of a face-down
-//! permanent), so views withhold anything else. The events of a [`StepResult`] are omniscient
+//! trusted hosts and tests only. The engine projects the live knowledge ledger for each viewer. The events of a [`StepResult`] are omniscient
 //! and are never client-safe.
 
 #![deny(missing_docs)]
@@ -70,3 +65,6 @@ pub use types::{
     MatchConfig, MatchSessionId, ParityLevel, ParityReport, PlayerAction, PriorityYieldConfig,
     RegistrationIssue, RegistrationReport, StepResult, YieldPoint,
 };
+
+#[cfg(test)]
+mod play_tests;

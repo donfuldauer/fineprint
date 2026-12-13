@@ -542,6 +542,8 @@ fn ask_priority<H: HeartbeatHost + ?Sized>(
     if host.has_left_game(player) {
         return Ok(Asked::Left);
     }
+    // A priority menu may expose a card id from hand or face-down exile. Keep the
+    // menu private even when empty so its visibility cannot signal a playable card.
     let request = PendingChoiceRequest {
         request_id: choices.next_request_id(),
         chooser: player,
@@ -552,8 +554,8 @@ fn ask_priority<H: HeartbeatHost + ?Sized>(
         },
         min: 1,
         max: 1,
-        hidden: false,
-        reveal_to: Vec::new(),
+        hidden: true,
+        reveal_to: vec![player],
         default_on_timeout: ChoiceResponse::PassPriority,
         // docs/DECISIONS.md "#28 FP-027 — Payloads and responses of the procedure-raised types":
         // the payload carries every legal answer.

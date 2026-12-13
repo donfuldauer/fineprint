@@ -15,8 +15,8 @@ use super::test_support::{
 };
 use super::{
     ApiError, CardDatabaseArtifact, GameOverReason, IRulesEngine, MAX_LIBRARY_CARDS, MatchConfig,
-    MatchSessionId, ParityLevel, PlayerAction, PriorityYieldConfig, RulesEngine, UNSUPPORTED,
-    Viewer, YieldPoint,
+    MatchSessionId, ParityLevel, PlayerAction, PriorityYieldConfig, RulesEngine, Viewer,
+    YieldPoint,
 };
 use crate::choice::{ChoiceResponse, ChoiceType, RequestId};
 use crate::events::{GameEvent, Step};
@@ -444,7 +444,7 @@ fn req_api_002_mulligan_then_keep() {
 // -------------------------------------------------------------------------------------------
 
 /// REQ-API-002, R12: a refused action leaves the session byte-for-byte unchanged: stale id,
-/// wrong player, unknown player, illegal answer, unsupported operation.
+/// wrong player, unknown player, illegal answer, unoffered action.
 #[test]
 fn req_api_002_rejected_actions_leave_the_session_unchanged() {
     let (mut e, id) = started(TimeoutPolicy::AutoPass, 5);
@@ -509,7 +509,7 @@ fn req_api_002_rejected_actions_leave_the_session_unchanged() {
         },
     ] {
         match e.submit_action(id, pending.chooser, respond(pending.request_id, response)) {
-            Err(ApiError::IllegalResponse(m)) => assert!(m.starts_with(UNSUPPORTED), "{m}"),
+            Err(ApiError::IllegalResponse(m)) => assert!(!m.is_empty()),
             other => panic!("expected IllegalResponse, got {other:?}"),
         }
         assert_eq!(e.serialize_state(id).expect("bytes"), before);
@@ -848,8 +848,13 @@ fn named_defs(v: &serde_json::Value, out: &mut std::collections::BTreeSet<String
 
 /// REQ-CORE-004, REQ-NET-002: compares every view with the omniscient state: no hidden
 /// object id or card id appears, every named definition is one the viewer may see (public
-/// zones and, for a player, their own hand), and the public counts agree.
-fn assert_no_leak(e: &RulesEngine, id: MatchSessionId) {
+/// zones and, for a player, cards seen in their own hands including before a
+/// mulligan), and the public counts agree.
+fn assert_no_leak(
+    e: &RulesEngine,
+    id: MatchSessionId,
+    seen: &mut std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+) {
     let omni = e.get_omniscient_state(id).expect("omniscient");
     let public: Vec<&crate::view::ObjectEntryView> = omni
         .zones
@@ -873,6 +878,23 @@ fn assert_no_leak(e: &RulesEngine, id: MatchSessionId) {
             .iter()
             .filter_map(|o| o.card_def_id.clone())
             .collect();
+        if let Some(owner) = &own {
+            let known = seen.entry(owner.clone()).or_default();
+            known.extend(
+                omni.zones.hands[owner]
+                    .iter()
+                    .filter_map(|o| o.card_def_id.clone()),
+            );
+            // The owner may still identify an earlier hand card in the library, but
+            // only if that specific physical card actually remains there.
+            for o in &omni.zones.libraries[owner] {
+                if let Some(card) = &o.card_def_id
+                    && known.contains(card)
+                {
+                    allowed.insert(card.clone());
+                }
+            }
+        }
         for (owner, hand) in &omni.zones.hands {
             let hidden = own.as_ref() != Some(owner);
             for o in hand {
@@ -946,7 +968,8 @@ fn req_core_004_leak_property_over_random_games() {
             starting_player: None,
         };
         let id = base.create_match(config, seed).expect("match");
-        assert_no_leak(&base, id);
+        let mut seen = std::collections::BTreeMap::new();
+        assert_no_leak(&base, id, &mut seen);
         let mut mulligans = 0;
         for _ in 0..400 {
             let Some((player, action)) = scripted(&base, id) else {
@@ -964,7 +987,7 @@ fn req_core_004_leak_property_over_random_games() {
                     response: ChoiceResponse::TakeMulligan,
                 };
                 if base.submit_action(id, player, take).is_ok() {
-                    assert_no_leak(&base, id);
+                    assert_no_leak(&base, id, &mut seen);
                     continue;
                 }
             }
@@ -973,11 +996,11 @@ fn req_core_004_leak_property_over_random_games() {
             } else {
                 base.submit_action(id, player, action).expect("answer");
             }
-            assert_no_leak(&base, id);
+            assert_no_leak(&base, id, &mut seen);
         }
         if base.get_pending_choice(id).expect("session").is_some() && game % 2 == 0 {
             base.concede(id, P2).expect("concede");
         }
-        assert_no_leak(&base, id);
+        assert_no_leak(&base, id, &mut seen);
     }
 }

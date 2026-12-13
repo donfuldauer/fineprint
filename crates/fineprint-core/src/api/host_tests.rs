@@ -23,7 +23,7 @@ use crate::zones::ZonesConfig;
 
 /// A world with `cards` library cards per player, one tapped battlefield permanent for P1 and
 /// `hand` hand cards for P1.
-fn world(cards: u32, hand: u32) -> (World, ObjectId) {
+pub(super) fn world(cards: u32, hand: u32) -> (World, ObjectId) {
     let def = defs().remove(0);
     let mut game = GameState::new(1, 2, 20).expect("game");
     let players = game.turn_order().to_vec();
@@ -65,6 +65,7 @@ fn world(cards: u32, hand: u32) -> (World, ObjectId) {
         starting_player: None,
         turn_state: TurnState::new(),
         scheduler: None,
+        play: Default::default(),
         game_over: None,
     };
     (w, land)

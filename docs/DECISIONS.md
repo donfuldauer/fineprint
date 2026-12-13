@@ -16472,3 +16472,24 @@ from the ordered iterator over both stores. Spell history and linked references 
 **Alternatives.** Inferring day/night from a player's designations would fabricate global state.
 Flattening alternative tags would obscure which must be satisfied together. Changing the numeric
 hand limit to an optional field would require a wire contract change.
+
+## #334 FP-193 and #338 FP-196 — Interactive facade and private knowledge
+
+**Decision.** Supersede the initial #79 and #80 facade restrictions. Retain the play state
+and knowledge ledger in the host. Rebuild both on session restore from the same definitions,
+seed and response transcript. Observe executed events at the host boundary, with pre-move
+indices for ordered zones. Record bottoming as an ordered insertion known to its chooser.
+A shuffle invalidates positions while retaining legitimately known contents. Keep the entire
+priority menu private to its chooser because it can contain playable hand cards.
+
+**Rationale.** The host drives the existing cast, activation, trigger, resolution and combat
+pipelines. Abilities can be stack entries without a corresponding card changing zones.
+Synthetic opening choices use the keyword markers `BEGIN_ON_BATTLEFIELD` and
+`REVEAL_FROM_OPENING_HAND`. Fixed mana production uses the registered synthetic
+`test.add_mana` convention or the intrinsic ability of a basic land type. Only offer
+implemented action forms, and revalidate the response against the pending choice.
+
+**Alternatives.** A second serialized knowledge snapshot could diverge from replay. A
+public priority request with individual actions removed could still reveal whether any
+private action was possible. Dispatching by card definition ID would make the host depend
+on the fixture catalog.

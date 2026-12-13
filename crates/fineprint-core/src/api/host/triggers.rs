@@ -1,0 +1,356 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Trigger detection over the two views of each event, followed by APNAP placement.
+use super::environment::context;
+use super::resolve::Script;
+use super::*;
+use crate::choice::ChoiceTarget;
+use crate::interp::{self, EvalContext, InterpEnv, Referent};
+use crate::resolve::{EntryKind, StackEntry};
+use crate::triggers::*;
+use fineprint_dsl::ability::{AbilityAST, StepId, Trigger, TriggeredAbilityAST};
+use fineprint_dsl::expr::{PlayerGroup, PlayerSelectorAST, PredicateAST};
+
+pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, EventField>) {
+    for (k, v) in fields {
+        let item = match v {
+            EventField::Object(o) => Referent::Object(*o),
+            EventField::Player(p) => Referent::Player(*p),
+            EventField::Value(_) => continue,
+        };
+        ctx.bindings.insert(k.clone(), vec![item]);
+    }
+}
+
+struct Views<'a> {
+    before: &'a World,
+    after: &'a World,
+}
+impl Views<'_> {
+    fn at(&self, v: StateView) -> &World {
+        match v {
+            StateView::PreEvent => self.before,
+            StateView::PostEvent => self.after,
+        }
+    }
+}
+
+impl TriggerEnv for Views<'_> {
+    fn registrations(&self, v: StateView) -> Vec<TriggerRegistration> {
+        let w = self.at(v);
+        let mut regs = Vec::new();
+        for source in w.permanents.ids() {
+            let Some(perm) = w.permanents.get(source) else {
+                continue;
+            };
+            if perm.status().phased_out {
+                continue;
+            }
+            let Some(f) = w.face(source) else { continue };
+            for a in &f.abilities {
+                if let AbilityAST::Triggered(a) = a
+                    && a.effect.iter().all(super::instructions::supported)
+                {
+                    regs.push(TriggerRegistration {
+                        source,
+                        controller: perm.controller(),
+                        ability: a.clone(),
+                    });
+                }
+            }
+        }
+        regs
+    }
+    fn object_matches(
+        &self,
+        v: StateView,
+        r: &TriggerRegistration,
+        id: ObjectId,
+        sel: &ObjectSelectorAST,
+    ) -> bool {
+        interp::select_objects(self.at(v), &context(r.controller, r.source), sel)
+            .is_ok_and(|s| s.items.contains(&id))
+    }
+    fn player_matches(
+        &self,
+        v: StateView,
+        r: &TriggerRegistration,
+        p: PlayerId,
+        g: &PlayerGroup,
+    ) -> bool {
+        interp::resolve_players(
+            self.at(v),
+            &context(r.controller, r.source),
+            &PlayerSelectorAST::Players(*g),
+        )
+        .is_ok_and(|s| s.items.contains(&p))
+    }
+    fn predicate_holds(
+        &self,
+        v: StateView,
+        r: &TriggerRegistration,
+        pred: &PredicateAST,
+        field: Option<&EventField>,
+    ) -> bool {
+        let ctx = context(r.controller, r.source);
+        let w = self.at(v);
+        let id = match field {
+            Some(EventField::Player(p)) => {
+                return interp::eval_predicate_player(w, &ctx, pred, *p) == Ok(true);
+            }
+            Some(EventField::Object(o)) => *o,
+            _ => r.source,
+        };
+        w.object(id)
+            .is_some_and(|o| interp::eval_predicate_object(w, &ctx, pred, &o) == Ok(true))
+    }
+    fn condition_holds(
+        &self,
+        v: StateView,
+        r: &TriggerRegistration,
+        pred: &PredicateAST,
+        fields: &BTreeMap<String, EventField>,
+    ) -> bool {
+        let w = self.at(v);
+        let mut ctx = context(r.controller, r.source);
+        bind_fields(&mut ctx, fields);
+        w.object(r.source)
+            .or_else(|| w.lki(r.source))
+            .is_some_and(|o| interp::eval_predicate_object(w, &ctx, pred, &o) == Ok(true))
+    }
+    fn is_visible_to_all(&self, id: ObjectId) -> bool {
+        self.before.is_public_object(id)
+    }
+}
+
+impl PlacementEnv for World {
+    fn legal_targets(
+        &self,
+        t: &PendingTrigger,
+        mode: Option<usize>,
+        slot: usize,
+        _: &[StackedTrigger],
+    ) -> Vec<ChoiceTarget> {
+        let s = match mode {
+            Some(i) => t
+                .modes
+                .as_ref()
+                .and_then(|m| m.modes.get(i))
+                .and_then(|m| m.targets.as_ref())
+                .and_then(|v| v.get(slot)),
+            None => t.targets.get(slot),
+        };
+        let mut ctx = EvalContext::new(t.controller);
+        ctx.source = t.source;
+        bind_fields(&mut ctx, &t.bindings);
+        s.map_or_else(Vec::new, |s| self.candidates(&ctx, s))
+    }
+    fn is_public_object(&self, id: ObjectId) -> bool {
+        self.zones.object(id).is_some_and(|o| {
+            !o.face_down && !matches!(o.zone.kind(), ZoneKind::Library | ZoneKind::Hand)
+        })
+    }
+}
+
+impl World {
+    pub(super) fn trigger_condition(&self, e: &StackEntry) -> bool {
+        let EntryKind::Triggered(t) = &e.kind else {
+            return true;
+        };
+        let Some(source) = t.source else { return false };
+        let Some(ability) = self.triggered(source, &t.ability_id) else {
+            return false;
+        };
+        let reg = TriggerRegistration {
+            controller: t.controller,
+            source,
+            ability,
+        };
+        reg.ability.intervening_if.as_ref().is_none_or(|pred| {
+            Views {
+                before: self,
+                after: self,
+            }
+            .condition_holds(StateView::PostEvent, &reg, pred, &t.bindings)
+        })
+    }
+    fn triggered(&self, id: ObjectId, name: &str) -> Option<TriggeredAbilityAST> {
+        self.face(id)?.abilities.iter().find_map(|a| match a {
+            AbilityAST::Triggered(a) if a.base.ability_id == name => Some(a.clone()),
+            _ => None,
+        })
+    }
+    fn enqueue(&mut self, waiting: Vec<WaitingTrigger>, origin: TriggerOrigin) {
+        for t in waiting {
+            if let Some(a) = self.triggered(t.source, &t.ability_id) {
+                self.play
+                    .waiting
+                    .push((PendingTrigger::from_waiting(t, &a, origin), a));
+            }
+        }
+    }
+    pub(super) fn detect_events(&mut self, events: &[TriggerEvent]) -> Result<(), Interrupt> {
+        let snap = self.clone();
+        self.observe(&snap, events)
+    }
+    fn observe(&mut self, before: &World, events: &[TriggerEvent]) -> Result<(), Interrupt> {
+        let mut memory = self.memories.clone();
+        let waiting = detect_with_pre_event_memory(
+            &Views {
+                before,
+                after: self,
+            },
+            &before.memories,
+            &mut memory,
+            self.turn_number(),
+            events,
+        );
+        self.memories = memory;
+        self.enqueue(waiting, TriggerOrigin::Event);
+        if self.play.waiting.len() > 4096 {
+            return Err(failure("trigger limit exceeded".into()));
+        }
+        Ok(())
+    }
+    pub(super) fn observe_batches(&mut self, before: &World) -> Result<(), Interrupt> {
+        for i in self.play.cursor..self.events.log().len() {
+            let batch = &self.events.log().batches()[i];
+            let mut left = vec![];
+            for e in &batch.events {
+                if let crate::events::Outcome::ZoneChange(m) = e.outcome
+                    && let Some(old) = before.zones.object(m.old)
+                    && self.zones.object(m.new).is_some()
+                {
+                    if m.from == ZoneId::Battlefield && m.from != m.to {
+                        left.push(m.old);
+                    }
+                    self.play
+                        .knowledge
+                        .on_move_indexed(
+                            &self.zones,
+                            old,
+                            &m,
+                            &[],
+                            match &m.from {
+                                ZoneId::Library(owner)
+                                    if matches!(e.instance.event(), GameEvent::Draw { .. }) =>
+                                {
+                                    std::slice::from_ref(owner)
+                                }
+                                _ => &[],
+                            },
+                        )
+                        .map_err(|e| failure(format!("knowledge: {e:?}")))?;
+                }
+            }
+            let events = events_from_batch_with_lki(batch, &self.lki);
+            for e in &events {
+                if e.kinds.contains(&fineprint_dsl::ability::EventKind::Dies)
+                    && let Some(id) = e.subject_pre
+                    && let Some(o) = self.lki(id)
+                {
+                    self.play.died.push(o);
+                }
+            }
+            self.observe(before, &events)?;
+            self.play.cursor = i + 1;
+            for id in left {
+                self.fire_hooks(crate::effects::TurnEvent::LeftBattlefield(id))?;
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn phase_triggers(&mut self, at: StepId) {
+        let Some(active) = self.active_player() else {
+            return;
+        };
+        let view = Views {
+            before: self,
+            after: self,
+        };
+        let mut waiting = vec![];
+        for r in view.registrations(StateView::PostEvent) {
+            if let Trigger::PhaseStep { step, whose } = &r.ability.trigger
+                && *step == at
+                && interp::resolve_players(self, &context(r.controller, r.source), whose)
+                    .is_ok_and(|s| s.items.contains(&active))
+                && r.ability.intervening_if.as_ref().is_none_or(|pred| {
+                    view.condition_holds(StateView::PostEvent, &r, pred, &BTreeMap::new())
+                })
+            {
+                waiting.push(WaitingTrigger {
+                    source: r.source,
+                    controller: r.controller,
+                    ability_id: r.ability.base.ability_id.clone(),
+                    look_back: None,
+                    event_indices: vec![],
+                    bindings: BTreeMap::new(),
+                });
+            }
+        }
+        self.enqueue(waiting, TriggerOrigin::Event);
+    }
+    pub(super) fn stack_waiting(
+        &mut self,
+        apnap: &[PlayerId],
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<TriggerPlacement, Interrupt> {
+        if self.game_over.is_some() {
+            return Ok(TriggerPlacement::default());
+        }
+        if self.play.cursor != self.events.log().len() {
+            self.observe_batches(&self.clone())?;
+        }
+        let mut states = std::mem::take(&mut self.play.state_triggers);
+        let waiting = states.check(&Views {
+            before: self,
+            after: self,
+        });
+        self.play.state_triggers = states;
+        self.enqueue(waiting, TriggerOrigin::State);
+        if self.play.waiting.is_empty() {
+            return Ok(TriggerPlacement::default());
+        }
+        let pending = std::mem::take(&mut self.play.waiting);
+        let placement = place_triggers(
+            self,
+            choices,
+            apnap,
+            pending.iter().map(|(p, _)| p.clone()).collect(),
+        )?;
+        for s in &placement.stacked {
+            let t = &s.trigger;
+            let Some((_, a)) = pending.iter().find(|(p, _)| p == t) else {
+                return Err(failure("missing waiting trigger".into()));
+            };
+            let id = self.ids.issue().map_err(|e| failure(e.to_string()))?;
+            let script = Script {
+                slots: t.targets.clone(),
+                modes: t.modes.clone(),
+                effect: a.effect.clone(),
+            }
+            .select(&s.modes);
+            self.play.stack.push(StackEntry {
+                id,
+                controller: t.controller,
+                owner: t.controller,
+                source: t.source,
+                kind: EntryKind::Triggered(t.clone()),
+                has_intervening_if: a.intervening_if.is_some(),
+                instructions: vec![],
+                targets: vec![],
+            });
+            self.bind(id, script, &s.targets)?;
+        }
+        for removed in &placement.removed {
+            if let Some(id) = removed.trigger.source {
+                self.play
+                    .state_triggers
+                    .instance_left_stack(id, &removed.trigger.ability_id);
+            }
+        }
+        Ok(placement)
+    }
+}
