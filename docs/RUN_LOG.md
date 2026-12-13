@@ -880,3 +880,11 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | 16-regression | #112 FP-110 | work-classifier | Codex | 1 | routed | T2 | Layer scenarios and supporting host |
 | 16-regression | #112 FP-110 | fixture-author | Codex | 1 | done | 13 synthetic cards, 25 scenarios | Initial host rejected statics |
 | 16-regression | #112 FP-110 | task-executor | Codex | 1 | done | 43 scenarios passed, including all 25 layer scenarios | Land type changes, static abilities and simultaneous timestamps |
+| 13-toolchain | #237 FP-165 | work-classifier | Codex | 1 | routed | T2 | Bulk metadata, fetch and import |
+| 13-toolchain | #237 FP-165 | task-executor | Codex | 1 | done | 150 tests passed, fmt and clippy clean, ingest 96.55%, reader 98.08% | Synthetic JSONL.gz and legacy arrays, live metadata checked |
+| 13-toolchain | #237 FP-165 | work-verifier | Codex | 1 | pass | 150 passed, 96.55% ingest, 98.08% reader, guard, fmt and clippy passed | 1a09e6f |
+| 13-toolchain | #90 FP-088 | work-classifier | Codex | 1 | routed | T2 | Parameter grammar and registry checks |
+| 13-toolchain | #90 FP-088 | task-executor | Codex | 1 | done | 156 tests passed, 96.89% ingest, fmt and clippy clean | 192 ability macros and 35 action macros |
+| 13-toolchain | #90 FP-088 | work-verifier | Codex | 1 | fail | Mixed keyword lists dropped a life payment, 158 tests passed | Additional parser probe revealed the failure |
+| 13-toolchain | #90 FP-088 | task-executor | Codex | 2 | done | 11 focused tests, fmt and clippy passed | Preserve compound costs in lists |
+| 15-clients | #105 FP-103 | task-executor | Codex | 1 | done | 10,000 seeded games passed in 1023.13s | Initial host limited to passing priority |

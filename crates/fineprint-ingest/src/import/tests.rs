@@ -452,7 +452,6 @@ fn curl_version_check() {
 /// A new, empty scratch directory created exclusively under the private root
 /// `<workspace>/target/fp-import-tests`. The leaf name combines the pid, a counter and the
 /// clock (for uniqueness only, R7); an existing leaf is retried with a new name.
-#[cfg(unix)]
 fn scratch(tag: &str) -> std::path::PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -887,5 +886,138 @@ fn normalization_is_deterministic() {
         let a = normalize_card(&v).map(|r| r.to_json_value().to_string());
         let b = normalize_card(&v).map(|r| r.to_json_value().to_string());
         assert_eq!(a, b);
+    }
+}
+
+fn gzip(input: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(input).unwrap();
+    encoder.finish().unwrap()
+}
+
+/// REQ-ING-001, R12: strict framing, trailer validation and independent expansion bounds.
+#[test]
+fn gzip_jsonl_limits_and_framing() {
+    use super::bulk::json_lines;
+    let mut data = gzip(b"{}\r\n");
+    data.extend(gzip(b"{}"));
+    let mut seen = Vec::new();
+    json_lines(&data, 6, 4, |i, _| seen.push(i)).unwrap();
+    assert_eq!(seen, [0, 1]);
+    assert!(json_lines(&data, 5, 4, |_, _| {}).is_err());
+    assert!(json_lines(&data, 6, 3, |_, _| {}).is_err());
+    let mut extra = data.clone();
+    extra.push(1);
+    data.pop();
+    for invalid in [
+        data,
+        extra,
+        gzip(b""),
+        gzip(b"{}\n\n"),
+        gzip(b"{}{}"),
+        gzip(b"[]"),
+        gzip(b"{}\n{"),
+        gzip(b"\xff"),
+        gzip(&vec![b' '; 4 * 1024 * 1024 + 1]),
+    ] {
+        assert!(validate_scryfall_bulk(&invalid).is_err());
+        assert!(import_oracle_cards(&invalid).is_err());
+        assert!(import_rulings(&invalid, &BTreeMap::new()).is_err());
+    }
+    let mut rng = Rng(237);
+    for _ in 0..256 {
+        let mut input = vec![0x1f, 0x8b];
+        input.extend(rng.bytes(512));
+        let _ = validate_scryfall_bulk(&input);
+    }
+}
+
+struct SyntheticBulk {
+    index: Value,
+    cards: Vec<u8>,
+    rulings: Vec<u8>,
+    requests: std::cell::Cell<usize>,
+}
+
+const CARDS_URL: &str = "https://data.scryfall.io/synthetic-cards";
+const RULINGS_URL: &str = "https://data.scryfall.io/synthetic-rulings";
+
+impl super::fetch::Http for SyntheticBulk {
+    fn get_json(&self, req: &Request) -> Result<Vec<u8>, String> {
+        assert_eq!(req.url, super::fetch::BULK_DATA_URL);
+        self.requests.set(self.requests.get() + 1);
+        Ok(self.index.to_string().into_bytes())
+    }
+
+    fn download_to_file(&self, req: &Request, dest: &std::path::Path) -> Result<(), String> {
+        assert_eq!(req.max_bytes, MAX_INPUT_BYTES);
+        let bytes = match req.url.as_str() {
+            CARDS_URL => &self.cards,
+            RULINGS_URL => &self.rulings,
+            _ => panic!("unexpected file request"),
+        };
+        std::fs::write(dest, bytes).map_err(|e| e.to_string())
+    }
+}
+
+/// REQ-ING-001: one metadata request, equivalent imports and exact on-disk provenance.
+#[test]
+fn fetch_and_import_both_bulk_formats() {
+    use super::cli::import_cache;
+    use super::fetch::{FetchOptions, fetch};
+    use fineprint_base::hash::sha256;
+    let id = "00000000-0000-4000-8000-000000000237";
+    let card = json!({"oracle_id": id, "name":"Synthetic Unit", "layout":"normal",
+        "type_line":"Creature", "mana_cost":"{1}"});
+    let ruling = json!({"oracle_id":id, "source":"test", "published_at":"2026-01-01",
+        "comment":"Synthetic note"});
+    for field in ["download_uri", "jsonl_download_uri"] {
+        let encode = |value: &Value| {
+            if field == "download_uri" {
+                format!("[{value}]").into_bytes()
+            } else {
+                gzip(format!("{value}\n").as_bytes())
+            }
+        };
+        let mut http = SyntheticBulk {
+            index: json!({"data":[
+                {"type":"oracle_cards", (field):CARDS_URL, "updated_at":"A"},
+                {"type":"rulings", (field):RULINGS_URL, "updated_at":"B"}
+            ]}),
+            cards: encode(&card),
+            rulings: encode(&ruling),
+            requests: std::cell::Cell::new(0),
+        };
+        let opts = FetchOptions {
+            cache: scratch("bulk"),
+            force: false,
+            mtgjson: false,
+        };
+        fetch(&http, &opts, 100).unwrap();
+        fetch(&http, &opts, 101).unwrap();
+        assert_eq!(http.requests.get(), 1);
+        let result = import_cache(&opts.cache).unwrap();
+        assert_eq!(result.oracle.records.len(), 1);
+        assert_eq!(result.rulings[id][0].comment, "Synthetic note");
+        assert!(result.warnings.is_empty());
+        for (source, bytes, date) in [
+            (&result.oracle_cards, &http.cards, "A"),
+            (result.rulings_source.as_ref().unwrap(), &http.rulings, "B"),
+        ] {
+            assert_eq!(source.sha256, sha256(bytes).to_hex());
+            assert_eq!(source.byte_count, bytes.len() as u64);
+            assert_eq!(source.updated_at.as_deref(), Some(date));
+        }
+        http.rulings.pop();
+        assert!(fetch(&http, &opts, 100_000).is_err());
+        assert_eq!(import_cache(&opts.cache).unwrap(), result);
+        http.index["data"][0][field] = json!("https://api.scryfall.com/invalid");
+        assert!(
+            fetch(&http, &opts, 100_000)
+                .unwrap_err()
+                .contains("API host")
+        );
+        std::fs::remove_dir_all(opts.cache).unwrap();
     }
 }

@@ -16521,3 +16521,37 @@ it cannot execute. The reference scenario host limits behavioral tests to suppor
 ran. Allowing unrelated life or empty assertions would make evidence independent of the
 card. Changing the IRulesEngine trait would also require a binding and recording contract
 change, so these methods are additive on RulesEngine.
+
+## #237 FP-165 — Scryfall gzip JSONL bulk files
+
+**Decision.** On 2026-12-13 a single GET of the public Scryfall bulk-data index returned
+`jsonl_download_uri` and `compressed_size` for both `oracle_cards` and `rulings`. Neither entry
+contained `download_uri`. Use the legacy field when available and the JSONL field otherwise,
+applying the same URI checks before downloading. Keep the downloaded bytes under the fixed
+cache names. Detect gzip by its signature, read one JSON object per line, and enforce the
+4 GiB cap on both transfer and expanded data plus a 4 MiB cap per line including its delimiter.
+
+**Rationale.** Provenance (hash and size) stays reproducible from the exact file received.
+Streaming through `flate2` with the Rust backend checks member trailers without a system
+library. The line limit bounds memory even with no newline. The published Cargo manifests for
+`flate2` 1.1.11, `crc32fast` 1.5.6, `adler2` 2.0.1, `miniz_oxide` 0.9.1 and
+`simd-adler32` 0.3.10 all permit MIT, compatible with this MPL-2.0 tool.
+
+**Alternatives.** A system gzip process adds a platform prerequisite. Rewriting the download as
+a JSON array would change the recorded source bytes and require extra storage.
+
+## #90 FP-088 — Keyword binding and cross-check
+
+**Decision.** Bind tokenized keyword lines to DSL keyword instances in ingest. Use the
+workspace pest pins for parameter parsing and check synthetic bindings against the real
+engine registry via a dev-dependency. Keep direct instruction actions distinct for the
+effect grammar. Preserve incomplete fragments and their locations. Compare metadata
+case-insensitively across the entire card, retaining duplicate instances in text order.
+
+**Rationale.** The engine owns macro behavior. Ingest can test every emitted shape without
+linking the engine into the offline binary. The source keyword list covers all faces and
+cannot supply parameters. A missing macro makes the card unsupported. Unconsumed parameters
+need the remaining grammar or an override before acceptance.
+
+**Alternatives.** Linking core into the production toolchain would change its dependency
+boundary. Testing only generated JSON would miss disagreement with the macro decoders.

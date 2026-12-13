@@ -21,7 +21,7 @@ use fineprint_dsl::mana::ManaCostDSL;
 use serde_json::{Map, Value, json};
 
 use super::is_uuid_shape;
-use super::json_array::{ArrayElements, ArrayError};
+use super::json_array::ArrayError;
 use super::recompute::{
     cmc_matches, color_identity, face_colors, letters_mask, record_colors, record_mana_value,
 };
@@ -681,24 +681,23 @@ pub struct OracleImport {
     pub rejected: Vec<Rejection>,
 }
 
-/// Normalizes a Scryfall Oracle Cards bulk file (a JSON array). Each element is parsed and
+/// Normalizes a Scryfall Oracle Cards bulk file (JSON array or gzip JSONL). Each element is parsed and
 /// normalized on its own; a bad element rejects only itself.
 ///
 /// # Errors
-/// [`ArrayError`] when the file is not a JSON array at all.
+/// [`ArrayError`] for invalid array structure or malformed or oversized gzip JSONL.
 pub fn import_oracle_cards(bytes: &[u8]) -> Result<OracleImport, ArrayError> {
     let mut out = OracleImport::default();
     // Streamed (R12): no index of the elements; a structural error found after some elements
     // discards everything built so far, so the result equals the all-or-nothing split.
-    for (index, slice) in ArrayElements::new(bytes).enumerate() {
-        let slice = slice?;
-        let Ok(v) = serde_json::from_slice::<Value>(slice) else {
+    super::bulk::visit(bytes, |index, value| {
+        let Some(v) = value else {
             out.rejected.push(Rejection {
                 index,
                 oracle_id: None,
                 reason: RejectReason::NotObject,
             });
-            continue;
+            return;
         };
         let id = oracle_id_of(&v).ok();
         match normalize_card(&v) {
@@ -716,7 +715,7 @@ pub fn import_oracle_cards(bytes: &[u8]) -> Result<OracleImport, ArrayError> {
                 reason,
             }),
         }
-    }
+    })?;
     Ok(out)
 }
 
@@ -745,16 +744,15 @@ pub struct RulingsImport {
 /// Imports the Rulings bulk file and attaches the rulings to `records` by `oracle_id`.
 ///
 /// # Errors
-/// [`ArrayError`] when the file is not a JSON array at all.
+/// [`ArrayError`] for invalid array structure or malformed or oversized gzip JSONL.
 pub fn import_rulings(
     bytes: &[u8],
     records: &BTreeMap<String, NormalizedCardRecord>,
 ) -> Result<RulingsImport, ArrayError> {
     let mut out = RulingsImport::default();
     // Streamed like `import_oracle_cards` (R12).
-    for slice in ArrayElements::new(bytes) {
-        let slice = slice?;
-        let ruling = serde_json::from_slice::<Value>(slice).ok().and_then(|v| {
+    super::bulk::visit(bytes, |_, value| {
+        let ruling = value.and_then(|v| {
             let o = v.as_object()?;
             let id = o.get("oracle_id")?.as_str().filter(|s| is_uuid_shape(s))?;
             let field = |k: &str| o.get(k).and_then(Value::as_str).map(str::to_owned);
@@ -772,7 +770,7 @@ pub fn import_rulings(
             Some((id, _)) if !records.contains_key(&id) => out.unknown_oracle_id += 1,
             Some((id, r)) => out.rulings.entry(id).or_default().push(r),
         }
-    }
+    })?;
     Ok(out)
 }
 
