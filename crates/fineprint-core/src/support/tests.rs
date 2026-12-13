@@ -377,3 +377,100 @@ fn only_an_effect_specific_spell_scenario_promotes() {
         );
     }
 }
+
+/// REQ-ING-007, REQ-ING-008. Invalid keys and forged test metadata never confer support.
+#[test]
+fn invalid_keys_and_untrusted_suites() {
+    let d = card();
+    let mut e = engine(&d);
+    let mut c = submission(&d);
+    c.oracle_text_hash = "broken".into();
+    let mut stale = submission(&d);
+    stale.oracle_text_hash = "b".repeat(64);
+    let mut mismatch = stale.clone();
+    mismatch.change = Change::Definition(Box::new(d.clone()));
+    let r = e.register_card_overrides(vec![c, stale, mismatch]);
+    assert_eq!(r.rejected.len(), 3);
+    assert!(r.rejected[0].reason.contains("oracleTextHash"));
+    assert!(r.rejected[1].reason.contains("current"));
+    assert!(r.rejected[2].reason.contains("mismatch"));
+    let mut wrong: serde_json::Value = serde_json::from_slice(&scenario(&d, 2)).unwrap();
+    wrong["rulesBaseline"] = json!("test-other-baseline");
+    for (tests, why) in [
+        (vec![vec![]; 257], "too many"),
+        (vec![serde_json::to_vec(&wrong).unwrap()], "baseline"),
+    ] {
+        let mut c = submission(&d);
+        c.tests = tests;
+        let result = e.register_card_overrides(vec![c]);
+        assert_eq!(result.coverage.verified, 0);
+        assert!(e.get_card_support_report()[0].faults[0].contains(why));
+    }
+}
+
+/// REQ-ING-010. Availability across explicit zones, unsupported zones, and conflicting IDs.
+#[test]
+fn smoke_checks_declared_zones_and_ids() {
+    use fineprint_dsl::expr::Zone;
+    let mut d = CardDefinitionDSL::from_json(include_bytes!(
+        "../../../../tests/fixtures/cards/keywords/flier_2_2.json"
+    ))
+    .unwrap();
+    let mut a = d.faces[0].abilities.remove(0);
+    let AbilityAST::Keyword(k) = &mut a else {
+        panic!("expected keyword")
+    };
+    k.base.functions_in = Some(vec![
+        Zone::Library,
+        Zone::Hand,
+        Zone::Battlefield,
+        Zone::Graveyard,
+        Zone::Stack,
+        Zone::Exile,
+        Zone::Command,
+    ]);
+    d.faces[0].abilities.push(a.clone());
+    smoke::run(&d).unwrap();
+    d.faces[0].abilities.push(a.clone());
+    assert!(smoke::run(&d).unwrap_err().contains("duplicate"));
+    let AbilityAST::Keyword(k) = &mut a else {
+        panic!("expected keyword")
+    };
+    k.base.functions_in = Some(vec![Zone::Ante]);
+    d.faces[0].abilities = vec![a];
+    assert!(smoke::run(&d).unwrap_err().contains("functionsIn"));
+}
+
+/// REQ-ING-008, REQ-ING-010. Changing an interaction card invalidates dependent evidence.
+#[test]
+fn pinned_interaction_definition() {
+    let d = card();
+    let mut e = engine(&d);
+    let mut other = card();
+    other.card_def_id = "test.interaction".into();
+    let other = other.seal().unwrap();
+    e.register_card_definitions(vec![other.clone()]);
+    let mut s: serde_json::Value = serde_json::from_slice(&scenario(&d, 2)).unwrap();
+    s["cardDatabase"]["definitionHashes"][&other.card_def_id] = json!(other.definition_hash);
+    s["battlefield"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"second","owner":"p2","card":other.card_def_id}));
+    let mut c = submission(&d);
+    c.tests.push(serde_json::to_vec(&s).unwrap());
+    let report = e.register_card_overrides(vec![c]);
+    assert_eq!(
+        report.coverage.verified,
+        1,
+        "{:?}",
+        e.get_card_support_report()
+    );
+    let mut update = submission(&other);
+    update.change = Change::Definition(Box::new(other));
+    assert_eq!(e.register_card_overrides(vec![update]).coverage.verified, 0);
+    assert!(
+        e.get_card_support_report()
+            .iter()
+            .any(|r| r.card_def_id == d.card_def_id && r.faults[0].contains("interaction"))
+    );
+}
