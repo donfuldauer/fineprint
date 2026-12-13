@@ -110,6 +110,9 @@ fn unsupported(what: impl fmt::Display) -> String {
 /// The engine components of one scenario run.
 #[derive(Clone, Debug)]
 struct World {
+    // Only the isolated client test path opts in. The reference host still
+    // refuses general stack scripts until announcements are part of .pzl.
+    trial_control: Option<bool>,
     game: GameState,
     zones: Zones,
     ids: IdGenerator<ObjectId>,
@@ -600,9 +603,38 @@ impl HeartbeatHost for World {
     }
 
     fn resolve_top(&mut self, _choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
-        Err(interrupt(unsupported(
-            "resolving the top object of the stack (lands with the resolution unit)",
-        )))
+        let Some(control) = self.trial_control else {
+            return Err(interrupt(unsupported(
+                "resolving the top object of the stack (lands with the resolution unit)",
+            )));
+        };
+        let before = self.zones.clone();
+        let offset = self.events.log().len();
+        let trial = crate::api::SpellTrial {
+            game: self.game.clone(),
+            zones: before.clone(),
+            ids: self.ids.clone(),
+            permanents: self.permanents.clone(),
+            memories: self.memories.clone(),
+            lki: self.lki.clone(),
+            events: self.events.clone(),
+            replacements: self.replacements.clone(),
+            defs: Arc::clone(&self.defs),
+        }
+        .resolve(control)
+        .map_err(interrupt)?;
+        self.game = trial.game;
+        self.zones = trial.zones;
+        self.ids = trial.ids;
+        self.permanents = trial.permanents;
+        self.memories = trial.memories;
+        self.lki = trial.lki;
+        self.replacements = trial.replacements;
+        for batch in &trial.events.log().batches()[offset..] {
+            self.journal_batch(batch, &before);
+        }
+        self.events = trial.events;
+        Ok(())
     }
 
     fn priority_actions(&self, _player: PlayerId) -> Vec<ChoiceResponse> {
@@ -648,6 +680,7 @@ struct Run {
 /// module documentation for the supported subset.
 #[derive(Default)]
 pub struct StateHost {
+    trial_control: Option<bool>,
     cards: BTreeMap<String, CardDefinitionDSL>,
     run: Option<Run>,
 }
@@ -666,6 +699,15 @@ impl StateHost {
     #[must_use]
     pub fn new() -> StateHost {
         StateHost::default()
+    }
+
+    /// Replay a client-supplied single-spell scenario with the API resolver.
+    /// A negative control skips the instructions, preserving the final zone move.
+    pub(crate) fn for_spell_test(control: bool) -> Self {
+        Self {
+            trial_control: Some(control),
+            ..Self::default()
+        }
     }
 
     /// Loads one card definition (R11: only definitions whose hash verifies).
@@ -953,6 +995,7 @@ impl StateHost {
             by_name.insert(o.id.clone(), id);
         }
         let mut world = World {
+            trial_control: self.trial_control,
             game,
             zones,
             ids,

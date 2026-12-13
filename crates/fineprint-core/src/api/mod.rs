@@ -46,6 +46,7 @@
 
 mod engine;
 mod host;
+pub(crate) use host::smoke::SpellTrial;
 mod types;
 mod wire;
 

@@ -49,7 +49,7 @@ impl Script {
 }
 
 impl World {
-    fn script(&self, req: &CastRequest) -> Script {
+    pub(super) fn script(&self, req: &CastRequest) -> Script {
         let mut out = Script::default();
         if let Some(face) = self.face(req.object) {
             for a in &face.abilities {
