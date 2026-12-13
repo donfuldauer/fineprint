@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 #[grammar = "grammar/trigger.pest"]
 #[grammar = "grammar/activated.pest"]
 #[grammar = "grammar/statics.pest"]
+#[grammar = "grammar/replacement.pest"]
 pub(super) struct Core;
 
 pub(super) fn quantity(s: &str) -> Option<u32> {
@@ -43,8 +44,15 @@ fn literal(p: Pair<'_, Rule>) -> Option<Value> {
 pub(super) struct Targets(pub(super) Vec<Value>);
 
 impl Targets {
-    fn instruction(&mut self, vocab: &RulesVocabulary, pair: Pair<'_, Rule>) -> Option<Value> {
+    pub(super) fn instruction(
+        &mut self,
+        vocab: &RulesVocabulary,
+        pair: Pair<'_, Rule>,
+    ) -> Option<Value> {
         let rule = pair.as_rule();
+        if rule == Rule::prevent_turn {
+            return super::replacement::shield(pair, self);
+        }
         let mut parts = pair.into_inner().peekable();
         Some(match rule {
             Rule::draw | Rule::life => {
@@ -153,6 +161,10 @@ pub(super) fn compile(
     let mut fields = line.into_inner();
     let first = fields.next()?;
     let body = match first.as_rule() {
+        Rule::replacement => {
+            super::replacement::apply(first, &mut envelope, vocab)?;
+            return serde_json::from_value(envelope).ok();
+        }
         Rule::static_ability => {
             super::statics::apply(first, id, &mut envelope)?;
             return serde_json::from_value(envelope).ok();

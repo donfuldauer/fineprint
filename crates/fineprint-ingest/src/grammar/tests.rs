@@ -335,3 +335,48 @@ fn static_snapshots() {
         "Spells cost {X} more to cast.",
     ]);
 }
+
+/// REQ-ING-006: modifications keep event matching distinct from new instructions.
+#[test]
+fn replacement_snapshots() {
+    let redirect = snapshot("If a creature would die, exile it instead.");
+    assert_eq!(
+        redirect["match"],
+        json!({"event":"ZONE_CHANGE","filters":{"from":"BATTLEFIELD","to":"GRAVEYARD"},"affected":{"pred":"IS_CREATURE"}})
+    );
+    assert_eq!(
+        redirect["replaceWith"],
+        json!([{"op":"MODIFY_EVENT","set":{"to":"EXILE"}}])
+    );
+    let draw = snapshot("If you would draw a card, you gain 2 life instead.");
+    assert_eq!(
+        draw["replaceWith"],
+        json!([{"op":"INSTEAD","instructions":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":2}}]}])
+    );
+    let choice = snapshot("As this creature enters, choose a creature type.");
+    assert_eq!(
+        choice["replaceWith"],
+        json!([{"op":"CHOOSE","choice":{"chooser":{"ref":"CONTROLLER"},"kind":"CREATURE_TYPE"},"store":"chosenType"}])
+    );
+    assert_eq!(
+        snapshot("This creature enters with two +1/+1 counters on it.")["replaceWith"],
+        json!([{"op":"MODIFY_EVENT","set":{"counterCount":2,"counterKind":"+1/+1"}}])
+    );
+    assert_eq!(
+        snapshot("Prevent all damage that would be dealt to you.")["replaceWith"],
+        json!([{"op":"PREVENT"}])
+    );
+    let shield = snapshot(
+        "Prevent the next 3 combat damage that would be dealt to target creature this turn.",
+    );
+    assert_eq!(
+        shield["effect"][0],
+        json!({"op":"PREVENT","recipients":{"ref":"TARGET","slot":0},"combatOnly":true,
+        "amount":{"LITERAL":3},"duration":{"kind":"UNTIL_END_OF_TURN"}})
+    );
+    reject(&[
+        "If you would draw a card, exile target creature instead.",
+        "Prevent all damage that would be dealt to you next turn.",
+        "This creature enters with three counters on it.",
+    ]);
+}

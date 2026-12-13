@@ -22,6 +22,7 @@ use fineprint_dsl::text::{NameRefKind, TextToken};
 use fineprint_dsl::vocab::RulesVocabulary;
 
 mod activated;
+mod replacement;
 mod selection;
 mod semantic;
 mod statics;
@@ -30,7 +31,7 @@ mod tests;
 mod trigger;
 
 /// Bump when changing accepted syntax or semantic actions. Embedded in parserVersion.
-pub const GRAMMAR_VERSION: &str = "5";
+pub const GRAMMAR_VERSION: &str = "6";
 
 /// Stage 5 output. Each entry in `abilities[face]` corresponds to one tokenized line
 /// (including structured abilities with several physical lines).

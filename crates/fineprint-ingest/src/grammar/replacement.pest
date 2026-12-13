@@ -1,0 +1,14 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+replacement = { as_enters | enters_with | instead | redirect | prevent_always }
+as_enters = { "as ~ enters" ~ " the battlefield"? ~ ", " ~ choose_word }
+choose_word = { "choose a " ~ ("color" | "creature type" | "card name") | "name a card" }
+enters_with = { "~ enters" ~ " the battlefield"? ~ " with " ~ counter ~ " on it" }
+instead = { "if you would draw a card, " ~ effect ~ " instead" }
+redirect = { "if " ~ ("~" | "a creature") ~ " would die, exile it instead" }
+protected = { "you" | "~" | "target creature" | "target player" }
+prevent_always = { "prevent all damage that would be dealt to " ~ ("you" | "~") }
+prevent_turn = { "prevent " ~ ("the next " ~ number ~ " " | "all ") ~ combat? ~ "damage that would be dealt to " ~ protected ~ " this turn" }
+combat = { "combat " }
