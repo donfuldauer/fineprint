@@ -72,7 +72,7 @@ pub(super) fn world(cards: u32, hand: u32) -> (World, ObjectId) {
 }
 
 /// Runs `f` with a live choice context (no answers).
-fn with_choices<T>(w: World, f: impl Fn(&mut World, &mut ChoiceContext<'_>) -> T) -> T
+pub(super) fn with_choices<T>(w: World, f: impl Fn(&mut World, &mut ChoiceContext<'_>) -> T) -> T
 where
     T: Clone,
 {

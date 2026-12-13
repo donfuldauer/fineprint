@@ -1,0 +1,405 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Integration checks for actions spanning several host adapters.
+use super::super::test_support::{P1, P2};
+use super::host_tests::{with_choices, world};
+use super::*;
+use crate::actions::ActionHost;
+use crate::casting::{CostAction, CostHost, CostResource, PayState};
+use crate::effects::EffectHost;
+use crate::interp::{InterpEnv, PlayerStat, Referent};
+use crate::mana::ManaType;
+use crate::permanent::{AttackState, AttackTarget};
+use fineprint_dsl::card::CardFaceDSL;
+use fineprint_dsl::effect::{DurationAST, Instruction, TapAction};
+use fineprint_dsl::expr::{PlayerSelectorAST, ReferenceAST, ValueExpressionAST, Zone};
+use serde_json::json;
+
+fn face_mut(w: &mut World, id: ObjectId) -> &mut CardFaceDSL {
+    let card = w.zones.object(id).expect("live").card;
+    &mut Arc::make_mut(&mut w.defs)
+        .get_mut(&card)
+        .expect("synthetic definition")
+        .faces[0]
+}
+
+fn own_turn(w: &mut World) {
+    w.game.set_active_player(Some(P1)).expect("active");
+    w.game.set_turn_number(1);
+    w.begin_turn(P1).expect("turn");
+    w.begin_phase(Phase::PrecombatMain).expect("main");
+}
+
+/// REQ-API-002. Intrinsic abilities are available only to the controller,
+/// produce the correct type once and empty at the next boundary.
+#[test]
+fn req_api_002_intrinsic_mana_and_foretell() {
+    for (subtype, kind) in [
+        ("Plains", ManaType::White),
+        ("Island", ManaType::Blue),
+        ("Swamp", ManaType::Black),
+        ("Mountain", ManaType::Red),
+        ("Forest", ManaType::Green),
+    ] {
+        let (mut w, source) = world(2, 1);
+        let face = face_mut(&mut w, source);
+        face.card_types = vec!["Land".into()];
+        face.subtypes = vec![subtype.into()];
+        face.supertypes = vec!["Snow".into()];
+        own_turn(&mut w);
+        w.permanents.set_tapped(source, false).expect("untap");
+        let ability_id = format!("intrinsic:{subtype}");
+        let action = ChoiceResponse::Activate {
+            object: source,
+            ability_id: ability_id.clone(),
+        };
+        assert_eq!(w.production(source, &ability_id), Some(vec![kind]));
+        assert!(w.priority_actions(P1).contains(&action));
+        assert!(!w.priority_actions(P2).contains(&action));
+        let hand = GameStartHost::hand(&w, P1)[0];
+        face_mut(&mut w, hand).abilities.push(
+            serde_json::from_value(json!({
+                "kind":"KEYWORD","abilityId":"alternate","keyword":"FORETELL",
+                "params":{"cost":[{"cost":"PAY_MANA","mana":"{1}"}]}
+            }))
+            .expect("keyword"),
+        );
+        with_choices(w, |w, c| {
+            w.take_action(P1, &action, c).expect("produce");
+            assert_eq!(w.mana_pool(P1).len(), 1);
+            assert!(w.activate_mana_ability(P1, source, &ability_id).is_err());
+            let special = ChoiceResponse::SpecialAction {
+                kind: "FORETELL".into(),
+                object: hand,
+            };
+            assert!(!w.priority_actions(P1).contains(&special));
+            w.permanents.set_tapped(source, false).expect("untap");
+            w.take_action(P1, &action, c).expect("again");
+            assert!(w.priority_actions(P1).contains(&special));
+            w.take_action(P1, &special, c).expect("foretell");
+            assert_eq!(w.mana_pool(P1).len(), 0);
+            let exile = w.zones.contents(ZoneId::Exile)[0];
+            assert_eq!(w.knowledge().can_identify(&w.zones, P1, exile), Ok(true));
+            assert_eq!(w.knowledge().can_identify(&w.zones, P2, exile), Ok(false));
+            w.game.set_turn_number(3);
+            w.permanents.set_tapped(source, false).expect("untap");
+            assert!(
+                w.cast_candidates(P1)
+                    .iter()
+                    .any(|v| v.object == exile && v.cast_mode == "FORETELL")
+            );
+            w.take_action(P1, &action, c).expect("float");
+            w.empty_mana_pools().expect("boundary");
+            assert_eq!(w.mana_pool(P1).len(), 0);
+        });
+    }
+}
+
+/// REQ-API-002. Resource payments, combat queries, and cost zone changes
+/// agree with the selector interpreter, including the departed object's LKI.
+#[test]
+fn req_api_002_live_costs_and_queries() {
+    let (mut w, source) = world(4, 3);
+    own_turn(&mut w);
+    assert_eq!(w.player_stat(P1, &PlayerStat::Life), Some(20));
+    assert_eq!(w.player_stat(P1, &PlayerStat::HandSize), Some(3));
+    assert_eq!(w.player_stat(P2, &PlayerStat::LibrarySize), Some(4));
+    assert_eq!(w.player_stat(P2, &PlayerStat::Speed), Some(0));
+    assert!(!w.has_max_speed(P1));
+    assert_eq!(w.devotion(P1, &["G".to_owned()]), 1);
+    assert_eq!(w.devotion(P2, &["G".to_owned()]), 0);
+    assert_eq!(w.mana_value(source), 2);
+    assert_eq!(w.mana_spent_to_cast(source, None), 0);
+    assert_eq!(w.text_token_value(source, "missing"), None);
+    assert!(w.spells_cast_this_turn().is_empty());
+    assert!(w.creatures_died_this_turn().is_empty());
+    assert_eq!(w.defending_player(source), None);
+    w.permanents
+        .set_attack(
+            source,
+            AttackState::Attacking(Some(AttackTarget::Player(P2))),
+        )
+        .expect("attack");
+    assert_eq!(w.defending_player(source), Some(P2));
+    w.permanents
+        .attach(source, AttachTarget::Player(P2))
+        .expect("attach");
+    assert_eq!(w.attached_to(source), Some(Referent::Player(P2)));
+    w.permanents.clear_all_combat();
+    for res in [
+        CostResource::Energy,
+        CostResource::Loyalty,
+        CostResource::Life,
+    ] {
+        let initial = w.resource(P1, source, res);
+        w.adjust_resource(P1, source, res, 3).expect("add");
+        w.adjust_resource(P1, source, res, -1).expect("pay");
+        assert_eq!(w.resource(P1, source, res), initial + 2);
+    }
+    assert_eq!(
+        w.player_stat(P1, &PlayerStat::Counters("energy".into())),
+        Some(2)
+    );
+    w.pay_life(P1, 2).expect("pay");
+    assert!(w.pay_life(P1, 21).is_err());
+    let untap = CostAction::Untap;
+    assert_eq!(w.eligible(P1, source, &untap, None), vec![source]);
+    w.apply(P1, source, &untap, &[source]).expect("untap");
+    assert_eq!(w.waterbend_tappers(P1), vec![source]);
+    assert!(w.foods(P1).is_empty());
+    w.apply(P1, source, &CostAction::Tap, &[source])
+        .expect("tap");
+    let put = CostAction::PutCounters {
+        kind: "test".into(),
+        amount: 2,
+    };
+    let remove = CostAction::RemoveCounters {
+        kind: "test".into(),
+        amount: 2,
+    };
+    w.apply(P1, source, &put, &[source]).expect("put");
+    assert_eq!(w.eligible(P1, source, &remove, None), vec![source]);
+    w.apply(P1, source, &remove, &[source]).expect("remove");
+    assert!(w.eligible(P1, source, &remove, None).is_empty());
+    let hand = GameStartHost::hand(&w, P1);
+    let pick = w.choose_random(P1, source, &hand, 2);
+    assert_eq!(pick.len(), 2);
+    w.apply(P1, source, &CostAction::Discard { random: true }, &pick)
+        .expect("discard");
+    assert_eq!(w.player_stat(P1, &PlayerStat::GraveyardSize), Some(2));
+    let library = w.library(P1)[0];
+    let exile = CostAction::Exile {
+        zone: Zone::Library,
+    };
+    assert!(
+        w.apply(P1, source, &exile, &[library])
+            .expect("exile")
+            .library_touching
+    );
+    for action in [CostAction::ReturnToHand, CostAction::Sacrifice] {
+        let mut branch = w.clone();
+        assert_eq!(branch.eligible(P1, source, &action, None), vec![source]);
+        branch.apply(P1, source, &action, &[source]).expect("move");
+        assert!(branch.object(source).is_none());
+        let last = branch.lki(source).expect("lki");
+        assert_eq!(last.power, Some(2));
+        assert!(last.tapped);
+        assert_eq!(
+            branch.creatures_died_this_turn().len(),
+            usize::from(action == CostAction::Sacrifice)
+        );
+    }
+}
+
+/// REQ-API-002. One effect sequence mutates live permanents, grants play
+/// permission and schedules expiry in the shared cleanup step.
+#[test]
+fn req_api_002_instructions_and_cleanup() {
+    let (w, id) = world(3, 0);
+    with_choices(w, |w, c| {
+        let ctx = environment::context(P1, id);
+        let objects: ObjectSelectorAST =
+            serde_json::from_value(json!({"zones":["BATTLEFIELD"]})).expect("selector");
+        for action in [TapAction::Untap, TapAction::Tap] {
+            w.instruction(
+                c,
+                &ctx,
+                &Instruction::TapOrUntap {
+                    objects: objects.clone(),
+                    action,
+                },
+            )
+            .expect("tap state");
+            assert_eq!(
+                w.object(id).expect("object").tapped,
+                action == TapAction::Tap
+            );
+        }
+        let count = ValueExpressionAST::Literal(1);
+        for (ins, n) in [
+            (
+                Instruction::PutCounters {
+                    objects: objects.clone(),
+                    kind: "charge".into(),
+                    count: count.clone(),
+                },
+                1,
+            ),
+            (
+                Instruction::RemoveCounters {
+                    objects: objects.clone(),
+                    kind: "charge".into(),
+                    count,
+                },
+                0,
+            ),
+        ] {
+            w.instruction(c, &ctx, &ins).expect("counter");
+            assert_eq!(w.events.markers().counter(id, "charge"), n);
+        }
+        let prevent = Instruction::Prevent {
+            duration: DurationAST::UntilEndOfTurn,
+            source: None,
+            recipients: None,
+            amount: Some(ValueExpressionAST::Literal(1)),
+            combat_only: None,
+        };
+        w.instruction(c, &ctx, &prevent).expect("prevent");
+        assert_eq!(w.replacements.len(), 1);
+        let exile = Instruction::ExileUntil {
+            objects,
+            duration: DurationAST::UntilEndOfTurn,
+            face_down: None,
+        };
+        w.instruction(c, &ctx, &exile).expect("exile");
+        assert!(w.zones.object(id).is_none());
+        let exiled = w.zones.contents(ZoneId::Exile)[0];
+        face_mut(w, exiled).card_types = vec!["Land".into()];
+        let grant = Instruction::PlayPermissionGrant {
+            objects: serde_json::from_value(json!({"zones":["EXILE"]})).expect("selector"),
+            duration: DurationAST::UntilEndOfTurn,
+            who: PlayerSelectorAST::Ref(ReferenceAST::Controller),
+            also_as: None,
+        };
+        w.instruction(c, &ctx, &grant).expect("grant");
+        assert!(w.land_candidates(P1).iter().any(|v| v.object == exiled));
+        assert!(w.land_candidates(P2).is_empty());
+        assert!(w.duration_already_ended(&DurationAST::WhileSourceOnBattlefield, Some(id)));
+        w.end_of_turn_cleanup().expect("expire");
+        assert!(w.replacements.is_empty());
+        assert!(w.play.hooks.grants.is_empty());
+        assert!(w.zones.object(exiled).is_none());
+        assert_eq!(w.zones.contents(ZoneId::Battlefield).len(), 1);
+    });
+}
+
+/// REQ-API-002. Upkeep triggers check their source at placement and resolution.
+/// Changing its type before resolution stops the effect.
+#[test]
+fn req_api_002_intervening_condition() {
+    for changed in [false, true] {
+        let (mut w, source) = world(2, 0);
+        own_turn(&mut w);
+        face_mut(&mut w, source).abilities.push(
+            serde_json::from_value(json!({
+                "kind":"TRIGGERED","abilityId":"upkeep",
+                "trigger":{"mode":"PHASE_STEP","step":"UPKEEP","whose":{"ref":"CONTROLLER"}},
+                "interveningIf":{"pred":"IS_CREATURE"},
+                "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":2}}]
+            }))
+            .expect("trigger"),
+        );
+        with_choices(w, |w, c| {
+            w.game.set_active_player(Some(P2)).expect("opponent");
+            w.expire_effects(ExpiryPoint::BeginStep(Step::Upkeep))
+                .expect("other upkeep");
+            assert!(w.play.waiting.is_empty());
+            w.game.set_active_player(Some(P1)).expect("controller");
+            w.expire_effects(ExpiryPoint::BeginStep(Step::Upkeep))
+                .expect("own upkeep");
+            assert_eq!(w.play.waiting.len(), 1);
+            w.place_triggers(&[P1, P2], c).expect("stack");
+            assert_eq!(w.play.stack.len(), 1);
+            if changed {
+                face_mut(w, source).card_types = vec!["Artifact".into()];
+            }
+            w.resolve_top(c).expect("resolve");
+            assert!(w.stack_is_empty());
+            assert_eq!(
+                w.player_stat(P1, &PlayerStat::Life),
+                Some(if changed { 20 } else { 22 })
+            );
+        });
+    }
+}
+
+/// REQ-API-002. A targeted mode resolves only if its target remains legal.
+/// A phased-out target cannot be chosen or affected.
+#[test]
+fn req_api_002_modal_target_recheck() {
+    use crate::casting::{CastKind, CastRequest, CastState, CostChoice, Proposal};
+    use crate::choice::ChoiceTarget;
+    let (mut w, target) = world(2, 1);
+    own_turn(&mut w);
+    let object = GameStartHost::hand(&w, P1)[0];
+    let face = face_mut(&mut w, object);
+    face.card_types = vec!["Instant".into()];
+    face.abilities.push(serde_json::from_value(json!({
+        "kind":"SPELL","abilityId":"modes","effect":[],
+        "modes":{"min":1,"max":1,"modes":[
+            {"id":"rest","effect":[]},
+            {"id":"aim","targets":[{"slot":0,"min":1,"max":1,"selector":{"zones":["BATTLEFIELD"]}}],
+             "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":2}}]}
+        ]}
+    })).expect("modal spell"));
+    let req = CastRequest {
+        caster: P1,
+        object,
+        kind: CastKind::Spell {
+            face_index: 0,
+            cast_mode: "NORMAL".into(),
+        },
+    };
+    assert_eq!(w.mode_spec(&req).expect("modes").labels, ["rest", "aim"]);
+    let target_ref = ChoiceTarget::Object(target);
+    assert_eq!(w.target_controller(target_ref), P1);
+    assert_eq!(w.target_controller(ChoiceTarget::Player(P2)), P2);
+    assert!(w.are_opponents(P1, P2));
+    assert!(w.spell_supported(P1, object, w.face(object).expect("face")));
+    assert!(w.source_has_quality(&req, object, "Instant"));
+    let slots = w.target_slots(&req, &[1], &CostChoice::default());
+    assert_eq!(slots[0].candidates, vec![target_ref]);
+    let proposed = Proposal {
+        modes: vec![1],
+        targets: vec![vec![target_ref]],
+        ..Proposal::default()
+    };
+    let id = w.put_on_stack(&req);
+    w.finish_entry(&req, id, &proposed).expect("announced");
+    for lost in [false, true] {
+        with_choices(w.clone(), |w, c| {
+            w.permanents.set_phased_out(target, lost).expect("phase");
+            w.resolve_top(c).expect("resolve");
+            assert!(w.stack_is_empty());
+            assert_eq!(
+                w.player_stat(P1, &PlayerStat::Life),
+                Some(if lost { 20 } else { 22 })
+            );
+            assert_eq!(w.player_stat(P1, &PlayerStat::GraveyardSize), Some(1));
+        });
+    }
+}
+
+/// REQ-API-002. A trigger binds a disclosed event recipient and applies
+/// its effect to that player, regardless of who controlled the source.
+#[test]
+fn req_api_002_damage_trigger_binding() {
+    use crate::events::DamageTarget;
+    let (mut w, source) = world(2, 0);
+    own_turn(&mut w);
+    face_mut(&mut w,source).abilities.push(serde_json::from_value(json!({
+        "kind":"TRIGGERED","abilityId":"restore",
+        "trigger":{"mode":"EVENT","event":{"kind":"DAMAGE_DEALT","subject":{"ref":"SELF"},
+            "filters":{"combat":true,"recipient":{"pred":"IS_PLAYER"}},"bind":{"recipient":"$P"}}},
+        "effect":[{"op":"GAIN_LIFE","player":{"ref":"BOUND","var":"$P"},"amount":{"LITERAL":1}}]
+    })).expect("trigger"));
+    with_choices(w, |w, c| {
+        for combat in [false, true] {
+            w.execute_one(GameEvent::Damage {
+                source: Some(source),
+                source_controller: Some(P1),
+                target: DamageTarget::Player(P2),
+                amount: 2,
+                combat,
+            })
+            .expect("damage");
+            assert_eq!(w.play.waiting.len(), usize::from(combat));
+        }
+        w.place_triggers(&[P1, P2], c).expect("place");
+        w.resolve_top(c).expect("restore");
+        assert_eq!(w.player_stat(P1, &PlayerStat::Life), Some(20));
+        assert_eq!(w.player_stat(P2, &PlayerStat::Life), Some(17));
+    });
+}
