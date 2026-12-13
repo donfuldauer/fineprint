@@ -22,7 +22,7 @@ pub(super) fn is_gzip(bytes: &[u8]) -> bool {
 /// A legacy array element that fails JSON parsing is an individual rejection (None).
 /// In gzip JSONL every line must be one complete object. A stream error, even at the
 /// final checksum, invalidates the whole import, so callers discard partial results.
-pub(super) fn visit(
+pub(crate) fn visit(
     bytes: &[u8],
     mut record: impl FnMut(usize, Option<Value>),
 ) -> Result<(), ArrayError> {

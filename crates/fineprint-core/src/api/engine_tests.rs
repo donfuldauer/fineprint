@@ -144,14 +144,14 @@ fn req_arch_000_registration_and_coverage() {
 #[test]
 fn req_api_002_register_card_database() {
     let mut e = RulesEngine::new();
-    let report = e.register_card_database(CardDatabaseArtifact {
+    let report = e.register_card_database(CardDatabaseArtifact::InMemory {
         database_version: "test-db-1".to_owned(),
         cards: Vec::new(),
     });
     assert!(report.accepted.is_empty());
     assert!(report.coverage.database_loaded);
     assert_eq!(report.coverage.cards_total, 0);
-    let report = e.register_card_database(CardDatabaseArtifact {
+    let report = e.register_card_database(CardDatabaseArtifact::InMemory {
         database_version: "test-db-2".to_owned(),
         cards: defs(),
     });

@@ -803,6 +803,28 @@ differs in case on a case-insensitive volume) is also rejected, after the record
 diagnostics are reported and exit 0, or 1 with `--strict`. Output is byte-identical for the same
 cache. Card data stays in the git-ignored cache or the explicit `--out`/`--mtgjson-report` path.
 
+The offline database builder uses the same cache. Run it on data you supply.
+
+```sh
+cargo run --locked -p fineprint-ingest -- build --cache ingest-cache --out ingest-cache/local.fpdb --report ingest-cache/local-report.json
+```
+
+Use `--overrides <dir>` for client definitions and tests and `--previous <file.fpdb>`
+to detect changes against an unsigned database. The command emits a deterministic
+unsigned database. The optional local report includes source dates and checksums,
+generated smoke results, rulings triage, per-definition issues, format and set breakdowns, ranked parser residue and partial
+card gaps. It contains client data and must not be published as aggregate CI output.
+
+For signatures use `fineprint_ingest::artifact::encode_signed` with a client signing
+callback over the SHA-256 payload digest. A consuming host must use the signed
+decoder with its trusted verification key when signatures are required. No private
+key enters the database. Signed or unsigned, loading still validates definitions
+and reproduces behavioral evidence.
+
+Fine Print never hosts or distributes databases. Clients who redistribute their
+databases are responsible for the terms applying to their inputs, including
+Scryfall's terms for Scryfall data and Wizards' Fan Content Policy for its card data.
+
 CI format, lint and test on Linux, Windows and macOS is available now; see "CI" below.
 
 Lands later:
@@ -813,9 +835,6 @@ Lands later:
   `cargo xtask golden` landed with #83 FP-081; the golden corpus and its CI jobs land with
   #106 FP-104.
 - Benchmarks beyond the layer recompute benchmark (#36 FP-035): land with #120 FP-118. Fuzzer: lands with #119 FP-117.
-- Toolchain CLI `fineprint-ingest`: the binary and its `vocab` subcommand landed with #15 FP-014
-  and `fetch`/`import` (the Scryfall bulk import) with #87 FP-085; the card-database commands
-  land with #100 FP-098.
 - C ABI header check (cbindgen): lands with #102 FP-100.
 - `dotnet test` for FinePrint.Core: lands with #103 FP-101.
 - `wasm-pack test` / wasm-bindgen + npm: lands with #104 FP-102.
