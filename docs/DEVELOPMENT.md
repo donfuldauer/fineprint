@@ -580,6 +580,24 @@ gives the answer to the pending chooser.
 | `pendingChoice` | `chooser` (player, or `null` = none pending), `choiceType`?, `options`?, `optionsMode`? (`exact` default, or `contains`; options compare as sets) | the pending choice matches |
 | `result` | `status` (`IN_PROGRESS`, `WON`, `DRAWN`), `winners`?, `losers`? (sets) | the result matches |
 
+### Generated smoke scenarios
+
+`fineprint_ingest::tests::smoke` exports a canonical `.pzl` pinned to the supplied definition.
+`run_smoke` also executes the document through the reference scenario runner. The reserved
+`fineprint-smoke-v1` format selects a two-seat trial with one named subject in the active
+player's hand. Costs are prepaid. The first action plays the land or initiates the cast.
+Both players pass priority on spells. The runner uses the live resolver with deterministic
+target and mode selection. It checks the zone changes, final characteristics and empty stack.
+A creature Aura also receives a hash-pinned synthetic creature and an attachment assertion.
+The target exists only in that trial. The smoke plan selects the main face or left half
+and checks explicit `functionsIn` declarations when it builds the scenario. The eight
+non-castable layouts use placement checks in the battlefield or command zone, as
+appropriate to the layout. Invalid placements and face sets return a diagnostic. Generated trials are excluded from behavioral verification.
+
+`fineprint_ingest::tests::triage` maps client ruling text to possible assertion kinds. The
+result contains the original text, so keep it in the client's local cache. No suggestion
+becomes a test or changes a card's support status on its own.
+
 ### Limits and errors
 
 `parse_scenario` treats the file as untrusted input (R12) and never panics. It rejects: input

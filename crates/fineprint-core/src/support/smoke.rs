@@ -5,26 +5,139 @@
 //! Minimal two-seat smoke host. Generated casts start with paid costs.
 use crate::api::SpellTrial;
 use crate::keywords::KeywordRegistry;
-use crate::layouts::{LayoutQuery, base_characteristics};
+use crate::layouts::{
+    CastChoice, FaceUp, Layout, LayoutQuery, MeldLayout, MutateLayout, PreparationLayout,
+    RoomDoors, RoomLayout, RoomQuery, StationLayout, base_characteristics,
+};
+use crate::objects::{Characteristics, SplitHalf};
 use crate::state::GameState;
 use crate::zones::{MoveRequest, ZoneKind, Zones, ZonesConfig};
 use fineprint_base::ids::{IdGenerator, PlayerId};
 use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL};
+use fineprint_dsl::card::{FaceKind, LayoutBehavior, ValueExpressionAST};
 use fineprint_dsl::expr::Zone;
 use fineprint_dsl::vocab::RulesVocabulary;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+/// An isolated two-player, single-subject scenario with costs already paid.
+pub const FORMAT: &str = "fineprint-smoke-v1";
+
+/// Facts shared by registration and the exportable scenario.
+pub struct Plan {
+    /// A non-castable object starts in its designated zone.
+    pub placement: bool,
+    /// Whether the card should be played as a land.
+    pub land: bool,
+    /// Expected destination after resolution.
+    pub destination: ZoneKind,
+    /// Printed characteristics expected in that zone.
+    pub result: Characteristics,
+    /// A synthetic target when an Aura needs one.
+    pub target: Option<CardDefinitionDSL>,
+}
+
+fn placement(d: &CardDefinitionDSL) -> Option<ZoneKind> {
+    use LayoutBehavior as L;
+    match d.layout {
+        L::Token
+            if d.faces
+                .first()
+                .is_some_and(|f| f.card_types.iter().any(|t| t == "Emblem")) =>
+        {
+            Some(ZoneKind::Command)
+        }
+        L::Token | L::DfcToken | L::Attraction => Some(ZoneKind::Battlefield),
+        L::Planar | L::Scheme | L::Vanguard | L::Conspiracy | L::Dungeon => Some(ZoneKind::Command),
+        _ => None,
+    }
+}
+
+pub(crate) fn characteristics(
+    d: &CardDefinitionDSL,
+    zone: ZoneKind,
+) -> Result<Characteristics, String> {
+    let vocab = RulesVocabulary::bundled().map_err(|e| e.to_string())?;
+    if let Some(initial) = placement(d) {
+        let valid = match &d.faces[..] {
+            [main, back] if d.layout == LayoutBehavior::DfcToken => {
+                main.face_kind == FaceKind::Main && back.face_kind == FaceKind::Back
+            }
+            [face] if d.layout != LayoutBehavior::DfcToken => face.face_kind == FaceKind::Main,
+            _ => false,
+        };
+        if zone != initial || !valid {
+            return Err("invalid placement or face set".into());
+        }
+        return Characteristics::from_face(&d.faces[0], vocab).map_err(|e| e.to_string());
+    }
+    let mut q = LayoutQuery::new(zone);
+    if zone == ZoneKind::Stack {
+        q.cast = match d.layout {
+            LayoutBehavior::Split => CastChoice::SplitHalf(SplitHalf::Left),
+            LayoutBehavior::DfcModal => CastChoice::ModalFace(FaceUp::Front),
+            _ => CastChoice::None,
+        };
+    }
+    match d.layout {
+        LayoutBehavior::Room => {
+            let q = match zone {
+                ZoneKind::Stack => RoomQuery::new(zone).with_cast(SplitHalf::Left),
+                ZoneKind::Battlefield => {
+                    RoomQuery::new(zone).with_doors(RoomDoors::on_enter(Some(SplitHalf::Left)))
+                }
+                _ => RoomQuery::new(zone),
+            };
+            RoomLayout.base_characteristics(d, &q, vocab)
+        }
+        LayoutBehavior::Meld => MeldLayout.base_characteristics(d, &q, vocab),
+        LayoutBehavior::Station => StationLayout.base_characteristics(d, &q, vocab),
+        LayoutBehavior::Mutate => MutateLayout.base_characteristics(d, &q, vocab),
+        LayoutBehavior::Preparation => PreparationLayout.base_characteristics(d, &q, vocab),
+        _ => base_characteristics(d, &q, vocab),
+    }
+    .map_err(|e| e.to_string())
+}
+
+// A test-only target derived from the subject so the scenario is self-contained.
+// Never install this helper in the card database.
+fn target(d: &CardDefinitionDSL) -> Result<CardDefinitionDSL, String> {
+    let mut t = d.clone();
+    t.card_def_id = format!("smoke-target-{}", d.definition_hash);
+    t.faces.truncate(1);
+    let f = t.faces.first_mut().ok_or("missing subject face")?;
+    f.name = "Synthetic target".into();
+    f.face_kind = FaceKind::Main;
+    f.card_types = vec!["Creature".into()];
+    f.supertypes.clear();
+    f.subtypes.clear();
+    f.abilities.clear();
+    f.text = fineprint_dsl::text::TextTokenStream::new(vec![]).map_err(|e| e.to_string())?;
+    f.power = Some(ValueExpressionAST::Literal(1));
+    f.toughness = Some(ValueExpressionAST::Literal(1));
+    f.defense = None;
+    f.loyalty = None;
+    f.mana_cost = None;
+    f.color_indicator = None;
+    t.color_identity = fineprint_dsl::card::ColorBitmask::NONE;
+    t.layout = LayoutBehavior::Normal;
+    t.source.verified_by = None;
+    t.support_status = fineprint_dsl::card::SupportStatus::Unsupported;
+    t.seal().map_err(|e| e.to_string())
+}
+
 pub(super) fn run(d: &CardDefinitionDSL) -> Result<(), String> {
     check(d).map_err(|e| format!("smoke test: {e}"))
 }
 
-fn check(d: &CardDefinitionDSL) -> Result<(), String> {
-    let vocab = RulesVocabulary::bundled().map_err(|e| e.to_string())?;
-    let chars =
-        |zone| base_characteristics(d, &LayoutQuery::new(zone), vocab).map_err(|e| e.to_string());
-    let hand = chars(ZoneKind::Hand)?;
-    let land = hand.card_types.contains("Land");
+/// Select the ordinary main face or left half and validate keyword expansion
+/// and each declared ability zone before attempting the play.
+///
+/// # Errors
+/// Unsupported layouts, zones, keyword parameters and impossible plays.
+pub fn plan(d: &CardDefinitionDSL) -> Result<Plan, String> {
+    let chars = |zone| characteristics(d, zone);
+    let initial = placement(d);
     let mut registry = None;
     let mut seen = std::collections::BTreeSet::new();
     for a in d.faces.iter().flat_map(|f| &f.abilities) {
@@ -45,7 +158,18 @@ fn check(d: &CardDefinitionDSL) -> Result<(), String> {
                 // The host accepts either a cost list or compact printed mana for these
                 // special actions. Validate the latter through the same cost-list macro.
                 let mut normalized = k.clone();
-                if matches!(normalized.keyword.as_str(), "PLOT" | "FORETELL")
+                if normalized.keyword == "ENCHANT"
+                    && let Some(params) = normalized.params.as_mut()
+                    && params.get("what").and_then(|v| v.as_str()) == Some("CREATURE")
+                    && !params.contains_key("object")
+                {
+                    params.remove("what");
+                    params.insert(
+                        "object".into(),
+                        serde_json::json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}),
+                    );
+                }
+                if matches!(normalized.keyword.as_str(), "PLOT" | "FORETELL" | "EQUIP")
                     && let Some(cost) = normalized.params.as_mut().and_then(|p| p.get_mut("cost"))
                     && let Some(mana) = cost.as_str()
                 {
@@ -73,6 +197,60 @@ fn check(d: &CardDefinitionDSL) -> Result<(), String> {
             }
         }
     }
+    if let Some(destination) = initial {
+        let mut result = chars(destination)?;
+        crate::layers::intrinsic_mana(&mut result);
+        return Ok(Plan {
+            placement: true,
+            land: false,
+            destination,
+            result,
+            target: None,
+        });
+    }
+    let land = chars(ZoneKind::Hand)?.card_types.contains("Land");
+    let c = chars(if land {
+        ZoneKind::Battlefield
+    } else {
+        ZoneKind::Stack
+    })?;
+    let destination = if c.card_types.contains("Instant") || c.card_types.contains("Sorcery") {
+        ZoneKind::Graveyard
+    } else if land
+        || [
+            "Artifact",
+            "Battle",
+            "Creature",
+            "Enchantment",
+            "Planeswalker",
+        ]
+        .iter()
+        .any(|t| c.card_types.contains(*t))
+    {
+        ZoneKind::Battlefield
+    } else {
+        return Err("no supported cast or play".into());
+    };
+    let target = c.subtypes.contains("Aura").then(|| target(d)).transpose()?;
+    let mut result = chars(destination)?;
+    crate::layers::intrinsic_mana(&mut result);
+    Ok(Plan {
+        placement: false,
+        land,
+        destination,
+        result,
+        target,
+    })
+}
+
+fn check(d: &CardDefinitionDSL) -> Result<(), String> {
+    let Plan {
+        placement,
+        land,
+        destination: expected,
+        target,
+        ..
+    } = plan(d)?;
     let player = PlayerId::new(1);
     let mut game = GameState::new(1, 2, 20).map_err(|e| e.to_string())?;
     game.set_active_player(Some(player))
@@ -81,6 +259,12 @@ fn check(d: &CardDefinitionDSL) -> Result<(), String> {
     let mut ids = IdGenerator::new();
     let mut defs = BTreeMap::new();
     let card = game.issue_card_id().map_err(|e| e.to_string())?;
+    if placement {
+        zones
+            .create_object(&mut ids, card, player, MoveRequest::new(expected))
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     let object = zones
         .create_object(&mut ids, card, player, MoveRequest::new(ZoneKind::Hand))
         .map_err(|e| e.to_string())?;
@@ -95,11 +279,11 @@ fn check(d: &CardDefinitionDSL) -> Result<(), String> {
         .new;
     game.stamp_object(id, crate::layers::StampReason::EntersZone)
         .map_err(|e| e.to_string())?;
-    let c = chars(to)?;
+
     if land {
         return Ok(());
     }
-    let expected = if c.card_types.contains("Instant") || c.card_types.contains("Sorcery") {
+    if expected == ZoneKind::Graveyard {
         // Materialize hands and libraries so draw, reveal and look effects have real inputs.
         for owner in [player, PlayerId::new(2)] {
             for zone in [ZoneKind::Hand, ZoneKind::Library, ZoneKind::Library] {
@@ -110,28 +294,28 @@ fn check(d: &CardDefinitionDSL) -> Result<(), String> {
                 defs.insert(other, d.clone());
             }
         }
-        ZoneKind::Graveyard
-    } else if ![
-        "Artifact",
-        "Battle",
-        "Creature",
-        "Enchantment",
-        "Planeswalker",
-    ]
-    .iter()
-    .any(|t| c.card_types.contains(*t))
-    {
-        return Err("no supported cast or play".into());
-    } else {
-        ZoneKind::Battlefield
-    };
+    }
+    let mut permanents = crate::permanent::Permanents::default();
+    if let Some(target) = target {
+        let other = game.issue_card_id().map_err(|e| e.to_string())?;
+        let o = zones
+            .create_object(
+                &mut ids,
+                other,
+                player,
+                MoveRequest::new(ZoneKind::Battlefield),
+            )
+            .map_err(|e| e.to_string())?;
+        permanents.enter(o, player, 0).map_err(|e| e.to_string())?;
+        defs.insert(other, target);
+    }
     defs.insert(card, d.clone());
     let trial = SpellTrial {
         game,
         zones,
         ids,
         defs: Arc::new(defs),
-        permanents: Default::default(),
+        permanents,
         memories: Default::default(),
         lki: Default::default(),
         events: Default::default(),
@@ -146,6 +330,6 @@ fn check(d: &CardDefinitionDSL) -> Result<(), String> {
     if zone != Some(expected) {
         return Err("unexpected spell destination".into());
     }
-    chars(expected)?;
+
     Ok(())
 }

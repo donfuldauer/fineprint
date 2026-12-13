@@ -37,3 +37,6 @@ pub mod status;
 
 /// Content-addressed database writer and offline build command (REQ-ING-014).
 pub mod artifact;
+
+/// Playable smoke scenarios and client-side ruling suggestions (REQ-ING-010).
+pub mod tests;

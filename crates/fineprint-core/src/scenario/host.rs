@@ -24,6 +24,9 @@
 //!   The step ends when every player in the game passes with an empty stack; the host does not
 //!   move to the next step.
 //!
+//! - Only the reserved generated smoke format opts into one prepaid cast or
+//!   land play from hand and the isolated API resolver. See REQ-ING-010(a).
+//!
 //! Everything else fails loudly with a message that starts `unsupported by the reference
 //! host:` and names the item: face-down objects, battlefield objects with unsupported static, triggered or
 //! replacement abilities, layouts the
@@ -85,6 +88,7 @@ use crate::permanent::{AttachTarget, Permanents};
 use crate::replacement::{BusInterrupt, ReplacementRegistry};
 use crate::sba::{LOST_THE_GAME, SbaEnvironment, SbaOutcome, SbaRegistry, StoredSbaEnvironment};
 use crate::state::{DesignationValue, GameEnvironment, GameState, ObjectWorld};
+use crate::support::smoke;
 use crate::triggers::TriggerPlacement;
 use crate::turn::{
     HeartbeatHost, HeartbeatOutcome, HeartbeatState, PassResult, SbaStage, run_heartbeat,
@@ -110,8 +114,9 @@ fn unsupported(what: impl fmt::Display) -> String {
 /// The engine components of one scenario run.
 #[derive(Clone, Debug)]
 struct World {
-    // Only the isolated client test path opts in. The reference host still
-    // refuses general stack scripts until announcements are part of .pzl.
+    // Only isolated smoke and client test paths opt into single-spell resolution.
+    smoke_action: Option<ChoiceResponse>,
+    smoke_layout: bool,
     trial_control: Option<bool>,
     game: GameState,
     zones: Zones,
@@ -137,6 +142,7 @@ struct World {
 
 /// The objects as the layer system and LKI read them.
 struct Board<'a> {
+    smoke_layout: bool,
     game: &'a GameState,
     zones: &'a Zones,
     permanents: &'a Permanents,
@@ -148,6 +154,7 @@ struct Board<'a> {
 impl<'a> Board<'a> {
     fn of(w: &'a World) -> Board<'a> {
         Board {
+            smoke_layout: w.smoke_layout,
             game: &w.game,
             zones: &w.zones,
             permanents: &w.permanents,
@@ -173,7 +180,11 @@ impl ObjectWorld for Board<'_> {
         };
         let kind = record.zone.kind();
         let query = LayoutQuery::new(kind).with_status(status);
-        let characteristics = base_characteristics(def, &query, self.vocab?).ok()?;
+        let characteristics = if self.smoke_layout {
+            smoke::characteristics(def, kind).ok()?
+        } else {
+            base_characteristics(def, &query, self.vocab?).ok()?
+        };
         let controller = match permanent {
             Some(p) => Some(p.controller()),
             None => record.rules_controller(),
@@ -545,6 +556,7 @@ impl HeartbeatHost for World {
             &dyn SbaEnvironment,
         )| {
             let after = Board {
+                smoke_layout: snap.smoke_layout,
                 game: ctx.game,
                 zones: ctx.zones,
                 permanents: ctx.permanents,
@@ -637,16 +649,46 @@ impl HeartbeatHost for World {
         Ok(())
     }
 
-    fn priority_actions(&self, _player: PlayerId) -> Vec<ChoiceResponse> {
-        Vec::new()
+    fn priority_actions(&self, player: PlayerId) -> Vec<ChoiceResponse> {
+        if self.game.turn().active_player() == Some(player) {
+            self.smoke_action.iter().cloned().collect()
+        } else {
+            vec![]
+        }
     }
 
     fn take_action(
         &mut self,
-        _player: PlayerId,
+        player: PlayerId,
         action: &ChoiceResponse,
         _choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
+        if self.smoke_action.as_ref() == Some(action)
+            && self.game.turn().active_player() == Some(player)
+        {
+            let (object, zone) = match action {
+                ChoiceResponse::PlayLand { object, .. } => (*object, ZoneKind::Battlefield),
+                ChoiceResponse::InitiateCast { object, .. } => (*object, ZoneKind::Stack),
+                _ => return Err(interrupt("invalid smoke action".into())),
+            };
+            self.smoke_action = None;
+            let before = self.zones.clone();
+            let event = GameEvent::ZoneChange {
+                object,
+                request: MoveRequest {
+                    controller: Some(player),
+                    ..MoveRequest::new(zone)
+                },
+                cause: ZoneChangeCause::Other,
+            };
+            let batch = self
+                .with_context(|ctx| {
+                    ctx.execute_batch(&crate::events::EventBatch::new(vec![event.into()]))
+                })
+                .map_err(|e| interrupt(e.to_string()))?;
+            self.journal_batch(&batch, &before);
+            return Ok(());
+        }
         Err(interrupt(unsupported(format!(
             "the priority action {}",
             action.wire_name()
@@ -770,9 +812,66 @@ impl StateHost {
     /// Builds the world of `setup` (no session yet).
     fn build_world(&self, setup: &Setup) -> Result<World, String> {
         RulesVocabulary::bundled().map_err(|e| format!("rules vocabulary: {e}"))?;
+        let trial = if setup.format == smoke::FORMAT && setup.priority.is_none() {
+            let objects = setup.objects();
+            let [object] = objects.as_slice() else {
+                return Err("expected one placed subject".into());
+            };
+            let plan = smoke::plan(self.cards.get(&object.card).ok_or("missing subject")?)?;
+            if !plan.placement
+                || !matches!(
+                    (object.zone, plan.destination),
+                    (ZoneName::Command, ZoneKind::Command)
+                        | (ZoneName::Battlefield, ZoneKind::Battlefield)
+                )
+                || setup.rules_baseline != crate::format::RULES_BASELINE
+                || self.trial_control.is_some()
+                || setup.players.len() != 2
+            {
+                return Err("invalid smoke placement".into());
+            }
+            None
+        } else if setup.format == smoke::FORMAT {
+            let [player, _] = &setup.players[..] else {
+                return Err("smoke requires two players".into());
+            };
+            let [card] = &player.zones.hand[..] else {
+                return Err("smoke requires one subject in hand".into());
+            };
+            if self.trial_control.is_some()
+                || !setup.stack.is_empty()
+                || setup.turn.active_player != player.id
+                || setup.priority.as_ref() != Some(&player.id)
+                || setup.turn.phase != PhaseName::PrecombatMain
+                || setup.rules_baseline != crate::format::RULES_BASELINE
+            {
+                return Err("invalid smoke setup".into());
+            }
+            let def = self.cards.get(card.card()).ok_or("missing smoke subject")?;
+            let plan = smoke::plan(def)?;
+            if plan.placement
+                || setup.battlefield.len() != usize::from(plan.target.is_some())
+                || plan
+                    .target
+                    .as_ref()
+                    .is_some_and(|t| setup.battlefield[0].card != t.card_def_id)
+            {
+                return Err("invalid smoke target".into());
+            }
+            Some((card.id().ok_or("unnamed smoke subject")?, plan))
+        } else {
+            None
+        };
+        let lookup = |id: &str| {
+            trial
+                .as_ref()
+                .and_then(|(_, plan)| plan.target.as_ref())
+                .filter(|t| t.card_def_id == id)
+                .or_else(|| self.cards.get(id))
+        };
         // R11: every required definition is loaded and has the required hash.
         for (id, hash) in &setup.card_database.definition_hashes {
-            let Some(def) = self.cards.get(id) else {
+            let Some(def) = lookup(id) else {
                 return Err(format!(
                     "card {} required by cardDatabase.definitionHashes is not loaded",
                     super::error::quote(id)
@@ -831,7 +930,7 @@ impl StateHost {
                     super::error::quote(&o.id)
                 ));
             }
-            let Some(def) = self.cards.get(&o.card) else {
+            let Some(def) = lookup(&o.card) else {
                 return Err(format!(
                     "card {} is not loaded",
                     super::error::quote(&o.card)
@@ -898,9 +997,7 @@ impl StateHost {
                           req: MoveRequest|
          -> Result<(ObjectId, CardId), String> {
             let card_id = game.issue_card_id().map_err(|e| format!("card id: {e}"))?;
-            let def = self
-                .cards
-                .get(card)
+            let def = lookup(card)
                 .ok_or_else(|| format!("card {} is not loaded", super::error::quote(card)))?;
             defs.insert(card_id, def.clone());
             card_names.insert(card_id, name.to_owned());
@@ -994,8 +1091,29 @@ impl StateHost {
             shared.insert(card);
             by_name.insert(o.id.clone(), id);
         }
+        let smoke_action = if let Some((name, plan)) = &trial {
+            let object = *by_name.get(*name).ok_or("missing subject")?;
+            Some(if plan.land {
+                ChoiceResponse::PlayLand {
+                    object,
+                    face_index: 0,
+                }
+            } else {
+                ChoiceResponse::InitiateCast {
+                    object,
+                    face_index: 0,
+                    cast_mode: "NORMAL".into(),
+                }
+            })
+        } else {
+            None
+        };
         let mut world = World {
-            trial_control: self.trial_control,
+            smoke_action,
+            smoke_layout: setup.format == smoke::FORMAT,
+            trial_control: self
+                .trial_control
+                .or_else(|| trial.is_some().then_some(false)),
             game,
             zones,
             ids,
@@ -1494,7 +1612,12 @@ impl ScenarioHost for StateHost {
             return Err("an answer is an object with a \"type\"".to_owned());
         };
         let t = map.get("type").and_then(Value::as_str).unwrap_or("");
-        let Some(response) = simple_response(t) else {
+        let smoke = run
+            .built
+            .smoke_action
+            .as_ref()
+            .filter(|a| a.wire_name() == t);
+        let Some(response) = simple_response(t).or_else(|| smoke.cloned()) else {
             return Err(unsupported(format!(
                 "the answer type {}",
                 super::error::quote(t)
