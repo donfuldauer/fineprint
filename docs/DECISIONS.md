@@ -16498,3 +16498,26 @@ selections avoids bias toward answers with fewer combinations.
 **Alternatives.** Choosing a size uniformly biases individual answers. Enumerating all
 combinations is infeasible for large validator contracts. Using engine randomness to choose
 client inputs would change the games under test.
+
+## #86 FP-084 — Behavioral evidence and support status
+
+**Decision.** Register client overrides and .pzl suites on RulesEngine. Reject VERIFIED
+declarations in both ordinary registration paths. A session containing VERIFIED definitions
+requires exact matches to this engine's tested definitions. Tests pin the sealed pre-promotion
+definition under the current rules baseline. Each must assert an evaluated characteristic of
+the subject and pass all assertions on StateHost. Hash the original .pzl bytes and store the
+sorted distinct hashes. A changed interaction card revokes dependent evidence pending a new
+suite. Parser imports preserve overrides and demote them if the Oracle text hash changes.
+
+**Rationale.** Including the evidence in the hash pinned by its own test would be circular.
+Existing FP-077 registration tests expected re-sealed declarations to count as verified.
+REQ-ING-008 and R11 supersede that expectation, so the tests now require rejection. Behavioral
+failures leave a smoke-tested override available at AUTO_PARSED and appear in the support
+report. A failed lint or smoke test rejects a replacement atomically. The minimal smoke
+host starts from paid costs, uses real zones and the resolver, and rejects spell instructions
+it cannot execute. The reference scenario host limits behavioral tests to supported actions.
+
+**Alternatives.** Accepting a client's test hashes alone cannot establish that any test
+ran. Allowing unrelated life or empty assertions would make evidence independent of the
+card. Changing the IRulesEngine trait would also require a binding and recording contract
+change, so these methods are additive on RulesEngine.

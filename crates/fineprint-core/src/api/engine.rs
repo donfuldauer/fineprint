@@ -82,8 +82,8 @@ pub trait IRulesEngine {
     /// Registers synthetic or client-supplied definitions (no `.fpdb` needed). Each definition
     /// is checked on its own (R11, R12): a definition is refused if its DSL version is not
     /// supported, its `definitionHash` does not verify, or its `cardDefId` is already registered
-    /// with a different hash; a refused definition changes nothing. The support status is
-    /// whatever the definition carries: nothing here sets `VERIFIED`.
+    /// with a different hash; a refused definition changes nothing. Claims of verification or client
+    /// override origin must go through [`RulesEngine::register_card_overrides`].
     fn register_card_definitions(&mut self, defs: Vec<CardDefinitionDSL>) -> RegistrationReport;
 
     /// `validateDeck`: size, copies, sideboard, ban list, digital-only cards and the card
@@ -582,7 +582,8 @@ fn check_config(
 /// kept in an ordered map (R3).
 #[derive(Default)]
 pub struct RulesEngine {
-    cards: BTreeMap<String, CardDefinitionDSL>,
+    pub(crate) evidence: crate::support::Evidence,
+    pub(crate) cards: BTreeMap<String, CardDefinitionDSL>,
     database_loaded: bool,
     ban_lists: Vec<BanList>,
     sessions: BTreeMap<MatchSessionId, Session>,
@@ -700,7 +701,7 @@ impl RulesEngine {
     }
 
     /// Restores a session from untrusted bytes (R12).
-    fn restore(payload: &[u8]) -> Result<Session, String> {
+    fn restore(&self, payload: &[u8]) -> Result<Session, String> {
         let wire = SessionWire::from_bytes(payload)?;
         if wire.magic != MAGIC || wire.format_version != FORMAT_VERSION {
             return Err("not a match session of this format version".to_owned());
@@ -715,6 +716,11 @@ impl RulesEngine {
         for json in &wire.cards {
             // R11: the strict loader re-verifies every definitionHash.
             let def = CardDefinitionDSL::from_json(json.as_bytes()).map_err(|e| e.to_string())?;
+            if def.support_status == SupportStatus::Verified
+                && self.cards.get(&def.card_def_id) != Some(&def)
+            {
+                return Err("unverified session definition".into());
+            }
             if cards.insert(def.card_def_id.clone(), def).is_some() {
                 return Err("a card definition is listed twice".to_owned());
             }
@@ -814,7 +820,24 @@ impl IRulesEngine for RulesEngine {
                 rejected.push(refuse(e.to_string()));
                 continue;
             }
+            if def.support_status == SupportStatus::Verified
+                || def.source.verified_by.is_some()
+                || def.source.origin == fineprint_dsl::card::Origin::ClientOverride
+            {
+                rejected.push(refuse(
+                    "submit client overrides and tests via registerCardOverrides".into(),
+                ));
+                continue;
+            }
             match self.cards.get(&id) {
+                Some(existing)
+                    if existing.source.origin == fineprint_dsl::card::Origin::ClientOverride =>
+                {
+                    match self.refresh_override(&def) {
+                        Ok(()) => accepted.push(id),
+                        Err(reason) => rejected.push(refuse(reason)),
+                    }
+                }
                 Some(existing) if existing.definition_hash != def.definition_hash => {
                     rejected.push(refuse(
                         "the cardDefId is already registered with a different definitionHash"
@@ -822,10 +845,10 @@ impl IRulesEngine for RulesEngine {
                     ));
                 }
                 Some(_) => accepted.push(id),
-                None => {
-                    self.cards.insert(id.clone(), def);
-                    accepted.push(id);
-                }
+                None => match self.register_parsed(def) {
+                    Ok(()) => accepted.push(id),
+                    Err(reason) => rejected.push(refuse(reason)),
+                },
             }
         }
         RegistrationReport {
@@ -962,7 +985,7 @@ impl IRulesEngine for RulesEngine {
     }
 
     fn deserialize_state(&mut self, payload: &[u8]) -> Result<MatchSessionId, ApiError> {
-        let session = RulesEngine::restore(payload).map_err(ApiError::CorruptState)?;
+        let session = self.restore(payload).map_err(ApiError::CorruptState)?;
         self.insert(session)
     }
 

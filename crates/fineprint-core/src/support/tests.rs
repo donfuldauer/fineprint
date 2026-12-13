@@ -1,0 +1,327 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+use super::*;
+use crate::api::IRulesEngine;
+use crate::format::{CardPolicy, DeckEntry, DeckSubmission, PolicyAction, preset};
+use crate::sandbox::{SandboxCommand, SandboxComponents, SandboxHost, StateSandboxHost};
+use crate::state::GameState;
+use crate::zones::{Position, ZoneId};
+use fineprint_base::ids::PlayerId;
+use serde_json::json;
+
+fn card() -> CardDefinitionDSL {
+    let mut d = CardDefinitionDSL::from_json(include_bytes!(
+        "../../../../tests/fixtures/cards/creatures/vanilla_green_2_2.json"
+    ))
+    .unwrap();
+    d.source.rules_baseline = RULES_BASELINE.into();
+    d.seal().unwrap()
+}
+
+fn engine(d: &CardDefinitionDSL) -> RulesEngine {
+    let mut e = RulesEngine::new();
+    assert!(
+        e.register_card_definitions(vec![d.clone()])
+            .rejected
+            .is_empty()
+    );
+    e
+}
+
+fn submission(d: &CardDefinitionDSL) -> CardOverride {
+    CardOverride {
+        oracle_id: d.card_def_id.clone(),
+        oracle_text_hash: d.source.oracle_text_hash.clone(),
+        override_source: Some("client".into()),
+        change: Change::TestsOnly,
+        tests: vec![],
+    }
+}
+
+fn scenario(d: &CardDefinitionDSL, power: i64) -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "pzlVersion":1,"title":"subject characteristics","requirements":["REQ-ING-010"],"cr":[],
+        "format":"testformat","rulesBaseline":RULES_BASELINE,
+        "cardDatabase":{"version":"1","definitionHashes":{(d.card_def_id.clone()):d.definition_hash}},
+        "prngSeed":1,"players":[{"id":"p1","life":20},{"id":"p2","life":20}],
+        "battlefield":[{"id":"o","owner":"p1","card":d.card_def_id}],"stack":[],
+        "turn":{"number":1,"activePlayer":"p1","phase":"PRECOMBAT_MAIN","step":"MAIN"},
+        "priority":"p1","script":[],
+        "assertions":[{"kind":"characteristics","object":"o","expect":{"power":power}}]
+    })).unwrap()
+}
+
+/// REQ-ING-008, REQ-ING-010. Only an actual pass promotes, and replacing tests rechecks.
+#[test]
+fn passing_tests_control_tournament_admission() {
+    let d = card();
+    let mut e = engine(&d);
+    let mut f = preset("modern").unwrap();
+    f.banlist_ref = None;
+    f.deck.min_main = 1;
+    f.card_policy = CardPolicy::tournament();
+    let deck = DeckSubmission {
+        main: vec![DeckEntry {
+            card_def_id: d.card_def_id.clone(),
+            count: 1,
+        }],
+        sideboard: vec![],
+    };
+    assert!(!e.validate_deck(&deck, &f).valid);
+    let mut change = submission(&d);
+    let test = scenario(&d, 2);
+    change.tests.push(test.clone());
+    let r = e.register_card_overrides(vec![change.clone()]);
+    assert_eq!(
+        r.coverage.verified,
+        1,
+        "{r:?} {:?}",
+        e.get_card_support_report()
+    );
+    assert_eq!(
+        e.card_definition(&d.card_def_id)
+            .unwrap()
+            .source
+            .verified_by,
+        Some(vec![sha256(&test).to_hex()])
+    );
+    assert!(e.get_card_support_report().is_empty());
+    assert!(e.validate_deck(&deck, &f).valid);
+    change.tests.push(scenario(&d, 3));
+    assert_eq!(e.register_card_overrides(vec![change]).coverage.verified, 0);
+    assert!(!e.get_card_support_report()[0].faults.is_empty());
+    assert!(!e.validate_deck(&deck, &f).valid);
+}
+
+/// REQ-ING-008. Property across forged provenance, status, malformed tests and vacuous assertions.
+#[test]
+fn adversarial_submissions_cannot_declare_verified() {
+    let d = card();
+    for mask in 0..64u8 {
+        let mut forged = d.clone();
+        if mask & 1 != 0 {
+            forged.source.verified_by = Some(vec!["0".repeat(64)]);
+        }
+        if mask & 2 != 0 {
+            forged.support_status = SupportStatus::Verified;
+        }
+        if mask & 4 != 0 {
+            forged.source.origin = Origin::ClientOverride;
+        }
+        let forged = forged.seal().unwrap();
+        let mut e = RulesEngine::new();
+        assert_eq!(
+            e.register_card_definitions(vec![forged.clone()])
+                .coverage
+                .verified,
+            0
+        );
+        let mut e = engine(&d);
+        let mut change = submission(&d);
+        change.change = Change::Definition(Box::new(forged));
+        if mask & 8 != 0 {
+            change.tests.push(vec![mask]);
+        }
+        if mask & 16 != 0 {
+            change.tests.push(scenario(&d, 4));
+        }
+        if mask & 32 != 0 {
+            let mut value: serde_json::Value = serde_json::from_slice(&scenario(&d, 2)).unwrap();
+            value["assertions"] = json!([{"kind":"life","player":"p1","equals":20}]);
+            change.tests.push(serde_json::to_vec(&value).unwrap());
+        }
+        let report = e.register_card_overrides(vec![change]);
+        assert!(report.rejected.is_empty(), "{report:?}");
+        assert_eq!(report.coverage.verified, 0);
+        assert!(
+            e.card_definition(&d.card_def_id)
+                .unwrap()
+                .source
+                .verified_by
+                .is_none()
+        );
+    }
+}
+
+/// REQ-ING-007, REQ-ING-016. Lint and smoke failures preserve the old definition.
+#[test]
+fn lint_and_smoke_rejections_are_atomic() {
+    let d = card();
+    let mut e = engine(&d);
+    for reason in ["FPL-COLOR-IDENTITY", "smoke test"] {
+        let mut bad = d.clone();
+        if reason.starts_with("FPL") {
+            bad.color_identity = fineprint_dsl::card::ColorBitmask::NONE;
+        } else {
+            bad.faces[0].card_types = vec!["Unknown".into()];
+        }
+        let mut change = submission(&d);
+        change.change = Change::Definition(Box::new(bad.seal().unwrap()));
+        let report = e.register_card_overrides(vec![change]);
+        assert!(report.rejected[0].reason.contains(reason), "{report:?}");
+        assert_eq!(e.card_definition(&d.card_def_id), Some(&d));
+    }
+}
+
+/// REQ-ING-007, REQ-ING-016. Stale overrides stay partial across submissions.
+#[test]
+fn stale_and_current_overrides() {
+    let d = card();
+    let mut e = engine(&d);
+    for stale in [true, true, false] {
+        let mut def = d.clone();
+        if stale {
+            def.source.oracle_text_hash = "1".repeat(64);
+        }
+        let mut change = submission(&def);
+        change.change = Change::Definition(Box::new(def.seal().unwrap()));
+        let report = e.register_card_overrides(vec![change]);
+        assert!(report.rejected.is_empty(), "{report:?}");
+        let effective = e.card_definition(&d.card_def_id).unwrap();
+        assert_eq!(effective.source.origin, Origin::ClientOverride);
+        assert_eq!(effective.source.override_source.as_deref(), Some("client"));
+        assert_eq!(effective.support_status == SupportStatus::Partial, stale);
+        assert_eq!(e.get_card_support_report()[0].stale, stale);
+    }
+}
+
+/// REQ-ING-007, REQ-ING-016. Both forms of partial patch, sorted report and exact residue.
+#[test]
+fn ability_patch_and_report() {
+    let d = CardDefinitionDSL::from_json(include_bytes!(
+        "../../../../tests/fixtures/cards/keywords/flier_2_2.json"
+    ))
+    .unwrap();
+    let mut e = engine(&d);
+    for selector in [Selector::Id("a0".into()), Selector::Span(0, (0, 0))] {
+        let mut a = d.faces[0].abilities[0].clone();
+        if let AbilityAST::Keyword(k) = &mut a {
+            k.keyword = "VIGILANCE".into();
+        }
+        let mut c = submission(&d);
+        c.change = Change::Ability(selector, Box::new(a.clone()));
+        let r = e.register_card_overrides(vec![c]);
+        assert!(r.rejected.is_empty(), "{r:?}");
+        assert_eq!(
+            e.card_definition(&d.card_def_id).unwrap().faces[0].abilities[0],
+            a
+        );
+    }
+    let mut partial = d;
+    partial.faces[0].abilities.clear();
+    partial.support_status = SupportStatus::Partial;
+    partial.card_def_id = "a".into();
+    e.register_card_definitions(vec![partial.seal().unwrap()]);
+    let report = e.get_card_support_report();
+    assert_eq!(report[0].card_def_id, "a");
+    assert_eq!(report[0].residue[0].text_span, (0, 0));
+    assert_eq!(
+        serde_json::to_vec(&report).unwrap(),
+        serde_json::to_vec(&e.get_card_support_report()).unwrap()
+    );
+}
+
+/// REQ-ING-008. Sandbox explicit admission forces a warning.
+#[test]
+fn sandbox_policy() {
+    let mut d = card();
+    d.support_status = SupportStatus::Unsupported;
+    let d = d.seal().unwrap();
+    let e = engine(&d);
+    let player = PlayerId::new(1);
+    let cmd = SandboxCommand::SpawnCard {
+        card_def_id: d.card_def_id,
+        zone: ZoneId::Battlefield,
+        position: Position::Top,
+        owner: player,
+        controller: player,
+        face_down: false,
+    };
+    let mut policy = CardPolicy::casual();
+    let mut host = StateSandboxHost::new(SandboxComponents::new(GameState::new(1, 2, 20).unwrap()))
+        .with_card_policy(&e, policy.clone());
+    assert!(host.apply(&cmd).is_err());
+    policy.on_unsupported = PolicyAction::Warn;
+    host = host.with_card_policy(&e, policy);
+    assert!(host.apply(&cmd).is_ok());
+    assert_eq!(
+        host.support_warnings().values().next(),
+        Some(&SupportStatus::Unsupported)
+    );
+}
+
+/// REQ-ING-007, REQ-ING-008. Reimporting a new text hash invalidates earlier evidence.
+#[test]
+fn database_refresh_revokes_stale_override() {
+    let mut d = card();
+    let mut e = engine(&d);
+    let mut c = submission(&d);
+    c.change = Change::Definition(Box::new(d.clone()));
+    assert!(e.register_card_overrides(vec![c]).rejected.is_empty());
+    let effective = e.card_definition(&d.card_def_id).unwrap();
+    let mut test = submission(effective);
+    test.tests.push(scenario(effective, 2));
+    assert_eq!(e.register_card_overrides(vec![test]).coverage.verified, 1);
+    assert_eq!(
+        e.register_card_definitions(vec![d.clone()])
+            .coverage
+            .verified,
+        1
+    );
+    d.source.oracle_text_hash = "2".repeat(64);
+    let report = e.register_card_database(crate::api::CardDatabaseArtifact {
+        database_version: "next".into(),
+        cards: vec![d.seal().unwrap()],
+    });
+    assert_eq!(report.coverage.partial, 1);
+    assert_eq!(report.coverage.verified, 0);
+    assert!(e.get_card_support_report()[0].stale);
+}
+
+/// REQ-ING-008. Match payloads cannot confer verification on a fresh engine.
+#[test]
+fn restored_session_needs_evidence() {
+    let d = card();
+    let mut e = engine(&d);
+    let mut c = submission(&d);
+    c.tests.push(scenario(&d, 2));
+    assert_eq!(e.register_card_overrides(vec![c]).coverage.verified, 1);
+    let mut format = preset("modern").unwrap();
+    format.banlist_ref = None;
+    format.deck.min_main = 4;
+    format.starting_hand_size = 2;
+    format.card_policy = CardPolicy::tournament();
+    let deck = DeckSubmission {
+        main: vec![DeckEntry {
+            card_def_id: d.card_def_id,
+            count: 4,
+        }],
+        sideboard: vec![],
+    };
+    let id = e
+        .create_match(
+            crate::api::MatchConfig {
+                format,
+                decks: vec![deck.clone(), deck],
+                starting_player: Some(PlayerId::new(1)),
+            },
+            1,
+        )
+        .unwrap();
+    let bytes = e.serialize_state(id).unwrap();
+    assert!(e.deserialize_state(&bytes).is_ok());
+    assert!(RulesEngine::new().deserialize_state(&bytes).is_err());
+}
+
+/// REQ-ING-010, REQ-ING-016. Unsupported casts give an actionable report instead of silent admission.
+#[test]
+fn parser_smoke_fault() {
+    let mut d = card();
+    d.faces[0].card_types.clear();
+    let e = engine(&d.seal().unwrap());
+    let report = e.get_card_support_report();
+    assert_eq!(report[0].status, SupportStatus::Unsupported);
+    assert!(report[0].faults[0].starts_with("smoke test:"));
+}

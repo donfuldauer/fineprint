@@ -228,9 +228,15 @@ fn validate_deck_agrees_with_the_format_validator() {
         restatus(&base, "test.api_v_verified", SupportStatus::Verified),
     ];
     let rep = e.register_card_definitions(extra.clone());
-    assert!(rep.rejected.is_empty());
+    // REQ-ING-008. A declaration alone cannot put a VERIFIED card into the catalog.
+    assert_eq!(rep.rejected.len(), 1);
+    assert_eq!(rep.rejected[0].card_def_id, "test.api_v_verified");
     let mut all = library();
-    all.extend(extra);
+    all.extend(
+        extra
+            .into_iter()
+            .filter(|d| d.support_status != SupportStatus::Verified),
+    );
     let catalog = DefCatalog(all);
     let banlists = NoBanLists;
 

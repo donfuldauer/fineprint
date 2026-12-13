@@ -22,9 +22,10 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use crate::format::{CardPolicy, PolicyAction};
 use fineprint_base::ids::{CardId, IdGenerator, ObjectId, PlayerId};
 use fineprint_dsl::ability::{ReplacementAbilityAST, StaticEffect, TriggeredAbilityAST};
-use fineprint_dsl::card::{ColorBitmask, TextTokenStream};
+use fineprint_dsl::card::{ColorBitmask, SupportStatus, TextTokenStream};
 use serde::Deserialize;
 
 use super::{
@@ -120,6 +121,7 @@ pub struct InjectedNode {
 pub struct SandboxHostSnapshot {
     components: SandboxComponents,
     card_defs: BTreeMap<CardId, String>,
+    warnings: BTreeMap<CardId, SupportStatus>,
     injected: Vec<InjectedNode>,
     trigger_visible: Vec<u64>,
 }
@@ -145,6 +147,7 @@ pub type SandboxHook = Box<dyn FnMut(&mut StateSandboxHost) -> Result<(), Sandbo
 pub struct StateSandboxHost {
     state: SandboxHostSnapshot,
     definitions: BTreeMap<String, Characteristics>,
+    policy: Option<(CardPolicy, BTreeMap<String, SupportStatus>)>,
     hook: Option<SandboxHook>,
     after_runs: u64,
 }
@@ -222,10 +225,12 @@ impl StateSandboxHost {
             state: SandboxHostSnapshot {
                 components,
                 card_defs: BTreeMap::new(),
+                warnings: BTreeMap::new(),
                 injected: Vec::new(),
                 trigger_visible: Vec::new(),
             },
             definitions: BTreeMap::new(),
+            policy: None,
             hook: None,
             after_runs: 0,
         }
@@ -241,6 +246,71 @@ impl StateSandboxHost {
     ) -> StateSandboxHost {
         self.definitions.insert(card_def_id.into(), characteristics);
         self
+    }
+
+    /// Bind this sandbox to a snapshot of the engine's registered definitions and
+    /// support policy. Unsupported and partial cards require explicit Warn policy;
+    /// their warning badges follow the physical cards through zone changes and rewinds.
+    #[must_use]
+    pub fn with_card_policy(
+        mut self,
+        engine: &crate::api::RulesEngine,
+        policy: CardPolicy,
+    ) -> Self {
+        self.definitions.clear();
+        let mut statuses = BTreeMap::new();
+        for (id, def) in &engine.cards {
+            if def.digital_only && !policy.allow_digital_only {
+                continue;
+            }
+            let chars = fineprint_dsl::vocab::RulesVocabulary::bundled()
+                .ok()
+                .and_then(|v| {
+                    crate::layouts::base_characteristics(
+                        def,
+                        &crate::layouts::LayoutQuery::new(ZoneKind::Hand),
+                        v,
+                    )
+                    .ok()
+                });
+            let Some(chars) = chars.or_else(|| {
+                (def.support_status == SupportStatus::Unsupported).then(blank_characteristics)
+            }) else {
+                continue;
+            };
+            self.definitions.insert(id.clone(), chars);
+            statuses.insert(id.clone(), def.support_status);
+        }
+        self.policy = Some((policy, statuses));
+        self
+    }
+
+    /// Forced warning badges for incomplete spawned cards, by physical card.
+    #[must_use]
+    pub fn support_warnings(&self) -> &BTreeMap<CardId, SupportStatus> {
+        &self.state.warnings
+    }
+
+    fn spawn_warning(&self, id: &str) -> Result<Option<SupportStatus>, SandboxError> {
+        let Some((policy, statuses)) = &self.policy else {
+            return Ok(None);
+        };
+        let status = *statuses
+            .get(id)
+            .ok_or_else(|| rejected("unknown card support"))?;
+        let action = match status {
+            SupportStatus::Verified => return Ok(None),
+            SupportStatus::AutoParsed if policy.min_support_status != SupportStatus::Verified => {
+                return Ok(None);
+            }
+            SupportStatus::AutoParsed => PolicyAction::Reject,
+            SupportStatus::Partial => policy.on_partial,
+            SupportStatus::Unsupported => policy.on_unsupported,
+        };
+        if action == PolicyAction::Reject {
+            return Err(rejected(format!("card policy rejects {status:?}")));
+        }
+        Ok(Some(status))
     }
 
     /// Replaces the settle hook that [`SandboxHost::run_sba_and_triggers`] runs after counting
@@ -452,6 +522,7 @@ impl StateSandboxHost {
         if !self.definitions.contains_key(card_def_id) {
             return Err(rejected(format!("unknown card definition {card_def_id:?}")));
         }
+        let warning = self.spawn_warning(card_def_id)?;
         self.require_player(owner)?;
         self.require_player(controller)?;
         if zone.owner().is_some_and(|p| p != owner) {
@@ -490,6 +561,9 @@ impl StateSandboxHost {
                     .map_err(rejected)?;
             }
             _ => {}
+        }
+        if let Some(status) = warning {
+            self.state.warnings.insert(card, status);
         }
         self.state.card_defs.insert(card, card_def_id.to_owned());
         Ok(id)

@@ -62,6 +62,7 @@ pub mod sba;
 pub mod scenario;
 /// The root game-state value: players, turn position, PRNG, ID generators (REQ-CORE-001).
 pub mod state;
+pub mod support;
 /// Trigger detection: look-back classification, event matching, intervening-if, trigger limits and the waiting-trigger queue (REQ-EVENT-002).
 pub mod triggers;
 /// The turn structure: the priority-and-SBA heartbeat (REQ-TURN-001).
