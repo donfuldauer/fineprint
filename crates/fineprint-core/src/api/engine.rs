@@ -37,6 +37,9 @@ use crate::layers::StampReason;
 use crate::memory::{LkiStore, MemoryTable};
 use crate::permanent::Permanents;
 use crate::replacement::ReplacementRegistry;
+use crate::replay::{
+    ReplayAction, ReplayError, ReplayHeader, ReplayLoadResult, ReplayLog, format_hash,
+};
 use crate::sba::StoredSbaEnvironment;
 use crate::state::GameState;
 use crate::turn::{PlayerControl, StartOptions, TurnState};
@@ -212,6 +215,27 @@ pub trait IRulesEngine {
         session: MatchSessionId,
         viewer: Viewer,
     ) -> Result<RedactedGameStateView, ApiError>;
+
+    /// Exports the trusted replay of a match created by this engine (REQ-API-005).
+    /// A restored save has no original timeout history and is not a recording.
+    ///
+    /// # Errors
+    /// Returns `NotRecorded` for unknown or restored sessions.
+    fn export_replay_log(&self, session: MatchSessionId) -> Result<ReplayLog, ReplayError>;
+
+    /// Loads a complete log or a prefix of the given action count. Drift is reported
+    /// without playing the log. All applied checkpoints are verified.
+    ///
+    /// # Errors
+    /// Rejects malformed logs, bad indices, rejected actions and divergent hashes.
+    fn load_replay_log(
+        &mut self,
+        log: &ReplayLog,
+        database: &[CardDefinitionDSL],
+        up_to_action_index: Option<usize>,
+    ) -> Result<ReplayLoadResult, ReplayError> {
+        crate::replay::load_replay_log(self, log, database, up_to_action_index)
+    }
 }
 
 /// What a match is created from.
@@ -235,8 +259,15 @@ enum Terminal {
 /// The choice session of one run sequence (the game start, or one turn).
 type Chunk = ChoiceSession<World, (), Procedure>;
 
+/// Derived output for export only. Never part of the game hash or save file.
+struct Journal {
+    actions: Vec<ReplayAction>,
+    hashes: Vec<String>,
+}
+
 /// One match.
 struct Session {
+    journal: Option<Journal>,
     origin: Origin,
     players: Vec<PlayerId>,
     /// Every accepted answer, in order.
@@ -313,6 +344,7 @@ impl Session {
         let chunk =
             ChoiceSession::start(world.clone(), procedure(Arc::clone(&tap))).map_err(internal)?;
         let mut session = Session {
+            journal: None,
             origin,
             players,
             answers: Vec::new(),
@@ -461,6 +493,21 @@ impl Session {
             pending: self.pending(),
             game_over: self.live.game_over.clone(),
         }
+    }
+
+    fn checkpoint(&self) -> String {
+        format!("0x{}", self.live.game.state_hash().to_hex())
+    }
+
+    fn accepted(&mut self, action: ReplayAction, step: StepResult) -> StepResult {
+        if self.journal.is_some() {
+            let hash = self.checkpoint();
+            if let Some(journal) = &mut self.journal {
+                journal.actions.push(action);
+                journal.hashes.push(hash);
+            }
+        }
+        step
     }
 
     /// The serialized session.
@@ -770,6 +817,44 @@ impl RulesEngine {
 }
 
 impl IRulesEngine for RulesEngine {
+    fn export_replay_log(&self, session: MatchSessionId) -> Result<ReplayLog, ReplayError> {
+        let s = self
+            .sessions
+            .get(&session)
+            .ok_or(ReplayError::NotRecorded)?;
+        let journal = s.journal.as_ref().ok_or(ReplayError::NotRecorded)?;
+        let info = self.engine_info();
+        // The world retains the definition of each instantiated CardId, even
+        // after a token ceases to exist. Unused sideboard entries stay out.
+        let definition_hashes = s
+            .live
+            .defs
+            .values()
+            .map(|d| (d.card_def_id.clone(), d.definition_hash.clone()))
+            .collect();
+        let sandboxed = self
+            .get_omniscient_state(session)
+            .map_err(ReplayError::Api)?
+            .sandboxed;
+        Ok(ReplayLog {
+            header: ReplayHeader {
+                engine_version: info.engine_version,
+                rules_baseline: info.rules_baseline,
+                dsl_schema_version: info.dsl_schema_version,
+                prng_algorithm_id: info.prng_algorithm_id,
+                format: s.origin.format.clone(),
+                format_hash: format_hash(&s.origin.format)?,
+                definition_hashes,
+                sandboxed,
+            },
+            seed: s.origin.seed,
+            decks: s.origin.decks.clone(),
+            starting_player: s.origin.starting_player,
+            actions: journal.actions.clone(),
+            state_hashes: journal.hashes.clone(),
+        })
+    }
+
     fn engine_info(&self) -> EngineInfo {
         EngineInfo {
             engine_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -916,7 +1001,11 @@ impl IRulesEngine for RulesEngine {
             seed,
             cards: Arc::new(cards),
         };
-        let session = Session::open(origin)?;
+        let mut session = Session::open(origin)?;
+        session.journal = Some(Journal {
+            actions: Vec::new(),
+            hashes: vec![session.checkpoint()],
+        });
         self.insert(session)
     }
 
@@ -942,7 +1031,15 @@ impl IRulesEngine for RulesEngine {
         pending
             .validate(&response)
             .map_err(ApiError::IllegalResponse)?;
-        s.answer(response)
+        let result = s.answer(response.clone())?;
+        Ok(s.accepted(
+            ReplayAction::Respond {
+                player,
+                request_id,
+                response,
+            },
+            result,
+        ))
     }
 
     fn concede(
@@ -955,7 +1052,8 @@ impl IRulesEngine for RulesEngine {
         if !s.control.can_concede(player) {
             return Err(ApiError::NotYourChoice);
         }
-        Ok(s.end(Terminal::Concede(player)))
+        let result = s.end(Terminal::Concede(player));
+        Ok(s.accepted(ReplayAction::Concede { player }, result))
     }
 
     fn submit_timeout(
@@ -968,7 +1066,7 @@ impl IRulesEngine for RulesEngine {
         if s.control.check_answerer(&pending, player).is_err() {
             return Err(ApiError::NoPendingChoice);
         }
-        match s.origin.format.timeout_policy {
+        let result = match s.origin.format.timeout_policy {
             TimeoutPolicy::GameLoss => Ok(s.end(Terminal::TimeoutLoss(player))),
             TimeoutPolicy::AutoPass | TimeoutPolicy::AutoPassThenDefaultChoice => {
                 let response = if pending.choice_type == ChoiceType::PriorityAction {
@@ -978,7 +1076,8 @@ impl IRulesEngine for RulesEngine {
                 };
                 s.answer(response)
             }
-        }
+        }?;
+        Ok(s.accepted(ReplayAction::Timeout { player }, result))
     }
 
     fn set_player_yields(

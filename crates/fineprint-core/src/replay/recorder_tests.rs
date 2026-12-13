@@ -259,3 +259,40 @@ fn req_api_005_recorder_definitions() {
     let log = rec.export_replay_log(id).expect("export");
     assert_eq!(log.header.definition_hashes[GREEN], first.definition_hash);
 }
+
+/// REQ-API-005: object-safe methods pin timeouts as timeouts, use the existing
+/// strict loader, and preserve the checkpoints of a partially replayed game.
+#[test]
+fn req_api_005_trait_roundtrip_and_drift() {
+    let mut native = engine();
+    let id = native.create_match(config(TimeoutPolicy::AutoPass), 10).unwrap();
+    let first = native.get_pending_choice(id).unwrap().unwrap().chooser;
+    native.submit_timeout(id, first).unwrap();
+    play(&mut native, id, 6);
+    let e: &mut dyn IRulesEngine = &mut native;
+    e.concede(id, P2).unwrap();
+    let log = e.export_replay_log(id).unwrap();
+    assert_eq!(log.actions[0], ReplayAction::Timeout { player: first });
+    assert_eq!(log.actions.last(), Some(&ReplayAction::Concede { player: P2 }));
+    assert_eq!(e.get_omniscient_state(id).unwrap().state_hash, log.final_state_hash());
+    assert!(!log.header.definition_hashes.contains_key(BLUE));
+    let payload = e.serialize_state(id).unwrap();
+    let restored = e.deserialize_state(&payload).unwrap();
+    assert_eq!(e.export_replay_log(restored), Err(ReplayError::NotRecorded));
+
+    for n in [None, Some(0), Some(3)] {
+        let mut bare = RulesEngine::new();
+        let mut wrapped = recorder();
+        for loader in [&mut bare as &mut dyn IRulesEngine, &mut wrapped] {
+            let result = loader.load_replay_log(&log, &defs(), n).unwrap();
+            let count = n.unwrap_or(log.actions.len());
+            assert_eq!(result.state_hash.as_ref(), Some(&log.state_hashes[count]));
+            let prefix = loader.export_replay_log(result.session.unwrap()).unwrap();
+            assert_eq!(prefix.actions, log.actions[..count]);
+            assert_eq!(prefix.state_hashes, log.state_hashes[..=count]);
+        }
+    }
+    let drift = e.load_replay_log(&log, &[], None).unwrap();
+    assert!(drift.session.is_none());
+    assert!(!drift.drift.is_empty());
+}

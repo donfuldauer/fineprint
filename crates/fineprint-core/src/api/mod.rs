@@ -50,6 +50,7 @@ mod host;
 pub(crate) use host::smoke::SpellTrial;
 mod types;
 mod wire;
+pub(crate) use wire::ResponseWire;
 
 #[cfg(test)]
 mod engine_tests;

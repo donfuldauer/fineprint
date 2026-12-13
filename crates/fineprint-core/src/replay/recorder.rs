@@ -107,8 +107,7 @@ impl<E: IRulesEngine> ReplayRecorder<E> {
             return Err(ReplayError::Api(e.clone()));
         }
         let info = self.inner.engine_info();
-        // SRS 13.5: every card definition instantiated in the match: today the main decks
-        // (sideboards are not instantiated; no conjured cards or tokens exist yet).
+        // Retain the wrapper registration contract, then include dynamically created cards.
         let mut definition_hashes = BTreeMap::new();
         for entry in rec.config.decks.iter().flat_map(|d| &d.main) {
             let hash = self
@@ -116,6 +115,9 @@ impl<E: IRulesEngine> ReplayRecorder<E> {
                 .get(&entry.card_def_id)
                 .ok_or_else(|| ReplayError::MissingDefinition(entry.card_def_id.clone()))?;
             definition_hashes.insert(entry.card_def_id.clone(), hash.clone());
+        }
+        if let Ok(native) = self.inner.export_replay_log(session) {
+            definition_hashes.extend(native.header.definition_hashes);
         }
         let sandboxed = self
             .inner
@@ -190,6 +192,10 @@ fn submitted(defs: &[CardDefinitionDSL]) -> Vec<(String, String, bool)> {
 }
 
 impl<E: IRulesEngine> IRulesEngine for ReplayRecorder<E> {
+    fn export_replay_log(&self, session: MatchSessionId) -> Result<ReplayLog, ReplayError> {
+        ReplayRecorder::export_replay_log(self, session)
+    }
+
     fn engine_info(&self) -> EngineInfo {
         self.inner.engine_info()
     }
