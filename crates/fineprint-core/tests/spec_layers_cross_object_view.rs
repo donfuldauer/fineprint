@@ -267,9 +267,9 @@ fn hook_layouts() -> [(ObjectId, ObjectId); 2] {
 }
 
 /// REQ-LAYER-001, CR 613.8a, 611.3, 113.6, 613.1b: evaluating t, the hook gets `Some` view of
-/// the foreign source sS through the end of each effect's own layer with the effect itself left
-/// out: the layer-6 effect sees sS under P2, Artifact and Enchantment (layer 4), red (layer 5)
-/// and the same-layer grant; the layer-4 effect sees P2 and Artifact but neither its own
+/// the foreign source sS at the current step in the layer. The layer-6 effect sees sS
+/// under P2, Artifact and Enchantment (layer 4), red (layer 5), with the same-layer grant
+/// only after its application. The layer-4 effect sees P2 and Artifact but neither its own
 /// Enchantment nor layer-5/6 results. Resolved and sourceless effects are never asked; a source
 /// without a base gets `None` (B-6, S-5).
 #[test]
@@ -327,15 +327,29 @@ fn req_layer_001_b6_foreign_source_view_through_own_layer() {
                 colors: 0,
                 abilities: vec![SRC_ABILITY.to_owned()],
             };
-            // Effect 5 also affects sS, so in a layer-major pass some of its calls are for sS as
-            // the object in progress (before the same-layer Artifact grant applied); only the
-            // bounds below hold for every call, and the full foreign view must appear.
+            // #251: testing E4's independence trials E6 on the current board, before
+            // the E4 grant. When E6 actually applies the grant must already be visible.
+            let before_grant = Snap {
+                abilities: vec![SRC_ABILITY.to_owned()],
+                ..l6_expected.clone()
+            };
+            let l6: Vec<_> = calls
+                .iter()
+                .filter(|c| c.effect == e(6))
+                .map(|c| c.view.as_ref().expect("source in universe"))
+                .collect();
+            assert_eq!(l6.first(), Some(&&before_grant), "{ctx}: before E4");
+            assert_eq!(l6.last(), Some(&&l6_expected), "{ctx}: after E4");
             for c in calls.iter() {
                 if c.effect == e(9) {
                     assert_eq!(c.view, None, "{ctx}: a source without a base gets None");
                 }
                 if c.effect == e(6) {
-                    assert_eq!(c.view.as_ref(), Some(&l6_expected), "{ctx}: layer-6 view");
+                    assert!(
+                        c.view.as_ref() == Some(&before_grant)
+                            || c.view.as_ref() == Some(&l6_expected),
+                        "{ctx}: layer-6 view"
+                    );
                 }
                 if c.effect == e(5) {
                     let v = c

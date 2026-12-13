@@ -14,8 +14,8 @@ mod support;
 use fineprint_base::ids::EffectId;
 use fineprint_core::layers::{
     Affected, ContinuousEffect, CounterHolder, EffectOrigin, Invalidation, LayerCache,
-    LayerModification, OrderItem, StampReason, evaluate_all, evaluate_with_order, evaluated_digest,
-    keyword_counter_ability, literal,
+    LayerModification, OrderItem, Selection, StampReason, evaluate_all, evaluate_with_order,
+    evaluated_digest, keyword_counter_ability, literal,
 };
 use fineprint_core::state::{GameEnvironment, GameState, GeneratingAbility};
 use support::*;
@@ -263,17 +263,27 @@ fn position_of(rec: &fineprint_core::layers::OrderRecord, id: EffectId) -> usize
 // REQ-LAYER-005, REQ-CORE-002, CR 613.7, CR 613.7a (as cited by `restamp_static_effects`): a
 // ledger-only `stamp_object` leaves the registered remover's own timestamp, so the order record
 // is unchanged (control); `restamp_static_effects` gives the remover the new object timestamp,
-// which moves it after the grant in the fresh order record, and the cache (with the timestamp
-// change declared) agrees with a fresh evaluation both times.
+// which moves it after an independent grant. A grant whose source loses the generator
+// still waits (#242, #251, REQ-LAYER-002, CR 613.8a-b). Check the cache in both cases.
 #[test]
 fn restamp_static_effects_moves_the_remover_in_the_order_record() {
+    restamp_remover(false);
+    restamp_remover(true);
+}
+
+fn restamp_remover(removes_generator: bool) {
     let w = prop_world();
     let mut s = start();
     let mut cache = LayerCache::new();
     // The grant's source (o3) holds a later timestamp than the remover's source (o2).
     let (e, g) = pool(&mut s, 3, 3, 5);
     let grant = s.register_effect(e, g).unwrap();
-    let (e, g) = pool(&mut s, 2, 2, 1);
+    let (mut e, g) = pool(&mut s, 2, 2, 1);
+    if !removes_generator {
+        // Only o5 is affected. It starts with no abilities, so the selector is
+        // unchanged, and the source on o3 keeps its generating ability.
+        e.affected = Affected::Objects(objs(&[5]));
+    }
     let remover = s.register_effect(e, g).unwrap();
     assert_cache_agrees(&mut cache, &s, &w, "registered");
     let order = |s: &GameState| {
@@ -301,10 +311,18 @@ fn restamp_static_effects_moves_the_remover_in_the_order_record() {
     assert_cache_agrees(&mut cache, &s, &w, "restamp_static_effects");
     let (_, after) = order(&s);
     assert_ne!(after, before, "the order record changed");
-    assert!(
-        position_of(&after, remover) > position_of(&after, grant),
-        "the remover now follows the grant"
-    );
+    if removes_generator {
+        assert!(position_of(&after, remover) < position_of(&after, grant));
+        let delayed = &after.steps[position_of(&after, grant)];
+        assert_eq!(delayed.selection, Selection::Dependency);
+        assert!(!delayed.applied);
+    } else {
+        assert!(
+            position_of(&after, remover) > position_of(&after, grant),
+            "the remover now follows the grant"
+        );
+        assert!(after.steps[position_of(&after, grant)].applied);
+    }
 }
 
 // REQ-LAYER-005, REQ-LAYER-001, CR 122.1b (keyword counters), CR 613.1f, CR 613.7c: a `flying`

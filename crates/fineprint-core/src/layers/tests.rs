@@ -2460,21 +2460,21 @@ fn perf_fingerprint(seed: u64) -> String {
 /// [`req_layer_005_results_equal_pre_migration_semantics`] shows the results themselves did not
 /// change (docs/DECISIONS.md "#232 FP-164 — Golden hashes and replaced tests").
 const GOLDEN_PERF: [&str; 8] = [
-    "12f5235323525629cc1f1b2a2ea8d037295ddd8feb0963f56c34f33ba19da960:9835970fc7f8bb03da68dbef4d74a27dc2e89241000d89b62736e1219815ad8e",
-    "ab473815e4f9e2bcced5bd19a24ee3e166e52be0cb27329af0e293b350b57961:c5b476767e2b4bc874c6aab0d88928d34a2a85eec80fab475a5f5d2deedeec01",
-    "4eba405042636c4242e7ca4ef36fa44f196f0a0faad5cddfc49bd933d739d804:11d867ccbb283547090fe673b4bb1ce7c0dcef84a6e72e8b8e01272b7e446c95",
-    "74952e1c93333d420aada32f34e72eeae963550137714e9c78b7b879832d7abe:a8c5d1cdfe8be66f9369ea5a540076d4139b80389472dcc88e180e681d6a9752",
-    "8caef82a479e55ca7f3dc1cffb82ba5848e6b7539176497ea5a424d27f254ea8:e11995972ea87aefd4f75813d13f0430d975af1f09754d7f536e55df8f3ca3b4",
-    "8ccc4049cd34409ba9a03594458e7c6b5645fdd68cb5c6db36016affa534830d:d37455d25898865d895282870133c81ebc5982c2a389884e4875c8966e27afa3",
-    "6d1266c92083a2e8912373450316d0ea328dfd4d0b87bda17a7c69e46ded4834:cc6991cc7efa55596c118921b3cd7aec21f00ec7edde3306fd832de0cdd53fc3",
-    "a484ff7e09d1cf480257f969a6764f47304d76c5a7cfb4e564a40a663a267c6b:98e80ea7f9ae13b66a720def9b1697ef1cd9605e703ab34ec407229f9eacadcb",
+    "12f5235323525629cc1f1b2a2ea8d037295ddd8feb0963f56c34f33ba19da960:b47c4d67a369b9d7e2903f1b81fb726baa7abbd352e0e3466ba98686c5a3c2ff",
+    "ab473815e4f9e2bcced5bd19a24ee3e166e52be0cb27329af0e293b350b57961:30acb53ce29e922ca5375537887d220106ddf5f1108ba86b98992903db943968",
+    "4eba405042636c4242e7ca4ef36fa44f196f0a0faad5cddfc49bd933d739d804:2f1fe95398417070ef90eb4acfec3c2f90f3af99b433b66751e799d05ab67fa8",
+    "74952e1c93333d420aada32f34e72eeae963550137714e9c78b7b879832d7abe:e64588ca352d7994b492c213eb79771620116fd616433fd940e0892ee8972dad",
+    "8caef82a479e55ca7f3dc1cffb82ba5848e6b7539176497ea5a424d27f254ea8:7a0e7bc8a902728e697bd373c56d86ddabe77e036677add2c2f62932004a9cea",
+    "2dd92cc484b27dc8c15b1679baedf9e3561c4be30cf03b1a6d5dc92105dd4590:e86ee9315254b5b4126b5387808307966c330516957ed810a5d0e2858c164d24",
+    "3cd1eaede8e5dfbcca35e3334d5f08ec19aab397c9bb48f4de62fbbedf2aa0b0:db4ff0a1a83d618c034a8b07f76bdc218b6879de5e7151787d72ecdba93ac0f8",
+    "8d718f2a7ad6b87b4127e2c4330e6cda6890fb3d9c3c1b48d47e57da016a6a8d:43d6d99c42408cbbfbb570310a1f2387c8765ffcaa6a1d8a3467e01437c03646",
 ];
 
 // REQ-LAYER-005, REQ-LAYER-001, REQ-LAYER-002, REQ-CORE-001; CR 613.5, 613.8a, 604.3: the cost
 // work of #190 FP-147 changes no result. On eight mid-size boards with foreign-source static
 // effects, view-reading CDAs, counters, dependencies, an unlisted object and a scrambled object
 // list, `evaluate_all` and every `evaluate_with_order` (order records included) are exactly the
-// ones recorded at commit 1360900, before the change.
+// ones in the updated #251 fingerprints.
 #[test]
 fn req_layer_005_results_equal_pre_change_golden() {
     let golden: [&str; 8] = GOLDEN_PERF;
@@ -2593,21 +2593,21 @@ fn semantic_fingerprint(seed: u64) -> String {
 }
 
 /// The fingerprints of [`semantic_fingerprint`] for seeds 0-7, computed on the base tree
-/// 242545c, before the typed AST migration (#232), with the same code.
+/// 242545c, then updated for #251 for the same ordering changes as GOLDEN_PERF.
 const GOLDEN_SEMANTIC: [&str; 8] = [
-    "4c42ddee7fb19815308a4f662536b2277d8e97b8138eb94c06005560d6e46f5f",
-    "b9305decdc5ed4fc451dcdb29e284fceebfd6cfe87b5c9fc35bf3226232e5605",
-    "2d4eb01c5bd01be0fadb462fa809f76e76584b6ee1a900479dc730ffc2464812",
-    "b4947a1dfacc97f6b89de9080c04a29b68b4b84affed05e26c5f3132db48a0e0",
-    "8cd1be07e5f6d78283feb7a05c7e899a9d6c69cc5cc7d0b1e2201784a97dff61",
-    "b5a46853abd34a6f5ca1846935c79e641557792aa97aa494492645d9aaa101d5",
-    "4501dfec01be3085274a624156fa986094201addaec0ac2c5613b6c13c52fcc1",
-    "b9218f8b47bc2562125012dd182140f2ade6f7a1b454daef507bebd2332a37a6",
+    "3d68c895f9658c6c17ed7008c15d7eb747ea3e6315a1bc24f4060797e8443168",
+    "a628da4768ddf7344889674ef6668b32cb87e2cdebda3b2308fc16b3417c4ef4",
+    "3e3d29e5bf125230b8a0d37850ec0ae17b3c6dcae3021cb44568c9c88edc4564",
+    "d3571d44c49f644cceabf6dfd44b4e4c1e26cadff6c8e7be448fee7e32e7b7ae",
+    "5127e6350e0b9dcbbe04146b80050c9a94f6219ee580c079af9fa22bab045669",
+    "845bc04d8726f31c8ae2576961a160f954e61072fc18020871769a1a44d67f31",
+    "6465dd0fcb9194786d5e7c2f1cbdf5e896b194e7a52ad0a88c363f3d6141c896",
+    "a213b55f729c5c1d0e85407da4be1bd409f60cb3abcfaad1038aeaf216705f48",
 ];
 
 // REQ-LAYER-005, REQ-LAYER-001, REQ-NFR-006, REQ-DSL-003, REQ-DSL-010 (#232): typing the DSL
 // values changes no result. On the eight equivalence boards, every evaluated characteristic,
-// controller, provenance and order record is the one computed before the migration, compared
+// controller, provenance and order record is compared against the #251 expected results
 // in a form that does not depend on how DSL values are stored (literal P/T as numbers,
 // abilities by id and keyword name). The byte-level fingerprints of
 // `req_layer_005_results_equal_pre_change_golden` changed only because literals are now

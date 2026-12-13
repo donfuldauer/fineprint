@@ -27,24 +27,16 @@
 //! (see [`Invalidation`] for the SRS 6.5 inputs each cause covers).
 //!
 //! **Expected evaluation cost.** Let `E` be the number of registered effects, `N` the number
-//! of objects, and `k` the number of steps (effects of the layer and counters) one object has
-//! in one layer.
-//! - A board pass ([`super::board`]) runs every object through the eleven layers and
-//!   sublayers. Per layer it lists the layer's effects once (`O(E)`), computes one
-//!   foreign-source view per static effect of the layer whose source is on the board (one
-//!   single-object run of the layer each, so at most `E` such runs per pass), and runs the
-//!   layer for each of the `N` objects. One object's layer builds its `k` steps and orders them
-//!   (REQ-LAYER-002): each selection asks the dependency relation lazily, so finding the
-//!   earliest independent step usually costs `O(k)` trial applications (a copy of the object's
-//!   characteristics and one application each), `O(k^2)` per layer; only when no step is
-//!   independent (a dependency loop) is the whole relation, `O(k^2)` trials, computed. Each
-//!   trial of a selector effect also asks [`LayerEnvironment::matches`]. A pass is therefore
-//!   about `O(N * sum of k^2 over the layers)` trial applications plus the foreign views, and
-//!   copies each object's state once (at the start of layer 7a, moved, not cloned). The
-//!   foreign views of a layer cost the sum, over the sourced static effects of the layer, of
-//!   one extra run of the layer (`run_layer`) on that effect's source, with the same dependency
-//!   ordering as the main pass: up to `O(k^2)` trials each, where `k` is the number of steps of
-//!   that source in the layer, even without a dependency loop.
+//! of objects, and `k` the number of steps (effects and individual bearer/kind counters)
+//! in one layer across the board.
+//! - A board pass ([`super::board`]) lists the layer's effects once (`O(E)`) and selects the
+//!   next step lazily. With an independent first candidate, it tries each other step once
+//!   on at most `N` objects, and compares the candidate's behaviour at changed objects and
+//!   any affected source. This costs up to `O(N * k²)` object trials across the layer. A
+//!   dependency loop may require a full `k × k` relation for a selection, with up to
+//!   `O(N * k²)` object trials for that selection. Counter steps have a single bearer and
+//!   are always independent candidates. Trial states live for one selection. The real
+//!   board advances in place, with no recursive source evaluations (#251 FP-171).
 //! - A hit costs one comparison of the registry with the snapshot (`O(E)`, done once per
 //!   [`LayerCache::evaluate_all`] call and once per [`LayerCache::evaluate`] call), one ordered
 //!   map lookup (`O(log N)`) and one clone of the stored [`Evaluated`].

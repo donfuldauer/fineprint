@@ -809,11 +809,9 @@ fn req_layer_001_results_independent_of_object_and_registration_order() {
 // ---------------------------------------------------------------------------------------------
 
 /// REQ-LAYER-001, REQ-LAYER-002, CR 613.8a, 611.3, 113.6, 613.1b: a static layer-4 effect E of
-/// K1 adds a subtype to every creature. When another object is evaluated, the existence of E is
-/// asked with `Some(K1's state)`: K1 after layer 2 (controller P2), after the other layer-4
-/// effects (subtype `Wall` from a resolved effect), without E itself (no `Marked`) and without
-/// later layers (the layer-5 color change is not in it). When K1 itself is evaluated, with its
-/// state so far.
+/// K1 adds a subtype to every creature. E sees K1 after layer 2 (controller P2)
+/// before the later layer-4 effect granting Wall, and with Wall in the dependency trial.
+/// Neither state includes E's own Marked subtype or the later layer-5 color change.
 #[test]
 fn req_layer_001_foreign_source_view_contents() {
     let env = board(o(1)).generator(e(1), ability("e_gen"));
@@ -868,8 +866,7 @@ fn req_layer_001_foreign_source_view_contents() {
     evaluate(&r, &env, o(21)).unwrap();
     let calls = env.exist_calls.borrow();
     assert!(!calls.is_empty());
-    // The board pass also evaluates K1 itself (asked with its state so far); every call has a
-    // view, and the other objects' calls carry the foreign view described above.
+    // #251: the trial changes K1, and the source lookup sees the trial state.
     let foreign = |v: &Evaluated| {
         v.controller == Some(P2)
             && v.characteristics.subtypes.contains("Wall")
@@ -888,13 +885,15 @@ fn req_layer_001_foreign_source_view_contents() {
         );
     }
     assert!(calls.iter().any(|c| c.2.as_ref().is_some_and(foreign)));
-    // Without K1's own evaluation in the count: the calls for the other creatures all see the
-    // foreign view (K1 through the end of layer 4 without E).
-    let n_foreign = calls
-        .iter()
-        .filter(|c| c.2.as_ref().is_some_and(foreign))
-        .count();
-    assert!(n_foreign >= 3, "{n_foreign}");
+    // The real application precedes the independent Wall grant. Every candidate sees
+    // that same source, even if E itself modifies K1 during application.
+    assert!(
+        calls
+            .iter()
+            .filter(|c| c.2.as_ref().is_some_and(|v| !foreign(v)))
+            .count()
+            >= 4
+    );
     drop(calls);
     // A source outside the universe gets no view.
     let r = registry(&[(
@@ -930,7 +929,7 @@ fn req_layer_001_foreign_source_view_contents() {
 }
 
 /// REQ-LAYER-001, REQ-LAYER-002, CR 613.8a, 611.3, 113.6: a static layer-4 effect E of N exists
-/// while N, as evaluated through the end of layer 4, has the generating ability. Control: E
+/// while N, as evaluated at E in layer 4, has the generating ability. Control: E
 /// exists and C counts N. A layer-1a copy that replaces N's characteristics (an earlier layer)
 /// removes the ability, so E applies to no object. A removal in layer 6 (a later layer than E's)
 /// is not part of the source view (the brief's R-4 contract: through the end of the effect's own

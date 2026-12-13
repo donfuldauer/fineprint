@@ -177,6 +177,7 @@ fn registry(list: &[(u64, ContinuousEffect)]) -> ContinuousEffects {
 #[derive(Default, Clone)]
 struct Env {
     bases: BTreeMap<ObjectId, ObjectBase>,
+    listed: Option<Vec<ObjectId>>,
     counters: BTreeMap<ObjectId, BTreeMap<String, i64>>,
     counter_ts: BTreeMap<(ObjectId, String), Timestamp>,
     /// Effect id to the keyword its generating ability is (CR 613.8a existence): the ability
@@ -230,7 +231,9 @@ fn holds(pred: &PredicateAST, view: &Evaluated) -> bool {
 
 impl LayerEnvironment for Env {
     fn objects(&self) -> Vec<ObjectId> {
-        self.bases.keys().copied().collect()
+        self.listed
+            .clone()
+            .unwrap_or_else(|| self.bases.keys().copied().collect())
     }
 
     fn base(&self, id: ObjectId) -> Option<ObjectBase> {
@@ -1577,7 +1580,7 @@ fn static_origin() -> EffectOrigin {
 /// REQ-LAYER-002, CR 613.8a, 611.3, 113.6, 613.7: the remover removes every ability of the
 /// grant's source, the grant's generating ability included. In both timestamp orders the grant
 /// does not apply (before the remover its selector does not match; after it, its generating
-/// ability no longer exists), so no dependency is found and no marker is granted.
+/// ability no longer exists). The change in existence creates a dependency even on the source.
 #[test]
 fn req_layer_002_removed_generating_ability_stops_effect_both_orders() {
     for (t_remover, t_grant) in [(1, 2), (2, 1)] {
@@ -1590,14 +1593,21 @@ fn req_layer_002_removed_generating_ability_stops_effect_both_orders() {
         let (ev, rec) = run(&list, &env, o(1));
         assert!(!has_marker(&ev), "{t_remover} {t_grant}");
         assert!(ev.characteristics.abilities.is_empty());
-        let mut want = vec![
-            (fx(1), Selection::Timestamp, true),
-            (fx(2), Selection::Timestamp, false),
-        ];
-        if t_grant < t_remover {
-            want.reverse();
-        }
-        assert_eq!(steps_in(&rec, Layer::L6), want, "{t_remover} {t_grant}");
+        let selection = if t_grant < t_remover {
+            Selection::Dependency
+        } else {
+            Selection::Timestamp
+        };
+        assert_eq!(
+            steps_in(&rec, Layer::L6),
+            vec![(fx(1), selection, true), (fx(2), selection, false)]
+        );
+        let (other, record) = run(&list, &env, o(2));
+        assert!(!has_marker(&other));
+        assert_eq!(
+            steps_in(&record, Layer::L6),
+            vec![(fx(1), selection, false), (fx(2), selection, false)]
+        );
         // The hook saw the source's state so far (the source is the evaluated object).
         assert!(
             env.generator_calls
@@ -1947,7 +1957,7 @@ fn req_layer_002_two_switches_independent_both_orders() {
 /// earliest independent step it finds is the reference's.
 #[test]
 fn req_layer_005_lazy_relation_equals_eager_reference() {
-    use super::board::{layer_effects, layer_steps};
+    use super::board::{counter_steps, layer_effects};
     use super::ordering::{Scratch, relation_probe};
     let mut rng = Lcg(0x0190_0147);
     let words = ["Alphakin", "Betakin", "Testkin"];
@@ -2000,8 +2010,8 @@ fn req_layer_005_lazy_relation_equals_eager_reference() {
         }
         let r = registry(&list);
         let counters = env.counters(o(1));
-        let listed = layer_effects(&r, layer);
-        let steps = layer_steps(&listed, layer, &counters, &env, o(1), None);
+        let mut steps = layer_effects(&r, layer);
+        steps.extend(counter_steps(layer, &counters, &env, o(1)));
         let scratch = Scratch {
             state: Evaluated {
                 characteristics: base,
@@ -2099,4 +2109,80 @@ fn literal_text(text: &str) -> TextTokenStream {
         text: text.to_owned(),
     }])
     .expect("valid synthetic text")
+}
+
+/// REQ-LAYER-001, REQ-LAYER-002, REQ-CORE-001: E7's apparent grant can only
+/// exist if E6 survives E8. Try all six listings, with both timestamp orders,
+/// and the control without E8. A source evaluated one level deep misses E8.
+#[test]
+fn req_layer_002_chain_of_foreign_generators() {
+    let mut env = Env::default()
+        .with(o(6), creature(2, 2, vec![kw("src_six")]))
+        .with(o(7), artifact())
+        .with(o(12), artifact())
+        .generator(e(6), "src_six")
+        .generator(e(7), "src_seven");
+    for (t6, t8) in [(1, 3), (3, 1)] {
+        for remove in [false, true] {
+            let mut list = vec![
+                (
+                    6,
+                    ContinuousEffect {
+                        source: Some(o(6)),
+                        origin: static_origin(),
+                        ..eff(
+                            Layer::L6,
+                            t6,
+                            only(o(7)),
+                            LayerModification::AddAbility(kw("src_seven")),
+                        )
+                    },
+                ),
+                (
+                    7,
+                    ContinuousEffect {
+                        source: Some(o(7)),
+                        origin: static_origin(),
+                        ..eff(
+                            Layer::L6,
+                            2,
+                            only(o(12)),
+                            LayerModification::AddAbility(ability("marker")),
+                        )
+                    },
+                ),
+            ];
+            if remove {
+                list.push((
+                    8,
+                    eff(
+                        Layer::L6,
+                        t8,
+                        only(o(6)),
+                        LayerModification::RemoveAllAbilities,
+                    ),
+                ));
+            }
+            let effects = registry(&list);
+            let mut reference = None;
+            for order in [
+                [6, 7, 12],
+                [6, 12, 7],
+                [7, 6, 12],
+                [7, 12, 6],
+                [12, 6, 7],
+                [12, 7, 6],
+            ] {
+                env.listed = Some(order.map(o).into());
+                let all = evaluate_all(&effects, &env).unwrap();
+                assert_eq!(all[&o(6)].characteristics.abilities.is_empty(), remove);
+                assert_eq!(has_kw(&all[&o(7)].characteristics, "src_seven"), !remove);
+                assert_eq!(has_marker(&all[&o(12)]), !remove);
+                for id in order.map(o) {
+                    assert_eq!(evaluate(&effects, &env, id).unwrap(), all[&id]);
+                }
+                assert_eq!(&all, reference.get_or_insert_with(|| all.clone()));
+            }
+        }
+    }
 }

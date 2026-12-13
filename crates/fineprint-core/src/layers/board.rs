@@ -13,32 +13,13 @@
 //! [`LayerEnvironment::base`] is `Some`. Iteration is always by ascending [`ObjectId`], never in
 //! the order the environment returns them (REQ-CORE-001).
 //!
-//! **Per object.** Each object keeps its own scratch state, its own lock-in record (CR 613.6:
-//! never shared across objects) and its own order record. Within one layer an object's steps are
-//! ordered against that object's state only (CR 613.8a dependency is judged on the object under
-//! evaluation); what an object reads of the others is the start-of-layer snapshot below, so the
-//! result never depends on which object of the layer runs first.
+//! **CR 613.8a-c.** All objects participate in one order per layer. A step reads the
+//! partially evaluated board and determines its entire affected set before modifying anything.
+//! Per-object locks remain local (CR 613.6). The trial for a dependency overlays the changed
+//! objects on the same board, including the generating source of the dependent effect.
 //!
-//! **Snapshots.** At the start of layer 7a every object's state after layers 1a-6 is frozen into
-//! an [`EvaluatedView`], handed to [`LayerEnvironment::eval_value_with_view`] for each
-//! non-literal power or toughness (CR 604.3, 613.4a). For the existence question of a static
-//! effect whose source is another object of the universe, the source is evaluated, one level
-//! deep, through the end of the effect's own layer without the effect (an effect never depends
-//! on itself, CR 613.8a): from the source's start-of-layer state and lock-in record, the
-//! layer's other steps for the source are applied in the REQ-LAYER-002 order, and inside that
-//! run the existence of effects of yet other sources is judged on their start-of-layer state.
-//! These views are a pure function of the start-of-layer snapshot, so each is computed once per
-//! layer and effect, before any object runs the layer, from the objects' states as they are
-//! then; no copy of the board is taken (REQ-CORE-001).
-//!
-//! **Cost** (REQ-LAYER-005; the figures and the profile are in the cache module documentation,
-//! [`super::LayerCache`]). With `E` effects, `N` objects and `k` steps for one object in one
-//! layer, a pass lists each layer's effects once (`O(E)`), runs at most `E` single-object layer
-//! runs for the foreign views, and orders the `k` steps of each object in each layer with
-//! `O(k)` trial applications per selection when an independent step exists (the dependency
-//! relation is evaluated lazily, [`super::ordering`]), `O(k^2)` per selection otherwise. The
-//! states are moved, not copied, into the layer-7a view. [`super::LayerCache::evaluate_all`]
-//! fills the whole board from one pass ([`universe_known`]).
+//! At layer 7a all objects after layers 1-6 move into a single frozen expression view.
+//! The per-layer dependency costs are documented in [`super::LayerCache`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -54,7 +35,7 @@ use super::pipeline::{
     Evaluated, LayerEnvironment, MatchContext, ObjectBase, Step, keyword_counter_keyword,
     layer_7_start_values, pt_counter_delta, write_layer_7_start,
 };
-use super::registry::{ContinuousEffects, EffectOrigin, ManaValueProvenance};
+use super::registry::{ContinuousEffects, ManaValueProvenance};
 use crate::objects::Characteristics;
 
 /// A read-only snapshot of every object of the evaluation's universe as evaluated so far
@@ -167,26 +148,14 @@ pub(super) fn layer_effects(effects: &ContinuousEffects, layer: Layer) -> Vec<Ke
         .collect()
 }
 
-/// The steps of `layer` for object `id` (CR 613.7): every effect of `layer_effects` (the
-/// layer's registered effects, [`layer_effects`]) except `skip`, at its timestamp, and the
-/// counters of the layer at their counter timestamp (CR 613.7c): keyword counters in layer 6
-/// (CR 122.1b, 613.1f), P/T counters in layer 7c (CR 122.1a, 613.4c). Unordered; [`run_layer`]
-/// orders them.
-pub(super) fn layer_steps<'a>(
-    layer_effects: &[Keyed<'a>],
+/// Add counters at their own timestamp (CR 613.7c). Their bearer is the last tie breaker.
+pub(super) fn counter_steps<'a>(
     layer: Layer,
     counters: &'a BTreeMap<String, i64>,
     env: &dyn LayerEnvironment,
     id: ObjectId,
-    skip: Option<EffectId>,
 ) -> Vec<Keyed<'a>> {
-    let mut steps: Vec<Keyed<'a>> = Vec::with_capacity(layer_effects.len() + counters.len());
-    steps.extend(
-        layer_effects
-            .iter()
-            .filter(|(_, step)| !matches!(step, Step::Effect(eid, _) if Some(*eid) == skip))
-            .map(|(ts, step)| (*ts, *step)),
-    );
+    let mut steps = Vec::new();
     for (kind, &amount) in counters.iter().filter(|&(_, &n)| n >= 1) {
         let applies = match layer {
             // CR 122.1b, 613.1f: keyword counters in layer 6.
@@ -205,20 +174,20 @@ pub(super) fn layer_steps<'a>(
 }
 
 /// One object's evaluation in progress.
-struct Slot<'e> {
+pub(super) struct Slot<'e> {
     /// Whether the object is on the battlefield (CR 208.3).
-    on_battlefield: bool,
+    pub(super) on_battlefield: bool,
     /// The object as evaluated so far.
-    scratch: Scratch,
+    pub(super) scratch: Scratch,
     /// The lock-in record of this object's evaluation only (CR 613.6).
-    locks: LockRecord<'e>,
+    pub(super) locks: LockRecord<'e>,
     /// The order of the steps used for this object (REQ-LAYER-002).
-    record: Vec<OrderStep>,
+    pub(super) record: Vec<OrderStep>,
 }
 
 /// Every object's evaluation in progress, ascending [`ObjectId`]. Between two layers it is the
 /// start-of-layer snapshot of the next layer (CR 613.5).
-type Slots<'e> = BTreeMap<ObjectId, Slot<'e>>;
+pub(super) type Slots<'e> = BTreeMap<ObjectId, Slot<'e>>;
 
 /// The result of one board pass: per object of the universe, its state after the layers run and
 /// the order record of its steps.
@@ -226,11 +195,6 @@ pub(super) type BoardResult = BTreeMap<ObjectId, (Evaluated, Vec<OrderStep>)>;
 
 /// Evaluates every object of `universe` through `layers` (in that order, a prefix of
 /// [`Layer::ALL`]), layer-major (REQ-LAYER-001, CR 613.1-613.5). See the module documentation.
-///
-/// Per layer (REQ-LAYER-005): the layer's effects are listed once ([`layer_effects`]); the
-/// foreign-source views of the layer's static effects are computed first, from the
-/// start-of-layer state of every object ([`foreign_views`]), so no copy of the board is taken;
-/// then every object runs the layer.
 pub(super) fn run_board(
     effects: &ContinuousEffects,
     env: &dyn LayerEnvironment,
@@ -268,24 +232,24 @@ pub(super) fn run_board(
             start_layer_7_all(&mut slots, env);
         }
         let listed = layer_effects(effects, layer);
-        // CR 613.5: what every object reads of the others is the start-of-layer state; the
-        // views are computed before any object of the layer runs.
-        let board_env = BoardEnv {
-            inner: env,
-            views: foreign_views(&listed, env, layer, &counters, &slots),
-        };
-        for (&id, slot) in &mut slots {
-            let Slot {
-                scratch,
-                locks,
-                record,
-                ..
-            } = slot;
-            let steps = layer_steps(&listed, layer, &counters[&id], env, id, None);
-            // CR 613.2, 613.3, 613.4, 613.7, 613.8: the order within the layer or sublayer.
-            run_layer(layer, steps, &board_env, id, scratch, locks, record);
-            if layer == Layer::L4 {
-                super::pipeline::intrinsic_mana(&mut scratch.state.characteristics);
+        // CR 613.7c: counters are local to their bearer, but can change the existence or
+        // application of a registered effect anywhere on the board.
+        let mut steps: Vec<_> = listed.into_iter().map(|step| (step, None)).collect();
+        if matches!(layer, Layer::L6 | Layer::L7c) {
+            for (&id, counts) in &counters {
+                steps.extend(
+                    counter_steps(layer, counts, env, id)
+                        .into_iter()
+                        .map(|step| (step, Some(id))),
+                );
+            }
+        }
+        if !steps.is_empty() {
+            run_layer(layer, steps, env, &mut slots);
+        }
+        if layer == Layer::L4 {
+            for slot in slots.values_mut() {
+                super::pipeline::intrinsic_mana(&mut slot.scratch.state.characteristics);
             }
         }
     }
@@ -350,171 +314,76 @@ fn placeholder() -> Evaluated {
     }
 }
 
-/// The views a board pass's existence question uses for `layer` ([`BoardEnv`]): for every static
-/// effect of the layer (`listed`) with a source in the universe, that source evaluated through
-/// the end of the layer without the effect, one level deep (CR 613.8a: an effect never depends
-/// on itself): from the source's start-of-layer state and lock-in record (`slots`, before any
-/// object runs the layer), the layer's other steps for the source in the REQ-LAYER-002 order,
-/// with the existence of yet other sources' effects judged on their start-of-layer state
-/// ([`NestedEnv`]).
-///
-/// Every view is a pure function of the start-of-layer snapshot, so computing each one once,
-/// before the layer runs, gives exactly what asking for it when an object first needs it gives
-/// (REQ-CORE-001, REQ-LAYER-005). An effect whose source is not in the universe has no entry:
-/// its source is asked without a view.
-fn foreign_views(
-    listed: &[Keyed<'_>],
-    env: &dyn LayerEnvironment,
-    layer: Layer,
-    counters: &BTreeMap<ObjectId, BTreeMap<String, i64>>,
-    slots: &Slots<'_>,
-) -> BTreeMap<EffectId, Evaluated> {
-    let nested = NestedEnv { inner: env, slots };
-    let mut views = BTreeMap::new();
-    for (_, step) in listed {
-        let Step::Effect(effect, e) = step else {
-            continue;
-        };
-        // CR 613.8a, 611.3: only a static effect with a source is asked about its existence.
-        let (EffectOrigin::Static { .. }, Some(source)) = (&e.origin, e.source) else {
-            continue;
-        };
-        let (Some(slot), Some(source_counters)) = (slots.get(&source), counters.get(&source))
-        else {
-            continue;
-        };
-        let mut scratch = slot.scratch.clone();
-        let mut locks = slot.locks.clone();
-        let steps = layer_steps(listed, layer, source_counters, env, source, Some(*effect));
-        run_layer(
-            layer,
-            steps,
-            &nested,
-            source,
-            &mut scratch,
-            &mut locks,
-            &mut Vec::new(),
-        );
-        views.insert(*effect, scratch.state);
+/// The partially evaluated board (CR 613.8a-c). A trial can replace the source view used
+/// for both the existence and the controller of a static effect.
+pub(super) struct BoardEnv<'b, 'e> {
+    pub(super) inner: &'b dyn LayerEnvironment,
+    pub(super) slots: &'b Slots<'e>,
+    pub(super) trial: Option<&'b BTreeMap<ObjectId, Scratch>>,
+}
+
+impl LayerEnvironment for BoardEnv<'_, '_> {
+    fn objects(&self) -> Vec<ObjectId> {
+        self.inner.objects()
     }
-    views
-}
 
-/// The environment one layer of a board pass runs with: the caller's, except that the existence
-/// of a static effect whose source is another object of the universe is asked with that
-/// source's state through the end of this layer without the effect (CR 613.8a, 611.3, 113.6;
-/// [`foreign_views`]).
-struct BoardEnv<'b> {
-    /// The caller's environment.
-    inner: &'b dyn LayerEnvironment,
-    /// The foreign-source views of this layer, by effect ([`foreign_views`]).
-    views: BTreeMap<EffectId, Evaluated>,
-}
+    fn base(&self, id: ObjectId) -> Option<ObjectBase> {
+        self.inner.base(id)
+    }
 
-/// The environment of a nested source evaluation ([`foreign_views`]): the caller's, except that
-/// the existence of an effect whose source is yet another object is asked with that object's
-/// start-of-layer state, so the evaluation is one level deep and terminates.
-struct NestedEnv<'b, 'e> {
-    /// The caller's environment.
-    inner: &'b dyn LayerEnvironment,
-    /// Every object's state and lock-in record at the start of this layer.
-    slots: &'b Slots<'e>,
-}
+    fn base_mana_value_provenance(&self, id: ObjectId) -> ManaValueProvenance {
+        self.inner.base_mana_value_provenance(id)
+    }
 
-/// Forwards every [`LayerEnvironment`] method except `generating_ability_exists` to `inner`.
-macro_rules! forward_environment {
-    () => {
-        fn objects(&self) -> Vec<ObjectId> {
-            self.inner.objects()
-        }
+    fn counters(&self, id: ObjectId) -> BTreeMap<String, i64> {
+        self.inner.counters(id)
+    }
 
-        fn base(&self, id: ObjectId) -> Option<ObjectBase> {
-            self.inner.base(id)
-        }
+    fn counter_timestamp(&self, id: ObjectId, kind: &str) -> Option<Timestamp> {
+        self.inner.counter_timestamp(id, kind)
+    }
 
-        fn base_mana_value_provenance(&self, id: ObjectId) -> ManaValueProvenance {
-            self.inner.base_mana_value_provenance(id)
-        }
+    fn attached_here(&self, id: ObjectId) -> Vec<ObjectId> {
+        self.inner.attached_here(id)
+    }
 
-        fn counters(&self, id: ObjectId) -> BTreeMap<String, i64> {
-            self.inner.counters(id)
-        }
+    fn matches(&self, selector: &ObjectSelectorAST, ctx: &MatchContext<'_>) -> bool {
+        self.inner.matches(selector, ctx)
+    }
 
-        fn counter_timestamp(&self, id: ObjectId, kind: &str) -> Option<Timestamp> {
-            self.inner.counter_timestamp(id, kind)
-        }
+    fn eval_value(&self, expr: &ValueExpressionAST, object: ObjectId) -> Option<i64> {
+        self.inner.eval_value(expr, object)
+    }
 
-        fn attached_here(&self, id: ObjectId) -> Vec<ObjectId> {
-            self.inner.attached_here(id)
-        }
+    fn eval_value_with_view(
+        &self,
+        expr: &ValueExpressionAST,
+        object: ObjectId,
+        view: &EvaluatedView<'_>,
+    ) -> Option<i64> {
+        self.inner.eval_value_with_view(expr, object, view)
+    }
 
-        fn matches(&self, selector: &ObjectSelectorAST, ctx: &MatchContext<'_>) -> bool {
-            self.inner.matches(selector, ctx)
-        }
-
-        fn eval_value(&self, expr: &ValueExpressionAST, object: ObjectId) -> Option<i64> {
-            self.inner.eval_value(expr, object)
-        }
-
-        fn eval_value_with_view(
-            &self,
-            expr: &ValueExpressionAST,
-            object: ObjectId,
-            view: &EvaluatedView<'_>,
-        ) -> Option<i64> {
-            self.inner.eval_value_with_view(expr, object, view)
-        }
-    };
-}
-
-impl LayerEnvironment for BoardEnv<'_> {
-    forward_environment!();
-
-    /// CR 613.8a, 611.3, 113.6: the object under evaluation is asked with its state so far, as
-    /// given; another source of the universe with its view from [`foreign_views`].
     fn generating_ability_exists(
         &self,
         effect: EffectId,
         source: ObjectId,
         source_view: Option<&Evaluated>,
     ) -> bool {
-        let view = source_view.or_else(|| self.views.get(&effect));
+        let view = source_view.or_else(|| self.static_source_state(effect, source));
         self.inner.generating_ability_exists(effect, source, view)
     }
 
-    /// CR 109.5, 611.3a, 613.1b: another source of the universe with its view from
-    /// [`foreign_views`], the same one the existence question uses.
-    fn static_source_state(&self, effect: EffectId, source: ObjectId) -> Option<&Evaluated> {
-        let _ = source;
-        self.views.get(&effect)
-    }
-}
-
-impl LayerEnvironment for NestedEnv<'_, '_> {
-    forward_environment!();
-
-    /// CR 613.8a: the nested source itself with its state so far; any other source of the
-    /// universe with its start-of-layer state (no further nesting).
-    fn generating_ability_exists(
-        &self,
-        effect: EffectId,
-        source: ObjectId,
-        source_view: Option<&Evaluated>,
-    ) -> bool {
-        let view = source_view.or_else(|| self.slots.get(&source).map(|s| &s.scratch.state));
-        self.inner.generating_ability_exists(effect, source, view)
-    }
-
-    /// CR 109.5, 611.3a, 613.1b: any other source of the universe with its start-of-layer
-    /// state (no further nesting), as for the existence question.
-    fn static_source_state(&self, effect: EffectId, source: ObjectId) -> Option<&Evaluated> {
-        let _ = effect;
-        self.slots.get(&source).map(|s| &s.scratch.state)
+    fn static_source_state(&self, _: EffectId, source: ObjectId) -> Option<&Evaluated> {
+        self.trial
+            .and_then(|t| t.get(&source))
+            .map(|s| &s.state)
+            .or_else(|| self.slots.get(&source).map(|s| &s.scratch.state))
     }
 }
 
 /// What every forwarded [`LayerEnvironment`] method of the board's adapters ([`BoardEnv`],
-/// [`NestedEnv`]) answers for `id`, `kind`, `expr` and `selector`, in a fixed order, so a unit
+/// with and without a trial) answers for `id`, `kind`, `expr` and `selector`, in a fixed order, so a unit
 /// test can compare them with the caller's environment (the adapters change only the existence
 /// question).
 #[cfg(test)]
@@ -531,11 +400,12 @@ pub(super) fn forwarded_answers(
     let slots = BTreeMap::new();
     let board_env = BoardEnv {
         inner: env,
-        views: BTreeMap::new(),
-    };
-    let nested = NestedEnv {
-        inner: env,
         slots: &slots,
+        trial: None,
+    };
+    let trial = BoardEnv {
+        trial: Some(&BTreeMap::new()),
+        ..board_env
     };
     let states = BTreeMap::new();
     let view = EvaluatedView::new(&states, Layer::L7a);
@@ -546,7 +416,7 @@ pub(super) fn forwarded_answers(
         candidate_view,
     };
     let mut out = Vec::new();
-    for e in [env, &board_env as &dyn LayerEnvironment, &nested] {
+    for e in [env, &board_env as &dyn LayerEnvironment, &trial] {
         out.push(format!(
             "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
             e.objects(),
