@@ -18,7 +18,7 @@ use crate::api::{RegistrationIssue, RegistrationReport, RulesEngine};
 use crate::format::RULES_BASELINE;
 use crate::scenario::{Assertion, CharacteristicsExpect, StateHost, parse_scenario, run_scenario};
 
-mod smoke;
+pub mod smoke;
 #[cfg(test)]
 mod tests;
 
@@ -379,6 +379,11 @@ impl RulesEngine {
         let mut hashes = BTreeSet::new();
         for bytes in tests {
             let s = parse_scenario(bytes).map_err(|e| e.to_string())?;
+            if s.setup.format == smoke::FORMAT {
+                return Err(
+                    "generated smoke scenarios cannot establish behavioral evidence".into(),
+                );
+            }
             if s.setup.rules_baseline != RULES_BASELINE {
                 return Err("wrong rules baseline".into());
             }

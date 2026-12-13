@@ -14,7 +14,18 @@ use crate::resolve::*;
 use fineprint_dsl::ability::{AbilityAST, ActivatedAbilityAST, ModeSetAST, TargetSlotAST};
 use fineprint_dsl::card::CardFaceDSL;
 use fineprint_dsl::effect::Instruction;
+use fineprint_dsl::expr::{ObjectSelectorAST, PredicateAST, ReferenceAST, Zone};
 use fineprint_dsl::mana::{ManaSymbol, Variable};
+
+pub(super) fn spell_facts(face: &CardFaceDSL) -> SpellFacts {
+    if has_type(face, "Instant") || has_type(face, "Sorcery") {
+        SpellFacts::instant_or_sorcery()
+    } else if face.subtypes.iter().any(|s| s == "Aura") {
+        SpellFacts::permanent(PermanentSpellKind::Aura)
+    } else {
+        SpellFacts::permanent(PermanentSpellKind::Plain)
+    }
+}
 
 #[derive(Clone, Default)]
 pub(super) struct Script {
@@ -126,7 +137,55 @@ impl World {
     }
     pub(super) fn spell_supported(&self, p: PlayerId, object: ObjectId, f: &CardFaceDSL) -> bool {
         if f.subtypes.iter().any(|s| s == "Aura") {
-            return false;
+            // Aura entry is performed by the permanent resolver. Accept only
+            // an unambiguous attachment of the source to one required target.
+            let script = self.script(&CastRequest {
+                caster: p,
+                object,
+                kind: CastKind::Spell {
+                    face_index: 0,
+                    cast_mode: "NORMAL".into(),
+                },
+            });
+            let [slot] = script.slots.as_slice() else {
+                return false;
+            };
+            let ObjectSelectorAST::Filter(filter) = &slot.selector else {
+                return false;
+            };
+            let [
+                Instruction::Attach {
+                    objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
+                    to: ObjectSelectorAST::Ref(ReferenceAST::Target { slot: index }),
+                },
+            ] = script.effect.as_slice()
+            else {
+                return false;
+            };
+            let enchant = f.abilities.iter().any(|ability| {
+                let AbilityAST::Keyword(k) = ability else {
+                    return false;
+                };
+                let Some(params) = &k.params else {
+                    return false;
+                };
+                k.keyword.eq_ignore_ascii_case("Enchant")
+                    && params.len() == 1
+                    && (params.get("what").and_then(|v| v.as_str()) == Some("CREATURE")
+                        || params.get("object")
+                            == Some(
+                                &serde_json::json!({"pred":"IS_CREATURE","zones":["BATTLEFIELD"]}),
+                            ))
+            });
+            return has_type(f, "Enchantment")
+                && enchant
+                && filter.zones.as_deref() == Some(&[Zone::Battlefield])
+                && filter.predicate.as_deref() == Some(&PredicateAST::IsCreature)
+                && *index == slot.slot
+                && slot.min == 1
+                && slot.max == 1
+                && script.modes.is_none()
+                && !self.candidates(&context(p, object), slot).is_empty();
         }
         self.can_announce(&CastRequest {
             caster: p,
@@ -195,11 +254,7 @@ impl World {
                 let face = self
                     .face(req.object)
                     .ok_or_else(|| failure("unknown spell".into()))?;
-                let facts = if has_type(face, "Instant") || has_type(face, "Sorcery") {
-                    SpellFacts::instant_or_sorcery()
-                } else {
-                    SpellFacts::permanent(PermanentSpellKind::Plain)
-                };
+                let facts = spell_facts(face);
                 let id = self.move_card(
                     req.object,
                     ZoneKind::Stack,
@@ -395,7 +450,7 @@ impl ResolveState for World {
         }
         self.pop_entry(id);
     }
-    fn enter_battlefield(&mut self, id: ObjectId, _: EntryMode) -> bool {
+    fn enter_battlefield(&mut self, id: ObjectId, mode: EntryMode) -> bool {
         let Some(entry) = self.stack_entry(id) else {
             return false;
         };
@@ -406,6 +461,19 @@ impl ResolveState for World {
             ZoneChangeCause::Other,
         ) {
             Ok(new) => {
+                if let Some(target) = mode.attach_to {
+                    let target = match target {
+                        ChoiceTarget::Object(o) => crate::permanent::AttachTarget::Permanent(o),
+                        ChoiceTarget::Player(p) => crate::permanent::AttachTarget::Player(p),
+                    };
+                    if let Err(err) = self.execute_one(GameEvent::Attach {
+                        attachment: new,
+                        target,
+                    }) {
+                        self.play.error = Some(err);
+                        return false;
+                    }
+                }
                 if let Some(n) = self.face(new).and_then(|f| f.loyalty)
                     && n > 0
                     && let Err(err) = self.execute_one(GameEvent::AddCounters {
