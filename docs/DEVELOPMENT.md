@@ -60,7 +60,7 @@ itself is the set of GitHub issues labelled `work-unit` (milestones M1-M3). Proc
 | `fineprint-ingest` | `crates/fineprint-ingest` | offline card toolchain | base, dsl (not core: REQ-NFR-005) |
 | `fineprint-ffi` | `crates/fineprint-ffi` | C ABI; the only crate allowed unsafe code | core |
 | `fineprint-wasm` | `crates/fineprint-wasm` | WebAssembly binding | core |
-| `fineprint-bot` | `crates/fineprint-bot` | reference bots | core |
+| `fineprint-bot` | `crates/fineprint-bot` | reference bots | base (PCG), core, dsl (tests only) |
 | `fineprint-cli` | `clients/cli` | terminal client (library stub now) | core, ingest, bot |
 | `xtask` | `xtask` | repository automation (binary) | core (only for `cargo xtask pzl`, which runs scenarios on the engine: docs/DECISIONS.md "#51 FP-049 — The runner command lives in xtask", and `cargo xtask golden`, which records and replays games on the engine: #83 FP-081) |
 

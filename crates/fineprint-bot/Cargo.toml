@@ -10,3 +10,7 @@ publish.workspace = true
 
 [dependencies]
 fineprint-core.workspace = true
+fineprint-base.workspace = true
+
+[dev-dependencies]
+fineprint-dsl.workspace = true

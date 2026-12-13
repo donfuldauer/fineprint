@@ -16480,3 +16480,21 @@ abilities in the operation itself lets dependency trials detect a lost generator
 
 **Alternatives.** Deferring removal to layer 6 misses dependencies. Adding one
 ability per effect duplicates the ability for an already present land type.
+
+## #105 FP-103 — Random-legal bot sampling domain
+
+**Decision.** The client owns its seeded PCG stream. Sample uniformly over the distinct
+selections represented by the pending payload, using its bounds for both options formats.
+Preserve order for permutations, mulligan bottom cards and activations. Treat each offered
+mana activation as available once per answer. Use the client's legal name catalog or the
+request's default name if no catalog was supplied. Retry rejected combinations within the
+caller's submission budget and return engine faults to the caller.
+
+**Rationale.** The engine validates some combinations only on submission. It cannot publish
+a finite uniform distribution over arbitrarily repeated activations or identify every card
+name from the structural validator alone. Sampling sizes in proportion to the number of
+selections avoids bias toward answers with fewer combinations.
+
+**Alternatives.** Choosing a size uniformly biases individual answers. Enumerating all
+combinations is infeasible for large validator contracts. Using engine randomness to choose
+client inputs would change the games under test.
