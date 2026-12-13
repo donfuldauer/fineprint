@@ -873,3 +873,10 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | 12-api | #85 FP-083 | task-executor (Independent Tester) | opus | 1 | done | spec_fork_* 37/46 passed; 9 failed, all F1 (LKI of now-hidden card returns Internal) | F1 reported, tests left failing (R10) |
 | 12-api | #85 FP-083 | work-classifier | inherit | 2 | routed | — | Fixer T2 (opus): Orchestrator decision option A (LkiStore::retain, fork drops LKI of resampled slots), R8 recorded in DECISIONS |
 | 12-api | #85 FP-083 | task-executor (Fixer) | opus | 1 | done | spec_fork_* 46/46; workspace 9484 passed; full-recompute 9481 passed; fmt, clippy, guard ok; fineprint-core 97.69%, fork/ 98.98%, memory/lki.rs 98.78% | additive LkiStore::retain in memory/lki.rs (granted); CR-025 (e) rewritten; disk filled once, target cleaned |
+| 12-api | #86 FP-084 | work-classifier | Codex | 1 | routed | T2 | Card policy and evidence |
+| 12-api | #86 FP-084 | task-executor | Codex | 1 | done | 9 focused tests and 22 API integration tests passed | Client-declared status no longer sufficient for verification |
+| 15-clients | #105 FP-103 | work-classifier | Codex | 1 | routed | T2 | Seeded bot |
+| 15-clients | #105 FP-103 | task-executor | Codex | 1 | done | 6 regular tests, 98.01% lines, guard, clippy and fmt passed | Host offers pass priority only at this revision |
+| 16-regression | #112 FP-110 | work-classifier | Codex | 1 | routed | T2 | Layer scenarios and supporting host |
+| 16-regression | #112 FP-110 | fixture-author | Codex | 1 | done | 13 synthetic cards, 25 scenarios | Initial host rejected statics |
+| 16-regression | #112 FP-110 | task-executor | Codex | 1 | done | 43 scenarios passed, including all 25 layer scenarios | Land type changes, static abilities and simultaneous timestamps |
