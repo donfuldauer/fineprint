@@ -13,12 +13,13 @@ use std::collections::BTreeMap;
 
 /// Crate to minimum line-coverage percentage. The order is the order of the printed table.
 /// Mirror any change in `docs/DEVELOPMENT.md` "Coverage floors".
-pub const FLOORS: [(&str, u64); 10] = [
+pub const FLOORS: [(&str, u64); 11] = [
     ("fineprint-base", 90),
     ("fineprint-dsl", 90),
     ("fineprint-core", 90),
     ("fineprint-ingest", 75),
     ("fineprint-ffi", 75),
+    ("fineprint-bindings", 75),
     ("fineprint-wasm", 75),
     ("fineprint-bot", 75),
     ("fineprint-cli", 75),
@@ -847,6 +848,7 @@ fineprint-dsl | 10 | 5 | 50.00% | 90% | FAIL
 fineprint-core | n/a | n/a | n/a | 90% | PASS
 fineprint-ingest | n/a | n/a | n/a | 75% | PASS
 fineprint-ffi | n/a | n/a | n/a | 75% | PASS
+fineprint-bindings | n/a | n/a | n/a | 75% | PASS
 fineprint-wasm | n/a | n/a | n/a | 75% | PASS
 fineprint-bot | n/a | n/a | n/a | 75% | PASS
 fineprint-cli | 20 | 20 | 100.00% | 75% | PASS
