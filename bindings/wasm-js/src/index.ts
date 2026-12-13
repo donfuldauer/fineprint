@@ -240,7 +240,7 @@ export interface EngineInfo {
   dslSchemaVersion: string;
   prngAlgorithmId: string;
   extensions: string[];
-  rulesParity: { level: string; notImplemented: string[] };
+  rulesParity: { baseline: string; level: string; notImplemented: string[] };
   cardCoverage: Coverage;
 }
 export interface RegistrationReport {
@@ -274,6 +274,55 @@ export interface ReplayResult {
   stateHash: string | null;
   appliedActions: number;
   drift: string[];
+}
+export interface ObjectBreakdown extends Data {
+  object: CardView;
+  layers: {
+    layer: string;
+    operation: string;
+    selection: "TIMESTAMP" | "CDA_FIRST" | "DEPENDENCY" | "LOOP";
+    applied: boolean;
+    effectId: string | null;
+    counter: string | null;
+    timestamp: string | null;
+    sourceId: string | null;
+    pt: [Integer | null, Integer | null] | null;
+  }[];
+  rules: {
+    effectId: string;
+    sourceId: string;
+    timestamp: string;
+    kind: string;
+    action: string | null;
+  }[];
+}
+export interface LegalityExplanation extends Data {
+  legal: boolean;
+  required: keyof Payloads;
+  permissions: (
+    | { rule: string }
+    | { effectId: string }
+    | { permission: string }
+  )[];
+  failures: (Data & { kind: string })[];
+  redacted: boolean;
+  invalidChoice: boolean;
+}
+export interface AutoTapSolution extends Data {
+  activations: {
+    index: number;
+    source: Integer;
+    abilityId: string;
+    output: number;
+  }[];
+  produced: {
+    manaType: string;
+    source: Integer;
+    sourceIsSnow: boolean;
+    restrictions: string[][];
+    riders: string[];
+  }[];
+  plan: { spent: number[]; ridersFired: [number, string[]][] };
 }
 export interface ManaCost {
   generic?: Integer;
@@ -424,10 +473,8 @@ export class RulesEngine {
   getGameOver(s: SessionId): GameOver | null {
     return this.#call("getGameOver", s);
   }
-  getOmniscientState(
-    s: SessionId,
-  ): Omit<View, "viewerId"> & {
-    zones: {
+  getOmniscientState(s: SessionId): Omit<View, "viewerId" | "zones"> & {
+    zones: Omit<View["zones"], "hands" | "libraries"> & {
       hands: Record<string, CardView[]>;
       libraries: Record<string, CardView[]>;
     };
@@ -444,13 +491,17 @@ export class RulesEngine {
     s: SessionId,
     object: Integer | `OBJ_${number}`,
     viewer: Viewer = "SPECTATOR",
-  ): Data | null {
+  ): ObjectBreakdown | null {
     return this.#call("inspectObject", s, object, viewer);
   }
-  explainLegality(s: SessionId, p: PlayerId, action: PlayerAction): Data {
+  explainLegality(
+    s: SessionId,
+    p: PlayerId,
+    action: PlayerAction,
+  ): LegalityExplanation {
     return this.#call("explainLegality", s, p, action);
   }
-  previewAutoTap(s: SessionId, p: PlayerId, cost: ManaCost): Data[] {
+  previewAutoTap(s: SessionId, p: PlayerId, cost: ManaCost): AutoTapSolution[] {
     return this.#call("previewAutoTap", s, p, cost);
   }
   submitAction(s: SessionId, p: PlayerId, action: PlayerAction): StepResult {
