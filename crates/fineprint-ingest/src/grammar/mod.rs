@@ -21,6 +21,7 @@ use fineprint_dsl::card::{Origin, ProvenanceDSL};
 use fineprint_dsl::text::{NameRefKind, TextToken};
 use fineprint_dsl::vocab::RulesVocabulary;
 
+mod activated;
 mod selection;
 mod semantic;
 #[cfg(test)]
@@ -28,7 +29,7 @@ mod tests;
 mod trigger;
 
 /// Bump when changing accepted syntax or semantic actions. Embedded in parserVersion.
-pub const GRAMMAR_VERSION: &str = "3";
+pub const GRAMMAR_VERSION: &str = "4";
 
 /// Stage 5 output. Each entry in `abilities[face]` corresponds to one tokenized line
 /// (including structured abilities with several physical lines).
@@ -56,9 +57,9 @@ impl ParsedCard {
                 !face.truncated
                     && face.sections.is_empty()
                     && face.abilities.len() == lines.len()
-                    && lines
-                        .iter()
-                        .all(|a| a.residue.is_empty() && !a.ast.is_empty())
+                    && lines.iter().all(|a| {
+                        a.residue.is_empty() && !a.ast.is_empty() && a.required_native.is_empty()
+                    })
             })
     }
 }
@@ -68,6 +69,8 @@ impl ParsedCard {
 pub struct ParsedAbility {
     /// Fully typed ability nodes. Empty when the ability has residue.
     pub ast: Vec<AbilityAST>,
+    /// Native operations needing registration and smoke testing before support.
+    pub required_native: Vec<String>,
     /// Percentage, 100 for an exact parse and 0 for an unknown production.
     pub confidence: u8,
     /// Uncompiled source text. Empty only for complete matches.
@@ -113,12 +116,26 @@ impl<'a> Grammar<'a> {
                     .flatten();
                 lines.push(match ast {
                     Some(ast) => ParsedAbility {
+                        required_native: ast
+                            .iter()
+                            .flat_map(|ability| match ability {
+                                AbilityAST::Activated(node) => node.effect.as_slice(),
+                                _ => &[],
+                            })
+                            .filter_map(|op| match op {
+                                fineprint_dsl::effect::Instruction::NativeEffect(native) => {
+                                    Some(native.id.clone())
+                                }
+                                _ => None,
+                            })
+                            .collect(),
                         ast,
                         confidence: 100,
                         residue: String::new(),
                     },
                     None => ParsedAbility {
                         ast: vec![],
+                        required_native: vec![],
                         confidence: 0,
                         residue: ability.original.clone(),
                     },

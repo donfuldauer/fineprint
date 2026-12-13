@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 #[grammar = "grammar/core.pest"]
 #[grammar = "grammar/selection.pest"]
 #[grammar = "grammar/trigger.pest"]
+#[grammar = "grammar/activated.pest"]
 pub(super) struct Core;
 
 pub(super) fn quantity(s: &str) -> Option<u32> {
@@ -148,10 +149,21 @@ pub(super) fn compile(
     }
     let mut targets = Targets::default();
     let mut effect = Vec::new();
-    for pair in line.into_inner() {
+    let mut fields = line.into_inner();
+    let first = fields.next()?;
+    let body = match first.as_rule() {
+        Rule::activated => super::activated::activation(first, &mut envelope)?,
+        Rule::trigger => {
+            super::trigger::apply(first, &mut envelope)?;
+            fields.next()?
+        }
+        _ => first,
+    };
+    if body.as_rule() == Rule::add_mana {
+        return serde_json::from_value(envelope).ok();
+    }
+    for pair in body.into_inner() {
         match pair.as_rule() {
-            Rule::EOI => break,
-            Rule::trigger => super::trigger::apply(pair, &mut envelope)?,
             Rule::delayed => {
                 let mut nested = Targets::default();
                 let body = nested.instruction(vocab, pair.into_inner().next()?)?;

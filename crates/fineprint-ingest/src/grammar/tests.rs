@@ -252,3 +252,44 @@ fn trigger_snapshots() {
         "When this creature attacks unless it is red, draw two cards.",
     ]);
 }
+
+/// REQ-ING-006: typed costs, timing, predicates, bounded activations, loyalty and mana.
+#[test]
+fn activated_snapshots() {
+    let a = snapshot(
+        "{1}{U}, {T}, Pay 2 life, Sacrifice another artifact: Draw two cards. Activate only as a sorcery. Activate only once each turn.",
+    );
+    assert_eq!(
+        a["cost"],
+        json!([{"cost":"PAY_MANA","mana":"{1}{U}"},{"cost":"TAP_SOURCE"},
+        {"cost":"PAY_LIFE","amount":{"LITERAL":2}},
+        {"cost":"SACRIFICE","selector":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[
+            {"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}},{"op":"NOT","condition":{"pred":"SAME_AS","ref":"SELF"}}]},"count":{"LITERAL":1}}])
+    );
+    assert_eq!(a["limits"], json!([{"perTurn":1}]));
+    assert_eq!(a["timing"], "SORCERY");
+    let conditional = snapshot(
+        "Discard a card, Sacrifice this creature: You gain 3 life. Activate only if you control a land.",
+    );
+    assert_eq!(conditional["activateOnlyIf"]["pred"], "CONTROLS");
+    let loyalty = snapshot("−2: Exile target creature.");
+    assert_eq!(
+        loyalty["cost"],
+        json!([{"cost":"LOYALTY","delta":{"LITERAL":-2}}])
+    );
+    assert_eq!(loyalty["isLoyalty"], true);
+    let mana = parse("{T}: Add {G}.");
+    assert!(!mana.fully_parsed());
+    let parsed = &mana.abilities[0][0];
+    assert!(parsed.residue.is_empty());
+    assert_eq!(parsed.required_native, ["native.mana.add"]);
+    let node = serde_json::to_value(&parsed.ast[0]).unwrap();
+    assert_eq!(node["isManaAbility"], true);
+    assert_eq!(node["effect"][0]["params"]["mana"], "{G}");
+    reject(&[
+        "{invalid}: Draw a card.",
+        "{T}: Add {unknown}.",
+        "{T}: Draw a card. Activate twice.",
+        "{T}: Draw a card. Activate only as a sorcery. Activate only during combat.",
+    ]);
+}
