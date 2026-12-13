@@ -284,6 +284,9 @@ pub(super) fn run_board(
             let steps = layer_steps(&listed, layer, &counters[&id], env, id, None);
             // CR 613.2, 613.3, 613.4, 613.7, 613.8: the order within the layer or sublayer.
             run_layer(layer, steps, &board_env, id, scratch, locks, record);
+            if layer == Layer::L4 {
+                super::pipeline::intrinsic_mana(&mut scratch.state.characteristics);
+            }
         }
     }
     slots

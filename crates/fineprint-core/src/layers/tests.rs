@@ -2664,3 +2664,118 @@ fn ledger_from_entries_equals_stamped_ledger() {
         TimestampLedger::new()
     );
 }
+
+// REQ-LAYER-001, REQ-LAYER-002: CR 305.6, 305.7, 613.1d, 613.1f.
+#[test]
+fn basic_type_set_replaces_printed_or_copied_abilities_but_not_grants() {
+    let mut land = creature("test.animated_land", 2, 2);
+    land.card_types.insert("Land".into());
+    land.subtypes.insert("Island".into());
+    land.supertypes.insert("Snow".into());
+    land.abilities.push(ability("printed"));
+    let env = Env::default().with(o(1), land.clone());
+    let reset = eff(
+        Layer::L4,
+        2,
+        objects([o(1)]),
+        LayerModification::SetTypes {
+            supertypes: None,
+            card_types: None,
+            subtypes: Some(set(["Mountain", "Plains"])),
+        },
+    );
+    let grant = eff(
+        Layer::L6,
+        1,
+        objects([o(1)]),
+        LayerModification::AddAbility(ability("granted")),
+    );
+    for copied in [false, true] {
+        let mut r = registry(vec![(1, reset.clone()), (2, grant.clone())]);
+        if copied {
+            let mut copy = land.clone();
+            copy.abilities = vec![ability("copied")];
+            r.register(
+                e(3),
+                eff(
+                    Layer::L1a,
+                    3,
+                    objects([o(1)]),
+                    LayerModification::CopyValues(Box::new(copy)),
+                ),
+            )
+            .unwrap();
+        }
+        let c = eval(&r, &env, o(1)).characteristics;
+        assert_eq!(c.supertypes, set(["Snow"]));
+        assert_eq!(c.subtypes, set(["Bear", "Plains", "Mountain"]));
+        assert_eq!(c.abilities.len(), 3);
+        assert_eq!(c.abilities.last(), Some(&ability("granted")));
+        for (a, mana) in c.abilities.iter().zip(["{W}", "{R}"]) {
+            let AbilityAST::Activated(a) = a else {
+                panic!("expected a mana ability")
+            };
+            assert_eq!(a.base.is_mana_ability, Some(true));
+            assert_eq!(a.cost, vec![fineprint_dsl::ability::CostAST::TapSource]);
+            let [fineprint_dsl::effect::Instruction::NativeEffect(add)] = a.effect.as_slice()
+            else {
+                panic!("expected mana production")
+            };
+            assert_eq!(add.params["mana"], mana);
+        }
+    }
+}
+
+// REQ-LAYER-001: CR 305.6, 305.7, 613.1d, 613.1f.
+#[test]
+fn basic_land_type_adds_once_and_ability_loss_is_limited_to_basic_type_sets() {
+    let mut land = noncreature("test.land", "Land");
+    land.abilities.push(ability("original"));
+    let mut other = creature("test.other", 1, 1);
+    other.abilities.push(ability("other"));
+    let env = Env::default().with(o(1), land).with(o(2), other);
+    let add = eff(
+        Layer::L4,
+        1,
+        objects([o(1)]),
+        LayerModification::AddTypes {
+            supertypes: BTreeSet::new(),
+            card_types: BTreeSet::new(),
+            subtypes: set(["Forest"]),
+        },
+    );
+    let mut r = registry(vec![(1, add.clone()), (2, add)]);
+    let c = eval(&r, &env, o(1)).characteristics;
+    assert_eq!(c.abilities.len(), 2);
+    assert_eq!(c.abilities.first(), Some(&ability("original")));
+    r.register(
+        e(3),
+        eff(
+            Layer::L6,
+            2,
+            objects([o(1)]),
+            LayerModification::RemoveAllAbilities,
+        ),
+    )
+    .unwrap();
+    assert!(eval(&r, &env, o(1)).characteristics.abilities.is_empty());
+    for (id, subtype, name) in [(1, "Cave", "original"), (2, "Mountain", "other")] {
+        let r = registry(vec![(
+            1,
+            eff(
+                Layer::L4,
+                1,
+                objects([o(id)]),
+                LayerModification::SetTypes {
+                    supertypes: None,
+                    card_types: None,
+                    subtypes: Some(set([subtype])),
+                },
+            ),
+        )]);
+        assert_eq!(
+            eval(&r, &env, o(id)).characteristics.abilities,
+            vec![ability(name)]
+        );
+    }
+}

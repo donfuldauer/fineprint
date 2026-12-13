@@ -20,8 +20,11 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
-use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST, Layer};
+use fineprint_dsl::ability::{
+    AbilityBase, ActivatedAbilityAST, CostAST, KeywordInstanceAST, Layer,
+};
 use fineprint_dsl::card::{AbilityAST, ColorBitmask, ValueExpressionAST};
+use fineprint_dsl::effect::{Instruction, NativeEffectAST};
 use fineprint_dsl::expr::ObjectSelectorAST;
 
 use super::board::{EvaluatedView, run_board, universe_all, universe_for};
@@ -659,6 +662,52 @@ fn write_pt(state: &mut Evaluated, (p, t): (i64, i64)) {
     state.characteristics.toughness = Some(literal(t));
 }
 
+// CR 305.6: each basic land type confers an intrinsic mana ability.
+const BASIC_LAND_MANA: [(&str, &str); 5] = [
+    ("Plains", "{W}"),
+    ("Island", "{U}"),
+    ("Swamp", "{B}"),
+    ("Mountain", "{R}"),
+    ("Forest", "{G}"),
+];
+
+/// CR 305.6, 305.7: derive these from the final land types after layer 4, so
+/// adding a type twice grants one ability and losing a type loses that ability.
+/// This precedes the ability grants and removals of layer 6 (CR 613.1f).
+pub(super) fn intrinsic_mana(c: &mut Characteristics) {
+    if !c.card_types.contains("Land") {
+        return;
+    }
+    for (kind, mana) in BASIC_LAND_MANA {
+        if !c.subtypes.contains(kind) {
+            continue;
+        }
+        let mut base = AbilityBase::new(format!("intrinsic.{kind}"));
+        base.is_mana_ability = Some(true);
+        c.abilities.push(AbilityAST::Activated(ActivatedAbilityAST {
+            base,
+            cost: vec![CostAST::TapSource],
+            timing: None,
+            limits: None,
+            activate_only_if: None,
+            is_loyalty: None,
+            targets: None,
+            modes: None,
+            effect: vec![Instruction::NativeEffect(NativeEffectAST {
+                id: "native.mana.add".to_owned(),
+                version: 1,
+                params: BTreeMap::from([
+                    ("player".to_owned(), serde_json::json!({"ref":"CONTROLLER"})),
+                    ("mana".to_owned(), mana.into()),
+                    ("amount".to_owned(), 1.into()),
+                ]),
+                layers: None,
+                rule_kinds: None,
+            })],
+        }));
+    }
+}
+
 /// Applies one modification to the object (CR 613.1a-g, 613.2a-b, 613.4a-d).
 fn apply_effect(state: &mut Evaluated, pt: &mut Option<(i64, i64)>, m: &LayerModification) {
     let c = &mut state.characteristics;
@@ -720,7 +769,22 @@ fn apply_effect(state: &mut Evaluated, pt: &mut Option<(i64, i64)>, m: &LayerMod
                 c.card_types.clone_from(s);
             }
             if let Some(s) = subtypes {
-                c.subtypes.clone_from(s);
+                if c.card_types.contains("Land")
+                    && BASIC_LAND_MANA.iter().any(|(kind, _)| s.contains(*kind))
+                {
+                    // CR 305.7: at layer 4 only printed and copiable abilities
+                    // are present. A later layer 6 grant still applies. Preserve
+                    // the subtypes of other card types on a multitype land.
+                    c.abilities.clear();
+                    if let Ok(vocab) = fineprint_dsl::vocab::RulesVocabulary::bundled() {
+                        c.subtypes.retain(|t| !vocab.is_subtype_of("Land", t));
+                        c.subtypes.extend(s.iter().cloned());
+                    } else {
+                        c.subtypes.clone_from(s);
+                    }
+                } else {
+                    c.subtypes.clone_from(s);
+                }
             }
         }
         // CR 613.1d
