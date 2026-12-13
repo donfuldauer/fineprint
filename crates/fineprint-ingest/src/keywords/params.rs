@@ -20,6 +20,14 @@ fn count(text: &str) -> Option<u64> {
     number(text).filter(|n| *n > 0)
 }
 
+// Probe only the next comma-delimited field. In activated abilities the last
+// cost can be followed by the effect, while a final sentence may end in a period.
+pub(super) fn cost_continuation(field: &str) -> bool {
+    let field = field.split_once(':').map_or(field, |(cost, _)| cost).trim();
+    let field = field.strip_suffix('.').unwrap_or(field);
+    Parameters::parse(Rule::costs, &field.to_ascii_lowercase()).is_ok()
+}
+
 fn costs(text: &str) -> Option<Vec<Value>> {
     let mut out = Vec::new();
     for p in Parameters::parse(Rule::costs, text)

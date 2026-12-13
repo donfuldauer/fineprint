@@ -290,6 +290,36 @@ impl<'a> Binder<'a> {
         }
     }
 
+    // Commas separate both keywords and cost components. Group adjacent
+    // components in one pass, then bind each group once. A failed group
+    // falls back to its individual fields, since e.g. a discard instruction
+    // can also look like a cost. No repeated parsing of growing prefixes.
+    fn bind_list(&self, line: &str, start: usize, mut emit: impl FnMut(&str, Binding)) {
+        let mut index = start;
+        let mut begin = 0;
+        for end in line.match_indices(',').map(|(i, _)| i).chain([line.len()]) {
+            if end < line.len() {
+                let next = line[end + 1..].split(',').next().unwrap_or_default();
+                if params::cost_continuation(next) {
+                    continue;
+                }
+            }
+            let group = line[begin..end].trim();
+            begin = end + 1;
+            let group = group.strip_prefix("and ").unwrap_or(group);
+            let binding = self.bind(group, &format!("kw{index}"));
+            if group.contains(',') && !matches!(binding, Binding::Ability(_) | Binding::Action(_)) {
+                for field in group.split(',').map(str::trim) {
+                    emit(field, self.bind(field, &format!("kw{index}")));
+                    index += 1;
+                }
+            } else {
+                emit(group, binding);
+                index += 1;
+            }
+        }
+    }
+
     /// Bind all tokenized faces before comparing the union against the record's
     /// single `keywords[]` set. Duplicate keyword instances survive in the result.
     #[must_use]
@@ -331,11 +361,7 @@ impl<'a> Binder<'a> {
                                 | Binding::Unsupported(_)
                         )
                     {
-                        for part in rendered.split(',') {
-                            let part = part.trim();
-                            let part = part.strip_prefix("and ").unwrap_or(part);
-                            let mut binding =
-                                self.bind(part, &format!("kw{}", report.fragments.len()));
+                        self.bind_list(&rendered, report.fragments.len(), |part, mut binding| {
                             link_words(&mut binding, &mut words);
                             report.fragments.push(Fragment {
                                 face,
@@ -344,7 +370,7 @@ impl<'a> Binder<'a> {
                                 text: part.to_owned(),
                                 binding,
                             });
-                        }
+                        });
                     } else {
                         link_words(&mut whole, &mut words);
                         report.fragments.push(Fragment {

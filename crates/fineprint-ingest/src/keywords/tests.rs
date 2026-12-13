@@ -289,3 +289,62 @@ fn new_vocabulary_entry_is_unsupported() {
         assert!(report.warnings.is_empty());
     }
 }
+
+/// REQ-ING-005: a compound cost has the same binding alone and anywhere in a list.
+#[test]
+fn list_preserves_cost_components() {
+    let b = binder();
+    for keyword in [
+        "Ward {2}, Pay 1 life",
+        "Ward {2}, Discard a card, Pay 3 life",
+        "Cycling {1}, {T}, Sacrifice ~",
+        "Boast—{1}, {T}: Draw a card",
+    ] {
+        for (line, index) in [
+            (format!("Flying, {keyword}"), 1),
+            (format!("{keyword}, flying"), 0),
+            (format!("Flying, {keyword}, and haste"), 1),
+        ] {
+            let report = b.card(&[face(&line)], &[]);
+            assert_eq!(
+                report.fragments.len(),
+                line.matches(',').count() + 1 - keyword.matches(',').count(),
+                "{line}"
+            );
+            let fragment = &report.fragments[index];
+            assert_eq!(fragment.text, keyword);
+            let expected = b.bind(keyword, &format!("kw{index}"));
+            assert!(matches!(expected, Binding::Ability(_)));
+            assert_eq!(fragment.binding, expected);
+        }
+    }
+}
+
+/// REQ-ING-005: a cost-shaped independent action must survive a failed combined parse.
+#[test]
+fn list_preserves_independent_actions() {
+    let b = binder();
+    let r = b.card(&[face("Flying, discard a card, haste")], &[]);
+    assert_eq!(
+        r.fragments
+            .iter()
+            .filter_map(|f| f.binding.id())
+            .collect::<Vec<_>>(),
+        ["FLYING", "DISCARD", "HASTE"]
+    );
+}
+
+/// REQ-ING-005: many comma-separated costs form one fragment without recursion.
+#[test]
+fn long_cost_list() {
+    let line = format!("Flying, Ward {{1}}{}, haste", ", Pay 1 life".repeat(1024));
+    let r = binder().card(&[face(&line)], &[]);
+    assert_eq!(r.fragments.len(), 3);
+    let Binding::Ability(k) = &r.fragments[1].binding else {
+        panic!("expected ward")
+    };
+    assert_eq!(
+        k.params.as_ref().unwrap()["cost"].as_array().unwrap().len(),
+        1025
+    );
+}
