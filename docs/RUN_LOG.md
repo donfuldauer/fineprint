@@ -906,3 +906,14 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | 04-layers | #242, #251 | task-executor | Codex | 1 | done | 361 focused tests, 649 specs and 22 differential comparisons passed | Performance needs unloaded measurements |
 | 13-toolchain | #98 FP-096 | task-executor | Codex | 1 | done | 180 ingest tests passed, 91.68% status | Verified build-time evidence and stale overrides |
 | 12-api | #292 FP-182 | task-executor | Codex | 1 | done | 81 focused tests and live host preview passed | CR-026 |
+| 13-toolchain | #352 CR-028 | work-verifier | Codex | 1 | pass | Contract-only verification, guards and diff check passed | 239433c |
+| 13-toolchain | #352 | Orchestrator | Codex | 1 | merged | Required checks green | 54ca6cf |
+| 13-toolchain | #99 FP-097 | task-executor | Codex | 1 | done | 185 ingest tests, 97.36% lines, 43 synthetic subjects, 25 layouts | Prepaid casts and placement for noncastable layouts |
+| 13-toolchain | #100, #336 | task-executor | Codex | 1 | done | 8 artifact tests, 37 API and replay tests, 146 integrated ingest tests passed | CR-028 |
+| 12-api | #82 FP-080 | task-executor | Codex | 1 | done | 4 focused inspection tests, clippy, fmt and guard passed | Shared layer and viewer projections |
+| 08-dsl-runtime | #221 FP-162 | task-executor | Codex | 2 | done | 107 permanent checks passed after reentry fix | 2c488bc |
+| 08-dsl-runtime | #215 FP-159 | task-executor | Codex | 1 | done | 13 dungeon tests passed | Outside pool and venture adapter |
+| 14-bindings | #102 FP-100 | task-executor | Codex | 1 | done | 5 Rust tests, 98.83% lines, Linux C caller matched 174 records under ASan | Platform checks pending |
+| 14-bindings | #104 FP-102 | task-executor | Codex | 1 | done | 589 native checkpoints matched Node and three browsers, bindings 94.33%, WASM 97.44% | Remaining facade work pending |
+| 15-clients | #107, #111 | fixture-author and task-executor | Codex | 1 | testing | Two 60-card decks validated, all 20 response controls passed three browsers | Full-game sweep pending |
+| 04-layers | #242, #251 | task-executor | Codex | 2 | testing | Aligned two state tests with dependency order following CI failure | 507aa2f |
