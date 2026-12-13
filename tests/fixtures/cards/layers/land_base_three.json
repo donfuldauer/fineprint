@@ -1,0 +1,76 @@
+{
+  "cardDefId": "test.land_base_three",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "effects": [
+            {
+              "type": "CHAR",
+              "layer": "4",
+              "affected": {
+                "zones": [
+                  "BATTLEFIELD"
+                ],
+                "pred": "IS_LAND"
+              },
+              "modification": {
+                "op": "ADD_TYPES",
+                "cardTypes": [
+                  "Creature"
+                ]
+              }
+            },
+            {
+              "type": "CHAR",
+              "layer": "7b",
+              "affected": {
+                "sameAsLayer": "4"
+              },
+              "modification": {
+                "op": "SET_BASE_PT",
+                "power": 3,
+                "toughness": 3
+              }
+            }
+          ],
+          "kind": "STATIC",
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Artifact"
+      ],
+      "faceKind": "MAIN",
+      "name": "test.land_base_three",
+      "subtypes": [],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        }
+      ],
+      "manaCost": "{3}"
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "3d933b0255f51364a6aa162b360411aa975ab31a642933c3e28439537576a884"
+}

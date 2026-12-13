@@ -1,0 +1,130 @@
+{
+  "cardDefId": "test.land_base_grave_count",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "effects": [
+            {
+              "type": "CHAR",
+              "layer": "4",
+              "affected": {
+                "zones": [
+                  "BATTLEFIELD"
+                ],
+                "pred": "IS_LAND"
+              },
+              "modification": {
+                "op": "ADD_TYPES",
+                "cardTypes": [
+                  "Creature"
+                ],
+                "subtypes": [
+                  "Plant",
+                  "Zombie"
+                ]
+              }
+            },
+            {
+              "type": "CHAR",
+              "layer": "5",
+              "affected": {
+                "sameAsLayer": "4"
+              },
+              "modification": {
+                "op": "SET_COLORS",
+                "colors": [
+                  "B",
+                  "G"
+                ]
+              }
+            },
+            {
+              "type": "CHAR",
+              "layer": "7b",
+              "affected": {
+                "sameAsLayer": "4"
+              },
+              "modification": {
+                "op": "SET_BASE_PT",
+                "power": {
+                  "COUNT": {
+                    "zones": [
+                      "GRAVEYARD"
+                    ],
+                    "op": "AND",
+                    "conditions": [
+                      {
+                        "pred": "IS_CREATURE"
+                      },
+                      {
+                        "pred": "OWNED_BY",
+                        "player": {
+                          "ref": "CONTROLLER"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "toughness": {
+                  "COUNT": {
+                    "zones": [
+                      "GRAVEYARD"
+                    ],
+                    "op": "AND",
+                    "conditions": [
+                      {
+                        "pred": "IS_CREATURE"
+                      },
+                      {
+                        "pred": "OWNED_BY",
+                        "player": {
+                          "ref": "CONTROLLER"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ],
+          "kind": "STATIC",
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Artifact"
+      ],
+      "faceKind": "MAIN",
+      "name": "test.land_base_grave_count",
+      "subtypes": [],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        }
+      ],
+      "manaCost": "{5}"
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "b34c89859841e806a9225bed3116fb529f7871445db0294341cde3b890ad8915"
+}

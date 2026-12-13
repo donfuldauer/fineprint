@@ -17,13 +17,14 @@ use fineprint_dsl::lint::{
 };
 use fineprint_dsl::text::TextToken;
 
-const FAMILIES: [&str; 6] = [
+const FAMILIES: [&str; 7] = [
     "creatures",
     "lands",
     "keywords",
     "spells",
     "auras",
     "equipment",
+    "layers",
 ];
 
 const W: u8 = 1;
@@ -34,7 +35,7 @@ const G: u8 = 16;
 
 /// Hand-written expectations: (cardDefId, mana value, face colors, color identity), one face each.
 /// Lands have no cost and no color; a colored mana land's identity is its produced color.
-const EXPECTED: [(&str, u32, u8, u8); 30] = [
+const EXPECTED: [(&str, u32, u8, u8); 43] = [
     ("test.vanilla_white_1_1", 1, W, W),
     ("test.vanilla_blue_1_3", 2, U, U),
     ("test.vanilla_black_2_1", 2, B, B),
@@ -65,6 +66,19 @@ const EXPECTED: [(&str, u32, u8, u8); 30] = [
     ("test.aura_plus_0_3", 2, U, U),
     ("test.equipment_plus_1_1", 1, 0, 0),
     ("test.equipment_plus_2_0", 2, 0, 0),
+    ("test.add_swamp_to_lands", 0, 0, 0),
+    ("test.animate_other_enchantments", 4, 0, 0),
+    ("test.basic_forest_control", 0, 0, 0),
+    ("test.boost_by_color_word", 2, 0, 0),
+    ("test.creature_bonus", 2, 0, 0),
+    ("test.defines_elf", 2, 0, 0),
+    ("test.grant_land_types", 3, 0, 0),
+    ("test.land_base_grave_count", 5, 0, 0),
+    ("test.land_base_three", 3, 0, 0),
+    ("test.rewrite_color_word", 2, 0, 0),
+    ("test.set_creature_subtype", 3, 0, 0),
+    ("test.set_nonbasic_mountain", 3, 0, 0),
+    ("test.strip_and_set_one", 4, 0, 0),
 ];
 
 /// REQ-ING-009; CR 903.4; remove under #252 (FP-172).
@@ -80,7 +94,7 @@ fn mask(bits: u8) -> ColorBitmask {
     ColorBitmask::new(bits).expect("bits <= 31")
 }
 
-/// REQ-TEST-001: at least 30 cards, and each of the six families is non-empty.
+/// REQ-TEST-001: at least 30 cards, and each of the seven families is non-empty.
 #[test]
 fn req_test_001_library_has_at_least_30_cards_and_each_family() {
     let cards = card_library::load_all();
