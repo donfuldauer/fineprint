@@ -59,6 +59,8 @@ impl Permanents {
         if self.permanents.contains_key(&id) {
             return Err(PermanentError::AlreadyPresent(id));
         }
+        // Even a reconstructed battlefield reusing a departed id starts fresh.
+        self.defenders.remove(&id);
         // CR 110.1, CR 110.2, CR 110.5b: a new permanent with default status.
         self.permanents
             .insert(id, Permanent::new(id, controller, turn));
