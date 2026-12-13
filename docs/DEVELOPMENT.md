@@ -812,7 +812,7 @@ cargo run --locked -p fineprint-ingest -- build --cache ingest-cache --out inges
 Use `--overrides <dir>` for client definitions and tests and `--previous <file.fpdb>`
 to detect changes against an unsigned database. The command emits a deterministic
 unsigned database. The optional local report includes source dates and checksums,
-per-definition issues, format and set breakdowns, ranked parser residue and partial
+generated smoke results, rulings triage, per-definition issues, format and set breakdowns, ranked parser residue and partial
 card gaps. It contains client data and must not be published as aggregate CI output.
 
 For signatures use `fineprint_ingest::artifact::encode_signed` with a client signing
