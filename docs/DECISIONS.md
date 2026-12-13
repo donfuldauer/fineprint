@@ -16623,3 +16623,60 @@ before promotion. Core has no dependency on the importer. Both share the same DS
 **Alternatives.** The text-only placeholder from gate 02 F11 misses characteristic changes.
 Concatenating variable-length fields without framing can equate different pairs of attributes.
 Duplicating the engine's evidence policy in the tool would let those implementations diverge.
+
+## #242 FP-168 and #251 FP-171 — Order interacting effects across the board
+
+**Decision.** Supersedes the existence view of #186 and the PR #187 order-record
+decision of #183. In each layer or sublayer there is a single ordering of effects and
+counters. Every trial uses the board at that point in the order. It overlays the
+changes of one step, including any change to the dependent effect's generating
+ability or controller. Every real step determines the entire affected set before
+applying, then records its own locks separately on each affected object.
+
+**Rationale.** The rules researcher confirmed that a change of existence alone creates
+a dependency under CR 613.8a even when the dependent effect selects nothing on its
+source. In #242 when the later remover is chosen first, the record marks both the
+advance of the prerequisite and the delay of the earlier effect as
+`Selection::Dependency`. When timestamps already agree with the dependency both
+steps keep `Selection::Timestamp`. Each selection removes one step and recomputes
+the remaining relation, using the existing loop rule (CR 613.8b-c). This also resolves
+#251 without depending on the order in which the environment lists objects.
+
+**Alternatives.** A fixed nesting depth can miss a longer generator chain. Recursively
+evaluating source objects without a depth bound does not supply a loop rule. The
+board-wide order gives each step one turn and each trial a finite set of objects.
+
+**Golden changes.** On the synthetic b2 board the remover E8 invalidates E6, so E7's
+generator is absent and object 12 receives no grant from E7. Only the b2 evaluated
+digest changes in the performance spec. The order fingerprints of a, b1 and b2
+include the board-wide ordering of effects even on objects that are unaffected.
+
+The eight synthetic unit boards also include order records in both fingerprint
+series. Comparing old and new boards preserved all evaluated digests for seeds
+0–4. For seed 5, E15 and E10 change each other's affected sets across objects.
+The loop starts with E15 by timestamp, then E10 sets the creatures to artifacts.
+For seed 6, E6 grants on 17, E20 then grants on 21, and E17 removes abilities
+from creatures in that same order across objects. For seed 7, E12 grants
+on 15 before E11's removal. These three boards therefore also change evaluated
+digests. Regression tests separately assert the resulting state and order
+for the minimal generator chain and the existence-only dependency.
+
+In the B-6 source-view probe, E4's independence trial asks about E6 before
+the grant on the source. Previously the test required the grant even during
+that earlier trial. The revised test checks the exact initial and final views
+and restricts every intermediate view to those two states.
+
+The existence-order spec previously labelled the delayed earlier step as a
+timestamp selection. It now checks the delay explicitly. The cache restamp
+test previously expected the later remover to follow the grant on object 5
+even though it removed the generating ability on object 3. It now tests both
+the dependency and an independent control where only object 5 loses abilities.
+
+**Cost (REQ-LAYER-005).** The optimized `layers_recompute` benchmark with ten
+samples, one-second warm-up and two-second measurement on this shared four-CPU
+worker measured medians of 68.6 ms for full recomputation, 69.7 ms for cold cache,
+1.4 ms for warm cache and 73.3 ms after invalidation. A separate fifteen-sample
+run estimated 58.9 ms for full recomputation. These wall times under concurrent
+compilation exceed the target and the #190 development-machine figures. Machine
+and load differ, so the CI trend remains the reference for regressions. The
+cache still fills from one board pass and dependency trials use sparse changes.

@@ -7,7 +7,8 @@
 //! on a scratch copy, earliest-timestamp selection among the candidates, dependency loops applied
 //! in timestamp order, and the order recomputed after every application.
 
-use std::collections::BTreeSet;
+use super::board::{BoardEnv, Slots};
+use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_base::ids::{EffectId, ObjectId, Timestamp};
 use fineprint_dsl::ability::Layer;
@@ -16,7 +17,7 @@ use super::lockin::LockRecord;
 use super::pipeline::{
     Evaluated, LayerEnvironment, Step, apply_step, declared_pt_adjustment, step_applies, step_order,
 };
-use super::registry::{ContinuousEffect, LayerModification};
+use super::registry::{Affected, ContinuousEffect, EffectOrigin, LayerModification};
 use super::text::replace_targets;
 use crate::objects::Characteristics;
 use fineprint_dsl::text::RewritableCategory;
@@ -63,8 +64,8 @@ pub enum Selection {
     /// It is a characteristic-defining effect chosen in layers 2-6 while a non-CDA step of the
     /// layer was still unapplied (CR 613.3).
     CdaFirst,
-    /// An unapplied step with an earlier ordering key existed: it was released by dependency
-    /// (CR 613.8b).
+    /// A later key was taken ahead of an earlier one, or this step was held back by a
+    /// change to the existence of its generating effect (CR 613.8a-b).
     Dependency,
     /// It was the earliest member of a dependency loop (CR 613.8b).
     Loop,
@@ -108,153 +109,145 @@ fn item_of(step: &Step<'_>) -> OrderItem {
     }
 }
 
-/// Applies every step of one layer to `scratch` in the REQ-LAYER-002 order and appends each
-/// step to `out` as it is used. Every effect that applies is recorded in `locks`, so that a
-/// linked part of a later layer follows it (CR 613.6).
-///
-/// CR 613.3: in layers 2-6 the CDA steps form a first group and the others a second; elsewhere
-/// all steps form one group. Within a group (CR 613.8b, 613.8c): let U be the unapplied steps;
-/// compute the dependency relation over U against the current state; apply the candidate (a step
-/// of U that depends on no other step of U) with the earliest ordering key; if there is none,
-/// apply the earliest member of the dependency loop found by [`find_loop`]; recompute; repeat.
+/// A registered effect is considered on every object. Counters belong to one bearer.
+type BoardStep<'a> = (Keyed<'a>, Option<ObjectId>);
+
+/// Apply one step to the entire board at a time (CR 613.8a-c). All its candidates see the
+/// same source, even if the step itself modifies that source. Lock-in remains per object.
 pub(super) fn run_layer(
     layer: Layer,
-    mut steps: Vec<Keyed<'_>>,
+    mut steps: Vec<BoardStep<'_>>,
     env: &dyn LayerEnvironment,
-    id: ObjectId,
-    scratch: &mut Scratch,
-    locks: &mut LockRecord<'_>,
-    out: &mut Vec<OrderStep>,
+    slots: &mut Slots<'_>,
 ) {
-    // CR 613.7: index order is ordering-key order (timestamp, effects before counters, EffectId,
-    // counter kind); registration order never matters.
-    steps.sort_by(step_order);
-    let cda: Vec<bool> = steps.iter().map(|(_, s)| is_cda(s)).collect();
+    steps.sort_by(|a, b| step_order(&a.0, &b.0).then_with(|| a.1.cmp(&b.1)));
     let cda_first = cda_first_layer(layer);
-    let all: Vec<usize> = (0..steps.len()).collect();
-    let groups: Vec<Vec<usize>> = if cda_first {
-        // CR 613.3: effects from characteristic-defining abilities first.
-        let (first, second): (Vec<usize>, Vec<usize>) = all.into_iter().partition(|&i| cda[i]);
-        vec![first, second]
-    } else {
-        vec![all]
-    };
+    let (cdas, others): (Vec<_>, Vec<_>) =
+        (0..steps.len()).partition(|&i| cda_first && is_cda(&steps[i].0.1));
+    let any_other = !others.is_empty();
     let mut applied = vec![false; steps.len()];
-    for group in groups {
-        let mut remaining = group;
+    let mut delayed = vec![false; steps.len()];
+    for mut remaining in [cdas, others] {
         while !remaining.is_empty() {
-            // CR 613.8c: the relation is recomputed against the current state each time.
-            let mut relation = Relation::new(&steps, &remaining, env, id, scratch, locks);
+            let mut relation = Relation::new(&steps, &remaining, env, slots);
             let candidate = (0..remaining.len()).find(|&i| relation.independent(i));
             let (pick, from_loop) = match candidate {
-                // CR 613.8b: the earliest independent step.
                 Some(i) => (i, false),
-                // CR 613.8b: a dependency loop is applied in timestamp order.
                 None => (find_loop(&relation.matrix()), true),
             };
+            // CR 613.8a: an existence dependency is observable even when the dependent
+            // effect applies nowhere. Remember the reason the earlier key had to wait.
+            for i in 0..pick {
+                if relation.existence_changes(i, pick) {
+                    delayed[remaining[i]] = true;
+                }
+            }
             let index = remaining.remove(pick);
+            let ((_, step), owner) = steps[index];
             let selection = if from_loop {
                 Selection::Loop
-            } else if cda_first && cda[index] && (0..steps.len()).any(|j| !applied[j] && !cda[j]) {
+            } else if cda_first && is_cda(&step) && any_other {
                 Selection::CdaFirst
-            } else if (0..index).any(|j| !applied[j]) {
+            } else if delayed[index] || applied[..index].contains(&false) {
                 Selection::Dependency
             } else {
                 Selection::Timestamp
             };
-            let step = &steps[index].1;
-            let applies = step_applies(step, env, id, &scratch.state, locks);
-            if applies {
-                apply_step(scratch, step);
-                if let Step::Effect(eid, _) = step {
-                    // CR 613.6: the set this effect applied to in this layer.
-                    locks.record(*eid);
-                }
-            }
             applied[index] = true;
-            out.push(OrderStep {
-                layer,
-                item: item_of(step),
-                selection,
-                applied: applies,
-            });
+            if let Some(id) = owner {
+                if let Some(slot) = slots.get_mut(&id) {
+                    commit(slot, layer, step, selection, true);
+                }
+                continue;
+            }
+            let board = BoardEnv {
+                inner: env,
+                slots,
+                trial: None,
+            };
+            let affected: Vec<_> = slots
+                .iter()
+                .map(|(&id, slot)| {
+                    step_applies(&step, &board, id, &slot.scratch.state, &slot.locks)
+                })
+                .collect();
+            for (slot, applies) in slots.values_mut().zip(affected) {
+                commit(slot, layer, step, selection, applies);
+            }
         }
     }
 }
 
-/// The dependency relation over `remaining` (indices into `steps`, ascending key) against
-/// `scratch`: [`Relation::depends`]`(i, j)` is whether `remaining[i]` depends on `remaining[j]`.
-///
-/// CR 613.8a: B depends on A iff (a) both are in this layer (they are), (b) applying A to a
-/// scratch copy of the current state changes whether B applies to the object (its existence and
-/// what it applies to) or what B does to it, and (c) both or neither are from
-/// characteristic-defining abilities. The real state is never touched.
-///
-/// What B does is compared field by field ([`same_output`]), except when both A and B are
-/// `REPLACE_TEXT_WORD` effects (B with `from != to`): B applies to its matching word tokens and
-/// does the same thing (rewrite to `to`) to each, and A rewrites only the values of word tokens,
-/// so B depends on A exactly when applying A changes that set of tokens (position and id,
-/// [`super::text::replace_targets`]); a change A makes to any other token of the same rules text
-/// creates no dependency. When A is a whole-text `SetText`, it replaces the field B rewrites, so
-/// it is judged by the whole output: B depends on it whenever the outputs differ, even if the
-/// SetText keeps B's matched word at the same position with the same id (docs/DECISIONS.md
-/// "#37 FP-036 — Dependency between text effects").
-///
-/// The relation is computed lazily (REQ-LAYER-005): a trial application is made only when a
-/// cell that needs it is asked for, and each is made at most once per relation, so finding the
-/// earliest independent step usually costs a number of trials linear in the number of steps
-/// instead of quadratic. Every cell is a pure function of `steps`, `scratch` and `locks`, so the
-/// order in which cells are asked never changes a result (REQ-CORE-001).
-struct Relation<'r, 's, 'l> {
-    /// The steps of the layer, ascending ordering key.
-    steps: &'r [Keyed<'s>],
-    /// The unapplied steps (indices into `steps`).
-    remaining: &'r [usize],
-    /// The environment.
-    env: &'r dyn LayerEnvironment,
-    /// The object under evaluation.
-    id: ObjectId,
-    /// The current state.
-    scratch: &'r Scratch,
-    /// The lock-in record of this evaluation (CR 613.6).
-    locks: &'r LockRecord<'l>,
-    /// Per remaining step B: B applied to the current state (`None` if it does not apply),
-    /// once computed.
-    without: Vec<Option<Option<Scratch>>>,
-    /// Per remaining step A: A applied to the current state, kept only when A applies and
-    /// changes something (otherwise `None`: A changes nothing about any B), once computed.
-    after: Vec<Option<Option<Scratch>>>,
+fn commit(
+    slot: &mut super::board::Slot<'_>,
+    layer: Layer,
+    step: Step<'_>,
+    selection: Selection,
+    applied: bool,
+) {
+    if applied {
+        apply_step(&mut slot.scratch, &step);
+        if let Step::Effect(eid, _) = step {
+            slot.locks.record(eid);
+        }
+    }
+    slot.record.push(OrderStep {
+        layer,
+        item: item_of(&step),
+        selection,
+        applied,
+    });
 }
 
-impl<'r, 's, 'l> Relation<'r, 's, 'l> {
-    /// A relation with no cell computed yet.
+/// CR 613.8a: linked parts use their own locks, and resolved effects have no generator
+/// dependency. Only an unlinked static effect can depend on the state of its source.
+fn generator(step: &Step<'_>) -> Option<(EffectId, ObjectId)> {
+    let Step::Effect(id, e) = step else {
+        return None;
+    };
+    if matches!(e.origin, EffectOrigin::Static { .. })
+        && !matches!(e.affected, Affected::SameAsLayer(_))
+    {
+        Some((*id, e.source?))
+    } else {
+        None
+    }
+}
+
+/// The lazy board-wide relation, discarded after each real application (CR 613.8c).
+/// Each trial stores only changed objects. Counters are tried only at their bearer.
+struct Relation<'r, 's, 'e> {
+    steps: &'r [BoardStep<'s>],
+    remaining: &'r [usize],
+    board: BoardEnv<'r, 'e>,
+    after: Vec<Option<BTreeMap<ObjectId, Scratch>>>,
+    without: Vec<BTreeMap<ObjectId, Option<Scratch>>>,
+}
+
+impl<'r, 's, 'e> Relation<'r, 's, 'e> {
     fn new(
-        steps: &'r [Keyed<'s>],
+        steps: &'r [BoardStep<'s>],
         remaining: &'r [usize],
         env: &'r dyn LayerEnvironment,
-        id: ObjectId,
-        scratch: &'r Scratch,
-        locks: &'r LockRecord<'l>,
+        slots: &'r Slots<'e>,
     ) -> Self {
-        let n = remaining.len();
-        Relation {
+        Self {
             steps,
             remaining,
-            env,
-            id,
-            scratch,
-            locks,
-            without: vec![None; n],
-            after: vec![None; n],
+            board: BoardEnv {
+                inner: env,
+                slots,
+                trial: None,
+            },
+            after: vec![None; remaining.len()],
+            without: vec![BTreeMap::new(); remaining.len()],
         }
     }
 
-    /// Whether `remaining[i]` depends on no other remaining step.
     fn independent(&mut self, i: usize) -> bool {
         (0..self.remaining.len()).all(|j| !self.depends(i, j))
     }
 
-    /// The whole relation: `result[i][j]` is [`Relation::depends`]`(i, j)`.
     fn matrix(&mut self) -> Vec<Vec<bool>> {
         let n = self.remaining.len();
         (0..n)
@@ -262,67 +255,110 @@ impl<'r, 's, 'l> Relation<'r, 's, 'l> {
             .collect()
     }
 
-    /// Whether `remaining[i]` (B) depends on `remaining[j]` (A) against the current state.
-    fn depends(&mut self, i: usize, j: usize) -> bool {
-        if i == j {
-            return false;
-        }
-        let step_a = &self.steps[self.remaining[j]].1;
-        let step_b = &self.steps[self.remaining[i]].1;
-        // CR 613.8a (c): a CDA and a non-CDA never depend on each other.
-        if is_cda(step_a) != is_cda(step_b) {
-            return false;
-        }
-        let (env, id, scratch, locks) = (self.env, self.id, self.scratch, self.locks);
-        // CR 613.8a (b): apply A to a scratch copy; when it does not apply, or changes nothing,
-        // it changes nothing about B.
-        if self.after[j].is_none() {
-            let after_a = trial(step_a, env, id, scratch, locks).filter(|a| a != scratch);
-            self.after[j] = Some(after_a);
-        }
-        let Some(Some(after_a)) = &self.after[j] else {
-            return false;
-        };
-        // B's behaviour without A: whether it applies, and its output if it does.
-        if self.without[i].is_none() {
-            self.without[i] = Some(trial(step_b, env, id, scratch, locks));
-        }
-        let Some(without) = &self.without[i] else {
-            return false;
-        };
-        let with = trial(step_b, env, id, after_a, locks);
-        match (without, &with) {
-            // B applies (or exists) in neither state: nothing changed.
-            (None, None) => false,
-            (Some(out0), Some(out1)) => match replaced_word(step_b) {
-                // CR 613.8a (b), CR 612.2: a word replacement applies to its matching tokens
-                // and does the same thing to each, and a word replacement A rewrites only word
-                // values, so applying A changes what B applies to, or what it does, exactly when
-                // that set of tokens changes.
-                Some((category, from)) if is_word_replacement(step_a) => {
-                    replace_targets(&scratch.state.characteristics.rules_text, category, from)
-                        != replace_targets(
-                            &after_a.state.characteristics.rules_text,
-                            category,
-                            from,
-                        )
+    fn prepare(&mut self, j: usize) {
+        self.after[j].get_or_insert_with(|| {
+            let ((_, step), owner) = self.steps[self.remaining[j]];
+            let mut after = BTreeMap::new();
+            let mut try_on = |id, slot: &super::board::Slot<'_>| {
+                if let Some(changed) = trial(&step, &self.board, id, &slot.scratch, &slot.locks)
+                    && changed != slot.scratch
+                {
+                    after.insert(id, changed);
                 }
-                // CR 613.8a (b): its output differs. This includes a word replacement B after a
-                // whole-text SetText A, which changes the text B rewrites.
-                _ => !same_output(
-                    (&scratch.state, &out0.state, &after_a.state, &out1.state),
-                    declared_pt_adjustment(step_b, scratch),
-                    declared_pt_adjustment(step_b, after_a),
-                ),
-            },
-            // CR 613.8a (b): its existence or what it applies to changed.
-            _ => true,
+            };
+            match owner {
+                Some(id) => try_on(id, &self.board.slots[&id]),
+                None => {
+                    for (&id, slot) in self.board.slots {
+                        try_on(id, slot);
+                    }
+                }
+            };
+            after
+        });
+    }
+
+    fn existence_changes(&mut self, i: usize, j: usize) -> bool {
+        let Some((effect, source)) = generator(&self.steps[self.remaining[i]].0.1) else {
+            return false;
+        };
+        self.prepare(j);
+        let Some(after) = self.after[j].as_ref().and_then(|trial| trial.get(&source)) else {
+            return false;
+        };
+        let before = &self.board.slots[&source].scratch;
+        let exists = |s: &Scratch| {
+            self.board
+                .inner
+                .generating_ability_exists(effect, source, Some(&s.state))
+        };
+        exists(before) != exists(after)
+    }
+
+    fn depends(&mut self, i: usize, j: usize) -> bool {
+        let ((_, step_a), _) = self.steps[self.remaining[j]];
+        let ((_, step_b), owner_b) = self.steps[self.remaining[i]];
+        // CR 122.1a-b: a counter has a fixed bearer and no generating ability. It always
+        // grants one keyword in layer 6, or declares a fixed delta in 7c where no step can
+        // change creature status or P/T presence. An effect can still depend on a counter.
+        if i == j || owner_b.is_some() || is_cda(&step_a) != is_cda(&step_b) {
+            return false;
         }
+        if self.existence_changes(i, j) {
+            return true;
+        }
+        self.prepare(j);
+        let Some(changes) = &self.after[j] else {
+            return false;
+        };
+        let with = BoardEnv {
+            trial: Some(changes),
+            ..self.board
+        };
+        let mut differs = |id: ObjectId, after_a: &Scratch| {
+            let slot = &self.board.slots[&id];
+            let scratch = &slot.scratch;
+            let without = self.without[i]
+                .entry(id)
+                .or_insert_with(|| trial(&step_b, &self.board, id, scratch, &slot.locks));
+            let after = trial(&step_b, &with, id, after_a, &slot.locks);
+            match (without, &after) {
+                (None, None) => false,
+                (Some(out0), Some(out1)) => match replaced_word(&step_b) {
+                    Some((category, from)) if is_word_replacement(&step_a) => {
+                        replace_targets(&scratch.state.characteristics.rules_text, category, from)
+                            != replace_targets(
+                                &after_a.state.characteristics.rules_text,
+                                category,
+                                from,
+                            )
+                    }
+                    _ => !same_output(
+                        (&scratch.state, &out0.state, &after_a.state, &out1.state),
+                        declared_pt_adjustment(&step_b, scratch),
+                        declared_pt_adjustment(&step_b, after_a),
+                    ),
+                },
+                _ => true,
+            }
+        };
+        // A source's controller can change a selector on a candidate A did not modify.
+        if let Some((_, source)) = generator(&step_b)
+            && let Some(changed) = changes.get(&source)
+            && changed.state.controller != self.board.slots[&source].scratch.state.controller
+        {
+            return self
+                .board
+                .slots
+                .iter()
+                .any(|(&id, slot)| differs(id, changes.get(&id).unwrap_or(&slot.scratch)));
+        }
+        changes.iter().any(|(&id, after)| differs(id, after))
     }
 }
 
-/// The dependency relation as computed before #190 FP-147, every cell eagerly, kept as the
-/// reference the lazy [`Relation`] is tested against (REQ-LAYER-005: no result changes).
+/// Eager single-object reference for the lazy relation. Includes the direct existence test
+/// from #242, even when the selector does not match.
 #[cfg(test)]
 fn dependencies_reference(
     steps: &[Keyed<'_>],
@@ -352,6 +388,14 @@ fn dependencies_reference(
         for (i, &b) in remaining.iter().enumerate() {
             let step_b = &steps[b].1;
             if i == j || is_cda(step_a) != is_cda(step_b) {
+                continue;
+            }
+            if let Some((effect, source)) = generator(step_b)
+                && source == id
+                && env.generating_ability_exists(effect, id, Some(&scratch.state))
+                    != env.generating_ability_exists(effect, id, Some(&after_a.state))
+            {
+                deps[i][j] = true;
                 continue;
             }
             let with = trial(step_b, env, id, &after_a, locks);
@@ -411,8 +455,21 @@ pub(super) fn relation_probe(
     let remaining: Vec<usize> = (0..steps.len()).collect();
     let n = remaining.len();
     let reference = dependencies_reference(&steps, &remaining, env, id, scratch, locks);
-    let forward = Relation::new(&steps, &remaining, env, id, scratch, locks).matrix();
-    let mut lazy = Relation::new(&steps, &remaining, env, id, scratch, locks);
+    let slots = BTreeMap::from([(
+        id,
+        super::board::Slot {
+            on_battlefield: true,
+            scratch: scratch.clone(),
+            locks: locks.clone(),
+            record: Vec::new(),
+        },
+    )]);
+    let steps: Vec<_> = steps
+        .into_iter()
+        .map(|step| (step, matches!(step.1, Step::Counter(..)).then_some(id)))
+        .collect();
+    let forward = Relation::new(&steps, &remaining, env, &slots).matrix();
+    let mut lazy = Relation::new(&steps, &remaining, env, &slots);
     let mut backward = vec![vec![false; n]; n];
     for i in (0..n).rev() {
         for j in (0..n).rev() {
@@ -420,7 +477,7 @@ pub(super) fn relation_probe(
         }
     }
     let candidate = {
-        let mut fresh = Relation::new(&steps, &remaining, env, id, scratch, locks);
+        let mut fresh = Relation::new(&steps, &remaining, env, &slots);
         (0..n).find(|&i| fresh.independent(i))
     };
     let reference_candidate = (0..n).find(|&i| !reference[i].iter().any(|&d| d));

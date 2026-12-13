@@ -202,13 +202,9 @@ pub trait LayerEnvironment {
     /// for a linked part, which follows its anchor, CR 613.6).
     ///
     /// `source_view` is `Some` whenever `source` is an object of the evaluation's universe
-    /// (layer-major evaluation, REQ-LAYER-001): when `source` is the object being evaluated, its
-    /// state so far (in the dependency trial, the trial state); when it is another object, that
-    /// object evaluated through the end of the effect's own layer without the effect (an effect
-    /// never depends on itself, CR 613.8a), every earlier layer complete, one level deep (inside
-    /// that evaluation the existence of effects of yet other sources is asked with their
-    /// start-of-layer state). It is `None` only when `source` is not in the universe (it has no
-    /// base). Default: `true` (existence is not modelled).
+    /// (layer-major evaluation, REQ-LAYER-001). Every source is viewed at the same point in
+    /// the board-wide order, including the changes of a trial step in a dependency test.
+    /// Only sources outside the universe have no view. Default: `true`.
     ///
     /// CR 613.8a, 611.3, 113.6: an effect of a static ability exists only while its generating
     /// ability does, so an effect whose ability has been removed does not apply, and removing it
@@ -226,8 +222,7 @@ pub trait LayerEnvironment {
 
     /// The state of `source`, the source of the static `effect`, when `source` is another object
     /// of the evaluation's universe than the object being evaluated: the view the board pass
-    /// also hands to [`Self::generating_ability_exists`] (that object evaluated through the end
-    /// of the effect's own layer without the effect, every earlier layer complete). `None` when
+    /// also hands to [`Self::generating_ability_exists`] at this point in the layer. `None` when
     /// no such view exists (the source is not in the universe). Default: `None`.
     ///
     /// Answered by the evaluator's own board pass (REQ-LAYER-001); a caller's environment is
@@ -1060,6 +1055,30 @@ mod static_controller_tests {
         }
     }
 
+    // REQ-LAYER-002, #251: the only thing that changes the selector's match on A1
+    // and A2 is the controller of S. At the time the selector applies S runs under P2,
+    // so the static changes both S and A2 to P1 in one step, even if S sorts first.
+    #[test]
+    fn req_layer_002_control_changes_reselect_other_objects_atomically() {
+        for t in [3, 7] {
+            let mut change = anthem(S, printed());
+            change.layer = Layer::L2;
+            change.modification = LayerModification::SetController(P1);
+            let effects = registry(change, Some(t));
+            let board = evaluate_all(&effects, &Board).unwrap();
+            for id in [S, A1, A2] {
+                let (state, record) = evaluate_with_order(&effects, &Board, id).unwrap();
+                assert_eq!(board[&id], state);
+                assert_eq!(state.controller, Some(P1));
+                assert_eq!(
+                    record.steps[0].item,
+                    crate::layers::OrderItem::Effect(STEAL)
+                );
+                assert_eq!(record.steps[1].applied, id != A1);
+            }
+        }
+    }
+
     // REQ-LAYER-001; CR 613.1b, 613.7: one cache kept across the control change and its end
     // agrees with the uncached evaluator at every step.
     #[test]
@@ -1085,8 +1104,7 @@ mod static_controller_tests {
     // REQ-LAYER-002; CR 109.5, 611.3a: a static on P2's artifact A2 registered with a stale
     // controller (P1) applies for A2's evaluated controller (P2) to every candidate, A2 itself
     // included and S and A1 (P1's) excluded. A second layer-4 static on S (adding a subtype
-    // only) makes the board evaluate S as a foreign source in the same layer, so the nested
-    // source evaluation reads A2's start-of-layer state.
+    // only) exercises both source views within the same dependency trial.
     #[test]
     fn req_layer_002_two_foreign_sources_in_one_layer() {
         let mut on_s = anthem(S, printed());

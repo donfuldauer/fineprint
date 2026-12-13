@@ -27,7 +27,7 @@
 //! only objects with a base (an object without one is absent; it is an error only for the object
 //! asked for, or for any listed object in [`evaluate_all`], the first by ascending id). Objects
 //! are always processed by ascending [`ObjectId`], each with its own scratch state and lock-in
-//! record, and read each other only through start-of-layer snapshots, so results never depend on
+//! record, and all see the same board before each step. Results are independent of
 //! the order or duplicates of `env.objects()` and `evaluate(id) == evaluate_all()[id]`. At the
 //! start of layer 7a every object after layers 1-6 is frozen into an [`EvaluatedView`] handed to
 //! [`LayerEnvironment::eval_value_with_view`] for each non-literal power or toughness (CR 604.3,
@@ -35,11 +35,9 @@
 //! abilities after layers 3-6; power and toughness in it are those after layer 6 (a CDA never
 //! reads another CDA's result: no recursion). A literal power or toughness never reaches the
 //! environment. [`LayerEnvironment::generating_ability_exists`] gets `Some` source view for
-//! every source in the universe: the object under evaluation its state so far; another object
-//! its state through the end of the effect's own layer without the effect (CR 613.8a), one level
-//! deep (inside, other sources are judged on their start-of-layer state). The dependency trial
-//! (CR 613.8a) is still judged on the object under evaluation only, and a selector
-//! ([`LayerEnvironment::matches`]) sees only [`MatchContext::candidate_view`].
+//! every source in the universe, at the current step in the layer. A dependency trial
+//! (CR 613.8a) includes every change on the board made by the trial step, including changes
+//! to the existence of a generating ability independent of its selector's matches.
 //!
 //! **Ordering within a layer** (REQ-LAYER-002, SRS 6.2). In layers 2-6, effects from
 //! characteristic-defining abilities apply first (CR 613.3); layer 7a holds only those
