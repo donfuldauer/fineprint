@@ -162,6 +162,7 @@ fn view_facade_version_counts_accepted_answers_and_concede() {
         assert_eq!(version_of(e.as_ref(), s), 0);
         let mut g = Gen::new(seed);
         let mut log = Vec::new();
+        let mut knowledge = FacadeKnowledge::default();
         for k in 1..=12u64 {
             let req = pending(e.as_ref(), s).expect("pending");
             // A refused answer: a stale request id, and the wrong player.
@@ -190,10 +191,12 @@ fn view_facade_version_counts_accepted_answers_and_concede() {
                 k - 1,
                 "view calls change nothing"
             );
+            let hand = FacadeKnowledge::hand(e.as_ref(), s, &req);
             random_step(e.as_mut(), s, &mut g, &mut log).expect("a step");
+            knowledge.accepted(&req, &hand, &log.last().expect("accepted answer").response);
             assert_eq!(version_of(e.as_ref(), s), k);
         }
-        check_facade(e.as_ref(), s, &defs, "before concede");
+        check_facade(e.as_ref(), s, &defs, &mut knowledge, "before concede");
         let who = facade_players(e.as_ref(), s)[usize::from(seed % 2 == 0)];
         let r = e.concede(s, who).expect("concede");
         assert!(r.game_over.is_some());
@@ -204,7 +207,7 @@ fn view_facade_version_counts_accepted_answers_and_concede() {
             13,
             "a refused concede changes nothing"
         );
-        check_facade(e.as_ref(), s, &defs, "after concede");
+        check_facade(e.as_ref(), s, &defs, &mut knowledge, "after concede");
         let omni = parse(
             &e.get_omniscient_state(s)
                 .expect("omni")
@@ -231,14 +234,19 @@ fn view_facade_version_on_timeouts() {
             .expect("create_match");
         let mut g = Gen::new(11);
         let mut log = Vec::new();
+        let mut knowledge = FacadeKnowledge::default();
         for _ in 0..5 {
+            let req = pending(e.as_ref(), s).expect("pending");
+            let hand = FacadeKnowledge::hand(e.as_ref(), s, &req);
             random_step(e.as_mut(), s, &mut g, &mut log).expect("step");
+            knowledge.accepted(&req, &hand, &log.last().expect("accepted answer").response);
         }
         let mut last = version_of(e.as_ref(), s);
         for _ in 0..6 {
             let Some(req) = pending(e.as_ref(), s) else {
                 break;
             };
+            let hand = FacadeKnowledge::hand(e.as_ref(), s, &req);
             let r = e.submit_timeout(s, req.chooser).expect("submit_timeout");
             let now = version_of(e.as_ref(), s);
             assert!(
@@ -249,8 +257,11 @@ fn view_facade_version_on_timeouts() {
                 assert!(r.game_over.is_some(), "GAME_LOSS ends the game");
                 assert_eq!(now, last + 1, "the timeout loss adds one");
             }
+            if policy != TimeoutPolicy::GameLoss {
+                knowledge.accepted(&req, &hand, &req.default_on_timeout);
+            }
             last = now;
-            check_facade(e.as_ref(), s, &defs, "after timeout");
+            check_facade(e.as_ref(), s, &defs, &mut knowledge, "after timeout");
             if r.game_over.is_some() {
                 break;
             }
