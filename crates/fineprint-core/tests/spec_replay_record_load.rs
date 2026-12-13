@@ -484,7 +484,7 @@ fn req_api_005_cards_registered_before_wrapping() {
 #[test]
 fn req_api_005_register_card_database_is_tracked() {
     let mut rec = ReplayRecorder::new(RulesEngine::new());
-    let report = rec.register_card_database(CardDatabaseArtifact {
+    let report = rec.register_card_database(CardDatabaseArtifact::InMemory {
         database_version: "test-db-1".to_string(),
         cards: library(),
     });

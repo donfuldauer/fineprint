@@ -271,7 +271,7 @@ fn database_refresh_revokes_stale_override() {
         1
     );
     d.source.oracle_text_hash = "2".repeat(64);
-    let report = e.register_card_database(crate::api::CardDatabaseArtifact {
+    let report = e.register_card_database(crate::api::CardDatabaseArtifact::InMemory {
         database_version: "next".into(),
         cards: vec![d.seal().unwrap()],
     });

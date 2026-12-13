@@ -233,7 +233,7 @@ fn req_api_005_recorder_definitions() {
     let mut rec = ReplayRecorder::new(RulesEngine::new());
     let mut cards = defs();
     cards.push(changed(GREEN));
-    let report = rec.register_card_database(CardDatabaseArtifact {
+    let report = rec.register_card_database(CardDatabaseArtifact::InMemory {
         database_version: "v1".to_owned(),
         cards,
     });
