@@ -18,6 +18,44 @@ use fineprint_dsl::ability::{ActivatedAbilityAST, ActivationLimit, CostAST, Even
 use fineprint_dsl::expr::{ValueExpressionAST, Zone};
 
 impl World {
+    fn reduction_steps(stages: &CostStages) -> Vec<ReductionStep> {
+        stages
+            .reductions
+            .iter()
+            .map(|r| ReductionStep {
+                id: r.id,
+                hybrid_halves: vec![],
+            })
+            .collect()
+    }
+    /// Preview the same adjusted cost used at payment. In particular, a second
+    /// mana cost cannot reuse the first payment's mana, and reductions apply
+    /// before deciding whether a spell should appear in the priority menu.
+    pub(super) fn affordable(&self, req: &CastRequest, pool: &ManaPool) -> bool {
+        let proposal = Proposal {
+            costs: CostChoice {
+                x: Some(0),
+                ..CostChoice::default()
+            },
+            ..Proposal::default()
+        };
+        let basis = self.cost_basis(req, req.object, &proposal);
+        let extra = self.additional_cost_bases(req, req.object, &proposal);
+        let stages = self.play.rules.cost_stages(req.caster);
+        let Ok(total) =
+            determine_total_cost(&basis, &extra, &stages, &Self::reduction_steps(&stages))
+        else {
+            return false;
+        };
+        let ManaPart::Payable(cost) = total.mana() else {
+            return false;
+        };
+        let purpose = match req.kind {
+            CastKind::Spell { .. } => "spell",
+            CastKind::Ability { .. } => "ability",
+        };
+        crate::mana::plan_payment(pool, cost, &SpendPurpose::new([purpose])).is_some()
+    }
     pub(super) fn facts(
         &self,
         p: PlayerId,
@@ -160,15 +198,7 @@ impl ActivateState for World {
         &self.play.costs
     }
     fn reduction_order(&self, _: &CastRequest, _: ObjectId, _: &Proposal) -> Vec<ReductionStep> {
-        self.play
-            .costs
-            .reductions
-            .iter()
-            .map(|r| ReductionStep {
-                id: r.id,
-                hybrid_halves: vec![],
-            })
-            .collect()
+        Self::reduction_steps(&self.play.costs)
     }
     fn base_history(&self, req: &CastRequest, _: ObjectId, prop: &Proposal) -> SpellHistory {
         SpellHistory {
