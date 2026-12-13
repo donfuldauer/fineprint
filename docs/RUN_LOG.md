@@ -892,3 +892,11 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | 13-toolchain | #267 FP-176 | task-executor | Codex | 1 | done | 26 Python tests passed, simulated failure returned 1, YAML and diff checks passed | req-coverage runs the scanner suite |
 | 13-toolchain | #267 FP-176 | work-verifier | Codex | 1 | pass | 26 tests and failing-case check, guard and paths passed | 7135637 |
 | 13-toolchain | #267 PR #349 | Orchestrator | Codex | 1 | merged | Required checks green | 2b61c80 |
+| 12-api | #292 FP-182 and #215 FP-159 | task-executor | Codex | 1 | done | CR-026 and CR-027 | Contracts only |
+| 12-api | #351 | work-verifier | Codex | 1 | pass | 51 tests passed, types.rs 100%, clippy, fmt and guards clean | 4a9ce7a |
+| 12-api | #351 | Orchestrator | Codex | 1 | merged | Required CI green | f4ede70 |
+| 12-api | #334 FP-193 and #338 FP-196 | task-executor | Codex | 1 | done | 211 targeted tests and 9 API action tests passed | Scripted land, spell, activation, combat and restore |
+| 12-api | #339 FP-197 | task-executor | Codex | 1 | done | 43 view tests passed | Tracked values and ordered choices |
+| 13-toolchain | #91–97 FP-089–095 | task-executor | Codex | 1 | done | 172 ingest tests passed, grammar files 83.05–98.04% lines | Targeting citation indexed after CI finding, 1943 matched |
+| 12-api | #86 and #334 | work-verifier | Codex | 1 | fail | Registration rejected effect-bearing spells, sandbox marks failed on noncreatures | Reproduced with integration probes |
+| 12-api | #86 and #334 | task-executor | Codex | 2 | testing | Live resolver for smoke, separate raw sandbox damage edits | Integrated reruns pending |
