@@ -17,7 +17,7 @@ use fineprint_dsl::lint::{
 };
 use fineprint_dsl::text::TextToken;
 
-const FAMILIES: [&str; 7] = [
+const FAMILIES: [&str; 8] = [
     "creatures",
     "lands",
     "keywords",
@@ -25,6 +25,7 @@ const FAMILIES: [&str; 7] = [
     "auras",
     "equipment",
     "layers",
+    "demo",
 ];
 
 const W: u8 = 1;
@@ -33,9 +34,17 @@ const B: u8 = 4;
 const R: u8 = 8;
 const G: u8 = 16;
 
-/// Hand-written expectations: (cardDefId, mana value, face colors, color identity), one face each.
+/// Hand-written expectations: (cardDefId, mana value, face colors, color identity), first face (the modal back is checked separately).
 /// Lands have no cost and no color; a colored mana land's identity is its produced color.
-const EXPECTED: [(&str, u32, u8, u8); 43] = [
+const EXPECTED: [(&str, u32, u8, u8); 51] = [
+    ("test.basic_island", 0, 0, 0),
+    ("test.basic_mountain", 0, 0, 0),
+    ("test.basic_plains", 0, 0, 0),
+    ("test.modal_guard", 1, R, R | W),
+    ("test.drone_token", 0, 0, 0),
+    ("test.drone_builder", 2, G, G),
+    ("test.lore_draw", 2, U, U),
+    ("test.counter_or_draw", 2, U, U),
     ("test.vanilla_white_1_1", 1, W, W),
     ("test.vanilla_blue_1_3", 2, U, U),
     ("test.vanilla_black_2_1", 2, B, B),
@@ -94,7 +103,7 @@ fn mask(bits: u8) -> ColorBitmask {
     ColorBitmask::new(bits).expect("bits <= 31")
 }
 
-/// REQ-TEST-001: at least 30 cards, and each of the seven families is non-empty.
+/// REQ-TEST-001: at least 30 cards, and each family is non-empty.
 #[test]
 fn req_test_001_library_has_at_least_30_cards_and_each_family() {
     let cards = card_library::load_all();
@@ -140,12 +149,25 @@ fn req_ing_009_every_card_is_lint_clean() {
             .iter()
             .find(|e| e.0 == card.def.card_def_id)
             .expect("table entry");
+        let mut faces = vec![SourceFaceCharacteristics {
+            mana_value: Some(*mv),
+            colors: Some(mask(*colors)),
+        }];
+        if card.def.card_def_id == "test.modal_guard" {
+            faces.push(SourceFaceCharacteristics {
+                mana_value: Some(3),
+                colors: Some(mask(W)),
+            });
+        }
+        assert_eq!(
+            faces.len(),
+            card.def.faces.len(),
+            "{}",
+            card.def.card_def_id
+        );
         let ctx = LintContext {
             source: Some(SourceCharacteristics {
-                faces: vec![SourceFaceCharacteristics {
-                    mana_value: Some(*mv),
-                    colors: Some(mask(*colors)),
-                }],
+                faces,
                 // For the five colored lands the source comparison would add a second
                 // warning of the same limitation; their identity is asserted directly below.
                 color_identity: (!COLORED_LANDS.contains(&card.def.card_def_id.as_str()))
