@@ -735,3 +735,30 @@ The engine continues to perform no file I/O.
 
 Consumers affected: registration, replay recorder, support reports, artifact writer,
 bindings and their tests. Ban lists remain external versioned format data.
+
+## CR-029 — Facade domain events and shared answer codec (REQ-NET-004, REQ-API-005)
+
+Requested by #341 and #343. Additive for callers. Implementors and consumers constructing
+or exhaustively matching public event types need an update.
+
+Add `StepResult.domain_events: Vec<EngineDomainEvent>`, projected for the authenticated
+acting seat on submit, timeout and concession. The host selects a viewer for broadcast
+with `IRulesEngine::get_domain_events(session: MatchSessionId, viewer: Viewer) ->
+Result<Vec<EngineDomainEvent>, ApiError>`. This returns only the most recent successful
+step, or the opening delta for a new match. Project against that same committed view.
+A host-issued action without an acting seat returns the spectator projection. Keep the
+existing trusted `events` and `pending` fields for server-side consumers only. Never
+serialize them to players via a binding. Unknown or hidden object IDs are withheld.
+New domain event variants cover choices, zone changes, spells, abilities, stack
+resolution, combat, life, counters, and disclosures alongside the CR-022 events.
+Derived deltas are excluded from hashes, save files and replays.
+
+Apply CR-023 with a single answer schema and conversions. Keep legacy session field
+names in snake_case and replay fields in camelCase, including their distinct strict
+decoders. No version bump, session migration or change to existing replay hashes.
+Replay exports include the hashes of definitions instantiated during play.
+
+Why: trusted executed batches expose private identities and omit actions outside the
+event bus. A single acting-seat stream cannot safely serve every recipient. Two
+separately maintained answer schemas can drift when the choice protocol grows.
+Consumers: RulesEngine, ReplayRecorder, native and browser bindings, player clients.
