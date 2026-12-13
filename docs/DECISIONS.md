@@ -16469,6 +16469,7 @@ library. The line limit bounds memory even with no newline. The published Cargo 
 
 **Alternatives.** A system gzip process adds a platform prerequisite. Rewriting the download as
 a JSON array would change the recorded source bytes and require extra storage.
+
 ## #90 FP-088 — Keyword binding and cross-check
 
 **Decision.** Bind tokenized keyword lines to DSL keyword instances in ingest. Use the
