@@ -547,6 +547,33 @@ jobs:
             target
           key: ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-differential-${{ hashFiles('Cargo.lock') }}
 
+  web-demo:
+    name: web-demo (Chromium, Firefox, WebKit)
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4.2.2
+        if: needs.changes.outputs.code == 'true'
+      - name: Build the browser package and synthetic demo
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --locked --version 0.2.130
+          npm ci --ignore-scripts --prefix bindings/wasm-js
+          npm run build --prefix bindings/wasm-js
+          cargo xtask demo-db
+      - name: Compare games with Rust and exercise the human controls
+        if: needs.changes.outputs.code == 'true'
+        working-directory: clients/web
+        run: |
+          npm ci --ignore-scripts
+          npm run demo
+          npm run build
+          npm run parity
+          npx --no-install playwright install --with-deps chromium firefox webkit
+          npm test
+
   bench:
     name: bench (ubuntu-latest)
     needs: changes
@@ -663,7 +690,7 @@ jobs:
     # run opens or comments on the `ci:main-broken` issue, and a passing run closes it, so a
     # Windows- or macOS-only break that the pull-request tier did not run is fixed first
     # (docs/DECISIONS.md "CI — PR tiers").
-    needs: [changes, c-abi, fmt, clippy, test, pzl, guards, req-coverage, differential, bench, wasm]
+    needs: [changes, c-abi, fmt, clippy, test, pzl, guards, req-coverage, differential, bench, wasm, web-demo]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5

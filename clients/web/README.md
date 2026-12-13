@@ -1,0 +1,34 @@
+# Fine Print web table
+
+The Vite app uses the local `@fineprint/wasm` npm package. Build from the repository root with Node 24, npm and the repository's Rust toolchain.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --locked --version 0.2.130
+npm ci --ignore-scripts --prefix bindings/wasm-js
+npm run build --prefix bindings/wasm-js
+cargo xtask demo-db
+cd clients/web
+npm ci --ignore-scripts
+npm run demo
+npm run build
+npm run preview
+```
+
+Choose a format and assign each seat to a human or bot. The engine supplies the format names and player counts. The synthetic decks do not use an external ban list. A single human sees their own hand. Games with multiple humans pause behind a handoff screen whenever the chooser changes. Pass the device before pressing **Show my hand**. Bot-only matches show a spectator view and run at high speed by default. Use **Watch turns** to slow playback.
+
+This is a trusted local table. Redaction protects what appears on screen. Anyone with developer access to the host device can inspect the engine's memory. The match log keeps the most recent 80 entries on screen and uses generic labels for private decisions. The final result includes the state hash.
+
+**Import a collection** accepts an unsigned client-built `.fpdb` and a corresponding JSON file with `decks` containing one or more objects with `name`, `description` and `deck`. A deck has `main` and `sideboard` arrays of `{cardDefId,count}` entries. Use the generated `target/demo/decks.json` from the repository root as a sample. The optional `cards` map provides display names and descriptions by definition ID. Client files remain in browser memory. Keep them outside the public assets and repository.
+
+## Verification
+
+From `clients/web`, after the build above, run:
+
+```sh
+npm run parity
+npx --no-install playwright install --with-deps chromium firefox webkit
+npm test
+```
+
+The native example drives a full seeded bot match through the shared Rust binding and records its final hash, decision count and outcome in `target/parity.json`. Playwright drives the built web app against those expectations, tests private decisions across the engine's advertised formats, plays each seat against a bot, and imports both malformed and valid databases. All demo definitions are synthetic.
