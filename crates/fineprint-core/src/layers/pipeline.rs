@@ -669,7 +669,7 @@ const BASIC_LAND_MANA: [(&str, &str); 5] = [
 /// CR 305.6, 305.7: derive these from the final land types after layer 4, so
 /// adding a type twice grants one ability and losing a type loses that ability.
 /// This precedes the ability grants and removals of layer 6 (CR 613.1f).
-pub(super) fn intrinsic_mana(c: &mut Characteristics) {
+pub(crate) fn intrinsic_mana(c: &mut Characteristics) {
     if !c.card_types.contains("Land") {
         return;
     }

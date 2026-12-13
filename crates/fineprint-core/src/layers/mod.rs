@@ -173,6 +173,7 @@ mod facedown;
 mod lockin;
 mod ordering;
 mod pipeline;
+pub(crate) use pipeline::intrinsic_mana;
 mod post;
 mod provider;
 mod registry;
