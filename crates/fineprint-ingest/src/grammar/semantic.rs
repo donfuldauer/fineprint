@@ -11,9 +11,15 @@ use serde_json::{Value, json};
 
 #[derive(pest_derive::Parser)]
 #[grammar = "grammar/core.pest"]
-struct Core;
+#[grammar = "grammar/targets.pest"]
+#[grammar = "grammar/triggers.pest"]
+#[grammar = "grammar/activated.pest"]
+#[grammar = "grammar/static.pest"]
+#[grammar = "grammar/replacement.pest"]
+#[grammar = "grammar/modal.pest"]
+pub(super) struct Core;
 
-fn quantity(s: &str) -> Option<u32> {
+pub(super) fn quantity(s: &str) -> Option<u32> {
     match s {
         "a" | "an" | "one" => Some(1),
         "two" => Some(2),
@@ -30,49 +36,27 @@ fn quantity(s: &str) -> Option<u32> {
 }
 
 fn literal(p: Pair<'_, Rule>) -> Option<Value> {
+    if p.as_str() == "x" {
+        return Some(json!("X"));
+    }
     Some(json!({"LITERAL":quantity(p.as_str())?}))
-}
-
-fn card_type(name: &str) -> Value {
-    json!({"pred":"HAS_CARD_TYPE", "value":{"name":name}})
 }
 
 /// Accumulate target slots in instruction order. Reuse the same reference
 /// constructor for player selectors, object selectors and event subjects.
 #[derive(Default)]
-struct Targets(Vec<Value>);
+pub(super) struct Targets(pub(super) Vec<Value>);
 
 impl Targets {
-    // CR 115.2, 115.4, 109.2. A player is not in a zone. Restrict just the
-    // object arm of the mixed selector to permanents.
-    fn reference(&mut self, target: &str) -> Option<Value> {
-        let mut selector = match target {
-            "~" => return Some(json!({"ref":"SELF"})),
-            "target player" => json!({"pred":"IS_PLAYER"}),
-            "target creature" => json!({"pred":"IS_CREATURE"}),
-            "target permanent" => json!({"pred":"IS_PERMANENT"}),
-            "target land" => card_type("Land"),
-            "target artifact" => card_type("Artifact"),
-            "target enchantment" => card_type("Enchantment"),
-            "target planeswalker" => card_type("Planeswalker"),
-            "target battle" => card_type("Battle"),
-            "any target" => json!({"op":"OR", "conditions":[
-                {"pred":"IS_PLAYER"}, {"op":"AND","conditions":[{"pred":"IS_PERMANENT"},
-                {"op":"OR","conditions":[{"pred":"IS_CREATURE"}, card_type("Planeswalker"), card_type("Battle")]}]}
-            ]}),
-            _ => return None,
-        };
-        if !matches!(target, "target player" | "any target") {
-            selector["zones"] = json!(["BATTLEFIELD"]);
-        }
-        let slot = self.0.len();
-        self.0
-            .push(json!({"slot":slot,"selector":selector,"min":1,"max":1}));
-        Some(json!({"ref":"TARGET","slot":slot}))
-    }
-
-    fn instruction(&mut self, vocab: &RulesVocabulary, pair: Pair<'_, Rule>) -> Option<Value> {
+    pub(super) fn instruction(
+        &mut self,
+        vocab: &RulesVocabulary,
+        pair: Pair<'_, Rule>,
+    ) -> Option<Value> {
         let rule = pair.as_rule();
+        if rule == Rule::prevent_turn {
+            return super::replacement::shield(pair, self);
+        }
         let mut parts = pair.into_inner().peekable();
         Some(match rule {
             Rule::draw | Rule::life => {
@@ -120,7 +104,7 @@ impl Targets {
                 let affected = self.reference(parts.next()?.as_str())?;
                 let power = parts.next()?.as_str().parse::<i32>().ok()?;
                 let toughness = parts.next()?.as_str().parse::<i32>().ok()?;
-                json!({"op":"CREATE_CONTINUOUS_EFFECT","duration":{"kind":"UNTIL_END_OF_TURN"},
+                json!({"op":"CREATE_CONTINUOUS_EFFECT","duration":super::modal::duration(parts.next()?)?,
                     "effects":[{"type":"CHAR","layer":"7c","affected":affected,
                         "modification":{"op":"MODIFY_PT","power":power,"toughness":toughness}}]})
             }
@@ -178,19 +162,59 @@ pub(super) fn compile(
     }
     let mut targets = Targets::default();
     let mut effect = Vec::new();
-    for pair in line.into_inner() {
+    let mut fields = line.into_inner();
+    let first = fields.next()?;
+    let body = match first.as_rule() {
+        Rule::choose_word => {
+            // The general choice instruction has no wire opcode yet. Preserve
+            // its typed choice and key, gated on an explicit native binding.
+            let mut choice = super::replacement::choice(first.as_str())?;
+            choice.as_object_mut()?.remove("op");
+            envelope["effect"] = json!([{"op":"NATIVE_EFFECT","id":"native.choice.store",
+                "version":1,"params":choice}]);
+            return serde_json::from_value(envelope).ok();
+        }
+        Rule::optional_pair => {
+            let actions = first
+                .into_inner()
+                .map(|p| targets.instruction(vocab, p))
+                .collect::<Option<Vec<_>>>()?;
+            if !targets.0.is_empty() {
+                return None;
+            }
+            envelope["effect"] = json!([{"op":"MAY","player":{"ref":"CONTROLLER"},"body":actions}]);
+            return serde_json::from_value(envelope).ok();
+        }
+        Rule::replacement => {
+            super::replacement::apply(first, &mut envelope, vocab)?;
+            return serde_json::from_value(envelope).ok();
+        }
+        Rule::static_ability => {
+            super::statics::apply(first, id, &mut envelope)?;
+            return serde_json::from_value(envelope).ok();
+        }
+        Rule::activated => super::activated::activation(first, &mut envelope)?,
+        Rule::trigger => {
+            super::trigger::apply(first, &mut envelope)?;
+            fields.next()?
+        }
+        _ => first,
+    };
+    if body.as_rule() == Rule::add_mana {
+        return serde_json::from_value(envelope).ok();
+    }
+    for pair in body.into_inner() {
         match pair.as_rule() {
-            Rule::EOI => break,
-            Rule::trigger => {
-                let kind = match pair.into_inner().next()?.as_rule() {
-                    Rule::enters => "ENTERS",
-                    Rule::dies => "DIES",
-                    _ => return None,
-                };
-                envelope["kind"] = json!("TRIGGERED");
-                envelope["functionsIn"] = json!(["BATTLEFIELD"]);
-                envelope["trigger"] =
-                    json!({"mode":"EVENT","event":{"kind":kind,"subject":{"ref":"SELF"}}});
+            Rule::delayed => {
+                let mut nested = Targets::default();
+                let body = nested.instruction(vocab, pair.into_inner().next()?)?;
+                // Targets chosen at trigger time cannot be hoisted onto this spell.
+                if !nested.0.is_empty() {
+                    return None;
+                }
+                effect.push(json!({"op":"CREATE_DELAYED_TRIGGER","oneShot":true,
+                    "trigger":{"mode":"PHASE_STEP","step":"END","whose":{"players":"ALL_PLAYERS"}},
+                    "effect":[body]}));
             }
             _ => effect.push(targets.instruction(vocab, pair)?),
         }

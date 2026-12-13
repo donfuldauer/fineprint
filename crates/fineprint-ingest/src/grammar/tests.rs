@@ -82,7 +82,7 @@ fn partial_lines_are_not_effects() {
         "When this creature dies, draw a card, then fold.",
         "Create a 1/2 red Nontype creature token.",
         "Create an Invented token.",
-        "Choose one —\n• Draw a card.\n• Destroy target land.",
+        "Choose one —\n• Draw a card.\n• Destroy an unknown target.",
         "I — You gain 2 life.",
         "Destroy target creature if it is red.",
         "Draw 4294967296 cards.",
@@ -156,4 +156,287 @@ fn random_inputs_round_trip_or_retain_residue() {
             }
         }
     }
+}
+
+fn snapshot(text: &str) -> Value {
+    let card = parse(text);
+    assert!(card.fully_parsed(), "{text}: {:?}", card.abilities);
+    serde_json::to_value(&card.abilities[0][0].ast[0]).unwrap()
+}
+
+fn reject(lines: &[&str]) {
+    for text in lines {
+        let card = parse(text);
+        assert!(!card.fully_parsed(), "{text}");
+        assert!(!card.abilities[0][0].residue.is_empty());
+    }
+}
+
+/// REQ-ING-006: exact targeting cardinality, type, controller and set semantics.
+#[test]
+fn selection_snapshots() {
+    let bounded = snapshot("Exile up to two target nonland permanents an opponent controls.");
+    assert_eq!(
+        bounded["targets"],
+        json!([{"slot":0,"min":0,"max":2,"selector":{
+        "zones":["BATTLEFIELD"],"op":"AND","conditions":[{"pred":"IS_PERMANENT"},
+        {"op":"NOT","condition":{"pred":"HAS_CARD_TYPE","value":{"name":"Land"}}},
+        {"pred":"CONTROLLED_BY","player":{"ref":"EACH_OPPONENT"}}]}}])
+    );
+    let other = snapshot("Destroy another target tapped creature you control.");
+    assert_eq!(
+        other["targets"][0]["selector"]["conditions"],
+        json!([
+        {"pred":"IS_CREATURE"},{"pred":"TAPPED"},{"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}},
+        {"op":"NOT","condition":{"pred":"SAME_AS","ref":"SELF"}}])
+    );
+    for text in ["Destroy each artifact.", "Destroy all artifacts."] {
+        let mass = snapshot(text);
+        assert!(mass.get("targets").is_none());
+        assert_eq!(
+            mass["effect"][0]["objects"],
+            json!({"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}})
+        );
+    }
+    assert_eq!(
+        snapshot("Each opponent loses 1 life.")["effect"][0]["player"],
+        json!({"ref":"EACH_OPPONENT"})
+    );
+    assert_eq!(
+        snapshot("Each player draws a card.")["effect"][0]["player"],
+        json!({"players":"ALL_PLAYERS"})
+    );
+    reject(&[
+        "Destroy each.",
+        "Destroy up to zero target creature.",
+        "Exile another creature.",
+        "Destroy up to 0 target lands.",
+        "Destroy target creature you own.",
+    ]);
+}
+
+/// REQ-ING-006: intervening conditions, event grouping and one-shot scheduling.
+#[test]
+fn trigger_snapshots() {
+    let grouped = snapshot("Whenever one or more other creatures you control die, draw a card.");
+    assert_eq!(
+        grouped["trigger"],
+        json!({"mode":"EVENT","event":{"kind":"DIES","batch":"ONE_OR_MORE",
+        "subject":{"op":"AND","conditions":[{"pred":"IS_CREATURE"},{"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}},
+        {"op":"NOT","condition":{"pred":"SAME_AS","ref":"SELF"}}]}}})
+    );
+    let beginning =
+        snapshot("At the beginning of your upkeep, if you control an artifact, you gain 2 life.");
+    assert_eq!(
+        beginning["trigger"],
+        json!({"mode":"PHASE_STEP","step":"UPKEEP","whose":{"ref":"CONTROLLER"}})
+    );
+    assert_eq!(
+        beginning["interveningIf"],
+        json!({"pred":"CONTROLS","selector":{"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}}})
+    );
+    assert_eq!(
+        snapshot("Whenever another creature enters, draw a card.")["trigger"]["event"]["kind"],
+        "ENTERS"
+    );
+    let delayed = snapshot("Draw a card. At the beginning of the next end step, you lose 2 life.");
+    assert_eq!(
+        delayed["effect"][1],
+        json!({"op":"CREATE_DELAYED_TRIGGER","oneShot":true,
+        "trigger":{"mode":"PHASE_STEP","step":"END","whose":{"players":"ALL_PLAYERS"}},
+        "effect":[{"op":"LOSE_LIFE","amount":{"LITERAL":2},"player":{"ref":"CONTROLLER"}}]})
+    );
+    reject(&[
+        "Whenever a creature dies, if unknown, draw two cards.",
+        "At the beginning of the next end step, exile target creature.",
+        "When this creature attacks unless it is red, draw two cards.",
+    ]);
+}
+
+/// REQ-ING-006: typed costs, timing, predicates, bounded activations, loyalty and mana.
+#[test]
+fn activated_snapshots() {
+    let a = snapshot(
+        "{1}{U}, {T}, Pay 2 life, Sacrifice another artifact: Draw two cards. Activate only as a sorcery. Activate only once each turn.",
+    );
+    assert_eq!(
+        a["cost"],
+        json!([{"cost":"PAY_MANA","mana":"{1}{U}"},{"cost":"TAP_SOURCE"},
+        {"cost":"PAY_LIFE","amount":{"LITERAL":2}},
+        {"cost":"SACRIFICE","selector":{"zones":["BATTLEFIELD"],"op":"AND","conditions":[
+            {"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}},{"op":"NOT","condition":{"pred":"SAME_AS","ref":"SELF"}}]},"count":{"LITERAL":1}}])
+    );
+    assert_eq!(a["limits"], json!([{"perTurn":1}]));
+    assert_eq!(a["timing"], "SORCERY");
+    let conditional = snapshot(
+        "Discard a card, Sacrifice this creature: You gain 3 life. Activate only if you control a land.",
+    );
+    assert_eq!(conditional["activateOnlyIf"]["pred"], "CONTROLS");
+    let loyalty = snapshot("−2: Exile target creature.");
+    assert_eq!(
+        loyalty["cost"],
+        json!([{"cost":"LOYALTY","delta":{"LITERAL":-2}}])
+    );
+    assert_eq!(loyalty["isLoyalty"], true);
+    let mana = parse("{T}: Add {G}.");
+    assert!(!mana.fully_parsed());
+    let parsed = &mana.abilities[0][0];
+    assert!(parsed.residue.is_empty());
+    assert_eq!(parsed.required_native, ["native.mana.add"]);
+    let node = serde_json::to_value(&parsed.ast[0]).unwrap();
+    assert_eq!(node["isManaAbility"], true);
+    assert_eq!(node["effect"][0]["params"]["mana"], "{G}");
+    reject(&[
+        "{invalid}: Draw a card.",
+        "{T}: Add {unknown}.",
+        "{T}: Draw a card. Activate twice.",
+        "{T}: Draw a card. Activate only as a sorcery. Activate only during combat.",
+    ]);
+}
+
+/// REQ-ING-006: static permissions, prohibitions, costs, grants and gating.
+#[test]
+fn static_snapshots() {
+    let rule = snapshot("This creature can’t attack.");
+    assert_eq!(
+        rule["effects"][0],
+        json!({"type":"RULE","kind":"ATTACK_RESTRICTION","attackers":{"ref":"SELF"},"rule":"CANT_ATTACK"})
+    );
+    assert_eq!(
+        snapshot("Creatures your opponents control can't block.")["effects"][0]["kind"],
+        "BLOCK_RESTRICTION"
+    );
+    assert_eq!(
+        snapshot("You may cast creature spells as though they had flash.")["effects"][0],
+        json!({"type":"RULE","kind":"TIMING_PERMISSION","action":"CAST","timing":"INSTANT",
+        "objects":{"zones":["STACK"],"pred":"IS_CREATURE"},"player":{"ref":"CONTROLLER"}})
+    );
+    let cost = snapshot("Artifact spells you cast cost {2} less to cast.");
+    assert_eq!(cost["effects"][0]["kind"], "COST_REDUCTION");
+    assert_eq!(cost["effects"][0]["genericAmount"], json!({"LITERAL":2}));
+    assert_eq!(
+        snapshot("Spells cost {1} more to cast.")["effects"][0]["kind"],
+        "COST_INCREASE"
+    );
+    let bonus = snapshot("As long as you control a land, other creatures you control get +1/+2.");
+    assert_eq!(bonus["condition"]["pred"], "CONTROLS");
+    assert_eq!(
+        bonus["effects"][0]["modification"],
+        json!({"op":"MODIFY_PT","power":1,"toughness":2})
+    );
+    let grant = snapshot("Creatures you control have first strike.");
+    assert_eq!(
+        grant["effects"][0]["modification"],
+        json!({"op":"ADD_ABILITY","ability":{"kind":"KEYWORD","abilityId":"f0a0.grant","keyword":"FIRST_STRIKE"}})
+    );
+    reject(&[
+        "Creatures you control have unknown.",
+        "This creature can't block unless it is tapped.",
+        "Spells cost {X} more to cast.",
+    ]);
+}
+
+/// REQ-ING-006: modifications keep event matching distinct from new instructions.
+#[test]
+fn replacement_snapshots() {
+    let redirect = snapshot("If a creature would die, exile it instead.");
+    assert_eq!(
+        redirect["match"],
+        json!({"event":"ZONE_CHANGE","filters":{"from":"BATTLEFIELD","to":"GRAVEYARD"},"affected":{"pred":"IS_CREATURE"}})
+    );
+    assert_eq!(
+        redirect["replaceWith"],
+        json!([{"op":"MODIFY_EVENT","set":{"to":"EXILE"}}])
+    );
+    let draw = snapshot("If you would draw a card, you gain 2 life instead.");
+    assert_eq!(
+        draw["replaceWith"],
+        json!([{"op":"INSTEAD","instructions":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":2}}]}])
+    );
+    let choice = snapshot("As this creature enters, choose a creature type.");
+    assert_eq!(
+        choice["replaceWith"],
+        json!([{"op":"CHOOSE","choice":{"chooser":{"ref":"CONTROLLER"},"kind":"CREATURE_TYPE"},"store":"chosenType"}])
+    );
+    assert_eq!(
+        snapshot("This creature enters with two +1/+1 counters on it.")["replaceWith"],
+        json!([{"op":"MODIFY_EVENT","set":{"counterCount":2,"counterKind":"+1/+1"}}])
+    );
+    assert_eq!(
+        snapshot("Prevent all damage that would be dealt to you.")["replaceWith"],
+        json!([{"op":"PREVENT"}])
+    );
+    let shield = snapshot(
+        "Prevent the next 3 combat damage that would be dealt to target creature this turn.",
+    );
+    assert_eq!(
+        shield["effect"][0],
+        json!({"op":"PREVENT","recipients":{"ref":"TARGET","slot":0},"combatOnly":true,
+        "amount":{"LITERAL":3},"duration":{"kind":"UNTIL_END_OF_TURN"}})
+    );
+    reject(&[
+        "If you would draw a card, exile target creature instead.",
+        "Prevent all damage that would be dealt to you next turn.",
+        "This creature enters with three counters on it.",
+    ]);
+}
+
+/// REQ-ING-006: mode-local slots, additional payments, choices, X and durations.
+#[test]
+fn modal_snapshots() {
+    let modal = snapshot("Choose one —\n• Draw a card.\n• Destroy target land.");
+    assert_eq!(modal["modes"]["min"], 1);
+    assert_eq!(modal["modes"]["max"], 1);
+    assert_eq!(modal["modes"]["modes"][1]["targets"][0]["slot"], 0);
+    let two = snapshot(
+        "Choose two —\n• Destroy target creature.\n• Exile target land.\n• You gain 3 life.",
+    );
+    assert_eq!(two["modes"]["max"], 2);
+    assert_eq!(
+        two["modes"]["modes"][1]["effect"][0]["objects"],
+        json!({"ref":"TARGET","slot":1})
+    );
+    let spree = parse("Spree\n• + {U} — Draw a card.\n• + {2}{W} — Exile target creature.");
+    let line = &spree.abilities[0][0];
+    assert!(line.residue.is_empty(), "{line:?}");
+    assert_eq!(line.ast.len(), 2);
+    assert_eq!(
+        serde_json::to_value(&line.mode_costs["f0a0.m1"]).unwrap(),
+        json!({"cost":"PAY_MANA","mana":"{2}{W}"})
+    );
+    assert!(!spree.fully_parsed());
+    let x = snapshot("{X}{U}: Draw X cards.");
+    assert_eq!(x["cost"][0]["mana"], "{X}{U}");
+    assert_eq!(x["effect"][0]["count"], "X");
+    let conditional = snapshot("You may draw a card. If you do, you gain 1 life.");
+    assert_eq!(conditional["effect"][0]["op"], "MAY");
+    assert_eq!(conditional["effect"][0]["body"][1]["op"], "GAIN_LIFE");
+    let duration = snapshot("Target creature gets +1/+1 for as long as you control a land.");
+    assert_eq!(duration["effect"][0]["duration"]["kind"], "FOR_AS_LONG_AS");
+    assert_eq!(
+        snapshot("Target creature gets +1/+0 until your next turn.")["effect"][0]["duration"]["kind"],
+        "UNTIL_YOUR_NEXT_TURN"
+    );
+    for (text, kind) in [
+        ("Choose a color.", "COLOR"),
+        ("Choose a creature type.", "CREATURE_TYPE"),
+        ("Name a card.", "CARD_NAME"),
+    ] {
+        let card = parse(text);
+        let node = &card.abilities[0][0];
+        assert!(node.residue.is_empty());
+        assert_eq!(node.required_native, ["native.choice.store"]);
+        assert_eq!(
+            serde_json::to_value(&node.ast[0]).unwrap()["effect"][0]["params"]["choice"]["kind"],
+            kind
+        );
+        assert!(!card.fully_parsed());
+    }
+    reject(&[
+        "Spree\n• + {U} — Draw a card.\n• Destroy target creature.",
+        "Choose two —\n• Draw a card.",
+        "You may draw a card. If you do, exile target land.",
+        "Target creature gets +1/+1 until it folds.",
+        "Choose a dubious type.",
+    ]);
 }
