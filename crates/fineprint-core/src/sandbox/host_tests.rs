@@ -515,12 +515,19 @@ fn req_api_003_mutate_permanent_damage() {
     let a = spawn(&mut h, ZoneId::Battlefield, p(1));
     let b = spawn(&mut h, ZoneId::Battlefield, p(2));
     let damage = |h: &StateSandboxHost, id| h.components().events.markers().damage(id);
+    let start = h.components().events.log().len();
     mutate(&mut h, a, vec![PermanentMutation::SetDamage(4)]).expect("a");
     mutate(&mut h, b, vec![PermanentMutation::SetDamage(3)]).expect("b");
     assert_eq!((damage(&h, a), damage(&h, b)), (4, 3));
     mutate(&mut h, a, vec![PermanentMutation::SetDamage(4)]).expect("same");
     mutate(&mut h, a, vec![PermanentMutation::SetDamage(1)]).expect("down");
     assert_eq!((damage(&h, a), damage(&h, b)), (1, 3));
+    // The repeated assignment was a no-op. Lowering damage replays one
+    // trigger-invisible batch containing both positive marks.
+    assert_eq!(h.components().events.log().len(), start + 3);
+    let batch = &h.components().events.log().batches()[start + 2];
+    assert_eq!(batch.events.len(), 2);
+    assert!(h.trigger_visible_batches().is_empty());
     mutate(&mut h, b, vec![PermanentMutation::SetDamage(0)]).expect("zero");
     assert_eq!((damage(&h, a), damage(&h, b)), (1, 0));
     // Sourceless damage changes no player's life.
