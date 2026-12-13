@@ -389,6 +389,8 @@ jobs:
       issues: read
     steps:
       - uses: actions/checkout@v4.2.2
+      - name: Run requirement coverage regression tests
+        run: python3 -m unittest discover -s scripts/tests -v
       - name: Every SRS requirement is traced by a work-unit issue
         env:
           GH_TOKEN: ${{ github.token }}

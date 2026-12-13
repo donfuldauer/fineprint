@@ -888,3 +888,7 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | 13-toolchain | #90 FP-088 | work-verifier | Codex | 1 | fail | Mixed keyword lists dropped a life payment, 158 tests passed | Additional parser probe revealed the failure |
 | 13-toolchain | #90 FP-088 | task-executor | Codex | 2 | done | 11 focused tests, fmt and clippy passed | Preserve compound costs in lists |
 | 15-clients | #105 FP-103 | task-executor | Codex | 1 | done | 10,000 seeded games passed in 1023.13s | Initial host limited to passing priority |
+| 13-toolchain | #267 FP-176 | work-classifier | Codex | 1 | routed | T1 | CI and development guide |
+| 13-toolchain | #267 FP-176 | task-executor | Codex | 1 | done | 26 Python tests passed, simulated failure returned 1, YAML and diff checks passed | req-coverage runs the scanner suite |
+| 13-toolchain | #267 FP-176 | work-verifier | Codex | 1 | pass | 26 tests and failing-case check, guard and paths passed | 7135637 |
+| 13-toolchain | #267 PR #349 | Orchestrator | Codex | 1 | merged | Required checks green | 2b61c80 |
