@@ -28,3 +28,6 @@ extern crate alloc;
 
 /// Keyword ability and action binding (REQ-ING-005).
 pub mod keywords;
+
+/// Versioned ability parsing from normalized import records (REQ-ING-000, REQ-ING-006).
+pub mod grammar;

@@ -1,0 +1,211 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Versioned grammar for stages 3–5 of the card toolchain.
+//!
+//! A line compiles atomically. Unknown clauses leave the whole ability as residue
+//! rather than turning a conditional or modified effect into an unconditional one.
+//! A keyword list can contribute several ASTs to the same source ability.
+//! A complete parse is only a candidate for validation and smoke testing.
+
+#![deny(missing_docs)]
+
+use crate::import::normalize::NormalizedCardRecord;
+use crate::keywords::{Binder, Binding, Fragment, Report};
+use crate::tokenize::{
+    AbilityKind, TokenizedAbility, TokenizedFace, TokenizerConfig, render_tokens, tokenize_record,
+};
+use fineprint_dsl::ability::AbilityAST;
+use fineprint_dsl::card::{Origin, ProvenanceDSL};
+use fineprint_dsl::text::{NameRefKind, TextToken};
+use fineprint_dsl::vocab::RulesVocabulary;
+
+mod semantic;
+#[cfg(test)]
+mod tests;
+
+/// Bump when changing accepted syntax or semantic actions. Embedded in parserVersion.
+pub const GRAMMAR_VERSION: &str = "1";
+
+/// Stage 5 output. Each entry in `abilities[face]` corresponds to one tokenized line
+/// (including structured abilities with several physical lines).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedCard {
+    /// The parser provenance to copy into the definition.
+    pub source: ProvenanceDSL,
+    /// Token streams retained for text-changing effects and diagnostics.
+    pub faces: Vec<TokenizedFace>,
+    /// Stage 4 bindings and keyword list lint diagnostics.
+    pub keywords: Report,
+    /// Abilities in face and text order.
+    pub abilities: Vec<Vec<ParsedAbility>>,
+}
+
+impl ParsedCard {
+    /// Necessary syntax gate for AUTO_PARSED. Subsequent validation and generated
+    /// smoke tests are mandatory and are deliberately outside the grammar.
+    #[must_use]
+    pub fn fully_parsed(&self) -> bool {
+        !self.faces.is_empty()
+            && self.faces.len() == self.abilities.len()
+            && self.keywords.unsupported.is_empty()
+            && self.faces.iter().zip(&self.abilities).all(|(face, lines)| {
+                !face.truncated
+                    && face.sections.is_empty()
+                    && face.abilities.len() == lines.len()
+                    && lines
+                        .iter()
+                        .all(|a| a.residue.is_empty() && !a.ast.is_empty())
+            })
+    }
+}
+
+/// Semantic output and diagnostics for one ability.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedAbility {
+    /// Fully typed ability nodes. Empty when the ability has residue.
+    pub ast: Vec<AbilityAST>,
+    /// Percentage, 100 for an exact parse and 0 for an unknown production.
+    pub confidence: u8,
+    /// Uncompiled source text. Empty only for complete matches.
+    pub residue: String,
+}
+
+/// A reusable parser tied to a particular vocabulary and reminder configuration.
+pub struct Grammar<'a> {
+    vocab: &'a RulesVocabulary,
+    config: &'a TokenizerConfig,
+    binder: Binder<'a>,
+}
+
+impl<'a> Grammar<'a> {
+    /// Construct a parser once per bulk run.
+    #[must_use]
+    pub fn new(vocab: &'a RulesVocabulary, config: &'a TokenizerConfig) -> Self {
+        Self {
+            vocab,
+            config,
+            binder: Binder::new(vocab),
+        }
+    }
+
+    /// Run tokenization, keyword binding, and grammar parsing on every face.
+    #[must_use]
+    pub fn parse(&self, record: &NormalizedCardRecord) -> ParsedCard {
+        let faces = tokenize_record(record, self.vocab, self.config);
+        let keywords = self.binder.card(&faces, &record.keywords);
+        let mut fragments = keywords.fragments.as_slice();
+        let mut abilities = Vec::with_capacity(faces.len());
+        for (f, face) in faces.iter().enumerate() {
+            let mut lines = Vec::with_capacity(face.abilities.len());
+            for (a, ability) in face.abilities.iter().enumerate() {
+                let n = fragments
+                    .iter()
+                    .take_while(|p| p.face == f && p.ability == a)
+                    .count();
+                let (group, rest) = fragments.split_at(n);
+                fragments = rest;
+                let ast = (!face.truncated)
+                    .then(|| self.compile(ability, group, &format!("f{f}a{a}")))
+                    .flatten();
+                lines.push(match ast {
+                    Some(ast) => ParsedAbility {
+                        ast,
+                        confidence: 100,
+                        residue: String::new(),
+                    },
+                    None => ParsedAbility {
+                        ast: vec![],
+                        confidence: 0,
+                        residue: ability.original.clone(),
+                    },
+                });
+            }
+            abilities.push(lines);
+        }
+        ParsedCard {
+            source: ProvenanceDSL {
+                oracle_text_hash: record.oracle_text_hash.clone(),
+                origin: Origin::Parser,
+                parser_version: Some(format!(
+                    "fineprint-ingest/{} grammar/{GRAMMAR_VERSION}",
+                    env!("CARGO_PKG_VERSION")
+                )),
+                override_source: None,
+                verified_by: None,
+                rules_baseline: format!("CR-{}", self.vocab.cr_effective_date),
+            },
+            faces,
+            keywords,
+            abilities,
+        }
+    }
+
+    fn compile(
+        &self,
+        line: &TokenizedAbility,
+        fragments: &[Fragment],
+        id: &str,
+    ) -> Option<Vec<AbilityAST>> {
+        if line.section.is_some()
+            || !matches!(line.kind, AbilityKind::Plain | AbilityKind::Anchored)
+        {
+            return None;
+        }
+        // Only the tokenizer may insert a self placeholder.
+        if line.body.tokens.tokens().iter().any(|token| {
+            matches!(
+                token,
+                TextToken::NameRef {
+                    kind: NameRefKind::Other,
+                    ..
+                }
+            ) || matches!(token, TextToken::Literal {text,..} if text.contains('~'))
+        }) {
+            return None;
+        }
+        // Stage 3 gives tokens contiguous face-wide IDs t1, t2, ... .
+        // textSpan uses inclusive zero-based indices into the same stream.
+        let index = |t: &TextToken| {
+            t.id()
+                .strip_prefix('t')?
+                .parse::<u32>()
+                .ok()?
+                .checked_sub(1)
+        };
+        let tokens = line.body.tokens.tokens();
+        let span = (index(tokens.first()?)?, index(tokens.last()?)?);
+        if !fragments.is_empty()
+            && fragments
+                .iter()
+                .all(|p| matches!(p.binding, Binding::Ability(_) | Binding::Action(_)))
+        {
+            return fragments
+                .iter()
+                .map(|p| match &p.binding {
+                    Binding::Ability(k) | Binding::Action(k) => {
+                        let mut keyword = k.clone();
+                        keyword.base.text_span = Some(span);
+                        Some(AbilityAST::Keyword(keyword))
+                    }
+                    _ => None,
+                })
+                .collect();
+        }
+        // A recognized keyword anchor with invalid arguments must not be
+        // discarded as a flavor word when its suffix happens to be a spell.
+        if line.anchor.is_some()
+            && fragments.iter().any(|p| {
+                matches!(
+                    p.binding,
+                    Binding::InvalidParameters(_) | Binding::Unsupported(_)
+                )
+            })
+        {
+            return None;
+        }
+        let text = render_tokens(&line.body.tokens, "~").to_ascii_lowercase();
+        semantic::compile(self.vocab, id, span, line.anchor.as_deref(), &text).map(|a| vec![a])
+    }
+}

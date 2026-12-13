@@ -1,0 +1,159 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+use super::*;
+use crate::import::normalize::normalize_card;
+use serde_json::{Value, json};
+
+fn record(text: &str) -> NormalizedCardRecord {
+    normalize_card(&json!({
+        "oracle_id":"00000000-0000-0000-0000-000000000091", "name":"Synthetic Probe",
+        "layout":"normal","type_line":"Sorcery","mana_cost":"{1}","oracle_text":text,
+    }))
+    .unwrap()
+}
+
+fn parse(text: &str) -> ParsedCard {
+    Grammar::new(
+        RulesVocabulary::bundled().unwrap(),
+        &TokenizerConfig::default(),
+    )
+    .parse(&record(text))
+}
+
+/// REQ-ING-006. Pin whole typed ASTs, including slot order and duration, not only opcodes.
+#[test]
+fn synthetic_corpus_snapshots() {
+    let corpus: Value = serde_json::from_str(include_str!("corpus.json")).unwrap();
+    for case in corpus.as_array().unwrap() {
+        let text = case["text"].as_str().unwrap();
+        let card = parse(text);
+        let line = &card.abilities[0][0];
+        assert!(
+            card.fully_parsed(),
+            "{text} -> {line:?}, {:?}",
+            card.keywords
+        );
+        assert_eq!(line.confidence, 100);
+        assert_eq!(
+            serde_json::to_value(&line.ast).unwrap(),
+            case["ast"],
+            "{text}"
+        );
+    }
+}
+
+/// REQ-ING-000, REQ-NFR-005. Provenance and keyword integration across faces.
+#[test]
+fn stage_pipeline() {
+    let mut input = record("Flying, haste\nWhen Synthetic Probe enters, draw a card. (Reminder)");
+    let mut other = input.faces[0].clone();
+    other.oracle_text = Some("Target creature gets +2/−1 until end of turn.".into());
+    input.faces.push(other);
+    input.keywords = vec!["Haste".into(), "Flying".into()];
+    let config = TokenizerConfig::default();
+    let parser = Grammar::new(RulesVocabulary::bundled().unwrap(), &config);
+    let card = parser.parse(&input);
+    assert_eq!(card, parser.parse(&input));
+    assert!(card.fully_parsed(), "{card:?}");
+    assert_eq!(card.source.oracle_text_hash, input.oracle_text_hash);
+    assert_eq!(card.source.origin, Origin::Parser);
+    assert_eq!(card.source.verified_by, None);
+    assert!(
+        card.source
+            .parser_version
+            .unwrap()
+            .ends_with(&format!("grammar/{GRAMMAR_VERSION}"))
+    );
+    assert_eq!(card.abilities[0][0].ast.len(), 2);
+    assert_eq!(card.abilities[0][0].ast[0].kind(), "KEYWORD");
+    assert!(card.keywords.warnings.is_empty());
+    assert_eq!(card.abilities[0][1].ast[0].kind(), "TRIGGERED");
+    assert_eq!(card.abilities[1][0].ast[0].base().ability_id, "f1a0");
+}
+
+/// REQ-ING-006: never silently discard a modifier, an entire clause or a mode.
+#[test]
+fn partial_lines_are_not_effects() {
+    for text in [
+        "Draw three cards unless an unknown condition holds.",
+        "Draw a card. Fold the synthetic sample.",
+        "When this creature dies, draw a card, then fold.",
+        "Create a 1/2 red Nontype creature token.",
+        "Create an Invented token.",
+        "Choose one —\n• Draw a card.\n• Destroy target land.",
+        "I — You gain 2 life.",
+        "Destroy target creature if it is red.",
+        "Draw 4294967296 cards.",
+        "Draw a card. Draw a card..",
+        "When another unknown object dies, you gain 3 life.",
+        "Ward — Unknown cost",
+        "Ward — Draw a card.",
+        "Target creature gets +4294967295/+2 until end of turn.",
+    ] {
+        let card = parse(text);
+        assert!(!card.fully_parsed(), "{text}");
+        let line = &card.abilities[0][0];
+        assert_eq!(line.residue, text);
+        assert_eq!(line.confidence, 0);
+        assert!(line.ast.is_empty());
+    }
+}
+
+/// REQ-ING-006. Unknown external keywords, structured input and truncation block the card.
+#[test]
+fn no_silent_loss() {
+    let mut input = record("Draw a card.");
+    input.keywords.push("Unknown mechanic".into());
+    let config = TokenizerConfig::default();
+    let parser = Grammar::new(RulesVocabulary::bundled().unwrap(), &config);
+    assert!(!parser.parse(&input).fully_parsed());
+    assert!(!parse("LEVEL 3+\nDraw a card.").fully_parsed());
+    let huge = format!(
+        "Draw a card.{}Unknown",
+        " ".repeat(crate::tokenize::MAX_TEXT_BYTES)
+    );
+    let card = parse(&huge);
+    assert!(!card.fully_parsed());
+    assert!(card.abilities[0][0].ast.is_empty());
+    assert!(parse("").fully_parsed());
+    assert_eq!(
+        parse("When ~ dies, you gain 3 life.").abilities,
+        parse("When this creature dies, you gain 3 life.").abilities
+    );
+    let marked = parse("Flying, haste\nWhen ~ dies, draw a card.");
+    assert_eq!(marked.abilities[0][0].ast[1].base().text_span, Some((0, 0)));
+    assert_eq!(marked.abilities[0][1].ast[0].base().text_span, Some((1, 3)));
+}
+
+/// REQ-ING-006, R12: bounded byte corpus, including malformed UTF-8 and valid prefixes.
+#[test]
+fn random_inputs_round_trip_or_retain_residue() {
+    let mut seed = 0x7280_923a_1234_1ded_u64;
+    let config = TokenizerConfig::default();
+    let parser = Grammar::new(RulesVocabulary::bundled().unwrap(), &config);
+    let mut input = record("");
+    for n in 0..512 {
+        let bytes: Vec<u8> = (0..n % 128)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed as u8
+            })
+            .collect();
+        input.faces[0].oracle_text =
+            Some(format!("Draw a card.{}", String::from_utf8_lossy(&bytes)));
+        for a in parser.parse(&input).abilities.into_iter().flatten() {
+            assert_eq!(a.ast.is_empty(), !a.residue.is_empty());
+            for node in a.ast {
+                assert_eq!(
+                    serde_json::from_value::<AbilityAST>(serde_json::to_value(&node).unwrap())
+                        .unwrap(),
+                    node
+                );
+            }
+        }
+    }
+}
