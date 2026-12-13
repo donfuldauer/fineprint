@@ -1,0 +1,108 @@
+[
+  {
+    "name": "Ember Rush",
+    "description": "Start with cheap attackers, then use damage and flying creatures to finish the game.",
+    "deck": {
+      "main": [
+        {
+          "cardDefId": "test.basic_mountain",
+          "count": 12
+        },
+        {
+          "cardDefId": "test.basic_plains",
+          "count": 12
+        },
+        {
+          "cardDefId": "test.modal_guard",
+          "count": 4
+        },
+        {
+          "cardDefId": "test.vanilla_white_1_1",
+          "count": 4
+        },
+        {
+          "cardDefId": "test.haste_2_1",
+          "count": 4
+        },
+        {
+          "cardDefId": "test.first_strike_2_1",
+          "count": 4
+        },
+        {
+          "cardDefId": "test.flier_2_2",
+          "count": 4
+        },
+        {
+          "cardDefId": "test.vanilla_red_3_1",
+          "count": 4
+        },
+        {
+          "cardDefId": "test.burn_3_any_target",
+          "count": 4
+        },
+        {
+          "cardDefId": "test.aura_plus_2_2",
+          "count": 4
+        },
+        {
+          "cardDefId": "test.equipment_plus_1_1",
+          "count": 4
+        }
+      ],
+      "sideboard": []
+    }
+  },
+  {
+    "name": "Tide Watch",
+    "description": "Draw extra cards, counter opposing creatures and build up a large ground force.",
+    "deck": {
+      "main": [
+        {
+          "cardDefId": "test.basic_island",
+          "count": 12
+        },
+        {
+          "cardDefId": "test.basic_forest_control",
+          "count": 12
+        },
+        {
+          "cardDefId": "test.counter_or_draw",
+          "count": 4
+        },
+        {
+          "cardDefId": "test.vanilla_blue_1_3",
+          "count": 4
+        },
+        {
+          "cardDefId": "test.vanilla_green_2_2",
+          "count": 4
+        },
+        {
+          "cardDefId": "test.trample_3_3",
+          "count": 4
+        },
+        {
+          "cardDefId": "test.vanilla_green_4_4",
+          "count": 4
+        },
+        {
+          "cardDefId": "test.aura_plus_0_3",
+          "count": 4
+        },
+        {
+          "cardDefId": "test.drone_builder",
+          "count": 4
+        },
+        {
+          "cardDefId": "test.draw_two",
+          "count": 4
+        },
+        {
+          "cardDefId": "test.lore_draw",
+          "count": 4
+        }
+      ],
+      "sideboard": []
+    }
+  }
+]

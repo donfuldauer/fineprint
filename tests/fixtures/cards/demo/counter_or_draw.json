@@ -1,0 +1,92 @@
+{
+  "cardDefId": "test.counter_or_draw",
+  "colorIdentity": 2,
+  "definitionHash": "14195940d0c3208d4baf7090bfa55646d3e9bcba307f67caf62c362643653752",
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "effect": [],
+          "kind": "SPELL",
+          "modes": {
+            "max": 1,
+            "min": 1,
+            "modes": [
+              {
+                "effect": [
+                  {
+                    "count": {
+                      "LITERAL": 1
+                    },
+                    "op": "DRAW",
+                    "player": {
+                      "ref": "CONTROLLER"
+                    }
+                  }
+                ],
+                "id": "draw"
+              },
+              {
+                "effect": [
+                  {
+                    "objects": {
+                      "ref": "TARGET",
+                      "slot": 0
+                    },
+                    "op": "COUNTER_SPELL"
+                  }
+                ],
+                "id": "counter",
+                "targets": [
+                  {
+                    "max": 1,
+                    "min": 1,
+                    "selector": {
+                      "pred": "IS_CREATURE",
+                      "zones": [
+                        "STACK"
+                      ]
+                    },
+                    "slot": 0
+                  }
+                ]
+              }
+            ]
+          },
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Instant"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{1}{U}",
+      "name": "test.counter_or_draw",
+      "subtypes": [],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED"
+}
