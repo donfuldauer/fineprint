@@ -154,7 +154,7 @@ pub struct NormalizedCardRecord {
     pub game_changer: bool,
     /// `digital` is true, or `games` is a non-empty list without `"paper"`.
     pub digital_only: bool,
-    /// Lowercase hex SHA-256 of the faces' Oracle texts joined with `\n` (null as empty).
+    /// Current face or ordered multi-face fingerprint (REQ-ING-012).
     pub oracle_text_hash: String,
     /// Mismatch and shape flags, sorted, without duplicates.
     pub diagnostics: Vec<Diagnostic>,
@@ -449,15 +449,52 @@ fn digital_only(digital: Option<bool>, games: Option<&[String]>) -> bool {
     digital == Some(true) || games.is_some_and(|g| !g.is_empty() && !g.iter().any(|x| x == "paper"))
 }
 
-/// The lowercase hex SHA-256 of the faces' Oracle texts joined with `\n` (null as empty).
+/// REQ-ING-012. Hash the normalized face text, type line, mana cost, power,
+/// toughness, loyalty and defense, in that order. Each field has an unsigned
+/// big-endian 64-bit byte length prefix so adjacent changes cannot cancel out.
+/// Missing fields are empty. Type lines are rebuilt from the importer's split.
 #[must_use]
-pub fn oracle_text_hash(texts: &[Option<&str>]) -> String {
-    let joined = texts
+pub fn face_hash(face: &NormalizedFace) -> fineprint_base::hash::Digest {
+    let mut types = face
+        .supertypes
         .iter()
-        .map(|t| t.unwrap_or(""))
+        .chain(&face.card_types)
+        .map(String::as_str)
         .collect::<Vec<_>>()
-        .join("\n");
-    sha256(joined.as_bytes()).to_hex()
+        .join(" ");
+    if !face.subtypes.is_empty() {
+        types.push_str(" — ");
+        types.push_str(&face.subtypes.join(" "));
+    }
+    let mut bytes = Vec::new();
+    for field in [
+        face.oracle_text.as_deref(),
+        Some(types.as_str()),
+        face.mana_cost_text.as_deref(),
+        face.power.as_deref(),
+        face.toughness.as_deref(),
+        face.loyalty.as_deref(),
+        face.defense.as_deref(),
+    ] {
+        let normalized = crate::tokenize::normalize_text(field.unwrap_or(""));
+        bytes.extend_from_slice(&(normalized.len() as u64).to_be_bytes());
+        bytes.extend_from_slice(normalized.as_bytes());
+    }
+    sha256(&bytes)
+}
+
+/// The definition carries one source hash. A single face uses its own digest,
+/// while a multi-face card hashes the ordered, fixed-width binary face digests.
+#[must_use]
+pub fn oracle_text_hash(faces: &[NormalizedFace]) -> String {
+    if let [face] = faces {
+        return face_hash(face).to_hex();
+    }
+    let mut bytes = Vec::new();
+    for f in faces {
+        bytes.extend_from_slice(face_hash(f).as_bytes());
+    }
+    sha256(&bytes).to_hex()
 }
 
 fn all_parts(o: &Obj) -> Result<Vec<RelatedPart>, RejectReason> {
@@ -650,8 +687,7 @@ pub fn normalize_card(v: &Value) -> Result<NormalizedCardRecord, RejectReason> {
         diagnostics.insert(Diagnostic::ColorsMismatch);
     }
 
-    let texts: Vec<Option<&str>> = faces.iter().map(|f| f.oracle_text.as_deref()).collect();
-    let oracle_text_hash = oracle_text_hash(&texts);
+    let oracle_text_hash = oracle_text_hash(&faces);
     let digital_only = digital_only(digital, games.as_deref());
 
     Ok(NormalizedCardRecord {

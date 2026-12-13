@@ -16604,3 +16604,22 @@ implemented action forms, and revalidate the response against the pending choice
 public priority request with individual actions removed could still reveal whether any
 private action was possible. Dispatching by card definition ID would make the host depend
 on the fixture catalog.
+
+## #98 FP-096 — Source fingerprints and build evidence
+
+**Decision.** Each face hashes seven UTF-8 fields in SRS §16 order, using normalized text,
+the reconstructed type line, mana cost, power, toughness, loyalty and defense. Each field
+gets its unsigned 64-bit big-endian byte length first. Missing fields count as empty. A lone
+face provides the definition hash of the source text directly. For several faces, the
+source fingerprint is SHA-256 over the ordered raw 32-byte face digests. The build always
+parses fresh input, including when a previous definition exists.
+
+**Rationale.** Length prefixes preserve field boundaries even with embedded separators. The
+definition schema provides one source fingerprint. The build compares the prior and current
+fingerprints, records changes and retains the old fingerprint for a stale client submission.
+The offline tool now depends on the core engine for actual smoke and behavioral test execution
+before promotion. Core has no dependency on the importer. Both share the same DSL.
+
+**Alternatives.** The text-only placeholder from gate 02 F11 misses characteristic changes.
+Concatenating variable-length fields without framing can equate different pairs of attributes.
+Duplicating the engine's evidence policy in the tool would let those implementations diverge.

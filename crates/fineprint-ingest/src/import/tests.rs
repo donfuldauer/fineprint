@@ -181,8 +181,8 @@ fn type_line_and_hash() {
     let (s, t, sub) = split_type_line("");
     assert!(s.is_empty() && t.is_empty() && sub.is_empty());
     assert_eq!(
-        oracle_text_hash(&[Some("a"), None, Some("b")]),
-        fineprint_base::hash::sha256(b"a\n\nb").to_hex()
+        oracle_text_hash(&[]),
+        fineprint_base::hash::sha256(b"").to_hex()
     );
 }
 

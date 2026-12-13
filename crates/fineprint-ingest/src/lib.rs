@@ -31,3 +31,6 @@ pub mod keywords;
 
 /// Versioned ability parsing from normalized import records (REQ-ING-000, REQ-ING-006).
 pub mod grammar;
+
+/// Definition building, change detection and support evidence (REQ-ING-007/008/012).
+pub mod status;
