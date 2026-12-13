@@ -1021,6 +1021,40 @@ fn controller_bookkeeping() {
 // Outside the game
 // ---------------------------------------------------------------------------------------------
 
+const ALL_POOLS: [OutsidePool; 7] = [
+    OutsidePool::Sideboard,
+    OutsidePool::Companion,
+    OutsidePool::Lesson,
+    OutsidePool::AttractionDeck,
+    OutsidePool::ContraptionDeck,
+    OutsidePool::Spellbook,
+    OutsidePool::Dungeon,
+];
+
+/// REQ-SBA-001, REQ-SUB-003, REQ-ZONE-001. CR-027 preserves every existing pool tag.
+/// The same dungeon card may enter the command zone again (CR 701.49c).
+#[test]
+fn dungeon_pool_preserves_card_and_canonical_tags() {
+    assert_eq!(ALL_POOLS.map(OutsidePool::tag), [0, 1, 2, 3, 4, 5, 6]);
+    let mut z = two_players();
+    let mut ids = IdGenerator::new();
+    let pool = OutsidePool::Dungeon;
+    let first = z
+        .create_object(&mut ids, c(7), p(1), req(ZoneKind::Command))
+        .unwrap();
+    assert_eq!(z.send_outside(first, pool).unwrap(), c(7));
+    assert!(z.object(first).is_none());
+    assert_eq!(z.outside_cards(p(1), pool), vec![c(7)]);
+    assert!(z.outside_cards(p(2), pool).is_empty());
+    let next = z
+        .enter_from_outside(&mut ids, p(1), c(7), pool, req(ZoneKind::Command))
+        .unwrap();
+    assert_ne!(next, first);
+    assert_eq!(z.object_of_card(c(7)), Some(next));
+    assert_eq!(z.contents(ZoneId::Command), vec![next]);
+    assert!(z.outside_cards(p(1), pool).is_empty());
+}
+
 // REQ-ZONE-001 item 9; CR 400.11, CR 400.7: outside the game holds cards, not objects
 #[test]
 fn outside_round_trip() {
@@ -1262,14 +1296,7 @@ fn canonical_encoding_distinguishes() {
     }
     // Pools are distinguished.
     let mut pools = BTreeSet::new();
-    for pool in [
-        OutsidePool::Sideboard,
-        OutsidePool::Companion,
-        OutsidePool::Lesson,
-        OutsidePool::AttractionDeck,
-        OutsidePool::ContraptionDeck,
-        OutsidePool::Spellbook,
-    ] {
+    for pool in ALL_POOLS {
         let mut z = two_players();
         z.add_outside_card(p(1), pool, c(1)).unwrap();
         assert!(pools.insert(encode_to_vec(&z)));
@@ -1292,14 +1319,7 @@ fn card_places(z: &Zones) -> BTreeMap<CardId, usize> {
                 *count.entry(z.object(id).unwrap().card).or_insert(0) += 1;
             }
         }
-        for pool in [
-            OutsidePool::Sideboard,
-            OutsidePool::Companion,
-            OutsidePool::Lesson,
-            OutsidePool::AttractionDeck,
-            OutsidePool::ContraptionDeck,
-            OutsidePool::Spellbook,
-        ] {
+        for pool in ALL_POOLS {
             for card in z.outside_cards(player, pool) {
                 *count.entry(card).or_insert(0) += 1;
             }
@@ -1357,14 +1377,7 @@ fn run_random(seed: u64, steps: usize, counts: &mut OpCounts) -> Vec<Vec<u8>> {
     let mut ids = IdGenerator::new();
     let mut next_card = 1u64;
     let mut retired: BTreeSet<ObjectId> = BTreeSet::new();
-    let pools = [
-        OutsidePool::Sideboard,
-        OutsidePool::Companion,
-        OutsidePool::Lesson,
-        OutsidePool::AttractionDeck,
-        OutsidePool::ContraptionDeck,
-        OutsidePool::Spellbook,
-    ];
+    let pools = ALL_POOLS;
     let mut trace = Vec::new();
     for _ in 0..steps {
         let saved = z.clone();
