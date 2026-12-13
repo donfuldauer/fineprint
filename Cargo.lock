@@ -818,7 +818,12 @@ dependencies = [
 name = "xtask"
 version = "0.0.0"
 dependencies = [
+ "fineprint-bot",
  "fineprint-core",
+ "fineprint-dsl",
+ "fineprint-ingest",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

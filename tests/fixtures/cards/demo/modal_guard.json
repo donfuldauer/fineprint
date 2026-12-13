@@ -1,0 +1,55 @@
+{
+  "cardDefId": "test.modal_guard",
+  "colorIdentity": 9,
+  "definitionHash": "0d92421fa82b39348220bdee9c610042cae2dc7be08579e00d35bd52952eddc2",
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "abilities": [],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{R}",
+      "name": "test.modal_guard",
+      "power": {
+        "LITERAL": 2
+      },
+      "subtypes": [],
+      "supertypes": [],
+      "text": [],
+      "toughness": {
+        "LITERAL": 1
+      }
+    },
+    {
+      "abilities": [],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "BACK",
+      "manaCost": "{2}{W}",
+      "name": "test.modal_guard",
+      "power": {
+        "LITERAL": 2
+      },
+      "subtypes": [],
+      "supertypes": [],
+      "text": [],
+      "toughness": {
+        "LITERAL": 4
+      }
+    }
+  ],
+  "layout": "DFC_MODAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

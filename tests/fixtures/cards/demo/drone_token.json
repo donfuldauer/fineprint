@@ -1,0 +1,36 @@
+{
+  "cardDefId": "test.drone_token",
+  "colorIdentity": 0,
+  "definitionHash": "9f9239b21c72e8a640b72212e9cbc49f11fd2310a7c0e57d66472116512b4b8f",
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "abilities": [],
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MAIN",
+      "name": "test.drone_token",
+      "power": {
+        "LITERAL": 1
+      },
+      "subtypes": [],
+      "supertypes": [],
+      "text": [],
+      "toughness": {
+        "LITERAL": 1
+      }
+    }
+  ],
+  "layout": "TOKEN",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

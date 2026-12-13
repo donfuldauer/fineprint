@@ -16740,6 +16740,7 @@ solver with the current stack object, filtering activation sources by the player
 **Alternatives.** Reconstructing order from timestamps alone loses dependencies. Simulating a
 submission on the original session would mutate its journal and request sequence.
 
+
 ## #100 FP-098 and #336 FP-195 — Client database v1
 
 **Decision.** Use an FPDB magic and version byte 1, followed by the 32-byte SHA-256
