@@ -172,17 +172,47 @@ fn run(args: &[OsString]) -> Result<String, String> {
     );
     let built = status::build(&records, &grammar, &overrides, &previous)
         .map_err(|_| "invalid build inputs")?;
+    // The standalone runner exercises the serialized .pzl, separately from
+    // the status stage's in-engine checks. Never emit a package whose eligible
+    // definitions cannot reproduce their smoke evidence.
+    let mut smoke_count = 0u64;
+    for card in built.definitions.values() {
+        use fineprint_dsl::card::SupportStatus;
+        if matches!(
+            card.support_status,
+            SupportStatus::AutoParsed | SupportStatus::Verified
+        ) {
+            crate::tests::run_smoke(card).map_err(|_| "generated smoke test failed")?;
+            smoke_count += 1;
+        }
+    }
     let sets = printings(cache, &imported.oracle_cards.sha256, &built)?;
     let bytes = encode(&built, &sets).map_err(|_| "cannot encode database")?;
     let compiled = CompiledDatabase::decode(&bytes).map_err(|_| "cannot validate database")?;
     let manifest = compiled.manifest();
-    let report_bytes=to_canonical_vec(&serde_json::json!({
-        "root":manifest.root, "counts":manifest.counts, "coverage":manifest.coverage,
-        "sources":{"oracleCards":imported.oracle_cards.to_json_value(),"rulings":imported.rulings_source.map(|s|s.to_json_value())},
-        "issues":built.issues,"rejected":imported.oracle.rejected.len()
-    })).map_err(|_|"cannot encode report")?;
+    let report_bytes = if report.is_some() {
+        let summary = serde_json::json!({
+            "root":manifest.root, "counts":manifest.counts, "coverage":manifest.coverage,
+            "sources":{
+                "oracleCards":imported.oracle_cards.to_json_value(),
+                "rulings":imported.rulings_source.map(|s|s.to_json_value())
+            },
+            "issues":built.issues,
+            "rejected":imported.oracle.rejected.len(),
+            "smokeTestsPassed":smoke_count,
+            "rulingCandidates":crate::tests::triage(&imported.rulings)
+        });
+        to_canonical_vec(&summary).map_err(|_| "cannot encode report")?
+    } else {
+        Vec::new()
+    };
     write_atomic(&output, &bytes).map_err(|_| "cannot write database")?;
     if let Some(report) = report {
+        if report.exists()
+            && same_file::is_same_file(&output, &report).map_err(|_| "cannot check report path")?
+        {
+            return Err("database and report paths conflict".into());
+        }
         write_atomic(&report, &report_bytes).map_err(|_| "cannot write report")?;
     }
     Ok(format!(

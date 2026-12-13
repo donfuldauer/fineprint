@@ -155,6 +155,8 @@ fn offline_build() {
     let out = dir.join("sample.fpdb");
     let report = dir.join("report.json");
     std::fs::write(src, json!([raw(ID, ""), raw(OTHER, "")]).to_string()).unwrap();
+    std::fs::write(dir.join(SCRYFALL_DIR).join(crate::import::RULINGS_FILE),
+        json!([{"oracle_id":ID,"source":"synthetic","published_at":"2026-11-06","comment":"Check power."}]).to_string()).unwrap();
     let mut args: Vec<OsString> = vec![
         "--cache".into(),
         dir.clone().into(),
@@ -169,6 +171,8 @@ fn offline_build() {
     let bytes = std::fs::read(&out).unwrap();
     let summary: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
+    assert_eq!(summary["smokeTestsPassed"], 2);
+    assert_eq!(summary["rulingCandidates"].as_array().unwrap().len(), 1);
     assert_eq!(summary["coverage"]["bySet"]["demo"]["autoParsed"], 2);
     args.extend(["--previous".into(), out.clone().into()]);
     run(&args).unwrap();
