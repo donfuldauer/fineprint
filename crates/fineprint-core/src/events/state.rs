@@ -92,7 +92,7 @@ impl ObjectMarkers {
     }
 
     /// Sets the damage marked on `id` (at least 1).
-    pub(super) fn set_damage(&mut self, id: ObjectId, amount: i64) {
+    pub(crate) fn set_damage(&mut self, id: ObjectId, amount: i64) {
         Arc::make_mut(&mut self.damage).insert(id, amount);
     }
 

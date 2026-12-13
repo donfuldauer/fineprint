@@ -277,6 +277,45 @@ documentation is the specification.
   tracked by the facade, a state-rooted forked session, a way to supply the prior) are the
   follow-up (CR-025 in `contracts/CHANGE_REQUESTS.md`).
 
+## Interactive API host (#334 FP-193)
+
+Use `get_pending_choice` to obtain the chooser, request id and offered actions. Deliver a
+private request only to its entitled seats. Priority menus can identify cards in hand even
+when the battlefield is empty. Pass the selected response to `submit_action` with the current
+request id. A cast can lead to modes, targets, payment, priority passes, then resolution.
+The stack zone lists card-backed spells. The host also orders cardless activated and
+triggered abilities on the resolution stack. A session save replays this state from the seed,
+definitions and accepted responses. The scripts in `api/play_tests.rs` cover a complete game,
+explicit targets, pregame choices, plot, hidden information and restoration.
+
+### Remaining adapter work
+
+The following gaps concern the API host. Individual engine modules can already support
+operations that still need host integration. Consult `api/host/instructions.rs::supported`
+for the current instruction filter. The host excludes unsupported spell and activation
+scripts from its offers and skips unsupported trigger scripts. A successfully registered
+definition may therefore require additional work before all of its abilities function.
+
+| Area | Forms still outside the adapter |
+| --- | --- |
+| Damage and counters | Divided `DEAL_DAMAGE`, `COUNTER_SPELL` with `unless`, `REGENERATE`, `MOVE_COUNTERS`, `PROLIFERATE` |
+| Tokens and copies | `CREATE_TOKEN`, `CREATE_PREDEFINED_TOKEN`, `CREATE_COPY_TOKEN`, `POPULATE`, `AMASS`, `INCUBATE`, `COPY_SPELL_OR_ABILITY`, `CHANGE_TARGETS`, `CAST_FROM` |
+| Layouts and control | `TRANSFORM`, `CONVERT`, `TURN_FACE_UP`, `TURN_FACE_DOWN`, `PHASE_OUT`, `ATTACH`, `GAIN_CONTROL`, `EXCHANGE_CONTROL`, `GOAD`, `MELD`, `MUTATE_MERGE`, `MANIFEST`, `CLOAK` |
+| Designations and keyword actions | `SET_DESIGNATION`, `VENTURE`, `RING_TEMPTS`, `INCREASE_SPEED`, `EMPOWER_JACE`, `EXPLORE`, `CONNIVE`, `DISCOVER`, `BLIGHT`, `WATERBEND` |
+| Persistent effects and triggers | `CREATE_CONTINUOUS_EFFECT`, `CREATE_DELAYED_TRIGGER`, `REFLEXIVE_TRIGGER`, and predicate-dependent expiry |
+| Script control and memory | `IF`, `FOR_EACH`, `REPEAT`, `REPEAT_WHILE`, `MAY`, `UNLESS`, `CHOOSE_MODE`, `VOTE`, `REMEMBER`. Ability-level modes use the casting pipeline separately. |
+| Native effects | General `NATIVE_EFFECT` dispatch. The mana adapter recognizes only fixed WUBRGC production from a tap ability using version 1 of `test.add_mana`, `core.add_mana` or `add_mana`, plus intrinsic basic land abilities. |
+
+Costs use the existing announcement and payment pipeline with printed mana, X, fixed
+cost changes and the supported activation cost nodes. The adapter does not yet offer
+hybrid or Phyrexian symbol choices, alternate reduction orders, additional or alternative
+spell cost choices beyond plot and foretell, or payment methods such as convoke, improvise
+and delve. The affordability preview considers one output per mana source. Multiple
+outputs on the same source can require floating the desired mana first. Plot and foretell
+use mana already in the pool. Aura casting, alternate faces, general special actions and
+chapter counters still need host integration. Synthetic pregame markers are
+`BEGIN_ON_BATTLEFIELD` and `REVEAL_FROM_OPENING_HAND`.
+
 ## Wire protocol and redacted views (#80 FP-078)
 
 The `view` module (`crates/fineprint-core/src/view/`) is the engine's security boundary: what a
@@ -323,12 +362,14 @@ citysBlessing, ringTemptCount}` (from the player designations `speed`, `citysBle
 `ringTemptCount`), `landsPlayedThisTurn`, `landPlaysAllowed`, `maxHandSize`, `handCount`,
 `libraryCount`, `commanderDamageTaken` (by `CARD_<n>`).
 
-**Not tracked yet** (fixed values until a later unit wires them): `dayNight` is `null` (the game
-state has no game-level day/night store); `landsPlayedThisTurn` is `null`; `manaPool` is `[]`
-(no pool in the game state); `commanderDamageTaken` is `{}`; `landPlaysAllowed` and
-`maxHandSize` are the rule defaults `DEFAULT_LAND_PLAYS` (1) and `DEFAULT_MAX_HAND_SIZE` (7)
-(no post-layer player effect is evaluated); `manaValue` is computed off the stack (X = 0);
-`isActivatableNow` is never `true` (no activation legality query exists).
+**Play state (#339).** The facade supplies mana pools, land counts and per-player limits
+through `ViewSource::with_play_state`. An empty pool is `[]`, zero plays is `0`, and
+an unlimited hand uses `i64::MAX`. A source without play state keeps the original defaults
+of `[]`, `null`, one land play and seven cards. A source can use `with_day_night` to supply
+the game-level designation. The facade currently reports `null` for `dayNight` and `{}`
+for `commanderDamageTaken`. Object views compute `manaValue` off the stack (X = 0).
+Use priority offers for activation legality. The `isActivatableNow` descriptor remains
+a placeholder.
 
 **Zones**: `battlefield`, `stack` (top first), `hands` and `libraries` and `graveyards` (maps by
 `PLAYER_<n>`), `exile`, `command`. An object entry has `objectId`, `ownerId`, `controllerId`,
@@ -368,10 +409,11 @@ never exposed.
   identifiable (CR 708.5: the controller identifies its face-down permanents and spells).
 - *Spectator*: what a player who knows nothing beyond public information sees: every hand as
   hidden slots, no library knowledge, no positions, no face-down identities, `viewerId: null`.
-- The facade does not track knowledge yet: it builds views with an empty `Knowledge`, which
-  withholds everything beyond the implicit entitlements (public zones, the own hand, the
-  controller's face-down objects). See `docs/DECISIONS.md` "#80 FP-078 — Knowledge in the
-  facade".
+- The facade tracks `Knowledge` in the host (#338). A reveal grants identity to its audience.
+  A look grants it to the specified player. Both use `REVEALED` because the ledger records
+  who knows the identity. Bottoming after a mulligan records positions for the chooser.
+  Drawing the top card advances those positions. A shuffle clears positions and retains
+  known contents. Restoring a session rebuilds each player's entitlements by replay.
 
 **Encodings.** JSON: `to_json` / `from_json`; MessagePack: `to_msgpack` / `from_msgpack`
 (`rmp_serde::to_vec_named`, structs as maps keyed by member name). Keys are camelCase; enums are

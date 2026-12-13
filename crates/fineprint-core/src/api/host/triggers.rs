@@ -231,7 +231,13 @@ impl World {
                     // Hidden selections from a library grant neither entitlement.
                     let mut observers = vec![];
                     let mut indexed = vec![];
+                    let mut shifted = vec![];
                     if let GameEvent::Draw { player } = e.instance.event() {
+                        // Re-establish positions only for a disclosed removal of
+                        // the top card. Never infer an index after a hidden move.
+                        let previous = before.library(*player);
+                        let top_removed = previous.first() == Some(&m.old)
+                            && previous[1..] == self.library(*player);
                         indexed = self.zones.players();
                         for &viewer in &indexed {
                             let positions = before.play.knowledge.position_known(
@@ -242,12 +248,25 @@ impl World {
                             if positions.get(&0) == Some(&m.old) {
                                 observers.push(viewer);
                             }
+                            if top_removed {
+                                for (index, object) in positions {
+                                    if let Some(index) = index.checked_sub(1) {
+                                        shifted.push((viewer, *player, index, object));
+                                    }
+                                }
+                            }
                         }
                     }
                     self.play
                         .knowledge
                         .on_move_indexed(&self.zones, old, &m, &observers, &indexed)
                         .map_err(|e| failure(format!("knowledge: {e:?}")))?;
+                    for (viewer, owner, index, object) in shifted {
+                        self.play
+                            .knowledge
+                            .set_position_known(&self.zones, viewer, owner, index, object)
+                            .map_err(|e| failure(format!("draw position: {e:?}")))?;
+                    }
                 }
             }
             let events = events_from_batch_with_lki(batch, &self.lki);

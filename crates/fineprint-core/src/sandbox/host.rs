@@ -752,8 +752,9 @@ impl StateSandboxHost {
     }
 
     /// Sets the damage marked on `id`. More damage is marked with one non-combat, sourceless
-    /// damage event; less clears every permanent's damage and re-marks the others' (the event
-    /// state has no public setter for one object's damage).
+    /// damage event. A decrease clears the markers and replays the positive amounts.
+    /// Keep the same batch log for sandbox replay. A raw edit also permits a mark on
+    /// a noncreature, even though ordinary damage events only mark creatures.
     fn set_damage(&mut self, id: ObjectId, amount: i64) -> Result<(), SandboxError> {
         if amount < 0 {
             return Err(rejected("damage must not be negative"));
@@ -770,12 +771,16 @@ impl StateSandboxHost {
             return Ok(());
         }
         if amount > held {
-            return self
-                .run_events(vec![mark(id, amount - held)], false)
-                .map(|_| ());
+            self.run_events(vec![mark(id, amount - held)], false)?;
+            self.state
+                .components
+                .events
+                .markers_mut()
+                .set_damage(id, amount);
+            return Ok(());
         }
         let c = &mut self.state.components;
-        let mut events = Vec::new();
+        let mut marks = Vec::new();
         for other in c.permanents.ids() {
             let d = if other == id {
                 amount
@@ -783,11 +788,20 @@ impl StateSandboxHost {
                 c.events.markers().damage(other)
             };
             if d > 0 {
-                events.push(mark(other, d));
+                marks.push((other, d));
             }
         }
         c.events.markers_mut().clear_all_damage();
-        self.run_events(events, false).map(|_| ())
+        let events = marks.iter().map(|&(other, d)| mark(other, d)).collect();
+        self.run_events(events, false)?;
+        for (other, d) in marks {
+            self.state
+                .components
+                .events
+                .markers_mut()
+                .set_damage(other, d);
+        }
+        Ok(())
     }
 
     fn jump(

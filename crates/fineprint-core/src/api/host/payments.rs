@@ -464,10 +464,18 @@ impl CostHost for World {
                     kind: kind.clone(),
                     amount: i64::try_from(*amount).map_err(|_| PayError::Unpayable)?,
                 },
-                CostAction::Reveal => return Err(PayError::Unpayable),
+                CostAction::Reveal => {
+                    self.play
+                        .knowledge
+                        .reveal_to_all(&self.zones, object)
+                        .map_err(|_| PayError::Unpayable)?;
+                    continue;
+                }
             });
         }
-        self.execute(batch).map_err(|_| PayError::Unpayable)?;
+        if !batch.is_empty() {
+            self.execute(batch).map_err(|_| PayError::Unpayable)?;
+        }
         Ok(ManaActivation {
             library_touching: matches!(
                 action,
