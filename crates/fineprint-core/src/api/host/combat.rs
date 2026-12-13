@@ -9,9 +9,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
-use fineprint_dsl::ability::{EventKind, StaticEffect};
+use fineprint_dsl::ability::{EventKind, RuleKind, StaticEffect};
 use fineprint_dsl::card::AbilityAST;
-use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST};
+use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, Zone};
 
 use super::{Board, World, failure};
 use crate::casting::PayError;
@@ -123,9 +123,8 @@ impl World {
         })
     }
 
-    // Rebuild from the layer-evaluated board at each declaration. Static abilities may have
-    // changed during priority since the attackers were declared.
-    fn combat_rules(&self) -> Result<RuleSet, Interrupt> {
+    /// Rebuild from the layer-evaluated board at every declaration and priority window.
+    pub(super) fn live_rules(&self) -> Result<RuleSet, Interrupt> {
         let mut effects = PostLayerEffects::new();
         let mut registry = None;
         for id in self.permanents.ids() {
@@ -136,6 +135,26 @@ impl World {
                 continue;
             };
             for ability in &card.characteristics.abilities {
+                let base = ability.base();
+                if base
+                    .functions_in
+                    .as_ref()
+                    .is_some_and(|zones| !zones.contains(&Zone::Battlefield))
+                {
+                    continue;
+                }
+                if let Some(predicate) = &base.condition {
+                    let mut ctx = EvalContext::new(controller);
+                    ctx.source = Some(id);
+                    let Some(subject) = crate::interp::InterpEnv::object(self, id) else {
+                        continue;
+                    };
+                    if !crate::interp::eval_predicate_object(self, &ctx, predicate, &subject)
+                        .unwrap_or(false)
+                    {
+                        continue;
+                    }
+                }
                 let rules = match ability {
                     AbilityAST::Keyword(k) => {
                         let Ok(expansion) = registry
@@ -146,7 +165,7 @@ impl World {
                         };
                         expansion.rules().into_iter().cloned().collect::<Vec<_>>()
                     }
-                    AbilityAST::Static(s) if s.base.condition.is_none() => s
+                    AbilityAST::Static(s) => s
                         .effects
                         .iter()
                         .filter_map(|e| match e {
@@ -157,6 +176,27 @@ impl World {
                     _ => continue,
                 };
                 for modification in rules {
+                    let players = if let Some(raw) = modification.params.get("players") {
+                        let Ok(selector) = serde_json::from_value::<PlayerSelectorAST>(raw.clone())
+                        else {
+                            continue;
+                        };
+                        PlayerAffected::Selector(selector)
+                    } else if matches!(
+                        modification.kind,
+                        RuleKind::CastPermission
+                            | RuleKind::PlayPermission
+                            | RuleKind::TimingPermission
+                            | RuleKind::AdditionalLandPlay
+                            | RuleKind::MaxHandSize
+                            | RuleKind::AltCostGrant
+                            | RuleKind::PaymentMethod
+                            | RuleKind::CostReduction
+                    ) {
+                        PlayerAffected::Fixed(BTreeSet::from([controller]))
+                    } else {
+                        PlayerAffected::Fixed(self.game.turn_order().iter().copied().collect())
+                    };
                     let effect = RuleEffect {
                         source: Some(id),
                         controller,
@@ -166,15 +206,13 @@ impl World {
                             .object_timestamp(id)
                             .unwrap_or_else(|| Timestamp::new(id.get())),
                         origin: EffectOrigin::Static { granted_at: None },
-                        players: PlayerAffected::Fixed(
-                            self.game.turn_order().iter().copied().collect(),
-                        ),
+                        players,
                         modification,
                     };
                     let key = EffectId::new(effects.len() as u64);
                     effects
                         .register_rule(key, effect)
-                        .map_err(|e| failure(format!("combat rule: {e:?}")))?;
+                        .map_err(|e| failure(format!("live rule: {e:?}")))?;
                 }
             }
         }
@@ -244,7 +282,7 @@ impl World {
         match step {
             Step::DeclareAttackers => self.attack_step(choices)?,
             Step::DeclareBlockers => {
-                self.play.combat.rules = self.combat_rules()?;
+                self.play.combat.rules = self.live_rules()?;
                 for seat in self.defending_seats() {
                     self.play.combat.defender = Some(seat);
                     if !BlockHost::attackers(self).is_empty() {
@@ -279,7 +317,7 @@ impl World {
     }
 
     fn attack_step(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
-        self.play.combat.rules = self.combat_rules()?;
+        self.play.combat.rules = self.live_rules()?;
         let options = combat::attack_options(self);
         if options.attackers.is_empty() {
             return Ok(());
@@ -1165,5 +1203,49 @@ mod tests {
         };
         assert!(!state.is_blocked(a));
         assert_eq!(state.game.player(P2).expect("P2").life(), 18);
+    }
+
+    #[test]
+    fn req_api_002_live_rules_honor_controller_player_selector_zone_and_condition() {
+        use fineprint_dsl::ability::{AbilityBase, RuleModification, StaticAbilityAST};
+        use fineprint_dsl::expr::PredicateAST;
+        let (mut w, a, _) = board(&[], &[]);
+        let card = w.zones.object(a).expect("source").card;
+        let face = &mut Arc::make_mut(&mut w.defs)
+            .get_mut(&card)
+            .expect("definition")
+            .faces[0];
+        for (key, condition, zone, players) in [
+            ("self", PredicateAST::IsCreature, Zone::Battlefield, None),
+            ("wrongZone", PredicateAST::IsCreature, Zone::Graveyard, None),
+            ("inactive", PredicateAST::IsLand, Zone::Battlefield, None),
+            (
+                "all",
+                PredicateAST::IsCreature,
+                Zone::Battlefield,
+                Some(serde_json::json!({"players":"ALL_PLAYERS"})),
+            ),
+            (
+                "invalid",
+                PredicateAST::IsCreature,
+                Zone::Battlefield,
+                Some(serde_json::json!(false)),
+            ),
+        ] {
+            let mut base = AbilityBase::new(key);
+            base.functions_in = Some(vec![zone]);
+            base.condition = Some(condition);
+            let mut rule = RuleModification::new(RuleKind::AdditionalLandPlay);
+            if let Some(value) = players {
+                rule.params.insert("players".into(), value);
+            }
+            face.abilities.push(AbilityAST::Static(StaticAbilityAST {
+                base,
+                effects: vec![StaticEffect::Rule(rule)],
+            }));
+        }
+        let rules = w.live_rules().expect("pass B");
+        assert_eq!(rules.land_plays_allowed(P1), 3);
+        assert_eq!(rules.land_plays_allowed(P2), 2);
     }
 }
