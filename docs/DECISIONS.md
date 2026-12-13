@@ -16612,3 +16612,12 @@ run estimated 58.9 ms for full recomputation. These wall times under concurrent
 compilation exceed the target and the #190 development-machine figures. Machine
 and load differ, so the CI trend remains the reference for regressions. The
 cache still fills from one board pass and dependency trials use sparse changes.
+
+### #242 and #251 — S1 state environment trace
+
+CI exposed two older S1 assertions that expected timestamp order even when
+the later remover destroys the earlier grant's generator. As in the PR #187
+scenario above, the remover precedes the grant in either timestamp order.
+The updated tests assert the exact pair of steps on every object for both
+resolved and static removers, including a remover that strips its own source.
+They retain the checks for no surviving ability, absent marker, and round trip.

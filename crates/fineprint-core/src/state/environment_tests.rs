@@ -190,11 +190,9 @@ fn s1_scene(a_older: bool, with_a: bool) -> (GameState, World, Option<EffectId>,
 // REQ-LAYER-002, REQ-LAYER-001: CR 613.8a, 613.8b, 611.3, 113.6, 613.7. Through the real game
 // state environment, in both timestamp orders: A removes every ability of sB, B's generating
 // ability included, so B (layer 6) does not exist after A and grants no marker; sB ends with no
-// abilities. B is never ordered after A by a dependency: with A older, A applies first by
-// timestamp and B does not apply; with B older, B comes first by timestamp and does not apply
-// (sB still has an ability, so B's selector does not match it), then A applies. CR 613.8a(b):
-// applying A changes B's existence, so B waits for A (CR 613.8b); either way the final result is
-// the one CR 613.8 gives: A applies, B does not apply, no marker.
+// abilities. CR 613.8a-b: A changes B's existence even where B's selector would not match.
+// A always comes first. If B has the earlier timestamp, both the advance of A and the
+// delay of B are recorded as a dependency (#242).
 #[test]
 fn s1_removed_generating_ability_both_orders() {
     for a_older in [true, false] {
@@ -203,19 +201,8 @@ fn s1_removed_generating_ability_both_orders() {
         let (ev, steps) = layer6(&s, &world, o(1));
         assert!(!has_marker(&ev), "a_older={a_older}");
         assert!(ev.characteristics.abilities.is_empty(), "a_older={a_older}");
-        let mut want = vec![
-            (OrderItem::Effect(a), Selection::Timestamp, true),
-            (OrderItem::Effect(b), Selection::Timestamp, false),
-        ];
-        if !a_older {
-            want.reverse();
-        }
+        let want = removal_order(a_older, a, b);
         assert_eq!(steps, want, "a_older={a_older}");
-        assert!(
-            steps
-                .iter()
-                .all(|(_, selection, _)| *selection != Selection::Dependency)
-        );
         // No object gets the marker: on another object the hook judges sB as the layers give
         // it (its ability removed by A), so B does not exist there either.
         let env = GameEnvironment::new(&s, &world);
@@ -226,16 +213,25 @@ fn s1_removed_generating_ability_both_orders() {
             let (ev, steps) = layer6(&s, &world, object);
             assert!(!has_marker(&ev), "a_older={a_older} {object:?}");
             assert!(ev.characteristics.abilities.is_empty());
-            assert!(
-                steps
-                    .iter()
-                    .all(|(item, _, applied)| *item != OrderItem::Effect(b) || !applied)
-            );
+            assert_eq!(steps, want, "a_older={a_older} {object:?}");
         }
         // Deterministic and stable through the wire.
         let back = GameState::deserialize(&s.serialize().unwrap()).unwrap();
         assert_eq!(layer6(&back, &world, o(1)), layer6(&s, &world, o(1)));
     }
+}
+
+// The same two steps are recorded across the entire affected board (#251).
+fn removal_order(a_older: bool, a: EffectId, b: EffectId) -> Vec<(OrderItem, Selection, bool)> {
+    let reason = if a_older {
+        Selection::Timestamp
+    } else {
+        Selection::Dependency
+    };
+    vec![
+        (OrderItem::Effect(a), reason, true),
+        (OrderItem::Effect(b), reason, false),
+    ]
 }
 
 // REQ-LAYER-002, REQ-LAYER-001: CR 613.8a, 613.8b, 611.3: A is the static effect of sA
@@ -266,11 +262,10 @@ fn s1_static_remover_removing_its_own_ability() {
             let (ev, steps) = layer6(&s, &world, object);
             assert!(!has_marker(&ev), "a_older={a_older} {object:?}");
             assert!(ev.characteristics.abilities.is_empty(), "{object:?}");
-            assert!(steps.contains(&(OrderItem::Effect(a), Selection::Timestamp, true)));
-            assert!(
-                steps
-                    .iter()
-                    .all(|(item, _, applied)| *item != OrderItem::Effect(b) || !applied)
+            assert_eq!(
+                steps,
+                removal_order(a_older, a, b),
+                "a_older={a_older} {object:?}"
             );
         }
     }
