@@ -34,7 +34,8 @@ pub enum ParityLevel {
 
 /// Rules parity: a property of the engine binary (REQ-ARCH-000, SRS 1.2 level 1). Reported
 /// separately from [`CoverageReport`], which is a property of the card database.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ParityReport {
     /// The rules baseline the parity is measured against (for example `CR-2026-11-06`).
     pub baseline: String,
@@ -71,7 +72,8 @@ pub struct CoverageReport {
 /// What the engine is (REQ-API-002 `getEngineInfo`, REQ-ARCH-000, SRS 13.5).
 ///
 /// The first four fields are the values a replay header carries.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EngineInfo {
     /// The engine's semantic version (the crate version).
     pub engine_version: String,
@@ -139,7 +141,8 @@ impl CardDatabaseArtifact {
 }
 
 /// One card definition that registration refused (REQ-API-002, R11, R12).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RegistrationIssue {
     /// The definition's `cardDefId` as submitted.
     pub card_def_id: String,
@@ -148,7 +151,8 @@ pub struct RegistrationIssue {
 }
 
 /// The per-card result of a registration (REQ-API-002).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RegistrationReport {
     /// The `cardDefId`s accepted, in submission order.
     pub accepted: Vec<String>,

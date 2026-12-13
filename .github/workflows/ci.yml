@@ -583,13 +583,39 @@ jobs:
             target
           key: ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-bench-${{ hashFiles('Cargo.lock') }}
 
+  wasm:
+    name: wasm (Node.js, Chromium, Firefox, WebKit)
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4.2.2
+        if: needs.changes.outputs.code == 'true'
+      - name: Install WASM toolchain and browser engines
+        if: needs.changes.outputs.code == 'true'
+        working-directory: bindings/wasm-js
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --locked --version 0.2.130
+          npm ci --ignore-scripts
+          npx --no-install playwright install --with-deps chromium firefox webkit
+      - name: Build package and compare native replay hashes on all four runtimes
+        if: needs.changes.outputs.code == 'true'
+        working-directory: bindings/wasm-js
+        run: |
+          npm run build
+          npm run golden
+          npm test
+          npm run test:browser
+          npm pack --dry-run
+
   main-status:
     name: main-status
     # Pull requests skip this job. On main (push, nightly, workflow_dispatch from main) a failed
     # run opens or comments on the `ci:main-broken` issue, and a passing run closes it, so a
     # Windows- or macOS-only break that the pull-request tier did not run is fixed first
     # (docs/DECISIONS.md "CI — PR tiers").
-    needs: [changes, fmt, clippy, test, pzl, guards, req-coverage, differential, bench]
+    needs: [changes, fmt, clippy, test, pzl, guards, req-coverage, differential, bench, wasm]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5

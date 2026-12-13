@@ -12,7 +12,7 @@ use fineprint_base::hash::sha256;
 use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL, Origin, SupportStatus};
 use fineprint_dsl::lint::{LintContext, LintId, lint_definition};
 use fineprint_dsl::text::TextToken;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::api::{RegistrationIssue, RegistrationReport, RulesEngine};
 use crate::format::RULES_BASELINE;
@@ -23,7 +23,8 @@ mod smoke;
 mod tests;
 
 /// Which ability of the registered definition to replace.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum Selector {
     /// Unique ability id.
     Id(String),
@@ -32,7 +33,8 @@ pub enum Selector {
 }
 
 /// Override payload. Tests can also be submitted without changing the card.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum Change {
     /// A complete sealed replacement.
     Definition(Box<CardDefinitionDSL>),
@@ -43,7 +45,8 @@ pub enum Change {
 }
 
 /// An untrusted client submission keyed by the Oracle id and the source text hash.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CardOverride {
     /// The registered cardDefId (= oracle_id).
     pub oracle_id: String,

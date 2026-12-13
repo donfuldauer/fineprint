@@ -59,7 +59,8 @@ itself is the set of GitHub issues labelled `work-unit` (milestones M1-M3). Proc
 | `fineprint-core` | `crates/fineprint-core` | rules crate: the rules engine | base, dsl, serde, rmp-serde (FP-017) |
 | `fineprint-ingest` | `crates/fineprint-ingest` | offline card toolchain | base, dsl, core (execute smoke and behavioral tests with the engine, REQ-ING-008) |
 | `fineprint-ffi` | `crates/fineprint-ffi` | C ABI; the only crate allowed unsafe code | core |
-| `fineprint-wasm` | `crates/fineprint-wasm` | WebAssembly binding | core |
+| `fineprint-bindings` | `crates/fineprint-bindings` | Shared language binding protocol | base, dsl, core, bot |
+| `fineprint-wasm` | `crates/fineprint-wasm` | WebAssembly binding | bindings |
 | `fineprint-bot` | `crates/fineprint-bot` | reference bots | base (PCG), core, dsl (tests only) |
 | `fineprint-cli` | `clients/cli` | terminal client (library stub now) | core, ingest, bot |
 | `xtask` | `xtask` | repository automation (binary) | core (only for `cargo xtask pzl`, which runs scenarios on the engine: docs/DECISIONS.md "#51 FP-049 — The runner command lives in xtask", and `cargo xtask golden`, which records and replays games on the engine: #83 FP-081) |
@@ -907,6 +908,7 @@ not attributed to any crate. `xtask coverage` runs the same flags as the CI job
 | `fineprint-core` | 90% |
 | `fineprint-ingest` | 75% |
 | `fineprint-ffi` | 75% |
+| `fineprint-bindings` | 75% |
 | `fineprint-wasm` | 75% |
 | `fineprint-bot` | 75% |
 | `fineprint-cli` | 75% |

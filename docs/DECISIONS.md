@@ -16743,3 +16743,19 @@ solver with the current stack object, filtering activation sources by the player
 
 **Alternatives.** Reconstructing order from timestamps alone loses dependencies. Simulating a
 submission on the original session would mutate its journal and request sequence.
+
+## #104 FP-102 — Shared binding protocol and exact integers
+
+**Decision.** A Rust adapter dispatches the synchronous engine API for language bindings.
+Requests carry the engine's original answer representation and the pending request id.
+Only the host holds a complete request. Hosts project player views separately and deliver
+requests only to the chooser. File operations accept binary buffers. JavaScript callers
+supply big integers outside the safe integer range and receive them losslessly.
+The npm package uses ESM with an explicit async initializer for browsers and Node.js.
+
+**Rationale.** Sharing dispatch keeps the C and WebAssembly APIs on one engine contract.
+Binary messages avoid double-encoding state, database and replay payloads.
+Strict replay checks every native state hash, including games with a maximum 64-bit seed.
+
+**Alternatives.** Independently implementing choice codecs per language risks drifting
+from the replay protocol. Ordinary JavaScript JSON parsing rounds 64-bit seeds and ids.
