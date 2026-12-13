@@ -90,10 +90,16 @@ impl ObjectWorld for Board<'_> {
             .attachments_of(AttachTarget::Permanent(id))
     }
 
-    /// No general selector matcher exists in the engine yet (the engine hosts answer `false`
-    /// too), so a selector effect applies to nothing here.
-    fn matches(&self, _selector: &ObjectSelectorAST, _ctx: &MatchContext<'_>) -> bool {
-        false
+    fn matches(&self, selector: &ObjectSelectorAST, ctx: &MatchContext<'_>) -> bool {
+        let empty = crate::events::History::default();
+        let board = crate::layers::statics::Board {
+            world: self,
+            game: self.src.game,
+            zones: self.src.zones,
+            permanents: self.src.permanents,
+            history: self.src.events.map_or(&empty, |e| e.history()),
+        };
+        crate::layers::statics::matches(&board, selector, ctx)
     }
 }
 

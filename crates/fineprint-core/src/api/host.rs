@@ -112,7 +112,8 @@ pub(super) struct World {
 }
 
 /// The objects as the layer system and LKI read them.
-struct Board<'a> {
+pub(super) struct Board<'a> {
+    game: &'a GameState,
     zones: &'a Zones,
     permanents: &'a Permanents,
     events: &'a EventState,
@@ -121,8 +122,9 @@ struct Board<'a> {
 }
 
 impl<'a> Board<'a> {
-    fn of(w: &'a World) -> Board<'a> {
+    pub(super) fn of(w: &'a World) -> Board<'a> {
         Board {
+            game: &w.game,
             zones: &w.zones,
             permanents: &w.permanents,
             events: &w.events,
@@ -171,9 +173,20 @@ impl ObjectWorld for Board<'_> {
         self.permanents.attachments_of(AttachTarget::Permanent(id))
     }
 
-    /// No continuous effect is ever registered by this host, so no selector is asked.
-    fn matches(&self, _selector: &ObjectSelectorAST, _ctx: &MatchContext<'_>) -> bool {
-        false
+    fn matches(&self, selector: &ObjectSelectorAST, ctx: &MatchContext<'_>) -> bool {
+        crate::layers::statics::matches(&self.static_inputs(), selector, ctx)
+    }
+}
+
+impl Board<'_> {
+    fn static_inputs(&self) -> crate::layers::statics::Board<'_> {
+        crate::layers::statics::Board {
+            world: self,
+            game: self.game,
+            zones: self.zones,
+            permanents: self.permanents,
+            history: self.events.history(),
+        }
     }
 }
 
@@ -494,6 +507,7 @@ impl HeartbeatHost for World {
             &dyn SbaEnvironment,
         )| {
             let after = Board {
+                game: ctx.game,
                 zones: ctx.zones,
                 permanents: ctx.permanents,
                 events: ctx.events,
