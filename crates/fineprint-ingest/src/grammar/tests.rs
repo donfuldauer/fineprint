@@ -214,3 +214,41 @@ fn selection_snapshots() {
         "Destroy target creature you own.",
     ]);
 }
+
+/// REQ-ING-006: intervening conditions, event grouping and one-shot scheduling.
+#[test]
+fn trigger_snapshots() {
+    let grouped = snapshot("Whenever one or more other creatures you control die, draw a card.");
+    assert_eq!(
+        grouped["trigger"],
+        json!({"mode":"EVENT","event":{"kind":"DIES","batch":"ONE_OR_MORE",
+        "subject":{"op":"AND","conditions":[{"pred":"IS_CREATURE"},{"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}},
+        {"op":"NOT","condition":{"pred":"SAME_AS","ref":"SELF"}}]}}})
+    );
+    let beginning =
+        snapshot("At the beginning of your upkeep, if you control an artifact, you gain 2 life.");
+    assert_eq!(
+        beginning["trigger"],
+        json!({"mode":"PHASE_STEP","step":"UPKEEP","whose":{"ref":"CONTROLLER"}})
+    );
+    assert_eq!(
+        beginning["interveningIf"],
+        json!({"pred":"CONTROLS","selector":{"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}}})
+    );
+    assert_eq!(
+        snapshot("Whenever another creature enters, draw a card.")["trigger"]["event"]["kind"],
+        "ENTERS"
+    );
+    let delayed = snapshot("Draw a card. At the beginning of the next end step, you lose 2 life.");
+    assert_eq!(
+        delayed["effect"][1],
+        json!({"op":"CREATE_DELAYED_TRIGGER","oneShot":true,
+        "trigger":{"mode":"PHASE_STEP","step":"END","whose":{"players":"ALL_PLAYERS"}},
+        "effect":[{"op":"LOSE_LIFE","amount":{"LITERAL":2},"player":{"ref":"CONTROLLER"}}]})
+    );
+    reject(&[
+        "Whenever a creature dies, if unknown, draw two cards.",
+        "At the beginning of the next end step, exile target creature.",
+        "When this creature attacks unless it is red, draw two cards.",
+    ]);
+}

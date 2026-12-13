@@ -3,10 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 // Core rules. Explicit spaces keep token boundaries significant.
-ability = { SOI ~ trigger? ~ effect ~ ("." ~ " " ~ effect)* ~ "."? ~ EOI }
-trigger = { ("when " | "whenever ") ~ "~ " ~ (enters | dies) ~ ", " }
-enters = { "enters" ~ " the battlefield"? }
-dies = { "dies" }
+ability = { SOI ~ trigger? ~ (delayed | effect) ~ ("." ~ " " ~ (delayed | effect))* ~ "."? ~ EOI }
 effect = _{ draw | life | damage | destroy | exile | put | remove | token | pump }
 integer = @{ ASCII_DIGIT+ }
 number = @{ ASCII_DIGIT+ | "one" | "two" | "three" | "four" | "five" | "six" | "seven" | "eight" | "nine" | "ten" }

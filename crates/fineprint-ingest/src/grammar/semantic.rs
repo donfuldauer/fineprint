@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 #[derive(pest_derive::Parser)]
 #[grammar = "grammar/core.pest"]
 #[grammar = "grammar/selection.pest"]
-struct Core;
+#[grammar = "grammar/trigger.pest"]
+pub(super) struct Core;
 
 pub(super) fn quantity(s: &str) -> Option<u32> {
     match s {
@@ -150,16 +151,17 @@ pub(super) fn compile(
     for pair in line.into_inner() {
         match pair.as_rule() {
             Rule::EOI => break,
-            Rule::trigger => {
-                let kind = match pair.into_inner().next()?.as_rule() {
-                    Rule::enters => "ENTERS",
-                    Rule::dies => "DIES",
-                    _ => return None,
-                };
-                envelope["kind"] = json!("TRIGGERED");
-                envelope["functionsIn"] = json!(["BATTLEFIELD"]);
-                envelope["trigger"] =
-                    json!({"mode":"EVENT","event":{"kind":kind,"subject":{"ref":"SELF"}}});
+            Rule::trigger => super::trigger::apply(pair, &mut envelope)?,
+            Rule::delayed => {
+                let mut nested = Targets::default();
+                let body = nested.instruction(vocab, pair.into_inner().next()?)?;
+                // Targets chosen at trigger time cannot be hoisted onto this spell.
+                if !nested.0.is_empty() {
+                    return None;
+                }
+                effect.push(json!({"op":"CREATE_DELAYED_TRIGGER","oneShot":true,
+                    "trigger":{"mode":"PHASE_STEP","step":"END","whose":{"players":"ALL_PLAYERS"}},
+                    "effect":[body]}));
             }
             _ => effect.push(targets.instruction(vocab, pair)?),
         }
