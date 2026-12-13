@@ -16823,3 +16823,12 @@ named exports and compares full wire results with the Rust dispatcher.
 **Alternatives.** A per-engine scratch buffer would invalidate outstanding results
 after each call. A second set of nested C structures for each choice type would
 duplicate the wire model and expose layout and allocation details.
+
+### #242 and #251 — S1 state environment trace
+
+CI exposed two older S1 assertions that expected timestamp order even when
+the later remover destroys the earlier grant's generator. As in the PR #187
+scenario above, the remover precedes the grant in either timestamp order.
+The updated tests assert the exact pair of steps on every object for both
+resolved and static removers, including a remover that strips its own source.
+They retain the checks for no surviving ability, absent marker, and round trip.
