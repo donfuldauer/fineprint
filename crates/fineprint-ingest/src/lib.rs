@@ -34,3 +34,6 @@ pub mod grammar;
 
 /// Definition building, change detection and support evidence (REQ-ING-007/008/012).
 pub mod status;
+
+/// Playable smoke scenarios and client-side ruling suggestions (REQ-ING-010).
+pub mod tests;

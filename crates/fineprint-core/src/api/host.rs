@@ -147,7 +147,11 @@ impl ObjectWorld for Board<'_> {
         };
         let kind = record.zone.kind();
         let query = LayoutQuery::new(kind).with_status(status);
-        let characteristics = base_characteristics(def, &query, self.vocab?).ok()?;
+        // The play host currently casts the ordinary main face or left half.
+        // Some layout selectors require that choice even for the default play.
+        let characteristics = base_characteristics(def, &query, self.vocab?)
+            .ok()
+            .or_else(|| crate::support::smoke::characteristics(def, kind).ok())?;
         let controller = match permanent {
             Some(p) => Some(p.controller()),
             None => record.rules_controller(),

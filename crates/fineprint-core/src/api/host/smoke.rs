@@ -7,9 +7,7 @@
 use super::*;
 use crate::casting::{CastKind, CastRequest};
 use crate::choice::{ChoiceSession, ChoiceTarget, Status};
-use crate::resolve::{
-    EntryKind, PermanentSpellKind, ResolveOutcome, SpellFacts, StackEntry, resolve_top,
-};
+use crate::resolve::{EntryKind, ResolveOutcome, StackEntry, resolve_top};
 
 pub(crate) struct SpellTrial {
     pub(crate) game: GameState,
@@ -97,11 +95,7 @@ impl World {
         if !self.spell_supported(p, id, face) {
             return Err("unsupported spell or missing legal targets".into());
         }
-        let facts = if play::has_type(face, "Instant") || play::has_type(face, "Sorcery") {
-            SpellFacts::instant_or_sorcery()
-        } else {
-            SpellFacts::permanent(PermanentSpellKind::Plain)
-        };
+        let facts = super::resolve::spell_facts(face);
         let req = CastRequest {
             caster: p,
             object: id,
