@@ -1,7 +1,7 @@
 {
   "cardDefId": "test.lore_draw",
   "colorIdentity": 2,
-  "definitionHash": "6566d185f6ec708a64bb66775f76c524a08051ec2ee6800bcfadbfd6c3512929",
+  "definitionHash": "82f930b4be44201f6c18796c2d36609a60c1e96ad1f4faa745139593a276d258",
   "digitalOnly": false,
   "dslVersion": "1.0",
   "faces": [
@@ -52,6 +52,40 @@
           ],
           "trigger": {
             "event": {
+              "filters": {
+                "chapter": 1
+              },
+              "kind": "COUNTERS_PUT",
+              "subject": {
+                "ref": "SELF"
+              }
+            },
+            "mode": "EVENT"
+          }
+        },
+        {
+          "abilityId": "a2",
+          "effect": [
+            {
+              "count": {
+                "LITERAL": 1
+              },
+              "op": "DRAW",
+              "player": {
+                "ref": "CONTROLLER"
+              }
+            }
+          ],
+          "kind": "TRIGGERED",
+          "textSpan": [
+            2,
+            2
+          ],
+          "trigger": {
+            "event": {
+              "filters": {
+                "chapter": 2
+              },
               "kind": "COUNTERS_PUT",
               "subject": {
                 "ref": "SELF"
@@ -81,6 +115,11 @@
           "id": "t1",
           "kind": "LITERAL",
           "text": "test ability 1"
+        },
+        {
+          "id": "t2",
+          "kind": "LITERAL",
+          "text": "test ability 2"
         }
       ]
     }
