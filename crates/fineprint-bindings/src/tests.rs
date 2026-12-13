@@ -23,7 +23,7 @@ fn vector() -> (Engine, Value, Value) {
     format["startingLife"] = json!(2);
     let deck = json!({"main":cards.iter().map(|c|json!({"cardDefId":c["cardDefId"],"count":4})).collect::<Vec<_>>(),"sideboard":[]});
     let cfg = json!({"format":format,"decks":[deck,deck],"startingPlayer":null});
-    (engine, cfg, cards)
+    (engine, cfg, Value::Array(cards))
 }
 
 #[test]
