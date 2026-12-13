@@ -5,6 +5,9 @@
 //! [`IRulesEngine`] and its implementation [`RulesEngine`] (REQ-API-001, REQ-API-002,
 //! REQ-ARCH-000).
 
+#[path = "inspect.rs"]
+pub(crate) mod inspect;
+
 use core::fmt;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

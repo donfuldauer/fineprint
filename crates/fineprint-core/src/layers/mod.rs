@@ -176,6 +176,7 @@ mod pipeline;
 mod post;
 mod provider;
 mod registry;
+pub(crate) mod statics;
 mod text;
 mod timestamps;
 
