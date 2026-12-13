@@ -16469,3 +16469,18 @@ library. The line limit bounds memory even with no newline. The published Cargo 
 
 **Alternatives.** A system gzip process adds a platform prerequisite. Rewriting the download as
 a JSON array would change the recorded source bytes and require extra storage.
+## #90 FP-088 — Keyword binding and cross-check
+
+**Decision.** Bind tokenized keyword lines to DSL keyword instances in ingest. Use the
+workspace pest pins for parameter parsing and check synthetic bindings against the real
+engine registry via a dev-dependency. Keep direct instruction actions distinct for the
+effect grammar. Preserve incomplete fragments and their locations. Compare metadata
+case-insensitively across the entire card, retaining duplicate instances in text order.
+
+**Rationale.** The engine owns macro behavior. Ingest can test every emitted shape without
+linking the engine into the offline binary. The source keyword list covers all faces and
+cannot supply parameters. A missing macro makes the card unsupported. Unconsumed parameters
+need the remaining grammar or an override before acceptance.
+
+**Alternatives.** Linking core into the production toolchain would change its dependency
+boundary. Testing only generated JSON would miss disagreement with the macro decoders.
