@@ -157,3 +157,60 @@ fn random_inputs_round_trip_or_retain_residue() {
         }
     }
 }
+
+fn snapshot(text: &str) -> Value {
+    let card = parse(text);
+    assert!(card.fully_parsed(), "{text}: {:?}", card.abilities);
+    serde_json::to_value(&card.abilities[0][0].ast[0]).unwrap()
+}
+
+fn reject(lines: &[&str]) {
+    for text in lines {
+        let card = parse(text);
+        assert!(!card.fully_parsed(), "{text}");
+        assert!(!card.abilities[0][0].residue.is_empty());
+    }
+}
+
+/// REQ-ING-006: exact targeting cardinality, type, controller and set semantics.
+#[test]
+fn selection_snapshots() {
+    let bounded = snapshot("Exile up to two target nonland permanents an opponent controls.");
+    assert_eq!(
+        bounded["targets"],
+        json!([{"slot":0,"min":0,"max":2,"selector":{
+        "zones":["BATTLEFIELD"],"op":"AND","conditions":[{"pred":"IS_PERMANENT"},
+        {"op":"NOT","condition":{"pred":"HAS_CARD_TYPE","value":{"name":"Land"}}},
+        {"pred":"CONTROLLED_BY","player":{"ref":"EACH_OPPONENT"}}]}}])
+    );
+    let other = snapshot("Destroy another target tapped creature you control.");
+    assert_eq!(
+        other["targets"][0]["selector"]["conditions"],
+        json!([
+        {"pred":"IS_CREATURE"},{"pred":"TAPPED"},{"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}},
+        {"op":"NOT","condition":{"pred":"SAME_AS","ref":"SELF"}}])
+    );
+    for text in ["Destroy each artifact.", "Destroy all artifacts."] {
+        let mass = snapshot(text);
+        assert!(mass.get("targets").is_none());
+        assert_eq!(
+            mass["effect"][0]["objects"],
+            json!({"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}})
+        );
+    }
+    assert_eq!(
+        snapshot("Each opponent loses 1 life.")["effect"][0]["player"],
+        json!({"ref":"EACH_OPPONENT"})
+    );
+    assert_eq!(
+        snapshot("Each player draws a card.")["effect"][0]["player"],
+        json!({"players":"ALL_PLAYERS"})
+    );
+    reject(&[
+        "Destroy each.",
+        "Destroy up to zero target creature.",
+        "Exile another creature.",
+        "Destroy up to 0 target lands.",
+        "Destroy target creature you own.",
+    ]);
+}

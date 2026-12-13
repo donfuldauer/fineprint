@@ -11,9 +11,10 @@ use serde_json::{Value, json};
 
 #[derive(pest_derive::Parser)]
 #[grammar = "grammar/core.pest"]
+#[grammar = "grammar/selection.pest"]
 struct Core;
 
-fn quantity(s: &str) -> Option<u32> {
+pub(super) fn quantity(s: &str) -> Option<u32> {
     match s {
         "a" | "an" | "one" => Some(1),
         "two" => Some(2),
@@ -33,44 +34,12 @@ fn literal(p: Pair<'_, Rule>) -> Option<Value> {
     Some(json!({"LITERAL":quantity(p.as_str())?}))
 }
 
-fn card_type(name: &str) -> Value {
-    json!({"pred":"HAS_CARD_TYPE", "value":{"name":name}})
-}
-
 /// Accumulate target slots in instruction order. Reuse the same reference
 /// constructor for player selectors, object selectors and event subjects.
 #[derive(Default)]
-struct Targets(Vec<Value>);
+pub(super) struct Targets(pub(super) Vec<Value>);
 
 impl Targets {
-    // CR 115.2, 115.4, 109.2. A player is not in a zone. Restrict just the
-    // object arm of the mixed selector to permanents.
-    fn reference(&mut self, target: &str) -> Option<Value> {
-        let mut selector = match target {
-            "~" => return Some(json!({"ref":"SELF"})),
-            "target player" => json!({"pred":"IS_PLAYER"}),
-            "target creature" => json!({"pred":"IS_CREATURE"}),
-            "target permanent" => json!({"pred":"IS_PERMANENT"}),
-            "target land" => card_type("Land"),
-            "target artifact" => card_type("Artifact"),
-            "target enchantment" => card_type("Enchantment"),
-            "target planeswalker" => card_type("Planeswalker"),
-            "target battle" => card_type("Battle"),
-            "any target" => json!({"op":"OR", "conditions":[
-                {"pred":"IS_PLAYER"}, {"op":"AND","conditions":[{"pred":"IS_PERMANENT"},
-                {"op":"OR","conditions":[{"pred":"IS_CREATURE"}, card_type("Planeswalker"), card_type("Battle")]}]}
-            ]}),
-            _ => return None,
-        };
-        if !matches!(target, "target player" | "any target") {
-            selector["zones"] = json!(["BATTLEFIELD"]);
-        }
-        let slot = self.0.len();
-        self.0
-            .push(json!({"slot":slot,"selector":selector,"min":1,"max":1}));
-        Some(json!({"ref":"TARGET","slot":slot}))
-    }
-
     fn instruction(&mut self, vocab: &RulesVocabulary, pair: Pair<'_, Rule>) -> Option<Value> {
         let rule = pair.as_rule();
         let mut parts = pair.into_inner().peekable();

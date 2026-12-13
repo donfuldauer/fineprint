@@ -21,12 +21,13 @@ use fineprint_dsl::card::{Origin, ProvenanceDSL};
 use fineprint_dsl::text::{NameRefKind, TextToken};
 use fineprint_dsl::vocab::RulesVocabulary;
 
+mod selection;
 mod semantic;
 #[cfg(test)]
 mod tests;
 
 /// Bump when changing accepted syntax or semantic actions. Embedded in parserVersion.
-pub const GRAMMAR_VERSION: &str = "1";
+pub const GRAMMAR_VERSION: &str = "2";
 
 /// Stage 5 output. Each entry in `abilities[face]` corresponds to one tokenized line
 /// (including structured abilities with several physical lines).
