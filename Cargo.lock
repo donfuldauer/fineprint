@@ -318,7 +318,10 @@ dependencies = [
 name = "fineprint-ffi"
 version = "0.0.0"
 dependencies = [
- "fineprint-core",
+ "fineprint-bindings",
+ "rmp-serde",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
