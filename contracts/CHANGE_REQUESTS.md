@@ -647,3 +647,47 @@ Consumers affected: `api/engine.rs` (trait, `RulesEngine`, `World`, `Session`) (
 `LkiStore::retain` shipped with #85 FP-083), any other
 `IRulesEngine` implementor (`ReplayRecorder` delegates and must decide how a forked session records), and the FFI, .NET
 and WebAssembly bindings, which wrap the method later.
+
+## CR-026 — PayState and state-checked auto-tap (REQ-API-002, REQ-CAST-001, REQ-CORE-005)
+Requested by: #292 FP-182   Kind: breaking (request sequence for opt-in hosts)   Status: open
+
+Change: select option (b) of #292. Keep the PAY_COSTS payload and all canonical and wire
+encodings. Add three provided methods to `casting::PayState`:
+
+- `fn mana_sources(&self, player: PlayerId) -> Vec<ManaSource>` returns preview entries in
+  stable rank order, default empty (pool-only preview).
+- `fn mana_output_count(&self, player: PlayerId, source: ObjectId, ability_id: &str) -> usize`
+  returns the current number of selectable outputs, default one. Indices follow the entry's
+  `outputs` order. A zero count or an unrepresentable last index makes the activation unavailable.
+- `fn activate_mana_ability_with_output(&mut self, player: PlayerId, source: ObjectId,
+  ability_id: &str, output: usize) -> Result<ManaActivation, PayError>` follows the activation
+  and removal contracts of CR-016. The default delegates index zero to `activate_mana_ability`
+  and rejects any other index without mutation. Multi-output hosts override both output methods.
+
+Walk each answer's activations in order on the scratch state, checking availability after each
+prior activation. For each still-available activation with multiple outputs ask its controller
+CHOOSE_OPTION_OR_VALUE, source the activating object, numeric range zero through count minus one,
+timeout default zero. Validate SUBMIT_CHOICE_VALUE against that request. Single-output activations
+use zero without a request. Replay the selected indices in the dependency probe and real
+activations, including on cancellation. CR-015's next payment request follows these choices.
+The reversal rules of CR-016 and CR-017 stay unchanged.
+
+Add `mana::preview_auto_tap_on<S: PayState>(state: &S, player: PlayerId,
+cost: (ObjectId, &ManaComponent), max_solutions: usize) -> Vec<AutoTapSolution>`.
+The stack object identifies the spending purpose. Take the first MAX_SOLUTIONS ranked raw
+solutions independently of the requested limit. On a fresh clone per solution require every
+activation to be offered initially and available at its turn, the output to be selectable and
+the activation to succeed. Require the resulting pool and payment plan for the final purpose
+to match the preview. Return the first `max_solutions` survivors in the original order.
+This conservative bounded prefix may omit payable alternatives. For unchanged deterministic
+state the answer sequence above followed by plain payment spends exactly the planned units.
+CR-019 still limits this promise to mana. CR-018's raw solver remains available with its
+original conditional guarantee.
+
+Why: a selectable output and changing availability must survive submission to the actual
+payment window. Option (a) would change every PAY_COSTS encoder, validator and binding even
+for one output. Option (c) would still conflate different choices for one ability id.
+
+Consumers affected: casting, mana, future host and inspection API (#82), clients and replay
+logs for hosts opting into multiple outputs. Existing hosts, single-output answers, pool-only
+payments and their golden replays retain the existing sequence.
