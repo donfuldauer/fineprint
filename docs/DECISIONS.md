@@ -16680,3 +16680,24 @@ run estimated 58.9 ms for full recomputation. These wall times under concurrent
 compilation exceed the target and the #190 development-machine figures. Machine
 and load differ, so the CI trend remains the reference for regressions. The
 cache still fills from one board pass and dependency trials use sparse changes.
+
+## #221 FP-162 — Retained combat defenders and the interpreter
+
+**Decision.** The permanent container records the defending player by attacker object id
+when an attack is assigned. A changed target replaces the recorded defender. Losing either
+object, phasing or removing an attacker from combat preserves the entry until combat is
+cleared. The combat adapter supplies a battle's protector or a planeswalker's evaluated
+controller. The shared state interpreter reads the same entry as combat damage assignment.
+
+**Rationale.** An attacker's own permanent record can disappear before its ability resolves.
+An attacker can also remain in combat after its target leaves. A lookup keyed by the old
+object id covers both situations and never applies to a later incarnation of the card.
+The API hash serializes the map at the same position as the former combat adapter did.
+For standalone container encoding, a nonempty map is introduced by an escaped zero,
+a byte sequence that cannot be a canonical length, then the ordered map and the permanent
+records. With no defenders the original count and records remain byte-identical.
+
+**Alternatives.** Storing the entry only on the attacker would lose it when that object
+leaves. Reconstructing the defending player from the current controller would misattribute
+abilities after control changes. Maintaining a separate host map would require two
+sources to stay synchronized.
