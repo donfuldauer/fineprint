@@ -279,6 +279,8 @@ pub enum OutsidePool {
     ContraptionDeck,
     /// A spellbook.
     Spellbook,
+    /// Dungeon cards available to their owner for a venture (CR 701.49c).
+    Dungeon,
 }
 
 impl OutsidePool {
@@ -291,6 +293,7 @@ impl OutsidePool {
             OutsidePool::AttractionDeck => 3,
             OutsidePool::ContraptionDeck => 4,
             OutsidePool::Spellbook => 5,
+            OutsidePool::Dungeon => 6,
         }
     }
 }
