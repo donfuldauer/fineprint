@@ -1,0 +1,143 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+use super::*;
+use crate::{
+    layout::{LayoutOutcome, map_layout},
+    tokenize::AbilityKind,
+};
+use fineprint_dsl::card::{
+    CardFaceDSL, DSL_VERSION, Legality, TextTokenStream, ValueExpressionAST,
+};
+
+pub(super) struct Parsed {
+    pub definition: CardDefinitionDSL,
+    pub missing: Vec<(usize, (u32, u32), String)>,
+    pub unknown_keyword: bool,
+}
+
+pub(super) fn candidate(
+    record: &NormalizedCardRecord,
+    grammar: &Grammar<'_>,
+) -> Result<Parsed, String> {
+    let mapping = match map_layout(record) {
+        Ok(LayoutOutcome::Mapped(mapping)) if mapping.face_kinds.len() == record.faces.len() => {
+            mapping
+        }
+        other => return Err(format!("unavailable layout: {other:?}")),
+    };
+    let parsed = grammar.parse(record);
+    let mut gaps = Vec::new();
+    let mut missing = Vec::new();
+    let mut faces = Vec::new();
+    let unknown_keyword = !parsed.keywords.unsupported.is_empty();
+    if unknown_keyword {
+        gaps.push(format!(
+            "unsupported keywords: {:?}",
+            parsed.keywords.unsupported
+        ));
+    }
+    for (i, (face, face_kind)) in record.faces.iter().zip(mapping.face_kinds).enumerate() {
+        let text = &parsed.faces[i];
+        let mut tokens = Vec::new();
+        let mut abilities = Vec::new();
+        if text.truncated || !text.sections.is_empty() {
+            gaps.push(format!("face {i}: truncated or structured text"));
+        }
+        for (a, (line, output)) in text.abilities.iter().zip(&parsed.abilities[i]).enumerate() {
+            let start = tokens.len();
+            tokens.extend_from_slice(line.body.tokens.tokens());
+            if let AbilityKind::Modal { modes } = &line.kind {
+                for mode in modes {
+                    tokens.extend_from_slice(mode.tokens.tokens());
+                }
+            }
+            if output.ast.is_empty() || !output.residue.is_empty() {
+                let gap = format!("f{i}a{a}: {}", output.residue);
+                if tokens.len() > start {
+                    let bounds = (
+                        u32::try_from(start).map_err(|_| "excess tokens")?,
+                        u32::try_from(tokens.len() - 1).map_err(|_| "excess tokens")?,
+                    );
+                    missing.push((i, bounds, gap.clone()));
+                }
+                gaps.push(gap);
+            }
+            if !output.required_native.is_empty() || !output.mode_costs.is_empty() {
+                gaps.push(format!("f{i}a{a}: unsupported operations"));
+            }
+            abilities.extend_from_slice(&output.ast);
+        }
+        let mut number = |field: &Option<String>, label: &str| {
+            field.as_ref().and_then(|v| {
+                v.parse::<i64>()
+                    .map_err(|_| gaps.push(format!("face {i}: {label} {v}")))
+                    .ok()
+            })
+        };
+        faces.push(CardFaceDSL {
+            face_kind,
+            name: face.name.clone(),
+            mana_cost: face.mana_cost.clone(),
+            color_indicator: face.color_indicator,
+            supertypes: face.supertypes.clone(),
+            card_types: face.card_types.clone(),
+            subtypes: face.subtypes.clone(),
+            power: number(&face.power, "power").map(ValueExpressionAST::Literal),
+            toughness: number(&face.toughness, "toughness").map(ValueExpressionAST::Literal),
+            loyalty: number(&face.loyalty, "loyalty"),
+            defense: number(&face.defense, "defense"),
+            hand_modifier: None,
+            life_modifier: None,
+            text: TextTokenStream::new(tokens).map_err(|e| e.to_string())?,
+            abilities,
+        });
+    }
+    if !parsed.fully_parsed() && gaps.is_empty() {
+        gaps.push("incomplete parse".into());
+    }
+    let mut source = parsed.source;
+    source.oracle_text_hash = oracle_text_hash(&record.faces);
+    let definition = CardDefinitionDSL {
+        card_def_id: record.card_def_id.clone(),
+        dsl_version: DSL_VERSION.into(),
+        definition_hash: String::new(),
+        source,
+        support_status: if unknown_keyword {
+            SupportStatus::Unsupported
+        } else if gaps.is_empty() {
+            SupportStatus::AutoParsed
+        } else {
+            SupportStatus::Partial
+        },
+        known_gaps: (!gaps.is_empty()).then_some(gaps),
+        layout: mapping.behavior,
+        faces,
+        meld_partner: mapping.meld_partners.into_iter().next(),
+        color_identity: record.color_identity,
+        commander_eligibility: None,
+        legalities: record
+            .legalities
+            .iter()
+            .map(|(key, value)| {
+                (
+                    key.clone(),
+                    match value.as_str() {
+                        "legal" => Legality::Legal,
+                        "restricted" => Legality::Restricted,
+                        "banned" => Legality::Banned,
+                        _ => Legality::NotLegal,
+                    },
+                )
+            })
+            .collect(),
+        digital_only: record.digital_only,
+        related_tokens: None,
+    };
+    Ok(Parsed {
+        definition,
+        missing,
+        unknown_keyword,
+    })
+}
