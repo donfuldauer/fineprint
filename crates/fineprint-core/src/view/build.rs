@@ -22,12 +22,12 @@ use super::ids::{card_wire, effect_wire, hand_slot_wire, object_wire, player_wir
 use super::memory::choices_of;
 use super::schema::{
     AbilityDescriptorView, CombatStateView, DesignationValueView, EvaluatedCharacteristicsView,
-    HandEntryView, HiddenCardView, LibraryView, ObjectEntryView, OmniscientGameState,
-    OmniscientZonesView, PlayerDesignationsView, PlayerView, RedactedGameStateView,
-    RedactedZonesView, StatusView, TurnInfoView,
+    HandEntryView, HiddenCardView, LibraryView, ManaPoolEntryView, ObjectEntryView,
+    OmniscientGameState, OmniscientZonesView, PlayerDesignationsView, PlayerView,
+    RedactedGameStateView, RedactedZonesView, StatusView, TurnInfoView,
 };
 use super::{ViewError, ViewSource, Viewer};
-use crate::designations::{CITYS_BLESSING, INITIATIVE, MONARCH, RING_TEMPT_COUNT};
+use crate::designations::{CITYS_BLESSING, DayNight, INITIATIVE, MONARCH, RING_TEMPT_COUNT};
 use crate::events::{GameEvent, Outcome, Phase, Step};
 use crate::format::RULES_BASELINE;
 use crate::knowledge::{HandView, Knowledge, ObjectView, PlayerZonesView, ZonesView};
@@ -36,6 +36,7 @@ use crate::layers::{
     ObjectBase, OrderItem, evaluate, evaluate_all, evaluate_with_order, keyword_id, literal_of,
 };
 use crate::layouts::{LayoutQuery, LayoutStatus, base_characteristics};
+use crate::mana::{ManaPool, ManaType};
 use crate::objects::{Characteristics, ManaValueContext};
 use crate::permanent::{AttachTarget, AttackState, AttackTarget};
 use crate::sba::{LOST_THE_GAME, SPEED};
@@ -178,7 +179,14 @@ impl<'a> Builder<'a> {
             priority_player_id: turn.priority_player().map(player_wire),
             phase: self.src.events.and_then(|e| e.phase()).map(phase_wire),
             step: self.src.events.and_then(|e| e.step()).map(step_wire),
-            day_night: None,
+            day_night: self.src.day_night.map(|d| {
+                match d {
+                    DayNight::Neither => "NEITHER",
+                    DayNight::Day => "DAY",
+                    DayNight::Night => "NIGHT",
+                }
+                .to_owned()
+            }),
             monarch: self.holder_of(MONARCH),
             initiative: self.holder_of(INITIATIVE),
         }
@@ -198,16 +206,28 @@ impl<'a> Builder<'a> {
                     player_id: player_wire(p),
                     life: s.life(),
                     in_game: s.designation(LOST_THE_GAME).is_none(),
-                    mana_pool: Vec::new(),
+                    mana_pool: self
+                        .src
+                        .play
+                        .and_then(|play| play.pools.get(&p))
+                        .map(mana_pool_view)
+                        .unwrap_or_default(),
                     counters: s.counters().clone(),
                     designations: PlayerDesignationsView {
                         speed: int(SPEED),
                         citys_blessing: s.designation(CITYS_BLESSING).is_some(),
                         ring_tempt_count: int(RING_TEMPT_COUNT).unwrap_or(0),
                     },
-                    lands_played_this_turn: None,
-                    land_plays_allowed: DEFAULT_LAND_PLAYS,
-                    max_hand_size: DEFAULT_MAX_HAND_SIZE,
+                    lands_played_this_turn: self.src.play.and_then(|play| {
+                        u64::try_from(play.lands.get(&p).copied().unwrap_or_default()).ok()
+                    }),
+                    land_plays_allowed: self
+                        .src
+                        .play
+                        .map_or(DEFAULT_LAND_PLAYS, |play| play.rules.land_plays_allowed(p)),
+                    max_hand_size: self.src.play.map_or(DEFAULT_MAX_HAND_SIZE, |play| {
+                        play.rules.max_hand_size(p).unwrap_or(i64::MAX)
+                    }),
                     hand_count: count(self.src.zones.len(ZoneId::Hand(p))),
                     library_count: count(self.src.zones.len(ZoneId::Library(p))),
                     commander_damage_taken: BTreeMap::new(),
@@ -675,6 +695,49 @@ pub(super) fn omniscient(src: &ViewSource<'_>) -> OmniscientGameState {
             command: b.all_entries(ZoneId::Command),
         },
     }
+}
+
+/// Group by visible facts only. Sources and riders are private to the engine.
+fn mana_pool_view(pool: &ManaPool) -> Vec<ManaPoolEntryView> {
+    let mut groups = BTreeMap::new();
+    for unit in pool.units() {
+        let amount = groups
+            .entry((unit.mana_type, &unit.restrictions))
+            .or_insert(0_i64);
+        *amount = amount.saturating_add(1);
+    }
+    groups
+        .into_iter()
+        .map(|((kind, restrictions), amount)| {
+            let color = match kind {
+                ManaType::White => "W",
+                ManaType::Blue => "U",
+                ManaType::Black => "B",
+                ManaType::Red => "R",
+                ManaType::Green => "G",
+                ManaType::Colorless => "C",
+            };
+            ManaPoolEntryView {
+                color: color.to_owned(),
+                amount,
+                restrictions: restrictions
+                    .iter()
+                    .map(|restriction| {
+                        let tags = restriction.tags();
+                        if let Some(tag) = tags
+                            .first()
+                            .filter(|tag| tags.len() == 1 && !tag.starts_with('['))
+                        {
+                            tag.clone()
+                        } else {
+                            // Preserve the alternatives of each restriction as one string.
+                            serde_json::to_string(tags).expect("sets of strings serialize")
+                        }
+                    })
+                    .collect(),
+            }
+        })
+        .collect()
 }
 
 /// A zone size as a wire count.

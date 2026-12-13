@@ -16451,3 +16451,24 @@ details the brief does not state.
 **Decision.** Option A (Orchestrator decision, R8, final). `memory::LkiStore` gains an additive public method `retain(&mut self, keep: impl FnMut(&LkiRecord) -> bool)` (copy-on-write through `Arc::make_mut`, each record visited once in ascending id order, a store that keeps every record stays pointer-shared with its clones). The determinized fork applies `child.lki.retain(|r| !hidden.slot_cards.contains(&r.card()))` to the forked copy only: every LKI record whose card is an unknown slot for P is dropped; every other record is kept exactly. The predicate is a function of the SET of unknown-slot cards only (never of their `defs`, S7). This path never returns `ForkError::Internal`; the variant stays for its other uses (an unidentified token, an impossible position entry, internal inconsistencies). **Superseding note** for the earlier entry "#85 FP-083 — Component audit (S8)": its `lki` line (records of resampled cards return `ForkError::Internal`, a blocker requested in CR-025 (e)) is superseded by this entry; the rest of that entry stands. CR-025 (e) no longer lists an LKI removal API as a prerequisite. Ownership: `memory/` has no named contract owner in `docs/DEVELOPMENT.md` (the contracts table has no `memory` row), so the additive edit to `memory/lki.rs` was granted by the #85 fix brief without a further CR-protocol step; no state hash, replay or session format changes.
 **Rationale.** S5 lists the only errors of `fork_components` and a consistent context must fork Ok; SRS 13.4 says `forkMatch` with `determinizeFor` SHALL produce a state; S8 allows leaked data to be "removed, rebuilt or neutralised". Failing closed made about 15% of realistic forks fail, because every zone exit, draws included, captures a record. Dropping loses nothing P knows: P cannot identify those cards, so their last-known characteristics are information P could not see. A consumer asking for a dropped record gets what `memory::information_for` gives any object without a captured record: `Information::Current` while the id is still in its expected zone, otherwise `None` (no last-known information). The fork's state hash already differs from the parent's through the PRNG reseed, so the changed store changes no golden hash or replay.
 **Alternatives.** (B) Keep the records: a leak (they hold the true evaluated characteristics). (C) Keep failing closed: contradicts S5's closed list of errors and SRS 13.4. Resampling the LKI characteristics from the sampled definition: rejected, a record's characteristics are evaluated state (layers, counters, control) that cannot be reconstructed leak-free without evaluating the new definition in the old context, and a dropped record is a correct "no last-known information".
+
+## #339 FP-197 — Public play state and remembered choices
+
+**Decision.** A view built without host play state retains the FP-078 wire defaults. The API
+now supplies the host's mana pools, land counters and rule set. In these sparse maps a missing
+entry means an empty pool or zero plays, matching the action generator. A host without a tracked
+day/night designation still emits `null`, including the current API host. A host that tracks
+the designation can supply an explicit `NEITHER`, `DAY` or `NIGHT`. The rule set supplies
+per-player limits. An unlimited hand uses `i64::MAX`, the largest representable numeric limit
+in the existing wire schema.
+
+**Rationale.** The same values are public to all viewers. Group mana by type in WUBRGC order
+and by spending restrictions. Keep the order of the restrictions, with one string per restriction.
+A single ordinary tag is its own string. Encode alternative tags together as a sorted JSON array
+in a string, including the empty set and single tags starting with `[` to keep this unambiguous.
+Grouping ignores private source identifiers, riders and snow status. Project remembered choices
+from the ordered iterator over both stores. Spell history and linked references stay private.
+
+**Alternatives.** Inferring day/night from a player's designations would fabricate global state.
+Flattening alternative tags would obscure which must be satisfied together. Changing the numeric
+hand limit to an optional field would require a wire contract change.

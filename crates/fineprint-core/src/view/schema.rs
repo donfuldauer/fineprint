@@ -59,7 +59,8 @@ pub struct ManaPoolEntryView {
     pub color: String,
     /// The amount.
     pub amount: i64,
-    /// Spending restrictions.
+    /// Each restriction must hold. An entry is a tag or, if it begins with `[`, a
+    /// JSON array of alternative tags encoded as one string. An empty array allows nothing.
     pub restrictions: Vec<String>,
 }
 
@@ -95,7 +96,7 @@ pub struct PlayerView {
     pub lands_played_this_turn: Option<u64>,
     /// Land plays allowed this turn.
     pub land_plays_allowed: i64,
-    /// The maximum hand size.
+    /// The maximum hand size. An unlimited hand uses `i64::MAX`.
     pub max_hand_size: i64,
     /// The number of cards in the hand (public, CR 402.3).
     pub hand_count: u64,
