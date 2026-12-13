@@ -253,3 +253,25 @@ fn req_core_004_observe_known_draw() {
         assert!(w.play.knowledge.position_known(&w.zones, P2, P1).is_empty());
     }
 }
+
+/// REQ-CORE-004: revealing a card as a cost keeps the hand object and
+/// grants knowledge to other seats just like a reveal effect.
+#[test]
+fn req_core_004_reveal_cost() {
+    let (mut w, source) = world(2, 1);
+    let object = GameStartHost::hand(&w, P1)[0];
+    let cost = serde_json::from_value(serde_json::json!({
+        "cost":"REVEAL","selector":{"zones":["HAND"]}
+    }))
+    .expect("reveal cost");
+    assert_eq!(
+        w.play.knowledge.can_identify(&w.zones, P2, object),
+        Ok(false)
+    );
+    crate::casting::pay_cost_node(&mut w, P1, source, &cost).expect("payment");
+    assert_eq!(GameStartHost::hand(&w, P1), vec![object]);
+    assert_eq!(
+        w.play.knowledge.can_identify(&w.zones, P2, object),
+        Ok(true)
+    );
+}

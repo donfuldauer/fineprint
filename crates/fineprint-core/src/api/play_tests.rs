@@ -364,3 +364,104 @@ fn req_api_002_choose_target_and_resolve() {
     }
     panic!("damage not resolved")
 }
+
+/// REQ-API-002. Opening actions, special actions and a later cast use the
+/// same physical cards. Plot grants no cast in the turn it was taken.
+#[test]
+fn req_api_002_pregame_plot_then_cast() {
+    let mut engine = RulesEngine::new();
+    let mut unit = defs().remove(0);
+    unit.card_def_id = "test.plotted_unit".into();
+    for (keyword, params) in [
+        ("BEGIN_ON_BATTLEFIELD", serde_json::json!({})),
+        ("PLOT", serde_json::json!({"cost":"{0}"})),
+    ] {
+        unit.faces[0].abilities.push(
+            serde_json::from_value(serde_json::json!({
+                "abilityId":keyword,"kind":"KEYWORD","keyword":keyword,"params":params
+            }))
+            .expect("keyword"),
+        );
+    }
+    let unit = unit.seal().expect("seal");
+    let mut cfg = config(TimeoutPolicy::AutoPass);
+    cfg.starting_player = Some(P1);
+    cfg.decks[0] = deck_of(&unit.card_def_id, 5);
+    assert!(
+        engine
+            .register_card_definitions(vec![unit, defs().remove(1)])
+            .rejected
+            .is_empty()
+    );
+    let session = engine.create_match(cfg, 41).expect("session");
+    let mut started = false;
+    let mut plotted = false;
+    let mut cast = false;
+    for _ in 0..150 {
+        let req = engine
+            .get_pending_choice(session)
+            .expect("session")
+            .expect("decision");
+        let PlayerAction::Respond { mut response, .. } =
+            scripted(&engine, session).expect("answer").1;
+        match &req.payload {
+            ChoicePayload::PregameAction { eligible } if req.chooser == P1 => {
+                response = ChoiceResponse::SubmitPregame {
+                    objects: vec![eligible[0]],
+                };
+                started = true;
+            }
+            ChoicePayload::PriorityAction { actions, .. } if req.chooser == P1 => {
+                assert!(started);
+                let play = actions.iter().find(
+                    |a| matches!(a,ChoiceResponse::InitiateCast{cast_mode,..} if cast_mode=="PLOT"),
+                );
+                if !plotted
+                    && let Some(action) = actions.iter().find(
+                        |a| matches!(a,ChoiceResponse::SpecialAction{kind,..} if kind=="PLOT"),
+                    )
+                {
+                    response = action.clone();
+                    plotted = true;
+                } else if let Some(action) = play
+                    && !cast
+                {
+                    assert!(plotted);
+                    assert!(
+                        engine
+                            .get_player_view(session, crate::view::Viewer::Player(P1))
+                            .expect("turn")
+                            .turn_info
+                            .turn_number
+                            > 1
+                    );
+                    response = action.clone();
+                    cast = true;
+                }
+            }
+            _ => (),
+        }
+        engine
+            .submit_action(
+                session,
+                req.chooser,
+                PlayerAction::Respond {
+                    request_id: req.request_id,
+                    response,
+                },
+            )
+            .expect("action");
+        if cast
+            && engine
+                .get_player_view(session, crate::view::Viewer::Player(P2))
+                .expect("public view")
+                .zones
+                .battlefield
+                .len()
+                == 2
+        {
+            return;
+        }
+    }
+    panic!("plotted permanent did not resolve");
+}
