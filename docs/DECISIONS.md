@@ -16680,3 +16680,21 @@ run estimated 58.9 ms for full recomputation. These wall times under concurrent
 compilation exceed the target and the #190 development-machine figures. Machine
 and load differ, so the CI trend remains the reference for regressions. The
 cache still fills from one board pass and dependency trials use sparse changes.
+
+## #292 FP-182 — Selectable mana and state-checked previews
+
+**Decision.** Under CR-026 the payment window asks the player for an output index only
+when the current activation has multiple alternatives. The choice is checked on scratch.
+Successful activations carry that index through both the dependency probe and the real
+transaction, including cancellation. The engine host describes its current fixed outputs
+using the same ability list, production and snow status as activation.
+
+**Rationale.** A previous activation can change availability. The checked preview therefore
+replays each raw candidate on its own host clone and compares the entire resulting pool
+and final spend plan. It searches the same first 32 ranked raw candidates for any positive
+limit, preserving prefix order and bounding clone count. It may conservatively omit valid
+payments, including those with extra unspent triggered mana. Other costs can still fail.
+
+**Alternatives.** Extending PAY_COSTS directly would change the wire and replay encodings.
+Separate ids per output cannot represent one selectable ability. Filtering only the requested
+number of raw solutions would hide later valid candidates at small limits.

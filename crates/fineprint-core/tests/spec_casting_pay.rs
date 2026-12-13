@@ -17,8 +17,8 @@ use fineprint_core::casting::{
     PayStopReason, PaymentMethodOffer, SymbolChoice, determine_total_cost, pay_total_cost,
 };
 use fineprint_core::choice::{
-    ChoiceContext, ChoicePayload, ChoiceResponse, ChoiceSession, ChoiceType, Interrupt,
-    PendingChoiceRequest, Status,
+    ChoiceContext, ChoicePayload, ChoiceResponse, ChoiceSession, ChoiceType, ChoiceValue,
+    Interrupt, PendingChoiceRequest, Status,
 };
 use fineprint_core::layers::CostStages;
 use fineprint_core::mana::{
@@ -45,6 +45,7 @@ fn obj(n: u64) -> ObjectId {
 struct Script {
     /// Units added when it resolves.
     adds: Vec<ManaUnit>,
+    alternate: Option<Vec<ManaUnit>>,
     /// A unit of this type is removed from the pool as its cost (a mana ability paid with mana).
     costs: Option<ManaType>,
     /// Reported as library-touching.
@@ -398,6 +399,28 @@ impl PayState for FakeState {
         source: ObjectId,
         ability_id: &str,
     ) -> Result<ManaActivation, PayError> {
+        self.activate_mana_ability_with_output(player, source, ability_id, 0)
+    }
+
+    fn mana_output_count(&self, _: PlayerId, source: ObjectId, ability: &str) -> usize {
+        if self
+            .abilities
+            .get(&(source, ability.to_owned()))
+            .is_some_and(|script| script.alternate.is_some())
+        {
+            2
+        } else {
+            1
+        }
+    }
+
+    fn activate_mana_ability_with_output(
+        &mut self,
+        player: PlayerId,
+        source: ObjectId,
+        ability_id: &str,
+        output: usize,
+    ) -> Result<ManaActivation, PayError> {
         let key = (source, ability_id.to_owned());
         let Some(script) = self.abilities.get(&key).cloned() else {
             return Err(PayError::Illegal("test: unknown mana ability".to_owned()));
@@ -437,7 +460,12 @@ impl PayState for FakeState {
         self.library_mills += script.mills;
         let pool = self.pools.entry(player).or_default();
         let tagged = self.unit_ids.entry(player).or_default();
-        for u in script.adds {
+        let produced = match output {
+            0 => script.adds,
+            1 => script.alternate.expect("valid alternate"),
+            _ => panic!("unknown output index"),
+        };
+        for u in produced {
             self.next_unit_id += 1;
             tagged.push((self.next_unit_id, u.clone()));
             record.added.push((self.next_unit_id, u.clone()));
@@ -2636,4 +2664,54 @@ fn req_core_005_recycle_replays_spent_occurrence() {
             "the last red is the new one: {after:?}"
         );
     }
+}
+
+/// REQ-CAST-001, REQ-CORE-005. Only output one can fuel the durable activation.
+/// Scratch selection, the producer probe and real rollback must all use the same index.
+#[test]
+fn req_core_005_selected_output_survives_durable_dependency() {
+    let mut state = convert_state(&[], Report::Honest);
+    let tap = state
+        .abilities
+        .get_mut(&ability(10, "test.tap_red"))
+        .unwrap();
+    tap.adds = vec![blue(10)];
+    tap.alternate = Some(vec![red(10)]);
+    let cost = locked("{9}");
+    let mut session = drive(state.clone(), &cost, &[pay_with(&[(10, "test.tap_red")])]);
+    let request = session.pending().unwrap().clone();
+    let number = |n| ChoiceResponse::SubmitChoiceValue {
+        value: ChoiceValue::Number(n),
+    };
+    assert_eq!(request.choice_type, ChoiceType::ChooseOptionOrValue);
+    assert_eq!((request.min, request.max), (0, 1));
+    assert_eq!(request.default_on_timeout, number(0));
+    for bad in [
+        number(-1),
+        number(2),
+        pay_plain(),
+        ChoiceResponse::CancelAndRollback,
+    ] {
+        assert!(session.submit(request.request_id, bad).is_err());
+        assert_eq!(session.pending(), Some(&request));
+        assert_eq!(session.base().state_hash(), state.state_hash());
+    }
+    session.submit(request.request_id, number(1)).unwrap();
+    let conversion = pay_with(&[(13, "test.convert")]);
+    session
+        .submit(session.pending().unwrap().request_id, conversion)
+        .expect("red funds conversion");
+    session
+        .submit(
+            session.pending().unwrap().request_id,
+            ChoiceResponse::CancelAndRollback,
+        )
+        .unwrap();
+    let (after, run) = done(&session);
+    assert!(matches!(run.result, Ok(PayOutcome::Cancelled(_))));
+    assert_eq!(after.tapped, BTreeSet::from([obj(10), obj(13)]));
+    assert_eq!(after.pool().units(), &[green(13)]);
+    assert_eq!(after.library_mills, 1);
+    let replay = ChoiceSession::replay(state, procedure(cost), session.answers()).expect("replay");
+    assert_eq!(done(&replay).0.state_hash(), after.state_hash());
 }

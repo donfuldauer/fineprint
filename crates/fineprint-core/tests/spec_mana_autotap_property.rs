@@ -21,11 +21,13 @@ use fineprint_core::casting::{
     CostBasis, LockedCost, ManaActivation, ManaComponent, ManaPart, PayError, PayOutcome, PayState,
     PayStopReason, PaymentMethodOffer, determine_total_cost, pay_total_cost,
 };
-use fineprint_core::choice::{ChoiceContext, ChoiceResponse, ChoiceSession, Interrupt, Status};
+use fineprint_core::choice::{
+    ChoiceContext, ChoiceResponse, ChoiceSession, ChoiceType, ChoiceValue, Interrupt, Status,
+};
 use fineprint_core::layers::CostStages;
 use fineprint_core::mana::{
     AutoTapSolution, MAX_SOLUTIONS, ManaPool, ManaSource, ManaUnit, SpendPurpose, plan_payment,
-    preview_auto_tap,
+    preview_auto_tap, preview_auto_tap_on,
 };
 use fineprint_core::memory::SpellHistory;
 use fineprint_core::txn::{Transactional, Transactions};
@@ -166,6 +168,8 @@ struct Ability {
 /// every solution is submitted from the identical starting state (CR-018 point 2 (b)).
 #[derive(Clone, Debug)]
 struct Host {
+    sources: Vec<ManaSource>,
+    selectable: bool,
     pool: ManaPool,
     empty: ManaPool,
     purpose: SpendPurpose,
@@ -197,6 +201,8 @@ impl Host {
         }
         Host {
             pool: pool.clone(),
+            sources: sources.to_vec(),
+            selectable: false,
             empty: ManaPool::default(),
             purpose: purpose.clone(),
             abilities,
@@ -301,6 +307,46 @@ impl PayState for Host {
             .filter(|k| !self.blocked(k))
             .cloned()
             .collect()
+    }
+
+    fn mana_sources(&self, _: PlayerId) -> Vec<ManaSource> {
+        self.sources.clone()
+    }
+
+    fn mana_output_count(&self, _: PlayerId, source: ObjectId, ability: &str) -> usize {
+        if !self.selectable {
+            return 1;
+        }
+        self.sources
+            .iter()
+            .find(|s| s.source == source && s.ability_id == ability)
+            .map_or(0, |s| s.outputs.len())
+    }
+
+    fn activate_mana_ability_with_output(
+        &mut self,
+        player: PlayerId,
+        source: ObjectId,
+        ability: &str,
+        output: usize,
+    ) -> Result<ManaActivation, PayError> {
+        if self.selectable {
+            let src = self
+                .sources
+                .iter()
+                .find(|s| s.source == source && s.ability_id == ability)
+                .ok_or(PayError::Unpayable)?;
+            if output >= src.outputs.len() {
+                return Err(PayError::Unpayable);
+            }
+            self.abilities
+                .get_mut(&(source, ability.to_owned()))
+                .unwrap()
+                .units = expected_units(src, output);
+        } else if output != 0 {
+            return Err(PayError::Unpayable);
+        }
+        self.activate_mana_ability(player, source, ability)
     }
 
     fn activate_mana_ability(
@@ -454,6 +500,22 @@ fn submit(start: &Host, cost: &ManaComponent, s: &AutoTapSolution) -> (Option<Pa
                 .collect(),
         };
         session.submit(id, answer).expect("a valid answer");
+        for a in &s.activations {
+            if start.mana_output_count(P1, a.source, &a.ability_id) > 1 {
+                let req = session.pending().expect("output request");
+                assert_eq!(req.choice_type, ChoiceType::ChooseOptionOrValue);
+                assert_eq!(req.reason.source, Some(a.source));
+                assert_eq!(req.chooser, P1);
+                session
+                    .submit(
+                        req.request_id,
+                        ChoiceResponse::SubmitChoiceValue {
+                            value: ChoiceValue::Number(i64::try_from(a.output).unwrap()),
+                        },
+                    )
+                    .expect("selected output accepted");
+            }
+        }
         // CR-015 (CR 601.2g, 605.3a): an answer that activated at least one listed ability is
         // followed by a new PAY_MANA_AND_COSTS request; the plain answer ends the window and pays.
         if !s.activations.is_empty() {
@@ -673,13 +735,11 @@ fn req_api_002_two_output_entries_one_per_output_commit_from_the_same_state() {
 }
 
 /// REQ-API-002, REQ-CAST-001 (CR-018 convention (i), the documented limit; thread 4761872017):
-/// ONE entry with the alternative outputs `{W}` and `{U}` is PREVIEW-ONLY. The two previews for
+/// On a legacy host without CR-026 selectable outputs, ONE entry with `{W}` and `{U}` is preview-only. The two previews for
 /// `{1}` differ only in `output` and in the produced and spent unit, but they give the IDENTICAL
 /// `mana_abilities` answer (`PAY_COSTS` carries no output), so from the same starting host both
 /// submissions realise the same output: here the host adds the first output, and both commit the
-/// first solution's spend (CR 608.2d: the output is chosen as the ability resolves). The
-/// follow-up work-unit issue "Mana payment: carry a chosen mana-ability output through
-/// PAY_MANA_AND_COSTS and add a state-checked auto-tap preview" will change this.
+/// first solution's spend (CR 608.2d: the output is chosen as the ability resolves).
 #[test]
 fn req_api_002_multi_output_entry_is_preview_only() {
     // CR 605.3b, CR 608.2d, CR 601.2h
@@ -786,6 +846,7 @@ fn req_api_002_untapped_only_ability_after_tap_is_outside_the_guarantee() {
     let sols = solve(&pool, &sources, &cost, &p, MAX_SOLUTIONS);
     assert_eq!(shape(&sols), vec![vec![(0, 0), (1, 0)]]);
     assert_rolls_back_unpayable(&start, &cost, &sols[0]);
+    assert!(preview_auto_tap_on(&start, P1, (SPELL, &cost), MAX_SOLUTIONS).is_empty());
 }
 
 /// REQ-API-002, REQ-CAST-001 (CR-018 point 2 (c) and convention (iii): this documents the
@@ -807,6 +868,7 @@ fn req_api_002_triggered_mana_ability_that_taps_another_source_is_outside_the_gu
     let sols = solve(&pool, &sources, &cost, &p, MAX_SOLUTIONS);
     assert_eq!(shape(&sols), vec![vec![(0, 0), (1, 0)]]);
     assert_rolls_back_unpayable(&start, &cost, &sols[0]);
+    assert!(preview_auto_tap_on(&start, P1, (SPELL, &cost), MAX_SOLUTIONS).is_empty());
 }
 
 /// REQ-API-002, REQ-CAST-001 (CR-018 convention (ii), last sentence; thread 4761871993): a
@@ -824,4 +886,85 @@ fn req_api_002_non_tap_ability_available_on_a_tapped_source_is_accepted() {
     let sols = solve(&pool, &sources, &cost, &p, MAX_SOLUTIONS);
     assert_eq!(shape(&sols), vec![vec![(0, 0), (1, 0)]]);
     assert_commits(&pool, &start, &cost, &sols[0]);
+}
+
+/// REQ-API-002, REQ-CAST-001 (CR-026). Two alternatives of one ability from one state.
+/// The initial PAY_COSTS is identical. The output request selects the exact unit spent.
+#[test]
+fn req_api_002_selectable_outputs_commit_from_identical_state() {
+    let sources = vec![entry_alts(1, "test.alternatives", &[&[W], &[U]]).taps()];
+    let pool = ManaPool::default();
+    let mut start = Host::new(&pool, &any_purpose(), &sources);
+    let one = mc(1, 0, 0, 0, 0, 0, 0, 0);
+    let checked = |host: &Host| preview_auto_tap_on(host, P1, (SPELL, &one), usize::MAX);
+    assert_eq!(
+        shape(&checked(&start)),
+        vec![vec![(0, 0)]],
+        "legacy host only accepts index zero"
+    );
+    start.selectable = true;
+    let before = start.state_hash();
+    let previews = checked(&start);
+    assert_eq!(shape(&previews), vec![vec![(0, 0)], vec![(0, 1)]]);
+    assert_eq!(answer_of(&previews[0]), answer_of(&previews[1]));
+    for (s, t) in previews.iter().zip([W, U]) {
+        assert_eq!(wanted_spend(&pool, s), vec![ManaUnit::new(t, obj(1))]);
+        assert_commits(&pool, &start, &one, s);
+    }
+    assert_eq!(start.state_hash(), before);
+}
+
+/// REQ-API-002, REQ-CAST-001 (CR-026). Skipping a high-ranked conflict must still find
+/// later payments, with an identical prefix at every limit. Include pool-only payment.
+#[test]
+fn req_api_002_filtered_prefix_and_overfetch() {
+    let sources = vec![
+        entry(1, ABILITY_R, &[R]).taps(),
+        entry(2, ABILITY_U, &[U]).taps(),
+        entry(3, ABILITY_U, &[U]).taps(),
+        entry(4, ABILITY_U, &[U]).taps(),
+    ];
+    let pool = ManaPool::default();
+    let start = Host::new(&pool, &any_purpose(), &sources).taps_also(1, ABILITY_R, 2);
+    let cost = mc(0, 0, 1, 0, 1, 0, 0, 0);
+    let checked = |n| preview_auto_tap_on(&start, P1, (SPELL, &cost), n);
+    let all = checked(MAX_SOLUTIONS);
+    assert_eq!(
+        shape(&all),
+        vec![vec![(0, 0), (2, 0)], vec![(0, 0), (3, 0)]]
+    );
+    for n in 0..=MAX_SOLUTIONS + 1 {
+        assert_eq!(checked(n), all[..n.min(2)]);
+    }
+    for s in all {
+        assert_commits(&pool, &start, &cost, &s);
+    }
+    let rich = pool_of(&[ManaUnit::new(R, obj(9)), ManaUnit::new(U, obj(8))]);
+    let start = Host::new(&rich, &any_purpose(), &[]);
+    let first = preview_auto_tap_on(&start, P1, (SPELL, &cost), 1);
+    assert!(first[0].activations.is_empty());
+    assert_commits(&rich, &start, &cost, &first[0]);
+}
+
+/// REQ-API-002, REQ-CAST-001. Every checked answer must submit on an untouched clone,
+/// including repeated keys and conflicting source declarations.
+#[test]
+fn req_api_002_property_checked_preview_is_submittable() {
+    let mut successes = 0;
+    for seed in SEEDS {
+        let mut g = Rng::new(seed);
+        for _ in 0..100 {
+            let pool = g.pool();
+            let sources = g.sources(8);
+            let cost = g.cost();
+            let mut start = Host::new(&pool, &g.purpose(), &sources);
+            start.selectable = true;
+            let checked = preview_auto_tap_on(&start, P1, (SPELL, &cost), MAX_SOLUTIONS);
+            for s in &checked {
+                assert_commits(&pool, &start, &cost, s);
+                successes += 1;
+            }
+        }
+    }
+    assert!(successes > 20);
 }
