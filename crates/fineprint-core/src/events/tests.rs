@@ -820,7 +820,45 @@ fn req_event_001_cr_120_3a_damage_to_player() {
     assert_eq!(w.hist(HistoryStat::DamageDealtBy, t, Some(1)), 0);
 }
 
-// REQ-EVENT-001: CR 120.3e: damage to a permanent is marked on it; CR 514.2 clears it.
+#[test]
+fn req_event_001_noncreature_keeps_old_damage_without_new_marks() {
+    // REQ-EVENT-001, REQ-API-002, CR 120.3e, 120.6. The same object has different
+    // evaluated types in successive snapshots.
+    struct Walker(bool);
+    impl CharacteristicsProvider for Walker {
+        fn characteristics(&self, _: ObjectId) -> Option<Characteristics> {
+            let mut c = chars("test.changing_type");
+            if !self.0 {
+                c.card_types.clear();
+            }
+            c.card_types.insert("Planeswalker".to_owned());
+            Some(c)
+        }
+    }
+    let mut w = World::new();
+    let id = w.create(1, 1, ZoneKind::Battlefield);
+    for (creature, expected) in [(false, 0), (true, 3), (false, 3)] {
+        let provider = Walker(creature);
+        let mut ctx = w.ctx();
+        ctx.provider = &provider;
+        ctx.execute(EventInstance::new(GameEvent::Damage {
+            source: None,
+            source_controller: Some(p(1)),
+            target: DamageTarget::Object(id),
+            amount: 3,
+            combat: true,
+        }))
+        .expect("damage")
+        .expect("occurred");
+        assert_eq!(w.events.markers().damage(id), expected);
+    }
+    assert_eq!(
+        w.hist(HistoryStat::DamageDealtBy, HistoryScope::Game, Some(1)),
+        9
+    );
+}
+
+// REQ-EVENT-001: CR 120.3e: damage to a creature is marked on it; CR 514.2 clears it.
 #[test]
 fn req_event_001_cr_120_3e_damage_marked() {
     let mut w = World::new();

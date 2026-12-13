@@ -1,0 +1,674 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Match-local action bookkeeping and the priority action adapter.
+use std::collections::BTreeSet;
+
+use super::*;
+use crate::actions::{
+    AbilityCandidate, ActionHost, CastCandidate, LandCandidate, SpecialCandidate, TimingContext,
+    TurnFaceUpCandidate,
+};
+use crate::casting::{
+    self, ActivateOutcome, ActivateState, AnnounceOutcome, CastKind, CastRequest, CostBasis,
+    ManaPart, PayOutcome, PayState,
+};
+use crate::layers::{CostStages, RuleSet};
+use crate::mana::{ManaPool, ManaType, ManaUnit, SpendPurpose, plan_payment};
+use crate::resolve::StackEntry;
+use crate::triggers::PendingTrigger;
+use crate::txn::Transactions;
+use fineprint_dsl::ability::{
+    AbilityAST, ActivatedAbilityAST, CostAST, TargetSlotAST, TriggeredAbilityAST,
+};
+use fineprint_dsl::card::CardFaceDSL;
+use fineprint_dsl::expr::Zone;
+use fineprint_dsl::mana::ManaCostDSL;
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Play {
+    pub(super) combat: combat::Combat,
+    pub(super) reversed: bool,
+    pub(super) exiled: BTreeMap<ObjectId, (PlayerId, u64, String)>,
+    pub(super) cast: Vec<(PlayerId, crate::interp::ObjectView)>,
+    pub(super) died: Vec<crate::interp::ObjectView>,
+    pub(super) turns: BTreeMap<PlayerId, u64>,
+    pub(crate) lands: BTreeMap<PlayerId, i64>,
+    pub(crate) pools: BTreeMap<PlayerId, ManaPool>,
+    pub(super) empty: ManaPool,
+    pub(super) used_turn: BTreeMap<(ObjectId, String), u32>,
+    pub(super) used_game: BTreeMap<(ObjectId, String), u32>,
+    pub(super) loyalty: BTreeSet<ObjectId>,
+    pub(crate) rules: RuleSet,
+    pub(super) costs: CostStages,
+    // Zones stores card-backed spells. This list orders both spells and cardless abilities.
+    pub(super) stack: Vec<StackEntry>,
+    pub(super) slots: BTreeMap<ObjectId, Vec<TargetSlotAST>>,
+    pub(super) waiting: Vec<(PendingTrigger, TriggeredAbilityAST)>,
+    pub(super) cursor: usize,
+    pub(super) hooks: super::instructions::Hooks,
+    pub(crate) knowledge: crate::knowledge::Knowledge,
+    pub(super) state_triggers: crate::triggers::StateTriggers,
+    pub(super) error: Option<Interrupt>,
+}
+impl Play {
+    pub(super) fn encode(&self, out: &mut Vec<u8>) {
+        self.combat.encode(out);
+        self.turns.encode_canonical(out);
+        self.lands.encode_canonical(out);
+        self.pools.encode_canonical(out);
+        self.used_turn.encode_canonical(out);
+        self.used_game.encode_canonical(out);
+        self.loyalty.encode_canonical(out);
+        (self.stack.len() as u64).encode_canonical(out);
+        for entry in &self.stack {
+            entry.id.encode_canonical(out);
+            entry.source.encode_canonical(out);
+            entry.controller.encode_canonical(out);
+            (entry.targets.len() as u64).encode_canonical(out);
+            for t in &entry.targets {
+                t.slot.encode_canonical(out);
+                t.target.encode_canonical(out);
+            }
+        }
+    }
+}
+
+pub(super) fn has_type(face: &CardFaceDSL, kind: &str) -> bool {
+    face.card_types.iter().any(|t| t == kind)
+}
+
+pub(super) fn keyword(face: &CardFaceDSL, k: &str) -> bool {
+    face.abilities
+        .iter()
+        .any(|a| matches!(a, AbilityAST::Keyword(m) if m.keyword.eq_ignore_ascii_case(k)))
+}
+
+impl World {
+    pub(super) fn face(&self, id: ObjectId) -> Option<&CardFaceDSL> {
+        let card = self
+            .zones
+            .object(id)
+            .map(|o| o.card)
+            .or_else(|| self.lki.get(id).map(|r| r.card()))?;
+        self.defs.get(&card)?.faces.first()
+    }
+
+    pub(super) fn check_action(&mut self) -> Result<(), Interrupt> {
+        self.play.error.take().map_or(Ok(()), Err)
+    }
+
+    pub(super) fn activation(&self, object: ObjectId, id: &str) -> Option<&ActivatedAbilityAST> {
+        self.face(object)?.abilities.iter().find_map(|a| match a {
+            AbilityAST::Activated(a) if a.base.ability_id == id => Some(a),
+            _ => None,
+        })
+    }
+
+    // Intrinsic land abilities and fixed-output mana instructions resolve immediately.
+    pub(super) fn production(&self, object: ObjectId, id: &str) -> Option<Vec<ManaType>> {
+        let f = self.face(object)?;
+        if let Some(subtype) = id.strip_prefix("intrinsic:") {
+            if !has_type(f, "Land") || !f.subtypes.iter().any(|s| s == subtype) {
+                return None;
+            }
+            return Some(vec![match subtype {
+                "Plains" => ManaType::White,
+                "Island" => ManaType::Blue,
+                "Swamp" => ManaType::Black,
+                "Mountain" => ManaType::Red,
+                "Forest" => ManaType::Green,
+                _ => return None,
+            }]);
+        }
+        let a = self.activation(object, id)?;
+        if a.base.is_mana_ability != Some(true)
+            || a.cost != [CostAST::TapSource]
+            || a.targets.is_some()
+            || a.modes.is_some()
+        {
+            return None;
+        }
+        let mut units = Vec::new();
+        for instruction in &a.effect {
+            let fineprint_dsl::effect::Instruction::NativeEffect(n) = instruction else {
+                return None;
+            };
+            if !matches!(
+                n.id.as_str(),
+                "test.add_mana" | "add_mana" | "core.add_mana"
+            ) || n.version != 1
+            {
+                return None;
+            }
+            let cost = ManaCostDSL::parse(n.params.get("mana")?.as_str()?).ok()?;
+            for symbol in cost.symbols() {
+                use fineprint_dsl::mana::ManaSymbol;
+                units.push(match symbol {
+                    ManaSymbol::Colored(c) => ManaType::from_color(*c),
+                    ManaSymbol::Colorless => ManaType::Colorless,
+                    _ => return None,
+                });
+            }
+        }
+        (!units.is_empty()).then_some(units)
+    }
+
+    pub(super) fn mana_abilities(&self, p: PlayerId) -> Vec<(ObjectId, String)> {
+        let mut out = Vec::new();
+        for id in self.permanents.ids() {
+            let Some(perm) = self.permanents.get(id) else {
+                continue;
+            };
+            let Some(face) = self.face(id) else { continue };
+            if perm.controller() != p
+                || perm.status().phased_out
+                || perm.status().tapped
+                || (has_type(face, "Creature")
+                    && !keyword(face, "haste")
+                    && !perm.controlled_continuously_since_start_of(
+                        self.play.turns.get(&p).copied().unwrap_or_default(),
+                    ))
+            {
+                continue;
+            }
+            for s in &face.subtypes {
+                let name = format!("intrinsic:{s}");
+                if self.production(id, &name).is_some() {
+                    out.push((id, name));
+                }
+            }
+            for a in &face.abilities {
+                let AbilityAST::Activated(a) = a else {
+                    continue;
+                };
+                let name = &a.base.ability_id;
+                if self.production(id, name).is_some()
+                    && casting::check_activation(
+                        &CastRequest {
+                            caster: p,
+                            object: id,
+                            kind: CastKind::Ability {
+                                ability_id: name.clone(),
+                            },
+                        },
+                        &self.facts(p, id, a),
+                    )
+                    .is_none()
+                {
+                    out.push((id, name.clone()));
+                }
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    pub(super) fn available_pool(&self, p: PlayerId, exclude: Option<ObjectId>) -> ManaPool {
+        let mut pool = self.mana_pool(p).clone();
+        let mut seen = BTreeSet::new();
+        for (id, a) in self.mana_abilities(p) {
+            if Some(id) == exclude || !seen.insert(id) {
+                continue;
+            }
+            for t in self.production(id, &a).unwrap_or_default() {
+                pool.add(ManaUnit::new(t, id));
+            }
+        }
+        pool
+    }
+
+    pub(super) fn move_card(
+        &mut self,
+        object: ObjectId,
+        to: ZoneKind,
+        controller: Option<PlayerId>,
+        cause: ZoneChangeCause,
+    ) -> Result<ObjectId, Interrupt> {
+        let card = self
+            .zones
+            .object(object)
+            .ok_or_else(|| failure("missing card".into()))?
+            .card;
+        self.execute_one(GameEvent::ZoneChange {
+            object,
+            request: MoveRequest {
+                controller,
+                ..MoveRequest::new(to)
+            },
+            cause,
+        })?;
+        self.zones
+            .object_of_card(card)
+            .ok_or_else(|| failure("missing destination object".into()))
+    }
+
+    pub(super) fn perform(
+        &mut self,
+        p: PlayerId,
+        action: &ChoiceResponse,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        self.play.costs = self.play.rules.cost_stages(p);
+        match action {
+            ChoiceResponse::PlayLand { object, .. } => {
+                self.move_card(
+                    *object,
+                    ZoneKind::Battlefield,
+                    Some(p),
+                    ZoneChangeCause::Other,
+                )?;
+                *self.play.lands.entry(p).or_default() += 1;
+            }
+            ChoiceResponse::InitiateCast {
+                object,
+                face_index,
+                cast_mode,
+            } => {
+                let req = CastRequest {
+                    caster: p,
+                    object: *object,
+                    kind: CastKind::Spell {
+                        face_index: *face_index,
+                        cast_mode: cast_mode.clone(),
+                    },
+                };
+                self.cast(&req, choices)?;
+            }
+            ChoiceResponse::Activate { object, ability_id } => {
+                if self.production(*object, ability_id).is_some() {
+                    self.activate_mana_ability(p, *object, ability_id)
+                        .map_err(|e| failure(format!("mana: {e:?}")))?;
+                } else {
+                    let req = CastRequest {
+                        caster: p,
+                        object: *object,
+                        kind: CastKind::Ability {
+                            ability_id: ability_id.clone(),
+                        },
+                    };
+                    match casting::activate(self, choices, &req)? {
+                        ActivateOutcome::Activated {
+                            stack_object,
+                            proposal,
+                            ..
+                        } => self.finish_entry(&req, stack_object, &proposal)?,
+                        ActivateOutcome::RolledBack(_) => self.play.reversed = true,
+                        other => return Err(failure(format!("activation: {other:?}"))),
+                    }
+                }
+            }
+            ChoiceResponse::SpecialAction { kind, object } => {
+                self.special(p, *object, kind, choices)?
+            }
+            _ => return Err(unsupported(action.wire_name())),
+        }
+        self.check_action()
+    }
+
+    // One checkpoint covers announcement, locking the cost, the mana window and payment.
+    fn cast(&mut self, req: &CastRequest, ctx: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        let mut txn = Transactions::new(self.clone());
+        let cp = txn.checkpoint();
+        let AnnounceOutcome::Announced {
+            stack_object,
+            proposal,
+        } = casting::announce(txn.state_mut(), ctx, req)?
+        else {
+            return Err(failure("illegal proposal".into()));
+        };
+        txn.state_mut().check_action()?;
+        let live = txn.state();
+        let basis = live.cost_basis(req, stack_object, &proposal);
+        let order = live.reduction_order(req, stack_object, &proposal);
+        let cost = casting::determine_total_cost(&basis, &[], live.cost_stages(), &order)
+            .map_err(|e| failure(format!("cost: {e:?}")))?;
+        let history = live.base_history(req, stack_object, &proposal);
+        let result =
+            casting::pay_total_cost(&mut txn, cp, ctx, req.caster, stack_object, &cost, history)?;
+        *self = txn
+            .into_state()
+            .map_err(|e| failure(format!("transaction: {e:?}")))?;
+        if matches!(result, PayOutcome::Committed { .. }) {
+            self.finish_entry(req, stack_object, &proposal)?;
+        } else {
+            self.play.reversed = true;
+        }
+        Ok(())
+    }
+}
+
+impl ActionHost for World {
+    fn rule_set(&self) -> &RuleSet {
+        &self.play.rules
+    }
+    fn timing(&self, player: PlayerId) -> TimingContext {
+        TimingContext {
+            player,
+            active_player: self.game.turn().active_player(),
+            phase: self.events.phase(),
+            step: self.events.step(),
+            stack_empty: self.stack_is_empty(),
+        }
+    }
+    fn lands_played_this_turn(&self, p: PlayerId) -> i64 {
+        self.play.lands.get(&p).copied().unwrap_or_default()
+    }
+    fn land_candidates(&self, p: PlayerId) -> Vec<LandCandidate> {
+        self.zones
+            .contents(ZoneId::Hand(p))
+            .into_iter()
+            .filter(|id| self.face(*id).is_some_and(|f| has_type(f, "Land")))
+            .map(|object| LandCandidate {
+                object,
+                zone: Zone::Hand,
+                face_index: 0,
+                own_permission: None,
+            })
+            .collect()
+    }
+    fn cast_candidates(&self, p: PlayerId) -> Vec<CastCandidate> {
+        let pool = self.available_pool(p, None);
+        let mut origins: Vec<_> = self
+            .zones
+            .contents(ZoneId::Hand(p))
+            .into_iter()
+            .map(|o| (o, Zone::Hand, "NORMAL", None))
+            .collect();
+        for (&object, (player, turn, kind)) in &self.play.exiled {
+            if *player == p
+                && self.game.turn().turn_number() > *turn
+                && self.zones.object(object).is_some()
+            {
+                origins.push((object, Zone::Exile, kind.as_str(), Some(kind.clone())));
+            }
+        }
+        for (grant, _) in &self.play.hooks.grants {
+            if grant.who == p
+                && let Some(o) = self.zones.object(grant.object)
+            {
+                origins.push((
+                    grant.object,
+                    super::environment::zone(o.zone.kind()),
+                    "NORMAL",
+                    Some("PLAY_PERMISSION".into()),
+                ));
+            }
+        }
+        origins
+            .into_iter()
+            .filter_map(|(object, zone, mode, own_permission)| {
+                let f = self.face(object)?;
+                if has_type(f, "Land") || !self.spell_supported(p, object, f) {
+                    return None;
+                }
+                let basis = CostBasis::from_mana_cost(
+                    self.alternative_cost(object, mode).as_ref(),
+                    Some(0),
+                    &[],
+                    vec![],
+                )
+                .ok()?;
+                let ManaPart::Payable(cost) = basis.mana else {
+                    return None;
+                };
+                plan_payment(&pool, &cost, &SpendPurpose::new(["spell"]))?;
+                Some(CastCandidate {
+                    object,
+                    face_index: 0,
+                    zone,
+                    cast_mode: mode.into(),
+                    is_land: false,
+                    instant_timing: mode != "PLOT"
+                        && (has_type(f, "Instant") || keyword(f, "Flash")),
+                    own_permission,
+                })
+            })
+            .collect()
+    }
+    fn ability_candidates(&self, p: PlayerId) -> Vec<AbilityCandidate> {
+        let mut out = vec![];
+        for (object, ability_id) in self.mana_abilities(p) {
+            out.push(AbilityCandidate {
+                object,
+                ability_id,
+                zone: Zone::Battlefield,
+                timing: None,
+                limits: None,
+                uses_this_turn: 0,
+                uses_this_game: 0,
+                is_mana_ability: true,
+                requires_tap_symbol: true,
+                summoning_sick: false,
+                only_if_met: true,
+            });
+        }
+        for object in self.permanents.ids() {
+            let Some(perm) = self.permanents.get(object) else {
+                continue;
+            };
+            if perm.controller() != p || perm.status().phased_out {
+                continue;
+            }
+            let Some(face) = self.face(object) else {
+                continue;
+            };
+            for a in &face.abilities {
+                let AbilityAST::Activated(a) = a else {
+                    continue;
+                };
+                let facts = self.facts(p, object, a);
+                let req = CastRequest {
+                    caster: p,
+                    object,
+                    kind: CastKind::Ability {
+                        ability_id: a.base.ability_id.clone(),
+                    },
+                };
+                if a.base.is_mana_ability == Some(true)
+                    || casting::check_activation(&req, &facts).is_some()
+                    || !self.ability_supported(&req, a)
+                {
+                    continue;
+                }
+                let tap = a.cost.contains(&CostAST::TapSource);
+                if tap && perm.status().tapped
+                    || a.cost.contains(&CostAST::UntapSource) && !perm.status().tapped
+                {
+                    continue;
+                }
+                let costs = a.cost.iter().filter_map(|c| {
+                    if let CostAST::PayMana { mana } = c {
+                        Some(mana)
+                    } else {
+                        None
+                    }
+                });
+                if !costs.into_iter().all(|c| {
+                    let Ok(CostBasis {
+                        mana: ManaPart::Payable(m),
+                        ..
+                    }) = CostBasis::from_mana_cost(Some(c), Some(0), &[], vec![])
+                    else {
+                        return false;
+                    };
+                    plan_payment(
+                        &self.available_pool(p, tap.then_some(object)),
+                        &m,
+                        &SpendPurpose::new(["ability"]),
+                    )
+                    .is_some()
+                }) {
+                    continue;
+                }
+                out.push(AbilityCandidate {
+                    object,
+                    ability_id: a.base.ability_id.clone(),
+                    zone: Zone::Battlefield,
+                    timing: facts.timing,
+                    limits: facts.limits,
+                    uses_this_turn: facts.uses_this_turn,
+                    uses_this_game: facts.uses_this_game,
+                    is_mana_ability: false,
+                    requires_tap_symbol: facts.requires_tap_symbol,
+                    summoning_sick: false,
+                    only_if_met: true,
+                });
+            }
+        }
+        out
+    }
+    fn turn_face_up_candidates(&self, _: PlayerId) -> Vec<TurnFaceUpCandidate> {
+        Vec::new()
+    }
+    fn special_candidates(&self, p: PlayerId) -> Vec<SpecialCandidate> {
+        self.specials(p)
+    }
+}
+
+impl World {
+    // Alternative-cost actions take no stack slot. A player can float mana with priority first.
+    fn special_cost(&self, id: ObjectId, name: &str) -> Option<ManaCostDSL> {
+        let a = self.face(id)?.abilities.iter().find_map(|a| match a {
+            AbilityAST::Keyword(k) if k.keyword.eq_ignore_ascii_case(name) => Some(k),
+            _ => None,
+        })?;
+        let v = a.params.as_ref()?.get("cost")?;
+        if let Some(s) = v.as_str() {
+            return ManaCostDSL::parse(s).ok();
+        }
+        let nodes: Vec<CostAST> = serde_json::from_value(v.clone()).ok()?;
+        match nodes.as_slice() {
+            [CostAST::PayMana { mana }] => Some(mana.clone()),
+            _ => None,
+        }
+    }
+    fn special_payment(
+        &self,
+        p: PlayerId,
+        id: ObjectId,
+        name: &str,
+    ) -> Option<crate::mana::PaymentPlan> {
+        let alt = self.special_cost(id, name)?;
+        let cost = match name {
+            "FORETELL" => ManaCostDSL::parse("{2}").ok()?,
+            "PLOT" => alt,
+            _ => return None,
+        };
+        let ManaPart::Payable(component) =
+            CostBasis::from_mana_cost(Some(&cost), None, &[], vec![])
+                .ok()?
+                .mana
+        else {
+            return None;
+        };
+        plan_payment(
+            self.mana_pool(p),
+            &component,
+            &SpendPurpose::new(["special"]),
+        )
+    }
+    fn specials(&self, p: PlayerId) -> Vec<SpecialCandidate> {
+        let mut out = vec![];
+        for object in self.zones.contents(ZoneId::Hand(p)) {
+            for kind in ["FORETELL", "PLOT"] {
+                if self.special_payment(p, object, kind).is_some() {
+                    out.push(SpecialCandidate {
+                        kind: kind.into(),
+                        object,
+                        could_begin_to_cast: false,
+                        available: true,
+                    });
+                }
+            }
+        }
+        out
+    }
+    fn special(
+        &mut self,
+        p: PlayerId,
+        id: ObjectId,
+        name: &str,
+        _: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        let plan = self
+            .special_payment(p, id, name)
+            .ok_or_else(|| failure("special action cost".into()))?;
+        crate::mana::spend(self.mana_pool_mut(p), &plan);
+        let card = self
+            .zones
+            .object(id)
+            .ok_or_else(|| failure("missing special action object".into()))?
+            .card;
+        self.execute_one(GameEvent::ZoneChange {
+            object: id,
+            request: MoveRequest {
+                face_down: name == "FORETELL",
+                ..MoveRequest::new(ZoneKind::Exile)
+            },
+            cause: ZoneChangeCause::Exile,
+        })?;
+        let new = self
+            .zones
+            .object_of_card(card)
+            .ok_or_else(|| failure("missing exiled card".into()))?;
+        if name == "FORETELL" {
+            self.play
+                .knowledge
+                .grant_look(&self.zones, new, p)
+                .map_err(|e| failure(format!("{e:?}")))?;
+        }
+        self.play
+            .exiled
+            .insert(new, (p, self.game.turn().turn_number(), name.to_owned()));
+        Ok(())
+    }
+    pub(super) fn alternative_cost(&self, object: ObjectId, mode: &str) -> Option<ManaCostDSL> {
+        match mode {
+            "PLOT" => ManaCostDSL::parse("{0}").ok(),
+            "FORETELL" => self.special_cost(object, mode),
+            _ => self.face(object)?.mana_cost.clone(),
+        }
+    }
+    pub(super) fn pregame(&self, p: PlayerId) -> Vec<ObjectId> {
+        self.zones
+            .contents(ZoneId::Hand(p))
+            .into_iter()
+            .filter(|id| {
+                self.face(*id).is_some_and(|f| {
+                    keyword(f, "BEGIN_ON_BATTLEFIELD") || keyword(f, "REVEAL_FROM_OPENING_HAND")
+                })
+            })
+            .collect()
+    }
+    pub(super) fn pregame_action(
+        &mut self,
+        p: PlayerId,
+        cards: &[ObjectId],
+    ) -> Result<(), Interrupt> {
+        for &object in cards {
+            if !self.pregame(p).contains(&object) {
+                return Err(unsupported("ineligible pregame action"));
+            }
+            if self
+                .face(object)
+                .is_some_and(|f| keyword(f, "BEGIN_ON_BATTLEFIELD"))
+            {
+                self.move_card(
+                    object,
+                    ZoneKind::Battlefield,
+                    Some(p),
+                    ZoneChangeCause::Other,
+                )?;
+            } else {
+                self.play
+                    .knowledge
+                    .reveal_to_all(&self.zones, object)
+                    .map_err(|e| failure(format!("{e:?}")))?;
+            }
+        }
+        Ok(())
+    }
+}

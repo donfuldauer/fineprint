@@ -684,8 +684,8 @@ fn req_turn_001_t4_empty_placement_grants_priority_to_active_player() {
     assert_eq!(r.choice_type, ChoiceType::PriorityAction);
     assert_eq!(r.reason.cr, "CR 117.3");
     assert_eq!(r.reason.source, None);
-    assert!(!r.hidden);
-    assert!(r.reveal_to.is_empty());
+    assert!(r.hidden);
+    assert_eq!(r.reveal_to, vec![a]);
     assert_eq!(r.default_on_timeout, PASS);
     assert_eq!((r.min, r.max), (1, 1));
     assert_eq!(

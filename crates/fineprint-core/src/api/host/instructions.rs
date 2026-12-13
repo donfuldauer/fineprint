@@ -1,0 +1,341 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Instruction dispatch, replacement processing and expiry of registered effects.
+use super::*;
+use crate::effects::{
+    self, EffectHost, ExileReturn, ExpiryHook, PlayPermission, Prohibited, TurnEvent,
+};
+use crate::events::CounterTarget;
+use crate::interp::{self, EvalContext, InterpEnv};
+use crate::knowledge::Knowledge;
+use crate::replacement::{BusReport, process_batch};
+use fineprint_base::ids::EffectId;
+use fineprint_dsl::ability::{CostAST, StepId};
+use fineprint_dsl::effect::{DurationAST, Instruction, TapAction};
+
+#[derive(Debug, Clone, Default)]
+pub(super) struct Hooks {
+    current: Option<EvalContext>,
+    shields: Vec<(EffectId, ExpiryHook)>,
+    returns: Vec<(ExileReturn, ExpiryHook)>,
+    pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
+}
+
+pub(super) fn supported(i: &Instruction) -> bool {
+    use Instruction::*;
+    matches!(
+        i,
+        Draw { .. }
+            | Mill { .. }
+            | Discard { .. }
+            | Move { .. }
+            | SearchLibrary { .. }
+            | Shuffle { .. }
+            | Reveal { .. }
+            | LookAt { .. }
+            | PutOnTopOrBottom { .. }
+            | ExileUntil { .. }
+            | PlayPermissionGrant { .. }
+            | DealDamage {
+                divided: None | Some(false),
+                ..
+            }
+            | Fight { .. }
+            | Bite { .. }
+            | GainLife { .. }
+            | LoseLife { .. }
+            | SetLife { .. }
+            | Prevent { .. }
+            | Destroy { .. }
+            | Sacrifice { .. }
+            | CounterSpell { unless: None, .. }
+            | PutCounters { .. }
+            | RemoveCounters { .. }
+            | TapOrUntap { .. }
+    )
+}
+
+impl World {
+    pub(super) fn instruction(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        i: &Instruction,
+    ) -> Result<(), Interrupt> {
+        use Instruction::*;
+        self.play.hooks.current = Some(ctx.clone());
+        match i {
+            Draw { .. }
+            | Mill { .. }
+            | Discard { .. }
+            | Move { .. }
+            | SearchLibrary { .. }
+            | Shuffle { .. }
+            | Reveal { .. }
+            | LookAt { .. }
+            | PutOnTopOrBottom { .. }
+            | ExileUntil { .. }
+            | PlayPermissionGrant { .. } => {
+                effects::execute_zone_instruction(self, choices, ctx, i)?;
+                if let LookAt { objects, player } = i {
+                    let viewers = interp::resolve_players(self, ctx, player)
+                        .map_err(|e| failure(e.to_string()))?
+                        .items;
+                    for id in interp::select_objects(self, ctx, objects)
+                        .map_err(|e| failure(e.to_string()))?
+                        .items
+                    {
+                        if let Some(ZoneId::Library(owner)) = self.zones.object(id).map(|o| o.zone)
+                            && let Some(index) = self.library(owner).iter().position(|&o| o == id)
+                        {
+                            for &viewer in &viewers {
+                                self.play
+                                    .knowledge
+                                    .set_position_known(&self.zones, viewer, owner, index, id)
+                                    .map_err(|e| failure(format!("look: {e:?}")))?;
+                            }
+                        }
+                    }
+                }
+            }
+            DealDamage { .. }
+            | Fight { .. }
+            | Bite { .. }
+            | GainLife { .. }
+            | LoseLife { .. }
+            | SetLife { .. }
+            | Prevent { .. }
+            | Destroy { .. }
+            | Sacrifice { .. }
+            | CounterSpell { .. } => effects::execute_damage_instruction(self, choices, ctx, i)?,
+            TapOrUntap { objects, action } => {
+                let ids = interp::select_objects(self, ctx, objects)
+                    .map_err(|e| failure(e.to_string()))?
+                    .items;
+                let batch = ids
+                    .into_iter()
+                    .filter(|id| {
+                        self.permanents
+                            .get(*id)
+                            .is_some_and(|p| p.status().tapped == (*action == TapAction::Untap))
+                    })
+                    .map(|object| match action {
+                        TapAction::Tap => GameEvent::Tap { object },
+                        TapAction::Untap => GameEvent::Untap { object },
+                    })
+                    .collect();
+                self.emit(choices, EventBatch::from_events(batch))?;
+            }
+            PutCounters {
+                objects,
+                kind,
+                count,
+            }
+            | RemoveCounters {
+                objects,
+                kind,
+                count,
+            } => {
+                let amount = interp::eval_value(self, ctx, count)
+                    .map_err(|e| failure(e.to_string()))?
+                    .max(0);
+                let ids = interp::select_objects(self, ctx, objects)
+                    .map_err(|e| failure(e.to_string()))?
+                    .items;
+                let batch = ids
+                    .into_iter()
+                    .map(|id| {
+                        let target = CounterTarget::Object(id);
+                        if matches!(i, PutCounters { .. }) {
+                            GameEvent::AddCounters {
+                                target,
+                                kind: kind.clone(),
+                                amount,
+                            }
+                        } else {
+                            GameEvent::RemoveCounters {
+                                target,
+                                kind: kind.clone(),
+                                amount,
+                            }
+                        }
+                    })
+                    .collect();
+                self.emit(choices, EventBatch::from_events(batch))?;
+            }
+            _ => return Err(unsupported("effect instruction")),
+        }
+        self.play.hooks.current = None;
+        self.check_action()
+    }
+    fn hook(&self, d: &DurationAST) -> Result<ExpiryHook, ChoiceError> {
+        let ctx = self
+            .play
+            .hooks
+            .current
+            .as_ref()
+            .ok_or_else(|| ChoiceError::Procedure("missing instruction context".into()))?;
+        effects::expiry_hook(self, ctx, d).map_err(|e| ChoiceError::Procedure(format!("{e:?}")))
+    }
+    pub(super) fn fire_hooks(&mut self, event: TurnEvent) -> Result<(), Interrupt> {
+        let expired = |h: &ExpiryHook| effects::hook_expires(h, &event);
+        self.play.hooks.grants.retain(|(_, h)| !expired(h));
+        self.play.hooks.shields.retain(|(id, h)| {
+            if expired(h) {
+                self.replacements.remove(*id);
+                false
+            } else {
+                true
+            }
+        });
+        let mut returns = Vec::new();
+        self.play.hooks.returns.retain(|(ret, h)| {
+            if expired(h) {
+                returns.push(*ret);
+                false
+            } else {
+                true
+            }
+        });
+        for ret in returns {
+            if self
+                .zones
+                .object(ret.object)
+                .is_some_and(|o| o.zone == ZoneId::Exile)
+            {
+                self.move_card(ret.object, ret.return_to, None, ZoneChangeCause::Other)?;
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn expire(&mut self, at: ExpiryPoint) -> Result<(), Interrupt> {
+        if self.game_over.is_some() {
+            return Ok(());
+        }
+        let step = match at {
+            ExpiryPoint::BeginPhase(Phase::PrecombatMain) => StepId::PrecombatMain,
+            ExpiryPoint::BeginPhase(Phase::PostcombatMain) => StepId::PostcombatMain,
+            ExpiryPoint::BeginStep(step) => match step {
+                Step::Untap => StepId::Untap,
+                Step::Upkeep => StepId::Upkeep,
+                Step::Draw => StepId::Draw,
+                Step::BeginningOfCombat => StepId::BeginningOfCombat,
+                Step::DeclareAttackers => StepId::DeclareAttackers,
+                Step::DeclareBlockers => StepId::DeclareBlockers,
+                Step::FirstStrikeDamage => StepId::FirstStrikeDamage,
+                Step::CombatDamage => StepId::CombatDamage,
+                Step::EndOfCombat => StepId::EndOfCombat,
+                Step::End => StepId::End,
+                Step::Cleanup => StepId::Cleanup,
+            },
+            ExpiryPoint::EndPhase(Phase::Combat) => {
+                self.finish_combat();
+                return self.fire_hooks(TurnEvent::CombatPhaseEnds);
+            }
+            _ => return Ok(()),
+        };
+        if let Some(active_player) = self.active_player() {
+            self.fire_hooks(TurnEvent::StepBegins {
+                step,
+                active_player,
+            })?;
+            self.phase_triggers(step);
+        }
+        Ok(())
+    }
+}
+impl EffectHost for World {
+    fn zones(&self) -> &Zones {
+        &self.zones
+    }
+    fn knowledge(&self) -> &Knowledge {
+        &self.play.knowledge
+    }
+    fn knowledge_mut(&mut self) -> &mut Knowledge {
+        &mut self.play.knowledge
+    }
+    fn emit(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        batch: EventBatch,
+    ) -> Result<BusReport, Interrupt> {
+        let before = self.clone();
+        let mut registry = self.replacements.clone();
+        let report = self
+            .with_context(|ctx| process_batch(ctx, &mut registry, &batch, false, choices))
+            .map_err(|e| match e {
+                BusInterrupt::Pending(r) => Interrupt::Pending(r),
+                BusInterrupt::Error(e) => failure(format!("replacement: {e}")),
+            })?;
+        self.replacements = registry;
+        self.apply_damaged_counters(&before)?;
+        self.observe_batches(&before)?;
+        self.play.stack.retain(|e| {
+            !matches!(e.kind, crate::resolve::EntryKind::Spell(_))
+                || self.zones.object(e.id).is_some()
+        });
+        Ok(report)
+    }
+    fn registry_mut(&mut self) -> &mut ReplacementRegistry {
+        &mut self.replacements
+    }
+    fn next_effect_id(&mut self) -> EffectId {
+        self.game.issue_effect_id().unwrap_or_else(|e| {
+            self.play.error = Some(failure(e.to_string()));
+            EffectId::new(0)
+        })
+    }
+    fn random_below(&mut self, n: u64) -> u64 {
+        self.game.prng_mut().next_bounded(n).unwrap_or_default()
+    }
+    fn shuffle_library(&mut self, p: PlayerId) -> Result<(), ChoiceError> {
+        let mut cards = self.library(p);
+        self.game.prng_mut().shuffle(&mut cards);
+        self.set_library(p, cards)
+            .map_err(|e| ChoiceError::Procedure(format!("{e:?}")))
+    }
+    fn prohibited(&self, what: &Prohibited) -> bool {
+        matches!(what, Prohibited::Destroy(id) if self.face(*id).is_some_and(|f|super::play::keyword(f,"Indestructible")))
+    }
+    fn duration_already_ended(&self, d: &DurationAST, source: Option<ObjectId>) -> bool {
+        matches!(d, DurationAST::WhileSourceOnBattlefield)
+            && source.is_none_or(|o| self.permanents.get(o).is_none())
+    }
+    fn grant_play_permission(
+        &mut self,
+        g: PlayPermission,
+        d: &DurationAST,
+    ) -> Result<(), ChoiceError> {
+        let hook = self.hook(d)?;
+        self.play.hooks.grants.push((g, hook));
+        Ok(())
+    }
+    fn schedule_exile_return(
+        &mut self,
+        r: ExileReturn,
+        d: &DurationAST,
+    ) -> Result<(), ChoiceError> {
+        let hook = self.hook(d)?;
+        self.play.hooks.returns.push((r, hook));
+        Ok(())
+    }
+    fn expire_effect(&mut self, e: EffectId, d: &DurationAST) -> Result<(), ChoiceError> {
+        let hook = self.hook(d)?;
+        self.play.hooks.shields.push((e, hook));
+        Ok(())
+    }
+    fn clear_damage_and_remove_from_combat(&mut self, _: ObjectId) -> Result<(), ChoiceError> {
+        Err(ChoiceError::Procedure("regeneration unavailable".into()))
+    }
+    fn pay_unless_cost(
+        &mut self,
+        _: &mut ChoiceContext<'_>,
+        _: PlayerId,
+        _: &[CostAST],
+        _: Option<ObjectId>,
+    ) -> Result<bool, Interrupt> {
+        Err(unsupported("conditional counter payment"))
+    }
+}

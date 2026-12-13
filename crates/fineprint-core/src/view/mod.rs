@@ -57,9 +57,12 @@ use std::collections::BTreeMap;
 use fineprint_base::ids::{CardId, PlayerId};
 use fineprint_dsl::card::CardDefinitionDSL;
 
+use crate::designations::DayNight;
 use crate::events::EventState;
 use crate::format::FormatConfig;
 use crate::knowledge::Knowledge;
+use crate::layers::RuleSet;
+use crate::mana::ManaPool;
 use crate::memory::MemoryTable;
 use crate::permanent::Permanents;
 use crate::state::GameState;
@@ -138,10 +141,19 @@ pub struct ViewSource<'a> {
     knowledge: &'a Knowledge,
     defs: &'a BTreeMap<CardId, CardDefinitionDSL>,
     events: Option<&'a EventState>,
+    play: Option<PlayState<'a>>,
+    day_night: Option<DayNight>,
     format: Option<&'a FormatConfig>,
     state_version: u64,
     match_id: String,
     sandboxed: bool,
+}
+
+#[derive(Clone, Copy)]
+struct PlayState<'a> {
+    pools: &'a BTreeMap<PlayerId, ManaPool>,
+    lands: &'a BTreeMap<PlayerId, i64>,
+    rules: &'a RuleSet,
 }
 
 impl fmt::Debug for ViewSource<'_> {
@@ -176,6 +188,8 @@ impl<'a> ViewSource<'a> {
             knowledge,
             defs,
             events: None,
+            play: None,
+            day_night: None,
             format: None,
             state_version: 0,
             match_id: "match-0".to_owned(),
@@ -188,6 +202,31 @@ impl<'a> ViewSource<'a> {
     #[must_use]
     pub fn with_events(mut self, events: &'a EventState) -> Self {
         self.events = Some(events);
+        self
+    }
+
+    /// The host's mana pools, land plays this turn, and evaluated rule modifiers.
+    /// In a tracked game an absent player entry denotes an empty pool or zero plays.
+    #[must_use]
+    pub fn with_play_state(
+        mut self,
+        pools: &'a BTreeMap<PlayerId, ManaPool>,
+        lands: &'a BTreeMap<PlayerId, i64>,
+        rules: &'a RuleSet,
+    ) -> Self {
+        self.play = Some(PlayState {
+            pools,
+            lands,
+            rules,
+        });
+        self
+    }
+
+    /// The game-level designation, when tracked by the host. An explicitly tracked
+    /// [`DayNight::Neither`] is distinct from an unknown designation.
+    #[must_use]
+    pub fn with_day_night(mut self, day_night: DayNight) -> Self {
+        self.day_night = Some(day_night);
         self
     }
 

@@ -1,0 +1,431 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Cast proposals and resolution share target selectors, stack objects, and live events.
+use super::environment::context;
+use super::play::{has_type, keyword};
+use super::*;
+use crate::casting::*;
+use crate::choice::ChoiceTarget;
+use crate::interp::{self, EvalContext, InterpEnv, Referent};
+use crate::layers::{RuleEntry, RuleSet};
+use crate::resolve::*;
+use fineprint_dsl::ability::{AbilityAST, ActivatedAbilityAST, ModeSetAST, TargetSlotAST};
+use fineprint_dsl::card::CardFaceDSL;
+use fineprint_dsl::effect::Instruction;
+use fineprint_dsl::mana::{ManaSymbol, Variable};
+
+#[derive(Clone, Default)]
+pub(super) struct Script {
+    pub(super) slots: Vec<TargetSlotAST>,
+    pub(super) modes: Option<ModeSetAST>,
+    pub(super) effect: Vec<Instruction>,
+}
+
+impl Script {
+    pub(super) fn select(mut self, indices: &[u32]) -> Self {
+        if let Some(set) = self.modes.take() {
+            for i in indices {
+                if let Some(m) = set.modes.get(*i as usize) {
+                    self.slots.extend(m.targets.clone().unwrap_or_default());
+                    self.effect.extend(m.effect.clone());
+                }
+            }
+        }
+        self
+    }
+    fn supported(&self) -> bool {
+        self.effect
+            .iter()
+            .chain(
+                self.modes
+                    .iter()
+                    .flat_map(|s| s.modes.iter())
+                    .flat_map(|m| m.effect.iter()),
+            )
+            .all(super::instructions::supported)
+    }
+}
+
+impl World {
+    fn script(&self, req: &CastRequest) -> Script {
+        let mut out = Script::default();
+        if let Some(face) = self.face(req.object) {
+            for a in &face.abilities {
+                match (a, &req.kind) {
+                    (AbilityAST::Spell(a), CastKind::Spell { .. }) => {
+                        out.slots.extend(a.targets.clone().unwrap_or_default());
+                        if a.modes.is_some() {
+                            out.modes = a.modes.clone();
+                        }
+                        out.effect.extend(a.effect.clone());
+                    }
+                    (AbilityAST::Activated(a), CastKind::Ability { ability_id })
+                        if a.base.ability_id == *ability_id =>
+                    {
+                        return Script {
+                            slots: a.targets.clone().unwrap_or_default(),
+                            modes: a.modes.clone(),
+                            effect: a.effect.clone(),
+                        };
+                    }
+                    _ => (),
+                }
+            }
+        }
+        out
+    }
+    pub(super) fn candidates(&self, ctx: &EvalContext, slot: &TargetSlotAST) -> Vec<ChoiceTarget> {
+        let mut out = Vec::new();
+        if let ObjectSelectorAST::Filter(f) = &slot.selector
+            && f.zones.is_none()
+            && let Some(pred) = &f.predicate
+        {
+            for p in self.players() {
+                if interp::eval_predicate_player(self, ctx, pred, p) == Ok(true) {
+                    out.push(ChoiceTarget::Player(p));
+                }
+            }
+        }
+        if let Ok(r) = interp::select_objects(self, ctx, &slot.selector) {
+            for id in r.items {
+                let Some(o) = self.zones.object(id) else {
+                    continue;
+                };
+                if matches!(o.zone.kind(), ZoneKind::Library | ZoneKind::Hand)
+                    || o.face_down && o.zone == ZoneId::Exile
+                {
+                    continue;
+                }
+                if self.face(id).is_some_and(|f| {
+                    keyword(f, "Shroud") || keyword(f, "Hexproof") && o.controller != ctx.controller
+                }) {
+                    continue;
+                }
+                out.push(ChoiceTarget::Object(id));
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+    fn can_announce(&self, req: &CastRequest) -> bool {
+        let script = self.script(req);
+        let ctx = context(req.caster, req.object);
+        let fill = |slot: &TargetSlotAST| slot.min as usize <= self.candidates(&ctx, slot).len();
+        script.supported()
+            && script.slots.iter().all(fill)
+            && script.modes.is_none_or(|set| {
+                set.modes
+                    .iter()
+                    .filter(|m| m.targets.iter().flatten().all(fill))
+                    .count()
+                    >= set.min as usize
+            })
+    }
+    pub(super) fn spell_supported(&self, p: PlayerId, object: ObjectId, f: &CardFaceDSL) -> bool {
+        if f.subtypes.iter().any(|s| s == "Aura") {
+            return false;
+        }
+        self.can_announce(&CastRequest {
+            caster: p,
+            object,
+            kind: CastKind::Spell {
+                face_index: 0,
+                cast_mode: "NORMAL".into(),
+            },
+        })
+    }
+    pub(super) fn ability_supported(&self, req: &CastRequest, a: &ActivatedAbilityAST) -> bool {
+        if !self.can_announce(req) {
+            return false;
+        }
+        let mut scratch = self.clone();
+        a.cost.iter().all(|c| {
+            matches!(c, fineprint_dsl::ability::CostAST::PayMana { .. })
+                || pay_cost_node(&mut scratch, req.caster, req.object, c).is_ok()
+        })
+    }
+    pub(super) fn finish_entry(
+        &mut self,
+        req: &CastRequest,
+        id: ObjectId,
+        proposal: &Proposal,
+    ) -> Result<(), Interrupt> {
+        self.check_action()?;
+        let script = self.script(req).select(&proposal.modes);
+        self.bind(id, script, &proposal.targets)
+    }
+    pub(super) fn bind(
+        &mut self,
+        id: ObjectId,
+        script: Script,
+        targets: &[Vec<ChoiceTarget>],
+    ) -> Result<(), Interrupt> {
+        let entry = self
+            .play
+            .stack
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or_else(|| failure("stack entry missing".into()))?;
+        entry.instructions = script.effect;
+        entry.targets = script
+            .slots
+            .iter()
+            .zip(targets)
+            .flat_map(|(s, ts)| {
+                ts.iter().map(move |&target| TargetRecord {
+                    slot: s.slot,
+                    target,
+                })
+            })
+            .collect();
+        self.play.slots.insert(id, script.slots);
+        Ok(())
+    }
+    fn create_entry(&mut self, req: &CastRequest) -> Result<ObjectId, Interrupt> {
+        let owner = self
+            .zones
+            .object(req.object)
+            .ok_or_else(|| failure("unknown source".into()))?
+            .owner;
+        let (id, source, kind) = match req.kind {
+            CastKind::Spell { .. } => {
+                let face = self
+                    .face(req.object)
+                    .ok_or_else(|| failure("unknown spell".into()))?;
+                let facts = if has_type(face, "Instant") || has_type(face, "Sorcery") {
+                    SpellFacts::instant_or_sorcery()
+                } else {
+                    SpellFacts::permanent(PermanentSpellKind::Plain)
+                };
+                let id = self.move_card(
+                    req.object,
+                    ZoneKind::Stack,
+                    Some(req.caster),
+                    ZoneChangeCause::Other,
+                )?;
+                (id, id, EntryKind::Spell(facts))
+            }
+            CastKind::Ability { .. } => (
+                self.ids.issue().map_err(|e| failure(e.to_string()))?,
+                req.object,
+                EntryKind::Activated,
+            ),
+        };
+        self.play.stack.push(StackEntry {
+            id,
+            controller: req.caster,
+            owner,
+            source: Some(source),
+            kind,
+            targets: vec![],
+            has_intervening_if: false,
+            instructions: vec![],
+        });
+        Ok(id)
+    }
+    fn pop_entry(&mut self, id: ObjectId) {
+        if let Some(e) = self.play.stack.iter().find(|e| e.id == id)
+            && let EntryKind::Triggered(t) = &e.kind
+            && let Some(source) = t.source
+        {
+            self.play
+                .state_triggers
+                .instance_left_stack(source, &t.ability_id);
+        }
+        self.play.stack.retain(|e| e.id != id);
+        self.play.slots.remove(&id);
+    }
+}
+
+impl CastState for World {
+    fn rule_set(&self) -> &RuleSet {
+        &self.play.rules
+    }
+    fn are_opponents(&self, a: PlayerId, b: PlayerId) -> bool {
+        a != b
+    }
+    fn target_controller(&self, t: ChoiceTarget) -> PlayerId {
+        match t {
+            ChoiceTarget::Player(p) => p,
+            ChoiceTarget::Object(o) => self
+                .object(o)
+                .map_or(PlayerId::new(0), |v| v.controller.unwrap_or(v.owner)),
+        }
+    }
+    fn mode_spec(&self, req: &CastRequest) -> Option<ModeSpec> {
+        let set = self.script(req).modes?;
+        Some(ModeSpec {
+            labels: set.modes.into_iter().map(|m| m.id).collect(),
+            min: set.min,
+            max: set.max,
+            repeats_allowed: false,
+            mode_costs: vec![],
+        })
+    }
+    fn cost_spec(&self, req: &CastRequest, _: &[u32]) -> CostSpec {
+        let x=self.cost_nodes(req).iter().any(|cost|matches!(cost,fineprint_dsl::ability::CostAST::PayMana{mana} if mana.symbols().contains(&ManaSymbol::Variable(Variable::X))));
+        CostSpec {
+            x_range: x.then(|| (0, self.available_pool(req.caster, None).len() as u64)),
+            ..CostSpec::default()
+        }
+    }
+    fn target_slots(
+        &self,
+        req: &CastRequest,
+        modes: &[u32],
+        costs: &CostChoice,
+    ) -> Vec<TargetSlotSpec> {
+        let mut ctx = context(req.caster, req.object);
+        ctx.x = costs.x.and_then(|n| i64::try_from(n).ok());
+        self.script(req)
+            .select(modes)
+            .slots
+            .iter()
+            .map(|s| TargetSlotSpec {
+                min: s.min.into(),
+                max: s.max.into(),
+                candidates: self.candidates(&ctx, s),
+            })
+            .collect()
+    }
+    fn division_total(&self, _: &CastRequest, _: &Proposal) -> Option<u64> {
+        None
+    }
+    fn put_on_stack(&mut self, req: &CastRequest) -> ObjectId {
+        self.create_entry(req).unwrap_or_else(|e| {
+            self.play.error = Some(e);
+            req.object
+        })
+    }
+    fn source_has_quality(&self, req: &CastRequest, _: ObjectId, q: &str) -> bool {
+        self.face(req.object)
+            .is_some_and(|f| has_type(f, q) || keyword(f, q) || f.subtypes.iter().any(|s| s == q))
+    }
+    fn prohibition_applies(
+        &self,
+        e: &RuleEntry,
+        req: &CastRequest,
+        _: ObjectId,
+        _: &Proposal,
+    ) -> bool {
+        e.applies_to(req.caster)
+    }
+    fn prohibition_could_lapse(&self, _: &RuleEntry, _: &CastRequest) -> bool {
+        false
+    }
+}
+
+impl ResolveState for World {
+    fn stack_top(&self) -> Option<ObjectId> {
+        self.play.stack.last().map(|e| e.id)
+    }
+    fn stack_entry(&self, id: ObjectId) -> Option<StackEntry> {
+        self.play.stack.iter().find(|e| e.id == id).cloned()
+    }
+    fn source_in_original_zone(&self, e: &StackEntry) -> bool {
+        e.source.is_some_and(|s| self.zones.object(s).is_some())
+    }
+    fn target_in_original_zone(&self, _: &StackEntry, t: &TargetRecord) -> bool {
+        match t.target {
+            ChoiceTarget::Player(p) => !self.has_lost(p),
+            ChoiceTarget::Object(o) => self.zones.object(o).is_some(),
+        }
+    }
+    fn target_still_matches(&self, e: &StackEntry, t: &TargetRecord, _: SourceView) -> bool {
+        let ctx = context(e.controller, e.source.unwrap_or(e.id));
+        self.play.slots.get(&e.id).is_some_and(|v| {
+            v.iter()
+                .any(|s| s.slot == t.slot && self.candidates(&ctx, s).contains(&t.target))
+        })
+    }
+    fn intervening_if_holds(&self, e: &StackEntry, _: SourceView) -> bool {
+        self.trigger_condition(e)
+    }
+    fn execute_instruction(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        e: &StackEntry,
+        index: usize,
+        check: &TargetCheck,
+        _: SourceView,
+    ) -> Result<(), Interrupt> {
+        let mut ctx = context(e.controller, e.source.unwrap_or(e.id));
+        ctx.x = self
+            .memory(e.id)
+            .and_then(|m| m.spell_history())
+            .and_then(|h| h.x_value);
+        if let EntryKind::Triggered(t) = &e.kind {
+            super::triggers::bind_fields(&mut ctx, &t.bindings);
+        }
+        for t in &check.legal {
+            let i = t.slot as usize;
+            if i > 4096 {
+                return Err(failure("target slot exceeds limit".into()));
+            }
+            if ctx.targets.len() <= i {
+                ctx.targets.resize(i + 1, None);
+            }
+            ctx.targets[i] = Some(match t.target {
+                ChoiceTarget::Player(p) => Referent::Player(p),
+                ChoiceTarget::Object(o) => Referent::Object(o),
+            });
+        }
+        self.instruction(choices, &ctx, &e.instructions[index])
+    }
+    fn remove_ability(&mut self, id: ObjectId) {
+        self.pop_entry(id);
+    }
+    fn move_spell(&mut self, id: ObjectId, to: SpellDestination) {
+        let zone = match to {
+            SpellDestination::Graveyard => ZoneKind::Graveyard,
+            SpellDestination::Exile => ZoneKind::Exile,
+            SpellDestination::Hand => ZoneKind::Hand,
+            SpellDestination::ShuffleIntoLibrary => ZoneKind::Library,
+        };
+        if let Err(err) = self.move_card(id, zone, None, ZoneChangeCause::Other) {
+            self.play.error = Some(err);
+        }
+        self.pop_entry(id);
+    }
+    fn enter_battlefield(&mut self, id: ObjectId, _: EntryMode) -> bool {
+        let Some(entry) = self.stack_entry(id) else {
+            return false;
+        };
+        match self.move_card(
+            id,
+            ZoneKind::Battlefield,
+            Some(entry.controller),
+            ZoneChangeCause::Other,
+        ) {
+            Ok(new) => {
+                if let Some(n) = self.face(new).and_then(|f| f.loyalty)
+                    && n > 0
+                    && let Err(err) = self.execute_one(GameEvent::AddCounters {
+                        target: crate::events::CounterTarget::Object(new),
+                        kind: "loyalty".into(),
+                        amount: n,
+                    })
+                {
+                    self.play.error = Some(err);
+                }
+                self.pop_entry(id);
+                true
+            }
+            Err(e) => {
+                self.play.error = Some(e);
+                false
+            }
+        }
+    }
+    fn merge_with(
+        &mut self,
+        _: &mut ChoiceContext<'_>,
+        _: ObjectId,
+        _: ObjectId,
+    ) -> Result<(), Interrupt> {
+        Err(unsupported("mutating layout"))
+    }
+}

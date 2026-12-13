@@ -148,6 +148,23 @@ impl Memory {
             .or_else(|| self.choices.get(key))
     }
 
+    /// All ordinary and persistent choices in ascending key order, borrowing the values.
+    /// This is omniscient information: only expose it for an identifiable object.
+    pub fn choices(&self) -> impl Iterator<Item = (&str, &ChoiceValue)> {
+        // The setters keep the two maps disjoint. Merge their ordered iterators without
+        // allocating temporary storage or visiting spell histories and durable references.
+        let mut ordinary = self.choices.iter().peekable();
+        let mut persistent = self.persistent_choices.iter().peekable();
+        std::iter::from_fn(move || {
+            let (key, value) = match (ordinary.peek(), persistent.peek()) {
+                (Some((a, _)), Some((b, _))) if a < b => ordinary.next(),
+                (_, Some(_)) => persistent.next(),
+                _ => ordinary.next(),
+            }?;
+            Some((key.as_str(), value))
+        })
+    }
+
     /// Sets the spell history the permanent can see (CR 400.7d).
     pub fn set_spell_history(&mut self, h: SpellHistory) {
         self.spell_history = Some(h);
