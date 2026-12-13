@@ -226,3 +226,30 @@ fn req_api_002_tap() {
     write_tap(&tap, None);
     assert!(read_tap(&tap).is_none());
 }
+
+/// REQ-CORE-004: knowing the identity of a library card is insufficient to
+/// track it into a hidden hand unless its top position was also known.
+#[test]
+fn req_core_004_observe_known_draw() {
+    for known_position in [true, false] {
+        let (mut w, _) = world(2, 0);
+        let top = w.library(P1)[0];
+        w.play
+            .knowledge
+            .add_known(&w.zones, top, P2)
+            .expect("identity");
+        if known_position {
+            w.play
+                .knowledge
+                .set_position_known(&w.zones, P2, P1, 0, top)
+                .expect("top");
+        }
+        w.execute_one(GameEvent::Draw { player: P1 }).expect("draw");
+        let card = GameStartHost::hand(&w, P1)[0];
+        assert_eq!(
+            w.play.knowledge.can_identify(&w.zones, P2, card),
+            Ok(known_position)
+        );
+        assert!(w.play.knowledge.position_known(&w.zones, P2, P1).is_empty());
+    }
+}

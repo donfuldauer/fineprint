@@ -226,22 +226,27 @@ impl World {
                     if m.from == ZoneId::Battlefield && m.from != m.to {
                         left.push(m.old);
                     }
+                    // Drawing discloses the position to everyone. Only a viewer
+                    // who knew the top card also knows exactly which card moved.
+                    // Hidden selections from a library grant neither entitlement.
+                    let mut observers = vec![];
+                    let mut indexed = vec![];
+                    if let GameEvent::Draw { player } = e.instance.event() {
+                        indexed = self.zones.players();
+                        for &viewer in &indexed {
+                            let positions = before.play.knowledge.position_known(
+                                &before.zones,
+                                viewer,
+                                *player,
+                            );
+                            if positions.get(&0) == Some(&m.old) {
+                                observers.push(viewer);
+                            }
+                        }
+                    }
                     self.play
                         .knowledge
-                        .on_move_indexed(
-                            &self.zones,
-                            old,
-                            &m,
-                            &[],
-                            match &m.from {
-                                ZoneId::Library(owner)
-                                    if matches!(e.instance.event(), GameEvent::Draw { .. }) =>
-                                {
-                                    std::slice::from_ref(owner)
-                                }
-                                _ => &[],
-                            },
-                        )
+                        .on_move_indexed(&self.zones, old, &m, &observers, &indexed)
                         .map_err(|e| failure(format!("knowledge: {e:?}")))?;
                 }
             }
