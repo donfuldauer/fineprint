@@ -493,3 +493,16 @@ impl From<AnswerWire> for ChoiceResponse {
         }
     }
 }
+
+// Keep the binding answer codec identical to the replay wire (REQ-NFR-002).
+impl Serialize for ChoiceResponse {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        AnswerWire::from(self).serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for ChoiceResponse {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        AnswerWire::deserialize(d).map(Into::into)
+    }
+}

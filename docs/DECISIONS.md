@@ -16740,6 +16740,7 @@ solver with the current stack object, filtering activation sources by the player
 **Alternatives.** Reconstructing order from timestamps alone loses dependencies. Simulating a
 submission on the original session would mutate its journal and request sequence.
 
+
 ## #100 FP-098 and #336 FP-195 — Client database v1
 
 **Decision.** Use an FPDB magic and version byte 1, followed by the 32-byte SHA-256
@@ -16764,3 +16765,40 @@ the host's ban policy. Coverage reflects the effective registered database.
 **Alternatives.** A root over definitions alone would leave tests and source
 metadata outside the signature. A platform-specific signing library would impose
 its key management and algorithm policy on every embedding, including WASM.
+
+
+## #82 FP-080 — Inspecting visible effects and prospective responses
+
+**Decision.** The read-only inspection calls are additive methods on `RulesEngine`, leaving
+existing trait implementations compatible. `inspect_object` takes an explicit player or
+spectator viewer. It returns the projected object, ordered layer steps (including visible
+steps that did not apply), timestamps, operation names, P/T operands and relevant pass-B rules.
+Both hidden and absent objects return no breakdown. Inspection withholds effects whose sources
+the viewer cannot identify. The scenario host exposes the same ordering for named test objects.
+The scenario compiler's supported battlefield characteristic effects and non-recursive selector
+evaluation are shared with the match and its projected views.
+
+**Rationale.** The evaluator's own order includes the actual dependency decisions. Sending
+the underlying DSL or copy payload would disclose unprojected data. Legality uses the priority
+queries plus a replay of the current procedure on a separate tap for validated answers.
+A failed procedural check exposes no internal diagnostic string. Auto-tap uses the state-checked
+solver with the current stack object, filtering activation sources by the player's view.
+
+**Alternatives.** Reconstructing order from timestamps alone loses dependencies. Simulating a
+submission on the original session would mutate its journal and request sequence.
+
+## #104 FP-102 — Shared binding protocol and exact integers
+
+**Decision.** A Rust adapter dispatches the synchronous engine API for language bindings.
+Requests carry the engine's original answer representation and the pending request id.
+Only the host holds a complete request. Hosts project player views separately and deliver
+requests only to the chooser. File operations accept binary buffers. JavaScript callers
+supply big integers outside the safe integer range and receive them losslessly.
+The npm package uses ESM with an explicit async initializer for browsers and Node.js.
+
+**Rationale.** Sharing dispatch keeps the C and WebAssembly APIs on one engine contract.
+Binary messages avoid double-encoding state, database and replay payloads.
+Strict replay checks every native state hash, including games with a maximum 64-bit seed.
+
+**Alternatives.** Independently implementing choice codecs per language risks drifting
+from the replay protocol. Ordinary JavaScript JSON parsing rounds 64-bit seeds and ids.
