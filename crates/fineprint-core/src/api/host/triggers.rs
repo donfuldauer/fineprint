@@ -215,6 +215,30 @@ impl World {
         Ok(())
     }
     pub(super) fn observe_batches(&mut self, before: &World) -> Result<(), Interrupt> {
+        // Recompile when a source or one of the supported graveyard counts can change.
+        // Match timestamps come from entry order, never the order of inspection.
+        let mut refresh = false;
+        for batch in self.events.log().batches().iter().skip(self.play.cursor) {
+            for event in &batch.events {
+                if let crate::events::Outcome::ZoneChange(m) = &event.outcome {
+                    refresh |= [m.from.kind(), m.to.kind()]
+                        .iter()
+                        .any(|z| matches!(z, ZoneKind::Battlefield | ZoneKind::Graveyard));
+                    if m.to == ZoneId::Battlefield
+                        && self.permanents.get(m.new).is_some()
+                        && self.game.timestamps().object_timestamp(m.new).is_none()
+                    {
+                        self.game
+                            .stamp_object(m.new, crate::layers::StampReason::EntersZone)
+                            .map_err(|e| failure(e.to_string()))?;
+                    }
+                }
+            }
+        }
+        if refresh {
+            self.game = crate::layers::statics::rebuild(&Board::of(self).static_inputs(), false)
+                .map_err(|e| unsupported(&e))?;
+        }
         for i in self.play.cursor..self.events.log().len() {
             let batch = &self.events.log().batches()[i];
             let mut left = vec![];
