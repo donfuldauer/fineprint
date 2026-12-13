@@ -494,3 +494,150 @@ fn req_test_001_shared_exile_permanent_fields_are_refused() {
     assert_eq!(observed.zones["sharedExile"], ["x1"]);
     assert_eq!(observed.counters["x1"]["test.charge"], 2);
 }
+
+// REQ-TEST-001, REQ-LAYER-002, REQ-LAYER-003: CR 613.6, 613.7m.
+// Reverse declaration order so only APNAP can give the authored result.
+#[test]
+fn simultaneous_statics_follow_active_player_then_controller_choice() {
+    let mut scenario = parse_scenario(include_bytes!(
+        "../../../../tests/scenarios/layers/simultaneous_apnap_strip_then_animate.pzl"
+    ))
+    .unwrap();
+    scenario
+        .setup
+        .battlefield
+        .sort_by_key(|o| o.owner == scenario.setup.turn.active_player);
+    let mut h = host();
+    h.add_card_json(include_bytes!(
+        "../../../../tests/fixtures/cards/layers/animate_other_enchantments.json"
+    ))
+    .unwrap();
+    h.add_card_json(include_bytes!(
+        "../../../../tests/fixtures/cards/layers/strip_and_set_one.json"
+    ))
+    .unwrap();
+    let report = run_scenario(&scenario, &mut h);
+    assert!(report.passed, "{}", report.to_text());
+    let hash = h.state_hash();
+    assert_eq!(report, run_scenario(&scenario, &mut h));
+    assert_eq!(hash, h.state_hash());
+}
+
+// REQ-TEST-001, REQ-LAYER-001: CR 611.3, 704.5f. The effect exists
+// while the source is on the battlefield and ends during the first settle.
+#[test]
+fn departed_static_source_stops_modifying_the_board() {
+    use fineprint_dsl::card::CardDefinitionDSL;
+    let mut card = CardDefinitionDSL::from_json(include_bytes!(
+        "../../../../tests/fixtures/cards/layers/grant_land_types.json"
+    ))
+    .unwrap();
+    let bonus = CardDefinitionDSL::from_json(include_bytes!(
+        "../../../../tests/fixtures/cards/layers/creature_bonus.json"
+    ))
+    .unwrap();
+    card.faces[0]
+        .abilities
+        .clone_from(&bonus.faces[0].abilities);
+    let card = card.seal().unwrap();
+    let mut s = sample_setup();
+    s.battlefield[1].card.clone_from(&card.card_def_id);
+    s.battlefield[1].counters.insert("-1/-1".into(), 3);
+    s.card_database
+        .definition_hashes
+        .insert(card.card_def_id.clone(), card.definition_hash.clone());
+    let mut h = host();
+    h.add_card(card).unwrap();
+    let priority = s.priority.take();
+    h.build(&s).unwrap();
+    assert_eq!(h.observe().characteristics["o1"].power, Some(4));
+    s.priority = priority;
+    h.build(&s).unwrap();
+    let o = h.observe();
+    assert_eq!(o.zones["battlefield"], ["o1"]);
+    assert_eq!(o.characteristics["o1"].power, Some(3));
+}
+
+// REQ-TEST-001, REQ-LAYER-001: unknown STATIC operations and unexpected
+// members of an otherwise supported modification must never be ignored.
+#[test]
+fn malformed_static_modifications_are_rejected() {
+    use fineprint_dsl::card::CardDefinitionDSL;
+    for change in [
+        serde_json::json!({"op":"UNKNOWN"}),
+        serde_json::json!({"op":"ADD_TYPES","subtypes":3}),
+        serde_json::json!({"op":"SET_COLORS","colors":["?"]}),
+        serde_json::json!({"op":"REMOVE_ALL_ABILITIES","other":1}),
+        serde_json::json!({"op":"MODIFY_PT","power":{"MEMORY":"amount"},"toughness":1}),
+    ] {
+        let mut card: serde_json::Value = serde_json::from_slice(include_bytes!(
+            "../../../../tests/fixtures/cards/layers/creature_bonus.json"
+        ))
+        .unwrap();
+        card["faces"][0]["abilities"][0]["effects"][0]["modification"] = change;
+        let card = serde_json::from_value::<CardDefinitionDSL>(card)
+            .unwrap()
+            .seal()
+            .unwrap();
+        let mut s = sample_setup();
+        s.battlefield[1].card.clone_from(&card.card_def_id);
+        s.card_database
+            .definition_hashes
+            .insert(card.card_def_id.clone(), card.definition_hash.clone());
+        let mut h = host();
+        h.add_card(card).unwrap();
+        let error = h.build(&s).unwrap_err();
+        assert!(
+            error.starts_with(UNSUPPORTED) && error.contains("STATIC"),
+            "{error}"
+        );
+        assert!(h.state_hash().is_none());
+    }
+}
+
+// REQ-TEST-001, REQ-LAYER-001, REQ-LAYER-002, REQ-LAYER-003: CR 613.1, 613.6,
+// 613.7, 613.8a. Exercise real selectors under both build configurations and
+// compare the serialized board hash when card registration order is reversed.
+#[test]
+fn static_layer_snapshots_are_independent_of_library_order() {
+    macro_rules! cards {
+        ($($name:literal),+) => {
+            [$(include_bytes!(concat!("../../../../tests/fixtures/cards/", $name, ".json")).as_slice()),+]
+        }
+    }
+    let library = cards!(
+        "layers/add_swamp_to_lands",
+        "layers/basic_forest_control",
+        "layers/grant_land_types",
+        "layers/set_nonbasic_mountain",
+        "layers/defines_elf",
+        "layers/set_creature_subtype",
+        "layers/boost_by_color_word",
+        "layers/rewrite_color_word",
+        "layers/creature_bonus",
+        "layers/land_base_grave_count",
+        "layers/land_base_three",
+        "lands/mana_land_colorless",
+        "spells/draw_two",
+        "creatures/vanilla_red_3_1"
+    );
+    let (mut a, mut b) = (host(), host());
+    for (fwd, rev) in library.iter().zip(library.iter().rev()) {
+        a.add_card_json(fwd).unwrap();
+        b.add_card_json(rev).unwrap();
+    }
+    for bytes in [
+        include_bytes!("../../../../tests/scenarios/layers/land_types_swamp_five_set.pzl")
+            .as_slice(),
+        include_bytes!("../../../../tests/scenarios/layers/cda_last.pzl"),
+        include_bytes!("../../../../tests/scenarios/layers/color_word_rewrite_first.pzl"),
+        include_bytes!("../../../../tests/scenarios/layers/land_animation_count.pzl"),
+    ] {
+        let scenario = parse_scenario(bytes).unwrap();
+        let report = run_scenario(&scenario, &mut a);
+        assert!(report.passed, "{}", report.to_text());
+        assert_eq!(report, run_scenario(&scenario, &mut b));
+        assert_eq!(a.state_hash(), b.state_hash());
+        assert_eq!(a.observe(), b.observe());
+    }
+}

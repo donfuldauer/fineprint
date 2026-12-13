@@ -1,0 +1,377 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Battlefield STATIC CHAR adapter (REQ-TEST-001, REQ-LAYER-001/002/003).
+//! The host compiles DSL payloads, never the layer ordering or the lock-in rules.
+
+use fineprint_dsl::ability::{
+    Affected as DslAffected, CharacteristicEffect, Layer, Modification, PtValue, StaticEffect,
+};
+use fineprint_dsl::card::{ColorBitmask, TextTokenStream};
+use fineprint_dsl::expr::{
+    PlayerSelectorAST, PredicateAST, ReferenceAST, ValueExpressionAST, Zone,
+};
+
+use super::*;
+use crate::interp::{
+    EvalContext, InterpEnv, ObjectView, PlayerStat, Referent, eval_predicate_object, eval_value,
+};
+use crate::layers::{
+    Affected, ContinuousEffect, EffectOrigin, LayerModification, compile_text_effect,
+    resolve_selector_words,
+};
+use crate::state::GeneratingAbility;
+
+// Restrict the interpreter to data available without recursive layer evaluation.
+// Characteristics for the candidate come from MatchContext, never its base (CR 613.5).
+fn supported(p: &PredicateAST) -> bool {
+    use PredicateAST as P;
+    match p {
+        P::And(ps) | P::Or(ps) => ps.iter().all(supported),
+        P::Not(inner) => supported(inner),
+        P::IsCreature
+        | P::IsLand
+        | P::HasCardType { .. }
+        | P::HasSubtype { .. }
+        | P::HasSupertype { .. }
+        | P::HasColor { .. }
+        | P::SameAs {
+            reference: ReferenceAST::SelfRef,
+        }
+        | P::ControlledBy {
+            player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
+        }
+        | P::OwnedBy {
+            player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
+        } => true,
+        _ => false,
+    }
+}
+
+fn selector(
+    sel: &ObjectSelectorAST,
+    zone: Zone,
+    text: &TextTokenStream,
+) -> Result<ObjectSelectorAST, String> {
+    match sel {
+        ObjectSelectorAST::Ref(ReferenceAST::SelfRef) if zone == Zone::Battlefield => {}
+        ObjectSelectorAST::Filter(f)
+            if f.count.is_none()
+                && f.ordering.is_none()
+                && f.zones.as_deref().unwrap_or(&[Zone::Battlefield]) == [zone]
+                && f.predicate.as_deref().is_none_or(supported) => {}
+        _ => return Err(unsupported("STATIC selector")),
+    }
+    resolve_selector_words(sel, text).map_err(|e| unsupported(format!("STATIC selector: {e}")))
+}
+
+pub(super) fn matches(
+    board: &Board<'_>,
+    selector: &ObjectSelectorAST,
+    ctx: &MatchContext<'_>,
+) -> bool {
+    let id = ctx.candidate;
+    if board
+        .permanents
+        .get(id)
+        .is_none_or(|p| p.status().phased_out)
+    {
+        return false;
+    }
+    match selector {
+        ObjectSelectorAST::Ref(ReferenceAST::SelfRef) => Some(id) == ctx.source,
+        ObjectSelectorAST::Ref(_) => false,
+        ObjectSelectorAST::Filter(f) => {
+            let Some(record) = board.zones.object(id) else {
+                return false;
+            };
+            let Some(p) = &f.predicate else { return true };
+            let mut subject = ObjectView::new(
+                id,
+                Zone::Battlefield,
+                record.owner,
+                ctx.candidate_view.characteristics.clone(),
+            );
+            subject.controller = ctx.candidate_view.controller;
+            let mut eval = EvalContext::new(ctx.effect_controller);
+            eval.source = ctx.source;
+            // Only total predicates with all word references resolved are registered.
+            eval_predicate_object(&StaticEnv(board), &eval, p, &subject) == Ok(true)
+        }
+    }
+}
+
+// The only zone enumeration admitted by selector() for COUNT is the graveyard.
+// Battlefield selector matching needs only SELF identity and the controller.
+// No accepted expression can read another statistic, a history query or LKI.
+struct StaticEnv<'a>(&'a Board<'a>);
+
+impl InterpEnv for StaticEnv<'_> {
+    fn players(&self) -> Vec<PlayerId> {
+        self.0.game.turn_order().to_vec()
+    }
+    fn active_player(&self) -> Option<PlayerId> {
+        self.0.game.turn().active_player()
+    }
+    fn turn_number(&self) -> u64 {
+        self.0.game.turn().turn_number()
+    }
+    fn objects_in(&self, zone: Zone) -> Vec<ObjectId> {
+        self.0
+            .objects()
+            .into_iter()
+            .filter(|&id| {
+                self.0.zones.object(id).is_some_and(|o| {
+                    zone == Zone::Graveyard && o.zone.kind() == ZoneKind::Graveyard
+                })
+            })
+            .collect()
+    }
+    fn object(&self, id: ObjectId) -> Option<ObjectView> {
+        let record = self.0.zones.object(id)?;
+        let zone = match record.zone.kind() {
+            ZoneKind::Graveyard => Zone::Graveyard,
+            ZoneKind::Battlefield if !self.0.permanents.get(id)?.status().phased_out => {
+                Zone::Battlefield
+            }
+            _ => return None,
+        };
+        let base = self.0.base(id)?;
+        let mut result = ObjectView::new(id, zone, record.owner, base.characteristics);
+        result.controller = base.controller;
+        Some(result)
+    }
+    // CR 604.7: a static ability never reads LKI.
+    fn lki(&self, _: ObjectId) -> Option<ObjectView> {
+        None
+    }
+    fn history(&self) -> &crate::events::History {
+        self.0.events.history()
+    }
+    fn player_stat(&self, _: PlayerId, _: &PlayerStat) -> Option<i64> {
+        None
+    }
+    fn devotion(&self, _: PlayerId, _: &[String]) -> i64 {
+        0
+    }
+    fn has_max_speed(&self, _: PlayerId) -> bool {
+        false
+    }
+    fn attached_to(&self, _: ObjectId) -> Option<Referent> {
+        None
+    }
+    fn defending_player(&self, _: ObjectId) -> Option<PlayerId> {
+        None
+    }
+    fn memory(&self, _: ObjectId) -> Option<&crate::memory::Memory> {
+        None
+    }
+    fn spells_cast_this_turn(&self) -> Vec<(PlayerId, ObjectView)> {
+        Vec::new()
+    }
+    fn creatures_died_this_turn(&self) -> Vec<ObjectView> {
+        Vec::new()
+    }
+    fn mana_spent_to_cast(&self, _: ObjectId, _: Option<&str>) -> i64 {
+        0
+    }
+    fn text_token_value(&self, _: ObjectId, _: &str) -> Option<String> {
+        None
+    }
+}
+
+fn pt(
+    board: &Board<'_>,
+    ctx: &EvalContext,
+    text: &TextTokenStream,
+    v: Option<&PtValue>,
+) -> Result<i64, String> {
+    let expr = match v {
+        Some(PtValue::Int(n)) => return Ok(*n),
+        Some(PtValue::Expr(ValueExpressionAST::Literal(n))) => return Ok(*n),
+        Some(PtValue::Expr(ValueExpressionAST::Count(s))) => {
+            ValueExpressionAST::Count(Box::new(selector(s, Zone::Graveyard, text)?))
+        }
+        _ => return Err(unsupported("STATIC P/T value")),
+    };
+    eval_value(&StaticEnv(board), ctx, &expr).map_err(|e| unsupported(format!("STATIC P/T: {e}")))
+}
+
+fn words(m: &Modification, key: &str) -> Result<Option<BTreeSet<String>>, String> {
+    m.params
+        .get(key)
+        .map(|value| {
+            serde_json::from_value::<BTreeSet<String>>(value.clone())
+                .ok()
+                .filter(|set| !set.iter().any(String::is_empty))
+                .ok_or_else(|| unsupported(format!("STATIC {} {key}", m.op)))
+        })
+        .transpose()
+}
+
+// CR 613.1c-f, 613.4: the registry also checks that each op belongs to its declared layer.
+fn compile(
+    board: &Board<'_>,
+    ctx: &EvalContext,
+    text: &TextTokenStream,
+    part: &CharacteristicEffect,
+) -> Result<LayerModification, String> {
+    let m = &part.modification;
+    let only = |allowed: &[&str]| m.params.keys().all(|k| allowed.contains(&k.as_str()));
+    let invalid = || unsupported(format!("STATIC modification {}", m.op));
+    match m.op.as_str() {
+        Modification::REPLACE_TEXT_WORD => {
+            compile_text_effect(part).map_err(|e| unsupported(format!("STATIC: {e}")))
+        }
+        "REMOVE_ALL_ABILITIES" if m.params.is_empty() => Ok(LayerModification::RemoveAllAbilities),
+        "SET_BASE_PT" | "MODIFY_PT" if m.params.is_empty() => {
+            let power = pt(board, ctx, text, m.power.as_ref())?;
+            let toughness = pt(board, ctx, text, m.toughness.as_ref())?;
+            Ok(if m.op == "SET_BASE_PT" {
+                LayerModification::SetPt {
+                    power: Some(power),
+                    toughness: Some(toughness),
+                }
+            } else {
+                LayerModification::ModifyPt { power, toughness }
+            })
+        }
+        "ADD_TYPES" | "SET_TYPES"
+            if !m.params.is_empty() && only(&["supertypes", "cardTypes", "subtypes"]) =>
+        {
+            let supertypes = words(m, "supertypes")?;
+            let card_types = words(m, "cardTypes")?;
+            let subtypes = words(m, "subtypes")?;
+            Ok(if m.op == "SET_TYPES" {
+                LayerModification::SetTypes {
+                    supertypes,
+                    card_types,
+                    subtypes,
+                }
+            } else {
+                LayerModification::AddTypes {
+                    supertypes: supertypes.unwrap_or_default(),
+                    card_types: card_types.unwrap_or_default(),
+                    subtypes: subtypes.unwrap_or_default(),
+                }
+            })
+        }
+        "SET_COLORS" if only(&["colors"]) => {
+            let mut bits = 0;
+            for color in words(m, "colors")?.ok_or_else(invalid)? {
+                bits |= match color.as_str() {
+                    "W" => ColorBitmask::WHITE,
+                    "U" => ColorBitmask::BLUE,
+                    "B" => ColorBitmask::BLACK,
+                    "R" => ColorBitmask::RED,
+                    "G" => ColorBitmask::GREEN,
+                    _ => return Err(invalid()),
+                }
+                .bits();
+            }
+            Ok(LayerModification::SetColors(
+                ColorBitmask::new(bits).ok_or_else(invalid)?,
+            ))
+        }
+        _ => Err(invalid()),
+    }
+}
+
+// CR 611.3, 613.6, 613.7a: install each ability as a group with its source's final stamp.
+// Rebuild after SBA batches so departed sources, text changes and counts never go stale.
+pub(super) fn refresh(world: &mut World) -> Result<(), String> {
+    let board = Board::of(world);
+    let mut game = world.game.clone();
+    for (id, effect) in world.game.effects().iter() {
+        if matches!(effect.origin, EffectOrigin::Static { granted_at: None }) {
+            game.remove_effect(id);
+        }
+    }
+    // CR 612.1: read later selectors from the text after all layer 3 changes. No
+    // earlier-layer operations or text-dependent layer 3 selectors are supported.
+    for text_pass in [true, false] {
+        let before = game.clone();
+        let env = GameEnvironment::new(&before, &board);
+        for source in board.permanents.ids() {
+            let Some(permanent) = board.permanents.get(source) else {
+                continue;
+            };
+            if permanent.status().phased_out {
+                continue;
+            }
+            let base = board
+                .base(source)
+                .ok_or_else(|| unsupported("STATIC source layout"))?;
+            let mut ctx = EvalContext::new(permanent.controller());
+            ctx.source = Some(source);
+            for ability in &base.characteristics.abilities {
+                let AbilityAST::Static(a) = ability else {
+                    continue;
+                };
+                if a.base.condition.is_some()
+                    || a.base
+                        .functions_in
+                        .as_deref()
+                        .is_some_and(|z| z != [Zone::Battlefield])
+                    || a.effects.is_empty()
+                {
+                    return Err(unsupported("STATIC condition, zone or empty effects"));
+                }
+                let is_text =
+                    |p: &StaticEffect| matches!(p, StaticEffect::Char(c) if c.layer==Layer::L3);
+                if a.effects.iter().any(is_text) != text_pass {
+                    continue;
+                }
+                let text = if text_pass || before.effects().is_empty() {
+                    base.characteristics.rules_text.clone()
+                } else {
+                    evaluate(before.effects(), &env, source)
+                        .map_err(|e| unsupported(format!("STATIC text: {e}")))?
+                        .characteristics
+                        .rules_text
+                };
+                let timestamp = game
+                    .timestamps()
+                    .object_timestamp(source)
+                    .ok_or_else(|| unsupported("unstamped STATIC source"))?;
+                let mut parts = Vec::new();
+                for p in &a.effects {
+                    let StaticEffect::Char(c) = p else {
+                        return Err(unsupported("non-CHAR STATIC effect"));
+                    };
+                    if is_text(p) != text_pass {
+                        return Err(unsupported("STATIC group mixing text and other effects"));
+                    }
+                    let affected = match &c.affected {
+                        DslAffected::SameAsLayer(l) => Affected::SameAsLayer(*l),
+                        DslAffected::Selector(sel) => {
+                            let resolved = selector(sel, Zone::Battlefield, &text)?;
+                            if text_pass && &resolved != sel {
+                                return Err(unsupported("text-dependent STATIC layer 3 selector"));
+                            }
+                            Affected::Selector(resolved)
+                        }
+                    };
+                    parts.push((
+                        ContinuousEffect {
+                            source: Some(source),
+                            controller: ctx.controller,
+                            timestamp,
+                            layer: c.layer,
+                            is_cda: c.is_cda.unwrap_or(false),
+                            origin: EffectOrigin::Static { granted_at: None },
+                            affected,
+                            modification: compile(&board, &ctx, &text, c)?,
+                        },
+                        Some(GeneratingAbility::new(source, ability.clone())),
+                    ));
+                }
+                game.register_effect_group(&env, parts)
+                    .map_err(|e| unsupported(format!("STATIC group: {e}")))?;
+            }
+        }
+    }
+    world.game = game;
+    Ok(())
+}

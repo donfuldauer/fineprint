@@ -16451,3 +16451,32 @@ details the brief does not state.
 **Decision.** Option A (Orchestrator decision, R8, final). `memory::LkiStore` gains an additive public method `retain(&mut self, keep: impl FnMut(&LkiRecord) -> bool)` (copy-on-write through `Arc::make_mut`, each record visited once in ascending id order, a store that keeps every record stays pointer-shared with its clones). The determinized fork applies `child.lki.retain(|r| !hidden.slot_cards.contains(&r.card()))` to the forked copy only: every LKI record whose card is an unknown slot for P is dropped; every other record is kept exactly. The predicate is a function of the SET of unknown-slot cards only (never of their `defs`, S7). This path never returns `ForkError::Internal`; the variant stays for its other uses (an unidentified token, an impossible position entry, internal inconsistencies). **Superseding note** for the earlier entry "#85 FP-083 — Component audit (S8)": its `lki` line (records of resampled cards return `ForkError::Internal`, a blocker requested in CR-025 (e)) is superseded by this entry; the rest of that entry stands. CR-025 (e) no longer lists an LKI removal API as a prerequisite. Ownership: `memory/` has no named contract owner in `docs/DEVELOPMENT.md` (the contracts table has no `memory` row), so the additive edit to `memory/lki.rs` was granted by the #85 fix brief without a further CR-protocol step; no state hash, replay or session format changes.
 **Rationale.** S5 lists the only errors of `fork_components` and a consistent context must fork Ok; SRS 13.4 says `forkMatch` with `determinizeFor` SHALL produce a state; S8 allows leaked data to be "removed, rebuilt or neutralised". Failing closed made about 15% of realistic forks fail, because every zone exit, draws included, captures a record. Dropping loses nothing P knows: P cannot identify those cards, so their last-known characteristics are information P could not see. A consumer asking for a dropped record gets what `memory::information_for` gives any object without a captured record: `Information::Current` while the id is still in its expected zone, otherwise `None` (no last-known information). The fork's state hash already differs from the parent's through the PRNG reseed, so the changed store changes no golden hash or replay.
 **Alternatives.** (B) Keep the records: a leak (they hold the true evaluated characteristics). (C) Keep failing closed: contradicts S5's closed list of errors and SRS 13.4. Resampling the LKI characteristics from the sampled definition: rejected, a record's characteristics are evaluated state (layers, counters, control) that cannot be reconstructed leak-free without evaluating the new definition in the old context, and a dropped record is a correct "no last-known information".
+
+## #112 FP-110 — Simultaneous setup timestamps
+
+**Decision.** Equal positive battlefield timestamps in a scenario denote a simultaneous
+batch. Both setup stamping passes apply APNAP, taking declaration order as each
+controller's chosen order (CR 613.7m, 101.4). Zero and omitted values still use declaration order.
+
+**Rationale.** This represents the ordering choice in a snapshot without adding an input
+field or a scripted choice before the heartbeat. The final pass preserves the selected
+order after attachments, as in gate 06-turn F35.
+
+**Alternatives.** Ties in global declaration order alone mask a wrong APNAP order. Applying
+APNAP to omitted values would reinterpret existing scenarios without authored timestamps.
+
+## #112 FP-110 — Land type abilities in evaluated characteristics
+
+**Decision.** A basic land type set on a land removes printed and copied abilities
+during layer 4 (CR 305.7). The board derives one intrinsic tap ability per basic
+land type after layer 4, in WUBRG order, before layer 6 grants or removes abilities
+(CR 305.6, 613.1f). The ability uses the existing `native.mana.add` v1 convention
+with the controller, amount 1 and the relevant mana symbol. Execution of that
+native operation remains a separate integration task.
+
+**Rationale.** Deriving intrinsic abilities from the final types prevents duplicates
+from additive effects and leaves copiable values unchanged. Removing earlier
+abilities in the operation itself lets dependency trials detect a lost generator.
+
+**Alternatives.** Deferring removal to layer 6 misses dependencies. Adding one
+ability per effect duplicates the ability for an already present land type.

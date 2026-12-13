@@ -17,14 +17,16 @@
 //!   relative timestamps), the stack, the turn number, active player, phase and step, and the
 //!   PRNG seed. Every card must be loaded ([`StateHost::add_card`]) and its `definitionHash`
 //!   must equal the scenario's (R11).
+//! - Unconditional battlefield static CHAR effects with supported selectors and modifications
+//!   (type, color, text, ability removal and P/T changes, including sameAsLayer groups).
 //! - Choices: `PRIORITY_ACTION`, answered with `PASS_PRIORITY`, through the heartbeat of the
 //!   current step, with real state-based actions before each priority (the heartbeat's settle).
 //!   The step ends when every player in the game passes with an empty stack; the host does not
 //!   move to the next step.
 //!
 //! Everything else fails loudly with a message that starts `unsupported by the reference
-//! host:` and names the item: face-down objects, battlefield objects with static, triggered or
-//! replacement abilities (their continuous effects and triggers are not wired yet), layouts the
+//! host:` and names the item: face-down objects, battlefield objects with unsupported static, triggered or
+//! replacement abilities, layouts the
 //! layout module does not support, priority held by a player other than the active player at
 //! setup, resolving a stack object, taking any action (casting, activating, playing a land,
 //! special actions: they land with the action and casting units), and every answer type but
@@ -42,6 +44,8 @@
 //! `PRIORITY_PASSED {player, result, to?}` for every pass (`result` is `PRIORITY_MOVED`,
 //! `TOP_RESOLVED` or `STEP_ENDS`), and `STEP_ENDS {phase, step?}` when the heartbeat ends the
 //! step.
+
+mod statics;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -130,6 +134,7 @@ struct World {
 
 /// The objects as the layer system and LKI read them.
 struct Board<'a> {
+    game: &'a GameState,
     zones: &'a Zones,
     permanents: &'a Permanents,
     events: &'a EventState,
@@ -140,6 +145,7 @@ struct Board<'a> {
 impl<'a> Board<'a> {
     fn of(w: &'a World) -> Board<'a> {
         Board {
+            game: &w.game,
             zones: &w.zones,
             permanents: &w.permanents,
             events: &w.events,
@@ -184,9 +190,8 @@ impl ObjectWorld for Board<'_> {
         self.permanents.attachments_of(AttachTarget::Permanent(id))
     }
 
-    /// No continuous effect is registered by the reference host, so no selector is asked.
-    fn matches(&self, _selector: &ObjectSelectorAST, _ctx: &MatchContext<'_>) -> bool {
-        false
+    fn matches(&self, selector: &ObjectSelectorAST, ctx: &MatchContext<'_>) -> bool {
+        statics::matches(self, selector, ctx)
     }
 }
 
@@ -195,6 +200,40 @@ fn interrupt(message: String) -> Interrupt {
 }
 
 impl World {
+    // CR 613.7m, 101.4: equal positive timestamps represent a simultaneous batch.
+    // Declaration order encodes each controller's choice. Preserve the authored
+    // sequence for objects without an explicit positive timestamp.
+    fn stamp_battlefield(&mut self, stamped: &[(u64, usize, ObjectId)]) -> Result<(), String> {
+        for group in stamped.chunk_by(|a, b| a.0 == b.0) {
+            if group.len() == 1 || group.first().is_some_and(|entry| entry.0 == 0) {
+                for &(_, _, id) in group {
+                    self.game
+                        .stamp_object(id, StampReason::EntersZone)
+                        .map_err(|e| format!("timestamp: {e}"))?;
+                }
+                continue;
+            }
+            let mut batch = Vec::with_capacity(group.len());
+            for &(_, index, object) in group {
+                let player = self
+                    .permanents
+                    .get(object)
+                    .ok_or("missing permanent at setup")?
+                    .controller();
+                let choice = u32::try_from(index).map_err(|_| "too many battlefield objects")?;
+                batch.push(crate::layers::SimultaneousStamp {
+                    object,
+                    player,
+                    choice,
+                });
+            }
+            self.game
+                .stamp_objects_simultaneously(&batch, StampReason::EntersZone)
+                .map_err(|e| format!("timestamp: {e}"))?;
+        }
+        Ok(())
+    }
+
     fn player_name(&self, id: PlayerId) -> String {
         self.player_names
             .get(&id)
@@ -503,6 +542,7 @@ impl HeartbeatHost for World {
             &dyn SbaEnvironment,
         )| {
             let after = Board {
+                game: ctx.game,
                 zones: ctx.zones,
                 permanents: ctx.permanents,
                 events: ctx.events,
@@ -537,6 +577,9 @@ impl HeartbeatHost for World {
             )
         };
         if let Ok(outcome) = &out {
+            if !effects.is_empty() && !outcome.executed.is_empty() {
+                statics::refresh(self).map_err(interrupt)?;
+            }
             self.journal_pass(outcome, &snap.zones);
         }
         out
@@ -755,12 +798,7 @@ impl StateHost {
             if o.zone == ZoneName::Battlefield {
                 for face in &def.faces {
                     for a in &face.abilities {
-                        if matches!(
-                            a,
-                            AbilityAST::Static(_)
-                                | AbilityAST::Triggered(_)
-                                | AbilityAST::Replacement(_)
-                        ) {
+                        if matches!(a, AbilityAST::Triggered(_) | AbilityAST::Replacement(_)) {
                             return Err(unsupported(format!(
                                 "the {} ability of battlefield object {} (its effects are not wired yet)",
                                 a.kind(),
@@ -944,7 +982,7 @@ impl StateHost {
             }
         }
         // Timestamps (entering a zone): every object outside the battlefield in declaration order,
-        // then the battlefield in ascending setup timestamp, ties in declaration order.
+        // then the battlefield in ascending setup timestamp, ties as in World::stamp_battlefield.
         for o in &objects {
             if o.zone != ZoneName::Battlefield
                 && let Some(&id) = by_name.get(&o.id)
@@ -962,12 +1000,7 @@ impl StateHost {
             }
         }
         stamped.sort_unstable();
-        for &(_, _, id) in &stamped {
-            world
-                .game
-                .stamp_object(id, StampReason::EntersZone)
-                .map_err(|e| format!("timestamp: {e}"))?;
-        }
+        world.stamp_battlefield(&stamped)?;
         // Phase and step, counters on objects and attachments, through the events that own
         // them.
         let mut events: Vec<GameEvent> = Vec::new();
@@ -1020,12 +1053,8 @@ impl StateHost {
         // the authored order of the battlefield, so every battlefield object is stamped again,
         // in the same order as the first pass: each ends later than every setup event and in
         // exactly the authored relative order (docs/DECISIONS.md "Gate 06-turn F35").
-        for &(_, _, id) in &stamped {
-            world
-                .game
-                .stamp_object(id, StampReason::EntersZone)
-                .map_err(|e| format!("timestamp: {e}"))?;
-        }
+        world.stamp_battlefield(&stamped)?;
+        statics::refresh(&mut world)?;
         if let Some(p) = &setup.priority
             && *p != setup.turn.active_player
         {

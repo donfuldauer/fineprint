@@ -403,7 +403,9 @@ pub struct ObjectSetup {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attached_to: Option<String>,
     /// The relative timestamp: objects are stamped in ascending order of this value (absent
-    /// counts as 0), ties in declaration order.
+    /// counts as 0). Zero ties keep declaration order. Equal positive timestamps
+    /// represent simultaneous entries in APNAP order, with each controller's
+    /// objects in declaration order (CR 613.7m).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timestamp: Option<u64>,
     /// The turn since which the controller has controlled it continuously (default 0: since
