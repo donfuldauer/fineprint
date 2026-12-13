@@ -48,7 +48,8 @@ pub struct ParityReport {
 /// Card coverage: a property of the registered card definitions (REQ-ARCH-000, SRS 1.2
 /// level 2). Never assumed: every count is computed from the `support_status` each registered
 /// definition carries (R11).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CoverageReport {
     /// True only after a `register_card_database` call (even one that accepts nothing). Loose
     /// definitions from `register_card_definitions` count in the totals but do not set it.
@@ -63,6 +64,8 @@ pub struct CoverageReport {
     pub partial: u64,
     /// Definitions whose status is `UNSUPPORTED`.
     pub unsupported: u64,
+    /// Per-set, format, parser and native usage details (REQ-ING-013).
+    pub details: super::artifact::Breakdown,
 }
 
 /// What the engine is (REQ-API-002 `getEngineInfo`, REQ-ARCH-000, SRS 13.5).
@@ -89,15 +92,50 @@ pub struct EngineInfo {
 /// A card database handed to [`IRulesEngine::register_card_database`](super::IRulesEngine)
 /// (REQ-API-002).
 ///
-/// A minimal placeholder: it is superseded by the compiled `.fpdb` artifact format owned by
-/// FP-098 (#100). The engine never reads or writes files; the host decodes the artifact and
-/// hands over the definitions.
+/// Compiled databases are validated before and during registration. Loose
+/// in-memory collections retain the original per-definition behavior.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CardDatabaseArtifact {
-    /// The database's version label (stored and reported only).
-    pub database_version: String,
-    /// The card definitions it carries.
-    pub cards: Vec<CardDefinitionDSL>,
+pub enum CardDatabaseArtifact {
+    /// Uncompiled input, useful for synthetic fixtures.
+    InMemory {
+        /// Client version label.
+        database_version: String,
+        /// Definitions subject to per-card validation.
+        cards: Vec<CardDefinitionDSL>,
+    },
+    /// Checked file contents. Behavioral evidence is replayed at registration.
+    Compiled(Box<super::artifact::CompiledDatabase>),
+}
+
+impl CardDatabaseArtifact {
+    /// Decode an unsigned v1 file, checking the manifest, hashes and vocabulary.
+    ///
+    /// # Errors
+    /// Rejects signed, malformed, oversized or incompatible files.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        super::artifact::CompiledDatabase::decode(bytes).map(|db| Self::Compiled(Box::new(db)))
+    }
+
+    /// Decode a signed v1 file, using a trusted client verifier.
+    ///
+    /// # Errors
+    /// Rejects missing or invalid signatures and structurally invalid files.
+    pub fn from_signed_bytes(
+        bytes: &[u8],
+        verify: impl FnOnce(&[u8; 32], &[u8]) -> bool,
+    ) -> Result<Self, String> {
+        super::artifact::CompiledDatabase::decode_signed(bytes, verify)
+            .map(|db| Self::Compiled(Box::new(db)))
+    }
+
+    /// Definitions in submission order, including tokens.
+    #[must_use]
+    pub fn cards(&self) -> &[CardDefinitionDSL] {
+        match self {
+            Self::InMemory { cards, .. } => cards,
+            Self::Compiled(db) => db.cards(),
+        }
+    }
 }
 
 /// One card definition that registration refused (REQ-API-002, R11, R12).

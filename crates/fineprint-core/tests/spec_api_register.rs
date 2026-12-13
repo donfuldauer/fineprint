@@ -189,7 +189,7 @@ fn register_card_database() {
     // Empty artifact on a fresh engine.
     let mut e = RulesEngine::new();
     assert!(!e.engine_info().card_coverage.database_loaded);
-    let rep = e.register_card_database(CardDatabaseArtifact {
+    let rep = e.register_card_database(CardDatabaseArtifact::InMemory {
         database_version: "test.db@1".to_string(),
         cards: Vec::new(),
     });
@@ -207,7 +207,7 @@ fn register_card_database() {
         "test.api_db_bad",
         SupportStatus::Verified,
     )));
-    let rep = e.register_card_database(CardDatabaseArtifact {
+    let rep = e.register_card_database(CardDatabaseArtifact::InMemory {
         database_version: "test.db@2".to_string(),
         cards,
     });
@@ -264,7 +264,7 @@ fn registration_never_changes_rules_parity() {
     let parity = format!("{:?}", e.engine_info().rules_parity);
     let _ = e.register_card_definitions(library());
     let _ = e.register_card_definitions(statuses());
-    let _ = e.register_card_database(CardDatabaseArtifact {
+    let _ = e.register_card_database(CardDatabaseArtifact::InMemory {
         database_version: "test.db@3".to_string(),
         cards: Vec::new(),
     });

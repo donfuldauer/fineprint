@@ -617,7 +617,7 @@ fn req_api_005_errors_display() {
         }
         .is_empty()
     );
-    let _ = CardDatabaseArtifact {
+    let _ = CardDatabaseArtifact::InMemory {
         database_version: String::new(),
         cards: Vec::new(),
     };
