@@ -22,6 +22,7 @@ use fineprint_dsl::text::{NameRefKind, TextToken};
 use fineprint_dsl::vocab::RulesVocabulary;
 
 mod activated;
+mod modal;
 mod replacement;
 #[path = "targets.rs"]
 mod selection;
@@ -34,7 +35,7 @@ mod tests;
 mod trigger;
 
 /// Bump when changing accepted syntax or semantic actions. Embedded in parserVersion.
-pub const GRAMMAR_VERSION: &str = "6";
+pub const GRAMMAR_VERSION: &str = "7";
 
 /// Stage 5 output. Each entry in `abilities[face]` corresponds to one tokenized line
 /// (including structured abilities with several physical lines).
@@ -63,7 +64,10 @@ impl ParsedCard {
                     && face.sections.is_empty()
                     && face.abilities.len() == lines.len()
                     && lines.iter().all(|a| {
-                        a.residue.is_empty() && !a.ast.is_empty() && a.required_native.is_empty()
+                        a.residue.is_empty()
+                            && !a.ast.is_empty()
+                            && a.required_native.is_empty()
+                            && a.mode_costs.is_empty()
                     })
             })
     }
@@ -76,6 +80,9 @@ pub struct ParsedAbility {
     pub ast: Vec<AbilityAST>,
     /// Native operations needing registration and smoke testing before support.
     pub required_native: Vec<String>,
+    /// Additional mana payments by mode ID. Status remains gated until the
+    /// casting host can consume them alongside the DSL mode set.
+    pub mode_costs: std::collections::BTreeMap<String, fineprint_dsl::ability::CostAST>,
     /// Percentage, 100 for an exact parse and 0 for an unknown production.
     pub confidence: u8,
     /// Uncompiled source text. Empty only for complete matches.
@@ -103,7 +110,10 @@ impl<'a> Grammar<'a> {
     /// Run tokenization, keyword binding, and grammar parsing on every face.
     #[must_use]
     pub fn parse(&self, record: &NormalizedCardRecord) -> ParsedCard {
-        let faces = tokenize_record(record, self.vocab, self.config);
+        let mut faces = tokenize_record(record, self.vocab, self.config);
+        for face in &mut faces {
+            modal::group_spree(face);
+        }
         let keywords = self.binder.card(&faces, &record.keywords);
         let mut fragments = keywords.fragments.as_slice();
         let mut abilities = Vec::with_capacity(faces.len());
@@ -116,14 +126,17 @@ impl<'a> Grammar<'a> {
                     .count();
                 let (group, rest) = fragments.split_at(n);
                 fragments = rest;
+                let mut mode_costs = std::collections::BTreeMap::new();
                 let ast = (!face.truncated)
-                    .then(|| self.compile(ability, group, &format!("f{f}a{a}")))
+                    .then(|| self.compile(ability, group, &format!("f{f}a{a}"), &mut mode_costs))
                     .flatten();
                 lines.push(match ast {
                     Some(ast) => ParsedAbility {
+                        mode_costs,
                         required_native: ast
                             .iter()
                             .flat_map(|ability| match ability {
+                                AbilityAST::Spell(node) => node.effect.as_slice(),
                                 AbilityAST::Activated(node) => node.effect.as_slice(),
                                 _ => &[],
                             })
@@ -141,6 +154,7 @@ impl<'a> Grammar<'a> {
                     None => ParsedAbility {
                         ast: vec![],
                         required_native: vec![],
+                        mode_costs,
                         confidence: 0,
                         residue: ability.original.clone(),
                     },
@@ -171,10 +185,9 @@ impl<'a> Grammar<'a> {
         line: &TokenizedAbility,
         fragments: &[Fragment],
         id: &str,
+        mode_costs: &mut std::collections::BTreeMap<String, fineprint_dsl::ability::CostAST>,
     ) -> Option<Vec<AbilityAST>> {
-        if line.section.is_some()
-            || !matches!(line.kind, AbilityKind::Plain | AbilityKind::Anchored)
-        {
+        if line.section.is_some() || matches!(line.kind, AbilityKind::Chapter { .. }) {
             return None;
         }
         // Only the tokenizer may insert a self placeholder.
@@ -200,6 +213,9 @@ impl<'a> Grammar<'a> {
         };
         let tokens = line.body.tokens.tokens();
         let span = (index(tokens.first()?)?, index(tokens.last()?)?);
+        if matches!(line.kind, AbilityKind::Modal { .. }) {
+            return modal::compile(self.vocab, line, id, span, mode_costs);
+        }
         if !fragments.is_empty()
             && fragments
                 .iter()

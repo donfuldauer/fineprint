@@ -82,7 +82,7 @@ fn partial_lines_are_not_effects() {
         "When this creature dies, draw a card, then fold.",
         "Create a 1/2 red Nontype creature token.",
         "Create an Invented token.",
-        "Choose one —\n• Draw a card.\n• Destroy target land.",
+        "Choose one —\n• Draw a card.\n• Destroy an unknown target.",
         "I — You gain 2 life.",
         "Destroy target creature if it is red.",
         "Draw 4294967296 cards.",
@@ -378,5 +378,65 @@ fn replacement_snapshots() {
         "If you would draw a card, exile target creature instead.",
         "Prevent all damage that would be dealt to you next turn.",
         "This creature enters with three counters on it.",
+    ]);
+}
+
+/// REQ-ING-006: mode-local slots, additional payments, choices, X and durations.
+#[test]
+fn modal_snapshots() {
+    let modal = snapshot("Choose one —\n• Draw a card.\n• Destroy target land.");
+    assert_eq!(modal["modes"]["min"], 1);
+    assert_eq!(modal["modes"]["max"], 1);
+    assert_eq!(modal["modes"]["modes"][1]["targets"][0]["slot"], 0);
+    let two = snapshot(
+        "Choose two —\n• Destroy target creature.\n• Exile target land.\n• You gain 3 life.",
+    );
+    assert_eq!(two["modes"]["max"], 2);
+    assert_eq!(
+        two["modes"]["modes"][1]["effect"][0]["objects"],
+        json!({"ref":"TARGET","slot":1})
+    );
+    let spree = parse("Spree\n• + {U} — Draw a card.\n• + {2}{W} — Exile target creature.");
+    let line = &spree.abilities[0][0];
+    assert!(line.residue.is_empty(), "{line:?}");
+    assert_eq!(line.ast.len(), 2);
+    assert_eq!(
+        serde_json::to_value(&line.mode_costs["f0a0.m1"]).unwrap(),
+        json!({"cost":"PAY_MANA","mana":"{2}{W}"})
+    );
+    assert!(!spree.fully_parsed());
+    let x = snapshot("{X}{U}: Draw X cards.");
+    assert_eq!(x["cost"][0]["mana"], "{X}{U}");
+    assert_eq!(x["effect"][0]["count"], "X");
+    let conditional = snapshot("You may draw a card. If you do, you gain 1 life.");
+    assert_eq!(conditional["effect"][0]["op"], "MAY");
+    assert_eq!(conditional["effect"][0]["body"][1]["op"], "GAIN_LIFE");
+    let duration = snapshot("Target creature gets +1/+1 for as long as you control a land.");
+    assert_eq!(duration["effect"][0]["duration"]["kind"], "FOR_AS_LONG_AS");
+    assert_eq!(
+        snapshot("Target creature gets +1/+0 until your next turn.")["effect"][0]["duration"]["kind"],
+        "UNTIL_YOUR_NEXT_TURN"
+    );
+    for (text, kind) in [
+        ("Choose a color.", "COLOR"),
+        ("Choose a creature type.", "CREATURE_TYPE"),
+        ("Name a card.", "CARD_NAME"),
+    ] {
+        let card = parse(text);
+        let node = &card.abilities[0][0];
+        assert!(node.residue.is_empty());
+        assert_eq!(node.required_native, ["native.choice.store"]);
+        assert_eq!(
+            serde_json::to_value(&node.ast[0]).unwrap()["effect"][0]["params"]["choice"]["kind"],
+            kind
+        );
+        assert!(!card.fully_parsed());
+    }
+    reject(&[
+        "Spree\n• + {U} — Draw a card.\n• Destroy target creature.",
+        "Choose two —\n• Draw a card.",
+        "You may draw a card. If you do, exile target land.",
+        "Target creature gets +1/+1 until it folds.",
+        "Choose a dubious type.",
     ]);
 }

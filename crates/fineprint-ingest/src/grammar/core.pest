@@ -3,11 +3,11 @@
 // https://mozilla.org/MPL/2.0/.
 
 // Core rules. Explicit spaces keep token boundaries significant.
-ability = { SOI ~ (activated | trigger? ~ instructions | static_ability | replacement) ~ "."? ~ EOI }
+ability = { SOI ~ (activated | trigger? ~ instructions | static_ability | replacement | optional_pair | choose_word) ~ "."? ~ EOI }
 instructions = { (delayed | effect) ~ (". " ~ (delayed | effect))* }
 effect = _{ draw | life | damage | destroy | exile | put | remove | token | pump | prevent_turn }
 integer = @{ ASCII_DIGIT+ }
-number = @{ ASCII_DIGIT+ | "one" | "two" | "three" | "four" | "five" | "six" | "seven" | "eight" | "nine" | "ten" }
+number = @{ "x" | ASCII_DIGIT+ | "one" | "two" | "three" | "four" | "five" | "six" | "seven" | "eight" | "nine" | "ten" }
 quantity = @{ "an" | "a" | number }
 draw = { (player ~ " draws " | "draw ") ~ quantity ~ " card" ~ "s"? }
 life = { (player ~ " " | "you ")? ~ (gain | lose) ~ " " ~ number ~ " life" }
@@ -21,7 +21,7 @@ counter = _{ quantity ~ " " ~ kind ~ " counter" ~ "s"? }
 put = { "put " ~ counter ~ " on " ~ subject }
 remove = { "remove " ~ counter ~ " from " ~ subject }
 signed = @{ ("+" | "-") ~ ASCII_DIGIT+ }
-pump = { (creature | self_ref) ~ (" gets " | " get ") ~ signed ~ "/" ~ signed ~ " until end of turn" }
+pump = { (creature | self_ref) ~ (" gets " | " get ") ~ signed ~ "/" ~ signed ~ " " ~ duration }
 self_ref = { "~" }
 word = @{ (ASCII_ALPHA | "-" | "'")+ }
 color = { "white" | "blue" | "black" | "red" | "green" | "colorless" }

@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 #[grammar = "grammar/activated.pest"]
 #[grammar = "grammar/static.pest"]
 #[grammar = "grammar/replacement.pest"]
+#[grammar = "grammar/modal.pest"]
 pub(super) struct Core;
 
 pub(super) fn quantity(s: &str) -> Option<u32> {
@@ -35,6 +36,9 @@ pub(super) fn quantity(s: &str) -> Option<u32> {
 }
 
 fn literal(p: Pair<'_, Rule>) -> Option<Value> {
+    if p.as_str() == "x" {
+        return Some(json!("X"));
+    }
     Some(json!({"LITERAL":quantity(p.as_str())?}))
 }
 
@@ -100,7 +104,7 @@ impl Targets {
                 let affected = self.reference(parts.next()?.as_str())?;
                 let power = parts.next()?.as_str().parse::<i32>().ok()?;
                 let toughness = parts.next()?.as_str().parse::<i32>().ok()?;
-                json!({"op":"CREATE_CONTINUOUS_EFFECT","duration":{"kind":"UNTIL_END_OF_TURN"},
+                json!({"op":"CREATE_CONTINUOUS_EFFECT","duration":super::modal::duration(parts.next()?)?,
                     "effects":[{"type":"CHAR","layer":"7c","affected":affected,
                         "modification":{"op":"MODIFY_PT","power":power,"toughness":toughness}}]})
             }
@@ -161,6 +165,26 @@ pub(super) fn compile(
     let mut fields = line.into_inner();
     let first = fields.next()?;
     let body = match first.as_rule() {
+        Rule::choose_word => {
+            // The general choice instruction has no wire opcode yet. Preserve
+            // its typed choice and key, gated on an explicit native binding.
+            let mut choice = super::replacement::choice(first.as_str())?;
+            choice.as_object_mut()?.remove("op");
+            envelope["effect"] = json!([{"op":"NATIVE_EFFECT","id":"native.choice.store",
+                "version":1,"params":choice}]);
+            return serde_json::from_value(envelope).ok();
+        }
+        Rule::optional_pair => {
+            let actions = first
+                .into_inner()
+                .map(|p| targets.instruction(vocab, p))
+                .collect::<Option<Vec<_>>>()?;
+            if !targets.0.is_empty() {
+                return None;
+            }
+            envelope["effect"] = json!([{"op":"MAY","player":{"ref":"CONTROLLER"},"body":actions}]);
+            return serde_json::from_value(envelope).ok();
+        }
         Rule::replacement => {
             super::replacement::apply(first, &mut envelope, vocab)?;
             return serde_json::from_value(envelope).ok();

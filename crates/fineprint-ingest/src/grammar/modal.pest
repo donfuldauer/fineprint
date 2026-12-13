@@ -1,0 +1,9 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+mode_header = { SOI ~ "choose " ~ ("one" | "two") ~ " —" ~ EOI }
+mode_body = { SOI ~ (cost_prefix)? ~ instructions ~ "."? ~ EOI }
+cost_prefix = { "• "? ~ "+ "? ~ mana ~ " — " }
+optional_pair = { "you may " ~ effect ~ ". if you do, " ~ effect }
+duration = { "until end of turn" | "until your next turn" | "until end of combat" | ("for as long as " ~ condition) }
