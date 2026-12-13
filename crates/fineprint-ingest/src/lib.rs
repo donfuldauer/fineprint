@@ -34,3 +34,6 @@ pub mod grammar;
 
 /// Definition building, change detection and support evidence (REQ-ING-007/008/012).
 pub mod status;
+
+/// Content-addressed database writer and offline build command (REQ-ING-014).
+pub mod artifact;

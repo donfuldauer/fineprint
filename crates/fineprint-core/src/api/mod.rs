@@ -44,6 +44,7 @@
 
 #![deny(missing_docs)]
 
+pub mod artifact;
 mod engine;
 mod host;
 pub(crate) use host::smoke::SpellTrial;

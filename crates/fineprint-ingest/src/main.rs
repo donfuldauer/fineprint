@@ -4,7 +4,7 @@
 
 //! The `fineprint-ingest` command line (offline card toolchain).
 //!
-//! Subcommands: `vocab` (see `fineprint_ingest::vocab::cli`), `fetch` and `import` (see
+//! Subcommands: `build`, `vocab` (see `fineprint_ingest::vocab::cli`), `fetch` and `import` (see
 //! `fineprint_ingest::import::cli`). Exit codes: 0 success, 1 violations, 2 usage or input
 //! error.
 
@@ -16,13 +16,16 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: fineprint-ingest <command> [options]\n\
                      commands:\n  vocab --cr <rules.txt> [--out <file>|-] [--check]\n  \
                      fetch [--cache <dir>] [--force] [--mtgjson]\n  \
-                     import [--cache <dir>] [--out <file>|-] [--mtgjson-report <file>|-] [--strict]";
+                     import [--cache <dir>] [--out <file>|-] [--mtgjson-report <file>|-] [--strict]\n  build --out <file.fpdb> [--cache <dir>] [--overrides <dir>] [--previous <file.fpdb>] [--report <file.json>]";
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let mut stdout = std::io::stdout().lock();
     let mut stderr = std::io::stderr().lock();
     let code = match args.first().and_then(|a| a.to_str()) {
+        Some("build") => {
+            fineprint_ingest::artifact::run_build(&args[1..], &mut stdout, &mut stderr)
+        }
         Some("vocab") => fineprint_ingest::vocab::cli::run(&args[1..], &mut stdout, &mut stderr),
         Some("fetch") => {
             fineprint_ingest::import::cli::run_fetch(&args[1..], &mut stdout, &mut stderr)

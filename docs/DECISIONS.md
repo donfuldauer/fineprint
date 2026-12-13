@@ -16680,3 +16680,28 @@ run estimated 58.9 ms for full recomputation. These wall times under concurrent
 compilation exceed the target and the #190 development-machine figures. Machine
 and load differ, so the CI trend remains the reference for regressions. The
 cache still fills from one board pass and dependency trials use sparse changes.
+
+## #100 FP-098 and #336 FP-195 — Client database v1
+
+**Decision.** Use an FPDB magic and version byte 1, followed by the 32-byte SHA-256
+payload digest, a length-prefixed client signature (empty for unsigned files) and
+the payload. The payload is a length-prefixed canonical JSON manifest followed by
+length-prefixed canonical DSL records in strict ascending cardDefId order. Lengths
+are unsigned 32-bit little endian byte counts. The Merkle root uses the engine's
+named-child node digest, with each cardDefId labeling a leaf over its canonical
+record. Maximum input is 512 MiB, with 200,000 records of at most 4 MiB each
+and at most 8 KiB for a signature. A host that requires signatures must use
+the signed decoder. The verifier and trust anchor are supplied by the client.
+
+**Rationale.** Definitions have a stable independent address even if ancillary
+evidence or printing information changes. Signing the payload digest covers
+the evidence too. Strict framing lets the engine use the DSL's checked decoder
+on each definition with its own nesting limit. Token records are definitions
+identified by the manifest's token index. Set data comes from available bulk
+printings and never implies exhaustive reprint history. Ban lists remain versioned
+format data supplied through register_ban_list, so a database cannot replace
+the host's ban policy. Coverage reflects the effective registered database.
+
+**Alternatives.** A root over definitions alone would leave tests and source
+metadata outside the signature. A platform-specific signing library would impose
+its key management and algorithm policy on every embedding, including WASM.

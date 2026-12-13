@@ -25,7 +25,7 @@
 //! The Scryfall files retain the original download bytes (JSON array or gzip JSONL),
 //! regardless of extension, so source hashes and sizes describe the actual downloads.
 
-mod bulk;
+pub(crate) mod bulk;
 pub mod cli;
 pub mod fetch;
 pub mod json_array;
