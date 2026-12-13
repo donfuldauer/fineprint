@@ -12,7 +12,7 @@ async function lobby(page) {
   ).toBeVisible();
 }
 function seats(page) {
-  return page.getByRole("group");
+  return page.getByRole("group", { name: /^Player [0-9]+ control$/ });
 }
 async function start(page) {
   await page.getByRole("button", { name: "Start game" }).click();
@@ -39,7 +39,7 @@ test("REQ-NFR-002/003 · bot match ends at the native hash", async ({
   const golden = JSON.parse(readFileSync("target/parity.json", "utf8"));
   await lobby(page);
   await seats(page).first().getByRole("button", { name: "Bot" }).click();
-  await page.getByLabel("Seed").fill(String(golden.seed));
+  await page.getByRole("textbox", { name: "Seed" }).fill(String(golden.seed));
   await start(page);
   await expect(page.locator("main")).toHaveAttribute(
     "data-viewer",

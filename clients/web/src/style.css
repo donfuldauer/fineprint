@@ -219,11 +219,11 @@ header {
   background: #171c19;
   border: 1px solid #be9563;
   box-shadow: 0 20px 33px #07101199;
-  transform: translate(-47%, -2%) rotate(-12deg);
+  transform: translate(-50%, -2%) rotate(-10deg);
   transition: transform 0.3s;
 }
 .cover:nth-child(2) {
-  transform: translate(47%, 2%) rotate(12deg);
+  transform: translate(50%, 2%) rotate(10deg);
 }
 .art {
   height: 100%;
@@ -240,7 +240,7 @@ header {
   gap: 0.25rem;
 }
 .coverText strong {
-  font-size: clamp(1.4rem, 2vw, 1.95rem);
+  font-size: clamp(1.2rem, 1.8vw, 1.8rem);
 }
 .coverText span {
   color: inherit;
@@ -289,6 +289,7 @@ header {
   gap: 6px;
   min-width: 0;
 }
+.field > label,
 .field > span {
   font-size: 0.8rem;
   font-weight: 650;
@@ -715,7 +716,7 @@ summary:hover {
     gap: 1rem;
   }
   .coverText strong {
-    font-size: 1.12rem;
+    font-size: 1rem;
   }
   .versus {
     width: 38px;

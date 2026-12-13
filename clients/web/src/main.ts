@@ -83,11 +83,12 @@ function importPanel(
         throw new Error(
           "Use a database under 128 MB and a deck file under 1 MB.",
         );
-      onLoad({
+      const collection = {
         db: new Uint8Array(await file.arrayBuffer()),
         pack: validatePack(JSON.parse(await list.text())),
         label: file.name,
-      });
+      };
+      if (section.isConnected) onLoad(collection);
     } catch (err) {
       report(err);
     }
@@ -100,7 +101,8 @@ function importPanel(
     submit,
     button("Restore demo", async () => {
       try {
-        onLoad(await demo());
+        const collection = await demo();
+        if (section.isConnected) onLoad(collection);
       } catch (err) {
         report(err);
       }
@@ -116,6 +118,9 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
   message.role = "alert";
   const seed = el("input");
   seed.inputMode = "numeric";
+  seed.id = "seed";
+  const seedLabel = el("label", "", "Seed");
+  seedLabel.htmlFor = seed.id;
   seed.value = "42";
   const shuffle = button(
     "⤨",
@@ -300,7 +305,7 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
       "settings",
       field("Format", mode),
       field("Players", count),
-      field("Seed", el("div", "seed", seed, shuffle)),
+      el("div", "field", seedLabel, el("div", "seed", seed, shuffle)),
     ),
     seats,
     message,
