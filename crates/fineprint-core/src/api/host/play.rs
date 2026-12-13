@@ -53,8 +53,8 @@ pub(crate) struct Play {
     pub(super) error: Option<Interrupt>,
 }
 impl Play {
-    pub(super) fn encode(&self, out: &mut Vec<u8>) {
-        self.combat.encode(out);
+    pub(super) fn encode(&self, permanents: &crate::permanent::Permanents, out: &mut Vec<u8>) {
+        self.combat.encode(permanents, out);
         self.knowledge.encode_canonical(out);
         self.turns.encode_canonical(out);
         self.lands.encode_canonical(out);

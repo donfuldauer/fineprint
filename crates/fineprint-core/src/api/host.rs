@@ -302,9 +302,9 @@ impl Transactional for World {
         let mut out = Vec::new();
         self.game.state_hash().encode_canonical(&mut out);
         self.zones.encode_canonical(&mut out);
-        self.permanents.encode_canonical(&mut out);
+        self.permanents.encode_records(&mut out);
         self.events.encode_canonical(&mut out);
-        self.play.encode(&mut out);
+        self.play.encode(&self.permanents, &mut out);
         sha256(&out)
     }
 

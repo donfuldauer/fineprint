@@ -6,7 +6,7 @@
 //! The choice session replays from the turn boundary. Declarations use the same transactions
 //! as casting so a suspended cost payment cannot publish a partially declared attack.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
 use fineprint_dsl::ability::{EventKind, RuleKind, StaticEffect};
@@ -44,7 +44,6 @@ pub(super) struct Combat {
     active: Option<PlayerId>,
     defender: Option<PlayerId>,
     declared: bool,
-    defending: BTreeMap<ObjectId, PlayerId>,
     walkers: BTreeSet<ObjectId>,
     first: Option<DamageStart>,
     rules: RuleSet,
@@ -256,7 +255,7 @@ impl World {
     }
 
     pub(super) fn combat_defender(&self, attacker: ObjectId) -> Option<PlayerId> {
-        self.play.combat.defending.get(&attacker).copied()
+        self.permanents.defending_player(attacker)
     }
 
     pub(super) fn has_attackers(&self) -> bool {
@@ -451,12 +450,12 @@ fn combat_event(kind: EventKind, id: ObjectId) -> TriggerEvent {
 }
 
 impl Combat {
-    pub(super) fn encode(&self, out: &mut Vec<u8>) {
+    pub(super) fn encode(&self, permanents: &crate::permanent::Permanents, out: &mut Vec<u8>) {
         use fineprint_base::encode::CanonicalEncode;
         self.active.encode_canonical(out);
         self.defender.encode_canonical(out);
         self.declared.encode_canonical(out);
-        self.defending.encode_canonical(out);
+        permanents.encode_defenders(out);
         self.walkers.encode_canonical(out);
         self.first.is_some().encode_canonical(out);
         if let Some(start) = &self.first {
@@ -560,19 +559,18 @@ impl AttackState for World {
     }
 
     fn set_attacking(&mut self, id: ObjectId, target: AttackTarget) {
-        if self
-            .permanents
-            .set_attack(id, Attacking::Attacking(Some(target)))
-            .is_ok()
+        if let AttackTarget::Permanent(o) = target
+            && let Some(player) = self.defense(target)
         {
-            if let Some(player) = self.defense(target) {
-                self.play.combat.defending.insert(id, player);
-            }
-            if let AttackTarget::Permanent(o) = target
+            if self.permanents.attack_permanent(id, o, player).is_ok()
                 && self.sba_env.battle_protector(o).is_none()
             {
                 self.play.combat.walkers.insert(id);
             }
+        } else {
+            let _ = self
+                .permanents
+                .set_attack(id, Attacking::Attacking(Some(target)));
         }
     }
 
@@ -622,7 +620,7 @@ impl BlockHost for World {
     fn attackers(&self) -> Vec<ObjectId> {
         DamageHost::attackers(self)
             .into_iter()
-            .filter(|id| self.play.combat.defending.get(id) == Some(&self.defending_player()))
+            .filter(|id| self.combat_defender(*id) == Some(self.defending_player()))
             .collect()
     }
     fn blocker_matches(&self, entry: &RuleEntry, blocker: ObjectId) -> bool {
@@ -744,11 +742,8 @@ impl DamageHost for World {
                 }
             }
             Some(Attacking::Attacking(None)) if self.play.combat.walkers.contains(&attacker) => {
-                self.play
-                    .combat
-                    .defending
-                    .get(&attacker)
-                    .map_or(Attacked::Nothing, |&defending_player| {
+                self.combat_defender(attacker)
+                    .map_or(Attacked::Nothing, |defending_player| {
                         Attacked::RemovedPlaneswalker { defending_player }
                     })
             }

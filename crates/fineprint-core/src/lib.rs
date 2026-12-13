@@ -28,6 +28,7 @@ pub mod fork;
 pub mod format;
 /// The DSL interpreter's expression layer: references, selectors, predicates and integer value expressions (REQ-DSL-003, REQ-ARCH-002).
 pub mod interp;
+pub mod interp_env;
 /// The keyword macro registry: keywords defined once as parameterized macros with their CR reference, expanding into generic AST nodes and keyword facts; the evergreen keywords (REQ-DSL-014).
 pub mod keywords;
 /// Who knows what, shuffle knowledge and the redacted per-player zones view (REQ-CORE-004).

@@ -6,212 +6,203 @@
 use super::*;
 use crate::events::History;
 use crate::interp::{EvalContext, InterpEnv, ObjectView, PlayerStat, Referent};
+use crate::interp_env::StateInterpEnv;
+pub(super) use crate::interp_env::zone;
 use crate::memory::Memory;
-use crate::objects::ManaValueContext;
-use crate::permanent::{AttackState, AttackTarget};
-use fineprint_dsl::ability::AbilityAST;
-use fineprint_dsl::expr::{ValueExpressionAST, Zone};
-use fineprint_dsl::text::TextToken;
+use fineprint_dsl::expr::Zone;
 
 pub(super) fn context(controller: PlayerId, object: ObjectId) -> EvalContext {
     let mut ctx = EvalContext::new(controller);
     ctx.source = Some(object);
     ctx
 }
-pub(super) fn zone(kind: ZoneKind) -> Zone {
-    match kind {
-        ZoneKind::Library => Zone::Library,
-        ZoneKind::Hand => Zone::Hand,
-        ZoneKind::Battlefield => Zone::Battlefield,
-        ZoneKind::Graveyard => Zone::Graveyard,
-        ZoneKind::Stack => Zone::Stack,
-        ZoneKind::Exile => Zone::Exile,
-        ZoneKind::Command => Zone::Command,
-    }
-}
 
-fn number(n: Option<&ValueExpressionAST>) -> Option<i64> {
-    match n? {
-        ValueExpressionAST::Literal(v) => Some(*v),
-        _ => None,
+impl World {
+    fn interp_env(&self) -> StateInterpEnv<'_, Board<'_>> {
+        StateInterpEnv {
+            game: &self.game,
+            world: Board::of(self),
+            zones: &self.zones,
+            permanents: &self.permanents,
+            events: &self.events,
+            memories: &self.memories,
+            lki: &self.lki,
+            cast: &self.play.cast,
+            died: &self.play.died,
+        }
     }
-}
-
-fn complete(mut v: ObjectView) -> ObjectView {
-    let c = &v.characteristics;
-    v.power = number(c.power.as_ref());
-    v.toughness = number(c.toughness.as_ref());
-    v.loyalty = c.loyalty;
-    v.defense = c.defense;
-    v.mana_value = c.mana_value(ManaValueContext::OffStack);
-    v.keywords = c
-        .abilities
-        .iter()
-        .filter_map(|a| match a {
-            AbilityAST::Keyword(k) => Some(k.keyword.clone()),
-            _ => None,
-        })
-        .collect();
-    v
 }
 
 impl InterpEnv for World {
     fn players(&self) -> Vec<PlayerId> {
-        self.game.turn_order().to_vec()
+        self.interp_env().players()
     }
     fn active_player(&self) -> Option<PlayerId> {
-        self.game.turn().active_player()
+        self.interp_env().active_player()
     }
     fn turn_number(&self) -> u64 {
-        self.game.turn().turn_number()
+        self.interp_env().turn_number()
     }
     fn objects_in(&self, z: Zone) -> Vec<ObjectId> {
-        self.zones
-            .all_object_ids()
-            .into_iter()
-            .filter(|id| {
-                self.zones
-                    .object(*id)
-                    .is_some_and(|o| zone(o.zone.kind()) == z)
-                    && !self
-                        .permanents
-                        .get(*id)
-                        .is_some_and(|p| p.status().phased_out)
-            })
-            .collect()
+        self.interp_env().objects_in(z)
     }
     fn object(&self, id: ObjectId) -> Option<ObjectView> {
-        let record = self.zones.object(id)?;
-        let perm = self.permanents.get(id);
-        if perm.is_some_and(|p| p.status().phased_out) {
-            return None;
-        }
-        let board = Board::of(self);
-        let env = GameEnvironment::new(&self.game, &board);
-        let ev = crate::layers::evaluate(self.game.effects(), &env, id).ok()?;
-        let mut v = ObjectView::new(
-            id,
-            zone(record.zone.kind()),
-            record.owner,
-            ev.characteristics,
-        );
-        v.controller = ev.controller;
-        if let Some(ts) = self.game.timestamps().object_timestamp(id) {
-            v.timestamp = ts;
-        }
-        v.zone_position = self
-            .zones
-            .contents(record.zone)
-            .iter()
-            .position(|&o| o == id)
-            .and_then(|i| u32::try_from(i).ok())
-            .unwrap_or_default();
-        v.is_token = self.events.markers().is_token(record.card);
-        v.face_down = record.face_down;
-        if let Some(p) = perm {
-            v.tapped = p.status().tapped;
-            v.face_down = p.status().face_down;
-            v.attacking = matches!(p.combat().attack, AttackState::Attacking(_));
-            v.blocking = !p.combat().blocking.is_empty();
-            v.entered_this_turn = p.controlled_since_turn() == self.turn_number();
-            v.designations = p.designations().keys().cloned().collect();
-        }
-        v.was_cast = self.memory(id).and_then(Memory::spell_history).is_some();
-        v.counters = self.events.markers().counters(id);
-        Some(complete(v))
+        self.interp_env().object(id)
     }
     fn lki(&self, id: ObjectId) -> Option<ObjectView> {
-        let r = self.lki.get(id)?;
-        let mut v = ObjectView::new(
-            id,
-            zone(r.zone().kind()),
-            r.owner(),
-            r.characteristics().clone(),
-        );
-        v.controller = r.controller();
-        v.counters = r.counters().clone();
-        v.face_down = r.face_down();
-        v.tapped = r.permanent().is_some_and(|p| p.status().tapped);
-        v.was_cast = r.memory().spell_history().is_some();
-        Some(complete(v))
+        self.interp_env().lki(id)
     }
     fn player_stat(&self, p: PlayerId, stat: &PlayerStat) -> Option<i64> {
-        let player = self.game.player(p)?;
-        Some(match stat {
-            PlayerStat::Life => player.life(),
-            PlayerStat::Speed => player.counter("speed"),
-            PlayerStat::Counters(k) => player.counter(k),
-            PlayerStat::HandSize => i64::try_from(self.zones.len(ZoneId::Hand(p))).ok()?,
-            PlayerStat::LibrarySize => i64::try_from(self.zones.len(ZoneId::Library(p))).ok()?,
-            PlayerStat::GraveyardSize => {
-                i64::try_from(self.zones.len(ZoneId::Graveyard(p))).ok()?
-            }
-        })
+        self.interp_env().player_stat(p, stat)
     }
     fn devotion(&self, p: PlayerId, colors: &[String]) -> i64 {
-        self.permanents
-            .ids()
-            .into_iter()
-            .filter_map(|id| self.object(id))
-            .filter(|v| v.controller == Some(p))
-            .filter_map(|v| v.characteristics.mana_cost)
-            .map(|mana| {
-                mana.symbols()
-                    .iter()
-                    .filter(|s| colors.iter().any(|c| s.to_string().contains(c)))
-                    .count() as i64
-            })
-            .sum()
+        self.interp_env().devotion(p, colors)
     }
     fn has_max_speed(&self, p: PlayerId) -> bool {
-        self.game.player(p).is_some_and(|s| s.counter("speed") >= 4)
+        self.interp_env().has_max_speed(p)
     }
     fn history(&self) -> &History {
         self.events.history()
     }
     fn attached_to(&self, id: ObjectId) -> Option<Referent> {
-        Some(match self.permanents.get(id)?.attached_to()? {
-            AttachTarget::Permanent(o) => Referent::Object(o),
-            AttachTarget::Player(p) => Referent::Player(p),
-        })
+        self.interp_env().attached_to(id)
     }
     fn defending_player(&self, id: ObjectId) -> Option<PlayerId> {
-        if let Some(p) = self.combat_defender(id) {
-            return Some(p);
-        }
-        match self.permanents.get(id)?.combat().attack {
-            AttackState::Attacking(Some(AttackTarget::Player(p))) => Some(p),
-            AttackState::Attacking(Some(AttackTarget::Permanent(o))) => {
-                self.permanents.get(o).map(|p| p.controller())
-            }
-            _ => None,
-        }
+        self.interp_env().defending_player(id)
     }
     fn memory(&self, id: ObjectId) -> Option<&Memory> {
         self.memories.get(id)
     }
     fn spells_cast_this_turn(&self) -> Vec<(PlayerId, ObjectView)> {
-        self.play.cast.clone()
+        self.interp_env().spells_cast_this_turn()
     }
     fn creatures_died_this_turn(&self) -> Vec<ObjectView> {
-        self.play.died.clone()
+        self.interp_env().creatures_died_this_turn()
     }
     fn mana_spent_to_cast(&self, id: ObjectId, color: Option<&str>) -> i64 {
-        self.memory(id)
-            .and_then(Memory::spell_history)
-            .map_or(0, |h| {
-                h.mana_spent
-                    .iter()
-                    .filter(|((c, _), _)| color.is_none_or(|t| t == c))
-                    .map(|(_, n)| n)
-                    .sum()
-            })
+        self.interp_env().mana_spent_to_cast(id, color)
     }
     fn text_token_value(&self, id: ObjectId, key: &str) -> Option<String> {
-        let view = self.object(id).or_else(|| self.lki(id))?;
-        match view.characteristics.rules_text.find(key)? {
-            TextToken::Word { value, .. } => Some(value.clone()),
-            _ => None,
+        self.interp_env().text_token_value(id, key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::host_tests::world;
+    use super::*;
+    use crate::interp::{Ignored, eval_value, resolve_reference};
+    use crate::permanent::{AttackState, AttackTarget};
+    use fineprint_dsl::expr::{ReferenceAST, SelectorFilter, ValueExpressionAST};
+
+    /// REQ-DSL-003: the source can leave by a real event, phase out, or
+    /// be explicitly removed. All three preserve the same defending player.
+    #[test]
+    fn req_dsl_003_previous_defender() {
+        let (mut w, id) = world(1, 0);
+        let (p1, p2) = (w.players()[0], w.players()[1]);
+        let ctx = context(p1, id);
+        let resolved = |w: &World| {
+            resolve_reference(&w.interp_env(), &ctx, &ReferenceAST::DefendingPlayer)
+                .unwrap()
+                .items
+        };
+        assert!(resolved(&w).is_empty());
+        w.permanents
+            .set_attack(id, AttackState::Attacking(Some(AttackTarget::Player(p2))))
+            .unwrap();
+        assert_eq!(resolved(&w), vec![Referent::Player(p2)]);
+        for removal in 0..3 {
+            let mut state = w.clone();
+            match removal {
+                0 => state.permanents.remove_from_combat(id).unwrap(),
+                1 => state.permanents.set_phased_out(id, true).unwrap(),
+                _ => {
+                    state
+                        .execute_one(GameEvent::ZoneChange {
+                            object: id,
+                            request: MoveRequest::new(ZoneKind::Graveyard),
+                            cause: ZoneChangeCause::Other,
+                        })
+                        .unwrap();
+                    assert!(state.permanents.get(id).is_none());
+                    assert!(state.lki(id).unwrap().attacking);
+                }
+            }
+            assert_eq!(resolved(&state), vec![Referent::Player(p2)]);
+            state.finish_combat();
+            assert!(resolved(&state).is_empty());
         }
+    }
+
+    /// REQ-CORE-006: two otherwise equal API worlds retain different combat
+    /// histories up to, but not beyond, the end of combat.
+    #[test]
+    fn req_core_006_previous_defender_hash() {
+        let (mut w, id) = world(1, 0);
+        let mut other = w.clone();
+        for (state, defender) in [(&mut w, PlayerId::new(1)), (&mut other, PlayerId::new(2))] {
+            state
+                .permanents
+                .set_attack(
+                    id,
+                    AttackState::Attacking(Some(AttackTarget::Player(defender))),
+                )
+                .unwrap();
+            state.permanents.remove_from_combat(id).unwrap();
+        }
+        assert_ne!(w.state_hash(), other.state_hash());
+        w.finish_combat();
+        other.finish_combat();
+        assert_eq!(w.state_hash(), other.state_hash());
+    }
+
+    /// REQ-DSL-003: phasing changes current selection and target legality,
+    /// never the already captured LKI record.
+    #[test]
+    fn req_dsl_003_phase_out_excludes_count_and_target_but_keeps_lki() {
+        let (mut w, id) = world(1, 0);
+        let mut ctx = context(w.players()[0], id);
+        ctx.targets = vec![Some(Referent::Object(id))];
+        let target = ReferenceAST::Target { slot: 0 };
+        let count =
+            ValueExpressionAST::Count(Box::new(ObjectSelectorAST::Filter(SelectorFilter {
+                zones: Some(vec![Zone::Battlefield]),
+                count: None,
+                ordering: None,
+                predicate: None,
+            })));
+        let snapshot = w.clone();
+        let board = Board::of(&snapshot);
+        let env = GameEnvironment::new(&snapshot.game, &board);
+        let provider = LayeredProvider::new(snapshot.game.effects(), &env);
+        assert!(
+            crate::memory::capture_lki_on_move(
+                &w.zones,
+                &w.permanents,
+                &w.memories,
+                &provider,
+                &mut w.lki,
+                id,
+                &MoveRequest::new(ZoneKind::Graveyard)
+            )
+            .unwrap()
+        );
+        let lki = w.lki(id).unwrap();
+        assert_eq!(eval_value(&w, &ctx, &count), Ok(1));
+        assert_eq!(
+            resolve_reference(&w, &ctx, &target).unwrap().items,
+            vec![Referent::Object(id)]
+        );
+        w.permanents.set_phased_out(id, true).unwrap();
+        assert_eq!(eval_value(&w, &ctx, &count), Ok(0));
+        assert!(w.object(id).is_none());
+        assert_eq!(
+            resolve_reference(&w, &ctx, &target).unwrap().ignored,
+            vec![Ignored::Gone(Referent::Object(id))]
+        );
+        assert_eq!(w.lki(id), Some(lki));
+        w.permanents.set_phased_out(id, false).unwrap();
+        assert_eq!(eval_value(&w, &ctx, &count), Ok(1));
     }
 }
