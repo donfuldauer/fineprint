@@ -24,12 +24,13 @@ use fineprint_dsl::vocab::RulesVocabulary;
 mod activated;
 mod selection;
 mod semantic;
+mod statics;
 #[cfg(test)]
 mod tests;
 mod trigger;
 
 /// Bump when changing accepted syntax or semantic actions. Embedded in parserVersion.
-pub const GRAMMAR_VERSION: &str = "4";
+pub const GRAMMAR_VERSION: &str = "5";
 
 /// Stage 5 output. Each entry in `abilities[face]` corresponds to one tokenized line
 /// (including structured abilities with several physical lines).

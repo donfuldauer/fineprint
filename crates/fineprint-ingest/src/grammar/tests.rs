@@ -293,3 +293,45 @@ fn activated_snapshots() {
         "{T}: Draw a card. Activate only as a sorcery. Activate only during combat.",
     ]);
 }
+
+/// REQ-ING-006: static permissions, prohibitions, costs, grants and gating.
+#[test]
+fn static_snapshots() {
+    let rule = snapshot("This creature can’t attack.");
+    assert_eq!(
+        rule["effects"][0],
+        json!({"type":"RULE","kind":"ATTACK_RESTRICTION","attackers":{"ref":"SELF"},"rule":"CANT_ATTACK"})
+    );
+    assert_eq!(
+        snapshot("Creatures your opponents control can't block.")["effects"][0]["kind"],
+        "BLOCK_RESTRICTION"
+    );
+    assert_eq!(
+        snapshot("You may cast creature spells as though they had flash.")["effects"][0],
+        json!({"type":"RULE","kind":"TIMING_PERMISSION","action":"CAST","timing":"INSTANT",
+        "objects":{"zones":["STACK"],"pred":"IS_CREATURE"},"player":{"ref":"CONTROLLER"}})
+    );
+    let cost = snapshot("Artifact spells you cast cost {2} less to cast.");
+    assert_eq!(cost["effects"][0]["kind"], "COST_REDUCTION");
+    assert_eq!(cost["effects"][0]["genericAmount"], json!({"LITERAL":2}));
+    assert_eq!(
+        snapshot("Spells cost {1} more to cast.")["effects"][0]["kind"],
+        "COST_INCREASE"
+    );
+    let bonus = snapshot("As long as you control a land, other creatures you control get +1/+2.");
+    assert_eq!(bonus["condition"]["pred"], "CONTROLS");
+    assert_eq!(
+        bonus["effects"][0]["modification"],
+        json!({"op":"MODIFY_PT","power":1,"toughness":2})
+    );
+    let grant = snapshot("Creatures you control have first strike.");
+    assert_eq!(
+        grant["effects"][0]["modification"],
+        json!({"op":"ADD_ABILITY","ability":{"kind":"KEYWORD","abilityId":"f0a0.grant","keyword":"FIRST_STRIKE"}})
+    );
+    reject(&[
+        "Creatures you control have unknown.",
+        "This creature can't block unless it is tapped.",
+        "Spells cost {X} more to cast.",
+    ]);
+}

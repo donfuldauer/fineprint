@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 #[grammar = "grammar/selection.pest"]
 #[grammar = "grammar/trigger.pest"]
 #[grammar = "grammar/activated.pest"]
+#[grammar = "grammar/statics.pest"]
 pub(super) struct Core;
 
 pub(super) fn quantity(s: &str) -> Option<u32> {
@@ -152,6 +153,10 @@ pub(super) fn compile(
     let mut fields = line.into_inner();
     let first = fields.next()?;
     let body = match first.as_rule() {
+        Rule::static_ability => {
+            super::statics::apply(first, id, &mut envelope)?;
+            return serde_json::from_value(envelope).ok();
+        }
         Rule::activated => super::activated::activation(first, &mut envelope)?,
         Rule::trigger => {
             super::trigger::apply(first, &mut envelope)?;

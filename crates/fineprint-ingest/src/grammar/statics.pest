@@ -1,0 +1,17 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+static_ability = { gate? ~ (restriction_rule | permission | cost_change | grant | bonus) }
+gate = { "as long as " ~ condition ~ ", " }
+affected = { "~" | "other "? ~ permanent ~ "s" ~ controller? }
+restriction_rule = { affected ~ " can't " ~ (attack | block) }
+attack = { "attack" }
+block = { "block" }
+permission = { "you may cast " ~ spells ~ " as though " ~ ("it had" | "they had") ~ " flash" }
+spells = { "~" | (permanent ~ " ")? ~ "spells" }
+cost_change = { spells ~ " you cast"? ~ (" costs {" | " cost {") ~ integer ~ "} " ~ direction ~ " to cast" }
+direction = { "more" | "less" }
+grant = { affected ~ (" have " | " has ") ~ granted }
+granted = { "flying" | "haste" | "vigilance" | "reach" | "trample" | "deathtouch" | "lifelink" | "first strike" | "double strike" | "defender" | "indestructible" }
+bonus = { affected ~ (" get " | " gets ") ~ signed ~ "/" ~ signed }
