@@ -23,11 +23,14 @@ use fineprint_dsl::vocab::RulesVocabulary;
 
 mod activated;
 mod replacement;
+#[path = "targets.rs"]
 mod selection;
 mod semantic;
+#[path = "static.rs"]
 mod statics;
 #[cfg(test)]
 mod tests;
+#[path = "triggers.rs"]
 mod trigger;
 
 /// Bump when changing accepted syntax or semantic actions. Embedded in parserVersion.

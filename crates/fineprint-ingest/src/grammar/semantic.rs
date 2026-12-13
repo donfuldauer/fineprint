@@ -11,10 +11,10 @@ use serde_json::{Value, json};
 
 #[derive(pest_derive::Parser)]
 #[grammar = "grammar/core.pest"]
-#[grammar = "grammar/selection.pest"]
-#[grammar = "grammar/trigger.pest"]
+#[grammar = "grammar/targets.pest"]
+#[grammar = "grammar/triggers.pest"]
 #[grammar = "grammar/activated.pest"]
-#[grammar = "grammar/statics.pest"]
+#[grammar = "grammar/static.pest"]
 #[grammar = "grammar/replacement.pest"]
 pub(super) struct Core;
 
