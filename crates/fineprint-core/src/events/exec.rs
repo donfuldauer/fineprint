@@ -662,7 +662,7 @@ impl EventContext<'_> {
     // -----------------------------------------------------------------------------------------
 
     /// CR 120.8: 0 damage is no damage. CR 119.2, CR 120.3a: damage to a player is life
-    /// loss. CR 120.3e: damage to a permanent is marked on it.
+    /// loss. CR 120.3e: damage is marked on creatures, including multi-type creatures.
     fn damage(
         &mut self,
         source_controller: Option<PlayerId>,
@@ -687,14 +687,23 @@ impl EventContext<'_> {
             }
             DamageTarget::Object(o) => {
                 self.require_permanent(o)?;
-                // CR 120.3e
-                let marked = self
-                    .events
-                    .markers()
-                    .damage(o)
-                    .checked_add(amount)
-                    .ok_or(EventError::Overflow)?;
-                self.events.markers_mut().set_damage(o, marked);
+                // CR 120.3e, 120.6: a noncreature can be dealt damage, but it gains no
+                // new marks and retains its previous ones. An object created earlier in
+                // this same batch can be absent from the snapshot. Preserve the existing
+                // damage behavior in that case.
+                if self
+                    .provider
+                    .characteristics(o)
+                    .is_none_or(|c| c.card_types.contains("Creature"))
+                {
+                    let marked = self
+                        .events
+                        .markers()
+                        .damage(o)
+                        .checked_add(amount)
+                        .ok_or(EventError::Overflow)?;
+                    self.events.markers_mut().set_damage(o, marked);
+                }
             }
         }
         if let Some(controller) = source_controller {

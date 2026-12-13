@@ -25,7 +25,7 @@ use crate::combat::{
     DamageStart, DamageState, DamageStep, Declaration,
 };
 use crate::effects::EffectHost;
-use crate::events::{DamageTarget, EventBatch, GameEvent, Step};
+use crate::events::{CounterTarget, DamageTarget, EventBatch, GameEvent, Step};
 use crate::interp::{EvalContext, resolve_players, select_objects};
 use crate::keywords::{KeywordFacts, KeywordRegistry};
 use crate::layers::{
@@ -777,29 +777,55 @@ impl World {
                 })
             })
             .collect::<Result<Vec<_>, Interrupt>>()?;
-        let before = self.clone();
-        let batch = EventBatch::from_events(events);
-        let report = self.emit(choices, batch)?;
+        self.emit(choices, EventBatch::from_events(events))?;
+        Ok(())
+    }
+
+    /// CR 120.3c, 120.3f and 120.3h. Resolve the results of the damage actually dealt
+    /// (after prevention and redirection), once for the whole newly executed batch.
+    /// The shared event executor clamps counter removal to the number held (CR 609.3).
+    pub(super) fn apply_damaged_counters(&mut self, before: &World) -> Result<(), Interrupt> {
         let mut results = Vec::new();
-        for event in report.executed.iter().flat_map(|b| &b.events) {
+        for event in self
+            .events
+            .log()
+            .batches()
+            .iter()
+            .skip(before.events.log().len())
+            .flat_map(|b| &b.events)
+        {
             let GameEvent::Damage {
-                source: Some(id),
+                source,
                 source_controller,
                 target,
                 amount,
-                combat: true,
+                ..
             } = *event.instance.event()
             else {
                 continue;
             };
-            let Some(card) = before.combat_object(id) else {
-                continue;
-            };
-            let key = facts(&card);
-            if key.deathtouch
-                && let DamageTarget::Object(target) = target
+            let key = source
+                .and_then(|id| before.combat_object(id))
+                .as_ref()
+                .map(facts)
+                .unwrap_or_default();
+            if let DamageTarget::Object(target) = target
+                && let Some(card) = before.combat_object(target)
+                && self.permanents.get(target).is_some()
             {
-                self.sba_env.deathtouch.insert(target);
+                let types = &card.characteristics.card_types;
+                if key.deathtouch && types.contains("Creature") {
+                    self.sba_env.deathtouch.insert(target);
+                }
+                for (ty, kind) in [("Planeswalker", "loyalty"), ("Battle", "defense")] {
+                    if types.contains(ty) {
+                        results.push(GameEvent::RemoveCounters {
+                            target: CounterTarget::Object(target),
+                            kind: kind.to_owned(),
+                            amount,
+                        });
+                    }
+                }
             }
             if key.lifelink
                 && let Some(player) = source_controller
@@ -811,7 +837,11 @@ impl World {
             }
         }
         if !results.is_empty() {
-            self.emit(choices, EventBatch::from_events(results))?;
+            // Leave the event cursor untouched. The caller observes both the original
+            // damage and these results using its pre-damage snapshot.
+            let batch = EventBatch::from_events(results);
+            self.with_context(|ctx| ctx.execute_batch(&batch))
+                .map_err(|e| failure(format!("damage result: {e}")))?;
         }
         Ok(())
     }
@@ -1084,6 +1114,17 @@ mod tests {
                     }
                 }
             );
+            let dealt =
+                ChoiceSession::start(state.clone(), |w: &mut World, c: &mut ChoiceContext<'_>| {
+                    w.combat_step(Step::CombatDamage, P1, c)
+                })
+                .expect("deal");
+            let Status::Done { state: after, .. } = dealt.status() else {
+                panic!("unexpected choice")
+            };
+            assert_eq!(after.events.markers().counter(target, counter), 2);
+            assert_eq!(after.events.markers().damage(target), 0);
+            assert_eq!(after.game.player(P2).expect("defender").life(), 20);
             let mut removed = state.clone();
             removed
                 .permanents
