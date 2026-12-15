@@ -738,7 +738,7 @@ fn perform_findings(
                 ceasing
                     .entry(o)
                     .or_default()
-                    .extend(cease_reasons(finding.entry_id, o, env));
+                    .extend(cease_reasons(finding.entry_id, o, env, ctx));
             }
             // CR 704.5f, CR 704.5i, CR 704.5k: put into the graveyard, not destroyed.
             (SbaAction::PutIntoGraveyard, SbaSubject::Object(o)) => {
@@ -886,7 +886,10 @@ fn perform_findings(
             // Moved by an effect: the object kind persists (decision #41 FP-040); test the
             // reason again where the new object is. CR 723.3c: the exemption of the old id.
             let zone = record.zone;
-            let exempt = env.exempt_from_copy_sba(old);
+            let markers = ctx.events.markers();
+            let exempt = !markers.is_card_copy(record.card)
+                && !markers.is_spell_copy(record.card)
+                && env.exempt_from_copy_sba(old);
             let holds = reasons.iter().any(|r| match r {
                 // CR 704.5d, CR 111.7
                 CeaseReason::Token => zone != ZoneId::Battlefield,
@@ -968,6 +971,9 @@ fn perform_findings(
         if removed {
             ctx.zones.send_outside(id, OutsidePool::Dungeon)
         } else {
+            if let Some(record) = ctx.zones.object(id) {
+                ctx.events.markers_mut().retire_copy(record.card);
+            }
             ctx.zones.cease_to_exist(id)
         }
         .map_err(|e| BusInterrupt::Error(BusError::Event(EventError::from(e))))?;
@@ -1353,12 +1359,26 @@ fn merge_move(
 }
 
 /// The reasons a cease finding of entry `entry_id` gives for `object`, from the check snapshot.
-fn cease_reasons(entry_id: &str, object: ObjectId, env: &dyn SbaEnvironment) -> Vec<CeaseReason> {
+fn cease_reasons(
+    entry_id: &str,
+    object: ObjectId,
+    env: &dyn SbaEnvironment,
+    ctx: &EventContext<'_>,
+) -> Vec<CeaseReason> {
     match entry_id {
         // CR 704.5d
         "704.5d" => vec![CeaseReason::Token],
         // CR 704.5e
         _ => {
+            if let Some(record) = ctx.zones.object(object) {
+                let markers = ctx.events.markers();
+                if markers.is_spell_copy(record.card) {
+                    return vec![CeaseReason::SpellCopy];
+                }
+                if markers.is_card_copy(record.card) {
+                    return vec![CeaseReason::CardCopy];
+                }
+            }
             let mut reasons = Vec::new();
             if env.is_spell_copy(object) {
                 reasons.push(CeaseReason::SpellCopy);

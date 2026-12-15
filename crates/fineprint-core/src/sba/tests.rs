@@ -7146,3 +7146,100 @@ fn earlier_replacement_attachment_survives_planned_unattach() {
         }]
     );
 }
+
+fn copy_context<'a>(w: &'a mut World, snapshot: &'a Snapshot) -> EventContext<'a> {
+    EventContext {
+        game: &mut w.game,
+        zones: &mut w.zones,
+        ids: &mut w.ids,
+        permanents: &mut w.permanents,
+        memories: &mut w.memories,
+        lki: &mut w.lki,
+        events: &mut w.events,
+        provider: snapshot,
+    }
+}
+
+#[test]
+fn req_sba_001_req_core_002_copy_status_survives_external_moves() {
+    for spell in [false, true] {
+        let mut w = World::new();
+        let card = w.card(creature("test.persistent", 2));
+        let snapshot = w.snapshot();
+        let mut ctx = copy_context(&mut w, &snapshot);
+        let id = if spell {
+            ctx.create_spell_copy(card, p(1)).unwrap()
+        } else {
+            ctx.create_card_copy(card, p(1), ZoneKind::Exile, None)
+                .unwrap()
+        };
+        let marked = encode_to_vec(w.events.markers());
+        let mut alternate = w.events.markers().clone();
+        alternate.retire_copy(card);
+        assert_ne!(marked, encode_to_vec(&alternate));
+        if spell {
+            assert!(w.check().is_empty());
+        }
+        let hand = w.move_to(id, ZoneKind::Hand);
+        assert_ne!(id, hand);
+        assert_eq!(marked, encode_to_vec(w.events.markers()));
+        assert_eq!(pass(&mut w).ceased, [hand]);
+        assert_eq!(encode_to_vec(&alternate), encode_to_vec(w.events.markers()));
+        assert!(w.check().is_empty());
+    }
+}
+
+#[test]
+fn req_sba_001_req_core_002_prepared_exemption_is_bound_to_both_residencies() {
+    use crate::layouts::PREPARED_DESIGNATION;
+    for end in 0..4 {
+        let mut w = World::new();
+        let source = w.creature(1, 2);
+        w.permanents
+            .set_designation(
+                source,
+                PREPARED_DESIGNATION,
+                crate::state::DesignationValue::Flag,
+            )
+            .unwrap();
+        let card = w.card(creature("test.prepared", 1));
+        let snap = w.snapshot();
+        let id = copy_context(&mut w, &snap)
+            .create_card_copy(card, p(1), ZoneKind::Exile, Some(source))
+            .unwrap();
+        assert!(pass(&mut w).ceased.is_empty());
+        let expected = match end {
+            0 => {
+                w.permanents
+                    .clear_designation(source, PREPARED_DESIGNATION)
+                    .unwrap();
+                id
+            }
+            1 => {
+                w.move_to(source, ZoneKind::Graveyard);
+                id
+            }
+            2 => w.move_to(id, ZoneKind::Hand),
+            _ => w.move_to(id, ZoneKind::Exile),
+        };
+        assert_eq!(pass(&mut w).ceased, [expected]);
+        assert!(!w.events.markers().is_card_copy(card));
+    }
+}
+
+#[test]
+fn req_sba_001_req_core_002_permanent_spell_copy_resolves_to_token() {
+    let mut w = World::new();
+    let card = w.card(creature("test.permanent_copy", 2));
+    let snap = w.snapshot();
+    let id = copy_context(&mut w, &snap)
+        .create_spell_copy(card, p(1))
+        .unwrap();
+    let body = w.move_to(id, ZoneKind::Battlefield);
+    w.events.markers_mut().resolve_permanent_copy(card);
+    assert!(w.events.markers().is_token(card));
+    assert!(!w.events.markers().is_spell_copy(card));
+    assert!(pass(&mut w).ceased.is_empty());
+    let gy = w.move_to(body, ZoneKind::Graveyard);
+    assert_eq!(pass(&mut w).ceased, [gy]);
+}

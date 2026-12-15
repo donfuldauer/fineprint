@@ -31,8 +31,8 @@
 //! (CR 613.1, CR 613.4) from the caller's [`ContinuousEffects`](crate::layers::ContinuousEffects)
 //! and [`LayerEnvironment`](crate::layers::LayerEnvironment), never from `GameState`; loyalty
 //! is the number of loyalty counters the layer environment reports (CR 306.5c); damage marked
-//! and token marks come from the object markers; copies of spells and cards, the CR 723.3c
-//! exemption, deathtouch damage, the game variant, how long each world permanent has had the
+//! and persistent token and copy status come from the object markers; legacy copy overrides,
+//! deathtouch damage, the game variant, how long each world permanent has had the
 //! world supertype (CR 704.5k), Aura legality by enchant ability (CR 704.5m), Equipment and
 //! Fortification legality by effects such as protection (CR 704.5n, CR 702.16d), counter limits
 //! (CR 704.5r), Saga chapter data (CR 704.5s), completed dungeons (CR 704.5t), battle

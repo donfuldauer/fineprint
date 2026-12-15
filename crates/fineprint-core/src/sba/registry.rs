@@ -617,7 +617,23 @@ fn token_off_battlefield(view: &SbaView<'_>) -> Vec<SbaSubject> {
 fn copy_out_of_place(view: &SbaView<'_>) -> Vec<SbaSubject> {
     let env = view.env;
     view.objects()
-        .filter(|&(id, zone, _)| {
+        .filter(|&(id, zone, card)| {
+            let markers = view.events.markers();
+            if markers.is_spell_copy(card) {
+                return zone != ZoneId::Stack;
+            }
+            if markers.is_card_copy(card) {
+                let prepared = zone == ZoneId::Exile
+                    && markers
+                        .prepared_source(card, id)
+                        .and_then(|source| view.phasing.get(source))
+                        .is_some_and(|p| {
+                            p.designations()
+                                .contains_key(crate::layouts::PREPARED_DESIGNATION)
+                        });
+                return !prepared && !matches!(zone, ZoneId::Stack | ZoneId::Battlefield);
+            }
+            // Compatibility for hosts supplying synthetic, object-local facts.
             if env.exempt_from_copy_sba(id) {
                 return false;
             }
