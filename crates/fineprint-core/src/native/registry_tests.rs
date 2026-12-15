@@ -86,6 +86,7 @@ fn req_dsl_015_builtin_holds_exactly_the_frozen_natives() {
         r.keys().cloned().collect::<Vec<_>>(),
         vec![
             NativeKey::new("native.action.assemble_a_contraption", 1),
+            NativeKey::new("native.action.augment", 1),
             NativeKey::new("native.action.behold", 1),
             NativeKey::new("native.action.clash", 1),
             NativeKey::new("native.action.heal", 1),

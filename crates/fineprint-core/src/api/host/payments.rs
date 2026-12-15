@@ -728,15 +728,14 @@ impl World {
                     .is_some_and(|obj| eval_predicate_object(self, &ctx, pred, &obj) == Ok(true))
             })
             && a.base.functions_in.as_ref().is_none_or(|zs| {
-                zs.contains(&if self
-                    .zones
-                    .object(id)
-                    .is_some_and(|o| o.zone == ZoneId::Command)
-                {
-                    Zone::Command
+                let zone = self.zones.object(id).map(|o| o.zone);
+                if super::unset::augment(&a.effect) {
+                    zs.contains(&Zone::Hand) && zone == Some(ZoneId::Hand(p))
+                } else if zone == Some(ZoneId::Command) {
+                    zs.contains(&Zone::Command)
                 } else {
-                    Zone::Battlefield
-                })
+                    zs.contains(&Zone::Battlefield)
+                }
             });
         ActivationFacts {
             controller: self.live_controller(id).unwrap_or(p),

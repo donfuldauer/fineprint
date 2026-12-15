@@ -17149,3 +17149,33 @@ The public `players[].designations.companion` field identifies the
 revealed definition after the request closes. Later SPECIAL_ACTION
 requests of kind COMPANION include a fresh handle. Submit that action
 unchanged and use the resulting hand object's id for subsequent plays.
+
+## #139 FP-137 — Optional Un-set formats and supplementary cards
+
+**Decision.** Select the constructed module with preset `unset`. Deck submissions
+put supplementary cards in `commandZone`, isolated from the regular deck.
+For each owner, a shuffle of the union induces separate random orders. Only
+the top matching card is revealed on each successful draw from a supplementary
+deck. The physical card back determines where a departing Attraction goes.
+The normal permanent designation map carries public sector and sprocket labels.
+A single precombat roll signals a matching `VISIT_n` trigger on each light.
+
+**Rationale.** The dated CR baseline places Attraction decks in the command
+zone (CR 718.2), overriding §3.1 item 9. The separate junkyard uses public
+command objects (CR 718.6a). Space sculptor choices follow CR 704.5u.
+Contraptions and augment follow the publisher's [Unstable mechanics
+guide](https://magic.wizards.com/en/news/card-preview/unstable-mechanics-2017-11-13).
+The constructed pack requires fifteen distinct Contraptions if used. Their
+scrapyard uses face-up command storage identified by the physical card back.
+The optional crank decision uses the standard trigger choice protocol.
+Model augment as an activated ability functioning in hand, with its printed
+cost and one target slot. The HOST keyword marks an eligible creature.
+The source is revealed after payment and remains in hand on unsuccessful
+resolution. A successful join uses the component machinery. Printed stat
+changes and triggered text are supplied by the synthetic ability definitions.
+
+**Alternatives and limits.** A separate zone enum would break exhaustive
+consumers. The module models constructed decks and deterministic synthetic
+abilities. It does not interpret physical sticker placement, artwork,
+dexterity instructions, or arbitrary printed text combinations. Contraption
+storage does not expose a separate addressable scrapyard selector.

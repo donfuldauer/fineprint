@@ -338,6 +338,9 @@ impl World {
         script: &[Instruction],
     ) -> Vec<ChoiceTarget> {
         let mut out = self.candidates(ctx, slot);
+        if super::unset::augment(script) {
+            out.retain(|t| matches!(t,ChoiceTarget::Object(id) if self.can_augment(*id)));
+        }
         if let ObjectSelectorAST::Filter(filter)=&slot.selector
             && filter.predicate.is_none() && filter.count.is_none()
             && filter.zones.as_ref().is_some_and(|z|z.contains(&Zone::Stack))

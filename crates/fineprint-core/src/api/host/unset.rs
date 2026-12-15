@@ -9,7 +9,45 @@ use crate::format::ext_unset::{contraption, enabled};
 use crate::state::DesignationValue;
 use fineprint_dsl::ability::{AbilityAST, EventKind};
 
+// Unstable mechanics guide (2017-11-13). Augment is a revealed
+// hand activation. Countering it does not move the card to the stack.
+pub(super) fn augment(script: &[fineprint_dsl::effect::Instruction]) -> bool {
+    script.iter().any(|i|matches!(i,fineprint_dsl::effect::Instruction::NativeEffect(n) if n.id=="native.action.augment"))
+}
 impl World {
+    pub(super) fn can_augment(&self, target: ObjectId) -> bool {
+        enabled(&self.format)
+            && self
+                .permanents
+                .get(target)
+                .is_some_and(|p| p.designation("augmented").is_none())
+            && self.combat_object(target).is_some_and(|e| {
+                e.characteristics.card_types.contains("Creature")
+                    && e.characteristics
+                        .abilities
+                        .iter()
+                        .any(|a| matches!(a,AbilityAST::Keyword(k) if k.keyword=="HOST"))
+            })
+    }
+    pub(super) fn join_host(
+        &mut self,
+        source: ObjectId,
+        target: ObjectId,
+    ) -> Result<(), Interrupt> {
+        if self.can_augment(target)
+            && self
+                .zones
+                .object(source)
+                .is_some_and(|o| matches!(o.zone, ZoneId::Hand(_)))
+        {
+            crate::effects::StateHost::merge(self, source, target, false)
+                .map_err(Interrupt::Error)?;
+            self.permanents
+                .set_designation(target, "augmented", DesignationValue::Flag)
+                .map_err(|e| failure(e.to_string()))?;
+        }
+        Ok(())
+    }
     // CR 718.2 and 701.51a–c. A uniform shuffle of the union preserves
     // independent uniform order in each disjoint subsequence.
     pub(super) fn open_supplement(

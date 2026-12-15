@@ -46,7 +46,8 @@ fn uses_extension(v: &serde_json::Value) -> bool {
                 || o.get("id").and_then(Value::as_str).is_some_and(|k| {
                     matches!(
                         k,
-                        "native.action.open_an_attraction"
+                        "native.action.augment"
+                            | "native.action.open_an_attraction"
                             | "native.action.roll_to_visit_your_attractions"
                             | "native.action.assemble_a_contraption"
                     )

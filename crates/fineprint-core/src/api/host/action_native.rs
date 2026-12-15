@@ -287,6 +287,13 @@ impl World {
                     );
                 }
             }
+            "native.action.augment" if call.params.is_empty() => {
+                if let (Some(source), Some(Some(interp::Referent::Object(target)))) =
+                    (ctx.source, ctx.targets.first())
+                {
+                    self.join_host(source, *target)?;
+                }
+            }
             "native.mana.add" => self.add_native_mana(call, &ctx)?,
             _ => return Err(invalid()),
         }

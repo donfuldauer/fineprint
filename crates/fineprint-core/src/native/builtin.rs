@@ -40,6 +40,7 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
     entries.extend(
         [
             "native.action.assemble_a_contraption",
+            "native.action.augment",
             "native.action.behold",
             "native.action.clash",
             "native.action.heal",

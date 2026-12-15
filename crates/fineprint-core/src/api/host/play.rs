@@ -547,7 +547,15 @@ impl World {
                             stack_object,
                             proposal,
                             ..
-                        } => self.finish_entry(&req, stack_object, &proposal)?,
+                        } => {
+                            if self
+                                .activation(*object, ability_id)
+                                .is_some_and(|a| super::unset::augment(&a.effect))
+                            {
+                                self.show_action_object(*object)?;
+                            }
+                            self.finish_entry(&req, stack_object, &proposal)?;
+                        }
                         ActivateOutcome::RolledBack(_) => self.play.reversed = true,
                         other => return Err(failure(format!("activation: {other:?}"))),
                     }
@@ -1053,6 +1061,11 @@ impl ActionHost for World {
                     return None;
                 }
                 let f = self.face_at(object, face_index)?;
+                if f.abilities.iter().any(
+                    |a| matches!(a,AbilityAST::Activated(a) if super::unset::augment(&a.effect)),
+                ) {
+                    return None;
+                }
                 if f.face_kind == fineprint_dsl::card::FaceKind::PrepareSpell
                     && own_permission.as_deref() != Some("PREPARED")
                 {
@@ -1206,6 +1219,46 @@ impl ActionHost for World {
                     summoning_sick: false,
                     only_if_met: true,
                 });
+            }
+        }
+        if crate::format::ext_unset::enabled(&self.format) {
+            for object in self.zones.contents(ZoneId::Hand(p)) {
+                for a in self
+                    .active_faces(object)
+                    .into_iter()
+                    .flat_map(Self::activations)
+                    .filter(|a| super::unset::augment(&a.effect))
+                {
+                    let ability_id = a.base.ability_id.clone();
+                    let req = CastRequest {
+                        caster: p,
+                        object,
+                        kind: CastKind::Ability {
+                            ability_id: ability_id.clone(),
+                        },
+                    };
+                    let facts = self.facts(p, object, &a);
+                    if a.targets.as_deref().is_some_and(|s| {
+                        s.len() == 1 && s[0].slot == 0 && s[0].min == 1 && s[0].max == 1
+                    }) && casting::check_activation(&req, &facts).is_none()
+                        && self.ability_supported(&req, &a)
+                        && self.affordable(&req)
+                    {
+                        out.push(AbilityCandidate {
+                            object,
+                            ability_id,
+                            zone: Zone::Hand,
+                            timing: facts.timing,
+                            limits: facts.limits,
+                            uses_this_turn: facts.uses_this_turn,
+                            uses_this_game: facts.uses_this_game,
+                            is_mana_ability: false,
+                            requires_tap_symbol: false,
+                            summoning_sick: false,
+                            only_if_met: true,
+                        });
+                    }
+                }
             }
         }
         out
