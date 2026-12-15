@@ -568,18 +568,26 @@ impl<'a> Builder<'a> {
     /// only in the viewer's own library (SRS 2.4).
     fn library(&self, owner: PlayerId, zones: &PlayerZonesView, audience: Audience) -> LibraryView {
         let known_positions = match audience {
-            Audience::Player(p) if p == owner => Some(
-                self.src
-                    .knowledge
-                    .position_known(self.src.zones, p, owner)
-                    .into_iter()
-                    .filter_map(|(index, id)| {
-                        let card = self.src.zones.object(id)?.card;
-                        let def = self.def_of(card)?;
-                        Some((u64::try_from(index).ok()?, def.card_def_id.clone()))
-                    })
-                    .collect(),
-            ),
+            Audience::Player(p)
+                if p == owner
+                    || self
+                        .src
+                        .control
+                        .is_some_and(|c| c.controller_of(owner) == p) =>
+            {
+                Some(
+                    self.src
+                        .knowledge
+                        .position_known(self.src.zones, owner, owner)
+                        .into_iter()
+                        .filter_map(|(index, id)| {
+                            let card = self.src.zones.object(id)?.card;
+                            let def = self.def_of(card)?;
+                            Some((u64::try_from(index).ok()?, def.card_def_id.clone()))
+                        })
+                        .collect(),
+                )
+            }
             _ => None,
         };
         LibraryView {
@@ -664,7 +672,11 @@ pub(super) fn project(
             // REQ-CORE-004: the projection V(S, P) decides what the viewer can see.
             let zv = src
                 .knowledge
-                .project(src.zones, p)
+                .project_controlled(
+                    src.zones,
+                    p,
+                    src.control.unwrap_or(&crate::turn::PlayerControl::new()),
+                )
                 .map_err(|_| ViewError::UnknownPlayer(p))?;
             if src.game.player(p).is_none() {
                 return Err(ViewError::UnknownPlayer(p));
