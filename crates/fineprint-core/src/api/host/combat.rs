@@ -30,7 +30,7 @@ use crate::interp::{EvalContext, resolve_players, select_objects};
 use crate::keywords::{KeywordFacts, KeywordRegistry};
 use crate::layers::{
     EffectOrigin, Evaluated, PlayerAffected, PostLayerEnvironment, RuleEffect, RuleEntry, RuleSet,
-    build_rule_set, evaluate, evaluate_all, literal_of,
+    build_rule_set, evaluate, evaluate_listed, literal_of,
 };
 use crate::permanent::{AttackState as Attacking, AttackTarget};
 use crate::sba::SbaEnvironment;
@@ -140,14 +140,10 @@ impl World {
         let board = Board::of(self);
         let env = GameEnvironment::new(&self.game, &board);
         let layers = self.game.effects();
-        // REQ-LAYER-005: share a single pass for effects across permanents.
-        // With no effects the single-object path avoids walking every library.
-        // A missing base can fail a whole pass, but only that object should
-        // be skipped. An unlisted permanent may still have a valid base.
-        let mut evaluated = (!layers.is_empty())
-            .then(|| evaluate_all(layers, &env).ok())
-            .flatten();
-        for id in self.permanents.ids() {
+        // Share the immutable scan, retaining per-object fallback for unlisted IDs.
+        let ids = self.permanents.ids();
+        let mut evaluated = (!layers.is_empty()).then(|| evaluate_listed(layers, &env, &ids));
+        for id in ids {
             if self
                 .permanents
                 .get(id)
@@ -1862,6 +1858,79 @@ mod tests {
         };
         assert!(!state.is_blocked(a));
         assert_eq!(state.game.player(P2).expect("P2").life(), 18);
+    }
+
+    /// REQ-LAYER-005, REQ-NFR-003: rebuilding a scan after a control
+    /// change or rollback must also rebuild both seats' legal mana offers.
+    #[test]
+    fn req_layer_005_mana_scan_tracks_control_and_phasing() {
+        use crate::layers::{Affected, ContinuousEffect, LayerModification};
+        use fineprint_dsl::ability::Layer;
+        let (mut w, id, other) = board(&[], &[]);
+        let card = w.zones.object(id).unwrap().card;
+        let face = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+        face.card_types = vec!["Land".into()];
+        face.subtypes = vec!["Forest".into()];
+        let check = |w: &World, controller: Option<PlayerId>| {
+            assert_eq!(w.live_controller(id), controller);
+            for p in [P1, P2] {
+                let ability_id = "intrinsic:Forest".to_string();
+                let offered = w.mana_abilities(p).contains(&(id, ability_id.clone()));
+                assert_eq!(offered, Some(p) == controller);
+                assert_eq!(
+                    crate::actions::priority_actions(w, p).contains(&ChoiceResponse::Activate {
+                        object: id,
+                        ability_id
+                    }),
+                    offered
+                );
+            }
+        };
+        let timestamp = w.game.stamp_resolved_effect().unwrap();
+        w.game
+            .register_effect(
+                ContinuousEffect {
+                    controller: P1,
+                    source: None,
+                    timestamp,
+                    layer: Layer::L7c,
+                    is_cda: false,
+                    origin: EffectOrigin::Resolved,
+                    affected: Affected::Objects(BTreeSet::from([other])),
+                    modification: LayerModification::ModifyPt {
+                        power: 1,
+                        toughness: 1,
+                    },
+                },
+                None,
+            )
+            .unwrap();
+        let saved = w.clone();
+        check(&w, Some(P1));
+        let timestamp = w.game.stamp_resolved_effect().unwrap();
+        let control = w
+            .game
+            .register_effect(
+                ContinuousEffect {
+                    controller: P2,
+                    source: None,
+                    timestamp,
+                    layer: Layer::L2,
+                    is_cda: false,
+                    origin: EffectOrigin::Resolved,
+                    affected: Affected::Objects(BTreeSet::from([id])),
+                    modification: LayerModification::SetController(P2),
+                },
+                None,
+            )
+            .unwrap();
+        check(&w, Some(P2));
+        w.permanents.set_phased_out(id, true).unwrap();
+        check(&w, None);
+        w.permanents.set_phased_out(id, false).unwrap();
+        assert!(w.game.remove_effect(control));
+        check(&w, Some(P1));
+        check(&saved, Some(P1));
     }
 
     #[test]

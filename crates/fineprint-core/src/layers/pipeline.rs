@@ -494,6 +494,77 @@ pub fn evaluate(
     evaluate_with_order(effects, env, id).map(|(evaluated, _)| evaluated)
 }
 
+/// REQ-LAYER-005. A layer with one registered step can only have dependencies
+/// involving its counters. Keep every possible counter bearer for those layers,
+/// even when unrelated to a requested object: a dependency can delay a step
+/// board-wide. Every source must advance through the layers too, for generator
+/// existence and selector controllers. Candidate predicates read their own view.
+///
+/// Multiple effects in the same layer can instead depend on changes to *any*
+/// object. Copy and face-down steps can introduce a nonliteral P/T, which
+/// needs the full view. Use the original universe for all these cases.
+fn read_universe(
+    effects: &ContinuousEffects,
+    env: &dyn LayerEnvironment,
+    requested: &[ObjectId],
+    extra: Option<ObjectId>,
+) -> super::board::Universe {
+    let full = || {
+        let mut ids = env.objects();
+        ids.extend(extra);
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter()
+            .filter_map(|id| env.base(id).map(|b| (id, b)))
+            .collect()
+    };
+    let mut layers = Vec::new();
+    let mut needed: std::collections::BTreeSet<_> = requested.iter().copied().collect();
+    for (_, effect) in effects.iter() {
+        if matches!(effect.layer, Layer::L1a | Layer::L1b) || layers.contains(&effect.layer) {
+            return full();
+        }
+        layers.push(effect.layer);
+        needed.extend(effect.source);
+    }
+    let counters = layers.contains(&Layer::L6) || layers.contains(&Layer::L7c);
+    let mut ids = env.objects();
+    ids.extend(extra);
+    ids.sort_unstable();
+    ids.dedup();
+    let mut out = Vec::new();
+    for id in ids {
+        if !needed.contains(&id) && (!counters || env.counters(id).is_empty()) {
+            continue;
+        }
+        let Some(base) = env.base(id) else { continue };
+        let c = &base.characteristics;
+        if c.power
+            .iter()
+            .chain(&c.toughness)
+            .any(|v| literal_of(v).is_none())
+        {
+            return full();
+        }
+        out.push((id, base));
+    }
+    out
+}
+
+/// One immutable snapshot for a scan. Unlisted IDs need an individual query:
+/// adding two unlisted objects at once could change either one's universe.
+pub(crate) fn evaluate_listed(
+    effects: &ContinuousEffects,
+    env: &dyn LayerEnvironment,
+    requested: &[ObjectId],
+) -> BTreeMap<ObjectId, Evaluated> {
+    let universe = read_universe(effects, env, requested, None);
+    run_board(effects, env, universe, Layer::ALL)
+        .into_iter()
+        .map(|(id, (value, _))| (id, value))
+        .collect()
+}
+
 /// [`evaluate`], also returning the order in which the steps were used (REQ-LAYER-002).
 ///
 /// Within each layer or sublayer: in layers 2-6, effects from characteristic-defining abilities
@@ -527,7 +598,7 @@ pub fn evaluate_with_order(
             universe_for(env, id)?
         }
     } else {
-        universe_for(env, id)?
+        read_universe(effects, env, &[id], Some(id))
     };
     let mut board = run_board(effects, env, universe, Layer::ALL);
     let (evaluated, steps) = board.remove(&id).ok_or(LayerError::UnknownObject(id))?;

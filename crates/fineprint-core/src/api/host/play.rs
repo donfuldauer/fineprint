@@ -402,26 +402,51 @@ impl World {
 
     pub(super) fn mana_abilities(&self, p: PlayerId) -> Vec<(ObjectId, String)> {
         let mut out = Vec::new();
-        for id in self.permanents.ids() {
+        let ids = self.permanents.ids();
+        let layers = self.game.effects();
+        let mut evaluated = layers
+            .iter()
+            .any(|(_, e)| e.layer == fineprint_dsl::ability::Layer::L2)
+            .then(|| {
+                let board = Board::of(self);
+                crate::layers::evaluate_listed(
+                    layers,
+                    &GameEnvironment::new(&self.game, &board),
+                    &ids,
+                )
+            });
+        for id in ids {
             let Some(perm) = self.permanents.get(id) else {
                 continue;
             };
             let Some(face) = self.face(id) else { continue };
-            if self.live_controller(id) != Some(p)
-                || perm.status().face_down
-                || perm.status().phased_out
+            if perm.status().face_down || perm.status().phased_out {
+                continue;
+            }
+            if !has_type(face, "Land")
+                && !face
+                    .abilities
+                    .iter()
+                    .any(|a| matches!(a, AbilityAST::Activated(_)))
             {
+                continue;
+            }
+            let controller = evaluated
+                .as_mut()
+                .and_then(|m| m.remove(&id))
+                .map_or_else(|| self.live_controller(id), |v| v.controller);
+            if controller != Some(p) {
                 continue;
             }
             for s in &face.subtypes {
                 let name = format!("intrinsic:{s}");
                 if !perm.status().tapped
+                    && self.production(id, &name).is_some()
                     && (!has_type(face, "Creature")
                         || self.has_live_haste(id)
                         || perm.controlled_continuously_since_start_of(
                             self.play.turns.get(&p).copied().unwrap_or_default(),
                         ))
-                    && self.production(id, &name).is_some()
                 {
                     out.push((id, name));
                 }

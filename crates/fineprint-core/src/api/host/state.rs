@@ -26,8 +26,17 @@ impl World {
         }
         if self.game.effects().is_empty() {
             Some(p.controller())
-        } else {
+        } else if self
+            .game
+            .effects()
+            .iter()
+            .any(|(_, e)| e.layer == fineprint_dsl::ability::Layer::L2)
+        {
             self.combat_object(id)?.controller
+        } else {
+            // Only layer 2 writes the controller. Read the actual base, including
+            // stored pre-change controllers, and preserve missing-base errors.
+            Board::of(self).base(id)?.controller
         }
     }
 

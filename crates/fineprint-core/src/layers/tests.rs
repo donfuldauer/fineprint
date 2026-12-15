@@ -2873,3 +2873,97 @@ fn req_layer_005_local_reads_match_the_board_and_preserve_cda_views() {
         Some((4, 2))
     );
 }
+
+/// REQ-LAYER-001/002/005: retain the generating source, including a change of
+/// controller, and unrelated counter bearers without reading the rest of a deck.
+#[test]
+fn req_layer_005_scoped_reads_preserve_dependencies_and_attachments() {
+    use std::cell::RefCell;
+    struct Scope {
+        env: Env,
+        reads: RefCell<Vec<ObjectId>>,
+    }
+    impl LayerEnvironment for Scope {
+        fn objects(&self) -> Vec<ObjectId> {
+            self.env.objects()
+        }
+        fn base(&self, id: ObjectId) -> Option<ObjectBase> {
+            self.reads.borrow_mut().push(id);
+            self.env.base(id)
+        }
+        fn counters(&self, id: ObjectId) -> BTreeMap<String, i64> {
+            self.env.counters(id)
+        }
+        fn counter_timestamp(&self, id: ObjectId, kind: &str) -> Option<Timestamp> {
+            self.env.counter_timestamp(id, kind)
+        }
+        fn matches(&self, s: &ObjectSelectorAST, ctx: &MatchContext<'_>) -> bool {
+            matches!(s, ObjectSelectorAST::Ref(ReferenceAST::Enchanted))
+                && ctx.source == Some(o(3))
+                && ctx.effect_controller == p(2)
+                && self.env.attached_here(ctx.candidate).contains(&o(3))
+        }
+        fn generating_ability_exists(
+            &self,
+            _: EffectId,
+            _: ObjectId,
+            view: Option<&Evaluated>,
+        ) -> bool {
+            view.is_some_and(|v| !v.characteristics.abilities.is_empty())
+        }
+    }
+    let mut env = Scope {
+        env: Env::default()
+            .with(o(1), creature("test.first", 1, 2))
+            .with(o(2), creature("test.second", 3, 4))
+            .with(o(3), noncreature("test.source", "Enchantment"))
+            .with(o(4), creature("test.counter", 5, 6))
+            .with(o(5), creature("test.unrelated", 7, 8))
+            .counter(o(3), "flying", 1, 1)
+            .counter(o(4), "+1/+1", 1, 4),
+        reads: RefCell::new(Vec::new()),
+    };
+    let control = eff(
+        Layer::L2,
+        1,
+        objects([o(3)]),
+        LayerModification::SetController(p(2)),
+    );
+    let boost = stat(
+        o(3),
+        Layer::L7c,
+        3,
+        Affected::Selector(ObjectSelectorAST::Ref(ReferenceAST::Enchanted)),
+        modify(1, 2),
+    );
+    let effects = registry(vec![(1, control), (2, boost)]);
+    let check = |env: &Scope, effects: &ContinuousEffects| {
+        let full =
+            super::board::run_board(effects, env, super::board::universe_known(env), Layer::ALL);
+        env.reads.borrow_mut().clear();
+        let scan = evaluate_listed(effects, env, &[o(1), o(2)]);
+        let reads = env.reads.take();
+        for id in [o(1), o(2)] {
+            let (value, order) = evaluate_with_order(effects, env, id).unwrap();
+            assert_eq!(&value, &full[&id].0);
+            assert_eq!(scan[&id], value);
+            assert_eq!(order.steps, full[&id].1);
+        }
+        (reads, pt(&scan[&o(1)].characteristics))
+    };
+    env.env.attached.insert(o(1), vec![o(3)]);
+    assert_eq!(
+        check(&env, &effects),
+        (vec![o(1), o(2), o(3), o(4)], Some((2, 4)))
+    );
+    env.env.attached.clear();
+    assert_eq!(check(&env, &effects).1, Some((1, 2)));
+    env.env.attached.insert(o(1), vec![o(3)]);
+    let mut mixed = effects.clone();
+    mixed
+        .register(e(3), eff(Layer::L7c, 2, objects([o(1)]), modify(-1, 1)))
+        .unwrap();
+    assert_eq!(check(&env, &mixed), (env.env.objects(), Some((1, 5))));
+    env.env.bases.remove(&o(3));
+    assert_eq!(check(&env, &effects).1, Some((1, 2)));
+}
