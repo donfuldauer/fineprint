@@ -20,6 +20,24 @@ use fineprint_dsl::ability::{ActivatedAbilityAST, ActivationLimit, CostAST, Even
 use fineprint_dsl::expr::{ValueExpressionAST, Zone};
 use fineprint_dsl::mana::Color;
 
+// CR 702.56a-b. The request uses distinct indices. Every repeatable
+// payment therefore has its own slot. Subsequent rounds are interleaved
+// in printed order so the same indices remain valid after mana is spent.
+fn repeatable_payment(r: &RuleModification) -> bool {
+    r.params.get("repeatable").is_some_and(|v| v == true) && r.params.contains_key("costInstance")
+}
+fn additional_at(rules: &[RuleModification], index: usize) -> Option<&RuleModification> {
+    if let Some(rule) = rules.get(index) {
+        return Some(rule);
+    }
+    let mut repeat = rules.iter().filter(|r| repeatable_payment(r));
+    let n = repeat.clone().count();
+    if n == 0 {
+        return None;
+    }
+    repeat.nth((index - rules.len()) % n)
+}
+
 impl World {
     // CR 601.2b, 118.8a, 118.9a. Read the same generic rules emitted by keyword expansion.
     pub(super) fn cost_rules(&self, id: ObjectId, index: u32) -> Vec<RuleModification> {
@@ -74,6 +92,7 @@ impl World {
         else {
             return spec;
         };
+        let mut repeatable = Vec::new();
         for r in self.cost_rules(req.object, *face_index) {
             let Some(name) = r.params.get("keyword").and_then(|v| v.as_str()) else {
                 continue;
@@ -89,11 +108,34 @@ impl World {
                             self.method_candidates(req.caster, Method::Convoke);
                     }
                 }
-                RuleKind::AdditionalCostRequire => spec.additional_costs.push(name.into()),
+                RuleKind::AdditionalCostRequire => {
+                    spec.additional_costs.push(name.into());
+                    if repeatable_payment(&r) {
+                        repeatable.push(name.to_owned());
+                    }
+                }
                 _ => {}
             }
         }
+        if !repeatable.is_empty() {
+            let available = self.available_pool(req.caster, None).len();
+            for _ in 1..available {
+                spec.additional_costs.extend(repeatable.iter().cloned());
+            }
+        }
         spec
+    }
+    fn additional_rules(&self, req: &CastRequest) -> Vec<RuleModification> {
+        let CastKind::Spell { face_index, .. } = req.kind else {
+            return vec![];
+        };
+        self.cost_rules(req.object, face_index)
+            .into_iter()
+            .filter(|r| {
+                r.kind == RuleKind::AdditionalCostRequire
+                    && r.params.get("keyword").and_then(|v| v.as_str()).is_some()
+            })
+            .collect()
     }
     pub(super) fn chosen_costs(
         &self,
@@ -105,13 +147,19 @@ impl World {
             .costs
             .alternative
             .and_then(|i| spec.alternative_costs.get(i as usize).cloned());
+        let rules = self.additional_rules(req);
         let additional = prop
             .costs
             .additional
             .iter()
-            .filter_map(|&i| spec.additional_costs.get(i as usize))
+            .filter_map(|&i| {
+                additional_at(&rules, i as usize)?
+                    .params
+                    .get("keyword")?
+                    .as_str()
+            })
             .map(|s| keywords::AdditionalPayment {
-                keyword: s.clone(),
+                keyword: s.into(),
                 times: 1,
             })
             .collect();
@@ -497,14 +545,11 @@ impl ActivateState for World {
     ) -> Vec<CostBasis> {
         let mut nodes = self.cost_nodes(req, prop.costs.alternative);
         let mut more = vec![];
-        if let CastKind::Spell { face_index, .. } = req.kind {
-            let extra = self
-                .cost_rules(req.object, face_index)
-                .into_iter()
-                .filter(|r| r.kind == RuleKind::AdditionalCostRequire)
-                .collect::<Vec<_>>();
+        if !prop.costs.additional.is_empty() {
+            let extra = self.additional_rules(req);
             for &i in &prop.costs.additional {
-                if let Some(cost) = extra.get(i as usize).and_then(|r| r.cost.as_ref()) {
+                if let Some(cost) = additional_at(&extra, i as usize).and_then(|r| r.cost.as_ref())
+                {
                     for item in cost {
                         if matches!(item, CostAST::PayMana { .. }) {
                             nodes.push(item.clone())
@@ -556,8 +601,15 @@ impl ActivateState for World {
         {
             h.costs_paid.push(format!("alternative.{i}"));
         }
+        let extra = self.additional_rules(req);
         for &i in &prop.costs.additional {
             h.additional_costs.insert(format!("instance.{i}"), true);
+            if let Some(key) = additional_at(&extra, i as usize)
+                .and_then(|rule| rule.params.get("costInstance"))
+                .and_then(|v| v.as_str())
+            {
+                h.costs_paid.push(key.to_owned());
+            }
         }
         h
     }
@@ -1117,6 +1169,52 @@ mod keyword_tests {
             ),
             Ok(2)
         );
+    }
+    /// CR 702.56b, 702.78b. Only a paid keyword instance may see
+    /// its own count even if the card has the same keyword twice.
+    #[test]
+    fn req_dsl_014_instance_replicate_conspire() {
+        for name in ["REPLICATE", "CONSPIRE"] {
+            let (mut w, id) = setup(name);
+            let card = w.zones.object(id).unwrap().card;
+            let f = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+            f.abilities = ["a0", "a1"]
+                .into_iter()
+                .map(|label| {
+                    let mut k = KeywordInstanceAST::new(AbilityBase::new(label), name);
+                    if name == "REPLICATE" {
+                        k.params = Some(BTreeMap::from([(
+                            "cost".into(),
+                            serde_json::json!({"cost":"PAY_MANA","mana":"{1}"}),
+                        )]));
+                    }
+                    AbilityAST::Keyword(k)
+                })
+                .collect();
+            let req = req(id, "NORMAL");
+            for _ in 0..3 {
+                w.mana_pool_mut(req.caster)
+                    .add(ManaUnit::new(crate::mana::ManaType::Colorless, id));
+            }
+            let mut proposal = Proposal::default();
+            proposal.costs.additional = if name == "REPLICATE" {
+                vec![1, 3, 5]
+            } else {
+                vec![1]
+            };
+            let count = proposal.costs.additional.len();
+            assert_eq!(w.keyword_cost_spec(&req).additional_costs.len(), 2 * count);
+            assert_eq!(w.additional_cost_bases(&req, id, &proposal).len(), count);
+            w.mana_pool_mut(req.caster).empty();
+            let h = w.base_history(&req, id, &proposal);
+            let key = name.to_ascii_lowercase();
+            assert_eq!(keywords::paid_times(&h, &key), count as u64);
+            assert_eq!(keywords::paid_times(&h, &format!("{key}@a0.k0")), 0);
+            assert_eq!(
+                keywords::paid_times(&h, &format!("{key}@a1.k0")),
+                count as u64
+            );
+        }
     }
     #[test]
     fn req_cast_001_alternative_cost_per_instance() {

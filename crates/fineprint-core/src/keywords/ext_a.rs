@@ -1444,7 +1444,7 @@ fn expand_offering(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// ["STACK"]`, RULE `ADDITIONAL_COST_REQUIRE` `{cost: [cost], keyword, objects: S, optional:
 /// true, repeatable: true}` (any number of times); k1 TRIGGERED, `functionsIn: ["STACK"]`, on
 /// `CAST` of S, intervening if "replicate cost paid", effect `[REPEAT{times: {"MEMORY":
-/// "costPaid.replicate"}, body: [COPY_SPELL_OR_ABILITY{objects: S, newTargets: true}]}]` (one
+/// "costPaid.replicate@<k0 id>"}, body: [COPY_SPELL_OR_ABILITY{objects: S, newTargets: true}]}]` (one
 /// copy per payment). Each instance is paid separately (CR 702.56b; seam gap 9). Independent.
 const REPLICATE: KeywordMacro = KeywordMacro {
     id: "REPLICATE",
@@ -1459,6 +1459,8 @@ const REPLICATE: KeywordMacro = KeywordMacro {
 /// CR 702.56a.
 fn expand_replicate(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let cost = cost_param(a)?;
+    let key = format!("replicate@{}", a.ability_id(0));
+    let times = ValueExpressionAST::Memory(format!("{COST_PAID_PREFIX}{key}"));
     let rule = keyword_rule(
         a,
         RuleKind::AdditionalCostRequire,
@@ -1467,13 +1469,14 @@ fn expand_replicate(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         vec![
             ("optional", Value::Bool(true)),
             ("repeatable", Value::Bool(true)),
+            ("costInstance", Value::String(key)),
         ],
     )?;
     let copies = triggered(
         base_in(a, 1, &[Zone::Stack]),
         self_event(EventKind::Cast, None),
-        Some(paid(a.keyword())),
-        vec![copy_self_times(paid_count(a.keyword()))],
+        Some(at_least(times.clone(), 1)),
+        vec![copy_self_times(times)],
     );
     Ok(expansion(vec![
         static_rules(base_in(a, 0, &[Zone::Stack]), vec![rule]),

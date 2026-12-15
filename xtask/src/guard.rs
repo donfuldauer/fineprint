@@ -765,7 +765,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/play.rs", "cast_candidates") | ("api/host/payments.rs", "cost_nodes") => {
             kind == "AltCostGrant"
         }
-        ("api/host/payments.rs", "keyword_cost_spec" | "additional_cost_bases") => {
+        ("api/host/payments.rs", "keyword_cost_spec" | "additional_rules") => {
             matches!(kind, "AdditionalCostRequire" | "AltCostGrant")
         }
         ("api/inspect.rs", "rules") => kind == "ALL",

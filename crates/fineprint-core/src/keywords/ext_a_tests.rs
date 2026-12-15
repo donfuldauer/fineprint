@@ -1180,11 +1180,14 @@ fn req_dsl_014_replicate_expansion_shape() {
     );
     assert_eq!(
         at(&e, "/1/interveningIf"),
-        ge(json!({"MEMORY": "costPaid.replicate"}), 1)
+        ge(
+            json!({"MEMORY": format!("costPaid.replicate@{CARD}.a0.k0")}),
+            1
+        )
     );
     assert_eq!(
         at(&e, "/1/effect"),
-        json!([{"op": "REPEAT", "times": {"MEMORY": "costPaid.replicate"},
+        json!([{"op": "REPEAT", "times": {"MEMORY": format!("costPaid.replicate@{CARD}.a0.k0")},
             "body": [{"op": "COPY_SPELL_OR_ABILITY", "objects": s(), "newTargets": true}]}])
     );
 }
