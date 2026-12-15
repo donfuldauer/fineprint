@@ -920,7 +920,7 @@ fn cursor_over_huge_proposal_req_loop_001() {
     let order = players(2);
     let mk = || {
         propose_shortcut(
-            p(2),
+            p(1),
             vec![rep(
                 500_000_000_000,
                 vec![st(p(1), "test.a"), st(p(2), "test.b")],
