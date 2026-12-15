@@ -923,3 +923,20 @@ Requested by FP-113 and FP-185/186. Additive for callers except exhaustive event
 
 Consumers are the live host, combat solver, trigger interpreter, scenario runner and replay.
 Existing client answer schemas and no-band match formats are unchanged.
+
+## CR-043 — Structural mana production and entry modification markers (#249, #252)
+
+REQ-ING-009, REQ-DSL-009, REQ-TEST-001. Add a typed projection on
+`NativeEffectAST` for the existing `native.mana.add` version 1 wire form.
+The `mana` parameter is a nonempty sequence of WUBRGC symbols in braces,
+`amount` is a positive integer defaulting to one, and `player` defaults to the
+controller. The conditional reveal producer from CR-035 also has a typed mana
+symbol. Only directly executable production counts toward mana ability status.
+Produced symbols contribute to color identity even in delayed instructions.
+
+The entry modification classifier reads `MODIFY_EVENT.set` structurally.
+`controller: "CONTROLLER"` and `copyFrom: "SOURCE"` retain CR-037 meanings.
+`backFace: true` means entering on the back face. The first applicable class
+in controller, copy, back-face order determines a declared tier hint.
+No new instruction discriminants or changes to opaque extension decoding.
+Consumers include the DSL linter, ingest, synthetic library and live mana host.
