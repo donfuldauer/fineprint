@@ -156,6 +156,18 @@ pub trait CastState: Transactional {
     /// The cost options once `modes` (original indices) are chosen (CR 601.2b).
     fn cost_spec(&self, req: &CastRequest, modes: &[u32]) -> CostSpec;
 
+    /// Choose objects that affect the total before announcing targets.
+    /// Hosts without such costs do not issue any extra prompts.
+    fn choose_cost_objects(
+        &mut self,
+        _ctx: &mut ChoiceContext<'_>,
+        _req: &CastRequest,
+        _stack_object: ObjectId,
+        _costs: &CostChoice,
+    ) -> Result<(), Interrupt> {
+        Ok(())
+    }
+
     /// The target slots once `modes` and `costs` are chosen (CR 601.2c, 700.2c): one entry per
     /// instance of the word "target".
     ///
@@ -427,6 +439,10 @@ fn run<S: CastState>(
     // CR 601.2b, 118.9: step 2, the costs, X and the symbols of the costs that will be paid.
     let spec = state.cost_spec(req, &modes);
     let costs = choose_costs(state, ctx, req, stack_object, &modes, &spec)?;
+
+    txn.state_mut()
+        .choose_cost_objects(ctx, req, stack_object, &costs)?;
+    let state = txn.state();
 
     // CR 601.2c: step 3, the targets.
     let mut slots = Vec::new();

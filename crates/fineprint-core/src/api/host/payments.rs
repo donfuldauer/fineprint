@@ -59,7 +59,139 @@ pub(super) fn additional_at(rules: &[RuleModification], index: usize) -> Option<
     repeat.nth(offset % n)
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct Sacrifice {
+    object: ObjectId,
+    selector: ObjectSelectorAST,
+    reduction: Option<fineprint_dsl::mana::ManaCostDSL>,
+}
+
 impl World {
+    fn sacrifices_for(
+        &self,
+        req: &CastRequest,
+        costs: &CostChoice,
+    ) -> Vec<(ObjectSelectorAST, bool)> {
+        let CastKind::Spell { cast_mode, .. } = &req.kind else {
+            return vec![];
+        };
+        let mut selected = Vec::new();
+        if cast_mode == "EMERGE" {
+            for node in self.cost_nodes(req, costs.alternative) {
+                if let CostAST::Sacrifice { selector, .. } = node {
+                    selected.push((selector, true));
+                }
+            }
+        }
+        if !costs.additional.is_empty() {
+            let rules = self.additional_rules(req);
+            for &index in &costs.additional {
+                if let Some(rule) = additional_at(&rules, index as usize)
+                    && rule.params.get("keyword").is_some_and(|v| v == "OFFERING")
+                    && let Some([CostAST::Sacrifice { selector, .. }]) = rule.cost.as_deref()
+                {
+                    selected.push((selector.clone(), false));
+                }
+            }
+        }
+
+        selected
+    }
+    pub(super) fn has_offering(&self, req: &CastRequest) -> bool {
+        self.additional_rules(req).iter().any(|r|
+            r.params.get("keyword").is_some_and(|v|v=="OFFERING") &&
+            matches!(r.cost.as_deref(),Some([CostAST::Sacrifice{selector,..}]) if !self.eligible(req.caster,req.object,&CostAction::Sacrifice,Some(selector)).is_empty()))
+    }
+    fn sacrifice_pick(
+        &self,
+        object: ObjectId,
+        selector: ObjectSelectorAST,
+        emerge: bool,
+    ) -> Sacrifice {
+        let reduction = self.object(object).and_then(|o| {
+            if emerge {
+                fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{}}}", o.mana_value.max(0)))
+                    .ok()
+            } else {
+                o.characteristics.mana_cost
+            }
+        });
+        Sacrifice {
+            object,
+            selector,
+            reduction,
+        }
+    }
+    pub(super) fn announce_sacrifices(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        req: &CastRequest,
+        source: ObjectId,
+        costs: &CostChoice,
+    ) -> Result<(), Interrupt> {
+        use crate::choice::*;
+        let mut picks: Vec<Sacrifice> = vec![];
+        for (selector, emerge) in self.sacrifices_for(req, costs) {
+            let mut candidates =
+                self.eligible(req.caster, source, &CostAction::Sacrifice, Some(&selector));
+            candidates.retain(|id| !picks.iter().any(|pick| pick.object == *id));
+            let Some(&first) = candidates.first() else {
+                return Err(failure("no eligible sacrifice".into()));
+            };
+            let object = if candidates.len() == 1 {
+                first
+            } else {
+                let request = PendingChoiceRequest {
+                    request_id: ctx.next_request_id(),
+                    chooser: req.caster,
+                    choice_type: ChoiceType::SelectObjectsFromZone,
+                    reason: ChoiceReason {
+                        cr: "CR 601.2b".into(),
+                        source: Some(source),
+                    },
+                    min: 1,
+                    max: 1,
+                    hidden: false,
+                    reveal_to: vec![],
+                    default_on_timeout: ChoiceResponse::SubmitObjectSelection {
+                        objects: vec![first],
+                    },
+                    options: ChoiceOptions::Validator(ValidatorContract {
+                        min: 1,
+                        max: 1,
+                        rule: ValidatorRule::Payload,
+                    }),
+                    payload: ChoicePayload::SelectObjectsFromZone { candidates },
+                };
+                let answer = ctx.ask(request.clone())?;
+                request.validate(&answer).map_err(failure)?;
+                let ChoiceResponse::SubmitObjectSelection { objects } = answer else {
+                    return Err(failure("expected sacrifice selection".into()));
+                };
+                objects[0]
+            };
+            picks.push(self.sacrifice_pick(object, selector, emerge));
+        }
+        if !picks.is_empty() {
+            self.play.announced_sacrifices.insert(source, picks);
+        }
+        Ok(())
+    }
+    fn apply_sacrifice_reduction(stages: &mut CostStages, player: PlayerId, pick: &Sacrifice) {
+        let Some(mana) = pick.reduction.clone() else {
+            return;
+        };
+        let mut modification = RuleModification::new(RuleKind::CostReduction);
+        modification.cost = Some(vec![CostAST::PayMana { mana }]);
+        stages.reductions.push(crate::layers::RuleEntry {
+            id: fineprint_base::ids::EffectId::new(u64::MAX - stages.reductions.len() as u64),
+            controller: player,
+            players: [player].into(),
+            source: Some(pick.object),
+            timestamp: fineprint_base::ids::Timestamp::new(pick.object.get()),
+            modification,
+        });
+    }
     // CR 601.2b, 118.8a, 118.9a. Read the same generic rules emitted by keyword expansion.
     pub(super) fn cost_rules(&self, id: ObjectId, index: u32) -> Vec<RuleModification> {
         let mut out = vec![];
@@ -385,7 +517,9 @@ impl World {
                     std::iter::once(None).chain(spec.harmonize_candidates.iter().copied().map(Some))
                 {
                     proposal.costs.harmonize = harmonize;
-                    if self.affordable_proposal(req, &stages, &mut proposal) {
+                    if self.affordable_proposal(req, &stages, &mut proposal)
+                        || self.affordable_sacrifice(req, &stages, &proposal, &spec)
+                    {
                         return true;
                     }
                 }
@@ -444,7 +578,48 @@ impl World {
                 modification,
             });
         }
+        if let Some(picks) = self.play.announced_sacrifices.get(&source) {
+            for pick in picks {
+                Self::apply_sacrifice_reduction(&mut stages, req.caster, pick);
+            }
+        }
         stages
+    }
+    fn affordable_sacrifice(
+        &self,
+        req: &CastRequest,
+        stages: &CostStages,
+        proposal: &Proposal,
+        spec: &CostSpec,
+    ) -> bool {
+        // Use one real, eligible sacrifice for each probe. Preview never
+        // commits the choice or combines reductions from different candidates.
+        let emerge = matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="EMERGE");
+        let offering = spec
+            .additional_costs
+            .iter()
+            .enumerate()
+            .filter_map(|(i, key)| (key == "OFFERING").then_some(Some(i as u32)));
+        for index in emerge.then_some(None).into_iter().chain(offering) {
+            let mut probe = proposal.clone();
+            probe.costs.additional.extend(index);
+            for (selector, by_value) in self.sacrifices_for(req, &probe.costs) {
+                for id in self.eligible(
+                    req.caster,
+                    req.object,
+                    &CostAction::Sacrifice,
+                    Some(&selector),
+                ) {
+                    let pick = self.sacrifice_pick(id, selector.clone(), by_value);
+                    let mut adjusted = stages.clone();
+                    Self::apply_sacrifice_reduction(&mut adjusted, req.caster, &pick);
+                    if self.affordable_proposal(req, &adjusted, &mut probe) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
     fn affordable_proposal(
         &self,
@@ -915,6 +1090,13 @@ impl PayState for World {
         let sneak = matches!(action, CostAction::ReturnToHand) && self.play.sneak.contains_key(&id);
         if sneak {
             candidates.retain(|&attacker| self.sneak_target(attacker).is_some());
+        }
+        if matches!(action, CostAction::Sacrifice)
+            && let Some(picks) = self.play.announced_sacrifices.get_mut(&id)
+            && let Some(index) = picks.iter().position(|pick| &pick.selector == selector)
+        {
+            let pick = picks.remove(index);
+            candidates.retain(|&id| id == pick.object);
         }
         candidates.sort();
         candidates.dedup();

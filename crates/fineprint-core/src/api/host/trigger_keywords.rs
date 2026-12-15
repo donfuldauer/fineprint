@@ -512,6 +512,56 @@ mod tests {
         w.apply_damaged_counters(&before).expect("results");
     }
     #[test]
+    fn req_dsl_014_sacrifice_announced_before_payment() {
+        for keyword in ["EMERGE", "OFFERING"] {
+            let (mut w, id) = world(0, 1);
+            let spell = w.zones.contents(ZoneId::Hand(P1))[0];
+            let card = w.zones.object(id).expect("object").card;
+            let f = &mut Arc::make_mut(&mut w.defs)
+                .get_mut(&card)
+                .expect("face")
+                .faces[0];
+            f.card_types = vec!["Creature".into()];
+            f.mana_cost = Some(fineprint_dsl::mana::ManaCostDSL::parse("{2}{B}").expect("cost"));
+            let mut costs = CostChoice::default();
+            let (mode, params) = if keyword == "EMERGE" {
+                costs.alternative = Some(0);
+                ("EMERGE", json!({"cost":{"cost":"PAY_MANA","mana":"{3}"}}))
+            } else {
+                costs.additional.push(0);
+                ("NORMAL", json!({"quality":{"pred":"IS_CREATURE"}}))
+            };
+            grant(&mut w, spell, keyword, params);
+            let req = CastRequest {
+                caster: P1,
+                object: spell,
+                kind: CastKind::Spell {
+                    face_index: 0,
+                    cast_mode: mode.into(),
+                },
+            };
+            with_choices(w, |w, c| {
+                w.announce_sacrifices(c, &req, spell, &costs)
+                    .expect("announce");
+                assert!(w.permanents.get(id).is_some());
+                let stages = w.spell_stages(&req, spell);
+                assert_eq!(stages.reductions.len(), 1);
+                let fineprint_dsl::ability::CostAST::PayMana { mana } = &stages.reductions[0]
+                    .modification
+                    .cost
+                    .as_ref()
+                    .expect("mana")[0]
+                else {
+                    panic!("mana")
+                };
+                assert_eq!(
+                    mana.to_string(),
+                    if keyword == "EMERGE" { "{3}" } else { "{2}{B}" }
+                );
+            });
+        }
+    }
+    #[test]
     fn req_dsl_014_sneak_remembers_only_unblocked_attack_target() {
         use crate::permanent::{AttackState, AttackTarget};
         let (mut w, id) = world(0, 0);
