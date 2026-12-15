@@ -80,12 +80,23 @@ pub(super) fn ask(
     payload: ChoicePayload,
     default: ChoiceResponse,
 ) -> Result<ChoiceResponse, Interrupt> {
+    ask_with_reason(c, p, source, payload, default, "CR 616.1")
+}
+
+fn ask_with_reason(
+    c: &mut ChoiceContext<'_>,
+    p: PlayerId,
+    source: ObjectId,
+    payload: ChoicePayload,
+    default: ChoiceResponse,
+    cr: &str,
+) -> Result<ChoiceResponse, Interrupt> {
     c.ask(PendingChoiceRequest {
         request_id: c.next_request_id(),
         chooser: p,
         choice_type: default.choice_type(),
         reason: ChoiceReason {
-            cr: "CR 616.1".into(),
+            cr: cr.into(),
             source: Some(source),
         },
         min: 1,
@@ -1095,13 +1106,26 @@ impl World {
                 .get_mut_or_default(id)
                 .set_choice(&key, crate::memory::ChoiceValue::Number(n));
         }
-        // CR 306.5b. Use the resulting face, including any as-enters copy.
-        let loyalty = crate::interp::InterpEnv::object(self, id)
-            .and_then(|o| o.characteristics.loyalty)
-            .map(|n| n.saturating_sub(plan.loyalty_reduction))
-            .filter(|&n| n > 0)
-            .map(|n| ("loyalty".to_owned(), n));
-        for (kind, amount) in plan.counters.into_iter().chain(loyalty) {
+        // CR 306.5b, CR 310.4b, CR 614.12. The resulting face (including
+        // any as-enters copy) supplies printed values, not current counters.
+        let mut counters = plan.counters;
+        if let Some(view) = crate::interp::InterpEnv::object(self, id) {
+            let face = view.characteristics;
+            if face.card_types.contains("Planeswalker")
+                && let Some(n) = face.loyalty
+                && n > plan.loyalty_reduction
+            {
+                counters.push(("loyalty".into(), n.saturating_sub(plan.loyalty_reduction)));
+            }
+            if face.card_types.contains("Battle") {
+                let controller = view.controller.unwrap_or(view.owner);
+                self.choose_entry_protector(c, id, controller, face.subtypes.contains("Siege"))?;
+                if let Some(n) = face.defense.filter(|&n| n > 0) {
+                    counters.push(("defense".into(), n));
+                }
+            }
+        }
+        for (kind, amount) in counters {
             self.emit(
                 c,
                 EventBatch::from_events(vec![GameEvent::AddCounters {
@@ -1111,6 +1135,52 @@ impl World {
                 }]),
             )?;
         }
+        Ok(())
+    }
+    // CR 310.9a, CR 310.12a. Bind the protector to the new identity
+    // before entry observers run. CR 310.11 handles no legal protector.
+    fn choose_entry_protector(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        id: ObjectId,
+        controller: PlayerId,
+        siege: bool,
+    ) -> Result<(), Interrupt> {
+        let players: Vec<_> = self
+            .game
+            .turn_order()
+            .iter()
+            .copied()
+            .filter(|&p| {
+                self.influence(controller, p)
+                    && self.sba_env.can_be_protector(id, p)
+                    && if siege {
+                        crate::casting::CastState::are_opponents(self, controller, p)
+                    } else {
+                        p == controller
+                    }
+            })
+            .collect();
+        let player = match players.as_slice() {
+            [] => return Ok(()),
+            [only] => *only,
+            [first, ..] => {
+                let default = ChoiceResponse::SubmitPlayer { player: *first };
+                let ChoiceResponse::SubmitPlayer { player } = ask_with_reason(
+                    c,
+                    controller,
+                    id,
+                    ChoicePayload::ChoosePlayer { players },
+                    default,
+                    "CR 310.12a",
+                )?
+                else {
+                    return Err(failure("expected battle protector".into()));
+                };
+                player
+            }
+        };
+        self.sba_env.set_battle_protector(id, player);
         Ok(())
     }
 }
@@ -1149,6 +1219,80 @@ mod entry_tests {
             "effect":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}}]
         }))
         .unwrap()
+    }
+    // REQ-EVENT-001, REQ-EVENT-002, REQ-SBA-001, REQ-ING-010.
+    // CR 310.4b, CR 310.9a, CR 310.12a, CR 614.1c.
+    #[test]
+    fn req_event_002_battle_before_entry_trigger() {
+        for (siege, protector, multiplier) in [(false, P1, 1), (true, P2, 1), (true, P2, 2)] {
+            let (mut w, _) = world(2, 1);
+            let id = GameStartHost::hand(&w, P1)[0];
+            let f = face(&mut w, id);
+            f.card_types = vec!["Battle".into()];
+            f.subtypes = if siege { vec!["Siege".into()] } else { vec![] };
+            f.defense = Some(3);
+            f.abilities = vec![watcher("defense")];
+            if multiplier > 1 {
+                f.abilities.push(
+                    serde_json::from_value(json!({
+                        "abilityId":"double","kind":"REPLACEMENT",
+                        "match":{"event":"COUNTERS_PUT","affected":{"ref":"SELF"}},
+                        "replaceWith":[{"op":"MODIFY_EVENT","set":{"multiply":multiplier}}]
+                    }))
+                    .unwrap(),
+                );
+            }
+            let spell = announce(&mut w, id);
+            let card = w.zones.object(spell).unwrap().card;
+            with_choices(w, |w, c| {
+                w.resolve_top(c).unwrap();
+                let new = w.zones.object_of_card(card).unwrap();
+                assert_eq!(w.sba_env.battle_protector(new), Some(protector));
+                assert_eq!(w.events.markers().counter(new, "defense"), 3 * multiplier);
+                assert_eq!(w.play.waiting.len(), 1);
+                assert_eq!(w.play.waiting[0].0.source, Some(new));
+            });
+        }
+    }
+    // REQ-SBA-001, REQ-EVENT-001. CR 310.12a, CR 310.11.
+    #[test]
+    fn req_event_001_siege_protector_excludes_allies_and_prohibited_players() {
+        let (mut w, battle) = world(0, 0);
+        w.game.add_player(30).unwrap();
+        w.game.add_player(30).unwrap();
+        w.format = Arc::new(crate::format::thg::preset());
+        crate::format::thg::install(&mut w.game);
+        let third = PlayerId::new(3);
+        let fourth = PlayerId::new(4);
+        let mut session = ChoiceSession::start(w.clone(), move |w, c| {
+            w.choose_entry_protector(c, battle, P1, true)
+        })
+        .unwrap();
+        let request = session.pending().unwrap();
+        assert_eq!(request.chooser, P1);
+        assert_eq!(
+            request.payload,
+            ChoicePayload::ChoosePlayer {
+                players: vec![third, fourth]
+            }
+        );
+        session
+            .submit(
+                request.request_id,
+                ChoiceResponse::SubmitPlayer { player: fourth },
+            )
+            .unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("extra choice")
+        };
+        assert_eq!(state.sba_env.battle_protector(battle), Some(fourth));
+        w.sba_env
+            .illegal_protectors
+            .extend([(battle, third), (battle, fourth)]);
+        with_choices(w, |w, c| {
+            w.choose_entry_protector(c, battle, P1, true).unwrap();
+            assert_eq!(w.sba_env.battle_protector(battle), None);
+        });
     }
     #[test]
     fn req_event_002_starting_loyalty_before_entry_trigger() {

@@ -265,6 +265,13 @@ impl ObjectWorld for Board<'_> {
                     .copied()
                     .unwrap_or_else(|| p.controller()),
             ),
+            // CR 108.4, 109.4, 309.4c. The dungeon is uncontrolled.
+            // Its owner controls its room abilities.
+            None if kind == ZoneKind::Command
+                && def.layout == fineprint_dsl::card::LayoutBehavior::Dungeon =>
+            {
+                None
+            }
             None if kind == ZoneKind::Command => self
                 .planar
                 .filter(|&(plane, _)| plane == id)
@@ -1487,18 +1494,24 @@ pub(super) fn write_tap(tap: &Tap, world: Option<World>) {
     *tap.lock().unwrap_or_else(PoisonError::into_inner) = world;
 }
 
+/// CR 733.2a. Initialize each top-level run, including replays and simulations.
+/// Nested decisions retain their own restrictions on shortcut proposals.
+pub(super) fn initialize_match_choices(w: &World, choices: &mut ChoiceContext<'_>) {
+    choices.supports_shortcuts = true;
+    if w.game.player_count() > 2 {
+        choices.departures.order = w.game.turn_order().to_vec();
+        choices.departures.losses = w.play.nested_departures.clone();
+        choices
+            .departures
+            .losses
+            .extend(w.play.departed.iter().map(|&p| (0, p)));
+    }
+}
+
 /// The match procedure: [`advance`], recording the live world in `tap` when it suspends.
 pub(super) fn procedure(tap: Tap) -> Procedure {
     Box::new(move |w: &mut World, choices: &mut ChoiceContext<'_>| {
-        choices.supports_shortcuts = true;
-        if w.game.player_count() > 2 {
-            choices.departures.order = w.game.turn_order().to_vec();
-            choices.departures.losses = w.play.nested_departures.clone();
-            choices
-                .departures
-                .losses
-                .extend(w.play.departed.iter().map(|&p| (0, p)));
-        }
+        initialize_match_choices(w, choices);
         // CR 730.2. A checkpoint is local to this execution, never shared
         // with a replay, a rejected submission or a fork of the session.
         w.play.child_checkpoint =
