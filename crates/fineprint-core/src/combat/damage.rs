@@ -51,7 +51,8 @@
 //!
 //! Each creature's damage (CR 510.1a-d, 702.19b-f):
 //!
-//! - An unblocked attacker assigns everything to what it attacks: [`Attacked::Player`],
+//! - Except for trample over planeswalkers (CR 702.19c), an unblocked attacker assigns
+//!   everything to what it attacks: [`Attacked::Player`],
 //!   [`Attacked::Planeswalker`] or [`Attacked::Battle`]; nothing when it attacks
 //!   [`Attacked::Nothing`] or [`Attacked::RemovedPlaneswalker`] (CR 510.1b, 506.4c), except a
 //!   creature with trample over planeswalkers attacking a removed planeswalker, which assigns
