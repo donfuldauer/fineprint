@@ -468,6 +468,9 @@ impl StateSandboxHost {
                     return Err(rejected(format!("unknown permanent {}", object.get())));
                 }
                 for m in mutations {
+                    if self.state.components.permanents.get(*object).is_none() {
+                        return Err(rejected("permanent consumed by an earlier mutation"));
+                    }
                     self.mutate_permanent(*object, m)?;
                 }
                 Ok(SandboxApplied::default())
@@ -755,7 +758,7 @@ impl StateSandboxHost {
     }
 
     /// Sets the damage marked on `id`. More damage is marked with one non-combat, sourceless
-    /// damage event. A decrease clears the markers and replays the positive amounts.
+    /// damage event. A decrease edits only the target marker.
     /// Keep the same batch log for sandbox replay. A raw edit also permits a mark on
     /// a noncreature, even though ordinary damage events only mark creatures.
     fn set_damage(&mut self, id: ObjectId, amount: i64) -> Result<(), SandboxError> {
@@ -782,27 +785,11 @@ impl StateSandboxHost {
                 .set_damage(id, amount);
             return Ok(());
         }
-        let c = &mut self.state.components;
-        let mut marks = Vec::new();
-        for other in c.permanents.ids() {
-            let d = if other == id {
-                amount
-            } else {
-                c.events.markers().damage(other)
-            };
-            if d > 0 {
-                marks.push((other, d));
-            }
-        }
-        c.events.markers_mut().clear_all_damage();
-        let events = marks.iter().map(|&(other, d)| mark(other, d)).collect();
-        self.run_events(events, false)?;
-        for (other, d) in marks {
-            self.state
-                .components
-                .events
-                .markers_mut()
-                .set_damage(other, d);
+        let markers = self.state.components.events.markers_mut();
+        if amount == 0 {
+            markers.heal(id);
+        } else {
+            markers.set_damage(id, amount);
         }
         Ok(())
     }

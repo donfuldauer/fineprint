@@ -10,9 +10,7 @@ use super::{
     AnswerWire, ApiError, ChoiceResponse, ExecutedEvent, PendingChoiceRequest, RequestId, Session,
     StepResult,
 };
-use crate::choice::{
-    ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceType, ValidatorContract, ValidatorRule,
-};
+use crate::choice::{ChoiceOption, ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceType};
 use crate::loops::{
     RoundStatus, ShortcutCursor, ShortcutItem, ShortcutResponse, ShortcutRound, ShortcutStep,
     propose_shortcut,
@@ -32,9 +30,22 @@ impl Session {
             if let ChoicePayload::ShortcutResponse { sequence } = &mut payload {
                 sequence.truncate(usize::try_from(round.current_end()).ok()?);
             }
+            // CR 733.2b. Only offer earlier choices made by this responder.
+            // Accept remains available even for an empty prefix.
+            let chooser = round.next_responder()?;
+            let mut options = vec![ChoiceOption::Yes];
+            let mut default_on_timeout = ChoiceResponse::Accept;
+            for at_index in 0..round.current_end() {
+                if round.proposal().step_at(at_index)?.player == chooser {
+                    if options.len() == 1 {
+                        default_on_timeout = ChoiceResponse::Shorten { at_index };
+                    }
+                    options.push(ChoiceOption::Number(i64::try_from(at_index).ok()?));
+                }
+            }
             return Some(PendingChoiceRequest {
                 request_id,
-                chooser: round.next_responder()?,
+                chooser,
                 choice_type: ChoiceType::ShortcutResponse,
                 reason: ChoiceReason {
                     cr: "CR 733.2b".into(),
@@ -44,17 +55,8 @@ impl Session {
                 max: 1,
                 hidden: false,
                 reveal_to: round.turn_order().to_vec(),
-                // CR 733.2b: no earlier endpoint exists once shortened to zero.
-                default_on_timeout: if round.current_end() == 0 {
-                    ChoiceResponse::Accept
-                } else {
-                    ChoiceResponse::Shorten { at_index: 0 }
-                },
-                options: ChoiceOptions::Validator(ValidatorContract {
-                    min: 1,
-                    max: 1,
-                    rule: ValidatorRule::Payload,
-                }),
+                default_on_timeout,
+                options: ChoiceOptions::Enumerated(options),
                 payload,
             });
         }
@@ -77,7 +79,7 @@ impl Session {
             actions,
         } = &mut request.payload
         {
-            *can_propose_shortcut = self.excluded.is_none();
+            *can_propose_shortcut &= self.excluded.is_none();
             if let Some(excluded) = &self.excluded {
                 if *excluded == ChoiceResponse::PassPriority {
                     if let Some(alternative) = actions.first() {
@@ -145,14 +147,18 @@ impl Session {
         request.validate(response).map_err(invalid)?;
         let round = ShortcutRound::new(proposal, turn_order).map_err(invalid)?;
         self.shortcut = Some(round);
-        self.shortcuts.push(ShortcutWire {
-            at: self.answers.len(),
-            player: player.get(),
-            sequence: sequence
-                .iter()
-                .map(|(p, a)| (p.get(), AnswerWire::from(a)))
-                .collect(),
-        });
+        self.shortcuts.push((
+            self.departures.len(),
+            ShortcutWire {
+                cancelled_by_departure: None,
+                at: self.answers.len(),
+                player: player.get(),
+                sequence: sequence
+                    .iter()
+                    .map(|(p, a)| (p.get(), AnswerWire::from(a)))
+                    .collect(),
+            },
+        ));
         self.delta = vec![OmniscientEvent::ChoiceMade { player }];
         Ok(self.result(Vec::new()))
     }

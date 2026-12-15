@@ -36,6 +36,7 @@ fn request(object: ObjectId, mode: &str) -> CastRequest {
     }
 }
 
+/// REQ-CAST-003. CR 707.10, 707.10c, 115.7f, 704.5e.
 #[test]
 fn req_cast_003_copy_choices_and_division_are_independent() {
     let (mut w, _, object) = setup("Instant");
@@ -92,6 +93,7 @@ fn req_cast_003_copy_choices_and_division_are_independent() {
     });
 }
 
+/// REQ-CAST-002. CR 702.103c, 702.103e, 702.26b, 707.10f.
 #[test]
 fn req_cast_002_bestow_copy_losing_target_becomes_unattached_token() {
     let (mut w, host, object) = setup("Creature");
@@ -131,6 +133,7 @@ fn aura(w: &mut World, object: ObjectId, selector: serde_json::Value) {
     }
     f.abilities.push(a);
 }
+/// REQ-CAST-002. CR 303.4a.
 #[test]
 fn req_cast_002_enchant_player_synthesizes_target() {
     let (mut w, _, object) = setup("Enchantment");
@@ -164,6 +167,7 @@ fn req_cast_002_enchant_player_synthesizes_target() {
         assert!(w.permanents.get(aura).is_some());
     });
 }
+/// REQ-CAST-002. CR 303.4f, 303.4g.
 #[test]
 fn req_cast_002_untargeted_aura_entry_requires_legal_host() {
     for legal in [false, true] {
@@ -197,6 +201,7 @@ fn req_cast_002_untargeted_aura_entry_requires_legal_host() {
         });
     }
 }
+/// REQ-SBA-001. CR 704.5e, 723.3c.
 #[test]
 fn req_sba_001_only_linked_prepared_copy_survives_in_exile() {
     let (mut w, source) = world(0, 0);
@@ -221,6 +226,7 @@ fn req_sba_001_only_linked_prepared_copy_survives_in_exile() {
     });
 }
 
+/// REQ-CAST-002. CR 608.2g, 118.9.
 #[test]
 fn req_cast_002_cast_from_replaces_printed_mana_and_pays_alt_cost() {
     use crate::choice::{ChoiceSession, Status};
@@ -259,6 +265,7 @@ fn req_cast_002_cast_from_replaces_printed_mana_and_pays_alt_cost() {
     }
 }
 
+/// REQ-CAST-003. CR 707.12, 704.5e.
 #[test]
 fn req_cast_003_cast_card_copy_retains_original_and_expires_after_resolution() {
     use crate::native::{NativeCall, NativeKey};
@@ -293,6 +300,7 @@ fn req_cast_003_cast_card_copy_retains_original_and_expires_after_resolution() {
     });
 }
 
+/// REQ-CAST-003. CR 707.10b.
 #[test]
 fn req_cast_003_ability_copy_keeps_the_source_when_control_changes() {
     use crate::resolve::StackEntry;
@@ -343,6 +351,7 @@ fn req_cast_003_ability_copy_keeps_the_source_when_control_changes() {
     });
 }
 
+/// REQ-CAST-002. CR 608.2g, 712.8b, 712.8c.
 #[test]
 fn req_cast_002_nested_cast_selects_a_legal_face() {
     use crate::choice::{ChoiceSession, Status};
@@ -374,6 +383,7 @@ fn req_cast_002_nested_cast_selects_a_legal_face() {
 
 /// REQ-CAST-003, REQ-API-002, REQ-CORE-004. Copies of hidden spells
 /// expose only the copiable profile, both on the stack and as tokens.
+/// CR 708.2, 702.37a, 702.168a, 707.10f, 708.5.
 #[test]
 fn req_cast_003_face_down_spell_copy_keeps_only_public_values() {
     use crate::interp::InterpEnv;

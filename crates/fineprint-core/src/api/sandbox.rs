@@ -27,16 +27,25 @@ impl RulesEngine {
             catalog.insert(card_def_id.clone(), def.clone());
             World::include_tokens(catalog, &self.cards);
         }
-        let mut step = s
-            .edit(request, json.clone())
-            .inspect_err(|_| s.origin.cards = cards)?;
+        let was_sandboxed = s.sandbox.sandboxed();
+        let mut step = s.edit(request, json.clone()).inspect_err(|_| {
+            s.origin.cards = cards;
+            if !was_sandboxed
+                && s.sandbox.sandboxed()
+                && let Some(journal) = &mut s.journal
+            {
+                journal.sandbox_latch_at = Some(journal.actions.len());
+            }
+        })?;
         step.domain_events = s.project_delta(id, Viewer::Spectator)?;
         let hash = s.checkpoint();
+        let trusted = s.match_checkpoint();
         if let Some(journal) = &mut s.journal {
             journal
                 .actions
                 .push(ReplayAction::Sandbox { request: json });
             journal.hashes.push(hash);
+            journal.match_hashes_v1.push(trusted);
         }
         Ok(step)
     }
@@ -124,7 +133,10 @@ impl Session {
                 ChoiceSession::start(anchor, procedure(Arc::clone(&tap))).map_err(rejected)?;
             match chunk.status() {
                 Status::Pending(r) => {
-                    fresh_tick = r.choice_type != req.choice_type;
+                    // A movement can interrupt another prompt of exactly
+                    // the same kind. Nested prompts are distinct decisions,
+                    // even if their text and chooser happen to be identical.
+                    fresh_tick = r != req || (movement && !fork::boundary(r));
                     next = read_tap(&tap).ok_or(ApiError::NoPendingChoice)?;
                     Some(chunk)
                 }
@@ -262,8 +274,87 @@ mod tests {
             life
         );
     }
+
+    /// REQ-API-005, REQ-NFR-006: a pool edit can leave the projection hash unchanged.
     #[test]
-    fn sandbox_independent_format_switches() {
+    fn req_api_005_trusted_pool_checkpoint() {
+        use crate::mana::{ManaType, ManaUnit};
+        let (mut e, id) = started(TimeoutPolicy::AutoPass, 45);
+        let edit = |color| {
+            request(SandboxCommand::MutatePlayer {
+                player: P1,
+                mutations: vec![PlayerMutation::SetManaPool(vec![ManaUnit::new(
+                    color,
+                    fineprint_base::ids::ObjectId::new(5),
+                )])],
+            })
+        };
+        let before = e.replay_checkpoint(id).unwrap().unwrap();
+        e.execute_sandbox_command(id, &edit(ManaType::Red)).unwrap();
+        let after = e.replay_checkpoint(id).unwrap().unwrap();
+        assert_ne!(before, after);
+        let save = e.serialize_state(id).unwrap();
+        let restored = e.deserialize_state(&save).unwrap();
+        assert_eq!(e.replay_checkpoint(restored).unwrap(), Some(after.clone()));
+        for viewer in [Viewer::Player(P1), Viewer::Player(P2), Viewer::Spectator] {
+            assert!(
+                !e.get_player_view(id, viewer)
+                    .unwrap()
+                    .to_json()
+                    .unwrap()
+                    .contains(&after)
+            );
+        }
+        let log = e.export_replay_log(id).unwrap();
+        assert_eq!(log.match_hashes_v1, [before, after]);
+        let mut log = ReplayLog::decode(&log.encode().unwrap()).unwrap();
+        RulesEngine::new()
+            .load_replay_log(&log, &defs(), None)
+            .unwrap();
+        let valid = log.actions[0].clone();
+        log.actions[0] = ReplayAction::Sandbox {
+            request: serde_json::to_string(&edit(ManaType::Green)).unwrap(),
+        };
+        assert!(
+            matches!(RulesEngine::new().load_replay_log(&log,&defs(),None),Err(ReplayError::Diverged{applied:1,expected,..}) if expected == log.match_hashes_v1[1])
+        );
+        log.actions[0] = valid;
+        log.match_hashes_v1.pop();
+        assert!(log.encode().is_err());
+        log.match_hashes_v1.clear();
+        let legacy = ReplayLog::decode(&log.encode().unwrap()).unwrap();
+        assert!(legacy.match_hashes_v1.is_empty());
+        RulesEngine::new()
+            .load_replay_log(&legacy, &defs(), None)
+            .unwrap();
+    }
+
+    /// REQ-CORE-006, REQ-NFR-006: a hidden library reorder changes the trusted
+    /// checkpoint without adding a library-order oracle to player views.
+    #[test]
+    fn req_nfr_006_trusted_library_checkpoint() {
+        use crate::zones::{MoveRequest, Position, ZoneKind};
+        let (mut e, id) = started(TimeoutPolicy::AutoPass, 45);
+        let before = e.replay_checkpoint(id).unwrap().unwrap();
+        let public = e.get_player_view(id, Viewer::Spectator).unwrap();
+        let w = &mut e.session_mut(id).unwrap().live;
+        let top = w.zones.contents(ZoneId::Library(P1))[0];
+        w.zones
+            .move_object(
+                &mut w.ids,
+                top,
+                MoveRequest {
+                    position: Position::Bottom,
+                    ..MoveRequest::new(ZoneKind::Library)
+                },
+            )
+            .unwrap();
+        assert_ne!(w.zones.contents(ZoneId::Library(P1))[0], top);
+        assert_eq!(e.get_player_view(id, Viewer::Spectator).unwrap(), public);
+        assert_ne!(e.replay_checkpoint(id).unwrap().unwrap(), before);
+    }
+    #[test]
+    fn req_api_003_sandbox_independent_format_switches() {
         for free in [false, true] {
             for undo in [false, true] {
                 let mut engine = engine();
@@ -296,7 +387,7 @@ mod tests {
         }
     }
     #[test]
-    fn sandbox_history_round_trip_and_rewind() {
+    fn req_api_003_sandbox_history_round_trip_and_rewind() {
         let mut e = engine();
         let mut conf = config(TimeoutPolicy::AutoPass);
         conf.format.allow_engine_undo = true;
@@ -337,7 +428,7 @@ mod tests {
         );
     }
     #[test]
-    fn sandbox_replacement_and_bypass() {
+    fn req_api_003_sandbox_replacement_and_bypass() {
         let (mut e, id) = started(TimeoutPolicy::AutoPass, 23);
         play(&mut e, id, 2);
         e.execute_sandbox_command(
@@ -387,7 +478,7 @@ mod tests {
     }
 
     #[test]
-    fn sandbox_trigger_bypass_and_live_rules() {
+    fn req_api_003_sandbox_trigger_bypass_and_live_rules() {
         use crate::turn::HeartbeatHost;
         for bypass in [false, true] {
             let (mut e, id) = started(TimeoutPolicy::AutoPass, 23);
@@ -519,6 +610,122 @@ mod tests {
                 e.get_pending_choice(session).unwrap().unwrap().choice_type,
                 ChoiceType::PriorityAction
             );
+        }
+    }
+
+    // REQ-API-003, REQ-EVENT-001. CR 400.5, 608.2c.
+    #[test]
+    fn req_api_003_sandbox_stack_edits_resolve_in_order() {
+        let (mut e, id) = started(TimeoutPolicy::AutoPass, 23);
+        play(&mut e, id, 2);
+        e.execute_sandbox_command(
+            id,
+            &request(SandboxCommand::SpawnCard {
+                card_def_id: GREEN.into(),
+                zone: ZoneId::Stack,
+                position: Position::Bottom,
+                owner: P1,
+                controller: P2,
+                face_down: false,
+            }),
+        )
+        .unwrap();
+        let object = e.session(id).unwrap().live.zones.contents(ZoneId::Hand(P1))[0];
+        e.execute_sandbox_command(
+            id,
+            &request(SandboxCommand::MoveObject {
+                object,
+                to: ZoneId::Stack,
+                position: Position::Top,
+                bypass_replacements: true,
+                bypass_triggers: true,
+            }),
+        )
+        .unwrap();
+        let w = &e.session(id).unwrap().live;
+        assert_eq!(w.stack_entries().len(), 2);
+        assert_eq!(w.stack_entries()[0].controller, P2);
+        assert_eq!(w.stack_entries()[1].controller, P1);
+        assert_eq!(
+            w.zones.contents(ZoneId::Stack),
+            [w.stack_entries()[1].id, w.stack_entries()[0].id]
+        );
+        let bytes = e.serialize_state(id).unwrap();
+        let copy = e.deserialize_state(&bytes).unwrap();
+        assert_eq!(play(&mut e, id, 4), play(&mut e, copy, 4));
+        let w = &e.session(id).unwrap().live;
+        assert!(w.stack_entries().is_empty());
+        assert_eq!(w.zones.contents(ZoneId::Battlefield).len(), 2);
+    }
+
+    // REQ-API-003. CR 616.1. Distinct replacements can have identical prompt types.
+    #[test]
+    fn req_api_003_sandbox_nested_optional_rewind() {
+        let mut e = engine();
+        let mut cfg = config(TimeoutPolicy::AutoPass);
+        cfg.format.allow_engine_undo = true;
+        let id = e.create_match(cfg, 23).unwrap();
+        play(&mut e, id, 2);
+        let mut objects = Vec::new();
+        for owner in [P1, P2] {
+            e.execute_sandbox_command(
+                id,
+                &request(SandboxCommand::SpawnCard {
+                    card_def_id: GREEN.into(),
+                    zone: ZoneId::Battlefield,
+                    position: Position::Bottom,
+                    owner,
+                    controller: owner,
+                    face_down: false,
+                }),
+            )
+            .unwrap();
+            let object = *e
+                .session(id)
+                .unwrap()
+                .live
+                .zones
+                .contents(ZoneId::Battlefield)
+                .last()
+                .unwrap();
+            objects.push((object, owner));
+            e.execute_sandbox_command(id,&request(SandboxCommand::InjectReplacementEffect{
+                node:serde_json::json!({
+                    "abilityId":"optional","kind":"REPLACEMENT","optional":true,
+                    "match":{"event":"ZONE_CHANGE","affected":{"ref":"SELF"},"filters":{"to":"GRAVEYARD"}},
+                    "replaceWith":[{"op":"SKIP"}]
+                }),controller:owner,source:Some(object)
+            })).unwrap();
+        }
+        for (object, owner) in objects {
+            e.execute_sandbox_command(
+                id,
+                &request(SandboxCommand::MoveObject {
+                    object,
+                    to: ZoneId::Graveyard(owner),
+                    position: Position::Top,
+                    bypass_replacements: false,
+                    bypass_triggers: false,
+                }),
+            )
+            .unwrap();
+            let q = e.get_pending_choice(id).unwrap().unwrap();
+            assert_eq!(q.choice_type, ChoiceType::ChooseOptionalTrigger);
+            assert_eq!(q.chooser, owner);
+        }
+        let bytes = e.serialize_state(id).unwrap();
+        let copy = e.deserialize_state(&bytes).unwrap();
+        for session in [id, copy] {
+            let q = e
+                .execute_sandbox_command(
+                    session,
+                    &request(SandboxCommand::RewindToSnapshot { ticks: 1 }),
+                )
+                .unwrap()
+                .pending
+                .unwrap();
+            assert_eq!(q.choice_type, ChoiceType::ChooseOptionalTrigger);
+            assert_eq!(q.chooser, P1);
         }
     }
 }

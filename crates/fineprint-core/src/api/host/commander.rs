@@ -152,7 +152,11 @@ impl World {
         id: ObjectId,
         to: ZoneKind,
     ) -> Result<(), Interrupt> {
-        if !matches!(to, ZoneKind::Hand | ZoneKind::Library) || !self.is_commander(id) {
+        // Oathbreaker 906.10. Each merged leader has its own replacement.
+        let eligible = matches!(to, ZoneKind::Hand | ZoneKind::Library)
+            || community::active(&self.format)
+                && matches!(to, ZoneKind::Graveyard | ZoneKind::Exile);
+        if !eligible || !self.is_commander(id) {
             return Ok(());
         }
         let parts = self.parts(id);
@@ -519,6 +523,7 @@ mod tests {
     }
 
     #[test]
+    // CR 704.6c.
     fn req_fmt_002_003_command_damage() {
         let (mut w, id) = world(2, 0);
         let card = w.zones.object(id).unwrap().card;
@@ -536,7 +541,7 @@ mod tests {
                     combat,
                 })
                 .unwrap();
-                w.apply_damaged_counters(&old).unwrap();
+                w.apply_damage_results(&old, c).unwrap();
                 assert_eq!(w.play.command.damage.contains_key(&P2), combat);
             }
             assert_eq!(w.play.command.damage[&P2][&card], 21);
@@ -631,6 +636,63 @@ mod tests {
                         kind
                     }
                 );
+            }
+        }
+    }
+
+    // REQ-FMT-005. Oathbreaker 906.10, CR 731.3.
+    #[test]
+    fn req_fmt_005_component_replacement() {
+        use crate::effects::EffectHost;
+        for destination in [ZoneKind::Exile, ZoneKind::Graveyard] {
+            for first in [true, false] {
+                let (mut w, id) = world(2, 1);
+                let other = w.zones.contents(ZoneId::Hand(P1))[0];
+                let a = w.zones.object(id).unwrap().card;
+                let b = w.zones.object(other).unwrap().card;
+                w.zones.fold_component(other).unwrap();
+                w.permanents.get_mut(id).unwrap().components = vec![a, b];
+                let leader = if first { a } else { b };
+                w.play.command.leaders.insert(leader, P1);
+                w.format = Arc::new(community::oathbreaker());
+                for answer in [ChoiceResponse::Yes, ChoiceResponse::No] {
+                    let session = ChoiceSession::replay(
+                        w.clone(),
+                        |w: &mut World, c: &mut ChoiceContext<'_>| {
+                            w.emit(
+                                c,
+                                EventBatch::from_events(vec![GameEvent::ZoneChange {
+                                    object: id,
+                                    request: MoveRequest::new(destination),
+                                    cause: ZoneChangeCause::Other,
+                                }]),
+                            )?;
+                            Ok::<_, Interrupt>(())
+                        },
+                        std::slice::from_ref(&answer),
+                    )
+                    .unwrap();
+                    let Status::Done { state, .. } = session.status() else {
+                        panic!("extra choice")
+                    };
+                    assert!(state.permanents.get(id).is_none());
+                    for card in [a, b] {
+                        let zone = state
+                            .zones
+                            .object(state.zones.object_of_card(card).unwrap())
+                            .unwrap()
+                            .zone
+                            .kind();
+                        assert_eq!(
+                            zone,
+                            if card == leader && answer == ChoiceResponse::Yes {
+                                ZoneKind::Command
+                            } else {
+                                destination
+                            }
+                        );
+                    }
+                }
             }
         }
     }

@@ -25,6 +25,7 @@ fn rules(w: &mut World, id: ObjectId, mut effects: Vec<Value>) {
     );
 }
 
+/// REQ-DSL-013, CR 101.2.
 #[test]
 fn req_dsl_013_step_mana_and_draw_limits_expire() {
     let (mut w, source) = world(4, 0);
@@ -65,6 +66,7 @@ fn req_dsl_013_step_mana_and_draw_limits_expire() {
     });
 }
 
+/// REQ-EVENT-001, CR 119.8, 120.3a, 120.4b, 120.4c, 120.4d, 101.2.
 #[test]
 fn req_event_001_damage_occurs_even_when_life_is_locked() {
     let (mut w, source) = world(2, 0);
@@ -105,6 +107,7 @@ fn req_event_001_damage_occurs_even_when_life_is_locked() {
     assert_eq!(w.game.player(P2).unwrap().life(), 18);
 }
 
+/// REQ-DSL-013, CR 101.2.
 #[test]
 fn req_dsl_013_loss_immunity_until_source_leaves() {
     let (mut w, source) = world(1, 0);
@@ -128,6 +131,7 @@ fn req_dsl_013_loss_immunity_until_source_leaves() {
     });
 }
 
+/// REQ-DSL-013, CR 702.184a, 702.184c.
 #[test]
 fn req_dsl_013_graveyard_payment_and_station() {
     use crate::interp::InterpEnv;
@@ -188,6 +192,7 @@ fn req_dsl_013_graveyard_payment_and_station() {
     assert_eq!(w.object(grave).unwrap().characteristics.abilities.len(), 1);
 }
 
+/// REQ-EVENT-001, CR 616.1e, 616.1f.
 #[test]
 fn req_event_001_order_then_accept_or_decline_counter_multipliers() {
     use crate::choice::{ChoiceSession, Status};
@@ -231,6 +236,7 @@ fn req_event_001_order_then_accept_or_decline_counter_multipliers() {
     }
 }
 
+/// REQ-EVENT-001, CR 118.11, 701.21a.
 #[test]
 fn req_event_001_optional_replacement_during_payment() {
     use crate::casting::CostAction;
@@ -264,6 +270,7 @@ fn req_event_001_optional_replacement_during_payment() {
     }
 }
 
+/// REQ-EVENT-001, CR 116.2a, 614.1c.
 #[test]
 fn req_event_001_land_play_applies_entry_replacement_once() {
     let (mut w, source) = world(1, 1);
@@ -297,6 +304,7 @@ fn req_event_001_land_play_applies_entry_replacement_once() {
 
 /// REQ-API-002, REQ-TEST-001. A replacement is a live seat decision while
 /// resolving a real spell, including after restoring the pending request.
+/// REQ-API-002, CR 614.1c.
 #[test]
 fn req_api_002_replay_optional_entry_at_either_seat() {
     use crate::api::{
@@ -376,4 +384,169 @@ fn req_api_002_replay_optional_entry_at_either_seat() {
         }
         assert!(cast && replaced);
     }
+}
+
+/// REQ-CORE-005. Expiration is part of a transaction even when both
+/// permissions currently allow exactly the same play.
+#[test]
+fn req_core_005_grant_digest_includes_expiry() {
+    use crate::effects::{ExpiryHook, PlayPermission};
+    use crate::txn::Transactional;
+    let (mut w, source) = world(1, 0);
+    let object = w
+        .move_card(
+            w.library(P1)[0],
+            ZoneKind::Exile,
+            None,
+            ZoneChangeCause::Exile,
+        )
+        .unwrap();
+    let before = w.state_hash();
+    w.play.hooks.grants.push((
+        PlayPermission {
+            object,
+            who: P1,
+            source: Some(source),
+            granted_by: P1,
+            also_as: None,
+        },
+        ExpiryHook::EndOfTurnCleanup,
+    ));
+    let temporary = w.state_hash();
+    assert_ne!(before, temporary);
+    w.play.hooks.grants[0].1 = ExpiryHook::Never;
+    assert_ne!(w.state_hash(), temporary);
+    assert_eq!(w.state_hash(), w.clone().state_hash());
+    w.play.hooks.grants.clear();
+    assert_eq!(w.state_hash(), before);
+}
+
+/// REQ-CAST-001, REQ-TURN-002. CR 302.6, 305.6, 702.10c. Both intrinsic
+/// and printed tap abilities use the current type, not the printed type.
+#[test]
+fn req_cast_001_animated_land_mana() {
+    use crate::layers::{Affected, ContinuousEffect, EffectOrigin, LayerModification};
+    let (mut w, id) = world(1, 0);
+    let card = w.zones.object(id).unwrap().card;
+    let f = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+    f.card_types = vec!["Land".into()];
+    f.subtypes = vec!["Forest".into()];
+    f.abilities = vec![serde_json::from_value(json!({
+        "kind":"ACTIVATED","abilityId":"tap","isManaAbility":true,
+        "cost":[{"cost":"TAP_SOURCE"}],
+        "effect":[{"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,"params":{"mana":"{U}"}}]
+    })).unwrap()];
+    w.permanents.set_tapped(id, false).unwrap();
+    assert_eq!(w.mana_abilities(P1).len(), 2);
+    let timestamp = w.game.stamp_resolved_effect().unwrap();
+    let effect = w
+        .game
+        .register_effect(
+            ContinuousEffect {
+                source: Some(id),
+                controller: P1,
+                timestamp,
+                origin: EffectOrigin::Resolved,
+                layer: fineprint_dsl::ability::Layer::L4,
+                is_cda: false,
+                affected: Affected::Objects([id].into()),
+                modification: LayerModification::AddTypes {
+                    card_types: ["Creature".into()].into(),
+                    supertypes: Default::default(),
+                    subtypes: Default::default(),
+                },
+            },
+            None,
+        )
+        .unwrap();
+    assert!(w.mana_abilities(P1).is_empty());
+    assert!(w.activate_mana_ability(P1, id, "intrinsic:Forest").is_err());
+    let mut quick = w.clone();
+    quick.grant_suspend_haste(id, P1).unwrap();
+    assert_eq!(quick.mana_abilities(P1).len(), 2);
+    w.game.remove_effect(effect);
+    assert_eq!(w.mana_abilities(P1).len(), 2);
+}
+
+/// REQ-TURN-002. CR 116.2a, 305.2a, 614.6, 712.9.
+#[test]
+fn req_turn_002_land_play_requires_entry() {
+    for op in [
+        json!({"op":"SKIP"}),
+        json!({"op":"MODIFY_EVENT","set":{"to":"EXILE"}}),
+    ] {
+        let (mut w, source) = world(1, 1);
+        let land = TurnHost::hand(&w, P1)[0];
+        let card = w.zones.object(land).unwrap().card;
+        let def = Arc::make_mut(&mut w.defs).get_mut(&card).unwrap();
+        def.layout = fineprint_dsl::card::LayoutBehavior::DfcModal;
+        let mut back = def.faces[0].clone();
+        back.face_kind = fineprint_dsl::card::FaceKind::Back;
+        back.name = "test.back_land".into();
+        back.card_types = vec!["Land".into()];
+        def.faces.push(back);
+        let fineprint_dsl::ability::AbilityAST::Replacement(replacement)=serde_json::from_value(json!({
+            "kind":"REPLACEMENT","abilityId":"replace",
+            "match":{"event":"ZONE_CHANGE","affected":{"zones":["HAND"]},"filters":{"to":"BATTLEFIELD"}},
+            "replaceWith":[op]
+        })).unwrap() else {unreachable!()};
+        w.play.injected_replacements.push((source, P1, replacement));
+        with_choices(w, move |w, c| {
+            w.perform(
+                P1,
+                &ChoiceResponse::PlayLand {
+                    object: land,
+                    face_index: 1,
+                },
+                c,
+            )
+            .unwrap();
+            assert_eq!(w.play.play_back, None);
+            assert_eq!(w.play.lands.get(&P1).copied().unwrap_or_default(), 0);
+            let id = w.zones.object_of_card(card).unwrap();
+            assert_eq!(
+                w.zones.object(id).unwrap().zone,
+                if op["op"] == "SKIP" {
+                    ZoneId::Hand(P1)
+                } else {
+                    ZoneId::Exile
+                }
+            );
+        });
+    }
+}
+
+/// REQ-DSL-013, REQ-CAST-002. CR 702.184c, 608.2h. The substituted
+/// characteristic uses the tapped object's last battlefield snapshot.
+#[test]
+fn req_dsl_013_station_selector_uses_snapshot() {
+    let (mut w, source) = world(1, 1);
+    let hand = TurnHost::hand(&w, P1)[0];
+    let card = w.zones.object(hand).unwrap().card;
+    let f = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+    f.card_types = vec!["Creature".into()];
+    f.power = Some(ValueExpressionAST::Literal(1));
+    f.toughness = Some(ValueExpressionAST::Literal(5));
+    let tapped = w
+        .move_card(
+            hand,
+            ZoneKind::Battlefield,
+            Some(P1),
+            ZoneChangeCause::Other,
+        )
+        .unwrap();
+    rules(
+        &mut w,
+        source,
+        vec![
+            json!({"kind":"STATION_SUBSTITUTE","characteristic":"TOUGHNESS","creatures":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}}),
+        ],
+    );
+    assert_eq!(w.station_count(P1, tapped).unwrap(), 5);
+    w.move_card(tapped, ZoneKind::Exile, None, ZoneChangeCause::Exile)
+        .unwrap();
+    assert_eq!(w.station_count(P1, tapped).unwrap(), 5);
+    w.move_card(source, ZoneKind::Exile, None, ZoneChangeCause::Exile)
+        .unwrap();
+    assert_eq!(w.station_count(P1, tapped).unwrap(), 1);
 }

@@ -88,8 +88,17 @@ impl World {
                 }
             }
         }
+        if leaving.is_empty() && returning.is_empty() {
+            return Ok(());
+        }
+        // CR 702.26a: a single event, with one pre-event board for lookback.
+        let before = self.clone();
+        let mut events = Vec::new();
         for id in leaving.union(&indirect).copied() {
-            self.phase_out(id, indirect.contains(&id))?;
+            self.apply_phase_out(id, indirect.contains(&id), before.live_controller(id))?;
+            events.push(
+                TriggerEvent::new(vec![EventKind::PhasedOut]).with_object(Some(id), Some(id)),
+            );
         }
         for id in returning {
             self.permanents.set_phased_out(id, false).map_err(err)?;
@@ -97,7 +106,28 @@ impl World {
                 .clear_designation(id, "indirectPhasing")
                 .map_err(err)?;
             self.play.phased_under.remove(&id);
-            self.changed(EventKind::PhasedIn, id)?;
+            events
+                .push(TriggerEvent::new(vec![EventKind::PhasedIn]).with_object(Some(id), Some(id)));
+        }
+        self.observe(&before, &events)
+    }
+
+    // CR 702.26b, 702.26g. Defer detection until all statuses are updated.
+    fn apply_phase_out(
+        &mut self,
+        id: ObjectId,
+        indirect: bool,
+        controller: Option<PlayerId>,
+    ) -> Result<(), ChoiceError> {
+        if let Some(player) = controller {
+            self.play.phased_under.insert(id, player);
+        }
+        self.permanents.remove_from_combat(id).map_err(err)?;
+        self.permanents.set_phased_out(id, true).map_err(err)?;
+        if indirect {
+            self.permanents
+                .set_designation(id, "indirectPhasing", DesignationValue::Flag)
+                .map_err(err)?;
         }
         Ok(())
     }
@@ -300,17 +330,13 @@ impl StateHost for World {
         self.legal_attachment(id, target)
     }
     fn phase_out(&mut self, id: ObjectId, indirect: bool) -> Result<(), ChoiceError> {
-        if let Some(player) = self.live_controller(id) {
-            self.play.phased_under.insert(id, player);
-        }
-        self.permanents.remove_from_combat(id).map_err(err)?;
-        self.permanents.set_phased_out(id, true).map_err(err)?;
-        if indirect {
-            self.permanents
-                .set_designation(id, "indirectPhasing", DesignationValue::Flag)
-                .map_err(err)?;
-        }
-        self.changed(EventKind::PhasedOut, id)
+        let before = self.clone();
+        self.apply_phase_out(id, indirect, before.live_controller(id))?;
+        self.observe(
+            &before,
+            &[TriggerEvent::new(vec![EventKind::PhasedOut]).with_object(Some(id), Some(id))],
+        )
+        .map_err(err)
     }
     fn change_control(
         &mut self,
@@ -430,6 +456,13 @@ impl StateHost for World {
     }
     fn note_keyword_action(&mut self, action: KeywordAction) -> Result<(), ChoiceError> {
         let event = match action {
+            // CR 702.140d: observe the resulting creature after the merge.
+            KeywordAction::Mutated { object } => TriggerEvent::new(vec![EventKind::Mutated])
+                .with_player(
+                    self.live_controller(object)
+                        .ok_or_else(|| err("missing merged permanent"))?,
+                )
+                .with_object(Some(object), Some(object)),
             KeywordAction::Explored { object, controller } => {
                 TriggerEvent::new(vec![EventKind::Explore])
                     .with_player(controller)
@@ -663,5 +696,88 @@ impl World {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod transition_tests {
+    use super::*;
+    use crate::api::host::host_tests::world;
+    use crate::api::test_support::{P1, P2};
+    use crate::choice::{ChoiceSession, Status};
+    use crate::designations::DesignationHost;
+    use crate::events::ZoneChangeCause;
+    use serde_json::json;
+
+    fn listen(w: &mut World, id: ObjectId, event: &str) {
+        let card = w.zones.object(id).unwrap().card;
+        Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0].abilities =
+            vec![serde_json::from_value(json!({
+            "kind":"TRIGGERED","abilityId":"transition",
+            "trigger":{"mode":"EVENT","event":{"kind":event}},
+            "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]
+        })).unwrap()];
+    }
+
+    #[test]
+    // CR 702.26a, 603.10.
+    fn req_event_002_phasing_observes_complete_boards() {
+        let (mut w, observer) = world(1, 0);
+        let other = w
+            .move_card(
+                w.library(P1)[0],
+                ZoneKind::Battlefield,
+                Some(P1),
+                ZoneChangeCause::Other,
+            )
+            .unwrap();
+        listen(&mut w, observer, "PHASED_OUT");
+        w.phase_out(observer, false).unwrap();
+        assert_eq!(w.play.waiting.len(), 1);
+        w.phase_out(other, false).unwrap();
+        w.play.waiting.clear();
+        let last = observer.max(other);
+        listen(&mut w, last, "PHASED_IN");
+        w.phasing_step(P1).unwrap();
+        assert_eq!(w.play.waiting.len(), 2);
+    }
+
+    #[test]
+    // CR 702.140d.
+    fn req_event_002_mutation_after_merge() {
+        let (mut w, target) = world(1, 0);
+        listen(&mut w, target, "MUTATED");
+        let spell = w
+            .move_card(
+                w.library(P1)[0],
+                ZoneKind::Stack,
+                Some(P1),
+                ZoneChangeCause::Other,
+            )
+            .unwrap();
+        let session = ChoiceSession::replay(
+            w,
+            move |w: &mut World, c: &mut ChoiceContext<'_>| w.merge_spell(c, spell, target),
+            &[ChoiceResponse::No],
+        )
+        .unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("expected merge")
+        };
+        assert_eq!(state.play.waiting.len(), 1);
+        assert_eq!(state.play.waiting[0].0.source, Some(target));
+    }
+
+    #[test]
+    // CR 701.54a.
+    fn req_event_002_ring_bearer_control_change() {
+        let (mut w, id) = world(0, 0);
+        w.set_ring_bearer(P1, Some(id));
+        w.permanents.set_controller(id, P1, 1).unwrap();
+        assert_eq!(w.ring_bearer(P1), Some(id));
+        w.permanents.set_controller(id, P2, 1).unwrap();
+        assert_eq!(w.ring_bearer(P2), None);
+        w.permanents.set_controller(id, P1, 1).unwrap();
+        assert_eq!(w.ring_bearer(P1), None);
     }
 }

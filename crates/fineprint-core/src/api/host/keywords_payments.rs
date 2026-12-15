@@ -408,17 +408,21 @@ impl World {
         let ctx = super::environment::context(p, source);
         let mut remaining = cards.clone();
         loop {
+            // An earlier nested cast can change which remaining cards are legal.
+            let rules = self.live_rules()?;
             let candidates = remaining
                 .iter()
                 .copied()
                 .filter(|&id| {
-                    self.object(id).is_some_and(|o| {
-                        o.zone == Zone::Library && !o.characteristics.names.is_disjoint(&names)
-                    }) && (0..=1).any(|i| {
-                        self.face_at(id, i).is_some_and(|f| {
-                            !super::play::has_type(f, "Land") && self.spell_supported(p, id, f)
+                    crate::actions::cast_prohibition(&rules, p, Zone::Library, id).is_none()
+                        && self.object(id).is_some_and(|o| {
+                            o.zone == Zone::Library && !o.characteristics.names.is_disjoint(&names)
                         })
-                    })
+                        && (0..=1).any(|i| {
+                            self.face_at(id, i).is_some_and(|f| {
+                                !super::play::has_type(f, "Land") && self.spell_supported(p, id, f)
+                            })
+                        })
                 })
                 .collect();
             let pick = effects::choose_objects(
@@ -801,5 +805,42 @@ mod tests {
         };
         assert_eq!(state.library(P1), vec![cards[3], cards[2], cards[0]]);
         assert_eq!(state.play.stack.len(), 1);
+    }
+
+    /// REQ-DSL-014, REQ-CAST-001. CR 702.60a. A matching card prohibited
+    /// in the library is ordered with the remainder, never offered to cast.
+    #[test]
+    fn req_dsl_014_ripple_excludes_prohibited_casts() {
+        let (mut w, source) = world(2, 0);
+        begin(&mut w, Phase::PrecombatMain);
+        let cards = w.library(P1);
+        for &id in &cards {
+            let f = face(&mut w, id);
+            f.card_types = vec!["Instant".into()];
+            f.abilities.clear();
+        }
+        face(&mut w,source).abilities=vec![serde_json::from_value(serde_json::json!({
+            "kind":"STATIC","abilityId":"stop","effects":[
+                {"type":"RULE","kind":"PROHIBITION","players":{"ref":"CONTROLLER"},"action":"CAST","zone":"LIBRARY"}
+            ]
+        })).unwrap()];
+        let mut session = ChoiceSession::start(w, move |w, c| w.ripple(c, P1, source, 2)).unwrap();
+        let order = session.pending().unwrap();
+        assert_eq!(order.choice_type, ChoiceType::OrderCards);
+        session
+            .submit(
+                order.request_id,
+                ChoiceResponse::SubmitOrdering {
+                    top: vec![],
+                    bottom: vec![cards[1], cards[0]],
+                    graveyard: vec![],
+                },
+            )
+            .unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("order")
+        };
+        assert_eq!(state.library(P1), vec![cards[1], cards[0]]);
+        assert!(state.play.stack.is_empty());
     }
 }

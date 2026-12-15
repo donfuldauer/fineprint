@@ -237,6 +237,12 @@ impl ObjectWorld for Board<'_> {
         } else if def.layout == fineprint_dsl::card::LayoutBehavior::Attraction {
             // CR 718.1. A single printed face, including the face-up junkyard.
             crate::objects::Characteristics::from_face(def.faces.first()?, self.vocab?).ok()?
+        } else if def.layout == fineprint_dsl::card::LayoutBehavior::DfcToken
+            && permanent.is_some_and(|p| p.transformed && p.components.is_empty())
+        {
+            // CR 707.8a. Layer one must see the selected token face, even
+            // while computing the other face of a transforming copy.
+            crate::objects::Characteristics::from_face(def.faces.get(1)?, self.vocab?).ok()?
         } else if def.layout == fineprint_dsl::card::LayoutBehavior::Room {
             crate::api::room_base(
                 def,
@@ -306,6 +312,103 @@ impl Board<'_> {
             permanents: self.permanents,
             history: self.events.history(),
         }
+    }
+}
+
+impl World {
+    fn resolve_host_top(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<crate::resolve::ResolveOutcome, Interrupt> {
+        self.play.hooks.flow.begin_resolution();
+        let result = self.resolve_entry(choices);
+        self.play.hooks.flow.end_resolution();
+        result
+    }
+
+    fn resolve_entry(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<crate::resolve::ResolveOutcome, Interrupt> {
+        let top = self
+            .play
+            .stack
+            .last()
+            .ok_or_else(|| unsupported("no stack object"))?;
+        let controller = top.controller;
+        if self.game.player_count() > 2 {
+            choices.departures.controllers.insert(top.id, controller);
+        }
+        let trigger = match &top.kind {
+            crate::resolve::EntryKind::Triggered(t) => {
+                t.source.map(|id| (id, t.ability_id.clone()))
+            }
+            _ => None,
+        };
+        let entrant = match &top.kind {
+            crate::resolve::EntryKind::Spell(facts)
+                if facts.permanent.is_some()
+                    && !crate::resolve::recheck_targets(self, top).all_illegal() =>
+            {
+                self.zones.object(top.id).map(|r| (top.id, r.card))
+            }
+            _ => None,
+        };
+        if let Some((id, _)) = entrant {
+            self.play.entry = self.plan_entry(choices, id, controller)?;
+        }
+        if let Some(crate::resolve::EntryKind::Triggered(t)) =
+            self.play.stack.last().map(|e| &e.kind)
+            && matches!(t.origin, crate::triggers::TriggerOrigin::Sourceless(_))
+        {
+            self.resolve_designation(choices, &t.clone())?;
+        }
+        let outcome = if let Some((_, card)) = entrant {
+            let before = self.clone();
+            self.assemble_entry(&before, |w| {
+                let outcome = crate::resolve::resolve_top(w, choices)?;
+                let plan = std::mem::take(&mut w.play.entry);
+                if let Some(id) = w.zones.object_of_card(card)
+                    && w.permanents.get(id).is_some_and(|p| !p.status().face_down)
+                {
+                    w.complete_entry(choices, id, plan)?;
+                }
+                Ok(outcome)
+            })?
+        } else {
+            crate::resolve::resolve_top(self, choices)?
+        };
+        match outcome {
+            crate::resolve::ResolveOutcome::Resolved { object, .. } => {
+                self.publish(Domain::StackResolved { controller, object })
+            }
+            crate::resolve::ResolveOutcome::DidNotResolve { reason, .. } => {
+                use crate::resolve::NoResolveReason;
+                use crate::view::TriggerRemovedReason;
+                let reason = match reason {
+                    NoResolveReason::InterveningIfFalse => {
+                        Some(TriggerRemovedReason::InterveningIfFalse)
+                    }
+                    NoResolveReason::AllTargetsIllegal => {
+                        Some(TriggerRemovedReason::NoLegalTargets)
+                    }
+                    NoResolveReason::OptionalDeclined => None,
+                };
+                if let (Some((source, ability_id)), Some(reason)) = (trigger, reason) {
+                    self.publish(Domain::TriggerRemoved {
+                        controller,
+                        source,
+                        ability_id,
+                        reason,
+                    });
+                }
+            }
+            crate::resolve::ResolveOutcome::EmptyStack => {
+                return Err(unsupported("no stack object"));
+            }
+        }
+        self.check_action()?;
+        Ok(outcome)
     }
 }
 
@@ -385,16 +488,37 @@ impl World {
         {
             return;
         }
-        let mut winners = remaining;
+        let winners = remaining;
         let mut losers = losers;
         losers.retain(|p| !self.play.drawn.contains(p));
-        winners.sort_unstable();
-        losers.sort_unstable();
         let reason = if winners.is_empty() {
             GameOverReason::Draw
         } else {
             GameOverReason::StateBasedAction
         };
+        self.finish_loss(winners, losers, reason);
+    }
+
+    fn finish_loss(
+        &mut self,
+        mut winners: Vec<PlayerId>,
+        mut losers: Vec<PlayerId>,
+        reason: GameOverReason,
+    ) {
+        // CR 904.2, 104.2c. Earlier losses do not exclude members of the winning team.
+        if crate::format::archenemy::enabled(&self.format) && winners.iter().any(|p| p.get() != 1) {
+            winners = self
+                .game
+                .turn_order()
+                .iter()
+                .copied()
+                .filter(|p| p.get() != 1)
+                .collect();
+            losers.retain(|p| p.get() == 1);
+        }
+        winners.sort_unstable();
+        losers.sort_unstable();
+        self.disclose_faces(None);
         self.game_over = Some(GameOver {
             winners,
             losers,
@@ -413,27 +537,21 @@ impl World {
         // Nobody holds priority after the game ended; a failure leaves the old value, which
         // nothing reads any more.
         let _ = self.game.set_priority_player(None);
-        let mut winners: Vec<PlayerId> = self
+        let winners: Vec<PlayerId> = self
             .game
             .turn_order()
             .iter()
             .copied()
             .filter(|&p| !self.has_lost(p))
             .collect();
-        winners.sort_unstable();
-        let mut losers: Vec<PlayerId> = self
+        let losers: Vec<PlayerId> = self
             .game
             .turn_order()
             .iter()
             .copied()
             .filter(|&p| self.has_lost(p) && !self.play.drawn.contains(&p))
             .collect();
-        losers.sort_unstable();
-        self.game_over = Some(GameOver {
-            winners,
-            losers,
-            reason,
-        });
+        self.finish_loss(winners, losers, reason);
     }
 
     /// Moves `cards` (in this order) to the bottom of their owners' libraries as one batch.
@@ -680,6 +798,7 @@ impl HeartbeatHost for World {
                     return;
                 }
 
+                self.disclose_faces(None);
                 self.game_over = Some(GameOver {
                     winners: Vec::new(),
                     losers: Vec::new(),
@@ -897,6 +1016,13 @@ impl HeartbeatHost for World {
             {
                 self.play.error = Some(e);
             }
+            if self.game.player_count() <= 2 || crate::format::thg::enabled(&self.format) {
+                for &p in snap.game.turn_order() {
+                    if self.has_lost(p) && !snap.has_lost(p) {
+                        self.publish_loss(p);
+                    }
+                }
+            }
             self.check_game_over();
         }
         out
@@ -917,78 +1043,7 @@ impl HeartbeatHost for World {
     }
 
     fn resolve_top(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
-        let top = self
-            .play
-            .stack
-            .last()
-            .ok_or_else(|| unsupported("no stack object"))?;
-        let controller = top.controller;
-        if self.game.player_count() > 2 {
-            choices.departures.controllers.insert(top.id, controller);
-        }
-        let trigger = match &top.kind {
-            crate::resolve::EntryKind::Triggered(t) => {
-                t.source.map(|id| (id, t.ability_id.clone()))
-            }
-            _ => None,
-        };
-        let entrant = match &top.kind {
-            crate::resolve::EntryKind::Spell(facts)
-                if facts.permanent.is_some()
-                    && !crate::resolve::recheck_targets(self, top).all_illegal() =>
-            {
-                self.zones.object(top.id).map(|r| (top.id, r.card))
-            }
-            _ => None,
-        };
-        if let Some((id, _)) = entrant {
-            self.play.entry = self.plan_entry(choices, id, controller)?;
-        }
-        if let Some(crate::resolve::EntryKind::Triggered(t)) =
-            self.play.stack.last().map(|e| &e.kind)
-            && matches!(t.origin, crate::triggers::TriggerOrigin::Sourceless(_))
-        {
-            self.resolve_designation(choices, &t.clone())?;
-        }
-        let outcome = crate::resolve::resolve_top(self, choices)?;
-        if let Some((_, card)) = entrant {
-            let plan = std::mem::take(&mut self.play.entry);
-            if let Some(id) = self.zones.object_of_card(card)
-                && self.permanents.get(id).is_some()
-            {
-                self.complete_entry(choices, id, plan)?;
-            }
-        }
-        match outcome {
-            crate::resolve::ResolveOutcome::Resolved { object, .. } => {
-                self.publish(Domain::StackResolved { controller, object })
-            }
-            crate::resolve::ResolveOutcome::DidNotResolve { reason, .. } => {
-                use crate::resolve::NoResolveReason;
-                use crate::view::TriggerRemovedReason;
-                let reason = match reason {
-                    NoResolveReason::InterveningIfFalse => {
-                        Some(TriggerRemovedReason::InterveningIfFalse)
-                    }
-                    NoResolveReason::AllTargetsIllegal => {
-                        Some(TriggerRemovedReason::NoLegalTargets)
-                    }
-                    NoResolveReason::OptionalDeclined => None,
-                };
-                if let (Some((source, ability_id)), Some(reason)) = (trigger, reason) {
-                    self.publish(Domain::TriggerRemoved {
-                        controller,
-                        source,
-                        ability_id,
-                        reason,
-                    });
-                }
-            }
-            crate::resolve::ResolveOutcome::EmptyStack => {
-                return Err(unsupported("no stack object"));
-            }
-        }
-        self.check_action()
+        self.resolve_host_top(choices).map(|_| ())
     }
 
     fn priority_actions(&self, player: PlayerId) -> Vec<ChoiceResponse> {
@@ -1435,6 +1490,7 @@ pub(super) fn write_tap(tap: &Tap, world: Option<World>) {
 /// The match procedure: [`advance`], recording the live world in `tap` when it suspends.
 pub(super) fn procedure(tap: Tap) -> Procedure {
     Box::new(move |w: &mut World, choices: &mut ChoiceContext<'_>| {
+        choices.supports_shortcuts = true;
         if w.game.player_count() > 2 {
             choices.departures.order = w.game.turn_order().to_vec();
             choices.departures.losses = w.play.nested_departures.clone();

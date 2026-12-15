@@ -234,8 +234,14 @@ fn req_api_002_create_match_is_deterministic() {
     let ic = a.create_match(mixed.clone(), 7).expect("match");
     assert_eq!(ia, MatchSessionId(1));
     assert_eq!(ic, MatchSessionId(2));
-    assert_eq!(a.serialize_state(ia), b.serialize_state(ib));
-    assert_eq!(a.serialize_state(ia), a.serialize_state(ic));
+    assert_eq!(
+        a.serialize_state(ia).expect("save"),
+        b.serialize_state(ib).expect("save")
+    );
+    assert_eq!(
+        a.serialize_state(ia).expect("save"),
+        a.serialize_state(ic).expect("save")
+    );
     assert_eq!(a.get_pending_choice(ia), b.get_pending_choice(ib));
     assert_eq!(a.live_cards(ia, P1), b.live_cards(ib, P1));
     let (lib, hand) = a.live_cards(ia, P1);
@@ -364,7 +370,10 @@ fn req_api_001_full_scripted_game() {
     let (mut e1, id1, first, r1) = run();
     let (e2, id2, _, r2) = run();
     assert_eq!(r1, r2);
-    assert_eq!(e1.serialize_state(id1), e2.serialize_state(id2));
+    assert_eq!(
+        e1.serialize_state(id1).expect("save"),
+        e2.serialize_state(id2).expect("save")
+    );
 
     let last = r1.last().expect("results");
     let over = last.game_over.clone().expect("game over");
@@ -1233,4 +1242,95 @@ fn req_turn_002_thg_team_turns_and_privacy() {
             .len(),
         2
     );
+}
+
+// REQ-FMT-003, REQ-NET-004. CR 904.2, 104.2c, 104.3a.
+#[test]
+fn req_fmt_003_archenemy_departure_is_terminal() {
+    let mut cfg = config(TimeoutPolicy::GameLoss);
+    cfg.format.format_id = "archenemy".into();
+    cfg.format.players = crate::format::archenemy::preset().players;
+    cfg.decks.extend([deck_of(BLUE, 5), deck_of(WHITE, 5)]);
+    let mut e = engine();
+    for i in 0..10 {
+        let mut def = fineprint_dsl::card::CardDefinitionDSL::from_json(include_bytes!(
+            "../../../../tests/fixtures/cards/layouts/scheme_once.json"
+        ))
+        .unwrap();
+        def.card_def_id = format!("test.scheme_depart_{i}");
+        def.faces[0].name = format!("test.scheme_depart_{i}");
+        cfg.decks[0]
+            .command_zone
+            .extend([def.card_def_id.clone(), def.card_def_id.clone()]);
+        assert!(
+            e.register_card_definitions(vec![def.seal().unwrap()])
+                .rejected
+                .is_empty()
+        );
+    }
+    for timeout in [false, true] {
+        let id = e.create_match(cfg.clone(), 42).unwrap();
+        if !timeout {
+            assert!(e.concede(id, P2).unwrap().game_over.is_none());
+        }
+        let result = if timeout {
+            e.submit_timeout(id, P1)
+        } else {
+            e.concede(id, P1)
+        }
+        .unwrap();
+        assert!(result.pending.is_none());
+        let over = result.game_over.unwrap();
+        assert_eq!(over.winners, [P2, PlayerId::new(3), PlayerId::new(4)]);
+        assert_eq!(over.losers, [P1]);
+        assert_eq!(
+            over.reason,
+            if timeout {
+                GameOverReason::Timeout
+            } else {
+                GameOverReason::Concede
+            }
+        );
+        let restored = e
+            .deserialize_state(&e.serialize_state(id).unwrap())
+            .unwrap();
+        assert_eq!(e.game_over(restored).unwrap(), Some(over));
+    }
+}
+
+// REQ-NET-004, REQ-FMT-003. CR 104.3c, 800.4a.
+#[test]
+fn req_net_004_multiplayer_departures_once() {
+    use crate::view::EngineDomainEvent;
+    let mut cfg = config(TimeoutPolicy::AutoPass);
+    cfg.format.players.max = 4;
+    cfg.starting_player = Some(P1);
+    cfg.decks.extend([deck_of(BLUE, 5), deck_of(WHITE, 5)]);
+    let mut e = engine();
+    let id = e.create_match(cfg, 42).unwrap();
+    let first = e.concede(id, P2).unwrap();
+    let mut seen = std::collections::BTreeMap::new();
+    let mut nonterminal_sba = false;
+    let mut step = first;
+    for _ in 0..1000 {
+        let events = e.get_domain_events(id, Viewer::Spectator).unwrap();
+        for event in events {
+            if let EngineDomainEvent::PlayerLeftGame { player_id, reason } = event {
+                assert!(
+                    step.domain_events
+                        .contains(&EngineDomainEvent::PlayerLeftGame {
+                            player_id: player_id.clone(),
+                            reason: reason.clone()
+                        })
+                );
+                nonterminal_sba |= step.pending.is_some() && reason == "LOST_THE_GAME";
+                assert!(seen.insert(player_id, reason).is_none());
+            }
+        }
+        let Some(q) = step.pending else { break };
+        step = e.submit_timeout(id, q.chooser).unwrap();
+    }
+    assert!(nonterminal_sba);
+    assert_eq!(seen.len(), 3);
+    assert_eq!(seen["PLAYER_2"], "CONCEDED");
 }

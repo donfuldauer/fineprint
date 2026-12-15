@@ -131,8 +131,9 @@ mod tests {
     };
     use crate::format::TimeoutPolicy;
 
+    /// REQ-TEST-001. Seeded simulations reproduce interactive choices after rejection.
     #[test]
-    fn seeded_decisions_match_interactive_engine_including_rejections() {
+    fn req_test_001_seeded_decisions_match_interactive_engine_including_rejections() {
         for seed in [0, 17] {
             let (engine, id) = started(TimeoutPolicy::AutoPass, seed);
             let original = engine.serialize_state(id).unwrap();
@@ -168,8 +169,9 @@ mod tests {
         }
     }
 
+    /// REQ-TEST-001. The simulation budget bounds all attempts, including rejected answers.
     #[test]
-    fn rejected_answers_count_against_budget() {
+    fn req_test_001_rejected_answers_count_against_budget() {
         let (engine, id) = started(TimeoutPolicy::AutoPass, 45);
         let mut tries = 0;
         assert!(

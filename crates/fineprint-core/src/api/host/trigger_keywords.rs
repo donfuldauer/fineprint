@@ -14,31 +14,6 @@ use fineprint_dsl::ability::FilterValue;
 use fineprint_dsl::effect::Instruction;
 use fineprint_dsl::expr::{ReferenceAST, Zone};
 
-pub(super) fn gravestorm(script: &[Instruction]) -> bool {
-    use fineprint_dsl::expr::{HistoryQuery, ValueExpressionAST};
-    matches!(script,[Instruction::Repeat{body,times:ValueExpressionAST::History(h)}] if matches!(h.as_ref(),HistoryQuery::CreaturesDiedThisTurn{condition:None}) && matches!(body.as_slice(),[Instruction::CopySpellOrAbility{objects:ObjectSelectorAST::Ref(ReferenceAST::SelfRef),..}]))
-}
-pub(super) fn storm(script: &[Instruction]) -> bool {
-    matches!(script,[Instruction::Repeat{body,times:fineprint_dsl::expr::ValueExpressionAST::Math{..}}] if matches!(body.as_slice(),[Instruction::CopySpellOrAbility{objects:ObjectSelectorAST::Ref(ReferenceAST::SelfRef),..}]))
-}
-pub(super) fn on_cast(script: &[Instruction]) -> bool {
-    storm(script)
-        || matches!(
-            script,
-            [
-                Instruction::ExileUntil { .. },
-                Instruction::CastFrom {
-                    without_paying: Some(true),
-                    ..
-                },
-                Instruction::Move {
-                    to_zone: Zone::Library,
-                    ..
-                }
-            ]
-        )
-}
-
 impl World {
     pub(super) fn sneak_target(&self, id: ObjectId) -> Option<crate::permanent::AttackTarget> {
         let state = self.permanents.get(id)?.combat();
@@ -88,6 +63,7 @@ impl World {
         }
         let min = u64::from(minimum > 0);
         let max = eligible.len() as u64;
+        let candidates = eligible.keys().copied().collect();
         let request = PendingChoiceRequest {
             request_id: c.next_request_id(),
             chooser: p,
@@ -104,20 +80,18 @@ impl World {
             options: ChoiceOptions::Validator(ValidatorContract {
                 min,
                 max,
-                rule: ValidatorRule::Payload,
+                rule: ValidatorRule::TotalPower {
+                    minimum,
+                    powers: eligible.into_iter().collect(),
+                },
             }),
-            payload: ChoicePayload::SelectObjectsFromZone {
-                candidates: eligible.keys().copied().collect(),
-            },
+            payload: ChoicePayload::SelectObjectsFromZone { candidates },
         };
         let answer = c.ask(request.clone())?;
         request.validate(&answer).map_err(failure)?;
         let ChoiceResponse::SubmitObjectSelection { objects } = answer else {
             return Err(failure("expected teamwork selection".into()));
         };
-        if power(&objects) < i128::from(minimum) {
-            return Err(failure("teamwork total power is insufficient".into()));
-        }
         self.apply_with_replacements(p, source, &CostAction::Tap, &objects, Some(c))?
             .map_err(|e| failure(format!("teamwork: {e:?}")))?;
         Ok(())
@@ -225,9 +199,7 @@ impl World {
             }
             return Ok(true);
         }
-        if (storm(&e.instructions) || gravestorm(&e.instructions))
-            && let Some(EventField::Value(FilterValue::Int(n))) = t.bindings.get("$storm")
-        {
+        if let Some(EventField::Value(FilterValue::Int(n))) = t.bindings.get("$storm") {
             // CR 702.40a, 707.10. The captured count excludes the storm spell and later responses.
             for _ in 0..*n {
                 let req = CopyRequest {
@@ -235,12 +207,15 @@ impl World {
                     copier: e.controller,
                     new_targets: NewTargets::MayChoose,
                 };
-                copy_spell_or_ability(self, c, &req)?;
+                let previous = self.play.hooks.active_storm.replace(source);
+                let result = copy_spell_or_ability(self, c, &req);
+                self.play.hooks.active_storm = previous;
+                result?;
                 self.check_action()?;
             }
             return Ok(true);
         }
-        if on_cast(&e.instructions) {
+        if t.bindings.get("$cascade") == Some(&EventField::Object(source)) {
             if index == 0 {
                 self.cascade(c, e.controller, source)?;
             }
@@ -288,33 +263,34 @@ impl World {
             if let Some(record) = self.zones.object(dead) {
                 let owner = record.owner;
                 let card = record.card;
-                let plan = self.plan_entry(c, dead, owner)?;
+                use crate::effects::EffectHost;
                 let before = self.clone();
-                let event = GameEvent::ZoneChange {
-                    object: dead,
-                    request: MoveRequest {
-                        controller: Some(plan.controller.unwrap_or(owner)),
-                        ..MoveRequest::new(ZoneKind::Battlefield)
-                    },
-                    cause: ZoneChangeCause::Other,
-                };
-                self.with_context(|ctx| ctx.execute(EventInstance::new(event)))
-                    .map_err(|e| failure(e.to_string()))?;
-                let new = self
-                    .zones
-                    .object_of_card(card)
-                    .ok_or_else(|| failure("missing entrant".into()))?;
-                // CR 603.6d: the counter is present when observers first see the creature.
-                self.with_context(|ctx| {
-                    ctx.execute(EventInstance::new(GameEvent::AddCounters {
-                        target: CounterTarget::Object(new),
-                        kind: kind.clone(),
-                        amount: 1,
-                    }))
-                })
-                .map_err(|e| failure(e.to_string()))?;
-                self.observe_batches(&before)?;
-                self.complete_entry(c, new, plan)?;
+                self.assemble_entry(&before, |w| {
+                    w.emit(
+                        c,
+                        EventBatch::from_events(vec![GameEvent::ZoneChange {
+                            object: dead,
+                            request: MoveRequest {
+                                controller: Some(owner),
+                                ..MoveRequest::new(ZoneKind::Battlefield)
+                            },
+                            cause: ZoneChangeCause::Other,
+                        }]),
+                    )?;
+                    if let Some(new) = w.zones.object_of_card(card)
+                        && w.permanents.get(new).is_some()
+                    {
+                        w.emit(
+                            c,
+                            EventBatch::from_events(vec![GameEvent::AddCounters {
+                                target: CounterTarget::Object(new),
+                                kind: kind.clone(),
+                                amount: 1,
+                            }]),
+                        )?;
+                    }
+                    Ok(())
+                })?;
             }
             return Ok(true);
         }
@@ -339,7 +315,25 @@ impl World {
         let mut rest = vec![];
         let mut hit = None;
         for id in self.zones.contents(ZoneId::Library(p)) {
-            let new = self.move_card(id, ZoneKind::Exile, None, ZoneChangeCause::Exile)?;
+            let Some(card) = self.zones.object(id).map(|o| o.card) else {
+                continue;
+            };
+            crate::effects::EffectHost::emit(
+                self,
+                c,
+                EventBatch::from_events(vec![GameEvent::ZoneChange {
+                    object: id,
+                    request: MoveRequest::new(ZoneKind::Exile),
+                    cause: ZoneChangeCause::Exile,
+                }]),
+            )?;
+            let Some(new) = self.zones.object_of_card(card).filter(|id| {
+                self.zones
+                    .object(*id)
+                    .is_some_and(|o| o.zone == ZoneId::Exile)
+            }) else {
+                continue;
+            };
             rest.push(new);
             if self.object(new).is_some_and(|o| {
                 !o.characteristics.card_types.contains("Land") && o.mana_value < limit
@@ -350,12 +344,14 @@ impl World {
         }
         // CR 702.85b. This window exists even when there is no hit. Only
         // explicit permissions for these exiled cards create actions.
-        for _ in 0..rest.len() {
+        let mut reversed = std::collections::BTreeSet::new();
+        loop {
             let actions: Vec<_> = rest
                 .iter()
                 .copied()
                 .filter(|&id| {
-                    self.zones.object(id).is_some()
+                    !reversed.contains(&id)
+                        && self.zones.object(id).is_some()
                         && self.cost_rules(id, 0).iter().any(|r| {
                             r.kind == fineprint_dsl::ability::RuleKind::CastPermission
                                 && r.params.get("asYouCascade").is_some_and(|v| v == true)
@@ -406,15 +402,32 @@ impl World {
             if answer == ChoiceResponse::PassPriority {
                 break;
             }
-            self.perform(p, &answer, c)?;
-            self.play.reversed = false;
+            // CR 734.1. A reversed action leaves the card in exile. Retire
+            // just that action, preserving the rest of the casting window.
+            let previous = std::mem::take(&mut self.play.reversed);
+            let result = self.perform(p, &answer, c);
+            let rolled_back = std::mem::replace(&mut self.play.reversed, previous);
+            result?;
+            if rolled_back && let ChoiceResponse::InitiateCast { object, .. } = answer {
+                reversed.insert(object);
+            }
         }
         if let Some(new) = hit.filter(|id| self.zones.object(*id).is_some()) {
             for face_index in 0..=1 {
                 let Some(face) = self.face_at(new, face_index) else {
                     continue;
                 };
-                if super::play::has_type(face, "Land")
+                // CR 702.85a, 712.8c. The selected face must qualify as
+                // a spell, independently of the card that stopped the exile.
+                use crate::objects::{ManaValueContext, ManaValueSubject, mana_value};
+                let value = mana_value(
+                    &ManaValueSubject::Plain {
+                        mana_cost: face.mana_cost.as_ref(),
+                    },
+                    ManaValueContext::OnStack(Default::default()),
+                );
+                if value >= limit
+                    || super::play::has_type(face, "Land")
                     || !self.spell_supported(p, new, face)
                     || face.face_kind == fineprint_dsl::card::FaceKind::PrepareSpell
                 {
@@ -525,9 +538,13 @@ mod tests {
             target,
         })
         .expect("damage");
-        w.apply_damaged_counters(&before).expect("results");
+        *w = with_choices(w.clone(), |w, c| {
+            w.apply_damage_results(&before, c).expect("results");
+            w.clone()
+        });
     }
     #[test]
+    // CR 702.109a, 702.185a, 702.152a.
     fn req_dsl_014_payment_delayed_trigger_is_registered_once() {
         for key in ["DASH", "WARP", "BLITZ"] {
             let (mut w, id) = world(0, 0);
@@ -558,6 +575,7 @@ mod tests {
         }
     }
     #[test]
+    // CR 702.155a, 715.2b.
     fn req_dsl_014_read_ahead_crossing() {
         let (mut w, id) = world(2, 0);
         let card = w.zones.object(id).expect("source").card;
@@ -574,11 +592,35 @@ mod tests {
         w.crossed(id, 0, 2);
         assert_eq!(w.play.waiting.len(), 1);
         w.play.waiting.clear();
+        // CR 702.155a restricts the entire first turn to exact chapter numbers.
+        w.crossed(id, 0, 1);
+        w.crossed(id, 1, 2);
+        assert_eq!(w.play.waiting.len(), 2);
+        w.play.waiting.clear();
         w.begin_turn(P2).expect("next turn");
         w.crossed(id, 0, 2);
         assert_eq!(w.play.waiting.len(), 2);
     }
     #[test]
+    // CR 715.3a, 715.3c, 704.5s.
+    fn req_dsl_014_chapterless_saga() {
+        let (mut w, id) = world(0, 0);
+        let card = w.zones.object(id).unwrap().card;
+        let mut saga = CardDefinitionDSL::from_json(include_bytes!(
+            "../../../../../tests/fixtures/cards/demo/lore_draw.json"
+        ))
+        .unwrap();
+        saga.faces[0].abilities.clear();
+        Arc::make_mut(&mut w.defs).insert(card, saga);
+        assert!(w.entry_lore(id).is_some());
+        assert!(!w.sagas(P1).contains(&id));
+        w.crossed(id, 0, 2);
+        assert!(w.play.waiting.is_empty());
+        w.refresh_chapters();
+        assert!(!w.sba_env.saga_final_chapter.contains_key(&id));
+    }
+    #[test]
+    // CR 702.156a.
     fn req_dsl_014_ravenous_cast_x() {
         for n in [4, 5] {
             let (mut w, id) = world(1, 0);
@@ -609,6 +651,7 @@ mod tests {
         }
     }
     #[test]
+    // CR 702.150a.
     fn req_dsl_014_compleated_life_choice() {
         let (mut w, id) = world(0, 0);
         grant(&mut w, id, "COMPLEATED", json!(null));
@@ -620,6 +663,7 @@ mod tests {
         });
     }
     #[test]
+    // CR 702.119a, 702.48a.
     fn req_dsl_014_sacrifice_announced_before_payment() {
         for keyword in ["EMERGE", "OFFERING"] {
             let (mut w, id) = world(0, 1);
@@ -670,6 +714,7 @@ mod tests {
         }
     }
     #[test]
+    // CR 702.190a.
     fn req_dsl_014_sneak_remembers_only_unblocked_attack_target() {
         use crate::permanent::{AttackState, AttackTarget};
         let (mut w, id) = world(0, 0);
@@ -683,6 +728,7 @@ mod tests {
         assert_eq!(w.sneak_target(id), None);
     }
     #[test]
+    // CR 702.194a.
     fn req_dsl_014_teamwork_total_power_gate() {
         let (mut w, id) = world(0, 0);
         let card = w.zones.object(id).expect("permanent").card;
@@ -706,6 +752,42 @@ mod tests {
         assert!(state.permanents.get(id).expect("creature").status().tapped);
     }
     #[test]
+    // CR 702.194a. Count alone cannot distinguish these two possible selections.
+    fn req_dsl_014_teamwork_rejects_underpowered_selection_before_payment() {
+        let mut w = creatures();
+        let mut add = |power| {
+            let id = w.zones.contents(ZoneId::Library(P1))[0];
+            let card = w.zones.object(id).unwrap().card;
+            Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0].power =
+                Some(fineprint_dsl::expr::ValueExpressionAST::Literal(power));
+            w.move_card(id, ZoneKind::Battlefield, Some(P1), ZoneChangeCause::Other)
+                .unwrap()
+        };
+        let strong = add(3);
+        let weak = add(1);
+        let mut session =
+            ChoiceSession::start(w, move |w, c| w.pay_teamwork(c, P1, strong, 3)).unwrap();
+        let pending = session.pending().unwrap();
+        let id = pending.request_id;
+        assert!(
+            matches!(&pending.options,ChoiceOptions::Validator(ValidatorContract {
+            rule: ValidatorRule::TotalPower{minimum:3,powers},..
+        }) if powers == &[(strong,3),(weak,1)])
+        );
+        let select = |objects| ChoiceResponse::SubmitObjectSelection { objects };
+        assert!(pending.validate(&select(vec![weak])).is_err());
+        assert!(pending.validate(&select(vec![strong, strong])).is_err());
+        assert!(session.submit(id, select(vec![weak])).is_err());
+        assert_eq!(session.pending().unwrap().request_id, id);
+        session.submit(id, select(vec![strong])).unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("expected payment")
+        };
+        assert!(state.permanents.get(strong).unwrap().status().tapped);
+        assert!(!state.permanents.get(weak).unwrap().status().tapped);
+    }
+    #[test]
+    // CR 702.30a.
     fn req_dsl_014_echo_upkeep_boundary_and_reacquisition() {
         let (mut w, id) = world(0, 0);
         grant(
@@ -732,6 +814,7 @@ mod tests {
         assert_eq!(w.play.waiting.len(), 1);
     }
     #[test]
+    // CR 702.62a.
     fn req_dsl_014_suspend_haste_expires_on_first_loss() {
         let (mut w, id) = world(0, 0);
         w.grant_suspend_haste(id, P1).expect("haste");
@@ -743,6 +826,7 @@ mod tests {
         assert!(!w.has_live_haste(id));
     }
     #[test]
+    // CR 702.76a, 702.173a.
     fn req_dsl_014_prowl_freerunning_lki_and_reset() {
         let (mut w, id) = world(0, 1);
         let spell = w.zones.contents(ZoneId::Hand(P1))[0];
@@ -770,6 +854,7 @@ mod tests {
         assert_eq!(w.play.grave_count, 0);
     }
     #[test]
+    // CR 702.173a.
     fn req_dsl_014_commander_enables_freerunning_without_assassin() {
         let (mut w, id) = world(0, 0);
         let card = w.zones.object(id).unwrap().card;
@@ -785,6 +870,7 @@ mod tests {
     }
 
     #[test]
+    // CR 702.187b.
     fn req_dsl_014_mayhem_bound_to_discarded_incarnation() {
         let (mut w, _) = world(0, 1);
         let card = w.zones.contents(ZoneId::Hand(P1))[0];
@@ -807,6 +893,7 @@ mod tests {
         assert!(w.cost_rules(returned, 0).is_empty());
     }
     #[test]
+    // CR 608.2h, 702.164b, 702.15b, 702.90b, 702.80a.
     fn req_dsl_014_damage_keywords_use_lki_once() {
         let (mut w, id) = world(0, 0);
         grant(&mut w, id, "TOXIC", json!({"n":3}));
@@ -827,6 +914,7 @@ mod tests {
         assert_eq!(w.game.player(P1).expect("player").life(), 26);
     }
     #[test]
+    // CR 702.73a, 702.114a.
     fn req_layer_001_cdas_apply_in_multiple_zones() {
         let (mut w, id) = world(0, 0);
         for k in ["CHANGELING", "DEVOID"] {
@@ -842,6 +930,38 @@ mod tests {
         }
     }
     #[test]
+    // CR 702.40a, 702.85a. Even a structurally identical printed script
+    // must keep its own instructions rather than inherit a keyword operation.
+    fn req_dsl_014_printed_cast_scripts_keep_interpreter_dispatch() {
+        for keyword in ["STORM", "CASCADE"] {
+            let (mut w, id) = world(0, 0);
+            let AbilityAST::Keyword(k) = crate::layers::keyword_counter_ability(keyword) else {
+                unreachable!()
+            };
+            let mut script = super::super::combat::ALL_KEYWORDS
+                .expand(&k)
+                .unwrap()
+                .triggered()[0]
+                .clone();
+            script.base.functions_in = Some(vec![Zone::Stack]);
+            let card = w.zones.object(id).unwrap().card;
+            Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0]
+                .abilities
+                .push(AbilityAST::Triggered(script));
+            let spell = w
+                .move_card(id, ZoneKind::Stack, Some(P1), ZoneChangeCause::Other)
+                .unwrap();
+            w.queue_cast_triggers(P1, spell);
+            with_choices(w, |w, c| {
+                w.stack_waiting(&[P1, P2], c).unwrap();
+                let trigger = w.play.stack.pop().unwrap();
+                assert!(!w.resolve_keyword_instruction(c, &trigger, 0).unwrap());
+            });
+        }
+    }
+
+    #[test]
+    // CR 702.40a, 707.10.
     fn req_dsl_014_storm_captures_count_and_copy_ceases() {
         let (mut w, id) = world(0, 0);
         grant(&mut w, id, "STORM", json!(null));
@@ -865,6 +985,30 @@ mod tests {
         w.play.cast.extend([(P2, view.clone()), (P1, view.clone())]);
         w.queue_cast_triggers(P1, spell);
         w.play.cast.push((P2, view));
+        // CR 113.7a, 608.2h. Capture the last choices at departure, not
+        // the proposal as it looked when the keyword originally triggered.
+        with_choices(w.clone(), |w, c| {
+            w.stack_waiting(&[P1, P2], c).unwrap();
+            w.play.proposals.entry(spell).or_default().costs.x = Some(4);
+            crate::effects::EffectHost::emit(
+                w,
+                c,
+                EventBatch::from_events(vec![GameEvent::ZoneChange {
+                    object: spell,
+                    request: MoveRequest::new(ZoneKind::Graveyard),
+                    cause: ZoneChangeCause::CounterSpell,
+                }]),
+            )
+            .unwrap();
+            assert!(w.stack_object(spell).is_none());
+            assert_eq!(w.play.stack.len(), 1);
+            w.resolve_top(c).unwrap();
+            let copy = w.play.stack.last().unwrap();
+            assert!(matches!(&copy.kind,EntryKind::Spell(facts) if facts.is_copy));
+            assert_eq!(w.play.proposals[&copy.id].costs.x, Some(4));
+            assert!(w.play.hooks.storm.is_empty());
+            assert_eq!(w.play.cast.len(), 3);
+        });
         with_choices(w, |w, c| {
             w.stack_waiting(&[P1, P2], c).expect("place");
             assert_eq!(w.play.stack.len(), 2);
@@ -891,6 +1035,7 @@ mod tests {
         });
     }
     #[test]
+    // CR 702.79a, 702.93a.
     fn req_dsl_014_persist_and_undying_follow_only_the_dead_card() {
         for (kw, kind) in [("PERSIST", "-1/-1"), ("UNDYING", "+1/+1")] {
             let (mut w, id) = world(0, 0);
@@ -914,6 +1059,39 @@ mod tests {
         }
     }
     #[test]
+    // CR 702.79a, 702.93a.
+    fn req_event_001_redirected_persist_and_undying_never_receive_counters() {
+        use crate::replacement::{
+            Action, BusEventKind, EventMatcher, Modification, ReplacementEffect,
+        };
+        for (keyword, kind) in [("PERSIST", "-1/-1"), ("UNDYING", "+1/+1")] {
+            let (mut w, id) = world(0, 0);
+            grant(&mut w, id, keyword, json!(null));
+            let card = w.zones.object(id).unwrap().card;
+            w.move_card(id, ZoneKind::Graveyard, None, ZoneChangeCause::Destroy)
+                .unwrap();
+            let mut matcher = EventMatcher::new(BusEventKind::ZoneChange);
+            matcher.from = Some(ZoneKind::Graveyard);
+            matcher.to = Some(ZoneKind::Battlefield);
+            w.replacements
+                .add(ReplacementEffect::new(
+                    w.game.issue_effect_id().unwrap(),
+                    matcher,
+                    Action::Modify(Modification::SetDestination(ZoneKind::Exile)),
+                ))
+                .unwrap();
+            with_choices(w, |w, c| {
+                w.stack_waiting(&[P1, P2], c).unwrap();
+                let trigger = w.play.stack.pop().unwrap();
+                assert!(w.resolve_keyword_instruction(c, &trigger, 0).unwrap());
+                let new = w.zones.object_of_card(card).unwrap();
+                assert_eq!(w.zones.object(new).unwrap().zone, ZoneId::Exile);
+                assert_eq!(w.events.markers().counter(new, kind), 0);
+            });
+        }
+    }
+    #[test]
+    // CR 702.41a, 702.43a.
     fn req_dsl_014_affinity_and_modular_in_the_stack_zone() {
         let (mut w, _) = world(0, 1);
         let id = w.zones.contents(ZoneId::Hand(P1))[0];
@@ -964,6 +1142,7 @@ mod tests {
         });
     }
     #[test]
+    // CR 702.62a.
     fn req_dsl_014_suspend_functions_only_in_exile() {
         let (mut w, permanent) = world(0, 1);
         w.game.set_active_player(Some(P1)).expect("active");
@@ -1017,6 +1196,7 @@ mod tests {
     }
 
     #[test]
+    // CR 702.104a, 702.136a.
     fn req_dsl_014_entry_remembers_tribute_opponent_and_independent_riot_choices() {
         use crate::choice::{ChoiceSession, Status};
         for (keyword, params, chooser, n) in [
@@ -1082,6 +1262,7 @@ mod tests {
     }
 
     #[test]
+    // CR 702.82a, 702.38a.
     fn req_dsl_014_entry_devour_and_amplify_resolve_controller_choices() {
         use crate::choice::{ChoiceSession, Status};
         for (keyword, key, sacrifice) in [
@@ -1142,6 +1323,7 @@ mod tests {
     }
 
     #[test]
+    // CR 702.63a.
     fn req_dsl_014_entry_time_counters_trigger_only_on_the_last_removal() {
         let (mut w, _) = world(0, 1);
         let id = w.zones.contents(ZoneId::Hand(P1))[0];
@@ -1166,6 +1348,7 @@ mod tests {
     }
 
     #[test]
+    // CR 702.54a, 702.44a.
     fn req_dsl_014_entry_history_checks_opponent_damage_and_colors_spent() {
         for (keyword, player, expected) in [
             ("BLOODTHIRST", P1, 0),
@@ -1214,6 +1397,7 @@ mod tests {
     }
 
     #[test]
+    // CR 702.191a.
     fn req_dsl_014_increment_reads_actual_spending() {
         for amount in [2, 3] {
             let (mut w, creature) = world(0, 1);
@@ -1238,6 +1422,7 @@ mod tests {
         }
     }
     #[test]
+    // CR 702.85a.
     fn req_dsl_014_cascade_exiles_prefix_and_casts_without_mana() {
         let (mut w, source) = world(3, 0);
         let library = w.zones.contents(ZoneId::Library(P1));
@@ -1260,6 +1445,86 @@ mod tests {
         assert_eq!(state.zones.contents(ZoneId::Library(P1))[0], library[2]);
         assert_eq!(state.zones.contents(ZoneId::Library(P1)).len(), 2);
         assert!(state.zones.contents(ZoneId::Exile).is_empty());
+    }
+
+    #[test]
+    // CR 702.85a, 614.6. A skipped exile cannot authorize casting.
+    fn req_event_001_cascade_skipped_exile_leaves_library_intact() {
+        use crate::replacement::{Action, BusEventKind, EventMatcher, ReplacementEffect};
+        let (mut w, source) = world(1, 0);
+        let library = w.zones.contents(ZoneId::Library(P1));
+        let card = w.zones.object(library[0]).unwrap().card;
+        Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0].mana_cost =
+            Some(fineprint_dsl::mana::ManaCostDSL::parse("{1}").unwrap());
+        let mut matcher = EventMatcher::new(BusEventKind::ZoneChange);
+        matcher.from = Some(ZoneKind::Library);
+        matcher.to = Some(ZoneKind::Exile);
+        w.replacements
+            .add(ReplacementEffect::new(
+                w.game.issue_effect_id().unwrap(),
+                matcher,
+                Action::Skip,
+            ))
+            .unwrap();
+        with_choices(w, |w, c| {
+            w.cascade(c, P1, source).unwrap();
+            assert_eq!(w.zones.contents(ZoneId::Library(P1)), library);
+        });
+    }
+
+    #[test]
+    // CR 702.85a, 712.8c. Declining the front face must not offer the expensive back.
+    fn req_dsl_014_cascade_offers_only_qualifying_spell_faces() {
+        let (mut w, source) = world(1, 0);
+        let id = w.library(P1)[0];
+        let card = w.zones.object(id).unwrap().card;
+        let d = Arc::make_mut(&mut w.defs).get_mut(&card).unwrap();
+        d.layout = fineprint_dsl::card::LayoutBehavior::DfcModal;
+        let mut back = d.faces[0].clone();
+        back.face_kind = fineprint_dsl::card::FaceKind::Back;
+        back.name = "test.back".into();
+        d.faces[0].mana_cost = Some(fineprint_dsl::mana::ManaCostDSL::parse("{1}").unwrap());
+        back.mana_cost = Some(fineprint_dsl::mana::ManaCostDSL::parse("{5}").unwrap());
+        d.faces.push(back);
+        let mut run = ChoiceSession::start(w, move |w, c| w.cascade(c, P1, source)).unwrap();
+        let request = run.pending().unwrap().request_id;
+        run.submit(request, ChoiceResponse::No).unwrap();
+        assert!(matches!(run.status(), Status::Done { .. }));
+    }
+
+    #[test]
+    // CR 702.85b, 734.1. A failed payment retires only that permission.
+    fn req_dsl_014_cascade_reversed_action_preserves_other_offers() {
+        let (mut w, source) = world(2, 0);
+        for id in w.zones.contents(ZoneId::Library(P1)) {
+            let card = w.zones.object(id).unwrap().card;
+            let f = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+            f.abilities.push(serde_json::from_value(json!({
+                "kind":"STATIC","abilityId":"cast.window","effects":[
+                    {"type":"RULE","kind":"CAST_PERMISSION","action":"CAST","from":["EXILE"],"asYouCascade":true}
+                ]
+            })).unwrap());
+        }
+        let mut run = ChoiceSession::start(w, move |w, c| w.cascade(c, P1, source)).unwrap();
+        let first = run.pending().unwrap();
+        let ChoicePayload::PriorityAction { actions, .. } = &first.payload else {
+            panic!("expected permission")
+        };
+        assert_eq!(actions.len(), 2);
+        let second = actions[1].clone();
+        let request = first.request_id;
+        let answer = actions[0].clone();
+        run.submit(request, answer).unwrap();
+        for _ in 0..8 {
+            let next = run.pending().unwrap();
+            if let ChoicePayload::PriorityAction { actions, .. } = &next.payload {
+                assert_eq!(actions, &[second]);
+                return;
+            }
+            let id = next.request_id;
+            run.submit_default(id).unwrap();
+        }
+        panic!("missing second opportunity")
     }
 
     fn creatures() -> World {

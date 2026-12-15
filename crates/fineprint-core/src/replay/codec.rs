@@ -50,6 +50,10 @@ struct LogWire {
     actions: Vec<ActionWire>,
     state_hashes: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    match_hashes_v1: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sandbox_latch_at: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     native_records: Vec<crate::native::NativeRecord>,
 }
 
@@ -185,6 +189,8 @@ impl From<&ReplayLog> for LogWire {
             starting_player: log.starting_player.map(PlayerId::get),
             actions: log.actions.iter().map(ActionWire::from).collect(),
             state_hashes: log.state_hashes.clone(),
+            match_hashes_v1: log.match_hashes_v1.clone(),
+            sandbox_latch_at: log.sandbox_latch_at,
             native_records: log.native_records.clone(),
         }
     }
@@ -209,6 +215,8 @@ impl From<LogWire> for ReplayLog {
             starting_player: w.starting_player.map(PlayerId::new),
             actions: w.actions.into_iter().map(ReplayAction::from).collect(),
             state_hashes: w.state_hashes,
+            match_hashes_v1: w.match_hashes_v1,
+            sandbox_latch_at: w.sandbox_latch_at,
             native_records: w.native_records,
         }
     }
@@ -233,6 +241,15 @@ pub(super) fn validate(log: &ReplayLog) -> Result<(), ReplayError> {
     crate::native::NativeRegistry::validate_records(&log.native_records)
         .map_err(ReplayError::Native)?;
     let malformed = |m: String| Err(ReplayError::Malformed(m));
+    if let Some(at) = log.sandbox_latch_at
+        && (!log.header.sandboxed
+            || at > log.actions.len()
+            || log.actions[..at]
+                .iter()
+                .any(|action| matches!(action, ReplayAction::Sandbox { .. })))
+    {
+        return malformed("inconsistent sandbox latch".into());
+    }
     if log.actions.len() > MAX_ACTIONS {
         return malformed(format!(
             "{} actions exceed the limit of {MAX_ACTIONS}",
@@ -250,6 +267,18 @@ pub(super) fn validate(log: &ReplayLog) -> Result<(), ReplayError> {
         return malformed(format!(
             "state hash {i} is not \"0x\" followed by 64 lowercase hex digits"
         ));
+    }
+    if !log.match_hashes_v1.is_empty()
+        && (log.match_hashes_v1.len() != log.state_hashes.len()
+            || log.match_hashes_v1.iter().any(|h| !is_state_hash(h)))
+    {
+        return malformed("invalid V1 match checkpoints".to_owned());
+    }
+    if log
+        .sandbox_latch_at
+        .is_some_and(|i| i > log.actions.len() || !log.header.sandboxed)
+    {
+        return malformed("invalid sandbox latch boundary".to_owned());
     }
     if !is_hex64(&log.header.format_hash, "sha256:") {
         return malformed(
@@ -269,9 +298,46 @@ pub(super) fn validate(log: &ReplayLog) -> Result<(), ReplayError> {
 
 /// The `.fpreplay` bytes of `log` (validated first).
 pub(super) fn encode(log: &ReplayLog) -> Result<Vec<u8>, ReplayError> {
+    encode_bounded(log, MAX_REPLAY_BYTES)
+}
+
+/// Count the full size for diagnostics, but never buffer an oversized file.
+struct Output {
+    bytes: Vec<u8>,
+    len: usize,
+    max: usize,
+}
+
+impl std::io::Write for Output {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.len = self.len.saturating_add(bytes.len());
+        if self.len <= self.max {
+            self.bytes.extend_from_slice(bytes);
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(super) fn encode_bounded(log: &ReplayLog, max: usize) -> Result<Vec<u8>, ReplayError> {
     validate(log)?;
-    let mut out = rmp_serde::to_vec_named(&LogWire::from(log))
+    let mut output = Output {
+        bytes: Vec::new(),
+        len: DIGEST_LEN,
+        max,
+    };
+    rmp_serde::encode::write_named(&mut output, &LogWire::from(log))
         .map_err(|e| ReplayError::Malformed(e.to_string()))?;
+    if output.len > max {
+        return Err(ReplayError::TooLarge {
+            len: output.len,
+            max,
+        });
+    }
+    let mut out = output.bytes;
     let digest = *sha256(&out).as_bytes();
     out.extend_from_slice(&digest);
     Ok(out)

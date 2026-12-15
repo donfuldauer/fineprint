@@ -610,6 +610,7 @@ mod tests {
         panic!("expected private search prompt");
     }
 
+    /// CR 613.1d, 613.1f, 613.4b, 613.7.
     /// REQ-API-002: check actual scenario order and operands for both timestamp orders.
     #[test]
     fn req_api_002_inspect_scenario_layers() {
@@ -655,6 +656,7 @@ mod tests {
         }
     }
 
+    /// CR 613.1d, 613.8a, 613.8b.
     /// REQ-API-002: real dependency outranks timestamps; omitted generator effects are
     /// still part of the evaluator's selection record.
     #[test]

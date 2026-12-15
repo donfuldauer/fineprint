@@ -57,16 +57,23 @@ impl CharacteristicsProvider for TrueNames<'_> {
 fn capture_lki(c: &mut ForkComponents, ids: &[ObjectId]) {
     let mut lki = LkiStore::new();
     for &id in ids {
-        capture_lki_on_move(
-            &c.zones,
-            &c.permanents,
-            &c.memories,
-            &TrueNames(c),
-            &mut lki,
-            id,
-            &MoveRequest::new(ZoneKind::Graveyard),
-        )
-        .expect("captured");
+        let destination = if c.zones.object(id).unwrap().zone.kind() == ZoneKind::Graveyard {
+            ZoneKind::Exile
+        } else {
+            ZoneKind::Graveyard
+        };
+        assert!(
+            capture_lki_on_move(
+                &c.zones,
+                &c.permanents,
+                &c.memories,
+                &TrueNames(c),
+                &mut lki,
+                id,
+                &MoveRequest::new(destination),
+            )
+            .expect("captured")
+        );
     }
     c.lki = lki;
 }

@@ -510,8 +510,12 @@ impl World {
             Step::DeclareAttackers => self.attack_step(choices)?,
             Step::DeclareBlockers => {
                 self.play.combat.rules = self.live_rules()?;
-                for seat in self.defending_seats() {
-                    if crate::format::thg::primary(&self.game, seat) != seat {
+                // CR 805.10d. Each defending team declares once, including
+                // when only a non-primary player was selected for attack.
+                let mut declared = BTreeSet::new();
+                for opponent in self.defending_seats() {
+                    let seat = crate::format::thg::primary(&self.game, opponent);
+                    if !declared.insert(seat) {
                         continue;
                     }
                     self.play.combat.defender = Some(seat);
@@ -821,6 +825,10 @@ impl Combat {
         use fineprint_base::encode::CanonicalEncode;
         self.active.encode_canonical(out);
         self.defender.encode_canonical(out);
+        if let Some(player) = self.single_defender {
+            out.extend_from_slice(b"SINGLE-DEFENDER");
+            player.encode_canonical(out);
+        }
         self.declared.encode_canonical(out);
         permanents.encode_defenders(out);
         self.walkers.encode_canonical(out);
@@ -1268,7 +1276,11 @@ impl World {
     /// CR 120.3c, 120.3f and 120.3h. Resolve the results of the damage actually dealt
     /// (after prevention and redirection), once for the whole newly executed batch.
     /// The shared event executor clamps counter removal to the number held (CR 609.3).
-    pub(super) fn apply_damaged_counters(&mut self, before: &World) -> Result<(), Interrupt> {
+    pub(super) fn apply_damage_results(
+        &mut self,
+        before: &World,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
         let mut results = Vec::new();
         for event in self
             .events
@@ -1351,8 +1363,10 @@ impl World {
                     }
                 }
             }
+            // CR 101.2, 120.3f. A prohibited gain never enters the bus.
             if key.lifelink
                 && let Some(player) = source_controller
+                && !before.life_prohibited(player, amount)
             {
                 results.push(GameEvent::LifeChange {
                     player,
@@ -1364,8 +1378,16 @@ impl World {
             // Leave the event cursor untouched. The caller observes both the original
             // damage and these results using its pre-damage snapshot.
             let batch = EventBatch::from_events(results);
-            self.with_context(|ctx| ctx.execute_batch(&batch))
-                .map_err(|e| failure(format!("damage result: {e}")))?;
+            // CR 120.4c. Resolve replacements on results in this same damage
+            // resolution without recursively observing damage triggers.
+            use crate::replacement::{BusInterrupt, process_batch};
+            let mut registry = self.replacements.clone();
+            self.with_context(|ctx| process_batch(ctx, &mut registry, &batch, false, choices))
+                .map_err(|e| match e {
+                    BusInterrupt::Pending(r) => Interrupt::Pending(r),
+                    BusInterrupt::Error(e) => failure(format!("damage result: {e}")),
+                })?;
+            self.replacements = registry;
         }
         Ok(())
     }
@@ -1614,6 +1636,7 @@ mod tests {
         assert_eq!(later.attacking_band(a), BTreeSet::from([a]));
     }
 
+    // CR 510.2. Combat damage is simultaneous.
     #[test]
     fn req_api_001_002_defender_decides_and_damage_is_simultaneous() {
         let (w, a, b) = board(&[], &[]);
@@ -1663,6 +1686,47 @@ mod tests {
         assert!(after.blockers().is_empty());
         assert!(!after.has_attackers());
         assert!(!after.is_blocked(a));
+    }
+
+    // REQ-TURN-002, REQ-CORE-005. CR 120.3f, 120.4c, 101.2.
+    #[test]
+    fn req_turn_002_lifelink_respects_rules_and_replacements() {
+        use crate::replacement::{
+            Action, AmountOp, BusEventKind, EventMatcher, Modification, ReplacementEffect,
+        };
+        for (prohibit, increase, life) in [
+            (false, false, 22),
+            (false, true, 23),
+            (true, false, 20),
+            (true, true, 20),
+        ] {
+            let (mut w, a, _) = board(&["flying", "lifelink"], &[]);
+            if prohibit {
+                let card = w.zones.object(a).unwrap().card;
+                let effect = serde_json::from_value(serde_json::json!({
+                    "abilityId":"gain.limit", "kind":"STATIC",
+                    "effects":[{"type":"RULE","players":{"ref":"CONTROLLER"},"kind":"LIFE_RULE","action":"CANT_GAIN_LIFE"}]
+                })).unwrap();
+                Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0]
+                    .abilities
+                    .push(effect);
+            }
+            if increase {
+                w.replacements
+                    .add(ReplacementEffect::new(
+                        EffectId::new(555),
+                        EventMatcher::new(BusEventKind::LifeChange),
+                        Action::Modify(Modification::Amount(AmountOp::Add(1))),
+                    ))
+                    .unwrap();
+            }
+            let session = ChoiceSession::replay(w, run, &[attack(a)]).unwrap();
+            let Status::Done { state, .. } = session.status() else {
+                panic!("unexpected decision")
+            };
+            assert_eq!(state.game.player(P1).unwrap().life(), life);
+            assert_eq!(state.game.player(P2).unwrap().life(), 18);
+        }
     }
 
     #[test]
@@ -1775,6 +1839,39 @@ mod tests {
 
         let b = create(P2);
         let blocker = create(fourth);
+        // REQ-CORE-005. CR 805.10d, 810.7. A sole nonprimary
+        // defender still gets the joint declaration via the primary seat.
+        {
+            use crate::txn::Transactional;
+            let mut single = w.clone();
+            single.play.combat.active = Some(P1);
+            single.play.combat.single_defender = Some(third);
+            let primary_hash = single.state_hash();
+            single.play.combat.single_defender = Some(fourth);
+            assert_ne!(single.state_hash(), primary_hash);
+            assert_eq!(single.defending_seats(), [fourth]);
+            let mut one = ChoiceSession::replay(
+                single,
+                run,
+                &[ChoiceResponse::SubmitAttackers {
+                    attacks: vec![(a, ChoiceTarget::Player(fourth))],
+                }],
+            )
+            .unwrap();
+            let q = one.pending().unwrap();
+            assert_eq!(q.chooser, third);
+            one.submit(
+                q.request_id,
+                ChoiceResponse::SubmitBlockers {
+                    blocks: vec![(blocker, vec![a])],
+                },
+            )
+            .unwrap();
+            let Status::Done { state, .. } = one.status() else {
+                panic!("pending combat")
+            };
+            assert_eq!(state.events.markers().damage(blocker), 2);
+        }
         let mut session = ChoiceSession::start(w, run).unwrap();
         let id = session.pending().unwrap().request_id;
         session

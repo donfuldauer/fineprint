@@ -90,10 +90,18 @@ impl World {
         if self.room_half(id, SplitHalf::Left).is_none() {
             return self.face(id).into_iter().collect();
         }
+        // CR 709.3b, 709.4, 709.5: doors restrict abilities only on the battlefield.
+        let zone = self.zones.object(id).map(|o| o.zone);
         let d = doors(self.permanents.get(id));
         [SplitHalf::Left, SplitHalf::Right]
             .into_iter()
-            .filter(|&h| d.is_unlocked(h))
+            .filter(|&h| match zone {
+                Some(ZoneId::Battlefield) => d.is_unlocked(h),
+                Some(ZoneId::Stack) => {
+                    (h == SplitHalf::Right) == self.play.back_faces.contains(&id)
+                }
+                _ => true,
+            })
             .filter_map(|h| self.room_half(id, h))
             .collect()
     }
@@ -138,5 +146,52 @@ impl World {
             })
             .collect();
         self.detect_events(&events)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::host::host_tests::world;
+    use crate::api::test_support::P1;
+    use crate::events::ZoneChangeCause;
+    use fineprint_dsl::card::FaceKind;
+    use serde_json::json;
+
+    #[test]
+    // CR 709.3b, 709.4, 709.5, 113.6b.
+    fn req_obj_002_room_zone_abilities() {
+        let (mut w, id) = world(0, 0);
+        let card = w.zones.object(id).unwrap().card;
+        let def = Arc::make_mut(&mut w.defs).get_mut(&card).unwrap();
+        def.layout = LayoutBehavior::Room;
+        def.faces.push(def.faces[0].clone());
+        def.faces[0].face_kind = FaceKind::LeftHalf;
+        def.faces[0].name = "left".into();
+        def.faces[1].face_kind = FaceKind::RightHalf;
+        def.faces[1].name = "right".into();
+        def.faces[1].abilities =
+            vec![serde_json::from_value(json!({
+            "kind":"TRIGGERED","abilityId":"grave","functionsIn":["GRAVEYARD"],
+            "trigger":{"mode":"EVENT","event":{"kind":"PHASED_IN"}},
+            "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]
+        })).unwrap()];
+        assert!(w.active_faces(id).is_empty());
+        let grave = w
+            .move_card(id, ZoneKind::Graveyard, None, ZoneChangeCause::Other)
+            .unwrap();
+        assert_eq!(w.active_faces(grave).len(), 2);
+        assert!(w.active_faces_with(grave, |_| true).is_empty());
+        w.detect_events(&[TriggerEvent::new(vec![EventKind::PhasedIn])])
+            .unwrap();
+        assert_eq!(w.play.waiting.len(), 1);
+        let spell = w
+            .move_card(grave, ZoneKind::Stack, Some(P1), ZoneChangeCause::Other)
+            .unwrap();
+        assert_eq!(w.active_faces(spell).len(), 1);
+        assert_eq!(w.active_faces(spell)[0].name, "left");
+        w.play.back_faces.insert(spell);
+        assert_eq!(w.active_faces(spell).len(), 1);
+        assert_eq!(w.active_faces(spell)[0].name, "right");
     }
 }

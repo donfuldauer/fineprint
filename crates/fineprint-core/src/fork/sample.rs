@@ -39,7 +39,8 @@ pub(super) fn determinize(
     salt: u64,
     ctx: &ForkContext,
     control: &crate::turn::PlayerControl,
-) -> Result<ForkComponents, ForkError> {
+    linked: &BTreeMap<CardId, super::CardDefinitionDSL>,
+) -> Result<(ForkComponents, BTreeSet<CardId>), ForkError> {
     let mut players = parent.zones.players();
     players.sort_unstable();
     players.dedup();
@@ -50,7 +51,20 @@ pub(super) fn determinize(
     // Mirror the view projection without granting the viewer permanent knowledge.
     let subjects = control.viewing_players(viewer);
     let partner = crate::format::thg::partner(&parent.game, viewer);
-    let hidden = classify(parent, &subjects, partner)?;
+    let mut hidden = classify(parent, &subjects, partner)?;
+    // Linked slots consume one copy from this game's pool. They remain
+    // unknown for LKI and digital-state cleanup, and confer no knowledge.
+    hidden.slots.retain(|owner, slots| {
+        slots.retain(|(_, card)| {
+            let Some(def) = linked.get(card) else {
+                return true;
+            };
+            let counts = hidden.identified.entry(*owner).or_default();
+            *counts.entry(def.card_def_id.clone()).or_default() += 1;
+            false
+        });
+        !slots.is_empty()
+    });
     // 2. Pools, every owner before any sampling.
     let mut pools = Vec::with_capacity(hidden.slots.len());
     for (&owner, slots) in &hidden.slots {
@@ -63,6 +77,11 @@ pub(super) fn determinize(
     // 3. Audit, applied to the fork only (the parent is borrowed).
     drop_resampled_lki(&mut child, &hidden);
     // 5. Identities.
+    for (&card, def) in linked {
+        if hidden.slot_cards.contains(&card) {
+            child.defs.insert(card, def.clone());
+        }
+    }
     for (slots, pool) in &pools {
         let chosen = rejection_sample(&mut prng, pool, slots.len(), FORK_SAMPLE_ATTEMPTS, |c| {
             accept(c, pool, slots.len(), ctx)
@@ -81,7 +100,7 @@ pub(super) fn determinize(
         permute_library(&mut child, plan, &mut prng)?;
     }
     *child.game.prng_mut() = prng;
-    Ok(child)
+    Ok((child, hidden.slot_cards))
 }
 
 /// Step 1: the unknown slots and the identified counts. Reads `defs` of identified cards only.
@@ -102,13 +121,12 @@ fn classify(
         let Some(record) = parent.zones.object(id).copied() else {
             continue;
         };
-        let mut known = partner.is_some_and(|p| record.zone == ZoneId::Hand(p));
-        for &subject in subjects {
-            known |= parent
+        let known = partner.is_some_and(|p| record.zone == ZoneId::Hand(p))
+            || parent
                 .knowledge
-                .can_identify(&parent.zones, subject, id)
-                .map_err(internal)?;
-        }
+                .live_object_view(record, subjects, &parent.permanents)
+                .card
+                .is_some();
         let token = markers.is_token(record.card);
         if known {
             if token {

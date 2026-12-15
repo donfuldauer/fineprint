@@ -740,8 +740,7 @@ fn req_net_002_omniscient_lists_everything() {
 // -------------------------------------------------------------------------------------------
 
 /// REQ-NET-002: ability descriptors carry ids, kinds, spans and keyword ids; an ACTIVATED
-/// ability carries `isActivatableNow: false` for its controller (no legality query exists
-/// yet) and nothing for anyone else; never rules text.
+/// ability carries `isActivatableNow: false` for its controller without a priority offer and nothing for anyone else; never rules text.
 #[test]
 fn req_net_002_ability_descriptors() {
     let f = Fixture::new();
@@ -812,11 +811,28 @@ fn req_net_002_granted_ability_names_effect() {
                 is_cda: false,
                 origin: EffectOrigin::Resolved,
                 affected: Affected::Objects(BTreeSet::from([f.p1_creature])),
-                modification: LayerModification::AddAbility(flying),
+                modification: LayerModification::AddAbility(flying.clone()),
             },
             None,
         )
         .expect("registers");
+    // A later grant of the same ability to another object is not this one's source.
+    let ts = f.game.issue_timestamp().unwrap();
+    f.game
+        .register_effect(
+            ContinuousEffect {
+                source: None,
+                controller: P1,
+                timestamp: ts,
+                layer: Layer::L6,
+                is_cda: false,
+                origin: EffectOrigin::Resolved,
+                affected: Affected::Objects(BTreeSet::from([f.p2_land])),
+                modification: LayerModification::AddAbility(flying),
+            },
+            None,
+        )
+        .unwrap();
     let creature = on_field(&f.view(Viewer::Player(P2)), f.p1_creature);
     let abilities = &creature
         .evaluated_characteristics
@@ -1383,6 +1399,30 @@ fn req_net_002_core_004_mixed_stack_keeps_private_sources_hidden() {
     };
     for viewer in VIEWERS {
         let view = project_view(&src, viewer).unwrap();
+        let events = redact_events(
+            &src,
+            &[OmniscientEvent::TriggerPutOnStack {
+                controller: P2,
+                source: f.p2_hand[0],
+                stack_object: entries[2].id,
+                ability_id: "secret-trigger".into(),
+            }],
+            viewer,
+        )
+        .unwrap();
+        let EngineDomainEvent::TriggerPutOnStack {
+            stack_object_id,
+            source_id,
+            ability_id,
+            ..
+        } = &events[0]
+        else {
+            panic!("trigger")
+        };
+        assert_eq!(*stack_object_id, Some(object_wire(entries[2].id)));
+        if viewer != Viewer::Player(P2) {
+            assert_eq!((source_id, ability_id), (&None, &None));
+        }
         let wire = view.to_json().unwrap();
         let restored = RedactedGameStateView::from_json(&wire).unwrap();
         check(&restored.zones.stack, &f.view(viewer).zones.stack);
@@ -1405,5 +1445,57 @@ fn req_net_002_core_004_mixed_stack_keeps_private_sources_hidden() {
     check(
         &restored.zones.stack,
         &omniscient_state(&f.src()).unwrap().zones.stack,
+    );
+}
+
+/// REQ-NET-002: spell history contributes its announced X only while on the stack.
+#[test]
+fn req_net_002_stack_announced_mana_value() {
+    let mut f = Fixture::new();
+    let spell = f.add(GREEN, P1, Fixture::to(ZoneKind::Stack));
+    for id in [spell, f.p1_creature] {
+        let card = f.zones.object(id).unwrap().card;
+        f.defs.get_mut(&card).unwrap().faces[0].mana_cost =
+            Some(fineprint_dsl::mana::ManaCostDSL::parse("{X}{G}").unwrap());
+        f.memories
+            .get_mut_or_default(id)
+            .set_spell_history(crate::memory::SpellHistory {
+                x_value: Some(4),
+                ..Default::default()
+            });
+    }
+    let v = f.view(Viewer::Player(P2));
+    let value =
+        |entry: &ObjectEntryView| entry.evaluated_characteristics.as_ref().unwrap().mana_value;
+    assert_eq!(value(&v.zones.stack[0]), 5);
+    assert_eq!(value(&on_field(&v, f.p1_creature)), 1);
+}
+
+/// REQ-CORE-004, REQ-NET-004: control changes transfer implicit visibility only.
+#[test]
+fn req_core_004_live_control_projection() {
+    let mut f = Fixture::new();
+    let id = f.p2_face_down;
+    f.permanents.set_controller(id, P1, 1).unwrap();
+    for (viewer, visible) in [(P1, true), (P2, false)] {
+        let o = on_field(&f.view(Viewer::Player(viewer)), id);
+        assert_eq!(o.controller_id, player_wire(P1));
+        assert_eq!(o.card_id.is_some(), visible);
+    }
+    f.knowledge.add_known(&f.zones, id, P2).unwrap();
+    assert!(on_field(&f.view(Viewer::Player(P2)), id).card_id.is_some());
+    let mut ctrl = crate::turn::PlayerControl::new();
+    ctrl.add_control_effect(P2, P1);
+    ctrl.begin_turn(P2);
+    let source = f.p2_hand[0];
+    let ev = OmniscientEvent::TriggerPutOnStack {
+        controller: P2,
+        source,
+        stack_object: id,
+        ability_id: "test".into(),
+    };
+    let events = redact_events(&f.src().with_control(&ctrl), &[ev], Viewer::Player(P1)).unwrap();
+    assert!(
+        matches!(&events[0],EngineDomainEvent::TriggerPutOnStack {source_id:Some(s), ..} if *s==object_wire(source))
     );
 }

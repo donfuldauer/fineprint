@@ -4,7 +4,7 @@
 
 //! State-rooted AI search (REQ-API-004). Never clone a parent session into a search.
 use super::*;
-use crate::fork::{ForkComponents, ForkContext, ForkRequest, UnknownCardPrior, fork_with_control};
+use crate::fork::{ForkComponents, ForkContext, ForkRequest, UnknownCardPrior, fork_assignments};
 use crate::txn::Transactional;
 use fineprint_base::encode::CanonicalEncode;
 use fineprint_base::hash::sha256;
@@ -27,6 +27,7 @@ pub(super) struct Root {
     // Only decisions within the unfinished action, replayed against sampled state.
     // They are not new match actions and do not increment the facade version.
     pub(super) prefix: Vec<ChoiceResponse>,
+    parents: Vec<(World, Vec<ChoiceResponse>)>,
     sandboxed: bool,
     shortcut: Option<crate::loops::ShortcutRound>,
     excluded: Option<ChoiceResponse>,
@@ -58,6 +59,9 @@ impl Root {
             return Err(ApiError::CorruptState("inconsistent search root".into()));
         }
         let mut child = Session::from_world(origin, self.world.clone(), Some(Arc::clone(self)))?;
+        for (base, answers) in &self.parents {
+            child.parents.push(suspended_parent(base, answers)?.0);
+        }
         child.shortcut.clone_from(&self.shortcut);
         child.excluded.clone_from(&self.excluded);
         if self.sandboxed {
@@ -81,7 +85,68 @@ impl RulesEngine {
             return self.insert(copy);
         };
         parent.check_player(viewer)?;
-        let live = &parent.live;
+        let sandboxed = parent.sandbox.sandboxed();
+        let version = parent.state_version();
+        // First carry only observed physical identities up the chain. Then
+        // sample from the outside in: each child inherits its enclosing
+        // game's assignments instead of drawing again from the same prior.
+        let suspended = parent
+            .parents
+            .iter()
+            .map(|chunk| suspended_parent(chunk.base(), chunk.answers()).map(|(_, world)| world))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut linked = Assignments::new();
+        for child in suspended
+            .iter()
+            .skip(1)
+            .chain(std::iter::once(&parent.live))
+            .rev()
+        {
+            linked = observed_links(child, viewer, &linked)?;
+        }
+        let mut parents = Vec::with_capacity(suspended.len());
+        let mut keys = Vec::new();
+        for (index, (chunk, live)) in parent.parents.iter().zip(&suspended).enumerate() {
+            let (base, answers) = self.sample_world(live, Some(chunk), viewer, &opts, &linked)?;
+            let (_, resumed) = suspended_parent(&base, &answers)?;
+            verify_hands(live, &resumed, viewer)?;
+            let child = suspended.get(index + 1).unwrap_or(&parent.live);
+            linked = inherited_links(child, &resumed)?;
+            root_key(&base, parent, &answers)?.encode_canonical(&mut keys);
+            parents.push((base, answers));
+        }
+        let (world, prefix) =
+            self.sample_world(&parent.live, parent.chunk.as_ref(), viewer, &opts, &linked)?;
+        let mut key = root_key(&world, parent, &prefix)?;
+        if !keys.is_empty() {
+            key.encode_canonical(&mut keys);
+            key = sha256(&keys).to_hex();
+        }
+        let root = Arc::new(Root {
+            key: key.clone(),
+            version,
+            prefix,
+            parents,
+            sandboxed,
+            shortcut: parent.shortcut.clone(),
+            excluded: parent.excluded.clone(),
+            world,
+        });
+        let child = root.open(root.origin())?;
+        verify_hands(&parent.live, &child.live, viewer)?;
+        let child_id = self.insert(child)?;
+        self.roots.insert(key, root);
+        Ok(child_id)
+    }
+
+    fn sample_world(
+        &self,
+        live: &World,
+        chunk: Option<&Chunk>,
+        viewer: PlayerId,
+        opts: &ForkOptions,
+        linked: &Assignments,
+    ) -> Result<(World, Vec<ChoiceResponse>), ApiError> {
         let parts = ForkComponents {
             game: live.game.clone(),
             zones: live.zones.clone(),
@@ -95,7 +160,7 @@ impl RulesEngine {
         };
         let mut context = ForkContext {
             deck_lists_open: live.format.deck_lists_open,
-            prior: opts.unknown_card_prior,
+            prior: opts.unknown_card_prior.clone(),
             ..ForkContext::default()
         };
         // Count physical main-deck cards, never sideboards or tokens. This also
@@ -109,7 +174,7 @@ impl RulesEngine {
             {
                 continue;
             }
-            if let Some(def) = live.defs.get(&o.card) {
+            if let Some(def) = live.printed_card(o.card) {
                 *context
                     .deck_lists
                     .entry(o.owner)
@@ -131,8 +196,17 @@ impl RulesEngine {
             determinize_for: Some(viewer),
             fork_salt: opts.fork_salt.unwrap_or_default(),
         };
-        let sampled = fork_with_control(&parts, &request, &context, &live.play.control)
-            .map_err(|e| ApiError::IllegalResponse(e.to_string()))?;
+        let (sampled, hidden) =
+            fork_assignments(&parts, &request, &context, &live.play.control, linked)
+                .map_err(fork_error)?;
+        for (&card, def) in linked {
+            // A card already identified in this game cannot be reassigned.
+            if live.zones.object_of_card(card).is_none()
+                || (!hidden.contains(&card) && live.printed_card(card) != Some(def))
+            {
+                return Err(inconsistent_links());
+            }
+        }
         let mut world = live.clone();
         world.game = sampled.game;
         world.zones = sampled.zones;
@@ -140,41 +214,167 @@ impl RulesEngine {
         world.lki = sampled.lki;
         world.play.knowledge = sampled.knowledge;
         world.defs = Arc::new(sampled.defs);
+        prune_departed(&mut world, viewer);
+        world.prune_digital(&hidden);
         world.play.domain.clear();
         world.play.checkpoints.clear();
         world.play.resume = None;
         if world.scheduler.is_some() {
-            world.play.suspended = parent
-                .chunk
-                .as_ref()
-                .and_then(Chunk::pending)
-                .map(|r| r.choice_type);
+            world.play.suspended = chunk.and_then(Chunk::pending).map(|r| r.choice_type);
         }
         let mut cards = world
             .defs
-            .values()
+            .keys()
+            .filter_map(|&card| world.printed_card(card))
             .map(|d| (d.card_def_id.clone(), d.clone()))
             .collect();
         World::include_tokens(&mut cards, &self.cards);
         world.catalog = Arc::new(cards);
-        let sandboxed = parent.sandbox.sandboxed();
-        let version = parent.state_version();
-        let (world, prefix) = continuation(parent, world, viewer)?;
-        let key = root_key(&world, parent, &prefix)?;
-        let root = Arc::new(Root {
-            key: key.clone(),
-            version,
-            prefix,
-            sandboxed,
-            shortcut: parent.shortcut.clone(),
-            excluded: parent.excluded.clone(),
-            world,
-        });
-        let child = root.open(root.origin())?;
-        let child_id = self.insert(child)?;
-        self.roots.insert(key, root);
-        Ok(child_id)
+        continuation(chunk, world, viewer, &hidden)
     }
+}
+
+type Assignments = BTreeMap<fineprint_base::ids::CardId, CardDefinitionDSL>;
+
+fn inconsistent_links() -> ApiError {
+    ApiError::IllegalResponse("inconsistent subgame card evidence".into())
+}
+
+/// This pass must not consult the original definition of any unknown
+/// object. A deeper child can constrain a card hidden in this game.
+fn observed_links(
+    child: &World,
+    viewer: PlayerId,
+    deeper: &Assignments,
+) -> Result<Assignments, ApiError> {
+    let subjects = child.play.control.viewing_players(viewer);
+    let partner = crate::format::thg::partner(&child.game, viewer);
+    let mut links = Assignments::new();
+    for (&card, &parent) in &child.play.parent_cards {
+        let Some(record) = child
+            .zones
+            .object_of_card(card)
+            .and_then(|id| child.zones.object(id))
+        else {
+            continue;
+        };
+        let known = partner.is_some_and(|p| record.zone == crate::zones::ZoneId::Hand(p))
+            || child
+                .play
+                .knowledge
+                .live_object_view(*record, &subjects, &child.permanents)
+                .card
+                .is_some();
+        let definition = if known {
+            let visible = child.printed_card(card).ok_or_else(inconsistent_links)?;
+            if deeper
+                .get(&card)
+                .is_some_and(|required| required != visible)
+            {
+                return Err(inconsistent_links());
+            }
+            visible
+        } else if let Some(def) = deeper.get(&card) {
+            def
+        } else {
+            continue;
+        };
+        links.insert(parent, definition.clone());
+    }
+    Ok(links)
+}
+
+/// Take identity from the sampled parent only. Child-local edits are not
+/// imported across the boundary, nor are hidden edits used as evidence.
+fn inherited_links(child: &World, parent: &World) -> Result<Assignments, ApiError> {
+    child
+        .play
+        .parent_cards
+        .iter()
+        .filter(|(card, _)| child.zones.object_of_card(**card).is_some())
+        .map(|(&card, &source)| {
+            let def = parent.printed_card(source).ok_or_else(inconsistent_links)?;
+            Ok((card, def.clone()))
+        })
+        .collect()
+}
+
+fn fork_error(error: crate::fork::ForkError) -> ApiError {
+    match error {
+        crate::fork::ForkError::Internal(message) => ApiError::Internal(message),
+        other => ApiError::IllegalResponse(other.to_string()),
+    }
+}
+
+fn suspended_parent(base: &World, answers: &[ChoiceResponse]) -> Result<(Chunk, World), ApiError> {
+    let tap = Arc::new(Mutex::new(None));
+    let chunk = ChoiceSession::replay(base.clone(), procedure(Arc::clone(&tap)), answers)
+        .map_err(internal)?;
+    let live = read_tap(&tap)
+        .filter(|w| w.play.child_seed.is_some())
+        .ok_or_else(|| ApiError::IllegalResponse("sample cannot resume parent".into()))?;
+    Ok((chunk, live))
+}
+
+/// A random effect before a choice (e.g. Seek) may draw a different
+/// card on replay. Compare physical assignments, not only prompt shape.
+fn verify_hands(live: &World, resumed: &World, viewer: PlayerId) -> Result<(), ApiError> {
+    let mut subjects = live.play.control.viewing_players(viewer);
+    subjects.extend(crate::format::thg::partner(&live.game, viewer));
+    for player in subjects {
+        let zone = crate::zones::ZoneId::Hand(player);
+        let hand = live.zones.contents(zone);
+        if hand != resumed.zones.contents(zone)
+            || hand.iter().any(|&id| {
+                let Some(card) = live.zones.object(id).map(|o| o.card) else {
+                    return true;
+                };
+                resumed.zones.object(id).map(|o| o.card) != Some(card)
+                    || live.defs.get(&card) != resumed.defs.get(&card)
+            })
+        {
+            return Err(ApiError::IllegalResponse(
+                "sample changed an observed hand".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn prune_departed(world: &mut World, viewer: PlayerId) {
+    use crate::zones::ZoneId;
+    let subjects = world.play.control.viewing_players(viewer);
+    let partner = crate::format::thg::partner(&world.game, viewer);
+    let mut retained = std::collections::BTreeSet::new();
+    // Public cards outside the game remain actionable after a fork.
+    for player in world.zones.players() {
+        for pool in [
+            crate::zones::OutsidePool::Companion,
+            crate::zones::OutsidePool::Dungeon,
+        ] {
+            retained.extend(world.zones.outside_cards(player, pool));
+        }
+    }
+    world.lki.retain(|r| {
+        if world.zones.object_of_card(r.card()).is_some() {
+            return true;
+        }
+        let known = (r.zone().kind().is_public() && !r.face_down())
+            || matches!(r.zone(), ZoneId::Hand(p) if subjects.contains(&p) || partner == Some(p))
+            || (matches!(r.zone(), ZoneId::Stack | ZoneId::Battlefield)
+                && r.controller().is_some_and(|p| subjects.contains(&p)))
+            || !world
+                .play
+                .knowledge
+                .known_set(r.card())
+                .is_disjoint(&subjects);
+        if known {
+            retained.insert(r.card());
+        }
+        known
+    });
+    Arc::make_mut(&mut world.defs)
+        .retain(|&card, _| world.zones.object_of_card(card).is_some() || retained.contains(&card));
 }
 
 // These are the boundaries that have a direct resume adapter. In particular
@@ -219,14 +419,17 @@ pub(super) fn before_action(chunk: &Chunk) -> Result<(World, usize), ApiError> {
 }
 
 fn continuation(
-    parent: &Session,
+    chunk: Option<&Chunk>,
     sampled: World,
     viewer: PlayerId,
+    hidden: &std::collections::BTreeSet<fineprint_base::ids::CardId>,
 ) -> Result<(World, Vec<ChoiceResponse>), ApiError> {
-    let Some(chunk) = parent.chunk.as_ref() else {
+    let Some(chunk) = chunk else {
         return Ok((sampled, vec![]));
     };
-    if (sampled.scheduler.is_none() && chunk.base().play.interventions.is_empty())
+    if (sampled.scheduler.is_none()
+        && sampled.play.child_seed.is_none()
+        && chunk.base().play.interventions.is_empty())
         || sampled.game_over.is_some()
         || chunk.pending().is_some_and(boundary)
     {
@@ -238,6 +441,7 @@ fn continuation(
     anchor.play.domain.clear();
     anchor.defs = sampled.defs;
     anchor.catalog = sampled.catalog;
+    anchor.prune_digital(hidden);
     anchor.lki.retain(|r| sampled.lki.get(r.object()).is_some());
     *anchor.game.prng_mut() = sampled.game.prng().clone();
     // Reorder all surviving library slots. Keep cards already consumed by
@@ -328,6 +532,9 @@ fn root_key(
 ) -> Result<String, ApiError> {
     let mut bytes = Vec::new();
     prefix.encode_canonical(&mut bytes);
+    if !world.play.parent_cards.is_empty() {
+        world.play.parent_cards.encode_canonical(&mut bytes);
+    }
     world.play.injections.encode_canonical(&mut bytes);
     world.replacements.encode_canonical(&mut bytes);
     for edit in &world.play.interventions {
@@ -428,6 +635,99 @@ mod tests {
         a.match_id.clone_from(&b.match_id);
         a.state_hash.clone_from(&b.state_hash);
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn req_api_004_linked_subgame_assignments() {
+        let (mut e, id) = started(TimeoutPolicy::AutoPass, 53);
+        play(&mut e, id, 2);
+        let parent = &e.session(id).unwrap().live;
+        let mut child = child_world(parent, 42).unwrap();
+        let ids = child.zones.contents(ZoneId::Library(P2));
+        assert!(ids.len() >= 2);
+        let seen = child.zones.object(ids[0]).unwrap().card;
+        let unseen = child.zones.object(ids[1]).unwrap().card;
+        let source = child.play.parent_cards[&seen];
+        child
+            .play
+            .knowledge
+            .add_known(&child.zones, ids[0], P1)
+            .unwrap();
+        let constraints = observed_links(&child, P1, &Assignments::new()).unwrap();
+        assert_eq!(constraints.len(), 1);
+        assert_eq!(constraints[&source].card_def_id, RED);
+        let (sampled, _) = e
+            .sample_world(parent, None, P1, &opts(None), &constraints)
+            .unwrap();
+        let links = inherited_links(&child, &sampled).unwrap();
+        assert_eq!(links[&seen].card_def_id, RED);
+        assert_eq!(links[&unseen].card_def_id, BLUE);
+        // Neither a different prior nor a different true hidden assignment
+        // can make this child sample the same physical cards a second time.
+        let mut different = opts(None);
+        different
+            .unknown_card_prior
+            .lists
+            .insert(P2, BTreeMap::from([(BLACK.into(), 5)]));
+        for name in [RED, BLACK] {
+            Arc::make_mut(&mut child.defs).insert(unseen, e.cards[name].clone());
+            let (fork, _) = e
+                .sample_world(&child, None, P1, &different, &links)
+                .unwrap();
+            assert_eq!(fork.defs[&unseen].card_def_id, BLUE);
+            assert!(
+                !fork
+                    .play
+                    .knowledge
+                    .can_identify(&fork.zones, P1, ids[1])
+                    .unwrap()
+            );
+        }
+        let mut conflict = links;
+        conflict.insert(seen, e.cards[BLUE].clone());
+        assert!(matches!(
+            e.sample_world(&child, None, P1, &different, &conflict),
+            Err(ApiError::IllegalResponse(_))
+        ));
+    }
+
+    #[test]
+    fn req_api_004_departed_hidden_definitions() {
+        let mut e = engine();
+        let mut cfg = config(TimeoutPolicy::AutoPass);
+        cfg.format.players.max = 3;
+        cfg.decks.push(deck_of(BLACK, 5));
+        let id = e.create_match(cfg, 33).unwrap();
+        play(&mut e, id, 6);
+        e.concede(id, PlayerId::new(3)).unwrap();
+        let child = e.fork_match(id, opts(None)).unwrap();
+        let wire = SessionWire::from_bytes(&e.serialize_state(child).unwrap()).unwrap();
+        assert!(wire.cards.iter().all(|json| !json.contains(BLACK)));
+        assert!(
+            e.session(child)
+                .unwrap()
+                .live
+                .defs
+                .values()
+                .all(|d| d.card_def_id != BLACK)
+        );
+    }
+
+    #[test]
+    fn req_api_004_hand_replay_guard() {
+        let (mut e, id) = started(TimeoutPolicy::AutoPass, 123);
+        play(&mut e, id, 3);
+        let live = &e.session(id).unwrap().live;
+        let mut changed = live.clone();
+        let id = live.zones.contents(ZoneId::Hand(P1))[0];
+        let card = live.zones.object(id).unwrap().card;
+        Arc::make_mut(&mut changed.defs)
+            .get_mut(&card)
+            .unwrap()
+            .card_def_id
+            .push_str(".different");
+        assert!(verify_hands(live, &changed, P1).is_err());
+        assert!(verify_hands(live, &changed, P2).is_ok());
     }
 
     #[test]
@@ -561,7 +861,14 @@ mod tests {
             determinize_for: Some(P1),
             ..ForkOptions::default()
         };
-        assert!(e.fork_match(id, missing.clone()).is_err());
+        assert!(matches!(
+            e.fork_match(id, missing.clone()),
+            Err(ApiError::IllegalResponse(_))
+        ));
+        assert_eq!(
+            fork_error(crate::fork::ForkError::Internal("invalid slot".into())),
+            ApiError::Internal("invalid slot".into())
+        );
         assert_eq!(saved, e.serialize_state(id).unwrap());
         let mut cfg = config(TimeoutPolicy::AutoPass);
         cfg.format.deck_lists_open = true;

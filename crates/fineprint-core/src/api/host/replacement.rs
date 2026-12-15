@@ -203,7 +203,7 @@ fn select<'a>(
 pub(super) struct Entry {
     pub(super) controller: Option<PlayerId>,
     pub(super) loyalty_reduction: i64,
-    copy: Option<ObjectId>,
+    copy: Option<(ObjectId, crate::layers::CopiableValues)>,
     values: Vec<(String, String)>,
     counters: Vec<(String, i64)>,
     counts: BTreeMap<String, i64>,
@@ -530,7 +530,8 @@ impl World {
             )? == "LAND";
             let mut result = vec![];
             for id in library {
-                self.publish(Domain::CardRevealed { object: id });
+                self.show_action_object(id)?;
+                self.play.hooks.revealed_draws.insert(id);
                 if self
                     .face(id)
                     .is_some_and(|f| play::has_type(f, "Land") == land)
@@ -811,7 +812,7 @@ impl World {
         let mut plan = Entry::default();
         let mut used = BTreeSet::new();
         loop {
-            let template = plan.copy.unwrap_or(object);
+            let template = plan.copy.as_ref().map_or(object, |(source, _)| *source);
             let event = GameEvent::ZoneChange {
                 object,
                 request: MoveRequest {
@@ -820,6 +821,33 @@ impl World {
                 },
                 cause: ZoneChangeCause::Other,
             };
+            if rules.is_empty() {
+                break;
+            }
+            // CR 614.12. Apply the proposed move on a private snapshot. The
+            // original residency remains intact for explicit "from" checks.
+            let mut projected = self.clone();
+            let card = self
+                .zones
+                .object(object)
+                .ok_or_else(|| failure("missing entrant".into()))?
+                .card;
+            projected
+                .with_context(|ctx| ctx.execute(EventInstance::new(event.clone())))
+                .map_err(|e| failure(e.to_string()))?;
+            let entrant = projected
+                .zones
+                .object_of_card(card)
+                .ok_or_else(|| failure("missing entry projection".into()))?;
+            if self.play.back_faces.contains(&object) || self.play.play_back == Some(object) {
+                projected.play.back_faces.insert(entrant);
+            }
+            if let Some((_, values)) = &plan.copy {
+                projected.install_entry_copy(entrant, values)?;
+            }
+            projected.game =
+                crate::layers::statics::rebuild(&Board::of(&projected).static_inputs(), false)
+                    .map_err(|e| unsupported(&e))?;
             let pool = rules
                 .iter()
                 .filter(|r| {
@@ -830,21 +858,23 @@ impl World {
                         if template != r.source {
                             return false;
                         }
-                    } else if self.permanents.get(r.source).is_none() || !r.matches(self, template)
+                    } else if self.permanents.get(r.source).is_none()
+                        || !r.matches(&projected, entrant)
                     {
                         return false;
                     }
                     if let Some(pred) = &r.ability.base.condition {
+                        let source = if r.self_only() { entrant } else { r.source };
                         let ctx = environment::context(
                             if r.self_only() {
                                 controller
                             } else {
                                 r.controller
                             },
-                            r.source,
+                            source,
                         );
-                        if !crate::interp::InterpEnv::object(self, r.source).is_some_and(|o| {
-                            crate::interp::eval_predicate_object(self, &ctx, pred, &o)
+                        if !crate::interp::InterpEnv::object(&projected, source).is_some_and(|o| {
+                            crate::interp::eval_predicate_object(&projected, &ctx, pred, &o)
                                 .unwrap_or(false)
                         }) {
                             return false;
@@ -857,7 +887,7 @@ impl World {
                         return false;
                     }
                     if let Some(Field::Bool(creature)) = r.filter("asCreature")
-                        && crate::interp::InterpEnv::object(self, template).is_none_or(|o| {
+                        && crate::interp::InterpEnv::object(&projected, entrant).is_none_or(|o| {
                             o.characteristics.card_types.contains("Creature") != *creature
                         })
                     {
@@ -898,7 +928,15 @@ impl World {
                             plan.controller = Some(controller);
                         }
                         if matches!(set.get("copyFrom"),Some(Field::Name(n)) if n=="SOURCE") {
-                            plan.copy = Some(rule.source);
+                            let board = Board::of(self);
+                            let env = GameEnvironment::new(&self.game, &board);
+                            let values = crate::layers::copiable_values(
+                                self.game.effects(),
+                                &env,
+                                rule.source,
+                            )
+                            .map_err(|e| failure(e.to_string()))?;
+                            plan.copy = Some((rule.source, values));
                         }
                         if let (Some(Field::Name(kind)), Some(Field::Name(from))) =
                             (set.get("counterKind"), set.get("counterCountFrom"))
@@ -978,38 +1016,43 @@ impl World {
         Ok(plan)
     }
 
+    fn install_entry_copy(
+        &mut self,
+        id: ObjectId,
+        values: &crate::layers::CopiableValues,
+    ) -> Result<(), Interrupt> {
+        use crate::layers::{EffectOrigin, copiable_effect};
+        let controller = self
+            .permanents
+            .get(id)
+            .ok_or_else(|| failure("missing entrant".into()))?
+            .controller();
+        let timestamp = self
+            .game
+            .stamp_resolved_effect()
+            .map_err(|e| failure(e.to_string()))?;
+        let effect = copiable_effect(
+            values,
+            None,
+            controller,
+            EffectOrigin::Resolved,
+            timestamp,
+            BTreeSet::from([id]),
+        );
+        self.game
+            .register_effect(effect, None)
+            .map_err(|e| failure(e.to_string()))?;
+        Ok(())
+    }
+
     pub(super) fn complete_entry(
         &mut self,
         c: &mut ChoiceContext<'_>,
         id: ObjectId,
         plan: Entry,
     ) -> Result<(), Interrupt> {
-        use crate::layers::{EffectOrigin, copiable_effect, copiable_values};
-        if let Some(copied) = plan.copy {
-            let board = Board::of(self);
-            let env = GameEnvironment::new(&self.game, &board);
-            let values = copiable_values(self.game.effects(), &env, copied)
-                .map_err(|e| failure(e.to_string()))?;
-            let controller = self
-                .permanents
-                .get(id)
-                .ok_or_else(|| failure("missing entrant".into()))?
-                .controller();
-            let timestamp = self
-                .game
-                .stamp_resolved_effect()
-                .map_err(|e| failure(e.to_string()))?;
-            let effect = copiable_effect(
-                &values,
-                None,
-                controller,
-                EffectOrigin::Resolved,
-                timestamp,
-                BTreeSet::from([id]),
-            );
-            self.game
-                .register_effect(effect, None)
-                .map_err(|e| failure(e.to_string()))?;
+        if let Some((copied, values)) = plan.copy {
+            self.install_entry_copy(id, &values)?;
             self.execute_one(GameEvent::BecomeCopy { object: id, copied })?;
         }
         for (key, value) in plan.values {
@@ -1038,7 +1081,7 @@ impl World {
                             timestamp,
                             layer: fineprint_dsl::ability::Layer::L6,
                             is_cda: false,
-                            origin: EffectOrigin::Resolved,
+                            origin: crate::layers::EffectOrigin::Resolved,
                             affected: Affected::Objects([id].into()),
                             modification: LayerModification::AddAbility(
                                 crate::layers::keyword_counter_ability("haste"),
@@ -1052,7 +1095,13 @@ impl World {
                 .get_mut_or_default(id)
                 .set_choice(&key, crate::memory::ChoiceValue::Number(n));
         }
-        for (kind, amount) in plan.counters {
+        // CR 306.5b. Use the resulting face, including any as-enters copy.
+        let loyalty = crate::interp::InterpEnv::object(self, id)
+            .and_then(|o| o.characteristics.loyalty)
+            .map(|n| n.saturating_sub(plan.loyalty_reduction))
+            .filter(|&n| n > 0)
+            .map(|n| ("loyalty".to_owned(), n));
+        for (kind, amount) in plan.counters.into_iter().chain(loyalty) {
             self.emit(
                 c,
                 EventBatch::from_events(vec![GameEvent::AddCounters {
@@ -1063,5 +1112,266 @@ impl World {
             )?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod entry_tests {
+    use super::super::host_tests::{with_choices, world};
+    use super::*;
+    use crate::api::test_support::{P1, P2};
+    use crate::casting::{CastKind, CastRequest, CastState, Proposal};
+    use crate::choice::{ChoiceSession, Status};
+    use fineprint_dsl::card::CardFaceDSL;
+    use serde_json::json;
+    fn face(w: &mut World, id: ObjectId) -> &mut CardFaceDSL {
+        let card = w.zones.object(id).unwrap().card;
+        &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0]
+    }
+    fn announce(w: &mut World, id: ObjectId) -> ObjectId {
+        let req = CastRequest {
+            object: id,
+            caster: P1,
+            kind: CastKind::Spell {
+                face_index: 0,
+                cast_mode: "NORMAL".into(),
+            },
+        };
+        let spell = w.put_on_stack(&req);
+        w.finish_entry(&req, spell, &Proposal::default()).unwrap();
+        spell
+    }
+    fn watcher(kind: &str) -> AbilityAST {
+        serde_json::from_value(json!({
+            "kind":"TRIGGERED","abilityId":"counted",
+            "trigger":{"mode":"EVENT","event":{"kind":"ENTERS","subject":{"ref":"SELF"}}},
+            "interveningIf":{"pred":"HAS_COUNTER","kind":kind,"cmp":"GE","value":{"LITERAL":3}},
+            "effect":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}}]
+        }))
+        .unwrap()
+    }
+    #[test]
+    fn req_event_002_starting_loyalty_before_entry_trigger() {
+        let (mut w, _) = world(2, 1);
+        let id = GameStartHost::hand(&w, P1)[0];
+        let f = face(&mut w, id);
+        f.card_types = vec!["Planeswalker".into()];
+        f.loyalty = Some(3);
+        f.abilities = vec![watcher("loyalty")];
+        let spell = announce(&mut w, id);
+        let card = w.zones.object(spell).unwrap().card;
+        with_choices(w, |w, c| {
+            w.resolve_top(c).unwrap();
+            let new = w.zones.object_of_card(card).unwrap();
+            assert_eq!(w.events.markers().counter(new, "loyalty"), 3);
+            assert_eq!(w.play.waiting.len(), 1);
+            assert_eq!(w.play.waiting[0].0.source, Some(new));
+        });
+    }
+    #[test]
+    fn req_event_001_project_controller_and_observe_complete_entrant() {
+        for controller in [P1, P2] {
+            let (mut w, source) = world(2, 0);
+            let id = w.library(P2)[0];
+            let card = w.zones.object(id).unwrap().card;
+            face(&mut w, id).abilities = vec![watcher("charge")];
+            face(&mut w,source).abilities=serde_json::from_value(json!([{
+                "kind":"REPLACEMENT","abilityId":"count",
+                "match":{"event":"ENTERS","affected":{"zones":["BATTLEFIELD"],"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}},"filters":{"from":"LIBRARY"}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"counterKind":"charge","amount":3}}]
+            }])).unwrap();
+            with_choices(w, |w, c| {
+                w.emit(
+                    c,
+                    EventBatch::from_events(vec![GameEvent::ZoneChange {
+                        object: id,
+                        request: MoveRequest {
+                            controller: Some(controller),
+                            ..MoveRequest::new(ZoneKind::Battlefield)
+                        },
+                        cause: ZoneChangeCause::Other,
+                    }]),
+                )
+                .unwrap();
+                let new = w.zones.object_of_card(card).unwrap();
+                assert_eq!(
+                    w.events.markers().counter(new, "charge"),
+                    if controller == P1 { 3 } else { 0 }
+                );
+                assert_eq!(w.play.waiting.len(), usize::from(controller == P1));
+            });
+        }
+    }
+    #[test]
+    fn req_event_002_copy_supplies_the_entering_trigger() {
+        let (mut w, source) = world(2, 0);
+        let id = w.library(P2)[0];
+        let card = w.zones.object(id).unwrap().card;
+        face(&mut w, id).abilities.clear();
+        let f = face(&mut w, source);
+        f.card_types = vec!["Planeswalker".into()];
+        f.loyalty = Some(3);
+        f.abilities = vec![
+            watcher("loyalty"),
+            serde_json::from_value(json!({
+                "kind":"REPLACEMENT","abilityId":"copy","tierHint":"COPY_ETB",
+                "match":{"event":"ENTERS","affected":{"zones":["BATTLEFIELD"]}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"copyFrom":"SOURCE"}}]
+            }))
+            .unwrap(),
+        ];
+        with_choices(w, |w, c| {
+            w.emit(
+                c,
+                EventBatch::from_events(vec![GameEvent::ZoneChange {
+                    object: id,
+                    request: MoveRequest {
+                        controller: Some(P2),
+                        ..MoveRequest::new(ZoneKind::Battlefield)
+                    },
+                    cause: ZoneChangeCause::Other,
+                }]),
+            )
+            .unwrap();
+            let new = w.zones.object_of_card(card).unwrap();
+            assert_eq!(w.events.markers().counter(new, "loyalty"), 3);
+            assert_eq!(w.play.waiting.len(), 1);
+            assert_eq!(w.play.waiting[0].0.source, Some(new));
+            assert_eq!(w.play.waiting[0].0.controller, P2);
+        });
+    }
+    #[test]
+    fn req_core_004_draw_selection_tracks_revealed_bottom_only() {
+        let (mut w, source) = world(3, 0);
+        let ids = w.library(P1);
+        face(&mut w, ids[0]).card_types = vec!["Artifact".into()];
+        face(&mut w, ids[1]).card_types = vec!["Land".into()];
+        face(&mut w, source).abilities = serde_json::from_value(json!([{
+            "kind":"REPLACEMENT","abilityId":"selection",
+            "match":{"event":"DRAWN","affected":{"players":"ALL_PLAYERS"}},
+            "replaceWith":[{"op":"MODIFY_EVENT","set":{"drawSelection":"LAND_OR_NONLAND"}}]
+        }]))
+        .unwrap();
+        let mut session = ChoiceSession::start(w, |w, c| {
+            w.emit(
+                c,
+                EventBatch::from_events(vec![GameEvent::Draw { player: P1 }]),
+            )?;
+            Ok::<(), Interrupt>(())
+        })
+        .unwrap();
+        session
+            .submit_default(session.pending().unwrap().request_id)
+            .unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("extra choice")
+        };
+        let bottom = state.library(P1)[1];
+        assert_eq!(
+            state
+                .play
+                .knowledge
+                .position_known(&state.zones, P2, P1)
+                .get(&1),
+            Some(&bottom)
+        );
+        assert_eq!(
+            state.play.knowledge.can_identify(&state.zones, P2, ids[2]),
+            Ok(false)
+        );
+        assert_eq!(
+            state
+                .play
+                .knowledge
+                .can_identify(&state.zones, P2, GameStartHost::hand(state, P1)[0]),
+            Ok(true)
+        );
+        let mut shuffled = state.clone();
+        shuffled.shuffle_library(P1).unwrap();
+        assert!(
+            shuffled
+                .play
+                .knowledge
+                .position_known(&shuffled.zones, P2, P1)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn req_event_001_bound_counter_respects_zone_replacements() {
+        use crate::resolve::{EntryKind, ResolveState, SourceView, StackEntry, TargetCheck};
+        use crate::triggers::{EventField, PendingTrigger, TriggerOrigin, WaitingTrigger};
+        for (optional, yes) in [(false, true), (true, true), (true, false)] {
+            let (mut w, source) = world(2, 1);
+            let object = GameStartHost::hand(&w, P1)[0];
+            let card = w.zones.object(object).unwrap().card;
+            face(&mut w,source).abilities=serde_json::from_value(json!([{
+                "abilityId":"redirect","kind":"REPLACEMENT","optional":optional,
+                "match":{"event":"ZONE_CHANGE","affected":{"zones":["STACK"]},"filters":{"from":"STACK","to":"GRAVEYARD"}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":{"to":"EXILE"}}]
+            }])).unwrap();
+            let spell = announce(&mut w, object);
+            let AbilityAST::Triggered(a) = watcher("test") else {
+                unreachable!()
+            };
+            let pending = PendingTrigger::from_waiting(
+                WaitingTrigger {
+                    source,
+                    controller: P2,
+                    ability_id: "counter".into(),
+                    look_back: None,
+                    event_indices: vec![],
+                    bindings: BTreeMap::from([("spell".into(), EventField::Object(spell))]),
+                },
+                &a,
+                TriggerOrigin::Event,
+            );
+            let entry = StackEntry {
+                id: w.ids.issue().unwrap(),
+                source: Some(source),
+                controller: P2,
+                owner: P2,
+                kind: EntryKind::Triggered(pending),
+                targets: vec![],
+                has_intervening_if: false,
+                instructions: vec![fineprint_dsl::effect::Instruction::CounterSpell {
+                    objects: ObjectSelectorAST::Ref(ReferenceAST::Bound {
+                        var: "spell".into(),
+                    }),
+                    unless: None,
+                }],
+            };
+            let mut session = ChoiceSession::start(w, move |w, c| {
+                w.execute_instruction(c, &entry, 0, &TargetCheck::default(), SourceView::Current)
+            })
+            .unwrap();
+            if optional {
+                let r = session.pending().unwrap();
+                assert_eq!(r.chooser, P1);
+                session
+                    .submit(
+                        r.request_id,
+                        if yes {
+                            ChoiceResponse::Yes
+                        } else {
+                            ChoiceResponse::No
+                        },
+                    )
+                    .unwrap();
+            }
+            let Status::Done { state, .. } = session.status() else {
+                panic!("extra prompt")
+            };
+            let new = state.zones.object_of_card(card).unwrap();
+            assert_eq!(
+                state.zones.object(new).unwrap().zone,
+                if yes {
+                    ZoneId::Exile
+                } else {
+                    ZoneId::Graveyard(P1)
+                }
+            );
+            assert!(state.stack_entry(spell).is_none());
+        }
     }
 }

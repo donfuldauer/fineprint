@@ -46,9 +46,11 @@ impl World {
             c.paying_unless = unless;
             c.departures = departures;
             result?;
-            self.play.returned_children += 1;
+            self.play
+                .returned_children
+                .push_back(child.subgame_exclusions());
         }
-        if self.play.returned_children == 0 {
+        let Some(excluded) = self.play.returned_children.pop_front() else {
             // Session intercepts this internal checkpoint before publishing any
             // request. No user response is required to start a mandatory game.
             self.play.child_seed = Some(seed);
@@ -81,14 +83,40 @@ impl World {
                 },
             })?;
             return Err(unsupported("subgame requires a match session"));
-        }
-        self.play.returned_children -= 1;
-        // CR 730.5. In this constructed format every physical card sent to
-        // the child returns regardless of its final zone, including exile.
-        // Recreate objects with fresh IDs while preserving card ownership.
+        };
+        self.return_library(&excluded)
+    }
+
+    // CR 730.5. Exclude only child Command cards that originated in the
+    // parent library. Command objects created by the child have no parent.
+    pub(in crate::api) fn subgame_exclusions(&self) -> std::collections::BTreeSet<CardId> {
+        self.zones
+            .contents(ZoneId::Command)
+            .into_iter()
+            .filter_map(|id| {
+                let card = self.zones.object(id)?.card;
+                self.play.parent_cards.get(&card).copied()
+            })
+            .collect()
+    }
+
+    fn return_library(
+        &mut self,
+        excluded: &std::collections::BTreeSet<CardId>,
+    ) -> Result<(), Interrupt> {
         for p in self.game.turn_order().to_vec() {
             let mut order = vec![];
             for id in self.library(p) {
+                if self
+                    .zones
+                    .object(id)
+                    .is_some_and(|o| excluded.contains(&o.card))
+                {
+                    self.zones
+                        .cease_to_exist(id)
+                        .map_err(|e| failure(e.to_string()))?;
+                    continue;
+                }
                 let card = self
                     .zones
                     .send_outside(id, OutsidePool::Sideboard)
@@ -113,4 +141,33 @@ impl World {
         }
         Ok(())
     }
+}
+
+// REQ-ZONE-002, CR 730.5. Physical identity distinguishes duplicate cards.
+#[test]
+fn req_zone_002_subgame_excludes_child_command() {
+    use crate::api::host::host_tests::world;
+    use crate::api::test_support::{P1, P2};
+    let (mut w, _) = world(3, 0);
+    for def in w.defs.values() {
+        Arc::make_mut(&mut w.catalog).insert(def.card_def_id.clone(), def.clone());
+    }
+    let ids = w.library(P1);
+    let a = w.zones.object(ids[0]).unwrap().card;
+    let b = w.zones.object(ids[1]).unwrap().card;
+    let mut child = crate::api::engine::child_world(&w, 45).unwrap();
+    let library = child.library(P1);
+    child
+        .move_card(library[0], ZoneKind::Command, None, ZoneChangeCause::Other)
+        .unwrap();
+    child
+        .move_card(library[1], ZoneKind::Exile, None, ZoneChangeCause::Other)
+        .unwrap();
+    let excluded = child.subgame_exclusions();
+    assert_eq!(excluded, [a].into_iter().collect());
+    w.return_library(&excluded).unwrap();
+    assert_eq!(w.library(P1).len(), 2);
+    assert_eq!(w.library(P2).len(), 3);
+    assert!(w.zones.object_of_card(a).is_none());
+    assert_ne!(w.zones.object_of_card(b).unwrap(), ids[1]);
 }

@@ -96,14 +96,32 @@ impl World {
             );
         }
     }
-    fn digital_base(&self, card: CardId) -> Result<CardDefinitionDSL, Interrupt> {
+    /// A sampled slot starts from its new definition, never the old
+    /// specialization, intensity, or perpetual edits of that physical card.
+    pub(in crate::api) fn prune_digital(&mut self, sampled: &std::collections::BTreeSet<CardId>) {
+        let digital = &mut self.play.digital;
+        let keep = |card: &CardId| self.defs.contains_key(card) && !sampled.contains(card);
+        for card in digital.edits.keys().filter(|c| !keep(c)) {
+            if let Some(id) = self.zones.object_of_card(*card) {
+                self.memories.clear_transient_choice(id, "intensity");
+            }
+        }
+        digital.base.retain(|card, _| keep(card));
+        digital.edits.retain(|card, _| keep(card));
+        digital.changed.retain(|card, _| keep(card));
+        digital.specialized.retain(keep);
+    }
+
+    pub(in crate::api) fn printed_card(&self, card: CardId) -> Option<&CardDefinitionDSL> {
         self.play
             .digital
             .base
             .get(&card)
             .or_else(|| self.defs.get(&card))
-            .cloned()
-            .ok_or_else(invalid)
+    }
+
+    fn digital_base(&self, card: CardId) -> Result<CardDefinitionDSL, Interrupt> {
+        self.printed_card(card).cloned().ok_or_else(invalid)
     }
     fn digital_edit(
         &mut self,
@@ -464,6 +482,39 @@ mod tests {
         w.instruction(c, &ctx, &instruction)
     }
 
+    /// REQ-FMT-004, digital extension (docs/EXT-DIGITAL.md).
+    #[test]
+    fn req_api_004_digital_assignments() {
+        let (mut w, known_id) = world(1, 0);
+        let id = w.library(P2)[0];
+        let hidden = w.zones.object(id).unwrap().card;
+        let known = w.zones.object(known_id).unwrap().card;
+        for card in [hidden, known] {
+            w.digital_edit(card, |edit| edit.intensity = Some(3))
+                .unwrap();
+            w.play.digital.specialized.insert(card);
+        }
+        let mut replacement = w.defs[&hidden].clone();
+        replacement.card_def_id = "test.replacement".into();
+        Arc::make_mut(&mut w.defs).insert(hidden, replacement.clone());
+        w.prune_digital(&std::collections::BTreeSet::from([hidden]));
+        assert_eq!(w.digital_base(hidden).unwrap(), replacement);
+        assert!(w.memories.get(id).is_none());
+        assert!(
+            w.memories
+                .get(known_id)
+                .unwrap()
+                .choice("intensity")
+                .is_some()
+        );
+        let digital = &w.play.digital;
+        for card in [hidden, known] {
+            assert_eq!(digital.changed.contains_key(&card), card == known);
+            assert_eq!(digital.edits.contains_key(&card), card == known);
+            assert_eq!(digital.specialized.contains(&card), card == known);
+        }
+    }
+
     #[test]
     fn req_fmt_004_seek_keeps_order_and_gate() {
         let (mut w, source) = world(6, 0);
@@ -497,6 +548,7 @@ mod tests {
         });
     }
 
+    /// REQ-FMT-004, digital extension (docs/EXT-DIGITAL.md).
     #[test]
     fn req_fmt_004_physical_changes_and_new_cards() {
         let (mut w, id) = world(3, 0);
@@ -565,6 +617,7 @@ mod tests {
         });
     }
 
+    /// REQ-FMT-004, digital extension (docs/EXT-DIGITAL.md).
     #[test]
     fn req_fmt_004_private_spellbook_and_irreversible_variant() {
         use crate::choice::{ChoiceSession, Status};
@@ -619,6 +672,7 @@ Ok::<(),Interrupt>(())
         assert_eq!(state.zones.contents(ZoneId::Hand(P2)).len(), 1);
     }
 
+    /// REQ-FMT-004, digital extension (docs/EXT-DIGITAL.md).
     #[test]
     fn req_fmt_004_double_team_once_and_malformed_actions() {
         let (mut w, id) = world(2, 0);
@@ -641,6 +695,7 @@ Ok::<(),Interrupt>(())
         });
     }
 
+    /// REQ-FMT-004, digital extension (docs/EXT-DIGITAL.md).
     #[test]
     fn req_fmt_004_heist_private_nonland_offer() {
         use crate::choice::{ChoiceSession, Status};
@@ -684,5 +739,59 @@ Ok::<(),Interrupt>(())
         assert_ne!(stolen.card, top);
         assert_eq!(state.play.hooks.grants[0].0.object, exile[0]);
         assert_eq!(state.play.hooks.grants[0].0.who, P1);
+    }
+
+    // REQ-FMT-004. EXT-DIGITAL 1.0. A stale static must expire on return from the stack.
+    #[test]
+    fn req_fmt_004_clear_stack_commander_statics() {
+        use crate::choice::{ChoiceSession, Status};
+        use crate::layers::{Affected, ContinuousEffect, EffectOrigin, LayerModification};
+        use fineprint_dsl::ability::Layer;
+        let (mut w, id) = world(0, 0);
+        let mut format = crate::format::commander();
+        format
+            .commander
+            .as_mut()
+            .unwrap()
+            .remove_perpetual_on_command_zone = true;
+        w.format = Arc::new(format);
+        let card = w.zones.object(id).unwrap().card;
+        w.play.command.leaders.insert(card, P1);
+        let spell = w
+            .move_card(id, ZoneKind::Stack, Some(P1), ZoneChangeCause::Other)
+            .unwrap();
+        w.digital_edit(card, |edit| edit.power = 1).unwrap();
+        let timestamp = w.game.stamp_resolved_effect().unwrap();
+        let stale = w
+            .game
+            .register_effect(
+                ContinuousEffect {
+                    source: None,
+                    controller: P1,
+                    origin: EffectOrigin::Static { granted_at: None },
+                    timestamp,
+                    layer: Layer::L6,
+                    is_cda: false,
+                    affected: Affected::Objects([spell].into_iter().collect()),
+                    modification: LayerModification::RemoveAllAbilities,
+                },
+                None,
+            )
+            .unwrap();
+        let session = ChoiceSession::replay(
+            w,
+            |w: &mut World, c: &mut ChoiceContext<'_>| {
+                w.digital_clear(c, spell)?;
+                w.move_card(spell, ZoneKind::Command, None, ZoneChangeCause::Other)?;
+                Ok::<_, Interrupt>(())
+            },
+            &[ChoiceResponse::Yes],
+        )
+        .unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("unexpected choice")
+        };
+        assert!(!state.play.digital.edits.contains_key(&card));
+        assert!(state.game.effects().get(stale).is_none());
     }
 }

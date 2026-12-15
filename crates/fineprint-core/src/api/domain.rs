@@ -9,7 +9,7 @@
 use super::host::World;
 use crate::events::{CounterTarget, DamageTarget, ExecutedEvent, GameEvent, Outcome};
 use crate::permanent::AttachTarget;
-use crate::view::{EventZone, Holder, OmniscientEvent as Event, PlayerLeftReason};
+use crate::view::{EventZone, Holder, OmniscientEvent as Event};
 use crate::zones::ZoneKind;
 
 pub(super) type Marker = (usize, Event);
@@ -37,12 +37,6 @@ pub(super) fn collect(
         }
     }
     out.extend(markers.map(|(_, event)| event));
-    if let Some(end) = &world.game_over {
-        out.extend(end.losers.iter().map(|&player| Event::PlayerLeftGame {
-            player,
-            reason: PlayerLeftReason::LostTheGame,
-        }));
-    }
     #[cfg(any(debug_assertions, feature = "rules-trace"))]
     out.push(trace(world));
     out

@@ -184,6 +184,7 @@ mod tests {
     use crate::permanent::{AttackState, AttackTarget};
     use fineprint_dsl::expr::{ReferenceAST, SelectorFilter, ValueExpressionAST};
 
+    /// CR 508.5, 702.26b, 608.2h.
     /// REQ-DSL-003: the source can leave by a real event, phase out, or
     /// be explicitly removed. All three preserve the same defending player.
     #[test]
@@ -224,6 +225,7 @@ mod tests {
         }
     }
 
+    /// CR 508.5 supplies the previous defender recorded in the hash.
     /// REQ-CORE-006: two otherwise equal API worlds retain different combat
     /// histories up to, but not beyond, the end of combat.
     #[test]
@@ -246,6 +248,7 @@ mod tests {
         assert_eq!(w.state_hash(), other.state_hash());
     }
 
+    /// CR 702.26b, 702.26d, 608.2h.
     /// REQ-DSL-003: phasing changes current selection and target legality,
     /// never the already captured LKI record.
     #[test]

@@ -36,8 +36,16 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
 }
 
 // CR 603.2: discover printed and keyword-generated abilities together.
+#[derive(Clone, Copy)]
+enum CastKeyword {
+    Storm,
+    Gravestorm,
+    Cascade,
+}
+
 #[derive(Default)]
 struct TriggerScan {
+    cast_keywords: BTreeMap<String, CastKeyword>,
     rules: Option<Result<crate::layers::RuleSet, Interrupt>>,
     suppressed: BTreeMap<PlayerId, bool>,
 }
@@ -64,25 +72,24 @@ impl TriggerScan {
         id: ObjectId,
         evaluated: Option<&crate::layers::Evaluated>,
     ) -> Vec<TriggeredAbilityAST> {
+        self.cast_keywords.clear();
+        let mut generated = Vec::new();
         let mut out = Vec::new();
-        // CR 702.95a, 113.7a. Discover Soulbond from current characteristics
-        // when layers grant or remove it. Pending triggers retain their snapshot.
-        let live = evaluated.filter(|_| !world.game.effects().is_empty());
-        let soulbond =
-            |a: &&AbilityAST| matches!(a, AbilityAST::Keyword(k) if k.keyword == "SOULBOND");
-        for ability in world
-            .active_faces_with(id, |player| {
+        // CR 603.6b. Layer evaluation already includes printed, copied and
+        // granted abilities, with removals and multiplicity applied.
+        let live = evaluated
+            .filter(|_| world.permanents.get(id).is_some() && !world.game.effects().is_empty());
+        let printed = if live.is_none() {
+            world.active_faces_with(id, |player| {
                 self.graveyard_suppressed(player, || world.live_rules())
             })
-            .into_iter()
-            .flat_map(|face| &face.abilities)
-            .filter(|a| live.is_none() || !soulbond(a))
-            .chain(
-                live.iter()
-                    .flat_map(|view| &view.characteristics.abilities)
-                    .filter(soulbond),
-            )
-        {
+        } else {
+            Vec::new()
+        };
+        for ability in printed.into_iter().flat_map(|face| &face.abilities).chain(
+            live.into_iter()
+                .flat_map(|view| &view.characteristics.abilities),
+        ) {
             match ability {
                 AbilityAST::Triggered(t) => out.push(t.clone()),
                 AbilityAST::Keyword(k) if k.keyword != "WARD" => {
@@ -90,29 +97,45 @@ impl TriggerScan {
                         // The payment adapter installs these one-shot effects as
                         // the permanent resolves. Registering the generated
                         // enters wrapper too schedules a second copy.
+                        let first = out.len();
                         out.extend(exp.triggered().into_iter().filter(|t| {
                         !(matches!(k.keyword.as_str(),"DASH"|"BLITZ"|"WARP")
                             && matches!(t.effect.as_slice(),[fineprint_dsl::effect::Instruction::CreateDelayedTrigger{..}]))
                     }).cloned());
+                        // Keep origin separately from the body: a printed script
+                        // can have exactly the same instructions as a macro.
+                        let op = match k.keyword.as_str() {
+                            "STORM" => CastKeyword::Storm,
+                            "GRAVESTORM" => CastKeyword::Gravestorm,
+                            "CASCADE" => CastKeyword::Cascade,
+                            _ => continue,
+                        };
+                        generated.extend((first..out.len()).map(|i| (i, op)));
                     }
                 }
                 _ => {}
             }
         }
-        // Abilities granted to a creature trigger under its current controller.
-        if let Some(view) = evaluated
-            && !world
-                .permanents
-                .attachments_of(crate::permanent::AttachTarget::Permanent(id))
-                .is_empty()
-        {
-            for a in &view.characteristics.abilities {
-                if let AbilityAST::Triggered(t) = a
-                    && !out.contains(t)
-                {
-                    out.push(t.clone());
+        // A local identifier may occur on several merged components or
+        // repeated grants. Keep it for the first occurrence and allocate
+        // collision-free identifiers in characteristic order for the rest.
+        if out.len() > 1 {
+            let mut ids: std::collections::BTreeSet<_> =
+                out.iter().map(|a| a.base.ability_id.clone()).collect();
+            let mut seen = std::collections::BTreeSet::new();
+            for (i, a) in out.iter_mut().enumerate() {
+                if !seen.insert(a.base.ability_id.clone()) {
+                    let mut candidate = format!("{}.instance.{i}", a.base.ability_id);
+                    while !ids.insert(candidate.clone()) {
+                        candidate.push('_');
+                    }
+                    a.base.ability_id = candidate;
                 }
             }
+        }
+        for (i, op) in generated {
+            self.cast_keywords
+                .insert(out[i].base.ability_id.clone(), op);
         }
         out
     }
@@ -213,7 +236,7 @@ impl TriggerEnv for Views<'_> {
                                         })
                                     })
                                 || zone == ZoneId::Stack
-                                    && super::trigger_keywords::on_cast(&ability.effect)
+                                    && scan.cast_keywords.contains_key(&ability.base.ability_id)
                         },
                         |zones| {
                             zones
@@ -349,7 +372,8 @@ impl PlacementEnv for World {
         let mut ctx = EvalContext::new(t.controller);
         ctx.source = t.source;
         bind_fields(&mut ctx, &t.bindings);
-        s.map_or_else(Vec::new, |s| self.candidates(&ctx, s))
+        s.filter(|s| s.min <= s.max)
+            .map_or_else(Vec::new, |s| self.candidates(&ctx, s))
     }
     fn is_public_object(&self, id: ObjectId) -> bool {
         self.zones.object(id).is_some_and(|o| {
@@ -399,15 +423,23 @@ impl World {
         })
     }
     fn triggered(&self, id: ObjectId, name: &str) -> Option<TriggeredAbilityAST> {
+        self.trigger_with_origin(id, name).map(|(a, _)| a)
+    }
+    fn trigger_with_origin(
+        &self,
+        id: ObjectId,
+        name: &str,
+    ) -> Option<(TriggeredAbilityAST, Option<CastKeyword>)> {
         if let Some(r) = self
             .play
             .injected
             .iter()
             .find(|r| r.source == id && r.ability.base.ability_id == name)
         {
-            return Some(r.ability.clone());
+            return Some((r.ability.clone(), None));
         }
-        TriggerScan::default()
+        let mut scan = TriggerScan::default();
+        let ability = scan
             .combat_triggers(self, id, self.combat_object(id).as_ref())
             .into_iter()
             .find(|a| a.base.ability_id == name)
@@ -419,7 +451,8 @@ impl World {
                         AbilityAST::Triggered(t) if t.base.ability_id == name => Some(t.clone()),
                         _ => None,
                     })
-            })
+            })?;
+        Some((ability, scan.cast_keywords.get(name).copied()))
     }
     fn fire_delayed(&mut self, before: &World, waiting: &[WaitingTrigger]) {
         if self.play.hooks.flow.delayed.is_empty() {
@@ -552,10 +585,12 @@ impl World {
         // CR 603.10a. Snapshot a departing source's ability before the
         // simultaneous zone changes remove its registration.
         for mut t in waiting {
-            if let Some(a) = before
-                .triggered(t.source, &t.ability_id)
-                .or_else(|| self.triggered(t.source, &t.ability_id))
-            {
+            let registered = if t.look_back.is_some() {
+                before
+            } else {
+                &*self
+            };
+            if let Some((a, op)) = registered.trigger_with_origin(t.source, &t.ability_id) {
                 if let Some(x) = self
                     .trigger_source_x(t.source)
                     .or_else(|| before.trigger_source_x(t.source))
@@ -566,20 +601,23 @@ impl World {
                     );
                 }
                 // CR 702.40a. Store the count before priority can change it.
-                if super::trigger_keywords::gravestorm(&a.effect) {
+                if matches!(op, Some(CastKeyword::Gravestorm)) {
                     t.bindings.insert(
                         "$storm".into(),
                         EventField::Value(fineprint_dsl::ability::FilterValue::Int(
                             self.play.grave_count,
                         )),
                     );
-                } else if super::trigger_keywords::storm(&a.effect) {
+                } else if matches!(op, Some(CastKeyword::Storm)) {
                     t.bindings.insert(
                         "$storm".into(),
                         EventField::Value(fineprint_dsl::ability::FilterValue::Int(
                             self.play.cast.len().saturating_sub(1) as i64,
                         )),
                     );
+                } else if matches!(op, Some(CastKeyword::Cascade)) {
+                    t.bindings
+                        .insert("$cascade".into(), EventField::Object(t.source));
                 }
                 self.play
                     .waiting
@@ -591,7 +629,25 @@ impl World {
         }
         Ok(())
     }
+    // CR 603.6a, 603.10. Nested counter/copy batches must not advance the
+    // cursor until every simultaneous entrant has its initial state.
+    pub(super) fn assemble_entry<T>(
+        &mut self,
+        before: &World,
+        apply: impl FnOnce(&mut Self) -> Result<T, Interrupt>,
+    ) -> Result<T, Interrupt> {
+        let outer = std::mem::replace(&mut self.play.hooks.assembling_entry, true);
+        let result = apply(self);
+        self.play.hooks.assembling_entry = outer;
+        let value = result?;
+        self.observe_batches(before)?;
+        Ok(value)
+    }
+
     pub(super) fn observe_batches(&mut self, before: &World) -> Result<(), Interrupt> {
+        if self.play.hooks.assembling_entry {
+            return Ok(());
+        }
         // Recompile when a source or one of the supported graveyard counts can change.
         // Match timestamps come from entry order, never the order of inspection.
         self.expire_flow(None)?;
@@ -628,6 +684,11 @@ impl World {
                 // CR 712.6e. Only the chosen play and its resolving
                 // permanent inherit the back face. Every later move resets it.
                 if let crate::events::Outcome::ZoneChange(m) = event.outcome {
+                    if m.from == ZoneId::Stack
+                        && let Some(snapshot) = before.departing_storm(m.old)
+                    {
+                        self.play.hooks.storm.insert(m.old, snapshot);
+                    }
                     if matches!(
                         event.instance.event(),
                         GameEvent::ZoneChange {
@@ -700,6 +761,14 @@ impl World {
                 }
                 let entered = match event.outcome {
                     crate::events::Outcome::ZoneChange(m) => {
+                        // REQ-FMT-004. Recompile after clearing perpetual edits
+                        // even when neither side of the move is a battlefield or graveyard.
+                        refresh |= m.to == ZoneId::Command
+                            && self
+                                .format
+                                .commander
+                                .as_ref()
+                                .is_some_and(|f| f.remove_perpetual_on_command_zone);
                         refresh |= [m.from.kind(), m.to.kind()]
                             .iter()
                             .any(|z| matches!(z, ZoneKind::Battlefield | ZoneKind::Graveyard));
@@ -770,7 +839,18 @@ impl World {
                     let mut observers = vec![];
                     let mut indexed = vec![];
                     let mut shifted = vec![];
-                    if let GameEvent::Draw { player } = e.instance.event() {
+                    if self.play.hooks.revealed_draws.remove(&m.old) {
+                        observers = self.zones.players();
+                        indexed.clone_from(&observers);
+                        if let ZoneId::Library(owner) = m.to
+                            && let Some(index) =
+                                self.library(owner).iter().position(|id| *id == m.new)
+                        {
+                            for &viewer in &observers {
+                                shifted.push((viewer, owner, index, m.new));
+                            }
+                        }
+                    } else if let GameEvent::Draw { player } = e.instance.event() {
                         // Re-establish positions only for a disclosed removal of
                         // the top card. Never infer an index after a hidden move.
                         let previous = before.library(*player);
@@ -1066,6 +1146,7 @@ impl World {
                 .collect::<Vec<_>>();
             for source in impending {
                 if let Some(perm) = self.permanents.get(source)
+                    && !perm.status().phased_out
                     && self.active_player() == Some(perm.controller())
                     && let Some(f) = self.face(source)
                 {
@@ -1152,6 +1233,38 @@ impl World {
         }
         self.enqueue(waiting, TriggerOrigin::Event);
     }
+    // CR 603.3d, 601.2d. Cap the request before the chooser sees it.
+    // A cap below the minimum makes the slot unfillable in legal_targets.
+    fn cap_trigger_divisions(&self, trigger: &mut PendingTrigger, ability: &TriggeredAbilityAST) {
+        let mut ctx = EvalContext::new(trigger.controller);
+        ctx.source = trigger.source;
+        bind_fields(&mut ctx, &trigger.bindings);
+        let cap = |slots: &mut [fineprint_dsl::ability::TargetSlotAST],
+                   effect: &[fineprint_dsl::effect::Instruction]| {
+            if slots.is_empty() {
+                return;
+            }
+            let script = Script {
+                slots: slots.to_vec(),
+                effect: effect.to_vec(),
+                modes: None,
+            };
+            for (index, total) in script.divisions(self, &ctx) {
+                slots[index].max = slots[index]
+                    .max
+                    .min(u32::try_from(total).unwrap_or(u32::MAX));
+            }
+        };
+        cap(&mut trigger.targets, &ability.effect);
+        if let Some(set) = &mut trigger.modes {
+            for mode in &mut set.modes {
+                if let Some(slots) = &mut mode.targets {
+                    cap(slots, &mode.effect);
+                }
+            }
+        }
+    }
+
     pub(super) fn stack_waiting(
         &mut self,
         apnap: &[PlayerId],
@@ -1179,7 +1292,10 @@ impl World {
         if self.play.waiting.is_empty() && self.play.inherent.is_empty() {
             return Ok(TriggerPlacement::default());
         }
-        let pending = std::mem::take(&mut self.play.waiting);
+        let mut pending = std::mem::take(&mut self.play.waiting);
+        for (trigger, ability) in &mut pending {
+            self.cap_trigger_divisions(trigger, ability);
+        }
         let inherent = std::mem::take(&mut self.play.inherent);
         let placement = place_triggers(
             self,
@@ -1409,6 +1525,7 @@ mod registration_tests {
     }
 
     #[test]
+    // CR 613.1f, 603.2.
     fn req_layer_005_registration_grants_and_controller() {
         let (mut w, id) = world(1, 0);
         let attach = w
@@ -1466,7 +1583,15 @@ mod registration_tests {
             Layer::L6,
             LayerModification::AddAbility(granted.clone()),
         );
-        assert_eq!(registrations(&w), expected);
+        let actual = registrations(&w);
+        assert_eq!(actual[..2], expected);
+        assert_eq!(actual.len(), 3);
+        assert_eq!(actual[2].controller, P2);
+        assert_ne!(
+            actual[2].ability.base.ability_id,
+            actual[0].ability.base.ability_id
+        );
+        assert_eq!(actual[2].ability.effect, actual[0].ability.effect);
         w.permanents.set_phased_out(id, true).unwrap();
         assert!(registrations(&w).is_empty());
         w.permanents.set_phased_out(id, false).unwrap();
@@ -1484,5 +1609,105 @@ mod registration_tests {
         assert_eq!(registrations(&w).len(), 1);
         w.permanents.set_face_down(id, true).unwrap();
         assert!(registrations(&w).is_empty());
+    }
+
+    #[test]
+    fn req_event_002_impending_phased_out_skips_end() {
+        let (mut w, id) = world(1, 0);
+        w.begin_turn(P1).unwrap();
+        set_ability(&mut w,id,serde_json::from_value(json!({"kind":"KEYWORD","abilityId":"delayed","keyword":"IMPENDING","params":{"n":2,"cost":[{"cost":"PAY_MANA","mana":"{1}"}]}})).unwrap());
+        let mut history = crate::memory::SpellHistory::default();
+        crate::keywords::record_spell_history(&mut history, Some("IMPENDING"), &[]);
+        let counters = w.cost_entry_counters(id, P1, &history).unwrap();
+        w.cost_entry(id, P1, &history, counters).unwrap();
+        w.permanents.set_phased_out(id, true).unwrap();
+        w.phase_triggers(StepId::End);
+        assert!(w.play.waiting.is_empty());
+        assert!(w.play.cost_layers.contains_key(&id));
+        w.permanents.set_phased_out(id, false).unwrap();
+        w.phase_triggers(StepId::End);
+        assert_eq!(w.play.waiting.len(), 1);
+    }
+
+    #[test]
+    fn req_event_002_merged_components_retain_distinct_bodies() {
+        let (mut w, id) = world(1, 0);
+        let other = w.library(P2)[0];
+        for (object, kind, n) in [(id, "DIES", 1), (other, "ENTERS", 2)] {
+            set_ability(
+                &mut w,
+                object,
+                serde_json::from_value(json!({
+                    "kind":"TRIGGERED","abilityId":"shared",
+                    "trigger":{"mode":"EVENT","event":{"kind":kind,"subject":{"ref":"SELF"}}},
+                    "effect":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":n}}]
+                }))
+                .unwrap(),
+            );
+        }
+        let active = w.face(other).unwrap().abilities[0].clone();
+        let AbilityAST::Triggered(expected) = active else {
+            unreachable!()
+        };
+        w.permanents.get_mut(id).unwrap().components = vec![
+            w.zones.object(id).unwrap().card,
+            w.zones.object(other).unwrap().card,
+        ];
+        w.detect_events(&[
+            TriggerEvent::new(vec![fineprint_dsl::ability::EventKind::Enters])
+                .with_object(None, Some(id)),
+        ])
+        .unwrap();
+        assert_eq!(w.play.waiting.len(), 1);
+        assert_eq!(
+            w.play.waiting[0].0.snapshot.as_ref().unwrap().effect,
+            expected.effect
+        );
+    }
+
+    #[test]
+    fn req_event_002_division_bounds_precede_placement() {
+        use crate::choice::{ChoicePayload, ChoiceSession};
+        for min in [1, 2] {
+            let (mut w, id) = world(1, 0);
+            w.move_card(
+                w.library(P2)[0],
+                ZoneKind::Battlefield,
+                Some(P2),
+                ZoneChangeCause::Other,
+            )
+            .unwrap();
+            set_ability(&mut w,id,serde_json::from_value(json!({
+                "kind":"TRIGGERED","abilityId":"divide",
+                "trigger":{"mode":"EVENT","event":{"kind":"ENTERS","subject":{"ref":"SELF"}}},
+                "targets":[{"slot":0,"min":min,"max":2,"selector":{"zones":["BATTLEFIELD"]}}],
+                "effect":[{"op":"DEAL_DAMAGE","source":{"ref":"SELF"},"recipients":{"ref":"TARGET","slot":0},"amount":{"LITERAL":1},"divided":true}]
+            })).unwrap());
+            w.detect_events(&[
+                TriggerEvent::new(vec![fineprint_dsl::ability::EventKind::Enters])
+                    .with_object(None, Some(id)),
+            ])
+            .unwrap();
+            assert_eq!(w.play.waiting.len(), 1);
+            let session = ChoiceSession::start(w, |w, c| {
+                w.stack_waiting(&[P1, P2], c)?;
+                Ok::<_, Interrupt>(w.play.stack.len())
+            })
+            .unwrap();
+            if min == 1 {
+                let ChoicePayload::ChooseTargets { slots, .. } =
+                    &session.pending().unwrap().payload
+                else {
+                    panic!("target prompt")
+                };
+                assert_eq!((slots[0].min, slots[0].max), (1, 1));
+                assert_eq!(slots[0].legal.len(), 2);
+            } else {
+                assert!(matches!(
+                    session.status(),
+                    crate::choice::Status::Done { output: 0, .. }
+                ));
+            }
+        }
     }
 }

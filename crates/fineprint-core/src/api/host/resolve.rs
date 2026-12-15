@@ -777,15 +777,24 @@ impl World {
 
     pub(super) fn pop_entry(&mut self, id: ObjectId) {
         self.play.sneak.remove(&id);
+        let mut storm_source = None;
         if let Some(e) = self.play.stack.iter().find(|e| e.id == id)
             && let EntryKind::Triggered(t) = &e.kind
             && let Some(source) = t.source
         {
+            if t.bindings.contains_key("$storm") {
+                storm_source = Some(source);
+            }
             self.play
                 .state_triggers
                 .instance_left_stack(source, &t.ability_id);
         }
         self.play.stack.retain(|e| e.id != id);
+        if let Some(source) = storm_source
+            && !self.has_storm_trigger(source)
+        {
+            self.play.hooks.storm.remove(&source);
+        }
         self.play.slots.remove(&id);
         self.play.flip_snapshot.remove(&id);
         self.play.proposals.remove(&id);
@@ -1162,7 +1171,7 @@ impl ResolveState for World {
                 return Ok(());
             }
             if matches!(entry.kind, EntryKind::Spell(_)) {
-                self.move_spell(*target, SpellDestination::Graveyard);
+                self.finish_spell(choices, *target, SpellDestination::Graveyard)?;
             } else {
                 self.pop_entry(*target);
             }
@@ -1419,19 +1428,6 @@ impl ResolveState for World {
                 {
                     self.play.error = Some(e);
                     return false;
-                }
-                if let Some(n) = self
-                    .face(new)
-                    .and_then(|f| f.loyalty)
-                    .map(|n| n.saturating_sub(self.play.entry.loyalty_reduction))
-                    && n > 0
-                    && let Err(err) = self.execute_one(GameEvent::AddCounters {
-                        target: crate::events::CounterTarget::Object(new),
-                        kind: "loyalty".into(),
-                        amount: n,
-                    })
-                {
-                    self.play.error = Some(err);
                 }
                 self.pop_entry(id);
                 true

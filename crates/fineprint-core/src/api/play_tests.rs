@@ -162,6 +162,7 @@ fn battle(restore: bool) -> Vec<u8> {
 }
 
 /// REQ-API-001, REQ-API-002. Payment, stack, attack, and end state survive replay.
+/// CR 305.1, 601.2, 602.2, 508.1, 510.2.
 #[test]
 fn req_api_001_002_land_cast_activate_combat() {
     let final_state = battle(false);
@@ -171,6 +172,7 @@ fn req_api_001_002_land_cast_activate_combat() {
 
 /// REQ-CORE-004, REQ-NET-002. Only the player looking sees the other hand and
 /// library order. A shuffle clears positions. Session restoration replays knowledge.
+/// CR 701.20a, 701.20e, 701.24a.
 #[test]
 fn req_core_004_net_002_look_reveal_and_shuffle() {
     use crate::view::{HandEntryView, Viewer};
@@ -292,6 +294,7 @@ fn req_core_004_net_002_look_reveal_and_shuffle() {
 
 /// REQ-API-002. The target chosen by the caster survives priority passes and
 /// the resolving instant deals noncombat damage to the selected player.
+/// CR 601.2c, 608.2b.
 #[test]
 fn req_api_002_choose_target_and_resolve() {
     let mut engine = RulesEngine::new();
@@ -367,6 +370,7 @@ fn req_api_002_choose_target_and_resolve() {
 
 /// REQ-API-002. Opening actions, special actions and a later cast use the
 /// same physical cards. Plot grants no cast in the turn it was taken.
+/// CR 702.170a, 702.170b.
 #[test]
 fn req_api_002_pregame_plot_then_cast() {
     let mut engine = RulesEngine::new();
@@ -464,4 +468,98 @@ fn req_api_002_pregame_plot_then_cast() {
         }
     }
     panic!("plotted permanent did not resolve");
+}
+
+/// REQ-NET-002, REQ-CORE-004: only an actual offer is highlighted, including after restore.
+#[test]
+fn req_net_002_activation_offer_tracks_priority_and_tapping() {
+    use crate::view::{ObjectEntryView, Viewer};
+    let mut engine = RulesEngine::new();
+    let land = CardDefinitionDSL::from_json(include_bytes!(
+        "../../../../tests/fixtures/cards/lands/mana_land_green.json"
+    ))
+    .unwrap();
+    let deck = deck_of(&land.card_def_id, 5);
+    let mut cfg = config(TimeoutPolicy::AutoPass);
+    cfg.starting_player = Some(P1);
+    cfg.decks = vec![deck.clone(), deck];
+    assert!(
+        engine
+            .register_card_definitions(vec![land])
+            .rejected
+            .is_empty()
+    );
+    let mut id = engine.create_match(cfg, 37).unwrap();
+    let mut played = false;
+    let mut tapped = false;
+    for _ in 0..40 {
+        let req = engine.get_pending_choice(id).unwrap().unwrap();
+        let PlayerAction::Respond {
+            response: mut choice,
+            ..
+        } = scripted(&engine, id).unwrap().1;
+        if let ChoicePayload::PriorityAction { actions, .. } = &req.payload {
+            if !played && req.chooser == P1 {
+                if let Some(a) = actions
+                    .iter()
+                    .find(|a| matches!(a, ChoiceResponse::PlayLand { .. }))
+                {
+                    choice = a.clone();
+                    played = true;
+                }
+            } else if played {
+                let offer = actions.iter().find(|a| matches!(a, ChoiceResponse::Activate { ability_id, .. } if ability_id == "a0"));
+                let expected = !tapped && req.chooser == P1;
+                assert_eq!(offer.is_some(), expected);
+                let save = engine.serialize_state(id).unwrap();
+                id = engine.deserialize_state(&save).unwrap();
+                let flag = |entries: &[ObjectEntryView]| {
+                    entries[0]
+                        .evaluated_characteristics
+                        .as_ref()
+                        .unwrap()
+                        .abilities[0]
+                        .is_activatable_now
+                };
+                for (viewer, visible) in [
+                    (Viewer::Player(P1), Some(expected)),
+                    (Viewer::Player(P2), None),
+                    (Viewer::Spectator, None),
+                ] {
+                    assert_eq!(
+                        flag(
+                            &engine
+                                .get_player_view(id, viewer)
+                                .unwrap()
+                                .zones
+                                .battlefield
+                        ),
+                        visible
+                    );
+                }
+                assert_eq!(
+                    flag(&engine.get_omniscient_state(id).unwrap().zones.battlefield),
+                    Some(expected)
+                );
+                if tapped {
+                    return;
+                }
+                if let Some(action) = offer {
+                    choice = action.clone();
+                    tapped = true;
+                }
+            }
+        }
+        engine
+            .submit_action(
+                id,
+                req.chooser,
+                PlayerAction::Respond {
+                    request_id: req.request_id,
+                    response: choice,
+                },
+            )
+            .unwrap();
+    }
+    panic!("expected an offered activation followed by a tapped source");
 }

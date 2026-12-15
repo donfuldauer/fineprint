@@ -337,6 +337,7 @@ mod tests {
         .unwrap();
     }
 
+    /// REQ-OBJ-002, CR 103.4b, 103.5a.
     #[test]
     fn req_obj_002_vanguard_opening_and_redraw() {
         let (mut e, mut cfg) = game("vanguard", None);
@@ -355,6 +356,7 @@ mod tests {
         assert!(e.create_match(cfg, 1).is_err());
     }
 
+    /// REQ-ZONE-001, CR 407.2, 400.2.
     #[test]
     fn req_zone_001_public_ante_replay_and_award() {
         let (mut e, mut cfg) = game("ante", Some("ANTE_ONLY"));
@@ -399,6 +401,7 @@ mod tests {
         );
     }
 
+    /// REQ-OBJ-002, CR 702.106a, 702.106b, 702.106c, 116.2j.
     #[test]
     fn req_obj_002_private_agenda_and_special_action() {
         for (keyword, count) in [("HIDDEN_AGENDA", 1), ("DOUBLE_AGENDA", 2)] {
