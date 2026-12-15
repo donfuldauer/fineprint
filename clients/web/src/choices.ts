@@ -196,6 +196,7 @@ export function decision(
     el("div", "eyebrow", seat(q.chooser) + " · Your decision"),
     heading,
   );
+  if (q.reason.cr.startsWith("Subgame ")) note(q.reason.cr.split(" · ")[0]);
   if (q.reason.source != null) note(object(q.reason.source));
   switch (q.choiceType) {
     case "PRIORITY_ACTION": {

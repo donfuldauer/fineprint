@@ -316,6 +316,18 @@ pub fn validate_deck(
                 "supplementary card in regular deck".into(),
             ));
         }
+        if !super::subgames::enabled(format)
+            && catalog
+                .definition(id)
+                .is_some_and(super::subgames::requires)
+        {
+            all.push(issue(
+                DeckIssueCode::NotLegal,
+                IssueSeverity::Error,
+                Some(id),
+                "subgame effect requires opt-in format".into(),
+            ));
+        }
         let facts = catalog.card_facts(id);
         let total = main
             .get(id)

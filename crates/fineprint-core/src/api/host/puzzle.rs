@@ -57,6 +57,7 @@ impl SpellTrial {
             scheduler: Some(scheduler),
             game_over: None,
         };
+        world.play.inline_subgames = true;
         for player in crate::format::thg::members(&world.game, active) {
             world
                 .play

@@ -18,6 +18,7 @@ pub(crate) mod digital_1;
 pub(crate) mod digital_2;
 pub mod ext_unset;
 pub mod planechase;
+pub mod subgames;
 pub(crate) mod vanguard_conspiracy;
 pub use commander::{brawl, commander};
 mod banlist;
@@ -50,6 +51,7 @@ pub const ALL_PRESET_IDS: &[&str] = &[
     "two-headed-giant",
     "unset",
     "planechase",
+    "subgame",
     "archenemy",
     "vanguard",
     "conspiracy",

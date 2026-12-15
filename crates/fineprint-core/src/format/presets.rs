@@ -20,6 +20,7 @@ pub const PRESET_BANLIST_VERSION: &str = "2026-11-10";
 pub fn preset(id: &str) -> Option<FormatConfig> {
     match id {
         "unset" => return Some(super::ext_unset::preset()),
+        "subgame" => return Some(super::subgames::preset()),
         "planechase" => return Some(super::planechase::preset()),
         "archenemy" => return Some(super::archenemy::preset()),
         "digital" => return Some(super::digital_1::preset()),
@@ -38,7 +39,7 @@ pub fn preset(id: &str) -> Option<FormatConfig> {
     Some(constructed(id))
 }
 
-fn constructed(id: &str) -> FormatConfig {
+pub(super) fn constructed(id: &str) -> FormatConfig {
     FormatConfig {
         format_id: id.to_string(),
         rules_baseline: RULES_BASELINE.to_string(),

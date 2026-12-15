@@ -98,6 +98,7 @@ fn req_dsl_015_builtin_holds_exactly_the_frozen_natives() {
             NativeKey::new("native.digital", 1),
             NativeKey::new("native.mana.add", 1),
             NativeKey::new("native.permanent.unattach", 1),
+            NativeKey::new("native.subgame.start", 1),
             NativeKey::new(CONTROL_PLAYER_ID, 1),
             NativeKey::new("native.turn.end_combat", 1),
             NativeKey::new("native.turn.end_turn", 1),

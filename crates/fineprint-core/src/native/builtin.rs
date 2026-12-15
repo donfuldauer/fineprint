@@ -51,6 +51,7 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             "native.digital",
             "native.mana.add",
             "native.permanent.unattach",
+            "native.subgame.start",
         ]
         .map(|id| {
             NativeSpec::new(

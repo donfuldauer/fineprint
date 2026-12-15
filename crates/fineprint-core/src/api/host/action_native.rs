@@ -63,6 +63,9 @@ impl World {
             "native.action.roll_to_visit_your_attractions" if call.params.is_empty() => {
                 self.visit_roll(controller)?
             }
+            crate::format::subgames::START if call.params.is_empty() => {
+                self.start_subgame(controller, choices)?
+            }
             // CR 701.69a. This is not regeneration and does not remove the permanent from combat.
             "native.action.heal" | "native.damage.remove_all" if call.params.len() == 1 => {
                 for id in objects(self, "objects")? {

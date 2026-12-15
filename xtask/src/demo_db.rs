@@ -179,6 +179,30 @@ fn mode_decks(
         main.extend(pool.into_iter().map(|id| json!({"cardDefId":id,"count":1})));
         json!({"name":if oath{"Navigator's watch"}else{"Captain's expedition"},"description":format!("{size} cards · {}",if oath{"Navigator and Heat Arc in command"}else{"Captain in command"}),"deck":{"main":main,"sideboard":[],"commandZone":command}})
     };
+    let mut nested = template.clone();
+    let spell_id = "test.inner_journey";
+    nested.card_def_id = spell_id.into();
+    let face = &mut nested.faces[0];
+    face.name = spell_id.into();
+    face.card_types = vec!["Sorcery".into()];
+    face.power = None;
+    face.toughness = None;
+    face.mana_cost =
+        Some(fineprint_dsl::mana::ManaCostDSL::parse("{1}").map_err(|e| e.to_string())?);
+    face.abilities =
+        vec![serde_json::from_value(json!({
+        "kind":"SPELL","abilityId":"journey",
+        "effect":[{"op":"NATIVE_EFFECT","id":"native.subgame.start","version":1,"params":{}},
+        {"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]
+    })).map_err(|e|e.to_string())?];
+    let nested = nested.seal().map_err(|e| e.to_string())?;
+    run_smoke(&nested)?;
+    build.definitions.insert(spell_id.into(), nested);
+    cards.insert(spell_id.into(),json!({"name":"Inner Journey","description":"Start a subgame with the remaining libraries. When it ends, return and gain one life.","cost":"{1}","types":["Sorcery"],"keywords":[]}));
+    let mut journeys = serde_json::to_value(duel).map_err(|e| e.to_string())?;
+    for seat in 0..2 {
+        journeys[seat]["deck"]["main"][2] = json!({"cardDefId":spell_id,"count":4});
+    }
     let group = [&duel[0], &duel[1], &duel[0], &duel[1]];
     let unset = unset_decks(build, cards, duel)?;
     let mut planar = Vec::new();
@@ -223,7 +247,7 @@ fn mode_decks(
     }
     scheme_tables[0]["deck"]["commandZone"] = json!(schemes);
     Ok(
-        json!({"unset":unset,"planechase":plane_tables,"archenemy":scheme_tables,"multiplayer":group,"two-headed-giant":group,
+        json!({"subgame":journeys,"unset":unset,"planechase":plane_tables,"archenemy":scheme_tables,"multiplayer":group,"two-headed-giant":group,
  "commander":vec![singleton(100,false);4],"brawl":vec![singleton(60,false);4],"oathbreaker":vec![singleton(60,true);4]}),
     )
 }

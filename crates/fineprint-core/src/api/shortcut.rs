@@ -63,6 +63,9 @@ impl Session {
         request_id: RequestId,
     ) -> PendingChoiceRequest {
         request.request_id = request_id;
+        if !self.parents.is_empty() {
+            request.reason.cr = format!("Subgame {} · {}", self.parents.len(), request.reason.cr);
+        }
         if let ChoicePayload::PriorityAction {
             can_pass,
             can_propose_shortcut,

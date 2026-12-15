@@ -32,6 +32,7 @@ mod casual;
 mod combat;
 mod commander;
 mod digital;
+mod subgame;
 mod unset;
 mod variants;
 pub(super) use commander::Command;

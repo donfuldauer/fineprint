@@ -35,6 +35,9 @@ pub(crate) struct Intervention {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
+    pub(crate) child_seed: Option<u64>,
+    pub(crate) inline_subgames: bool,
+    pub(crate) returned_children: usize,
     pub(in crate::api) variants: super::variants::Supplements,
     pub(crate) ante: crate::format::ante::Ante,
     pub(crate) command: Command,

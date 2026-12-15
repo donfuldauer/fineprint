@@ -324,6 +324,7 @@ struct Journal {
 
 /// One match.
 struct Session {
+    parents: Vec<Chunk>,
     root: Option<Arc<fork::Root>>,
     sandbox: crate::sandbox::SandboxMode<Arc<World>>,
     edits: Vec<(usize, String)>,
@@ -347,6 +348,41 @@ struct Session {
     live: World,
 }
 
+/// CR 730.2. Only library cards become the child's deck. Their position in
+/// this list identifies each original card even when names are duplicated.
+pub(super) fn child_world(parent: &World, seed: u64) -> Result<World, ApiError> {
+    let mut decks = vec![];
+    for &player in parent.game.turn_order() {
+        let mut main = Vec::new();
+        for id in parent.zones.contents(crate::zones::ZoneId::Library(player)) {
+            let record = parent
+                .zones
+                .object(id)
+                .ok_or_else(|| internal("missing parent object"))?;
+            let def = parent
+                .defs
+                .get(&record.card)
+                .ok_or_else(|| internal("missing parent card"))?;
+            main.push(crate::format::DeckEntry {
+                card_def_id: def.card_def_id.clone(),
+                count: 1,
+            });
+        }
+        decks.push(DeckSubmission {
+            main,
+            command_zone: vec![],
+            sideboard: vec![],
+        });
+    }
+    Session::fresh_world(&Origin {
+        seed,
+        decks,
+        format: (*parent.format).clone(),
+        starting_player: None,
+        cards: Arc::clone(&parent.catalog),
+    })
+}
+
 /// A procedure failure as an internal error.
 fn internal(e: impl fmt::Display) -> ApiError {
     ApiError::Internal(e.to_string())
@@ -355,6 +391,11 @@ fn internal(e: impl fmt::Display) -> ApiError {
 impl Session {
     /// Builds the world of `origin` and runs it up to the first decision.
     fn open(origin: Origin) -> Result<Session, ApiError> {
+        let world = Self::fresh_world(&origin)?;
+        Self::from_world(origin, world, None)
+    }
+
+    fn fresh_world(origin: &Origin) -> Result<World, ApiError> {
         let life = if origin.format.format_id == "brawl" && origin.decks.len() > 2 {
             30
         } else {
@@ -482,7 +523,7 @@ impl Session {
         if crate::format::archenemy::enabled(&world.format) {
             world.start.starting_player = Some(players[0]);
         }
-        Self::from_world(origin, world, None)
+        Ok(world)
     }
 
     fn from_world(
@@ -496,6 +537,7 @@ impl Session {
         let chunk = ChoiceSession::replay(world.clone(), procedure(Arc::clone(&tap)), prefix)
             .map_err(internal)?;
         let mut session = Session {
+            parents: Vec::new(),
             root,
             sandbox: crate::sandbox::SandboxMode::with_default_capacity(),
             edits: Vec::new(),
@@ -538,6 +580,18 @@ impl Session {
                     self.live = read_tap(&self.tap).ok_or_else(|| {
                         ApiError::Internal("the suspended state was not recorded".to_owned())
                     })?;
+                    if let Some(seed) = self.live.play.child_seed {
+                        // CR 730.1a, 730.2, 730.6. No recursive Rust calls are
+                        // needed to suspend an arbitrary number of games.
+                        let child = child_world(&self.live, seed)?;
+                        let next = ChoiceSession::start(child, procedure(Arc::clone(&self.tap)))
+                            .map_err(internal)?;
+                        self.parents
+                            .push(self.chunk.replace(next).ok_or(ApiError::NoPendingChoice)?);
+                        markers.clear();
+                        skip = 0;
+                        continue;
+                    }
                     self.control = self.live.play.control.clone();
                     markers.extend(self.live.play.domain.iter().skip(skip).cloned());
                     return Ok(markers);
@@ -550,6 +604,11 @@ impl Session {
                             .skip(skip),
                     );
                     skip = 0;
+                    if state.game_over.is_some() && !self.parents.is_empty() {
+                        self.resume_parent()?;
+                        markers.clear();
+                        continue;
+                    }
                     if state.game_over.is_some() || state.play.loop_paused {
                         self.live = state;
                         self.chunk = None;
@@ -564,6 +623,20 @@ impl Session {
         Err(ApiError::Internal(
             "the game did not reach a decision within the run budget".to_owned(),
         ))
+    }
+
+    // CR 730.5. Re-run the interrupted parent chunk from its checkpoint,
+    // marking only this invocation complete. Earlier children in the same
+    // turn are already accounted for in the parent's base.
+    fn resume_parent(&mut self) -> Result<(), ApiError> {
+        let chunk = self.parents.pop().ok_or(ApiError::NoPendingChoice)?;
+        let mut base = chunk.base().clone();
+        base.play.returned_children += 1;
+        self.chunk = Some(
+            ChoiceSession::replay(base, procedure(Arc::clone(&self.tap)), chunk.answers())
+                .map_err(internal)?,
+        );
+        Ok(())
     }
 
     /// The state version (REQ-NET-001): the accepted answers, plus 1 once a concession or a
@@ -718,6 +791,15 @@ impl Session {
                 .count()
                 <= 2
         {
+            if !self.parents.is_empty() {
+                self.resume_parent()?;
+                self.departures
+                    .push((self.answers.len(), self.edits.len(), wire));
+                self.settle()?;
+                self.delta.clear();
+                self.record_tick();
+                return Ok(self.result(Vec::new()));
+            }
             return Ok(self.end(terminal));
         }
         let mut next = self.live.clone();

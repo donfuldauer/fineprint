@@ -70,6 +70,7 @@ impl RulesEngine {
                 }
             };
             let mut ctx = ChoiceContext::inline(&mut choose);
+            next.play.inline_subgames = true;
             let result = advance(&mut next, &mut ctx);
             if let Some(err) = ctx.protocol_error() {
                 return Err(internal(err));

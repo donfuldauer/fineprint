@@ -29,11 +29,15 @@ impl SpellTrial {
     }
 
     pub(crate) fn resolve_face(self, control: bool, face_index: u32) -> Result<Self, String> {
-        let format = crate::format::preset(if self.defs.values().any(|d| d.digital_only) {
-            "digital"
-        } else {
-            "modern"
-        })
+        let format = crate::format::preset(
+            if self.defs.values().any(crate::format::subgames::requires) {
+                "subgame"
+            } else if self.defs.values().any(|d| d.digital_only) {
+                "digital"
+            } else {
+                "modern"
+            },
+        )
         .ok_or("missing format preset")?;
         let mut world = World {
             catalog: Arc::new(
@@ -64,6 +68,7 @@ impl SpellTrial {
             game_over: None,
         };
         world.prepare_trial(control, face_index)?;
+        world.play.inline_subgames = true;
         // Each choice replay needs its own turn plan, just as in live resolution.
         let mut session = ChoiceSession::start(world, |world, choices| {
             let active = world
