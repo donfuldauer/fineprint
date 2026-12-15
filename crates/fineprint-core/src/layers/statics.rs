@@ -242,6 +242,43 @@ fn words(m: &Modification, key: &str) -> Result<Option<BTreeSet<String>>, String
         .transpose()
 }
 
+/// CR 702.148a-b, 612. Preserve surviving token identities across
+/// delimiters inside literals, including spans containing rewritable words.
+pub(crate) fn cleaved_text(stream: &TextTokenStream) -> Result<TextTokenStream, String> {
+    use fineprint_dsl::text::TextToken;
+    let mut depth = 0usize;
+    let mut out = Vec::new();
+    for token in stream.tokens() {
+        if let TextToken::Literal { id, text } = token {
+            let mut visible = String::new();
+            for ch in text.chars() {
+                match ch {
+                    '[' => depth += 1,
+                    ']' => {
+                        depth = depth
+                            .checked_sub(1)
+                            .ok_or_else(|| unsupported("unmatched closing bracket"))?
+                    }
+                    _ if depth == 0 => visible.push(ch),
+                    _ => {}
+                }
+            }
+            if !visible.is_empty() {
+                out.push(TextToken::Literal {
+                    id: id.clone(),
+                    text: visible,
+                });
+            }
+        } else if depth == 0 {
+            out.push(token.clone());
+        }
+    }
+    if depth != 0 {
+        return Err(unsupported("unmatched opening bracket"));
+    }
+    TextTokenStream::new(out).map_err(|e| unsupported(format!("cleave: {e:?}")))
+}
+
 /// Split a layer-six list into a single timestamp group of ordinary grants.
 pub(crate) fn compile_parts(
     board: &Board<'_>,
@@ -279,6 +316,9 @@ pub(crate) fn compile(
     let only = |allowed: &[&str]| m.params.keys().all(|k| allowed.contains(&k.as_str()));
     let invalid = || unsupported(format!("STATIC modification {}", m.op));
     match m.op.as_str() {
+        "REMOVE_BRACKETED_TEXT" if m.params.is_empty() => {
+            cleaved_text(text).map(LayerModification::SetText)
+        }
         Modification::REPLACE_TEXT_WORD => {
             compile_text_effect(part).map_err(|e| unsupported(format!("STATIC: {e}")))
         }
@@ -464,4 +504,29 @@ pub(crate) fn rebuild(board: &Board<'_>, strict: bool) -> Result<GameState, Stri
         }
     }
     Ok(game)
+}
+
+/// REQ-DSL-014, CR 702.148b. A bracketed span can cross token boundaries.
+#[test]
+fn req_dsl_014_action_cleave_text() {
+    use fineprint_dsl::text::{NameRefKind, TextToken};
+    let literal = |id: &str, text: &str| TextToken::Literal {
+        id: id.into(),
+        text: text.into(),
+    };
+    let stream = TextTokenStream::new(vec![
+        literal("a", "A [B "),
+        TextToken::NameRef {
+            id: "name".into(),
+            kind: NameRefKind::SelfRef,
+            name: None,
+        },
+        literal("b", " C]D[E]F"),
+    ])
+    .unwrap();
+    assert_eq!(
+        cleaved_text(&stream).unwrap().tokens(),
+        &[literal("a", "A "), literal("b", "DF")]
+    );
+    assert!(cleaved_text(&TextTokenStream::new(vec![literal("x", "[")]).unwrap()).is_err());
 }

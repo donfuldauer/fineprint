@@ -331,7 +331,7 @@ impl World {
         self.check_action()?;
         let mut script = self.script(req).select(&proposal.modes);
         if let CastKind::Spell { cast_mode, .. } = &req.kind
-            && matches!(cast_mode.as_str(), "OVERLOAD" | "BESTOW")
+            && matches!(cast_mode.as_str(), "OVERLOAD" | "BESTOW" | "CLEAVE")
         {
             self.cost_layer(id, req.caster, cast_mode)?;
             if cast_mode == "OVERLOAD" {
@@ -497,6 +497,12 @@ impl World {
             .ok_or_else(|| failure("missing cost effect source".into()))?
             .characteristics;
         let (layer, modification) = match mode {
+            "CLEAVE" => (
+                Layer::L3,
+                LayerModification::SetText(
+                    crate::layers::statics::cleaved_text(&base.rules_text).map_err(failure)?,
+                ),
+            ),
             "OVERLOAD" => (
                 Layer::L3,
                 LayerModification::SetText(crate::layers::overload::text(&base.rules_text)),
