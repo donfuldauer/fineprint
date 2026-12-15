@@ -1396,7 +1396,10 @@ impl ResolveState for World {
                     self.play.error = Some(e);
                     return false;
                 }
-                if let Some(n) = self.face(new).and_then(|f| f.loyalty)
+                if let Some(n) = self
+                    .face(new)
+                    .and_then(|f| f.loyalty)
+                    .map(|n| n.saturating_sub(self.play.entry.loyalty_reduction))
                     && n > 0
                     && let Err(err) = self.execute_one(GameEvent::AddCounters {
                         target: crate::events::CounterTarget::Object(new),

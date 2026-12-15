@@ -13,7 +13,7 @@ use fineprint_dsl::ability::{
 };
 use fineprint_dsl::expr::ReferenceAST;
 
-fn chapter(a: &TriggeredAbilityAST) -> Option<i64> {
+pub(super) fn chapter(a: &TriggeredAbilityAST) -> Option<i64> {
     let Trigger::Event(event) = &a.trigger else {
         return None;
     };
@@ -88,6 +88,12 @@ impl World {
     }
 
     pub(super) fn entry_lore(&self, id: ObjectId) -> Option<GameEvent> {
+        if self
+            .face(id)
+            .is_some_and(|f| play::keyword(f, "READ_AHEAD"))
+        {
+            return None;
+        }
         self.saga(id).map(|_| lore(id))
     }
 
@@ -97,7 +103,8 @@ impl World {
             return;
         };
         for (number, a) in saga.abilities {
-            if previous >= number
+            if (self.play.read_ahead.contains(&source) && current != number)
+                || previous >= number
                 || current < number
                 || !a.effect.iter().all(super::instructions::supported)
             {

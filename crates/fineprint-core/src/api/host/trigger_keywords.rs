@@ -512,6 +512,68 @@ mod tests {
         w.apply_damaged_counters(&before).expect("results");
     }
     #[test]
+    fn req_dsl_014_read_ahead_crossing() {
+        let (mut w, id) = world(2, 0);
+        let card = w.zones.object(id).expect("source").card;
+        Arc::make_mut(&mut w.defs).insert(
+            card,
+            CardDefinitionDSL::from_json(include_bytes!(
+                "../../../../../tests/fixtures/cards/demo/lore_draw.json"
+            ))
+            .expect("saga"),
+        );
+        grant(&mut w, id, "READ_AHEAD", json!(null));
+        assert!(w.entry_lore(id).is_none());
+        w.play.read_ahead.insert(id);
+        w.crossed(id, 0, 2);
+        assert_eq!(w.play.waiting.len(), 1);
+        w.play.waiting.clear();
+        w.begin_turn(P2).expect("next turn");
+        w.crossed(id, 0, 2);
+        assert_eq!(w.play.waiting.len(), 2);
+    }
+    #[test]
+    fn req_dsl_014_ravenous_cast_x() {
+        for n in [4, 5] {
+            let (mut w, id) = world(1, 0);
+            grant(&mut w, id, "RAVENOUS", json!(null));
+            let spell = w
+                .move_card(id, ZoneKind::Stack, Some(P1), ZoneChangeCause::Other)
+                .expect("cast");
+            w.memories
+                .get_mut_or_default(spell)
+                .set_spell_history(crate::memory::SpellHistory {
+                    x_value: Some(n),
+                    ..Default::default()
+                });
+            with_choices(w, |w, c| {
+                let plan = w.plan_entry(c, spell, P1).expect("plan");
+                let new = w
+                    .move_card(
+                        spell,
+                        ZoneKind::Battlefield,
+                        Some(P1),
+                        ZoneChangeCause::Other,
+                    )
+                    .expect("entry");
+                w.complete_entry(c, new, plan).expect("apply");
+                assert_eq!(w.events.markers().counter(new, "+1/+1"), n);
+                assert_eq!(w.play.waiting.len(), usize::from(n == 5));
+            });
+        }
+    }
+    #[test]
+    fn req_dsl_014_compleated_life_choice() {
+        let (mut w, id) = world(0, 0);
+        grant(&mut w, id, "COMPLEATED", json!(null));
+        w.memories
+            .get_mut_or_default(id)
+            .set_choice("phyrexianLifePaid", crate::memory::ChoiceValue::Number(2));
+        with_choices(w, |w, c| {
+            assert_eq!(w.plan_entry(c, id, P1).expect("plan").loyalty_reduction, 4)
+        });
+    }
+    #[test]
     fn req_dsl_014_sacrifice_announced_before_payment() {
         for keyword in ["EMERGE", "OFFERING"] {
             let (mut w, id) = world(0, 1);

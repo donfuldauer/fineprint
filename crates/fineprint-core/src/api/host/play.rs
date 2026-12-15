@@ -37,6 +37,8 @@ pub(crate) struct Intervention {
 pub(crate) struct Play {
     pub(super) sneak: BTreeMap<ObjectId, Option<crate::permanent::AttackTarget>>,
     pub(super) announced_sacrifices: BTreeMap<ObjectId, Vec<super::payments::Sacrifice>>,
+    pub(super) read_ahead: BTreeSet<ObjectId>,
+    pub(super) entry_x: BTreeMap<ObjectId, i64>,
     pub(super) grave_count: i64,
     pub(super) prowl: BTreeMap<PlayerId, BTreeSet<String>>,
     pub(super) freerunning: BTreeSet<PlayerId>,
@@ -790,6 +792,15 @@ impl World {
         for power in teamwork {
             txn.state_mut()
                 .pay_teamwork(ctx, req.caster, stack_object, power)?;
+        }
+        if cost.phyrexian_life() > 0 {
+            txn.state_mut()
+                .memories
+                .get_mut_or_default(stack_object)
+                .set_choice(
+                    "phyrexianLifePaid",
+                    crate::memory::ChoiceValue::Number((cost.phyrexian_life() / 2) as i64),
+                );
         }
         let result =
             casting::pay_total_cost(&mut txn, cp, ctx, req.caster, stack_object, &cost, history)?;
