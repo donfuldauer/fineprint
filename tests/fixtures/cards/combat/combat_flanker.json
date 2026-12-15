@@ -2,7 +2,7 @@
   "cardDefId": "test.combat_flanker",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.combat_flanker",
@@ -44,10 +44,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "bda549160355705f9a9dc7bbc1149ffe913a3d7428eb38ddde4e11a8b9a93090"
+  "definitionHash": "c340c1f9f6b575530aa9ea5eef360ef01e9016699fd9f40d5f6d8542982ce03d"
 }

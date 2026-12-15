@@ -333,8 +333,8 @@ fn req_api_005_trusted_override_is_idempotent_only() {
     }))
     .unwrap();
     let change = CardOverride {
-        oracle_id: GREEN.into(),
-        oracle_text_hash: d.source.oracle_text_hash,
+        source_id: GREEN.into(),
+        rules_text_hash: d.source.rules_text_hash,
         override_source: Some("client".into()),
         change: Change::TestsOnly,
         tests: vec![test],

@@ -324,7 +324,7 @@ fn catalogue() -> Vec<Case> {
             vec![("player", plr())],
             vec![("amount", val())],
         ),
-        case("EMPOWER_JACE", vec![("n", val())], vec![]),
+        case("EMPOWER_ALLY", vec![("n", val())], vec![]),
         case("MELD", vec![("objects", obj())], vec![]),
         case(
             "MUTATE_MERGE",

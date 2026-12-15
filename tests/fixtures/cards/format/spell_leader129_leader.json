@@ -1,0 +1,34 @@
+{
+  "cardDefId": "test.spell_leader129_leader",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "name": "test.spell_leader129_leader",
+      "cardTypes": [
+        "Luminary"
+      ],
+      "subtypes": [],
+      "supertypes": [
+        "Legendary"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{0}",
+      "abilities": [],
+      "text": [],
+      "loyalty": 3
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "b0f3c796cd6934ff153db4ecc73bcf4931ceb0d1928191e17d4db94ddef3f944"
+}

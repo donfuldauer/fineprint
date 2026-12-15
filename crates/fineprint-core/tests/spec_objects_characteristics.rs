@@ -411,15 +411,15 @@ fn chars_208_3_no_printed_pt() {
     assert!(creature.pt_applies(true));
 }
 
-/// REQ-OBJ-001, CR 109.3, CR 208.3: a planeswalker exposes its printed loyalty unchanged and has
+/// REQ-OBJ-001, CR 109.3, CR 208.3: a luminary exposes its printed loyalty unchanged and has
 /// no power or toughness.
 #[test]
-fn chars_109_3_planeswalker_loyalty() {
+fn chars_109_3_luminary_loyalty() {
     let ch = from_face(&CardFaceDSL {
         mana_cost: Some(cost("{2}{U}{U}")),
-        card_types: strings(&["Planeswalker"]),
+        card_types: strings(&["Luminary"]),
         loyalty: Some(4),
-        ..blank_face("test.walker_4")
+        ..blank_face("test.luminary_4")
     });
     assert_eq!(ch.loyalty, Some(4));
     assert_eq!(ch.defense, None);
@@ -443,16 +443,16 @@ fn chars_109_3_battle_defense() {
     assert!(!ch.pt_applies(true));
 }
 
-/// REQ-OBJ-001, CR 109.3: a vanguard exposes its hand and life modifiers unchanged, including
+/// REQ-OBJ-001, CR 109.3: a persona exposes its hand and life modifiers unchanged, including
 /// negative and zero values.
 #[test]
-fn chars_109_3_vanguard_modifiers() {
+fn chars_109_3_persona_modifiers() {
     for (hand, life) in [(-1i64, 0i64), (0, -5), (2, 4), (0, 0), (-3, -7)] {
         let ch = from_face(&CardFaceDSL {
-            card_types: strings(&["Vanguard"]),
+            card_types: strings(&["Persona"]),
             hand_modifier: Some(hand),
             life_modifier: Some(life),
-            ..blank_face("test.vanguard")
+            ..blank_face("test.persona")
         });
         assert_eq!(ch.hand_modifier, Some(hand));
         assert_eq!(ch.life_modifier, Some(life));

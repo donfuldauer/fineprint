@@ -235,7 +235,7 @@ fn definition(
     let colors = front.color_indicator.unwrap_or(ColorBitmask::NONE);
     let mut def:CardDefinitionDSL=serde_json::from_value(serde_json::json!({
         "cardDefId":"inline","definitionHash":"","dslVersion":fineprint_dsl::card::DSL_VERSION,
-        "source":{"oracleTextHash":"0".repeat(64),"origin":"PARSER","rulesBaseline":crate::format::RULES_BASELINE},
+        "source":{"rulesTextHash":"0".repeat(64),"origin":"PARSER","rulesBaseline":crate::format::RULES_BASELINE},
         "supportStatus":"AUTO_PARSED","layout":layout,"colorIdentity":colors,"digitalOnly":false,"legalities":{},
         "faces":[front]
     })).map_err(|e|error(e.to_string()))?;

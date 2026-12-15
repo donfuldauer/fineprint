@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.leader_2_2",
-  "dslVersion": "1.0",
-  "definitionHash": "b3f9d63ec53716959efb61702136767bf1bf51cff8cad2e19c7c0cf149fb04f3",
+  "dslVersion": "2.0",
+  "definitionHash": "c372c10795b76a52f4920a7bb26e0d41e5b44cee51ebda558c5fe0893685faec",
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

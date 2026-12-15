@@ -93,10 +93,10 @@ pub fn parse_path(d: &CardDefinitionDSL, path: &str) -> Option<(Option<usize>, O
         let n = d.related_tokens.as_ref().map_or(0, Vec::len);
         return (tail.is_empty() && k < n).then_some((None, None));
     }
-    if let Some(rest) = path.strip_prefix("commanderEligibility.partnerAbilities") {
+    if let Some(rest) = path.strip_prefix("leaderEligibility.partnerAbilities") {
         let (k, tail) = bracket(rest)?;
         let n = d
-            .commander_eligibility
+            .leader_eligibility
             .as_ref()
             .map_or(0, |c| c.partner_abilities.len());
         return (tail.is_empty() && k < n).then_some((None, None));

@@ -42,7 +42,7 @@
 //! and combat (whether a battle is being attacked, CR 704.5x) come from the permanent container;
 //! a player's speed is the [`SPEED`] player designation (CR 702.179b).
 //!
-//! **Not modelled here.** Regeneration (CR 701.8c), the Two-Headed Giant team checks
+//! **Not modelled here.** Regeneration (CR 701.8c), the Paired Teams team checks
 //! (CR 704.6a, CR 704.6b), CR 704.5u, and choosing a winner or a draw (CR 104.4a).
 //!
 //! **Determinism (REQ-CORE-001, REQ-CORE-006).** Ordered containers only, ascending-id

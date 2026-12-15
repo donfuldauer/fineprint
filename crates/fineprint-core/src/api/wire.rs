@@ -4,12 +4,12 @@
 
 //! The serialized match session (REQ-API-002 `serializeState` / `deserializeState`, R12).
 //!
-//! # Envelope (format version 1)
+//! # Envelope (format version 2)
 //!
 //! One MessagePack value (structs as maps keyed by member name, `rmp_serde::to_vec_named`),
 //! with no trailing bytes:
 //!
-//! - `magic`: the text `fineprint.match-session`; `formatVersion`: 1;
+//! - `magic`: the text `fineprint.match-session`; `formatVersion`: 2;
 //! - `rulesBaseline`, `dslVersion`, `prngAlgorithm`: the engine's values, checked on read;
 //! - `seed`, `format`, `decks`, `startingPlayer`: the match configuration;
 //! - `cards`: the RFC 8785 canonical JSON of every card definition the decks name, ascending
@@ -50,7 +50,7 @@ use crate::format::{DeckSubmission, FormatConfig};
 pub(super) const MAGIC: &str = "fineprint.match-session";
 
 /// The envelope's format version.
-pub(super) const FORMAT_VERSION: u32 = 1;
+pub(super) const FORMAT_VERSION: u32 = 2;
 
 /// Proposals at a manual answer boundary, including a pending proposal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -182,7 +182,7 @@ fn ids(raw: Vec<u64>) -> Vec<ObjectId> {
     raw.into_iter().map(ObjectId::new).collect()
 }
 
-// Session v1 and replay v1 share the answer schema and conversions. The replay
+// Session v2 and replay v2 share the answer schema and conversions. The replay
 // format requires nullable members even when null, and camel-cases struct fields.
 fn required<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<T, D::Error> {
     T::deserialize(d)

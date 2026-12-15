@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.drone_builder",
   "colorIdentity": 16,
-  "definitionHash": "f0518fa6d9d7096c2cc6ab0147011a14512348eb7e4dcfa80be2e6ae33e15cc6",
+  "definitionHash": "66a8dfb7faba501866c1622c53f0913fc6c9d766ce6189584338c38ae1243365",
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [
@@ -62,7 +62,7 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

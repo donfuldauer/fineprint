@@ -57,7 +57,7 @@ pub(super) fn supported(i: &Instruction) -> bool {
     }
     matches!(
         i,
-        EmpowerJace { .. }
+        EmpowerAlly { .. }
             | SetDesignation { .. }
             | Venture
             | RingTempts
@@ -152,7 +152,7 @@ impl World {
             self.play.hooks.current = Some(ctx.clone());
         }
         match i {
-            EmpowerJace { n } => self.empower_jace(choices, ctx, n)?,
+            EmpowerAlly { n } => self.empower_ally(choices, ctx, n)?,
             SetDesignation { .. } | Venture | RingTempts | IncreaseSpeed { .. } => {
                 crate::designations::execute_designation_instruction(self, choices, ctx, i)?;
                 self.check_action()?;
@@ -450,13 +450,13 @@ impl World {
         if s.subtypes.contains("Aura") {
             return self.sba_env.aura_can_enchant(id, host);
         }
-        let equip_walker = types.contains("Planeswalker")
+        let equip_luminary = types.contains("Luminary")
             && self.play.hooks.current.as_ref().is_some_and(|ctx| {
                 ctx.source == Some(id)
-                    && ctx.chosen.contains_key("equipPlaneswalker")
+                    && ctx.chosen.contains_key("equipLuminary")
                     && dest.controller == Some(ctx.controller)
             });
-        ((s.subtypes.contains("Equipment") && (types.contains("Creature") || equip_walker))
+        ((s.subtypes.contains("Equipment") && (types.contains("Creature") || equip_luminary))
             || (s.subtypes.contains("Fortification") && types.contains("Land")))
             && self.sba_env.equipment_can_attach(id, host)
     }
@@ -638,14 +638,14 @@ impl EffectHost for World {
             })?;
         if self
             .format
-            .commander
+            .leader
             .as_ref()
             .is_some_and(|c| c.remove_perpetual_on_command_zone)
         {
             for executed in report.executed.iter().flat_map(|b| &b.events) {
                 if let crate::events::Outcome::ZoneChange(m) = executed.outcome
                     && m.to == ZoneId::Command
-                    && self.is_commander(m.new)
+                    && self.is_leader(m.new)
                 {
                     self.digital_clear(choices, m.new)?;
                 }
@@ -799,7 +799,7 @@ impl EffectHost for World {
         let Some(source) = source else {
             return Ok(false);
         };
-        // CR 118.12a. Resolve hybrid and Phyrexian choices before
+        // CR 118.12a. Resolve hybrid and LifePaid choices before
         // asking the player whether to pay the optional cost.
         let answers = super::symbols::ask_symbols(
             choices,

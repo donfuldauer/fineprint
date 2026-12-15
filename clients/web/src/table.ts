@@ -141,10 +141,10 @@ function board(view: View, pack: Pack, humans: Set<Integer>, format: string) {
     );
     if (id === t.priorityPlayerId) hud.append(el("span", "active", "Priority"));
     const index = view.players.indexOf(p);
-    if (format === "two-headed-giant")
+    if (format === "paired-teams")
       hud.append(el("span", "role", "Team " + (Math.floor(index / 2) + 1)));
-    if (format === "archenemy")
-      hud.append(el("span", "role", index === 0 ? "Archenemy" : "Coalition"));
+    if (format === "raid-boss")
+      hud.append(el("span", "role", index === 0 ? "Raid Boss" : "Coalition"));
     const companion = (p.designations as { companion?: string } | undefined)?.companion;
     if (companion)
       hud.append(el("span", "role", "Companion · " +
@@ -153,20 +153,20 @@ function board(view: View, pack: Pack, humans: Set<Integer>, format: string) {
       if (value) hud.append(el("span", "pile", title(key) + " × " + value));
     }
     for (const [source, amount] of Object.entries(
-      p.commanderDamageTaken ?? {},
+      p.leaderDamageTaken ?? {},
     )) {
       if (amount > 0)
         hud.append(
-          el("div", "pile", "Commander · " + title(source) + " · " + amount),
+          el("div", "pile", "Leader · " + title(source) + " · " + amount),
         );
     }
-    const commanders = z.command.filter((c) => c.ownerId === id);
-    if (commanders.length)
+    const leaders = z.command.filter((c) => c.ownerId === id);
+    if (leaders.length)
       hud.append(
         el(
           "small",
-          "commanders",
-          "Command · " + commanders.map(name).join(", "),
+          "leaders",
+          "Command · " + leaders.map(name).join(", "),
         ),
       );
     const permanents = z.battlefield.filter((c) => c.controllerId === id);
@@ -231,7 +231,7 @@ function board(view: View, pack: Pack, humans: Set<Integer>, format: string) {
     board.append(
       el(
         "div",
-        "commanders",
+        "leaders",
         seat(id) +
           " revealed " +
           reveals.map((key) => pack.cards?.[key]?.name ?? key).join(", "),
@@ -241,7 +241,7 @@ function board(view: View, pack: Pack, humans: Set<Integer>, format: string) {
     board.append(
       el(
         "div",
-        "commanders",
+        "leaders",
         "Ante · " +
           z.ante
             .map(

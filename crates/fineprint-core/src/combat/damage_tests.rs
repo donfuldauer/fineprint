@@ -6,7 +6,7 @@
 // CR 120.6, 120.8, 506.4c, 509.1h, 510.1, 510.1a-e, 510.2, 510.4, 511.3, 702.2c, 702.4c,
 // 702.4d, 702.7c, 702.19a-f, 702.22j, 702.22k, 734.1, 802.5). Written from the issue #69 brief
 // only (black box). Synthetic creatures only (R5): plain ids, blockers 1-9, attackers 11-19,
-// planeswalkers 50-59, battles 60-69; player 1 is the active player, players 2 (and 3) defend.
+// luminaries 50-59, battles 60-69; player 1 is the active player, players 2 (and 3) defend.
 // The test host lists combatants and their facts directly and records every
 // `deal_combat_damage` call. No .pzl scenario: the scenario host has no combat wiring.
 
@@ -95,10 +95,10 @@ fn tr(power: i64) -> CombatantFacts {
     }
 }
 
-/// An attacker (player 1) with trample over planeswalkers.
+/// An attacker (player 1) with trample over luminaries.
 fn tpw(power: i64) -> CombatantFacts {
     CombatantFacts {
-        trample: Trample::OverPlaneswalkers,
+        trample: Trample::OverLuminaries,
         ..atk(power)
     }
 }
@@ -139,9 +139,9 @@ fn at_p2() -> Attacked {
     Attacked::Player(p(2))
 }
 
-/// Attacking planeswalker 50 (controlled by player 2).
+/// Attacking luminary 50 (controlled by player 2).
 fn pw50(loyalty: u64) -> Attacked {
-    Attacked::Planeswalker {
+    Attacked::Luminary {
         id: o(50),
         loyalty,
         controller: p(2),
@@ -581,7 +581,7 @@ fn req_turn_002_spec_unblocked_targets_510_1b() {
         .attacker(
             15,
             atk(6),
-            Attacked::RemovedPlaneswalker {
+            Attacked::RemovedLuminary {
                 defending_player: p(2),
             },
         );
@@ -851,10 +851,10 @@ fn req_turn_002_req_net_003_blocked_trampler_no_blockers_702_19d() {
     // blockers were assigned lethal damage.
     let h = H::new().attacker(11, tr(3), at_p2()).blocked_alone(11);
     assert_dealt(&run_only(&h, no_request), &[cd(11, dp(2), 3)]);
-    // Plain trample at a planeswalker: everything to it, nothing to its controller (702.19f).
+    // Plain trample at a luminary: everything to it, nothing to its controller (702.19f).
     let h = H::new().attacker(11, tr(3), pw50(2)).blocked_alone(11);
     assert_dealt(&run_only(&h, no_request), &[cd(11, dob(50), 3)]);
-    // Over planeswalkers (702.19c): planeswalker (minimum its loyalty), then its controller.
+    // Over luminaries (702.19c): luminary (minimum its loyalty), then its controller.
     let h = H::new().attacker(11, tpw(3), pw50(2)).blocked_alone(11);
     let run = run_only(&h, script(vec![vec![(co(50), 2), (cp(2), 1)]]));
     assert_eq!(run.requests.len(), 1);
@@ -872,8 +872,8 @@ fn req_turn_002_req_net_003_blocked_trampler_no_blockers_702_19d() {
 }
 
 #[test]
-fn req_turn_002_req_net_003_trample_over_planeswalkers_702_19c() {
-    // REQ-TURN-002, REQ-NET-003; CR 702.19c: blocker floors, then the planeswalker's loyalty,
+fn req_turn_002_req_net_003_trample_over_luminaries_702_19c() {
+    // REQ-TURN-002, REQ-NET-003; CR 702.19c: blocker floors, then the luminary's loyalty,
     // then its controller.
     let h = H::new()
         .attacker(11, tpw(6), pw50(3))
@@ -889,7 +889,7 @@ fn req_turn_002_req_net_003_trample_over_planeswalkers_702_19c() {
         &run,
         &[cd(11, dp(2), 1), cd(11, dob(1), 2), cd(11, dob(50), 3)],
     );
-    // Damage assigned to the planeswalker by an earlier creature lowers its minimum.
+    // Damage assigned to the luminary by an earlier creature lowers its minimum.
     let h = H::new()
         .attacker(11, atk(2), pw50(3))
         .attacker(12, tpw(5), pw50(3))
@@ -902,8 +902,8 @@ fn req_turn_002_req_net_003_trample_over_planeswalkers_702_19c() {
 }
 
 #[test]
-fn req_turn_002_req_net_003_plain_trample_on_planeswalker_702_19f() {
-    // REQ-TURN-002, REQ-NET-003; CR 702.19f: plain trample at a planeswalker: its controller is
+fn req_turn_002_req_net_003_plain_trample_on_luminary_702_19f() {
+    // REQ-TURN-002, REQ-NET-003; CR 702.19f: plain trample at a luminary: its controller is
     // not a recipient.
     let h = H::new()
         .attacker(11, tr(5), pw50(3))
@@ -927,12 +927,12 @@ fn req_turn_002_req_net_003_plain_trample_on_planeswalker_702_19f() {
 }
 
 #[test]
-fn req_turn_002_req_net_003_removed_planeswalker_702_19e_f() {
+fn req_turn_002_req_net_003_removed_luminary_702_19e_f() {
     // REQ-TURN-002, REQ-NET-003; CR 702.19e vs 702.19f, 506.4c.
-    let removed = Attacked::RemovedPlaneswalker {
+    let removed = Attacked::RemovedLuminary {
         defending_player: p(2),
     };
-    // 702.19e: over planeswalkers may assign the excess to the defending player.
+    // 702.19e: over luminaries may assign the excess to the defending player.
     let h = H::new()
         .attacker(11, tpw(4), removed)
         .blocker(1, wall(2, 0), &[11]);

@@ -104,11 +104,11 @@ fn req_dsl_002_cr_107_4_neighbours_unchanged() {
     );
     assert_eq!(
         ManaSymbol::parse("{W/P}"),
-        Ok(ManaSymbol::Phyrexian(Color::White))
+        Ok(ManaSymbol::LifePaid(Color::White))
     );
     assert_eq!(
         ManaSymbol::parse("{G/U/P}"),
-        Ok(ManaSymbol::HybridPhyrexian(Color::Green, Color::Blue))
+        Ok(ManaSymbol::HybridLifePaid(Color::Green, Color::Blue))
     );
 }
 

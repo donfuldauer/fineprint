@@ -133,7 +133,7 @@ fn spec_triggers_lookback_kind_other_categories() {
     assert_eq!(lb(K::ControlChanged, &[]), Some(LookBackKind::ControlLost));
     assert_eq!(lb(K::Countered, &[]), Some(LookBackKind::Countered));
     assert_eq!(lb(K::PlayerLost, &[]), Some(LookBackKind::PlayerLost));
-    assert_eq!(lb(K::Planeswalked, &[]), Some(LookBackKind::Planeswalked));
+    assert_eq!(lb(K::Traveled, &[]), Some(LookBackKind::Traveled));
 }
 
 // REQ-EVENT-002, CR 701.8a, 701.8b, 603.6c, 603.10a: a destroyed permanent moves from the
@@ -235,7 +235,7 @@ fn spec_triggers_lookback_kind_rule_strings() {
     assert_eq!(LookBackKind::ControlLost.rule(), "603.10d");
     assert_eq!(LookBackKind::Countered.rule(), "603.10e");
     assert_eq!(LookBackKind::PlayerLost.rule(), "603.10f");
-    assert_eq!(LookBackKind::Planeswalked.rule(), "603.10g");
+    assert_eq!(LookBackKind::Traveled.rule(), "603.10g");
 }
 
 // =============================================================================================
@@ -477,11 +477,11 @@ fn spec_triggers_lookback_category_player_lost() {
     player_case(K::PlayerLost, LookBackKind::PlayerLost);
 }
 
-// REQ-EVENT-002, CR 603.10g: an ability that triggers when a player planeswalks away from a
+// REQ-EVENT-002, CR 603.10g: an ability that triggers when a player travels away from a
 // plane looks back.
 #[test]
-fn spec_triggers_lookback_category_planeswalked() {
-    player_case(K::Planeswalked, LookBackKind::Planeswalked);
+fn spec_triggers_lookback_category_traveled() {
+    player_case(K::Traveled, LookBackKind::Traveled);
 }
 
 // REQ-EVENT-002, CR 603.10, 701.6a: a plain stack-to-graveyard move is not "countered": a

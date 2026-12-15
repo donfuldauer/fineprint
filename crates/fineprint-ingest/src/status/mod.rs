@@ -13,7 +13,7 @@ mod tests;
 use crate::{
     grammar::Grammar,
     import::{
-        normalize::{NormalizedCardRecord, face_hash, oracle_text_hash},
+        normalize::{NormalizedCardRecord, face_hash, rules_text_hash},
         recompute::cost_mana_value,
     },
 };
@@ -44,7 +44,7 @@ pub struct ChangeDiff {
     pub stale_override: bool,
 }
 
-/// Deterministic build output in Oracle id order.
+/// Deterministic build output in source ID order.
 #[derive(Default, Debug)]
 pub struct Build {
     /// Effective definitions after validation and engine execution.
@@ -75,22 +75,22 @@ impl Build {
         entry: Option<&Entry>,
     ) {
         let id = &new.card_def_id;
-        let current = &new.source.oracle_text_hash;
+        let current = &new.source.rules_text_hash;
         let stale = entry.filter(|e| e.hash != *current && !matches!(e.payload, Payload::Tests));
         let earlier = stale
             .map(|e| &e.hash)
-            .or_else(|| old.map(|d| &d.source.oracle_text_hash));
+            .or_else(|| old.map(|d| &d.source.rules_text_hash));
         let Some(earlier) = earlier.filter(|h| *h != current) else {
             return;
         };
         let mut fields = vec![];
-        if let Some(old) = old.filter(|d| d.source.oracle_text_hash == *earlier) {
+        if let Some(old) = old.filter(|d| d.source.rules_text_hash == *earlier) {
             if old.faces.len() != new.faces.len() {
                 fields.push("faces".into());
             }
             for (i, (a, b)) in old.faces.iter().zip(&new.faces).enumerate() {
                 for (field, changed) in [
-                    ("oracle_text", a.text != b.text),
+                    ("rules_text", a.text != b.text),
                     ("mana_cost", a.mana_cost != b.mana_cost),
                     (
                         "type_line",
@@ -151,7 +151,7 @@ fn replacement(
     ctx: &LintContext,
 ) -> Result<CardOverride, String> {
     let base = &parsed.definition;
-    let stale = entry.hash != base.source.oracle_text_hash;
+    let stale = entry.hash != base.source.rules_text_hash;
     if parsed.unknown_keyword {
         return Err("keyword macro required".into());
     }
@@ -223,7 +223,7 @@ fn replacement(
             d
         }
     };
-    candidate.source.oracle_text_hash = entry.hash.clone();
+    candidate.source.rules_text_hash = entry.hash.clone();
     candidate.source.origin = Origin::ClientOverride;
     candidate.source.override_source = entry.source.clone();
     candidate.source.parser_version = None;
@@ -239,8 +239,8 @@ fn replacement(
         lint(&candidate, ctx)?;
     }
     Ok(CardOverride {
-        oracle_id: base.card_def_id.clone(),
-        oracle_text_hash: entry.hash.clone(),
+        source_id: base.card_def_id.clone(),
+        rules_text_hash: entry.hash.clone(),
         override_source: entry.source.clone(),
         change: Change::Definition(Box::new(candidate)),
         tests: vec![],
@@ -252,7 +252,7 @@ fn replacement(
 /// Tests run only after all accepted overrides are visible to interactions.
 ///
 /// # Errors
-/// Rejects duplicate Oracle ids, ambiguous stale submissions and sealing failures.
+/// Rejects duplicate source IDs, ambiguous stale submissions and sealing failures.
 /// Per-card validation failures are recorded in [`Build::issues`].
 pub fn build(
     records: &[NormalizedCardRecord],
@@ -265,7 +265,7 @@ pub fn build(
         .map(|r| (r.card_def_id.clone(), r))
         .collect::<BTreeMap<_, _>>();
     if sorted.len() != records.len() {
-        return Err("duplicate oracle_id".into());
+        return Err("duplicate source_id".into());
     }
     let mut out = Build::default();
     let mut ctx = LintContext {
@@ -284,7 +284,7 @@ pub fn build(
             }
         };
         let old = previous.get(id);
-        let hash = &parsed.definition.source.oracle_text_hash;
+        let hash = &parsed.definition.source.rules_text_hash;
         let explicit = overrides.lookup(id, hash)?;
         let retained = old
             .filter(|d| d.source.origin == Origin::ClientOverride && d.card_def_id == *id)
@@ -293,11 +293,11 @@ pub fn build(
             })
             .filter(|d| {
                 explicit.is_none_or(|e| {
-                    matches!(e.payload, Payload::Tests) || d.source.oracle_text_hash == *hash
+                    matches!(e.payload, Payload::Tests) || d.source.rules_text_hash == *hash
                 })
             })
             .map(|d| Entry {
-                hash: d.source.oracle_text_hash.clone(),
+                hash: d.source.rules_text_hash.clone(),
                 source: d.source.override_source.clone(),
                 payload: Payload::Full(Box::new(d.clone())),
                 tests: vec![],
@@ -335,8 +335,8 @@ pub fn build(
         }
         if let Some(e) = explicit.filter(|e| valid && !e.tests.is_empty()) {
             tests.push(CardOverride {
-                oracle_id: id.clone(),
-                oracle_text_hash: e.hash.clone(),
+                source_id: id.clone(),
+                rules_text_hash: e.hash.clone(),
                 override_source: None,
                 change: Change::TestsOnly,
                 tests: e.tests.clone(),
@@ -356,7 +356,7 @@ pub fn build(
         .iter()
         .map(|r| r.card_def_id.as_str())
         .collect::<std::collections::BTreeSet<_>>();
-    tests.retain(|t| !refused.contains(t.oracle_id.as_str()));
+    tests.retain(|t| !refused.contains(t.source_id.as_str()));
     out.rejected(results);
     out.rejected(engine.register_card_overrides(tests));
     for entry in engine.get_card_support_report() {
@@ -367,7 +367,7 @@ pub fn build(
     for id in sorted.keys() {
         if let Some(d) = engine.card_definition(id) {
             if d.support_status == SupportStatus::Verified
-                && let Some(e) = overrides.lookup(id, &d.source.oracle_text_hash)?
+                && let Some(e) = overrides.lookup(id, &d.source.rules_text_hash)?
             {
                 out.behavioral_tests.insert(id.clone(), e.tests.clone());
             }

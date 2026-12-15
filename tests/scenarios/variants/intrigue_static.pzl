@@ -1,0 +1,106 @@
+{
+  "pzlVersion": 1,
+  "title": "A face-up intrigue modifies another player\u2019s creature from command",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-OBJ-002"
+  ],
+  "cr": [
+    "905.4",
+    "905.5"
+  ],
+  "format": "LIVE:intrigue",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.intrigue_bonus": "39aa22d06322dea2bc10277d8205fd3b856a5e53dd73afdad136aa4e5fcc4bf8",
+      "test.vanilla_colorless_2_2": "75ff46ca65b4a93f69e1dc07e675c03b1547233676bcdc46736c3812fb687102"
+    }
+  },
+  "prngSeed": 135,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "command": [
+          {
+            "id": "bonus",
+            "card": "test.intrigue_bonus"
+          }
+        ]
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20,
+      "zones": {}
+    },
+    {
+      "id": "p3",
+      "life": 20,
+      "zones": {}
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "unit",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p2",
+      "controller": "p2"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "command",
+      "contents": [
+        "bonus"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "characteristics",
+      "object": "unit",
+      "expect": {
+        "power": 3,
+        "toughness": 3
+      }
+    },
+    {
+      "kind": "life",
+      "player": "p1",
+      "equals": 20
+    },
+    {
+      "kind": "pendingChoice",
+      "chooser": "p2",
+      "choiceType": "PRIORITY_ACTION"
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    }
+  ]
+}

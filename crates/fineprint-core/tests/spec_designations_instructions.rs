@@ -543,10 +543,10 @@ fn req_sub_003_set_designation_other_kind_empty_targets() {
 fn req_sub_003_wrong_family_error_text() {
     for (i, op) in [
         (
-            Instruction::EmpowerJace {
+            Instruction::EmpowerAlly {
                 n: ValueExpressionAST::Literal(1),
             },
-            "EMPOWER_JACE",
+            "EMPOWER_ALLY",
         ),
         (
             Instruction::Draw {

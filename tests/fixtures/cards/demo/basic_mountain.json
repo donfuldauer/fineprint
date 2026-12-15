@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.basic_mountain",
   "colorIdentity": 0,
-  "definitionHash": "012ce4a411ea56b5a868850542a853a29eedfcaf9621347d82b7d831b11c6e04",
+  "definitionHash": "898a9bd07ce13990b65db5b9289f50c764f5848b590dc52e8687258531910762",
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [],
@@ -26,7 +26,7 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

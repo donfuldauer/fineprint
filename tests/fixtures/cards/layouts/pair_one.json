@@ -2,7 +2,7 @@
   "cardDefId": "test.pair_one",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.pair_one",
@@ -45,11 +45,11 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
   "meldPartner": "test.pair_two",
-  "definitionHash": "d31b562ba01d3ccece6dc2bfec58360e548fc1a0bd3c3e676920b02cc5e08574"
+  "definitionHash": "72f62e6fc805e042471bb21dd02d4622c29bb6b872341cbcaf710b9b74a065a8"
 }

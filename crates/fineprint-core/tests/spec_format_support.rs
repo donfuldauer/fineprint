@@ -16,17 +16,17 @@ use fineprint_dsl::card::{Legality, SupportStatus};
 
 /// The SRS section 11.1 example, verbatim.
 pub const SRS_EXAMPLE: &str = r#"
-{ "formatId": "commander", "rulesBaseline": "CR-2026-11-06",
+{ "formatId": "leader", "rulesBaseline": "CR-2026-11-06",
   "deck": { "minMain": 100, "maxMain": 100, "maxSideboard": 0, "maxCopies": 1, "basicLandExempt": true, "enforceColorIdentity": true },
   "players": { "min": 2, "max": 6, "teams": null, "sharedTeamTurns": false, "rangeOfInfluence": null, "attackMultiplePlayers": true },
   "startingLife": 40, "startingHandSize": 7,
   "mulligan": { "rule": "LONDON", "freeFirstMulliganMultiplayer": true },
   "firstTurnDrawRule": "CR_DEFAULT",
-  "commander": { "enabled": true, "damageThreshold": 21, "taxPerCast": 2, "removePerpetualOnCommandZone": true },
+  "leader": { "enabled": true, "damageThreshold": 21, "taxPerCast": 2, "removePerpetualOnCommandZone": true },
   "cardPolicy": { "minSupportStatus": "AUTO_PARSED", "onPartial": "WARN", "onUnsupported": "REJECT", "allowDigitalOnly": false },
   "timeoutPolicy": "AUTO_PASS_THEN_DEFAULT_CHOICE", "deckListsOpen": false, "ante": false,
   "digitalExtensions": { "enabled": false, "set": [] },
-  "banlistRef": "banlists/commander@2026-11-10" }
+  "banlistRef": "banlists/leader@2026-11-10" }
 "#;
 
 /// Deterministic xorshift64 (constant seeds only; no clock).
@@ -131,11 +131,11 @@ pub fn ban_list_for(id: &str, entries: &[(&str, Legality)]) -> BanList {
     }
 }
 
-/// Ban lists matching the presets' references; "standard" carries the synthetic entries.
+/// Ban lists matching the presets' references; "core-duel" carries the synthetic entries.
 pub fn banlists() -> TestBanLists {
     let mut b = TestBanLists::default();
     for id in PRESET_IDS {
-        let entries: Vec<(&str, Legality)> = if id == "standard" {
+        let entries: Vec<(&str, Legality)> = if id == "core-duel" {
             vec![
                 (BANNED, Legality::Banned),
                 (NOT_LEGAL, Legality::NotLegal),
@@ -178,8 +178,8 @@ pub fn legal_deck() -> DeckSubmission {
     deck(&[(BASIC, 60)], &[])
 }
 
-pub fn standard() -> FormatConfig {
-    preset("standard").unwrap()
+pub fn core_duel() -> FormatConfig {
+    preset("core-duel").unwrap()
 }
 
 pub fn run(d: &DeckSubmission, f: &FormatConfig) -> DeckValidationResult {

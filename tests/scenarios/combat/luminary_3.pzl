@@ -1,0 +1,148 @@
+{
+  "pzlVersion": 1,
+  "title": "Trample can pass excess beyond a luminary",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-TURN-002"
+  ],
+  "cr": [
+    "702.19c",
+    "510.1b"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.sba_luminary": "438470dc43f98350df407f5a0602b0a54990055820d50a578701cae9767583d9",
+      "test.luminary_trample": "99337f04b3149b96493605a4c5b3ed0df061b8dfdfaa5bf7302326b47e315cfb"
+    }
+  },
+  "prngSeed": 115,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "a",
+      "card": "test.luminary_trample",
+      "owner": "p1"
+    },
+    {
+      "id": "luminary",
+      "card": "test.sba_luminary",
+      "owner": "p2",
+      "counters": {
+        "loyalty": 2
+      }
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "COMBAT",
+    "step": "DECLARE_ATTACKERS"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "DECLARE_ATTACKERS",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "SUBMIT_ATTACKERS",
+        "attacks": [
+          [
+            "a",
+            {
+              "object": "luminary"
+            }
+          ]
+        ]
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "DIVIDE_VALUE",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "SUBMIT_DIVISION",
+        "assignments": [
+          [
+            {
+              "object": "luminary"
+            },
+            3
+          ],
+          [
+            {
+              "player": "p2"
+            },
+            1
+          ]
+        ]
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "life",
+      "player": "p2",
+      "equals": 19
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [
+        "luminary"
+      ],
+      "owner": "p2"
+    }
+  ]
+}

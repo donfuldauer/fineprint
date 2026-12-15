@@ -1316,16 +1316,16 @@ fn req_dsl_014_battle_cry_cr_702_91_attack_each_triggers() {
     assert_each_separately("BATTLE_CRY", T);
 }
 
-/// REQ-DSL-014 (CR 702.92a "create a 0/0 black Phyrexian Germ creature token, then attach this
-/// Equipment to it"): the TRIGGERED names the Phyrexian Germ token.
+/// REQ-DSL-014 (CR 702.92a "create a 0/0 black Augmented Germ creature token, then attach this
+/// Equipment to it"): the TRIGGERED names the Augmented Germ token.
 #[test]
 fn req_dsl_014_living_weapon_cr_702_92_germ_token() {
     let e = ex_row(row_of("LIVING_WEAPON"));
     let t = of_kind(&e, T);
     assert!(
         t.iter()
-            .any(|a| has_text(a, "Germ") && has_text(a, "Phyrexian")),
-        "LIVING_WEAPON: the trigger creates a Phyrexian Germ: {}",
+            .any(|a| has_text(a, "Germ") && has_text(a, "Augmented")),
+        "LIVING_WEAPON: the trigger creates an Augmented Germ: {}",
         aj(&e)
     );
 }

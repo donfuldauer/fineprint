@@ -45,8 +45,8 @@
 //! prepare copy (CR 723.3); mutating and a merged permanent leaving the battlefield
 //! (CR 702.140, 731.3); and the Adventure and Omen cast modes (CR 716.3, 721.3).
 //!
-//! **Out of scope here** (later work): the ATTRACTION layout, tokens (TOKEN, DFC_TOKEN),
-//! variant layouts (PLANAR, SCHEME, VANGUARD, CONSPIRACY, DUNGEON), applying face-down status
+//! **Out of scope here** (later work): the VENUE layout, tokens (TOKEN, DFC_TOKEN),
+//! variant layouts (PLANAR, SCHEME, PERSONA, INTRIGUE, DUNGEON), applying face-down status
 //! (the [`FaceDownProfile`] data and the reveal rule [`must_reveal_on_leave`] are here, CR 708.2,
 //! 708.9; the layer-1b effect is [`crate::layers::face_down_effect`]), copy
 //! effects (only the `copying_back_face` mana-value flag is modelled), level/lore counters and
@@ -124,7 +124,7 @@ pub fn layout_for(behavior: LayoutBehavior) -> Result<&'static dyn Layout, Layou
         LayoutBehavior::Case => &CaseLayout,
         LayoutBehavior::Room
         | LayoutBehavior::Meld
-        | LayoutBehavior::Attraction
+        | LayoutBehavior::Venue
         | LayoutBehavior::Station
         | LayoutBehavior::Preparation
         | LayoutBehavior::Mutate
@@ -132,8 +132,8 @@ pub fn layout_for(behavior: LayoutBehavior) -> Result<&'static dyn Layout, Layou
         | LayoutBehavior::DfcToken
         | LayoutBehavior::Planar
         | LayoutBehavior::Scheme
-        | LayoutBehavior::Vanguard
-        | LayoutBehavior::Conspiracy
+        | LayoutBehavior::Persona
+        | LayoutBehavior::Intrigue
         | LayoutBehavior::Dungeon => return Err(LayoutError::UnsupportedLayout(behavior)),
     })
 }

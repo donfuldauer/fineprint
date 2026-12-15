@@ -45,7 +45,7 @@ pub(super) struct Combat {
     single_defender: Option<PlayerId>,
     declared: bool,
     seen_blocked: BTreeSet<ObjectId>,
-    walkers: BTreeSet<ObjectId>,
+    luminaries: BTreeSet<ObjectId>,
     bands: Vec<BTreeSet<ObjectId>>,
     first: Option<DamageStart>,
     rules: RuleSet,
@@ -134,7 +134,7 @@ impl World {
             let card = self.combat_object(id)?;
             (card
                 .controller
-                .is_some_and(|p| crate::format::thg::members(&self.game, owner).any(|q| p == q))
+                .is_some_and(|p| crate::format::paired::members(&self.game, owner).any(|q| p == q))
                 && card.characteristics.card_types.contains("Creature"))
             .then_some((id, card))
         })
@@ -426,7 +426,7 @@ impl World {
             .take(order.len().saturating_sub(1))
             .copied()
             .filter(|&p| {
-                !crate::format::thg::allied(&self.game, active, p)
+                !crate::format::paired::allied(&self.game, active, p)
                     && self.influence(active, p)
                     && self
                         .play
@@ -514,7 +514,7 @@ impl World {
                 // when only a non-primary player was selected for attack.
                 let mut declared = BTreeSet::new();
                 for opponent in self.defending_seats() {
-                    let seat = crate::format::thg::primary(&self.game, opponent);
+                    let seat = crate::format::paired::primary(&self.game, opponent);
                     if !declared.insert(seat) {
                         continue;
                     }
@@ -831,7 +831,7 @@ impl Combat {
         }
         self.declared.encode_canonical(out);
         permanents.encode_defenders(out);
-        self.walkers.encode_canonical(out);
+        self.luminaries.encode_canonical(out);
         if !self.bands.is_empty() {
             out.extend_from_slice(b"BANDS");
             self.bands.encode_canonical(out);
@@ -887,7 +887,7 @@ impl AttackHost for World {
         self.defending_seats().into_iter().collect()
     }
 
-    fn planeswalkers(&self) -> Vec<(ObjectId, PlayerId)> {
+    fn luminaries(&self) -> Vec<(ObjectId, PlayerId)> {
         self.permanents
             .ids()
             .into_iter()
@@ -895,7 +895,7 @@ impl AttackHost for World {
                 let card = self.combat_object(id)?;
                 card.characteristics
                     .card_types
-                    .contains("Planeswalker")
+                    .contains("Luminary")
                     .then_some((id, card.controller?))
             })
             .collect()
@@ -972,7 +972,7 @@ impl AttackState for World {
             if self.permanents.attack_permanent(id, o, player).is_ok()
                 && self.sba_env.battle_protector(o).is_none()
             {
-                self.play.combat.walkers.insert(id);
+                self.play.combat.luminaries.insert(id);
             }
         } else {
             let _ = self
@@ -1036,7 +1036,7 @@ impl BlockHost for World {
             .into_iter()
             .filter(|id| {
                 self.combat_defender(*id).is_some_and(|p| {
-                    crate::format::thg::primary(&self.game, p) == self.defending_player()
+                    crate::format::paired::primary(&self.game, p) == self.defending_player()
                 })
             })
             .collect()
@@ -1184,11 +1184,11 @@ impl DamageHost for World {
                 }
             }
             Some(Attacking::Attacking(Some(AttackTarget::Permanent(id)))) => {
-                if self.play.combat.walkers.contains(&attacker) {
+                if self.play.combat.luminaries.contains(&attacker) {
                     let Some(controller) = self.combat_object(id).and_then(|e| e.controller) else {
                         return Attacked::Nothing;
                     };
-                    Attacked::Planeswalker {
+                    Attacked::Luminary {
                         id,
                         loyalty: u64::try_from(self.events.markers().counter(id, "loyalty"))
                             .unwrap_or(0),
@@ -1198,11 +1198,11 @@ impl DamageHost for World {
                     Attacked::Battle { id }
                 }
             }
-            Some(Attacking::Attacking(None)) if self.play.combat.walkers.contains(&attacker) => {
+            Some(Attacking::Attacking(None)) if self.play.combat.luminaries.contains(&attacker) => {
                 self.combat_defender(attacker)
                     .filter(|&p| !self.has_lost(p))
                     .map_or(Attacked::Nothing, |defending_player| {
-                        Attacked::RemovedPlaneswalker { defending_player }
+                        Attacked::RemovedLuminary { defending_player }
                     })
             }
             _ => Attacked::Nothing,
@@ -1303,7 +1303,7 @@ impl World {
             if combat
                 && amount > 0
                 && let (Some(id), DamageTarget::Player(p)) = (source, target)
-                && before.is_commander(id)
+                && before.is_leader(id)
             {
                 for card in before.parts(id) {
                     if before.play.command.leaders.contains_key(&card) {
@@ -1353,7 +1353,7 @@ impl World {
                 if key.deathtouch && types.contains("Creature") {
                     self.sba_env.deathtouch.insert(target);
                 }
-                for (ty, kind) in [("Planeswalker", "loyalty"), ("Battle", "defense")] {
+                for (ty, kind) in [("Luminary", "loyalty"), ("Battle", "defense")] {
                     if types.contains(ty) {
                         results.push(GameEvent::RemoveCounters {
                             target: CounterTarget::Object(target),
@@ -1809,12 +1809,12 @@ mod tests {
     }
 
     #[test]
-    fn req_turn_002_thg_combined_attack_and_block() {
+    fn req_turn_002_paired_combined_attack_and_block() {
         use crate::zones::{Zones, ZonesConfig};
         let (mut w, _) = world(0, 0);
         let third = w.game.add_player(20).expect("third player");
         let fourth = w.game.add_player(20).unwrap();
-        crate::format::thg::install(&mut w.game);
+        crate::format::paired::install(&mut w.game);
         w.zones = Zones::new(w.game.turn_order(), ZonesConfig::default());
         w.permanents = crate::permanent::Permanents::new();
         w.game.set_active_player(Some(P1)).expect("active");
@@ -1977,8 +1977,8 @@ mod tests {
     }
 
     #[test]
-    fn req_api_002_walker_or_protected_battle_is_a_target() {
-        for (ty, counter) in [("Planeswalker", "loyalty"), ("Battle", "defense")] {
+    fn req_api_002_luminary_or_protected_battle_is_a_target() {
+        for (ty, counter) in [("Luminary", "loyalty"), ("Battle", "defense")] {
             let (mut w, a, target) = board(&[], &[]);
             let card = w.zones.object(target).expect("target").card;
             let face = &mut Arc::make_mut(&mut w.defs)
@@ -2018,7 +2018,7 @@ mod tests {
                 if ty == "Battle" {
                     Attacked::Battle { id: target }
                 } else {
-                    Attacked::Planeswalker {
+                    Attacked::Luminary {
                         id: target,
                         loyalty: 4,
                         controller: P2,
@@ -2047,7 +2047,7 @@ mod tests {
                 if ty == "Battle" {
                     Attacked::Nothing
                 } else {
-                    Attacked::RemovedPlaneswalker {
+                    Attacked::RemovedLuminary {
                         defending_player: P2,
                     }
                 }

@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.subgame_after",
-  "dslVersion": "1.0",
-  "definitionHash": "55c248892c3c68e5b44795b978c10916db8380ba788b0afb56cd4fded8919dbb",
+  "dslVersion": "2.0",
+  "definitionHash": "3c47cb95463c3c0228f269b99767b5aa5dbd3c50549bd499b7e22c3460a1346c",
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

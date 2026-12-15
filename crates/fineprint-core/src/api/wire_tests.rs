@@ -155,7 +155,8 @@ fn req_api_002_inconsistent_envelopes_are_refused() {
     let bytes = e.serialize_state(id).expect("bytes");
     let refused: Vec<Edit> = vec![
         Box::new(|w| w.magic = "other".to_owned()),
-        Box::new(|w| w.format_version = 2),
+        Box::new(|w| w.format_version = 1),
+        Box::new(|w| w.format_version = 3),
         Box::new(|w| w.rules_baseline = "other".to_owned()),
         Box::new(|w| w.seed ^= 1),
         Box::new(|w| w.state.push(0)),

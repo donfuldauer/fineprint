@@ -49,7 +49,7 @@ pub(super) fn changed(id: &str) -> CardDefinitionDSL {
 
 /// A tiny two-player format: 5-card decks, 3-card hands.
 pub(super) fn format(timeout: TimeoutPolicy) -> FormatConfig {
-    let mut f = preset("standard").expect("preset");
+    let mut f = preset("core-duel").expect("preset");
     f.deck.min_main = 5;
     f.deck.max_copies = 5;
     f.deck.max_sideboard = 5;

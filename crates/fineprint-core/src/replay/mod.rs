@@ -15,7 +15,7 @@
 //! explicit `Respond` action: a replay never depends on yield settings, SRS 13.2), and the
 //! omniscient state hash after every action (`stateHashes[0]` right after `create_match`).
 //!
-//! # Byte layout (format version 1)
+//! # Byte layout (format version 2)
 //!
 //! `body ++ sha256(body)`: one MessagePack value (`rmp_serde::to_vec_named`, structs as maps
 //! keyed by camelCase member names, no floats, no hash-ordered containers) followed by its
@@ -81,7 +81,7 @@ pub const FILE_EXTENSION: &str = "fpreplay";
 pub const MAGIC: &str = "fineprint.replay";
 
 /// The replay format version this engine reads and writes.
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 /// The largest replay accepted by [`ReplayLog::decode`], in bytes (trailer included).
 pub const MAX_REPLAY_BYTES: usize = 64 * 1024 * 1024;

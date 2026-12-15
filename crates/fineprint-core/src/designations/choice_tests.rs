@@ -785,12 +785,12 @@ fn instr_wrong_family() {
     let e = err_text(exec(
         &mut h,
         &ctx1(),
-        &Instruction::EmpowerJace {
+        &Instruction::EmpowerAlly {
             n: ValueExpressionAST::Literal(1),
         },
     ));
     assert_eq!(
         e,
-        "procedure error: wrong instruction family: EMPOWER_JACE is not a designation instruction"
+        "procedure error: wrong instruction family: EMPOWER_ALLY is not a designation instruction"
     );
 }

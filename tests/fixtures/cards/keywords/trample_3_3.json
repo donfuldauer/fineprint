@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.trample_3_3",
   "colorIdentity": 16,
-  "definitionHash": "59779917294e6e4a5afc41902c7582900299e21241fd704d60a59965d5cf207a",
+  "definitionHash": "f6f350f0d9425a329ea570eab9fc4acb9c726269af5baacb3f625034677cf429",
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [
@@ -45,7 +45,7 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

@@ -292,7 +292,7 @@ impl<'a> Builder<'a> {
                                 let record = self.src.zones.object(id)?;
                                 let def = self.def_of(record.card)?;
                                 if record.owner == p
-                                    && def.layout == fineprint_dsl::card::LayoutBehavior::Vanguard
+                                    && def.layout == fineprint_dsl::card::LayoutBehavior::Persona
                                 {
                                     def.faces.first()?.hand_modifier
                                 } else {
@@ -306,7 +306,7 @@ impl<'a> Builder<'a> {
                     }),
                     hand_count: count(self.src.zones.len(ZoneId::Hand(p))),
                     library_count: count(self.src.zones.len(ZoneId::Library(p))),
-                    commander_damage_taken: self
+                    leader_damage_taken: self
                         .src
                         .command_damage
                         .and_then(|m| m.get(&p))
@@ -827,7 +827,7 @@ pub(super) fn player_projection(src: &ViewSource<'_>, p: PlayerId) -> Result<Zon
     if src.game.player(p).is_none() {
         return Err(ViewError::UnknownPlayer(p));
     }
-    if let Some(mate) = crate::format::thg::partner(src.game, p)
+    if let Some(mate) = crate::format::paired::partner(src.game, p)
         && let Some(player) = zv.players.get_mut(&mate)
     {
         let partner = src

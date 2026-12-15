@@ -42,7 +42,7 @@ fn byte_stable_and_bound() {
     assert_eq!(bytes, encode(&build, &sets).unwrap());
     assert_eq!(db.manifest().counts.auto_parsed, 2);
     assert_eq!(
-        db.manifest().coverage.by_format["modern"][&Legality::Legal].auto_parsed,
+        db.manifest().coverage.by_format["open-duel"][&Legality::Legal].auto_parsed,
         2
     );
     assert_eq!(db.manifest().coverage.by_set["test"].auto_parsed, 1);
@@ -250,8 +250,8 @@ fn reexecutes_behavioral_tests_atomically() {
     .unwrap();
     engine.register_card_definitions(vec![base.clone()]);
     let submission = CardOverride {
-        oracle_id: ID.into(),
-        oracle_text_hash: base.source.oracle_text_hash.clone(),
+        source_id: ID.into(),
+        rules_text_hash: base.source.rules_text_hash.clone(),
         override_source: None,
         change: Change::TestsOnly,
         tests: vec![test.clone()],
@@ -302,22 +302,22 @@ fn client_definition_and_stale_marker() {
     let d = &build.definitions[ID];
     engine.register_card_definitions(vec![d.clone()]);
     engine.register_card_overrides(vec![CardOverride {
-        oracle_id: ID.into(),
-        oracle_text_hash: d.source.oracle_text_hash.clone(),
+        source_id: ID.into(),
+        rules_text_hash: d.source.rules_text_hash.clone(),
         override_source: Some("local".into()),
         change: Change::Definition(Box::new(d.clone())),
         tests: vec![],
     }]);
     let mut changed = d.clone();
-    changed.source.oracle_text_hash = "0".repeat(64);
+    changed.source.rules_text_hash = "0".repeat(64);
     for stale in [false, true] {
         if stale {
             engine.register_card_definitions(vec![changed.clone().seal().unwrap()]);
             build.changes.insert(
                 ID.into(),
                 status::ChangeDiff {
-                    previous_hash: build.definitions[ID].source.oracle_text_hash.clone(),
-                    current_hash: changed.source.oracle_text_hash.clone(),
+                    previous_hash: build.definitions[ID].source.rules_text_hash.clone(),
+                    current_hash: changed.source.rules_text_hash.clone(),
                     face_hashes: vec![],
                     fields: vec![],
                     stale_override: true,

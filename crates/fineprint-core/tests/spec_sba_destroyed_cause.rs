@@ -62,13 +62,13 @@ const ALL_CAUSES: [ZoneChangeCause; 9] = [
     C::StateBasedDestroy,
 ];
 
-/// A synthetic creature-planeswalker with literal power and toughness (CR 704.5i applies to it
+/// A synthetic creature-luminary with literal power and toughness (CR 704.5i applies to it
 /// through its loyalty, CR 704.5g/704.5h through its toughness and damage).
-fn creature_walker_chars(name: &str, p: i64, t: i64) -> Characteristics {
+fn creature_luminary_chars(name: &str, p: i64, t: i64) -> Characteristics {
     Characteristics {
         power: Some(lit(p)),
         toughness: Some(lit(t)),
-        ..blank(name, &["Creature", "Planeswalker"])
+        ..blank(name, &["Creature", "Luminary"])
     }
 }
 
@@ -299,13 +299,13 @@ fn req_sba_001_704_5f_zero_toughness_cause_is_state_based_action() {
     }
 }
 
-/// REQ-SBA-001, CR 701.8b, 704.5i: a planeswalker with 0 loyalty is put into its owner's
+/// REQ-SBA-001, CR 701.8b, 704.5i: a luminary with 0 loyalty is put into its owner's
 /// graveyard with cause `StateBasedAction` (not destroyed). Both controllers.
 #[test]
 fn req_sba_001_704_5i_zero_loyalty_cause_is_state_based_action() {
     for owner in [P1, P2] {
         let mut s = Sim::new();
-        let w = s.walker(owner, 0);
+        let w = s.luminary(owner, 0);
         assert_eq!(s.check(), vec![finding("704.5i", obj(w))]);
         let r = run_sba(s);
         assert_died_with(&r, w, C::StateBasedAction);
@@ -320,11 +320,11 @@ fn req_sba_001_mixed_pass_each_object_keeps_its_cause() {
     let g1 = s.creature(P1, "test.creature_2_2", 2, 2);
     let h2 = s.creature(P2, "test.creature_3_3", 3, 3);
     let f1 = s.creature(P1, "test.creature_2_0", 2, 0);
-    let i2 = s.walker(P2, 0);
+    let i2 = s.luminary(P2, 0);
     let g2 = s.creature(P2, "test.creature_2_2", 2, 2);
     let h1 = s.creature(P1, "test.creature_3_3", 3, 3);
     let f2 = s.creature(P2, "test.creature_1_0", 1, 0);
-    let i1 = s.walker(P1, 0);
+    let i1 = s.luminary(P1, 0);
     let survivor = s.creature(P1, "test.creature_3_3", 3, 3);
     for g in [g1, g2] {
         s.damage(g, 2);
@@ -361,7 +361,7 @@ fn req_sba_001_destroy_listener_fires_for_5g_and_5h_only() {
         let g = s.creature(P1, "test.creature_2_2", 2, 2);
         let h = s.creature(P2, "test.creature_3_3", 3, 3);
         let f = s.creature(P1, "test.creature_2_0", 2, 0);
-        let i = s.walker(P2, 0);
+        let i = s.luminary(P2, 0);
         s.damage(g, 2);
         s.damage(h, 1);
         s.env.deathtouch.insert(h);
@@ -413,7 +413,7 @@ fn req_sba_001_destroy_listener_each_death_alone() {
         assert!(listener_hits(P1, &ev, &[f]).is_empty());
         // 704.5i
         let mut s = Sim::new();
-        let i = s.walker(owner, 0);
+        let i = s.luminary(owner, 0);
         let r = run_sba(s);
         let ev = sba_trigger_events(&r);
         assert_eq!(ev.len(), 1);
@@ -578,7 +578,7 @@ fn req_sba_001_704_7_5g_and_5h_on_one_object_one_destroy_move() {
 /// REQ-SBA-001, CR 704.5f, 704.5g, 704.5h: the standard registry gives a 0-toughness creature
 /// with marked damage, or with deathtouch damage, only the 704.5f finding (704.5g and 704.5h
 /// need toughness above 0), so its move is `StateBasedAction`. (A 704.5f + 704.5g/h finding pair
-/// on one object cannot be built through the public API; see the creature-planeswalker tests
+/// on one object cannot be built through the public API; see the creature-luminary tests
 /// below for the merged case.)
 #[test]
 fn req_sba_001_zero_toughness_with_damage_is_5f_only_state_based_action() {
@@ -602,7 +602,7 @@ fn req_sba_001_zero_toughness_with_damage_is_5f_only_state_based_action() {
     }
 }
 
-/// Builds a pass with one creature-planeswalker `x` (0 loyalty) carrying a 704.5i finding and a
+/// Builds a pass with one creature-luminary `x` (0 loyalty) carrying a 704.5i finding and a
 /// destroy finding (`deathtouch` false: 704.5g lethal damage; true: 704.5h deathtouch damage),
 /// plus a plain 704.5f creature `y`, created before `x` when `x_first` is false. Returns
 /// `(sim, x, y)`.
@@ -612,7 +612,7 @@ fn merged_scenario(owner: PlayerId, deathtouch: bool, x_first: bool) -> (Sim, Ob
         s.create(
             ZoneKind::Battlefield,
             owner,
-            creature_walker_chars("test.creature_walker_3_3", 3, 3),
+            creature_luminary_chars("test.creature_luminary_3_3", 3, 3),
         )
     };
     let make_y = |s: &mut Sim| s.creature(owner, "test.creature_2_0", 2, 0);
@@ -635,7 +635,7 @@ fn merged_scenario(owner: PlayerId, deathtouch: bool, x_first: bool) -> (Sim, Ob
 }
 
 /// REQ-SBA-001, CR 704.7, 701.8b, 704.5g, 704.5h, 704.5i, 704.5f: the closest merged case the
-/// public API allows. One creature-planeswalker with 0 loyalty and a destroy finding (704.5g
+/// public API allows. One creature-luminary with 0 loyalty and a destroy finding (704.5g
 /// lethal damage, and separately 704.5h deathtouch damage) has a `StateBasedAction`-class finding
 /// (704.5i) and a destroy finding; it moves exactly once with `StateBasedDestroy` and fires the
 /// destroy listener once. A plain 704.5f creature in the same pass keeps `StateBasedAction`.
@@ -677,7 +677,7 @@ fn req_sba_001_704_7_merged_destroy_and_non_destroy_findings_one_destroy_move() 
     }
 }
 
-/// REQ-SBA-001, CR 704.7, 704.5g, 704.5h, 704.5i: a creature-planeswalker with 0 loyalty,
+/// REQ-SBA-001, CR 704.7, 704.5g, 704.5h, 704.5i: a creature-luminary with 0 loyalty,
 /// lethal damage and deathtouch damage (three findings) moves once with `StateBasedDestroy`.
 #[test]
 fn req_sba_001_704_7_three_findings_one_destroy_move() {
@@ -685,7 +685,7 @@ fn req_sba_001_704_7_three_findings_one_destroy_move() {
     let x = s.create(
         ZoneKind::Battlefield,
         P2,
-        creature_walker_chars("test.creature_walker_2_2", 2, 2),
+        creature_luminary_chars("test.creature_luminary_2_2", 2, 2),
     );
     s.damage(x, 2);
     s.env.deathtouch.insert(x);
@@ -857,7 +857,7 @@ fn req_event_001_matcher_separates_5h_from_5i() {
     for matched in [C::StateBasedDestroy, C::StateBasedAction] {
         let mut s = Sim::new();
         let h = s.creature(P2, "test.creature_3_3", 3, 3);
-        let i = s.walker(P1, 0);
+        let i = s.luminary(P1, 0);
         s.damage(h, 1);
         s.env.deathtouch.insert(h);
         s.add_replacement(exile_redirect(1, matched));
@@ -935,7 +935,7 @@ fn determinism_scenario(order: &[usize]) -> (Sim, [ObjectId; ROLES]) {
             0 => s.creature(P1, "test.creature_2_2", 2, 2),
             1 => s.creature(P2, "test.creature_3_3", 3, 3),
             2 => s.creature(P1, "test.creature_2_0", 2, 0),
-            3 => s.walker(P2, 0),
+            3 => s.luminary(P2, 0),
             4 => s.creature(P2, "test.shielded_2_2", 2, 2),
             5 => s.creature(P1, "test.creature_3_3", 3, 3),
             _ => unreachable!(),

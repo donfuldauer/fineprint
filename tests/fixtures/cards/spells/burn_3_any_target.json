@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.burn_3_any_target",
   "colorIdentity": 8,
-  "definitionHash": "3da4f961c433cf3e9bb62f4b7f3340d5c19ba4b4dcc6075f9b52724aa74e6cb8",
+  "definitionHash": "fba6a3b832f16e0f04d0781e348eaf5510dff15bc306fca2d5e9b791cf86f2f2",
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [
@@ -40,7 +40,7 @@
                   {
                     "pred": "HAS_CARD_TYPE",
                     "value": {
-                      "name": "Planeswalker"
+                      "name": "Luminary"
                     }
                   }
                 ],
@@ -77,7 +77,7 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

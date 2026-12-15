@@ -12,8 +12,8 @@
 use std::collections::BTreeMap;
 
 use fineprint_dsl::card::{
-    AbilityAST, CardDefinitionDSL, CardFaceDSL, ColorBitmask, CommanderEligibilityDSL, FaceKind,
-    LayoutBehavior, Legality, Origin, ProvenanceDSL, SupportStatus,
+    AbilityAST, CardDefinitionDSL, CardFaceDSL, ColorBitmask, FaceKind, LayoutBehavior,
+    LeaderEligibilityDSL, Legality, Origin, ProvenanceDSL, SupportStatus,
 };
 use fineprint_dsl::mana::{Color, ManaCostDSL, ManaSymbol};
 use serde_json::{Value, json};
@@ -316,10 +316,10 @@ pub fn def_of(layout: LayoutBehavior, faces: Vec<CardFaceDSL>) -> CardDefinition
     legalities.insert("testformat".to_string(), Legality::Legal);
     CardDefinitionDSL {
         card_def_id: "test.lint_subject".to_string(),
-        dsl_version: "1.0".to_string(),
+        dsl_version: "2.0".to_string(),
         definition_hash: String::new(),
         source: ProvenanceDSL {
-            oracle_text_hash: "0000".to_string(),
+            rules_text_hash: "0000".to_string(),
             origin: Origin::Parser,
             parser_version: None,
             override_source: None,
@@ -332,7 +332,7 @@ pub fn def_of(layout: LayoutBehavior, faces: Vec<CardFaceDSL>) -> CardDefinition
         faces,
         meld_partner: None,
         color_identity: ColorBitmask::NONE,
-        commander_eligibility: None,
+        leader_eligibility: None,
         legalities,
         digital_only: false,
         related_tokens: None,
@@ -407,7 +407,7 @@ pub fn clean_def() -> CardDefinitionDSL {
     ];
     let mut d = def_of(LayoutBehavior::DfcNonmodal, vec![front, back]);
     d.color_identity = or(ColorBitmask::BLUE, ColorBitmask::RED);
-    d.commander_eligibility = Some(CommanderEligibilityDSL {
+    d.leader_eligibility = Some(LeaderEligibilityDSL {
         eligible: true,
         partner_abilities: vec![pa(
             json!({"abilityId":"p1","kind":"KEYWORD","keyword":"PARTNER"}),
@@ -453,11 +453,11 @@ pub fn undecodable_positions(d: &CardDefinitionDSL) -> Vec<(String, String)> {
             check(a, format!("faces[{i}].abilities[{j}]"), &mut out);
         }
     }
-    if let Some(c) = &d.commander_eligibility {
+    if let Some(c) = &d.leader_eligibility {
         for (k, p) in c.partner_abilities.iter().enumerate() {
             check(
                 p,
-                format!("commanderEligibility.partnerAbilities[{k}]"),
+                format!("leaderEligibility.partnerAbilities[{k}]"),
                 &mut out,
             );
         }

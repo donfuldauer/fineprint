@@ -296,13 +296,13 @@ fn effects<const PLAYERS: u64>() -> ContinuousEffects {
 }
 
 /// REQ-LAYER-005, REQ-FMT-002. Build the reference workload from a real four-seat
-/// Commander setup. Project the four selected legends onto the synthetic battlefield,
+/// Leader setup. Project the four selected legends onto the synthetic battlefield,
 /// one beside each seat's 49 other permanents. Match creation, command-zone checks
 /// and construction of the board are deliberately outside the timed operation.
-fn commander_board() -> Board {
+fn leader_board() -> Board {
     use fineprint_core::{
         api::{IRulesEngine, MatchConfig, RulesEngine},
-        format::{DeckEntry, DeckSubmission, commander},
+        format::{DeckEntry, DeckSubmission, leader as leader_format},
     };
     use fineprint_dsl::{card::CardDefinitionDSL, vocab::RulesVocabulary};
 
@@ -313,12 +313,12 @@ fn commander_board() -> Board {
     leader.faces[0].mana_cost =
         Some(fineprint_dsl::mana::ManaCostDSL::parse("{W}").expect("white mana"));
     leader.color_identity = ColorBitmask::WHITE;
-    let leader = leader.seal().expect("single-color commander");
+    let leader = leader.seal().expect("single-color leader");
     let land = CardDefinitionDSL::from_json(include_bytes!(
         "../../../tests/fixtures/cards/demo/basic_plains.json"
     ))
     .expect("synthetic basic land");
-    let mut format = commander();
+    let mut format = leader_format();
     format.banlist_ref = None;
     let deck = DeckSubmission {
         main: vec![
@@ -346,7 +346,7 @@ fn commander_board() -> Board {
             },
             131,
         )
-        .expect("four Commander decks");
+        .expect("four Leader decks");
     let seats = engine.players(session).expect("player seats");
     let setup = engine.get_omniscient_state(session).expect("command zones");
     assert_eq!(seats.len(), 4);
@@ -372,7 +372,7 @@ fn commander_board() -> Board {
             .find(|(id, _)| (16..=19).contains(&id.get()))
             .expect("one slot per player");
         permanent.characteristics =
-            Characteristics::from_face(&leader.faces[0], vocab).expect("commander face");
+            Characteristics::from_face(&leader.faces[0], vocab).expect("leader face");
         assert_eq!(
             board
                 .bases
@@ -393,13 +393,13 @@ fn bench(c: &mut Criterion) {
     c.bench_function("duel_recompute_200", |b| {
         b.iter(|| black_box(evaluate_all(black_box(&duel_effects), &duel)));
     });
-    let board = commander_board();
+    let board = leader_board();
     let registry = effects::<4>();
     let mut warm = LayerCache::new();
     assert_eq!(
         warm.evaluate_all(&registry, &board)
-            .expect("cached Commander board"),
-        evaluate_all(&registry, &board).expect("recomputed Commander board"),
+            .expect("cached Leader board"),
+        evaluate_all(&registry, &board).expect("recomputed Leader board"),
         "the cache must agree with a full recompute"
     );
     c.bench_function("full_recompute_200", |b| {

@@ -413,7 +413,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             player: req(o, "player")?,
             amount: opt(o, "amount")?,
         },
-        "EMPOWER_JACE" => I::EmpowerJace { n: req(o, "n")? },
+        "EMPOWER_ALLY" => I::EmpowerAlly { n: req(o, "n")? },
         "MELD" => I::Meld {
             objects: req(o, "objects")?,
         },

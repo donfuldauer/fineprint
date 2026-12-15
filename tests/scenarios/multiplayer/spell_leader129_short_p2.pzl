@@ -1,0 +1,216 @@
+{
+  "pzlVersion": 1,
+  "title": "One mana cannot pay the second Signature Spell tax (p2)",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-FMT-005"
+  ],
+  "cr": [],
+  "format": "LIVE:spell-leader",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.spell_leader129_leader": "b0f3c796cd6934ff153db4ecc73bcf4931ceb0d1928191e17d4db94ddef3f944",
+      "test.spell_leader129_signature": "5ee9c6cf81d46ed15abb4105c17ffd5b6adca1c332e445f7b7527c2c11a1d4be",
+      "test.mana_land_colorless": "4255bcde757b1b6f70ac3d5767e5135847325b7c64753fc41c84a3f800018a6a"
+    }
+  },
+  "prngSeed": 130,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20,
+      "zones": {
+        "command": [
+          {
+            "id": "leader",
+            "card": "test.spell_leader129_leader"
+          },
+          {
+            "id": "signature",
+            "card": "test.spell_leader129_signature"
+          }
+        ]
+      }
+    },
+    {
+      "id": "p3",
+      "life": 20
+    },
+    {
+      "id": "p4",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "land0",
+      "card": "test.mana_land_colorless",
+      "owner": "p2"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p2",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p2",
+  "script": [
+    {
+      "expect": {
+        "chooser": "p2",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "INITIATE_CAST",
+        "object": "leader",
+        "face_index": 0,
+        "cast_mode": "NORMAL"
+      }
+    },
+    {
+      "expect": {
+        "chooser": "p2",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "chooser": "p3",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "chooser": "p4",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "chooser": "p1",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "chooser": "p2",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "INITIATE_CAST",
+        "object": "signature",
+        "face_index": 0,
+        "cast_mode": "NORMAL"
+      }
+    },
+    {
+      "expect": {
+        "chooser": "p2",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "chooser": "p3",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "chooser": "p4",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "chooser": "p1",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "ACTIVATE",
+        "object": "land0",
+        "ability_id": "a0"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "command",
+      "contents": [
+        "signature"
+      ],
+      "owner": "p2"
+    },
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "land0",
+        "leader"
+      ]
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    },
+    {
+      "kind": "pendingChoice",
+      "chooser": "p2",
+      "choiceType": "PRIORITY_ACTION",
+      "options": [
+        "PASS_PRIORITY"
+      ]
+    },
+    {
+      "kind": "life",
+      "player": "p2",
+      "equals": 21
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "owner": "p2",
+      "contents": []
+    }
+  ]
+}

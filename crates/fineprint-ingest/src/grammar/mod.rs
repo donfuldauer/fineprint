@@ -35,7 +35,7 @@ mod tests;
 mod trigger;
 
 /// Bump when changing accepted syntax or semantic actions. Embedded in parserVersion.
-pub const GRAMMAR_VERSION: &str = "7";
+pub const GRAMMAR_VERSION: &str = "8";
 
 /// Stage 5 output. Each entry in `abilities[face]` corresponds to one tokenized line
 /// (including structured abilities with several physical lines).
@@ -164,7 +164,7 @@ impl<'a> Grammar<'a> {
         }
         ParsedCard {
             source: ProvenanceDSL {
-                oracle_text_hash: record.oracle_text_hash.clone(),
+                rules_text_hash: record.rules_text_hash.clone(),
                 origin: Origin::Parser,
                 parser_version: Some(format!(
                     "fineprint-ingest/{} grammar/{GRAMMAR_VERSION}",

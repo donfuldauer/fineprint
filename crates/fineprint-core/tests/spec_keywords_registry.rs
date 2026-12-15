@@ -228,7 +228,7 @@ fn req_dsl_014_expansion_is_deterministic() {
         ),
         bare("REACH"),
         bare("SHROUD"),
-        inst("a1", "TRAMPLE", Some(json!({"overPlaneswalkers": true}))),
+        inst("a1", "TRAMPLE", Some(json!({"overLuminaries": true}))),
         bare("VIGILANCE"),
         inst("a1", "WARD", Some(json!({"cost": [life_cost(2)]}))),
     ];

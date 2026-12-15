@@ -1013,7 +1013,7 @@ fn req_dsl_013_registry_table() {
             ("FORETELL", "CR 116.2h", SpecialTiming::OwnTurn),
             ("ROLL_PLANAR_DIE", "CR 116.2i", SpecialTiming::SorceryTiming),
             (
-                "TURN_CONSPIRACY_FACE_UP",
+                "TURN_INTRIGUE_FACE_UP",
                 "CR 116.2j",
                 SpecialTiming::AnyPriority
             ),

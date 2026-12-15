@@ -151,7 +151,7 @@ impl<W: ObjectWorld> StateInterpEnv<'_, W> {
 
 impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
     fn opponents(&self, first: PlayerId, second: PlayerId) -> bool {
-        !crate::format::thg::allied(self.game, first, second)
+        !crate::format::paired::allied(self.game, first, second)
     }
     fn players(&self) -> Vec<PlayerId> {
         self.game.turn_order().to_vec()

@@ -1,14 +1,14 @@
 {
   "cardDefId": "test.visit_every_roll",
-  "dslVersion": "1.0",
-  "definitionHash": "d14c7e97ac830ec99d27a23e714a765c03a8d19e3879f1e1dbc9ec307cdf2a93",
+  "dslVersion": "2.0",
+  "definitionHash": "7b37e7d684c9bd692c9dd84be9c268fd8caf597338f21b8d6baab8083bf0871a",
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "layout": "ATTRACTION",
+  "layout": "VENUE",
   "faces": [
     {
       "faceKind": "MAIN",
@@ -18,7 +18,7 @@
         "Artifact"
       ],
       "subtypes": [
-        "Attraction"
+        "Venue"
       ],
       "text": [],
       "abilities": [

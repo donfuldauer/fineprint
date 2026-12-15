@@ -5,9 +5,9 @@
 // Selection scope and cardinality are independent. Only explicit targets allocate slots.
 player = { "target player" | "each opponent" | "each player" }
 recipient = { player | "any target" | target_prefix ~ damageable ~ controller? }
-damageable = { "creature" | "planeswalker" | "battle" }
+damageable = { "creature" | "luminary" | "battle" }
 controller = { " you control" | " an opponent controls" | " your opponents control" }
-permanent = { "creature" | "artifact" | "enchantment" | "land" | "permanent" | "planeswalker" | "battle" }
+permanent = { "creature" | "artifact" | "enchantment" | "land" | "permanent" | "luminary" | "battle" }
 qualified = { ("nonland " | "noncreature " | "tapped " | "untapped " | "attacking " | "blocking " | "artifact ")? ~ permanent }
 target_prefix = { ("another " | "up to " ~ number ~ " ")? ~ "target " }
 object = { (target_prefix | "each " | "all ") ~ (qualified | permanent) ~ "s"? ~ controller? }

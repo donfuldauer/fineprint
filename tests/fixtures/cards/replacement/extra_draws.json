@@ -2,7 +2,7 @@
   "cardDefId": "test.extra_draws",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.extra_draws",
@@ -86,10 +86,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "5fee34c8f06882cd5133e250cf829bb10fa2bd9902f1fb909c7ca7187b3862e6"
+  "definitionHash": "cf24fe5d9694d1a0c51f1019b6dfa9592259c37e6519d8849c6fac1a398f51dc"
 }

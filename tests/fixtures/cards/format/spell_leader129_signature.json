@@ -1,0 +1,57 @@
+{
+  "cardDefId": "test.spell_leader129_signature",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "name": "test.spell_leader129_signature",
+      "cardTypes": [
+        "Instant"
+      ],
+      "subtypes": [],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "manaCost": "{0}",
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "textSpan": [
+            0,
+            0
+          ],
+          "kind": "SPELL",
+          "effect": [
+            {
+              "op": "GAIN_LIFE",
+              "player": {
+                "ref": "CONTROLLER"
+              },
+              "amount": {
+                "LITERAL": 1
+              }
+            }
+          ]
+        }
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "5ee9c6cf81d46ed15abb4105c17ffd5b6adca1c332e445f7b7527c2c11a1d4be"
+}

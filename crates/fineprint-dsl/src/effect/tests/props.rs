@@ -500,7 +500,7 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             player: gen_player(rng),
             amount: maybe(rng, val),
         },
-        49 => I::EmpowerJace { n: val(rng) },
+        49 => I::EmpowerAlly { n: val(rng) },
         50 => I::Meld { objects: sel(rng) },
         51 => I::MutateMerge {
             objects: sel(rng),
@@ -764,7 +764,7 @@ const SHAPES: [Shape; 72] = [
     ("VENTURE", &[], &[], &[]),
     ("RING_TEMPTS", &[], &[], &[]),
     ("INCREASE_SPEED", &["player"], &["amount"], &[]),
-    ("EMPOWER_JACE", &["n"], &[], &[]),
+    ("EMPOWER_ALLY", &["n"], &[], &[]),
     ("MELD", &["objects"], &[], &[]),
     ("MUTATE_MERGE", &["objects", "onto"], &[], &[]),
     ("MANIFEST", &["objects"], &[], &[]),

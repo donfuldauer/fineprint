@@ -26,14 +26,14 @@ pub const LOST_THE_GAME: &str = "lostTheGame";
 pub const SPEED: &str = "speed";
 
 /// The kind of game whose state-based actions are checked (REQ-SBA-001). Some entries are
-/// inactive in some variants (CR 704.5c: ignored in Two-Headed Giant games).
+/// inactive in some variants (CR 704.5c: ignored in Paired Teams games).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum GameVariant {
-    /// A game that is not a Two-Headed Giant game.
+    /// A game that is not a Paired Teams game.
     Standard,
-    /// A Two-Headed Giant game (CR 704.6; the team checks of CR 704.6a and CR 704.6b are not
+    /// A Paired Teams game (CR 704.6; the team checks of CR 704.6a and CR 704.6b are not
     /// modelled by this unit).
-    TwoHeadedGiant,
+    PairedTeams,
 }
 
 /// What a state-based action applies to (REQ-SBA-001).

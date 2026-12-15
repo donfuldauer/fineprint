@@ -19,7 +19,7 @@ fn face(name: &str, types: &[&str], subtypes: &[&str], text: Option<&str>) -> No
         supertypes: Vec::new(),
         card_types: types.iter().map(|s| (*s).to_string()).collect(),
         subtypes: subtypes.iter().map(|s| (*s).to_string()).collect(),
-        oracle_text: text.map(str::to_string),
+        rules_text: text.map(str::to_string),
         power: None,
         toughness: None,
         loyalty: None,
@@ -50,7 +50,7 @@ fn record(layout: &str, faces: Vec<NormalizedFace>) -> NormalizedCardRecord {
         legalities: Default::default(),
         game_changer: false,
         digital_only: false,
-        oracle_text_hash: String::new(),
+        rules_text_hash: String::new(),
         diagnostics: Vec::new(),
     }
 }
@@ -210,9 +210,9 @@ fn table_every_row() {
             true,
         ),
         (
-            "vanguard",
-            record("vanguard", plain(1)),
-            L::Vanguard,
+            "persona",
+            record("persona", plain(1)),
+            L::Persona,
             vec![Main],
             true,
         ),
@@ -274,16 +274,16 @@ fn table_every_row() {
         let out = map_layout(&record(layout, vec![])).unwrap();
         assert_eq!(
             out,
-            LayoutOutcome::Unsupported(UnsupportedReason::UnsetMechanic)
+            LayoutOutcome::Unsupported(UnsupportedReason::CarnivalMechanic)
         );
     }
     assert!(
-        UnsupportedReason::UnsetMechanic
+        UnsupportedReason::CarnivalMechanic
             .as_str()
-            .contains("ext.unset")
+            .contains("ext.carnival")
     );
     assert_eq!(
-        UnsupportedReason::UnsetMechanic.support_status(),
+        UnsupportedReason::CarnivalMechanic.support_status(),
         SupportStatus::Unsupported
     );
 }
@@ -502,7 +502,7 @@ fn face_count_errors() {
         ("saga", 1),
         ("planar", 1),
         ("scheme", 1),
-        ("vanguard", 1),
+        ("persona", 1),
         ("token", 1),
         ("double_faced_token", 2),
         ("emblem", 1),
@@ -542,13 +542,7 @@ fn face_count_errors() {
 /// REQ-ING-003: unknown layouts are import errors; the batch continues; output is deterministic.
 #[test]
 fn unknown_layout_error() {
-    for layout in [
-        "",
-        "attraction",
-        "conspiracy",
-        "Normal",
-        "weird_secret_layout",
-    ] {
+    for layout in ["", "venue", "intrigue", "Normal", "weird_secret_layout"] {
         let e = map_layout(&record(layout, plain(1))).unwrap_err();
         assert_eq!(e, LayoutError::UnknownLayout);
         assert_eq!(e.support_status(), SupportStatus::Unsupported);
@@ -614,7 +608,7 @@ fn every_layout_behavior_covered() {
         ("battle", 1),
         ("planar", 1),
         ("scheme", 1),
-        ("vanguard", 1),
+        ("persona", 1),
         ("token", 1),
         ("double_faced_token", 2),
         ("emblem", 1),
@@ -651,7 +645,7 @@ fn every_layout_behavior_covered() {
         "SAGA",
         "PLANAR",
         "SCHEME",
-        "VANGUARD",
+        "PERSONA",
         "TOKEN",
         "DFC_TOKEN",
     ]
@@ -667,7 +661,7 @@ fn every_layout_behavior_covered() {
         assert_ne!(e.support_status(), SupportStatus::Verified);
     }
     assert_ne!(
-        UnsupportedReason::UnsetMechanic.support_status(),
+        UnsupportedReason::CarnivalMechanic.support_status(),
         SupportStatus::Verified
     );
 }
@@ -707,7 +701,7 @@ fn bounded_random_no_panic() {
         "battle",
         "planar",
         "scheme",
-        "vanguard",
+        "persona",
         "token",
         "double_faced_token",
         "emblem",

@@ -347,7 +347,7 @@ const PLAYER_KEYS: [&str; 12] = [
     "maxHandSize",
     "handCount",
     "libraryCount",
-    "commanderDamageTaken",
+    "leaderDamageTaken",
 ];
 const ZONE_KEYS: [&str; 7] = [
     "battlefield",

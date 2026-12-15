@@ -14,7 +14,7 @@
 //! [`ValueExpressionAST`] (a re-export of [`crate::expr::ValueExpressionAST`]), `text` is
 //! [`TextTokenStream`] (a re-export of [`crate::text::TextTokenStream`]), `abilities` are
 //! [`AbilityAST`] (a re-export of [`crate::ability::AbilityAST`]) and
-//! `commanderEligibility.partnerAbilities` are [`PartnerAbilityDSL`], a `KEYWORD` ability. Plain
+//! `leaderEligibility.partnerAbilities` are [`PartnerAbilityDSL`], a `KEYWORD` ability. Plain
 //! serde therefore decodes every AST position with the strict decoder of its real type: invalid
 //! AST content is a decode error, so a value produced by successful decoding holds valid ASTs.
 //! That guarantee covers decoded values only. A value constructed or modified in memory through
@@ -142,8 +142,8 @@ string_enum! {
     Adventurer => "ADVENTURER",
     /// `CLASS`.
     Class => "CLASS",
-    /// `ATTRACTION`.
-    Attraction => "ATTRACTION",
+    /// `VENUE`.
+    Venue => "VENUE",
     /// `PROTOTYPE`.
     Prototype => "PROTOTYPE",
     /// `CASE`.
@@ -164,10 +164,10 @@ string_enum! {
     Planar => "PLANAR",
     /// `SCHEME`.
     Scheme => "SCHEME",
-    /// `VANGUARD`.
-    Vanguard => "VANGUARD",
-    /// `CONSPIRACY`.
-    Conspiracy => "CONSPIRACY",
+    /// `PERSONA`.
+    Persona => "PERSONA",
+    /// `INTRIGUE`.
+    Intrigue => "INTRIGUE",
     /// `DUNGEON`.
     Dungeon => "DUNGEON",
 }
@@ -294,7 +294,7 @@ pub use crate::text::TextTokenStream;
 /// PartnerAbilityDSL is a KEYWORD ability").
 const PARTNER_KIND: &str = "KEYWORD";
 
-/// A partner ability (commander eligibility, REQ-DSL-010): a real [`AbilityAST`] whose `kind`
+/// A partner ability (leader eligibility, REQ-DSL-010): a real [`AbilityAST`] whose `kind`
 /// is `KEYWORD` (docs/DECISIONS.md, "#232 FP-164 — PartnerAbilityDSL newtype"). The field is
 /// private, so every value holds a `KEYWORD` ability: [`PartnerAbilityDSL::new`] and the
 /// decoder both refuse any other kind. Its JSON form is the ability's JSON form, unchanged; it
@@ -356,7 +356,7 @@ fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProvenanceDSL {
     /// Hash of the normalized rules text and characteristics the definition was written against.
-    pub oracle_text_hash: String,
+    pub rules_text_hash: String,
     /// Who produced the definition.
     pub origin: Origin,
     /// Parser version, if parsed.
@@ -384,11 +384,11 @@ pub struct ProvenanceDSL {
     pub rules_baseline: String,
 }
 
-/// Commander eligibility (JSON member `commanderEligibility`).
+/// Leader eligibility (JSON member `leaderEligibility`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CommanderEligibilityDSL {
-    /// Whether the card can be a commander.
+pub struct LeaderEligibilityDSL {
+    /// Whether the card can be a leader.
     pub eligible: bool,
     /// Partner-style abilities.
     pub partner_abilities: Vec<PartnerAbilityDSL>,
@@ -507,13 +507,13 @@ pub struct CardDefinitionDSL {
     pub meld_partner: Option<String>,
     /// Precomputed color identity.
     pub color_identity: ColorBitmask,
-    /// Commander eligibility.
+    /// Leader eligibility.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present"
     )]
-    pub commander_eligibility: Option<CommanderEligibilityDSL>,
+    pub leader_eligibility: Option<LeaderEligibilityDSL>,
     /// Format → legality (ordered map, REQ-CORE-006).
     pub legalities: BTreeMap<String, Legality>,
     /// Digital-only flag.
@@ -619,7 +619,7 @@ impl CardDefinitionDSL {
     /// (c) the typed schema, with unknown and missing members rejected; every AST position is
     /// decoded by its real type (value expressions for `power` and `toughness`, a token stream
     /// for `text`, abilities for `abilities`, `KEYWORD` abilities for
-    /// `commanderEligibility.partnerAbilities`), so invalid AST content, for example a `null`
+    /// `leaderEligibility.partnerAbilities`), so invalid AST content, for example a `null`
     /// `power`, is a [`CardDefinitionError::Schema`] carrying the decoder's message;
     /// decoding must also be lossless: the decoded definition re-serialised must equal the
     /// document exactly, which rejects `null` for an optional member, a positional array where

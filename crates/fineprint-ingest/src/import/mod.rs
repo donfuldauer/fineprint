@@ -10,7 +10,7 @@
 //!   [`DEFAULT_CACHE`]), at most once per 24 hours per file, with exactly one bulk-data metadata
 //!   request per run and never a per-card API request.
 //! - [`normalize`] reads the cached bulk files defensively (R12) and produces one
-//!   [`normalize::NormalizedCardRecord`] per `oracle_id`, recomputing mana value, colors and
+//!   [`normalize::NormalizedCardRecord`] per `source_id`, recomputing mana value, colors and
 //!   color identity from the parsed mana cost with integer arithmetic ([`recompute`]); the float
 //!   `cmc` is used only to flag a mismatch.
 //! - [`mtgjson`] cross-validates the records against MTGJSON `AtomicCards` and reports every
@@ -32,6 +32,7 @@ pub mod json_array;
 pub mod mtgjson;
 pub mod normalize;
 pub mod recompute;
+pub(crate) mod terms;
 
 #[cfg(test)]
 mod tests;
@@ -89,7 +90,7 @@ pub fn read_capped(path: &Path, cap: u64) -> std::io::Result<Vec<u8>> {
 }
 
 /// Whether `s` has the lowercase UUID shape `8-4-4-4-12` (36 characters: lowercase hex digits
-/// and four hyphens), the shape required of every `oracle_id` (REQ-ING-001).
+/// and four hyphens), the shape required of every `source_id` (REQ-ING-001).
 #[must_use]
 pub fn is_uuid_shape(s: &str) -> bool {
     let b = s.as_bytes();

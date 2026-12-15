@@ -89,7 +89,7 @@ fn p(path: &Path) -> &str {
     path.to_str().unwrap()
 }
 
-/// A synthetic oracle id with the lowercase UUID shape.
+/// A synthetic source ID with the lowercase UUID shape.
 fn oid(n: u32) -> String {
     format!("00000000-0000-4000-8000-{n:012x}")
 }
@@ -260,7 +260,7 @@ fn oracle_body() -> Vec<u8> {
 
 fn rulings_body() -> Vec<u8> {
     bytes_of(&json!([
-        {"object": "ruling", "oracle_id": oid(1), "source": "wotc", "published_at": "2026-01-01", "comment": "Test ruling one."}
+        {"object": "ruling", "oracle_id": oid(1), "source": "synthetic", "published_at": "2026-01-01", "comment": "Test ruling one."}
     ]))
 }
 
@@ -587,7 +587,7 @@ fn output(cache: &Path) -> Value {
     read_json(&cache.join("normalized/cards.json"))
 }
 
-/// REQ-ING-001: records are keyed by `oracle_id` and sorted whatever the input order; a
+/// REQ-ING-001: records are keyed by `source_id` and sorted whatever the input order; a
 /// duplicate is kept once and reported; an invalid id shape and a missing id are rejected; the
 /// output is byte-identical across two runs (R3).
 #[test]
@@ -625,14 +625,14 @@ fn import_keys_order_duplicates_and_rejections() {
     assert_eq!(
         v["rejected"],
         json!([
-            {"index": 3, "oracleId": oid(1), "reason": "duplicateOracleId"},
-            {"index": 4, "oracleId": null, "reason": "oracleIdShape"},
-            {"index": 5, "oracleId": null, "reason": "oracleIdShape"},
-            {"index": 6, "oracleId": null, "reason": "notGameplayObject"},
-            {"index": 7, "oracleId": null, "reason": "fieldType:oracle_id"},
+            {"index": 3, "sourceId": oid(1), "reason": "duplicateSourceId"},
+            {"index": 4, "sourceId": null, "reason": "sourceIdShape"},
+            {"index": 5, "sourceId": null, "reason": "sourceIdShape"},
+            {"index": 6, "sourceId": null, "reason": "notGameplayObject"},
+            {"index": 7, "sourceId": null, "reason": "fieldType:source_id"},
         ])
     );
-    assert_eq!(v["formatVersion"], 1);
+    assert_eq!(v["formatVersion"], 2);
     let o = import(&cache, &[]);
     assert_eq!(code(&o), 0);
     assert_eq!(
@@ -719,7 +719,7 @@ fn two_face() -> Value {
         "name": "test.front // test.back",
         "layout": "transform",
         "cmc": 3.0,
-        "type_line": "Creature \u{2014} Test Folk // Legendary Planeswalker \u{2014} Testwalker",
+        "type_line": "Creature \u{2014} Test Folk // Legendary Luminary \u{2014} Testwalker",
         "color_identity": ["G", "W"],
         "keywords": ["Zeta", "Alpha"],
         "legalities": {"testformat": "legal", "otherformat": "not_legal"},
@@ -729,16 +729,16 @@ fn two_face() -> Value {
         ],
         "card_faces": [
             {"object": "card_face", "name": "test.front", "mana_cost": "{2}{G}", "type_line": "Creature \u{2014} Test Folk", "oracle_text": "Test ability.", "power": "*", "toughness": "1+*", "colors": ["G"]},
-            {"object": "card_face", "name": "test.back", "mana_cost": "", "type_line": "Legendary Planeswalker \u{2014} Testwalker", "oracle_text": "Test text. {T}: Add {W}.", "loyalty": "X", "color_indicator": ["W"], "colors": ["W"]}
+            {"object": "card_face", "name": "test.back", "mana_cost": "", "type_line": "Legendary Luminary \u{2014} Testwalker", "oracle_text": "Test text. {T}: Add {W}.", "loyalty": "X", "color_indicator": ["W"], "colors": ["W"]}
         ]
     })
 }
 
 /// REQ-ING-002: the SRS §16.3 mapping for a two-face card: per-face names, parsed costs and raw
-/// cost text, type-line split, raw Oracle text, P/T/loyalty kept as strings, color masks,
+/// cost text, type-line split, raw Rules text, P/T/loyalty kept as strings, color masks,
 /// computed colors, identity over both faces, front-face mana value, sorted keywords, raw
 /// legalities and all_parts (id/component/name only), digitalOnly, gameChanger default, the
-/// Oracle text hash; the printing `id` is never used.
+/// Rules text hash; the printing `id` is never used.
 #[test]
 fn mapping_two_face_card() {
     let r = norm(&two_face());
@@ -751,8 +751,8 @@ fn mapping_two_face_card() {
             "name": "test.front // test.back",
             "layout": "transform",
             "faces": [
-                {"name": "test.front", "manaCost": "{2}{G}", "manaCostText": "{2}{G}", "supertypes": [], "cardTypes": ["Creature"], "subtypes": ["Test", "Folk"], "oracleText": "Test ability.", "power": "*", "toughness": "1+*", "loyalty": null, "defense": null, "colors": 16, "colorIndicator": null, "computedColors": 16},
-                {"name": "test.back", "manaCost": null, "manaCostText": "", "supertypes": ["Legendary"], "cardTypes": ["Planeswalker"], "subtypes": ["Testwalker"], "oracleText": "Test text. {T}: Add {W}.", "power": null, "toughness": null, "loyalty": "X", "defense": null, "colors": 1, "colorIndicator": 1, "computedColors": 1}
+                {"name": "test.front", "manaCost": "{2}{G}", "manaCostText": "{2}{G}", "supertypes": [], "cardTypes": ["Creature"], "subtypes": ["Test", "Folk"], "rulesText": "Test ability.", "power": "*", "toughness": "1+*", "loyalty": null, "defense": null, "colors": 16, "colorIndicator": null, "computedColors": 16},
+                {"name": "test.back", "manaCost": null, "manaCostText": "", "supertypes": ["Legendary"], "cardTypes": ["Luminary"], "subtypes": ["Testwalker"], "rulesText": "Test text. {T}: Add {W}.", "power": null, "toughness": null, "loyalty": "X", "defense": null, "colors": 1, "colorIndicator": 1, "computedColors": 1}
             ],
             "colorIdentity": 17,
             "sourceColorIdentity": 17,
@@ -762,7 +762,7 @@ fn mapping_two_face_card() {
             "legalities": {"otherformat": "not_legal", "testformat": "legal"},
             "gameChanger": false,
             "digitalOnly": true,
-            "oracleTextHash": "b809041d68493e0e3e79a5bbe568bc0d37b92fd7470972833b681a4c179479fa",
+            "rulesTextHash": "0aa947fcbe54b0a8cfb9fc4bf0ca2b3b6f70d193a18f80207340d3f698d6a666",
             "diagnostics": [],
         })
     );
@@ -790,7 +790,7 @@ fn mapping_one_face_land_and_flags() {
     assert!(!r.digital_only, "games [paper]");
     assert!(r.diagnostics.is_empty(), "{:?}", r.diagnostics);
     assert_eq!(
-        r.oracle_text_hash,
+        r.rules_text_hash,
         "d9861bd13b311a9134958c8e5d92b8173151df1df6732e6cb2c879d8a7688015"
     );
 
@@ -1150,7 +1150,7 @@ fn wrong_types_reject_only_that_record() {
         (card(27, json!({"games": [1]})), "fieldType:games"),
         (
             card(28, json!({"oracle_text": {"x": MARK}})),
-            "fieldType:oracle_text",
+            "fieldType:rules_text",
         ),
         (card(29, json!({"power": 2})), "fieldType:power"),
         (
@@ -1173,7 +1173,7 @@ fn wrong_types_reject_only_that_record() {
         assert_eq!(rej.reason.as_string(), *reason, "case {}", i + 1);
         assert!(!rej.to_json_value().to_string().contains(MARK));
     }
-    assert_eq!(out.rejected[0].oracle_id.as_deref(), Some(oid(2).as_str()));
+    assert_eq!(out.rejected[0].source_id.as_deref(), Some(oid(2).as_str()));
     assert_eq!(
         normalize_card(&json!(1)).unwrap_err(),
         RejectReason::NotObject
@@ -1185,14 +1185,14 @@ fn wrong_types_reject_only_that_record() {
     assert_eq!(Diagnostic::TypeLineEmpty.as_str(), "typeLineEmpty");
 }
 
-/// REQ-ING-002, REQ-ING-001: rulings are attached by `oracle_id` in source order under the
+/// REQ-ING-002, REQ-ING-001: rulings are attached by `source_id` in source order under the
 /// separate `rulings` member; unknown ids and invalid elements are counted as warnings; an
 /// absent rulings file is fine.
 #[test]
 fn rulings_attach_in_source_order() {
     let cache = scratch("import-rulings");
     let cards = json!([card(1, json!({})), card(2, json!({}))]);
-    let ruling = |id: String, c: &str| json!({"object": "ruling", "oracle_id": id, "source": "wotc", "published_at": "2026-01-01", "comment": c});
+    let ruling = |id: String, c: &str| json!({"object": "ruling", "oracle_id": id, "source": "synthetic", "published_at": "2026-01-01", "comment": c});
     let rulings = json!([
         ruling(oid(2), "Test ruling B1."),
         ruling(oid(1), "Test ruling A1."),
@@ -1207,16 +1207,16 @@ fn rulings_attach_in_source_order() {
     assert_eq!(
         v["rulings"],
         json!({
-            oid(1): [{"source": "wotc", "publishedAt": "2026-01-01", "comment": "Test ruling A1."}],
+            oid(1): [{"source": "synthetic", "publishedAt": "2026-01-01", "comment": "Test ruling A1."}],
             oid(2): [
-                {"source": "wotc", "publishedAt": "2026-01-01", "comment": "Test ruling B1."},
-                {"source": "wotc", "publishedAt": "2026-01-01", "comment": "Test ruling B2."}
+                {"source": "synthetic", "publishedAt": "2026-01-01", "comment": "Test ruling B1."},
+                {"source": "synthetic", "publishedAt": "2026-01-01", "comment": "Test ruling B2."}
             ],
         })
     );
     assert_eq!(
         v["warnings"],
-        json!(["rulingsUnknownOracleId:1", "rulingsInvalid:2"])
+        json!(["rulingsUnknownSourceId:1", "rulingsInvalid:2"])
     );
     assert!(v["records"][0].get("rulings").is_none(), "not embedded");
 
@@ -1269,7 +1269,7 @@ fn write_atomic(cache: &Path, data: Value) {
 }
 
 /// REQ-ING-001: the MTGJSON cross-check reports each disagreeing characteristic per
-/// `oracle_id` and field (card-wide fields first, then per-face fields with their `face` index;
+/// `source_id` and field (card-wide fields first, then per-face fields with their `face` index;
 /// no names or text), counts and lists ids found in only one source, is
 /// deterministic and leaves the normalized records unchanged; without the MTGJSON file the flag
 /// is exit 2 naming `fetch --mtgjson`.
@@ -1314,17 +1314,17 @@ fn mtgjson_cross_check_report() {
     assert_eq!(r["agreed"], 1);
     assert_eq!(
         r["onlyInScryfall"],
-        json!({"count": 1, "oracleIds": [oid(4)]})
+        json!({"count": 1, "sourceIds": [oid(4)]})
     );
     assert_eq!(
         r["onlyInMtgjson"],
-        json!({"count": 1, "oracleIds": [oid(5)]})
+        json!({"count": 1, "sourceIds": [oid(5)]})
     );
     assert_eq!(r["invalidEntries"], 4);
     assert_eq!(
         r["disagreements"],
         json!([
-            {"oracleId": oid(2), "fields": [
+            {"sourceId": oid(2), "fields": [
                 {"field": "manaValue", "scryfall": 2, "mtgjson": 5.0},
                 {"field": "colorIdentity", "scryfall": "G", "mtgjson": "RG"},
                 {"face": 0, "field": "colors", "scryfall": "G", "mtgjson": "R"},
@@ -1332,7 +1332,7 @@ fn mtgjson_cross_check_report() {
                 {"face": 0, "field": "power", "scryfall": "string", "mtgjson": "string"},
                 {"face": 0, "field": "toughness", "scryfall": "string", "mtgjson": "number"},
             ]},
-            {"oracleId": oid(3), "fields": [
+            {"sourceId": oid(3), "fields": [
                 {"field": "manaValue", "scryfall": 2, "mtgjson": "string"},
                 {"face": 0, "field": "loyalty", "scryfall": "absent", "mtgjson": "string"},
             ]},
@@ -1628,7 +1628,7 @@ fn import_rejects_aliased_output_files() {
         p(&report),
     ]);
     assert_eq!(code, 0, "{err}");
-    assert_eq!(read_json(&target)["formatVersion"], 1);
+    assert_eq!(read_json(&target)["formatVersion"], 2);
     assert_eq!(read_json(&report)["matched"], 1);
     // The default records path and a report elsewhere.
     let (code, err) = run_import_lib(&["--cache", c, "--mtgjson-report", p(&report)]);
@@ -1680,8 +1680,8 @@ fn too_many_faces_are_rejected() {
     assert_eq!(
         rej,
         vec![
-            json!({"index": 0, "oracleId": oid(40), "reason": "tooManyFaces"}),
-            json!({"index": 2, "oracleId": oid(41), "reason": "tooManyFaces"}),
+            json!({"index": 0, "sourceId": oid(40), "reason": "tooManyFaces"}),
+            json!({"index": 2, "sourceId": oid(41), "reason": "tooManyFaces"}),
         ]
     );
 }
@@ -1752,7 +1752,7 @@ fn face_without_type_line_takes_its_part() {
 /// orders by `side`); `back` overrides members of the back face.
 fn two_face_atomic(back: Value) -> Atomic {
     let id = json!({"scryfallOracleId": oid(10)});
-    let mut b = json!({"side": "b", "manaValue": 3.0, "colors": ["W"], "colorIdentity": ["G", "W"], "types": ["Planeswalker"], "supertypes": ["Legendary"], "subtypes": ["Testwalker"], "loyalty": "X", "identifiers": id});
+    let mut b = json!({"side": "b", "manaValue": 3.0, "colors": ["W"], "colorIdentity": ["G", "W"], "types": ["Luminary"], "supertypes": ["Legendary"], "subtypes": ["Testwalker"], "loyalty": "X", "identifiers": id});
     if let (Value::Object(m), Value::Object(e)) = (&mut b, back) {
         m.extend(e);
     }
@@ -1781,7 +1781,7 @@ fn mtgjson_cross_check_every_face() {
     );
     assert_eq!(
         report["disagreements"],
-        json!([{"oracleId": oid(10), "fields": [
+        json!([{"sourceId": oid(10), "fields": [
             {"face": 1, "field": "subtypes", "scryfall": "list(1)", "mtgjson": "list(2)"},
         ]}])
     );
@@ -1856,7 +1856,7 @@ fn mtgjson_cross_check_defense() {
 }
 
 /// REQ-ING-001, R12 (review F26): `parse_atomic` moves the entries into the index: every usable
-/// entry once, in source order per `oracle_id` (lists in `data` key order), unusable elements
+/// entry once, in source order per `source_id` (lists in `data` key order), unusable elements
 /// counted; a file without a `data` object is refused.
 #[test]
 fn parse_atomic_moves_entries_in_order() {
@@ -1868,7 +1868,7 @@ fn parse_atomic_moves_entries_in_order() {
     }})))
     .unwrap();
     assert_eq!(
-        a.by_oracle_id,
+        a.by_source_id,
         BTreeMap::from([
             (oid(1), vec![e(1, "b"), e(1, "a")]),
             (oid(2), vec![e(2, "a"), e(2, "b")]),
@@ -2012,12 +2012,12 @@ fn import_rejects_destinations_aliasing_by_case() {
             "{err}"
         );
         let v = read_json(&records);
-        assert_eq!(v["formatVersion"], 1, "the records stay intact");
+        assert_eq!(v["formatVersion"], 2, "the records stay intact");
         assert!(v["records"].is_array(), "{v}");
         assert!(v.get("disagreements").is_none(), "no report written");
     } else {
         assert_eq!(code, 0, "{err}");
-        assert_eq!(read_json(&records)["formatVersion"], 1);
+        assert_eq!(read_json(&records)["formatVersion"], 2);
         assert_eq!(read_json(&report)["matched"], 1);
     }
 }
@@ -2073,13 +2073,13 @@ fn mismatched_brackets_are_structural() {
 fn mtgjson_lone_labeled_face_pairs_by_side() {
     let records = BTreeMap::from([(oid(10), norm(&two_face()))]);
     let id = json!({"scryfallOracleId": oid(10)});
-    let back = json!({"side": "b", "manaValue": 3.0, "colors": ["W"], "colorIdentity": ["G", "W"], "types": ["Planeswalker"], "supertypes": ["Legendary"], "subtypes": ["Testwalker"], "loyalty": "X", "identifiers": id});
+    let back = json!({"side": "b", "manaValue": 3.0, "colors": ["W"], "colorIdentity": ["G", "W"], "types": ["Luminary"], "supertypes": ["Legendary"], "subtypes": ["Testwalker"], "loyalty": "X", "identifiers": id});
     let front = json!({"side": "a", "manaValue": 3.0, "colors": ["G"], "colorIdentity": ["G", "W"], "types": ["Creature"], "supertypes": [], "subtypes": ["Folk", "Test"], "power": "*", "toughness": "1+*", "identifiers": id});
     let check = |entries: Vec<Value>| {
         let atomic = parse_atomic(&bytes_of(&json!({"data": {"test.front": entries}}))).unwrap();
         cross_check(&records, &atomic, &Value::Null)
     };
-    let faces_only = json!([{"oracleId": oid(10), "fields": [
+    let faces_only = json!([{"sourceId": oid(10), "fields": [
         {"field": "faces", "scryfall": 2, "mtgjson": 1},
     ]}]);
     assert_eq!(
@@ -2123,7 +2123,7 @@ fn mtgjson_lone_labeled_face_pairs_by_side() {
     third["side"] = json!("c");
     assert_eq!(
         check(vec![third])["disagreements"],
-        json!([{"oracleId": oid(10), "fields": [
+        json!([{"sourceId": oid(10), "fields": [
             {"field": "faces", "scryfall": 2, "mtgjson": 1},
             {"face": 2, "field": "side", "scryfall": "absent", "mtgjson": "present"},
         ]}]),
@@ -2165,7 +2165,7 @@ fn mtgjson_side_naming_an_absent_face_is_a_disagreement() {
     );
     assert_eq!(
         report["disagreements"],
-        json!([{"oracleId": oid(10), "fields": [side]}])
+        json!([{"sourceId": oid(10), "fields": [side]}])
     );
     assert!(!report.to_string().contains("SECRETMARK"));
     // T2: two faces, entries `a` and `c`: face 1 is not compared, `c` is reported.

@@ -11,13 +11,13 @@
     "901.11",
     "704.6f"
   ],
-  "format": "LIVE:planechase",
+  "format": "LIVE:world-tour",
   "rulesBaseline": "test-baseline",
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.plane_empty": "4a12efe743bfe93de4b5b6e538942cb947efd6e311d5c37d37c51399113d048d",
-      "test.phenomenon_exit": "443f692d7fec913ad1cc63c465456de50f1f0204177fb48241f4829163539530"
+      "test.plane_empty": "394cfaedef5c9992cdfd7d6283033a3872bb77e338e492555012b8b027cc2680",
+      "test.phenomenon_exit": "352603193a3638693898cd49fbe47c98dc14ef15c8a26358d82c678d858f7af4"
     }
   },
   "prngSeed": 135,

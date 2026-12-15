@@ -349,7 +349,7 @@ pub(crate) fn run_from_cursor<H: GameStartHost + ?Sized>(
     while !deciding.is_empty() {
         while let Some(&p) = deciding.first() {
             let taken_p = taken.get(&p).copied().unwrap_or(0);
-            let c = if host.format().format_id == "brawl" {
+            let c = if host.format().format_id == "short-leader" {
                 taken_p.saturating_sub(1)
             } else {
                 mulligan_to_bottom(taken_p, player_count, free_first)
@@ -446,7 +446,7 @@ fn deal<H: GameStartHost + ?Sized>(
             }
         }
     };
-    let starting = crate::format::thg::primary(host.game(), starting);
+    let starting = crate::format::paired::primary(host.game(), starting);
     host.set_starting_player(starting)?;
     host.before_shuffle(choices)?;
 

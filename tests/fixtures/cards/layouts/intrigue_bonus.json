@@ -1,0 +1,55 @@
+{
+  "cardDefId": "test.intrigue_bonus",
+  "dslVersion": "2.0",
+  "definitionHash": "39aa22d06322dea2bc10277d8205fd3b856a5e53dd73afdad136aa4e5fcc4bf8",
+  "source": {
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "layout": "INTRIGUE",
+  "faces": [
+    {
+      "faceKind": "MAIN",
+      "name": "test.intrigue_bonus",
+      "supertypes": [],
+      "cardTypes": [
+        "Intrigue"
+      ],
+      "subtypes": [],
+      "text": [],
+      "abilities": [
+        {
+          "kind": "STATIC",
+          "abilityId": "a0",
+          "functionsIn": [
+            "COMMAND"
+          ],
+          "effects": [
+            {
+              "type": "CHAR",
+              "layer": "7c",
+              "affected": {
+                "zones": [
+                  "BATTLEFIELD"
+                ],
+                "pred": "IS_CREATURE"
+              },
+              "modification": {
+                "op": "MODIFY_PT",
+                "power": 1,
+                "toughness": 1
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "colorIdentity": 0,
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "digitalOnly": false
+}

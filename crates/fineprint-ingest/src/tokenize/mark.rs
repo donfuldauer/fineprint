@@ -74,7 +74,7 @@ impl Lexicon {
                 insert(&mut map, &format!("this {}", t.trim()), Entry::SelfRef);
             }
         }
-        // The importer stores a multi-word subtype as separate words (`["Time", "Lord"]`), so
+        // The importer stores a multi-word subtype as separate words (`["Time", "Keeper"]`), so
         // recover the boundaries from the vocabulary: a multi-word subtype phrase whose words
         // appear consecutively in the face's own subtypes is one self-reference noun.
         let own: Vec<String> = own_subtypes.iter().map(|s| s.to_lowercase()).collect();

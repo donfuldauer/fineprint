@@ -1,0 +1,130 @@
+{
+  "pzlVersion": 1,
+  "title": "Cast a physical leader from the command zone in leader",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-FMT-002"
+  ],
+  "cr": [
+    "903.8"
+  ],
+  "format": "LIVE:leader",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.leader_2_2": "c372c10795b76a52f4920a7bb26e0d41e5b44cee51ebda558c5fe0893685faec"
+    }
+  },
+  "prngSeed": 130,
+  "players": [
+    {
+      "id": "p1",
+      "life": 40,
+      "zones": {
+        "command": [
+          {
+            "id": "leader",
+            "card": "test.leader_2_2"
+          }
+        ]
+      }
+    },
+    {
+      "id": "p2",
+      "life": 40
+    },
+    {
+      "id": "p3",
+      "life": 40
+    },
+    {
+      "id": "p4",
+      "life": 40
+    }
+  ],
+  "battlefield": [],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "INITIATE_CAST",
+        "object": "leader",
+        "face_index": 0,
+        "cast_mode": "NORMAL"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p3"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p4"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "command",
+      "contents": [],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "leader"
+      ]
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    },
+    {
+      "kind": "pendingChoice",
+      "chooser": "p1",
+      "choiceType": "PRIORITY_ACTION"
+    }
+  ]
+}

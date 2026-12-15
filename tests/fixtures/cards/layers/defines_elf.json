@@ -2,7 +2,7 @@
   "cardDefId": "test.defines_elf",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [
@@ -59,10 +59,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "f80cd472aded6262d787d7f722e0ff158a649f307450f2bdec6bfabee2c80e8a"
+  "definitionHash": "082dbfd9bab3e700effefffc6b91ad930a5f7826aaf8e64e0bd0d6bdfa24f3b0"
 }

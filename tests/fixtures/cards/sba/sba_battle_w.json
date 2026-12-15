@@ -2,7 +2,7 @@
   "cardDefId": "test.sba_battle_w",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.sba_battle_w",
@@ -23,10 +23,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "4e8b944a221108a79ffb8a5c9005bac926e5d5c589ce4c4ada189e5af416528c"
+  "definitionHash": "a055ac7c3fd143f558a2963b7c8a4f35f0faeb72acd889b29efae72cb9136bbf"
 }

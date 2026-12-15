@@ -24,9 +24,8 @@ mod spec_dsl_lint_common;
 use std::collections::BTreeSet;
 
 use fineprint_dsl::card::{
-    AbilityAST, CardDefinitionDSL, CardDefinitionError, ColorBitmask, CommanderEligibilityDSL,
-    FaceKind, LayoutBehavior, PartnerAbilityDSL, SupportStatus, TextTokenStream,
-    ValueExpressionAST,
+    AbilityAST, CardDefinitionDSL, CardDefinitionError, ColorBitmask, FaceKind, LayoutBehavior,
+    LeaderEligibilityDSL, PartnerAbilityDSL, SupportStatus, TextTokenStream, ValueExpressionAST,
 };
 use fineprint_dsl::lint::{
     LintContext, LintId, SourceCharacteristics, SourceFaceCharacteristics, lint_definition,
@@ -241,8 +240,8 @@ fn rand_cost(rng: &mut Rng) -> Option<fineprint_dsl::mana::ManaCostDSL> {
             4 => ManaSymbol::Variable(*rng.pick(&Variable::ALL)),
             5 if a != b => ManaSymbol::Hybrid(a, b),
             6 => ManaSymbol::GenericHybrid(1 + u32::try_from(rng.below(5)).unwrap(), a),
-            7 => ManaSymbol::Phyrexian(a),
-            8 if a != b => ManaSymbol::HybridPhyrexian(a, b),
+            7 => ManaSymbol::LifePaid(a),
+            8 if a != b => ManaSymbol::HybridLifePaid(a, b),
             9 => ManaSymbol::ColorlessHybrid(a),
             _ => ManaSymbol::Colored(b),
         };
@@ -326,7 +325,7 @@ fn rand_def(rng: &mut Rng) -> (CardDefinitionDSL, LintContext) {
     }
     if rng.coin() {
         let n = rng.below(4);
-        d.commander_eligibility = Some(CommanderEligibilityDSL {
+        d.leader_eligibility = Some(LeaderEligibilityDSL {
             eligible: rng.coin(),
             partner_abilities: (0..n)
                 .filter_map(|_| {
@@ -425,9 +424,9 @@ fn req_ing_009_random_values_in_each_position() {
                 typed::<ValueExpressionAST>(v.clone()).map(|x| d.faces[1].toughness = Some(x)),
             ),
             4 => (
-                "/commanderEligibility/partnerAbilities/1",
+                "/leaderEligibility/partnerAbilities/1",
                 typed::<PartnerAbilityDSL>(v.clone()).map(|p| {
-                    d.commander_eligibility
+                    d.leader_eligibility
                         .as_mut()
                         .expect("clean_def has partners")
                         .partner_abilities

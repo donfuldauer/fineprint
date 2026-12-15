@@ -101,8 +101,8 @@ pub fn symbol_mana_value(symbol: ManaSymbol, ctx: ManaValueContext) -> i64 {
         ManaSymbol::Hybrid(_, _) => 1,
         // CR 202.3f: the largest component of {n/c} is n.
         ManaSymbol::GenericHybrid(n, _) => i64::from(n),
-        // CR 202.3g: each Phyrexian symbol contributes 1 (hybrid Phyrexian too, CR 202.3f).
-        ManaSymbol::Phyrexian(_) | ManaSymbol::HybridPhyrexian(_, _) => 1,
+        // CR 202.3g: each LifePaid symbol contributes 1 (hybrid LifePaid too, CR 202.3f).
+        ManaSymbol::LifePaid(_) | ManaSymbol::HybridLifePaid(_, _) => 1,
         // CR 202.3f, 107.4: the largest component of {C/c} is 1 ({C} and {c} are both 1).
         ManaSymbol::ColorlessHybrid(_) => 1,
         // CR 202.3e, 107.3g: X is 0 off the stack; CR 107.3a: the announced value on it;

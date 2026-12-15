@@ -29,7 +29,7 @@ fn face(name: &str, card_types: &[&str], subtypes: &[&str]) -> TokenFace {
 /// A small valid vocabulary with invented names.
 fn sample() -> RulesVocabulary {
     RulesVocabulary {
-        vocabulary_version: 1,
+        vocabulary_version: VOCABULARY_VERSION,
         cr_effective_date: s("2031-03-04"),
         card_types: vec![s("Alpha"), s("Beta"), s("Gamma")],
         supertypes: vec![s("Lofty")],
@@ -171,7 +171,7 @@ type Mutation = Box<dyn Fn(&mut Value)>;
 /// missing members.
 #[test]
 fn req_obj_001_loader_rejects_shape() {
-    let dup = br#"{"vocabularyVersion":1,"vocabularyVersion":1}"#;
+    let dup = br#"{"vocabularyVersion":2,"vocabularyVersion":2}"#;
     assert!(matches!(
         RulesVocabulary::from_slice(dup),
         Err(VocabError::Json(CanonicalError::DuplicateKey(_)))
@@ -184,7 +184,14 @@ fn req_obj_001_loader_rejects_shape() {
         expect_err(|v| v["predefinedTokens"][0]["faces"][0]["extra"] = json!("x")),
         VocabError::Shape(_)
     ));
-    for bad in [json!(2), json!(0), json!("1"), json!(1.5), json!(null)] {
+    for bad in [
+        json!(1),
+        json!(3),
+        json!(0),
+        json!("1"),
+        json!(1.5),
+        json!(null),
+    ] {
         assert!(matches!(
             expect_err(|v| v["vocabularyVersion"] = bad),
             VocabError::Version(_)

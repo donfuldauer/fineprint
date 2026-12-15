@@ -13,9 +13,9 @@ use serde_json::{Map, Value, json};
 use super::*;
 use crate::ability::{AbilityBase, KeywordInstanceAST};
 use crate::card::{
-    AbilityAST, CardDefinitionDSL, CardDefinitionError, CardFaceDSL, ColorBitmask,
-    CommanderEligibilityDSL, DSL_VERSION, FaceKind, LayoutBehavior, Legality, Origin,
-    PartnerAbilityDSL, ProvenanceDSL, SupportStatus, TextTokenStream, ValueExpressionAST,
+    AbilityAST, CardDefinitionDSL, CardDefinitionError, CardFaceDSL, ColorBitmask, DSL_VERSION,
+    FaceKind, LayoutBehavior, LeaderEligibilityDSL, Legality, Origin, PartnerAbilityDSL,
+    ProvenanceDSL, SupportStatus, TextTokenStream, ValueExpressionAST,
 };
 use crate::mana::ManaCostDSL;
 
@@ -78,7 +78,7 @@ fn def_of(faces: Vec<CardFaceDSL>, identity: ColorBitmask) -> CardDefinitionDSL 
         dsl_version: DSL_VERSION.to_owned(),
         definition_hash: String::new(),
         source: ProvenanceDSL {
-            oracle_text_hash: "0".repeat(64),
+            rules_text_hash: "0".repeat(64),
             origin: Origin::ClientOverride,
             parser_version: None,
             override_source: None,
@@ -91,7 +91,7 @@ fn def_of(faces: Vec<CardFaceDSL>, identity: ColorBitmask) -> CardDefinitionDSL 
         faces,
         meld_partner: None,
         color_identity: identity,
-        commander_eligibility: None,
+        leader_eligibility: None,
         legalities: BTreeMap::from([("test_format".to_owned(), Legality::Legal)]),
         digital_only: false,
         related_tokens: None,
@@ -373,7 +373,7 @@ fn req_ing_009_schema_reports_every_position() {
     // Literals beyond the safe integer range do not encode (REQ-NFR-006).
     def.faces[0].power = Some(ValueExpressionAST::Literal(i64::MAX));
     def.faces[0].toughness = Some(ValueExpressionAST::Literal(i64::MIN));
-    def.commander_eligibility = Some(CommanderEligibilityDSL {
+    def.leader_eligibility = Some(LeaderEligibilityDSL {
         eligible: true,
         partner_abilities: vec![
             partner(json!({"abilityId": "p0", "kind": "KEYWORD", "keyword": "PARTNER"})),
@@ -386,7 +386,7 @@ fn req_ing_009_schema_reports_every_position() {
         vec![
             (
                 Severity::Error,
-                "commanderEligibility.partnerAbilities[1]".to_owned(),
+                "leaderEligibility.partnerAbilities[1]".to_owned(),
                 None,
                 None
             ),
@@ -432,15 +432,15 @@ fn req_ing_009_schema_invalid_json_rejected_at_load() {
         ("/faces/0/abilities/0", json!({"kind": "NOPE"})),
         ("/faces/0/abilities/0", Value::Null),
         (
-            "/commanderEligibility",
+            "/leaderEligibility",
             json!({"eligible": true, "partnerAbilities": [
                 {"abilityId": "p1", "kind": "SPELL", "effect": []}]}),
         ),
     ];
     for (pointer, bad) in edits {
         let mut v = good.clone();
-        if pointer == "/commanderEligibility" {
-            v["commanderEligibility"] = bad.clone();
+        if pointer == "/leaderEligibility" {
+            v["leaderEligibility"] = bad.clone();
         } else {
             *v.pointer_mut(pointer).expect("pointer") = bad.clone();
         }
@@ -451,7 +451,7 @@ fn req_ing_009_schema_invalid_json_rejected_at_load() {
         let bytes = serde_json::to_vec(&v).expect("bytes");
         match CardDefinitionDSL::from_json(&bytes) {
             Err(CardDefinitionError::Schema(msg)) => {
-                if pointer == "/commanderEligibility" {
+                if pointer == "/leaderEligibility" {
                     assert!(msg.contains("KEYWORD"), "{msg}");
                 }
             }
@@ -1101,7 +1101,7 @@ fn req_ing_009_token_ref() {
         "test.token_known".to_owned(),
         "test.token_gone".to_owned(),
     ]);
-    def.commander_eligibility = Some(CommanderEligibilityDSL {
+    def.leader_eligibility = Some(LeaderEligibilityDSL {
         eligible: true,
         partner_abilities: vec![partner(
             json!({"abilityId": "p", "kind": "KEYWORD", "keyword": "PARTNER",
@@ -1114,7 +1114,7 @@ fn req_ing_009_token_ref() {
         vec![
             (
                 Severity::Error,
-                "commanderEligibility.partnerAbilities[0]".to_owned(),
+                "leaderEligibility.partnerAbilities[0]".to_owned(),
                 None,
                 None
             ),
@@ -1591,7 +1591,7 @@ fn drop_def(mut def: CardDefinitionDSL) {
     for face in std::mem::take(&mut def.faces) {
         face.abilities.into_iter().for_each(&mut take);
     }
-    if let Some(e) = def.commander_eligibility.take() {
+    if let Some(e) = def.leader_eligibility.take() {
         e.partner_abilities
             .into_iter()
             .map(PartnerAbilityDSL::into_ability)
@@ -1637,7 +1637,7 @@ fn req_ing_009_robust_on_hostile_values() {
     }
     def.faces[0].power = Some(power);
     def.faces[0].toughness = Some(ValueExpressionAST::Literal(-i64::MAX));
-    def.commander_eligibility = Some(CommanderEligibilityDSL {
+    def.leader_eligibility = Some(LeaderEligibilityDSL {
         eligible: false,
         partner_abilities: vec![
             PartnerAbilityDSL::new(keyword_with_param("p0", deep_partner)).expect("keyword"),

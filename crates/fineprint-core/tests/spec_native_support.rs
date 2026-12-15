@@ -534,12 +534,12 @@ pub fn card_json(faces: &[Vec<Vec<Value>>]) -> Value {
         "colorIdentity": 2,
         "definitionHash": "0000000000000000000000000000000000000000000000000000000000000000",
         "digitalOnly": false,
-        "dslVersion": "1.0",
+        "dslVersion": "2.0",
         "faces": face_values,
         "layout": if faces.len() > 1 { "DFC_NONMODAL" } else { "NORMAL" },
         "legalities": {"testformat": "LEGAL"},
         "source": {
-            "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+            "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
             "origin": "PARSER",
             "rulesBaseline": "test-baseline"
         },

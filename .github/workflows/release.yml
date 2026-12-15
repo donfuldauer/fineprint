@@ -49,10 +49,9 @@ jobs:
           history = git("log", "--format=- %s (%h)", previous + "..HEAD" if tags else "HEAD")
           Path("stage").mkdir()
           Path("stage/CHANGELOG.md").write_text(f"# {version} ({git('rev-parse', 'HEAD')})\n\n{history}\n")
-          notice = ("Magic: The Gathering is a trademark of Wizards of the Coast LLC, used only "
-                    "to describe compatibility. Fine Print is not affiliated with, approved or "
-                    "endorsed by Wizards of the Coast. Clients using card data must supply any "
-                    "required Fan Content Policy disclaimer.")
+          notice = ("Fine Print is an independent project and supplies no third-party card data. "
+                    "Clients must follow applicable data licenses and provide any required "
+                    "attribution and disclaimers.")
           def edit(path, regex, replacement):
               path = Path(path)
               content, count = re.subn(regex, replacement, path.read_text(), flags=re.M)
@@ -154,7 +153,7 @@ jobs:
               path = dest / archive.stem
               data = tomllib.loads((path / "Cargo.toml").read_text())["package"]
               assert data["license"] == "MPL-2.0" and data["version"] == version
-              assert "Fan Content Policy" in data["description"]
+              assert "Clients must follow applicable data licenses and provide any required attribution and disclaimers" in data["description"]
               assert (path / "LICENSE").read_bytes() == Path("stage/LICENSE").read_bytes()
               expected.remove(data["name"])
               manifest += f'{data["name"]} = {{ path = "{archive.stem}" }}\n'
@@ -210,7 +209,7 @@ jobs:
           const pkg = JSON.parse(readFileSync("node_modules/@fineprint/wasm/package.json"));
           assert.equal(pkg.version, process.env.VERSION);
           assert.equal(pkg.license, "MPL-2.0");
-          assert.match(pkg.description, /Fan Content Policy/);
+          assert.match(pkg.description, /Clients must follow applicable data licenses and provide any required attribution and disclaimers/);
           readFileSync("node_modules/@fineprint/wasm/dist/index.d.ts");
           await init();
           const engine = new RulesEngine();
@@ -309,7 +308,7 @@ jobs:
           with zipfile.ZipFile("FinePrint.Core." + os.environ["VERSION"] + ".nupkg") as pkg:
               meta = ET.fromstring(pkg.read("FinePrint.Core.nuspec"))
               assert meta.findtext(".//{*}license") == "MPL-2.0"
-              assert "Fan Content Policy" in meta.findtext(".//{*}description")
+              assert "Clients must follow applicable data licenses and provide any required attribution and disclaimers" in meta.findtext(".//{*}description")
           for rid in ("linux-x64", "win-x64", "osx-arm64"):
               assert len(list(Path(".").glob("*-" + rid + ".tar.gz"))) == 2
           PY

@@ -583,7 +583,7 @@ impl StateHost for World {
 
 impl World {
     // CR 701.71a, CR 111.4. The abilities belong to the token itself.
-    fn jace_token(&mut self) -> Result<CardId, Interrupt> {
+    fn ally_token(&mut self) -> Result<CardId, Interrupt> {
         use crate::effects::{TokenFaceSpec, TokenHost, TokenSpec};
         use fineprint_dsl::ability::{
             AbilityAST, AbilityBase, ActivatedAbilityAST, ActivationTiming, KeywordInstanceAST,
@@ -591,10 +591,10 @@ impl World {
         use fineprint_dsl::expr::{PlayerSelectorAST, ReferenceAST, ValueExpressionAST::Literal};
         let card = self.register_token_card(&TokenSpec {
             front: TokenFaceSpec {
-                name: "Jace Token".into(),
+                name: "Ally Token".into(),
                 colors: vec!["blue".into()],
-                card_types: vec!["Planeswalker".into()],
-                subtypes: vec!["Jace".into()],
+                card_types: vec!["Luminary".into()],
+                subtypes: vec!["Beacon034".into()],
                 supertypes: vec![],
                 abilities: vec![],
                 power: None,
@@ -647,7 +647,7 @@ impl World {
         Ok(card)
     }
 
-    fn jace_tokens(&self, p: PlayerId) -> Vec<ObjectId> {
+    fn ally_tokens(&self, p: PlayerId) -> Vec<ObjectId> {
         self.permanents
             .ids()
             .into_iter()
@@ -655,23 +655,23 @@ impl World {
                 self.live_controller(id) == Some(p)
                     && self.object(id).is_some_and(|v| {
                         v.is_token
-                            && v.characteristics.card_types.contains("Planeswalker")
-                            && v.characteristics.subtypes.contains("Jace")
+                            && v.characteristics.card_types.contains("Luminary")
+                            && v.characteristics.subtypes.contains("Beacon034")
                     })
             })
             .collect()
     }
 
-    pub(super) fn empower_jace(
+    pub(super) fn empower_ally(
         &mut self,
         c: &mut ChoiceContext<'_>,
         ctx: &EvalContext,
         n: &fineprint_dsl::expr::ValueExpressionAST,
     ) -> Result<(), Interrupt> {
         let p = ctx.controller;
-        let mut tokens = self.jace_tokens(p);
+        let mut tokens = self.ally_tokens(p);
         if tokens.is_empty() {
-            let card = self.jace_token()?;
+            let card = self.ally_token()?;
             self.emit(
                 c,
                 EventBatch::from_events(vec![GameEvent::CreateToken {
@@ -680,7 +680,7 @@ impl World {
                     controller: Some(p),
                 }]),
             )?;
-            tokens = self.jace_tokens(p);
+            tokens = self.ally_tokens(p);
         }
         if let Some(id) = crate::designations::choose_object(c, ctx, p, tokens, "CR 701.71a")? {
             let amount = crate::interp::eval_value(self, ctx, n).map_err(err)?;

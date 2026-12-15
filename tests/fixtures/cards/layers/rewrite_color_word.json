@@ -2,7 +2,7 @@
   "cardDefId": "test.rewrite_color_word",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [
@@ -58,10 +58,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "13aebf2e0e97e15d32a965edb1fb63ff7c58ba724e4807b86ebc549f8974c5c6"
+  "definitionHash": "8b3fc0aec26f4feababff0627be08cd9b532f74348c2532934e2886b206b6e0e"
 }

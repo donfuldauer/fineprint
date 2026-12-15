@@ -177,7 +177,7 @@ pub trait BlockHost {
     fn candidates(&self) -> Vec<BlockCandidate>;
 
     /// The attacking creatures this defending player may block: those attacking that player, a
-    /// planeswalker they control or a battle they protect (CR 509.1a, 802.4a; the host
+    /// luminary they control or a battle they protect (CR 509.1a, 802.4a; the host
     /// filters). Any order; duplicates collapse.
     fn attackers(&self) -> Vec<ObjectId>;
 
@@ -219,7 +219,7 @@ pub enum BlockIllegal {
     /// The creature can't block (CR 509.1a): not a candidate, tapped, or a battle.
     NotEligible(ObjectId),
     /// The blocker (first) can't block that attacker (second): it is not attacking this
-    /// defending player, a planeswalker they control or a battle they protect (CR 509.1a,
+    /// defending player, a luminary they control or a battle they protect (CR 509.1a,
     /// 802.4a).
     IllegalAttacker(ObjectId, ObjectId),
     /// The blocker blocks more attackers than its capacity (CR 509.1a; `BLOCK_CAPACITY`).

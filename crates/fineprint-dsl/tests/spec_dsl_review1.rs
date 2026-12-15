@@ -19,9 +19,9 @@ use fineprint_dsl::canonical::{
     CanonicalError, MAX_SAFE_INTEGER, canonicalize, parse_checked, to_canonical_vec,
 };
 use fineprint_dsl::card::{
-    AbilityAST, CardDefinitionDSL, CardDefinitionError, CardFaceDSL, ColorBitmask,
-    CommanderEligibilityDSL, FaceKind, LayoutBehavior, Legality, Origin, ProvenanceDSL,
-    SupportStatus, TextTokenStream, ValueExpressionAST,
+    AbilityAST, CardDefinitionDSL, CardDefinitionError, CardFaceDSL, ColorBitmask, FaceKind,
+    LayoutBehavior, LeaderEligibilityDSL, Legality, Origin, ProvenanceDSL, SupportStatus,
+    TextTokenStream, ValueExpressionAST,
 };
 use fineprint_dsl::mana::{Color, ManaCostDSL, ManaParseError, ManaSymbol, Variable};
 use serde::ser::{SerializeMap, SerializeStruct};
@@ -74,10 +74,10 @@ fn minimal() -> CardDefinitionDSL {
     legalities.insert("testformat".to_string(), Legality::Legal);
     CardDefinitionDSL {
         card_def_id: "test.vanilla_1_1".to_string(),
-        dsl_version: "1.0".to_string(),
+        dsl_version: "2.0".to_string(),
         definition_hash: String::new(),
         source: ProvenanceDSL {
-            oracle_text_hash: "0000".to_string(),
+            rules_text_hash: "0000".to_string(),
             origin: Origin::Parser,
             parser_version: None,
             override_source: None,
@@ -90,7 +90,7 @@ fn minimal() -> CardDefinitionDSL {
         faces: vec![face],
         meld_partner: None,
         color_identity: bitmask(16),
-        commander_eligibility: None,
+        leader_eligibility: None,
         legalities,
         digital_only: false,
         related_tokens: None,
@@ -135,10 +135,10 @@ fn rich() -> CardDefinitionDSL {
     legalities.insert("beta".to_string(), Legality::Banned);
     CardDefinitionDSL {
         card_def_id: "test.modal_pair".to_string(),
-        dsl_version: "1.0".to_string(),
+        dsl_version: "2.0".to_string(),
         definition_hash: String::new(),
         source: ProvenanceDSL {
-            oracle_text_hash: "ab".repeat(32),
+            rules_text_hash: "ab".repeat(32),
             origin: Origin::Mixed,
             parser_version: Some("0.1.0".to_string()),
             override_source: Some("test-override".to_string()),
@@ -151,7 +151,7 @@ fn rich() -> CardDefinitionDSL {
         faces: vec![front, back],
         meld_partner: Some("test.meld_other".to_string()),
         color_identity: bitmask(0b10011),
-        commander_eligibility: Some(CommanderEligibilityDSL {
+        leader_eligibility: Some(LeaderEligibilityDSL {
             eligible: true,
             partner_abilities: vec![pa(
                 json!({"abilityId": "p1", "kind": "KEYWORD", "keyword": "PARTNER"}),
@@ -707,7 +707,7 @@ fn req_obj_001_dsl_002_explicit_null_optionals_rejected() {
     for member in [
         "knownGaps",
         "meldPartner",
-        "commanderEligibility",
+        "leaderEligibility",
         "relatedTokens",
     ] {
         assert!(min_v.get(member).is_none());
@@ -781,7 +781,7 @@ const FACE_ORDER: &[&str] = &[
     "abilities",
 ];
 const SOURCE_ORDER: &[&str] = &[
-    "oracleTextHash",
+    "rulesTextHash",
     "origin",
     "parserVersion",
     "overrideSource",
@@ -811,19 +811,19 @@ fn req_dsl_002_positional_arrays_for_structs_rejected() {
     }
     let base = to_value(&sealed(rich()));
     let mut v = base.clone();
-    v["commanderEligibility"] = positional(
-        &base["commanderEligibility"],
+    v["leaderEligibility"] = positional(
+        &base["leaderEligibility"],
         &["eligible", "partnerAbilities"],
     );
     assert_eq!(
-        v["commanderEligibility"][0],
+        v["leaderEligibility"][0],
         json!(true),
         "oracle built the array"
     );
-    expect_schema_both(&v, "commanderEligibility as array");
+    expect_schema_both(&v, "leaderEligibility as array");
     let mut v = base;
-    v["commanderEligibility"] = json!([true, []]);
-    expect_schema_both(&v, "commanderEligibility as [true, []]");
+    v["leaderEligibility"] = json!([true, []]);
+    expect_schema_both(&v, "leaderEligibility as [true, []]");
 }
 
 fn emit_reversed(v: &Value, out: &mut String) {
@@ -1162,7 +1162,7 @@ fn req_obj_001_mana_cost_new_validates() {
         Color::Red,
         Color::Red
     )])));
-    assert!(is_unknown(ManaCostDSL::new(vec![HybridPhyrexian(
+    assert!(is_unknown(ManaCostDSL::new(vec![HybridLifePaid(
         Color::Green,
         Color::Green
     )])));
@@ -1183,8 +1183,8 @@ fn req_obj_001_mana_cost_new_validates() {
         GenericHybrid(1, Color::White),
         Generic(1_000_000),
         Hybrid(Color::White, Color::Blue),
-        HybridPhyrexian(Color::White, Color::Blue),
-        Phyrexian(Color::Red),
+        HybridLifePaid(Color::White, Color::Blue),
+        LifePaid(Color::Red),
     ];
     for s in valid {
         let cost = ManaCostDSL::new(vec![s]).unwrap_or_else(|e| panic!("{s}: {e:?}"));
@@ -1215,8 +1215,8 @@ fn random_symbol(rng: &mut Pcg64Dxsm) -> ManaSymbol {
         2 => ManaSymbol::Generic(num(rng)),
         3 => ManaSymbol::GenericHybrid(num(rng), col(rng)),
         4 => ManaSymbol::Hybrid(col(rng), col(rng)),
-        5 => ManaSymbol::HybridPhyrexian(col(rng), col(rng)),
-        6 => ManaSymbol::Phyrexian(col(rng)),
+        5 => ManaSymbol::HybridLifePaid(col(rng), col(rng)),
+        6 => ManaSymbol::LifePaid(col(rng)),
         7 => ManaSymbol::Snow,
         _ => ManaSymbol::Variable([Variable::X, Variable::Y, Variable::Z][below(rng, 3) as usize]),
     }
@@ -1387,19 +1387,19 @@ fn is_serialize_err<T: std::fmt::Debug>(r: Result<T, CanonicalError>) -> bool {
 /// REQ-DSL-001, REQ-DSL-002: `seal` rejects a `dslVersion` that `from_json` would reject.
 #[test]
 fn req_dsl_001_002_seal_rejects_unsupported_versions() {
-    for v in ["2.0", "0.9", "abc", ""] {
+    for v in ["1.0", "0.9", "abc", ""] {
         let mut d = minimal();
         d.dsl_version = v.to_string();
         match d.seal() {
             Err(CanonicalError::Serialize(msg)) => {
-                if v == "2.0" {
-                    assert!(msg.contains('2'), "message: {msg}");
+                if v == "1.0" {
+                    assert!(msg.contains('1'), "message: {msg}");
                 }
             }
             other => panic!("version {v:?}: expected Serialize error, got {other:?}"),
         }
     }
-    for v in ["1.0", "1.7.3", "1.999"] {
+    for v in ["2.0", "2.7.3", "2.999"] {
         let mut d = minimal();
         d.dsl_version = v.to_string();
         let s = d.seal().unwrap_or_else(|e| panic!("version {v:?}: {e:?}"));
@@ -1408,11 +1408,11 @@ fn req_dsl_001_002_seal_rejects_unsupported_versions() {
     }
 }
 
-/// REQ-DSL-001: a 2.0 document with a correct digest is a `Version` error on load.
+/// REQ-DSL-001: a 1.0 document with a correct digest is a `Version` error on load.
 #[test]
 fn req_dsl_001_from_json_rejects_major_2_with_valid_digest() {
     let mut v = to_value(&sealed(minimal()));
-    v["dslVersion"] = json!("2.0");
+    v["dslVersion"] = json!("1.0");
     redigest(&mut v);
     match load_value(&v) {
         Err(CardDefinitionError::Version(_)) => {}
@@ -1639,7 +1639,7 @@ fn req_obj_001_mana_long_cost_round_trips() {
             0 => sym(i),
             1 => ManaSymbol::Colored(COLORS[(i % 5) as usize]),
             2 => ManaSymbol::Snow,
-            _ => ManaSymbol::Phyrexian(COLORS[(i % 5) as usize]),
+            _ => ManaSymbol::LifePaid(COLORS[(i % 5) as usize]),
         })
         .collect();
     let cost = ManaCostDSL::new(symbols.clone()).expect("long valid cost");

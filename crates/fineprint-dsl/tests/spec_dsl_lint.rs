@@ -15,8 +15,7 @@ mod spec_dsl_lint_common;
 use std::collections::BTreeSet;
 
 use fineprint_dsl::card::{
-    CardDefinitionDSL, ColorBitmask, CommanderEligibilityDSL, FaceKind, LayoutBehavior,
-    SupportStatus,
+    CardDefinitionDSL, ColorBitmask, FaceKind, LayoutBehavior, LeaderEligibilityDSL, SupportStatus,
 };
 use fineprint_dsl::lint::{
     Lint, LintContext, LintId, LintLocation, LintReport, Severity, SourceCharacteristics,
@@ -229,7 +228,7 @@ fn noisy_def_former_invalid() -> Vec<(&'static str, Value)> {
         ),
         ("/faces/0/power", json!(3)),
         (
-            "/commanderEligibility/partnerAbilities/0",
+            "/leaderEligibility/partnerAbilities/0",
             static_ab("p0", json!([rule_effect(Some("SKIP"))])),
         ),
     ]
@@ -283,7 +282,7 @@ fn noisy_def() -> (CardDefinitionDSL, LintContext) {
         "test.token_a".to_string(),
         "test.token_zz".to_string(),
     ]);
-    d.commander_eligibility = Some(CommanderEligibilityDSL {
+    d.leader_eligibility = Some(LeaderEligibilityDSL {
         eligible: true,
         partner_abilities: vec![pa(
             json!({"abilityId":"p0","kind":"KEYWORD","keyword":"PARTNER"}),
@@ -479,7 +478,7 @@ fn req_ing_009_schema_every_position() {
     ];
     let mut d = def_of(LayoutBehavior::DfcNonmodal, vec![f0, f1]);
     d.support_status = SupportStatus::Unsupported;
-    d.commander_eligibility = Some(CommanderEligibilityDSL {
+    d.leader_eligibility = Some(LeaderEligibilityDSL {
         eligible: true,
         partner_abilities: vec![
             pa(json!({"abilityId":"p1","kind":"KEYWORD","keyword":"PARTNER"})),
@@ -497,7 +496,7 @@ fn req_ing_009_schema_every_position() {
         ("/faces/1/abilities/3", Value::Null),
         ("/faces/1/toughness", json!(3)),
         (
-            "/commanderEligibility/partnerAbilities/1",
+            "/leaderEligibility/partnerAbilities/1",
             static_ab("p2", json!([rule_effect(Some("SKIP"))])),
         ),
     ];

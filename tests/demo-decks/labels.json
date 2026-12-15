@@ -25,7 +25,7 @@
   },
   "test.burn_3_any_target": {
     "name": "Heat Arc",
-    "description": "3 damage to a creature, planeswalker or player."
+    "description": "3 damage to a creature, luminary or player."
   },
   "test.counter_or_draw": {
     "name": "Tide Shift",
@@ -84,7 +84,7 @@
     "description": "A large ground creature."
   },
   "test.vanilla_red_3_1": {
-    "name": "Vanguard",
+    "name": "Pathfinder",
     "description": "A fragile attacker with high power."
   },
   "test.vanilla_white_1_1": {

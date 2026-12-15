@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.drone_token",
   "colorIdentity": 0,
-  "definitionHash": "9f9239b21c72e8a640b72212e9cbc49f11fd2310a7c0e57d66472116512b4b8f",
+  "definitionHash": "8de7e5691ebbdb265ca3d4a182dde5cf6a79f0acc705637a23de8276fde2ec6b",
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [],
@@ -28,7 +28,7 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

@@ -98,7 +98,7 @@ pub(super) fn candidate(
         gaps.push("incomplete parse".into());
     }
     let mut source = parsed.source;
-    source.oracle_text_hash = oracle_text_hash(&record.faces);
+    source.rules_text_hash = rules_text_hash(&record.faces);
     let definition = CardDefinitionDSL {
         card_def_id: record.card_def_id.clone(),
         dsl_version: DSL_VERSION.into(),
@@ -116,7 +116,7 @@ pub(super) fn candidate(
         faces,
         meld_partner: mapping.meld_partners.into_iter().next(),
         color_identity: record.color_identity,
-        commander_eligibility: None,
+        leader_eligibility: None,
         legalities: record
             .legalities
             .iter()

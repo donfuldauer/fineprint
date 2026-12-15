@@ -309,13 +309,13 @@ const fn trample_rank(t: Trample) -> u8 {
     match t {
         Trample::None => 0,
         Trample::Trample => 1,
-        Trample::OverPlaneswalkers => 2,
+        Trample::OverLuminaries => 2,
     }
 }
 
 impl KeywordFacts {
     /// Merges `other` into `self` (REQ-DSL-014): the OR of every flag; for trample,
-    /// `OverPlaneswalkers` beats `Trample`, which beats `None`; `toxic` is the saturating sum
+    /// `OverLuminaries` beats `Trample`, which beats `None`; `toxic` is the saturating sum
     /// (CR 702.164b: the total toxic value).
     pub fn merge(&mut self, other: &KeywordFacts) {
         self.first_strike |= other.first_strike;

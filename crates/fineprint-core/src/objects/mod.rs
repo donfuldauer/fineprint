@@ -13,14 +13,14 @@
 //! every subject of [`ManaValueSubject`]: an object's own cost, the back face of a nonmodal
 //! double-faced object and copies of it (CR 202.3b), melded permanents and copies of them
 //! (CR 202.3c), split cards off and on the stack (CR 202.3d), and `{X}` (CR 202.3e), hybrid
-//! (CR 202.3f) and Phyrexian (CR 202.3g) symbols. "No mana cost" (`None`) and the cost `{0}` both
+//! (CR 202.3f) and LifePaid (CR 202.3g) symbols. "No mana cost" (`None`) and the cost `{0}` both
 //! have mana value 0 (CR 202.3a), but they differ in [`Characteristics::mana_cost`] and wherever a
 //! back face or melded permanent takes its cost from a front face.
 //!
 //! **Colors** ([`base_colors`], [`symbol_colors`]) come from the mana cost, the color indicator
 //! and the colors a characteristic-defining ability defines (CR 105.2, 202.2).
 //!
-//! **Color identity** ([`color_identity`]) is the Commander property of a card, not of the
+//! **Color identity** ([`color_identity`]) is the Leader property of a card, not of the
 //! in-game object (CR 903.4, 903.4a), and includes every face the caller passes (CR 903.4d,
 //! 903.4e) and a color chosen before the game (CR 903.4b).
 //!

@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-//! Spec tests: `GameState` serialization (format version 2) carries the continuous effects,
+//! Spec tests: `GameState` serialization (format version 3) carries the continuous effects,
 //! the 613.7 timestamp ledger and the effect-to-ability links; round trips are identity on
 //! value and hash; malformed, version-1 and inconsistent input is rejected without panicking
 //! (T2; REQ-CORE-001, REQ-NFR-006, REQ-LAYER-001, R12). Black-box: written from the work-item
@@ -69,11 +69,11 @@ fn round_trip_is_identity() {
     assert_round_trip(&thinned, "thinned");
 }
 
-// REQ-CORE-001, REQ-NFR-006 (T2): the format version is 2 and the top-level members are
+// REQ-CORE-001, REQ-NFR-006 (T2): the format version is 3 and the top-level members are
 // exactly the documented ones.
 #[test]
-fn format_version_two_and_top_level_members() {
-    assert_eq!(STATE_FORMAT_VERSION, 2);
+fn format_version_three_and_top_level_members() {
+    assert_eq!(STATE_FORMAT_VERSION, 3);
     for s in [GameState::new(42, 2, 20).unwrap(), rich_state()] {
         let v = wire(&s.serialize().unwrap());
         let keys: BTreeSet<String> = v.as_object().unwrap().keys().cloned().collect();
@@ -92,7 +92,7 @@ fn format_version_two_and_top_level_members() {
                 "turn",
             ])
         );
-        assert_eq!(v["format_version"], serde_json::json!(2));
+        assert_eq!(v["format_version"], serde_json::json!(3));
     }
 }
 
@@ -104,7 +104,7 @@ fn version_one_bytes_are_rejected() {
         let v = wire(&s.serialize().unwrap());
         // The technique itself round-trips an unmodified state.
         assert_eq!(GameState::deserialize(&unwire(&v)).unwrap(), s);
-        for bad in [1u64, 0, 3] {
+        for bad in [1u64, 0, 2, 4] {
             let mut w = v.clone();
             w["format_version"] = serde_json::json!(bad);
             assert!(
@@ -119,7 +119,7 @@ fn version_one_bytes_are_rejected() {
         m.remove("timestamps");
         m.remove("effect_generators");
         assert!(is_decode_err(&GameState::deserialize(&unwire(&old))));
-        // Version 2 without the new members is not a state either.
+        // Version 3 without the new members is not a state either.
         let mut missing = v.clone();
         missing.as_object_mut().unwrap().remove("timestamps");
         assert!(is_decode_err(&GameState::deserialize(&unwire(&missing))));

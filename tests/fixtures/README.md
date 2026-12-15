@@ -13,14 +13,14 @@ issues extend it. The engine's own tests never use real cards (R5, REQ-NFR-004).
 - `<what_it_does>` describes behaviour or shape (`flier_2_2`, `burn_3_any_target`), never a real
   name and never flavour.
 - All cards: layout `NORMAL`, `supportStatus` `AUTO_PARSED` (never `VERIFIED`, R11), source origin
-  `PARSER`, `oracleTextHash` 64 zeros, `rulesBaseline` `test-baseline`, legality
+  `PARSER`, `rulesTextHash` 64 zeros, `rulesBaseline` `test-baseline`, legality
   `{"testformat": "LEGAL"}`. LITERAL text tokens are neutral invented strings starting `test `.
 - Mana abilities use `NATIVE_EFFECT` `native.mana.add` v1 with typed production symbols (CR-043).
   `ENCHANT` and `EQUIP` keywords carry opaque params until keyword macros exist.
 
 ## Why real cards are forbidden
 
-No card names, Oracle text, rulings, flavour text, art or real card definitions may appear
+No card names, rules text, rulings, flavour text, art or real card definitions may appear
 anywhere in this repository (R5, REQ-NFR-004); `cargo xtask guard card-data` enforces part of it
 in CI. The game's card text and names belong to their rights holder and are outside this
 project's licence, so fixtures reproduce the rules-relevant shape of an interaction (layers,

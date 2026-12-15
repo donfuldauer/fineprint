@@ -220,8 +220,8 @@ pub(super) fn params(
             json!({"n":count(n)?,"cost":c})
         }
         "EQUIP" => {
-            if let Some(c) = text.strip_prefix("planeswalker ") {
-                json!({"cost":costs(c)?,"planeswalker":true})
+            if let Some(c) = text.strip_prefix("luminary ") {
+                json!({"cost":costs(c)?,"luminary":true})
             } else if let Some((q, c)) = text
                 .split_once(' ')
                 .filter(|(q, _)| *q != "pay" && !q.starts_with('{'))
@@ -279,7 +279,7 @@ pub(super) fn params(
             let (p, t) = pt.split_once('/')?;
             json!({"cost":cost(c)?,"power":number(p)?,"toughness":number(t)?})
         }
-        "TRAMPLE" if text == "over planeswalkers" => json!({"overPlaneswalkers":true}),
+        "TRAMPLE" if text == "over luminaries" => json!({"overLuminaries":true}),
         "AIRBEND" | "ASSIMILATE" | "DETAIN" | "HEAL" | "SUSPECT" | "EXERT" | "HARNESS" => {
             json!({"objects":object(text)?})
         }
@@ -312,7 +312,7 @@ pub(super) fn params(
         | "CHANGELING"
         | "CIPHER"
         | "CLASH"
-        | "COMPLEATED"
+        | "REMADE"
         | "CONSPIRE"
         | "CONVOKE"
         | "DAYBOUND_AND_NIGHTBOUND"
@@ -336,7 +336,7 @@ pub(super) fn params(
         | "FLASH"
         | "FLYING"
         | "FORAGE"
-        | "FOR_MIRRODIN"
+        | "ARM_REINFORCEMENTS"
         | "FUSE"
         | "GRAVESTORM"
         | "HASTE"
@@ -360,11 +360,11 @@ pub(super) fn params(
         | "MENACE"
         | "MENTOR"
         | "MYRIAD"
-        | "OPEN_AN_ATTRACTION"
+        | "OPEN_A_VENUE"
         | "PARADIGM"
         | "PERSIST"
         | "PHASING"
-        | "PLANESWALK"
+        | "TRAVEL"
         | "PROVOKE"
         | "PROWESS"
         | "RAVENOUS"
@@ -374,7 +374,7 @@ pub(super) fn params(
         | "RECRUIT"
         | "RETRACE"
         | "RIOT"
-        | "ROLL_TO_VISIT_YOUR_ATTRACTIONS"
+        | "ROLL_TO_VISIT_YOUR_VENUES"
         | "SET_IN_MOTION"
         | "SHADOW"
         | "SHROUD"

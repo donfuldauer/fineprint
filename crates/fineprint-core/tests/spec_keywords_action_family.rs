@@ -676,7 +676,7 @@ fn req_dsl_014_c1_native_group() {
         ids.insert(format!("native.action.{}", id.to_lowercase()));
     }
     assert_eq!(ids.len(), 12, "12 distinct native ids");
-    assert!(ids.contains("native.action.roll_to_visit_your_attractions"));
+    assert!(ids.contains("native.action.roll_to_visit_your_venues"));
 }
 
 /// REQ-DSL-014 (C2): each COMPOSED macro with its base params has the pinned ops and strings

@@ -2,7 +2,7 @@
   "cardDefId": "test.combat_provoke",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.combat_provoke",
@@ -44,10 +44,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "a2f50f9887d6c42bc93b05884e3eaa4e19a24c1d9e18f7fbbc07d9707f9def36"
+  "definitionHash": "29d9047fa5d8039bb054180def0404e6ef3da75a0142eb4170577e5afbdb2a1f"
 }

@@ -139,7 +139,7 @@ impl fmt::Display for LintId {
 
 /// Where a finding is. `path` grammar: `"$"` (card level), `"faces[i]"`, `"faces[i].power"`,
 /// `"faces[i].toughness"`, `"faces[i].text"`, `"faces[i].abilities[j]"`,
-/// `"commanderEligibility.partnerAbilities[k]"` and `"relatedTokens[k]"`. `face_index` and
+/// `"leaderEligibility.partnerAbilities[k]"` and `"relatedTokens[k]"`. `face_index` and
 /// `ability_index` are `Some` exactly for the face and ability the path names.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LintLocation {

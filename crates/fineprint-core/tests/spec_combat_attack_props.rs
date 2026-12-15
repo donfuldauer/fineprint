@@ -62,7 +62,7 @@ fn random_rule(rng: &mut Rng, id: u64, n_players: u64, creatures: &[u64]) -> Rul
 }
 
 /// A random small instance (item 11): at most 5 creatures, at most 3 defending players, an
-/// optional planeswalker and battle, random rules and goaders.
+/// optional luminary and battle, random rules and goaders.
 fn random_host(rng: &mut Rng) -> Host {
     let n_players = 2 + rng.below(3);
     let mut h = Host::new(n_players);

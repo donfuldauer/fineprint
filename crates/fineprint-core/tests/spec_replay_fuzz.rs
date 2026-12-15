@@ -315,7 +315,7 @@ fn req_api_005_fuzz_random_trees() {
                 let val = if k == "magic" && rng.below(4) != 0 {
                     json!("fineprint.replay")
                 } else if k == "formatVersion" && rng.below(4) != 0 {
-                    json!(1)
+                    json!(2)
                 } else {
                     random_tree(&mut rng, 3)
                 };
@@ -380,7 +380,7 @@ fn req_api_005_hostile_msgpack_shapes() {
             body.extend(s("magic"));
             body.extend(s("fineprint.replay"));
             body.extend(s("formatVersion"));
-            body.push(1);
+            body.push(2);
             body.extend(s(member));
             body.extend(declared(kind, HUGE));
             body.extend_from_slice(&[0xc0, 0xc0]);
@@ -420,7 +420,7 @@ fn req_api_005_hostile_msgpack_shapes() {
         body.extend(s("magic"));
         body.extend(s("fineprint.replay"));
         body.extend(s("formatVersion"));
-        body.push(1);
+        body.push(2);
         body.extend(s("header"));
         body.extend(nested);
         assert!(probe(&seal_body(body)).is_none());

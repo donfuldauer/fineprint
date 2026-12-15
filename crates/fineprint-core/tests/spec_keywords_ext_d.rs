@@ -5,10 +5,10 @@
 //! Black-box spec tests for the keyword macros of family R4 (#76 FP-074; REQ-DSL-014,
 //! REQ-DOC-001, R3): CR 702.137 Spectacle, 702.139 Companion, 702.140 Mutate, 702.141 Encore,
 //! 702.142 Boast, 702.144 Demonstrate, 702.145 Daybound and Nightbound, 702.147 Decayed,
-//! 702.148 Cleave, 702.150 Compleated, 702.151 Reconfigure, 702.154 Enlist (702.154d: instances
+//! 702.148 Cleave, 702.150 Remade, 702.151 Reconfigure, 702.154 Enlist (702.154d: instances
 //! function independently), 702.155 Read Ahead (702.155c: instances are redundant), 702.156
 //! Ravenous, 702.158 Space Sculptor, 702.160 Prototype, 702.161 Living Metal, 702.162 More Than
-//! Meets the Eye, 702.163 For Mirrodin!, 702.165 Backup, 702.167 Craft, 702.168 Disguise,
+//! Meets the Eye, 702.163 Arm Reinforcements, 702.165 Backup, 702.167 Craft, 702.168 Disguise,
 //! 702.169 Solved and 702.171 Saddle. CR 702.159 (Visit) is deferred and has no macro. Every
 //! other keyword's instances function independently (CR 113.2c). CR 603.4 is the
 //! intervening "if" clause rule (Ravenous).
@@ -153,7 +153,7 @@ const TABLE: &[Row] = &[
     },
     // CR 702.150a.
     Row {
-        id: "COMPLEATED",
+        id: "REMADE",
         cr: "702.150",
         params: &[],
         kinds: &[],
@@ -229,7 +229,7 @@ const TABLE: &[Row] = &[
     },
     // CR 702.163a.
     Row {
-        id: "FOR_MIRRODIN",
+        id: "ARM_REINFORCEMENTS",
         cr: "702.163",
         params: &[],
         kinds: &[T],
@@ -996,7 +996,7 @@ keyword_suite! {
     req_dsl_014_daybound_and_nightbound => "DAYBOUND_AND_NIGHTBOUND";
     req_dsl_014_decayed => "DECAYED";
     req_dsl_014_cleave => "CLEAVE";
-    req_dsl_014_compleated => "COMPLEATED";
+    req_dsl_014_remade => "REMADE";
     req_dsl_014_reconfigure => "RECONFIGURE";
     req_dsl_014_enlist => "ENLIST";
     req_dsl_014_read_ahead => "READ_AHEAD";
@@ -1005,7 +1005,7 @@ keyword_suite! {
     req_dsl_014_prototype => "PROTOTYPE";
     req_dsl_014_living_metal => "LIVING_METAL";
     req_dsl_014_more_than_meets_the_eye => "MORE_THAN_MEETS_THE_EYE";
-    req_dsl_014_for_mirrodin => "FOR_MIRRODIN";
+    req_dsl_014_arm_reinforcements => "ARM_REINFORCEMENTS";
     req_dsl_014_backup => "BACKUP";
     req_dsl_014_craft => "CRAFT";
     req_dsl_014_disguise => "DISGUISE";
@@ -1290,13 +1290,13 @@ fn req_dsl_014_cleave_carries_cost() {
     none_of("CLEAVE", &ex_valid("CLEAVE"), A);
 }
 
-/// CR 702.150a: compleated is a static ability (it changes how the permanent enters); it is
+/// CR 702.150a: remade is a static ability (it changes how the permanent enters); it is
 /// neither activated nor a spell ability.
 #[test]
-fn req_dsl_014_compleated_not_activated() {
-    let e = ex_valid("COMPLEATED");
-    none_of("COMPLEATED", &e, A);
-    none_of("COMPLEATED", &e, "SPELL");
+fn req_dsl_014_remade_not_activated() {
+    let e = ex_valid("REMADE");
+    none_of("REMADE", &e, A);
+    none_of("REMADE", &e, "SPELL");
 }
 
 /// CR 702.151a: reconfigure represents two activated abilities ("[Cost]: Attach ... Activate
@@ -1432,18 +1432,18 @@ fn req_dsl_014_more_than_meets_the_eye_carries_cost() {
     );
 }
 
-/// CR 702.163a: For Mirrodin! is a triggered ability ("When this Equipment enters, create a
+/// CR 702.163a: Arm Reinforcements is a triggered ability ("When this Equipment enters, create a
 /// 2/2 red Rebel creature token, then attach this Equipment to it").
 #[test]
-fn req_dsl_014_for_mirrodin_is_triggered() {
-    let e = ex_valid("FOR_MIRRODIN");
+fn req_dsl_014_arm_reinforcements_is_triggered() {
+    let e = ex_valid("ARM_REINFORCEMENTS");
     let ts = e.triggered();
     assert!(!ts.is_empty());
     assert!(
         ts.iter().any(|t| !t.effect.is_empty()),
-        "FOR_MIRRODIN: creates and attaches"
+        "ARM_REINFORCEMENTS: creates and attaches"
     );
-    none_of("FOR_MIRRODIN", &e, A);
+    none_of("ARM_REINFORCEMENTS", &e, A);
 }
 
 /// CR 702.165a: "Backup N" means "When this creature enters, put N +1/+1 counters on target

@@ -261,7 +261,7 @@ fn end_the_turn_single_sba_pass() {
     );
 }
 
-/// REQ-TURN-003, CR 725.1d: during combat, every creature and planeswalker is removed from
+/// REQ-TURN-003, CR 725.1d: during combat, every creature and luminary is removed from
 /// combat, after the state-based actions.
 #[test]
 fn end_the_turn_in_combat_removes_from_combat() {

@@ -2,7 +2,7 @@
   "cardDefId": "test.payment_foretell",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.payment_foretell",
@@ -52,10 +52,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "c495584983b3dfc26c7e6a5f9e56eb660b64261fc990e0c83c7dddbc9dbbe0f9"
+  "definitionHash": "e5049d632554de6ed3893c086f45237e2ce067b7b7f7b083da121f314afad858"
 }

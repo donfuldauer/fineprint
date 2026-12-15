@@ -165,7 +165,7 @@ fn types_205_3m_kindred_with_creature_subtype() {
     assert!(shared > 0, "CR 205.3m: Kindred shares the creature types");
 }
 
-/// REQ-OBJ-001, CR 205.3r: phenomenon, scheme, vanguard and conspiracy objects have no
+/// REQ-OBJ-001, CR 205.3r: phenomenon, scheme, persona and intrigue objects have no
 /// subtypes, so any subtype is not correlated.
 #[test]
 fn types_205_3r_no_subtype_card_types_reject_any_subtype() {
@@ -175,7 +175,7 @@ fn types_205_3r_no_subtype_card_types_reject_any_subtype() {
         .filter_map(|t| v.subtypes_of(t).next().map(str::to_string))
         .collect();
     assert!(!candidates.is_empty());
-    for t in ["Phenomenon", "Scheme", "Vanguard", "Conspiracy"] {
+    for t in ["Phenomenon", "Scheme", "Persona", "Intrigue"] {
         assert!(v.is_card_type(t), "{t} is a card type (CR 205.2a)");
         assert_eq!(v.subtypes_of(t).count(), 0, "{t} has no subtypes");
         assert_eq!(validate_types(&[], &[t], &[], v), Ok(()), "{t}");
@@ -328,7 +328,7 @@ fn types_205_3d_can_gain_subtype_cases() {
     assert!(!can_gain_subtype(&[], &land, v));
     assert!(!can_gain_subtype(&[], &creature, v));
     assert!(!can_gain_subtype(&["Land"], BAD_SUBTYPE, v));
-    for t in ["Phenomenon", "Scheme", "Vanguard", "Conspiracy"] {
+    for t in ["Phenomenon", "Scheme", "Persona", "Intrigue"] {
         assert!(!can_gain_subtype(&[t], &land, v), "{t}");
         assert!(!can_gain_subtype(&[t], &creature, v), "{t}");
     }

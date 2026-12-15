@@ -260,7 +260,7 @@ fn req_net_002_schema_members_present() {
             "maxHandSize",
             "handCount",
             "libraryCount",
-            "commanderDamageTaken"
+            "leaderDamageTaken"
         ])
     );
     assert_eq!(
@@ -431,7 +431,7 @@ fn req_net_002_round_trips_and_byte_stable() {
 #[test]
 fn req_net_002_format_and_sandbox_settings() {
     let f = Fixture::new();
-    let mut format = preset("modern").expect("preset");
+    let mut format = preset("open-duel").expect("preset");
     format.rules_baseline = "CR-TEST".to_owned();
     let v = project_view(
         &f.src().with_format(&format).with_sandboxed(true),

@@ -464,7 +464,7 @@ impl Instruction {
             I::Populate | I::Venture | I::RingTempts => Ok(()),
             I::Amass { n }
             | I::Incubate { n }
-            | I::EmpowerJace { n }
+            | I::EmpowerAlly { n }
             | I::Discover { n }
             | I::Blight { n } => m.serialize_entry("n", n),
             I::CopySpellOrAbility {

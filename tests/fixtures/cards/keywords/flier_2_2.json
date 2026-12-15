@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.flier_2_2",
   "colorIdentity": 1,
-  "definitionHash": "fd2d5eeeeb17df2cfc75df291119a8c5aeeabc8fc565a711c8f8d7dbf1b1c24e",
+  "definitionHash": "f1fe65447747defe75b447954cd8b5cc4e1ab363bc80c46b4ee47c1de099c1d4",
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [
@@ -45,7 +45,7 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

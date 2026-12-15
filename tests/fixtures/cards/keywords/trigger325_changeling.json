@@ -2,7 +2,7 @@
   "cardDefId": "test.trigger325_changeling",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.trigger325_changeling",
@@ -44,10 +44,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "0c3f7d82145c89584dffb55dca7405571ce7d9d03c8dd8f21560e497e9d575c3"
+  "definitionHash": "243e5ca55ad2ef82f857590d02c99e8a7a21ac85d9f0ef29888b55ee99b52839"
 }

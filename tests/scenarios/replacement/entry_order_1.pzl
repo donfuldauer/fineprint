@@ -15,10 +15,10 @@
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.basic_forest_control": "3e84cd6dc07bf3beac9699a11eb0a4294af82bee7906f2d6c252cab39d9f32d0",
-      "test.copy_entry": "bb159f7a6a997c5125fa9b28e6ad649304597b3c14037ff93d6503ee1044261c",
-      "test.take_entry": "c7fdcea2c6607fcfcf2bcaf7820e83e6c182fbc060aa3a2d138163c1992b05b3",
-      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+      "test.basic_forest_control": "84b7703d759ccea56681bca351d10cf8d78c620a703321be09537cf027e3701b",
+      "test.copy_entry": "0beec8b1c55efb5c84c28c3c32aaba7e4a66ef0d0e1e242e0368ccdd2b362149",
+      "test.take_entry": "6dd61a9a910b2b12adee1533448626ffe72697d443f79ad81c54a82306a00733",
+      "test.vanilla_colorless_2_2": "75ff46ca65b4a93f69e1dc07e675c03b1547233676bcdc46736c3812fb687102"
     }
   },
   "prngSeed": 113,

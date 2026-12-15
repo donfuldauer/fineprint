@@ -18,9 +18,9 @@ fn err(e: impl std::fmt::Debug) -> Interrupt {
 }
 
 impl World {
-    // CR 902.4, 902.5. Exactly one vanguard per player was checked at registration.
-    pub(super) fn vanguard_modifiers(&self, p: PlayerId) -> (i32, i64) {
-        if self.format.format_id != "vanguard" {
+    // CR 902.4, 902.5. Exactly one persona per player was checked at registration.
+    pub(super) fn persona_modifiers(&self, p: PlayerId) -> (i32, i64) {
+        if self.format.format_id != "persona" {
             return (0, 0);
         }
         self.zones
@@ -30,7 +30,7 @@ impl World {
                 let o = self.zones.object(id)?;
                 let d = self.defs.get(&o.card)?;
                 let f = d.faces.first()?;
-                (o.owner == p && d.layout == LayoutBehavior::Vanguard).then_some((
+                (o.owner == p && d.layout == LayoutBehavior::Persona).then_some((
                     i32::try_from(f.hand_modifier.unwrap_or_default()).unwrap_or_default(),
                     f.life_modifier.unwrap_or_default(),
                 ))
@@ -39,14 +39,14 @@ impl World {
     }
 
     pub(super) fn setup_variants(&mut self, c: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
-        if matches!(self.format.format_id.as_str(), "vanguard" | "conspiracy") {
+        if matches!(self.format.format_id.as_str(), "persona" | "intrigue") {
             // CR 902.3, 905.4. Sideboard command layouts are selected at submission.
             for p in self.game.turn_order().to_vec() {
                 for card in self.zones.outside_cards(p, OutsidePool::Sideboard) {
                     let Some(d) = self
                         .defs
                         .get(&card)
-                        .filter(|d| crate::format::vanguard_conspiracy::supplementary(d))
+                        .filter(|d| crate::format::persona_intrigue::supplementary(d))
                     else {
                         continue;
                     };
@@ -54,7 +54,7 @@ impl World {
                         .faces
                         .first()
                         .ok_or_else(|| failure("missing command face".into()))?;
-                    let names = if d.layout != LayoutBehavior::Conspiracy {
+                    let names = if d.layout != LayoutBehavior::Intrigue {
                         0
                     } else if play::keyword(face, "DOUBLE_AGENDA") {
                         2
@@ -189,7 +189,7 @@ impl World {
                 && self
                     .defs
                     .get(&o.card)
-                    .is_some_and(|d| d.layout == LayoutBehavior::Conspiracy)
+                    .is_some_and(|d| d.layout == LayoutBehavior::Intrigue)
         })
     }
 
@@ -241,7 +241,7 @@ impl World {
             .iter()
             .map(|(&p, cards)| (crate::view::player_wire(p), cards.clone()))
             .collect();
-        if self.game_over.is_some() && self.format.format_id == "conspiracy" {
+        if self.game_over.is_some() && self.format.format_id == "intrigue" {
             for &p in self.game.turn_order() {
                 let cards = self.concealed_agendas(p);
                 if !cards.is_empty() {
@@ -295,14 +295,14 @@ mod tests {
                 face.power = None;
                 face.toughness = None;
                 face.mana_cost = None;
-                if mode == "vanguard" {
-                    d.layout = LayoutBehavior::Vanguard;
-                    face.card_types = vec!["Vanguard".into()];
+                if mode == "persona" {
+                    d.layout = LayoutBehavior::Persona;
+                    face.card_types = vec!["Persona".into()];
                     face.life_modifier = Some(-3);
                     face.hand_modifier = Some(1);
                 } else {
-                    d.layout = LayoutBehavior::Conspiracy;
-                    face.card_types = vec!["Conspiracy".into()];
+                    d.layout = LayoutBehavior::Intrigue;
+                    face.card_types = vec!["Intrigue".into()];
                 }
             }
             if let Some(keyword) = keyword {
@@ -320,7 +320,7 @@ mod tests {
                 count: 1,
             });
         }
-        cfg.decks = vec![deck; if mode == "conspiracy" { 3 } else { 2 }];
+        cfg.decks = vec![deck; if mode == "intrigue" { 3 } else { 2 }];
         (e, cfg)
     }
 
@@ -339,8 +339,8 @@ mod tests {
 
     /// REQ-OBJ-002, CR 103.4b, 103.5a.
     #[test]
-    fn req_obj_002_vanguard_opening_and_redraw() {
-        let (mut e, mut cfg) = game("vanguard", None);
+    fn req_obj_002_persona_opening_and_redraw() {
+        let (mut e, mut cfg) = game("persona", None);
         let id = e.create_match(cfg.clone(), 1).unwrap();
         let v = e.get_player_view(id, Viewer::Spectator).unwrap();
         assert_eq!(v.zones.command.len(), 2);
@@ -405,7 +405,7 @@ mod tests {
     #[test]
     fn req_obj_002_private_agenda_and_special_action() {
         for (keyword, count) in [("HIDDEN_AGENDA", 1), ("DOUBLE_AGENDA", 2)] {
-            let (mut e, cfg) = game("conspiracy", Some(keyword));
+            let (mut e, cfg) = game("intrigue", Some(keyword));
             let id = e.create_match(cfg, 3).unwrap();
             let q = e.get_pending_choice(id).unwrap().unwrap();
             assert!(q.hidden);
@@ -438,7 +438,7 @@ mod tests {
             let ChoicePayload::PriorityAction { actions, .. } = q.payload else {
                 panic!("{q:?}")
             };
-            let action=actions.into_iter().find(|a| matches!(a,ChoiceResponse::SpecialAction{kind,..} if kind=="TURN_CONSPIRACY_FACE_UP")).unwrap();
+            let action=actions.into_iter().find(|a| matches!(a,ChoiceResponse::SpecialAction{kind,..} if kind=="TURN_INTRIGUE_FACE_UP")).unwrap();
             respond(&mut e, id, action);
             let v = e.get_player_view(id, Viewer::Spectator).unwrap();
             assert_eq!(

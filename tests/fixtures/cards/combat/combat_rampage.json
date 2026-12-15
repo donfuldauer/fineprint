@@ -2,7 +2,7 @@
   "cardDefId": "test.combat_rampage",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.combat_rampage",
@@ -47,10 +47,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "ae9c8875540aee8e9e0d7d61f18ed17608043452a82edeb59e968031dfabd560"
+  "definitionHash": "d335dbc22cf9cbfbe7b097a201b9d1abf6737d80087aa895cfc52029b47f31e3"
 }

@@ -162,17 +162,17 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
   );
   const guide = el("p", "mode-guide");
   const descriptions: Record<string, string> = {
-    "two-headed-giant": "Adjacent seats share a turn and life total. Choose a controller for each hand.",
-    archenemy: "Seat 1 uses the scheme deck. The other seats take their turns together.",
-    planechase: "Inspect the current plane in Command. Roll the planar die from your available actions.",
-    commander: "Cast your leader from Command. The table tracks commander damage separately.",
-    brawl: "Choose a commander deck and follow your leader in the Command zone.",
-    oathbreaker: "Your leader and signature spell begin in Command.",
+    "paired-teams": "Adjacent seats share a turn and life total. Choose a controller for each hand.",
+    "raid-boss": "Seat 1 uses the scheme deck. The other seats take their turns together.",
+    "world-tour": "Inspect the current plane in Command. Roll the planar die from your available actions.",
+    leader: "Cast your leader from Command. The table tracks leader damage separately.",
+    "short-leader": "Follow your leader in the Command zone.",
+    "spell-leader": "Your leader and signature spell begin in Command.",
     multiplayer: "Every seat plays independently. Other players can respond during your turn.",
-    vanguard: "Your avatar adjusts your starting resources and stays in Command.",
-    conspiracy: "Choose your agendas before the opening hand. Pass the device for hidden choices.",
+    persona: "Your avatar adjusts your starting resources and stays in Command.",
+    intrigue: "Choose your agendas before the opening hand. Pass the device for hidden choices.",
     ante: "Cards at stake are visible to the table. Only the local game is affected.",
-    unset: "Open Attractions and follow the visit and sector prompts.",
+    carnival: "Open Venues and follow the visit and sector prompts.",
     digital: "Play with generated cards and private choices on this device.",
     subgame: "A nested game can temporarily take over the table. Finish it to resume the original game.",
   };
@@ -255,10 +255,10 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
               el("b", "medal", String(i + 1)),
               "Player " +
                 (i + 1) +
-                (formats[mode.selectedIndex].formatId === "two-headed-giant"
+                (formats[mode.selectedIndex].formatId === "paired-teams"
                   ? " · Team " + (Math.floor(i / 2) + 1)
-                  : formats[mode.selectedIndex].formatId === "archenemy"
-                    ? i === 0 ? " · Archenemy" : " · Coalition"
+                  : formats[mode.selectedIndex].formatId === "raid-boss"
+                    ? i === 0 ? " · Raid Boss" : " · Coalition"
                     : ""),
             ),
             who,
@@ -285,7 +285,7 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
         ) === i,
     );
     // The native reference uses the original deck order, including repeated
-    // listings and the separate command deck on the first Archenemy seat.
+    // listings and the separate command deck on the first Raid Boss seat.
     defaultDecks = listings.map((listing) =>
       pool.findIndex((entry) =>
         entry.name === listing.name &&
@@ -317,7 +317,7 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
         const format = { ...formats[mode.selectedIndex], banlistRef: null };
         const decks = choices.map(({ deck }, i) => {
           const selected = pool[deck].deck;
-          if (format.formatId !== "archenemy") return selected;
+          if (format.formatId !== "raid-boss") return selected;
           // The first seat holds the scheme deck even after a main deck swap.
           const schemes = pool.find((x) => x.deck.commandZone?.length);
           return {

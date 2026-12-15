@@ -117,10 +117,10 @@ pub enum ManaSymbol {
     Hybrid(Color, Color),
     /// Monocolored hybrid `{n/c}` with `1 <= n <= MAX_GENERIC`.
     GenericHybrid(u32, Color),
-    /// Phyrexian `{c/P}`.
-    Phyrexian(Color),
-    /// Hybrid Phyrexian `{a/b/P}` with `a != b`.
-    HybridPhyrexian(Color, Color),
+    /// LifePaid `{c/P}`.
+    LifePaid(Color),
+    /// Hybrid LifePaid `{a/b/P}` with `a != b`.
+    HybridLifePaid(Color, Color),
     /// Colorless hybrid `{C/c}` (CR 107.4): a monocolored hybrid symbol payable with one
     /// colorless mana or one mana of color `c`. Canonical text has `C` first: `{C/W}`, `{C/U}`,
     /// `{C/B}`, `{C/R}`, `{C/G}`. Appended last so existing variant order is unchanged.
@@ -147,7 +147,7 @@ impl ManaSymbol {
     }
 
     /// Whether this symbol is one the parser accepts: `Generic(n)` with `n <= MAX_GENERIC`,
-    /// `GenericHybrid(n, _)` with `1 <= n <= MAX_GENERIC`, `Hybrid` and `HybridPhyrexian` with
+    /// `GenericHybrid(n, _)` with `1 <= n <= MAX_GENERIC`, `Hybrid` and `HybridLifePaid` with
     /// two different colors; every other symbol (including `ColorlessHybrid`) is always valid.
     /// The parser and [`ManaCostDSL::new`] both use this rule, so they cannot disagree.
     #[must_use]
@@ -155,12 +155,12 @@ impl ManaSymbol {
         match self {
             ManaSymbol::Generic(n) => n <= MAX_GENERIC,
             ManaSymbol::GenericHybrid(n, _) => (1..=MAX_GENERIC).contains(&n),
-            ManaSymbol::Hybrid(a, b) | ManaSymbol::HybridPhyrexian(a, b) => a != b,
+            ManaSymbol::Hybrid(a, b) | ManaSymbol::HybridLifePaid(a, b) => a != b,
             ManaSymbol::Colored(_)
             | ManaSymbol::Colorless
             | ManaSymbol::Snow
             | ManaSymbol::Variable(_)
-            | ManaSymbol::Phyrexian(_)
+            | ManaSymbol::LifePaid(_)
             | ManaSymbol::ColorlessHybrid(_) => true,
         }
     }
@@ -176,8 +176,8 @@ impl fmt::Display for ManaSymbol {
             ManaSymbol::Variable(v) => write!(f, "{{{}}}", v.letter()),
             ManaSymbol::Hybrid(a, b) => write!(f, "{{{}/{}}}", a.letter(), b.letter()),
             ManaSymbol::GenericHybrid(n, c) => write!(f, "{{{n}/{}}}", c.letter()),
-            ManaSymbol::Phyrexian(c) => write!(f, "{{{}/P}}", c.letter()),
-            ManaSymbol::HybridPhyrexian(a, b) => {
+            ManaSymbol::LifePaid(c) => write!(f, "{{{}/P}}", c.letter()),
+            ManaSymbol::HybridLifePaid(a, b) => {
                 write!(f, "{{{}/{}/P}}", a.letter(), b.letter())
             }
             ManaSymbol::ColorlessHybrid(c) => write!(f, "{{C/{}}}", c.letter()),
@@ -374,7 +374,7 @@ fn symbol_from_inner(inner: &str) -> Option<ManaSymbol> {
     let mut parts = inner.split('/');
     let candidate = match (parts.next(), parts.next(), parts.next(), parts.next()) {
         (Some(one), None, None, None) => single(one),
-        (Some(a), Some("P"), None, None) => color(a).map(ManaSymbol::Phyrexian),
+        (Some(a), Some("P"), None, None) => color(a).map(ManaSymbol::LifePaid),
         (Some(a), Some(b), None, None) => match (generic(a), color(a), color(b)) {
             // CR 107.4: `{C/c}` is a monocolored hybrid symbol; only `C` first is canonical.
             (_, _, Some(c)) if a == "C" => Some(ManaSymbol::ColorlessHybrid(c)),
@@ -383,7 +383,7 @@ fn symbol_from_inner(inner: &str) -> Option<ManaSymbol> {
             _ => None,
         },
         (Some(a), Some(b), Some("P"), None) => match (color(a), color(b)) {
-            (Some(x), Some(y)) => Some(ManaSymbol::HybridPhyrexian(x, y)),
+            (Some(x), Some(y)) => Some(ManaSymbol::HybridLifePaid(x, y)),
             _ => None,
         },
         _ => None,

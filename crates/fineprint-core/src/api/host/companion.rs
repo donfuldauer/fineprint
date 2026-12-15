@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-//! Companion uses the submitted main deck, including commanders, and an optional
+//! Companion uses the submitted main deck, including leaders, and an optional
 //! private reveal before shuffling. Only the revealed card receives an outside identity.
 use super::*;
 use crate::choice::{
@@ -42,7 +42,7 @@ impl World {
                 "Creature",
                 "Enchantment",
                 "Land",
-                "Planeswalker",
+                "Luminary",
             ]
             .iter()
             .any(|t| c.card_types.contains(*t));
@@ -102,7 +102,7 @@ impl World {
             if let Some(face) = self
                 .catalog
                 .get(&entry.card_def_id)
-                .filter(|d| !crate::format::vanguard_conspiracy::supplementary(d))
+                .filter(|d| !crate::format::persona_intrigue::supplementary(d))
                 .and_then(|d| d.faces.first())
                 && face.abilities.iter().any(|a| {
                     let AbilityAST::Keyword(k) = a else {
@@ -224,7 +224,7 @@ impl World {
         if handle != id {
             return false;
         }
-        if !self.format.commander.as_ref().is_some_and(|f| f.enabled) {
+        if !self.format.leader.as_ref().is_some_and(|f| f.enabled) {
             return true;
         }
         let Some(face) = self.defs.get(&card).and_then(|d| d.faces.first()) else {
@@ -358,7 +358,7 @@ mod tests {
 
     /// REQ-DSL-014, CR 116.2g, 702.139b, 702.139d.
     #[test]
-    fn req_dsl_014_companion_includes_commanders_and_costs_three_once() {
+    fn req_dsl_014_companion_includes_leaders_and_costs_three_once() {
         let (mut w, source) = super::super::host_tests::world(1, 0);
         let mut cards = defs();
         cards[1].faces[0].mana_cost = Some(fineprint_dsl::mana::ManaCostDSL::parse("{3}").unwrap());

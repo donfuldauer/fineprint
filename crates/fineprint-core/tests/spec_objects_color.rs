@@ -51,10 +51,10 @@ const G: u8 = 16;
 // Case 11: colors (CR 202.2, 105.2, 107.4)
 // ---------------------------------------------------------------------------------------------
 
-/// REQ-OBJ-001, CR 202.2, CR 202.2d, CR 107.4e, CR 107.4f: monocolored hybrid and Phyrexian
+/// REQ-OBJ-001, CR 202.2, CR 202.2d, CR 107.4e, CR 107.4f: monocolored hybrid and LifePaid
 /// symbols give their colors: `{2/B}{2/B}{G/P}` is black and green.
 #[test]
-fn color_202_2d_generic_hybrid_and_phyrexian_colors() {
+fn color_202_2d_generic_hybrid_and_life_paid_colors() {
     assert_eq!(colors_of("{2/B}{2/B}{G/P}"), mask(B | G));
 }
 
@@ -68,9 +68,9 @@ fn color_202_2b_colorless_symbols_and_no_cost_are_colorless() {
     assert_eq!(colors_of_mana_cost(None), ColorBitmask::NONE);
 }
 
-/// REQ-OBJ-001, CR 202.2d, CR 107.4f: a hybrid Phyrexian symbol is both of its colors.
+/// REQ-OBJ-001, CR 202.2d, CR 107.4f: a hybrid LifePaid symbol is both of its colors.
 #[test]
-fn color_107_4f_hybrid_phyrexian_is_both_colors() {
+fn color_107_4f_hybrid_life_paid_is_both_colors() {
     assert_eq!(colors_of("{W/U/P}"), mask(W | U));
 }
 
@@ -105,7 +105,7 @@ fn color_202_2_all_five_colors() {
 fn color_202_2_symbol_colors_every_variant() {
     for c in Color::ALL {
         assert_eq!(symbol_colors(ManaSymbol::Colored(c)), color_mask(c));
-        assert_eq!(symbol_colors(ManaSymbol::Phyrexian(c)), color_mask(c));
+        assert_eq!(symbol_colors(ManaSymbol::LifePaid(c)), color_mask(c));
         assert_eq!(
             symbol_colors(ManaSymbol::GenericHybrid(2, c)),
             color_mask(c)
@@ -116,7 +116,7 @@ fn color_202_2_symbol_colors_every_variant() {
             }
             let both = union_colors(color_mask(c), color_mask(d));
             assert_eq!(symbol_colors(ManaSymbol::Hybrid(c, d)), both);
-            assert_eq!(symbol_colors(ManaSymbol::HybridPhyrexian(c, d)), both);
+            assert_eq!(symbol_colors(ManaSymbol::HybridLifePaid(c, d)), both);
         }
     }
     for n in [0u32, 1, 5] {
@@ -279,8 +279,8 @@ fn identity_903_4_rules_text_symbol() {
 
 /// REQ-OBJ-001, CR 903.4, CR 107.4f: `{W/U/P}` in the rules text adds white and blue.
 #[test]
-fn identity_903_4_hybrid_phyrexian_in_text() {
-    let text = [ManaSymbol::HybridPhyrexian(Color::White, Color::Blue)];
+fn identity_903_4_hybrid_life_paid_in_text() {
+    let text = [ManaSymbol::HybridLifePaid(Color::White, Color::Blue)];
     let f = IdentityFace {
         rules_text_symbols: &text,
         ..face(None)
@@ -347,7 +347,7 @@ fn identity_903_4e_alternative_characteristics_included() {
     assert_eq!(color_identity(&[main, alternative], None), mask(W | U));
 }
 
-/// REQ-OBJ-001, CR 903.4b: a color chosen before the game by a commander's static ability is
+/// REQ-OBJ-001, CR 903.4b: a color chosen before the game by a leader's static ability is
 /// part of its identity.
 #[test]
 fn identity_903_4b_chosen_color_included() {

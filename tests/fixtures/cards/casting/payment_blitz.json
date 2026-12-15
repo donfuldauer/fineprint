@@ -2,7 +2,7 @@
   "cardDefId": "test.payment_blitz",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.payment_blitz",
@@ -52,10 +52,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "fdab49058f203c5d5e19934a47a94e9bc0d05d6228d12aa1c430d00cb7e1912b"
+  "definitionHash": "4b7d05f93fe21089feb08e16d20f5b1c509d646ad1a53ca19b0375fdba694ba2"
 }

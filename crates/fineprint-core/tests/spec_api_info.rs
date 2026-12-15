@@ -39,7 +39,7 @@ fn engine_info_identity_fields() {
     assert_eq!(i.rules_baseline, RULES_BASELINE);
     assert_eq!(i.rules_baseline, "CR-2026-11-06");
     assert_eq!(i.dsl_schema_version, DSL_VERSION);
-    assert_eq!(i.dsl_schema_version, "1.0");
+    assert_eq!(i.dsl_schema_version, "2.0");
     assert_eq!(i.prng_algorithm_id, fineprint_base::prng::ALGORITHM_ID);
     assert_eq!(i.prng_algorithm_id, "PCG64-DXSM");
     let parity: &ParityReport = &i.rules_parity;

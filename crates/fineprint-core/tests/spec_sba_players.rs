@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-//! Spec tests for the player SBAs 704.5a, 704.5b and 704.5c, the Two-Headed Giant gate of
+//! Spec tests for the player SBAs 704.5a, 704.5b and 704.5c, the Paired Teams gate of
 //! 704.5c and the same-result merge of game losses (REQ-SBA-001, REQ-TEST-001, REQ-TURN-001;
 //! CR 704.3, 704.5a, 704.5b, 704.5c, 704.6b, 704.7, 121.4). Black-box: written from the
 //! work-item brief only.
@@ -176,11 +176,11 @@ fn req_sba_001_704_5c_ten_or_more_poison_loses() {
     }
 }
 
-// REQ-SBA-001, CR 704.5c, 704.6b, 704.5a: in Two-Headed Giant ten poison counters produce no
+// REQ-SBA-001, CR 704.5c, 704.6b, 704.5a: in Paired Teams ten poison counters produce no
 // 704.5c finding while 0 life still produces 704.5a; in a standard game both apply.
 #[test]
 fn req_sba_001_704_5c_variant_gate() {
-    for variant in [GameVariant::Standard, GameVariant::TwoHeadedGiant] {
+    for variant in [GameVariant::Standard, GameVariant::PairedTeams] {
         let mut s = Sim::new();
         s.env.variant = variant;
         s.set_poison(P1, 10);
@@ -208,11 +208,11 @@ fn req_sba_001_704_5c_variant_gate() {
     }
 }
 
-// REQ-SBA-001, CR 704.5c, 704.6b: Two-Headed Giant with poison alone performs nothing.
+// REQ-SBA-001, CR 704.5c, 704.6b: Paired Teams with poison alone performs nothing.
 #[test]
-fn req_sba_001_704_5c_two_headed_giant_poison_alone_is_nothing() {
+fn req_sba_001_704_5c_paired_teams_poison_alone_is_nothing() {
     let mut s = Sim::new();
-    s.env.variant = GameVariant::TwoHeadedGiant;
+    s.env.variant = GameVariant::PairedTeams;
     s.set_poison(P1, 15);
     assert!(s.check().is_empty());
     let r = run_sba(s);

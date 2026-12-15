@@ -75,9 +75,9 @@ const STANDARD: [SpecialActionKind; 13] = [
     kind("FORETELL", "CR 116.2h", SpecialTiming::OwnTurn),
     // CR 116.2i: rolling the planar die, main phase of own turn, empty stack.
     kind("ROLL_PLANAR_DIE", "CR 116.2i", SpecialTiming::SorceryTiming),
-    // CR 116.2j: turning a face-down conspiracy face up, any time with priority.
+    // CR 116.2j: turning a face-down intrigue face up, any time with priority.
     kind(
-        "TURN_CONSPIRACY_FACE_UP",
+        "TURN_INTRIGUE_FACE_UP",
         "CR 116.2j",
         SpecialTiming::AnyPriority,
     ),

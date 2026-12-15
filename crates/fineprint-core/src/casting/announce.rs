@@ -76,7 +76,7 @@ pub struct CostSpec {
     pub additional_costs: Vec<String>,
     /// The allowed values of X (inclusive), if the cost has an X (CR 107.3).
     pub x_range: Option<(u64, u64)>,
-    /// One option list per hybrid or Phyrexian symbol of the NORMAL cost (the spell's mana cost
+    /// One option list per hybrid or LifePaid symbol of the NORMAL cost (the spell's mana cost
     /// with no alternative cost chosen, CR 601.2b). The slots of the costs actually paid come
     /// from [`CastState::symbol_slots`] (CR-011).
     pub symbol_slots: Vec<Vec<String>>,
@@ -185,7 +185,7 @@ pub trait CastState: Transactional {
         costs: &CostChoice,
     ) -> Vec<TargetSlotSpec>;
 
-    /// The option lists of the hybrid and Phyrexian symbols of the costs that will be paid once
+    /// The option lists of the hybrid and LifePaid symbols of the costs that will be paid once
     /// `modes` and the alternative, additional, X and harmonize parts of `costs` are chosen
     /// (CR 601.2b: the player announces how such symbols of "a cost that will be paid" are paid;
     /// CR-011). `costs.symbol_options` is empty in the call.

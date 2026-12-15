@@ -629,7 +629,7 @@ fn req_dsl_014_freerunning_expansion() {
         &[static_rule(
             0,
             json!({"kind": "ALT_COST_GRANT", "keyword": "FREERUNNING", "objects": s(),
-                   "cost": c(), "requires": "COMBAT_DAMAGE_BY_ASSASSIN_OR_COMMANDER"}),
+                   "cost": c(), "requires": "COMBAT_DAMAGE_BY_ASSASSIN_OR_LEADER"}),
         )],
     );
     assert_independent("FREERUNNING");

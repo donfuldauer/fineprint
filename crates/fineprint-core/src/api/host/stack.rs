@@ -417,7 +417,7 @@ impl World {
         script: &[Instruction],
     ) -> Vec<ChoiceTarget> {
         let mut out = self.candidates(ctx, slot);
-        if super::unset::augment(script) {
+        if super::carnival::augment(script) {
             out.retain(|t| matches!(t,ChoiceTarget::Object(id) if self.can_augment(*id)));
         }
         if let ObjectSelectorAST::Filter(filter)=&slot.selector

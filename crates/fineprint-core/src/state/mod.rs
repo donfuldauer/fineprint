@@ -61,7 +61,7 @@ pub use turn::TurnInfo;
 pub const MAX_PLAYERS: usize = 256;
 
 /// The version of the serialized state format written by [`GameState::serialize`].
-pub const STATE_FORMAT_VERSION: u32 = 2;
+pub const STATE_FORMAT_VERSION: u32 = 3;
 
 /// The whole match state at one tick (REQ-CORE-001).
 ///
@@ -173,7 +173,7 @@ impl GameState {
     /// is copied, when this method is called. The guard exposes field setters only, never
     /// `&mut PlayerState`, so the stored player's id always equals its key.
     pub fn player_mut(&mut self, id: PlayerId) -> Option<PlayerMut<'_>> {
-        if let Some(mate) = crate::format::thg::partner(self, id) {
+        if let Some(mate) = crate::format::paired::partner(self, id) {
             let (mut first, mut second) = (None, None);
             for (&seat, p) in &mut self.players {
                 if seat == id {

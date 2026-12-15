@@ -580,20 +580,20 @@ fn mv_202_3f_single_hybrid_is_one() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Case 8: CR 202.3g Phyrexian
+// Case 8: CR 202.3g LifePaid
 // ---------------------------------------------------------------------------------------------
 
-/// REQ-OBJ-001, CR 202.3g: each Phyrexian symbol contributes 1.
+/// REQ-OBJ-001, CR 202.3g: each LifePaid symbol contributes 1.
 #[test]
-fn mv_202_3g_phyrexian_example_is_three() {
+fn mv_202_3g_life_paid_example_is_three() {
     for ctx in contexts() {
         assert_eq!(plain_mv("{1}{W/P}{W/P}", ctx), 3);
     }
 }
 
-/// REQ-OBJ-001, CR 202.3g, CR 107.4f: a hybrid Phyrexian symbol contributes 1.
+/// REQ-OBJ-001, CR 202.3g, CR 107.4f: a hybrid LifePaid symbol contributes 1.
 #[test]
-fn mv_202_3g_hybrid_phyrexian_is_one() {
+fn mv_202_3g_hybrid_life_paid_is_one() {
     for ctx in contexts() {
         assert_eq!(plain_mv("{W/U/P}", ctx), 1);
     }
@@ -601,7 +601,7 @@ fn mv_202_3g_hybrid_phyrexian_is_one() {
 
 /// REQ-OBJ-001, CR 202.3g: a single `{G/P}` is 1.
 #[test]
-fn mv_202_3g_single_phyrexian_is_one() {
+fn mv_202_3g_single_life_paid_is_one() {
     for ctx in contexts() {
         assert_eq!(plain_mv("{G/P}", ctx), 1);
     }
@@ -670,19 +670,19 @@ fn symbol_mv_202_3f_generic_hybrid_is_its_amount() {
     }
 }
 
-/// REQ-OBJ-001, CR 202.3g: every Phyrexian and hybrid Phyrexian symbol is 1 in both contexts.
+/// REQ-OBJ-001, CR 202.3g: every LifePaid and hybrid LifePaid symbol is 1 in both contexts.
 #[test]
-fn symbol_mv_202_3g_phyrexian_is_one() {
+fn symbol_mv_202_3g_life_paid_is_one() {
     for a in Color::ALL {
         for ctx in contexts() {
-            assert_eq!(symbol_mana_value(ManaSymbol::Phyrexian(a), ctx), 1);
+            assert_eq!(symbol_mana_value(ManaSymbol::LifePaid(a), ctx), 1);
         }
         for b in Color::ALL {
             if a == b {
                 continue;
             }
             for ctx in contexts() {
-                assert_eq!(symbol_mana_value(ManaSymbol::HybridPhyrexian(a, b), ctx), 1);
+                assert_eq!(symbol_mana_value(ManaSymbol::HybridLifePaid(a, b), ctx), 1);
             }
         }
     }
@@ -765,10 +765,10 @@ impl Lcg {
                 u32::try_from(1 + self.below(9)).expect("fits"),
                 self.color(),
             ),
-            7 => ManaSymbol::Phyrexian(self.color()),
+            7 => ManaSymbol::LifePaid(self.color()),
             _ => {
                 let (a, b) = self.two_colors();
-                ManaSymbol::HybridPhyrexian(a, b)
+                ManaSymbol::HybridLifePaid(a, b)
             }
         }
     }

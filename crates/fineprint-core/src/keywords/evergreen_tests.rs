@@ -214,7 +214,7 @@ fn req_dsl_014_haste_as_though() {
     assert_eq!(e.facts, KeywordFacts::default());
 }
 
-/// REQ-DSL-014; CR 702.19b, 702.19c: trample and trample over planeswalkers.
+/// REQ-DSL-014; CR 702.19b, 702.19c: trample and trample over luminaries.
 #[test]
 fn req_dsl_014_trample_variants() {
     let e = expand(&kw("test.stomper_4_4", "TRAMPLE", Value::Null));
@@ -226,21 +226,21 @@ fn req_dsl_014_trample_variants() {
     let e = expand(&kw(
         "test.stomper_4_4",
         "TRAMPLE",
-        json!({"overPlaneswalkers": true}),
+        json!({"overLuminaries": true}),
     ));
     assert_eq!(
         rules_json(&e),
         vec![json!({
             "kind": "DAMAGE_ASSIGNMENT",
             "objects": self_json(),
-            "assignment": "TRAMPLE_OVER_PLANESWALKERS"
+            "assignment": "TRAMPLE_OVER_LUMINARIES"
         })]
     );
-    assert_eq!(e.facts.trample, Trample::OverPlaneswalkers);
+    assert_eq!(e.facts.trample, Trample::OverLuminaries);
     let e = expand(&kw(
         "test.stomper_4_4",
         "TRAMPLE",
-        json!({"overPlaneswalkers": false}),
+        json!({"overLuminaries": false}),
     ));
     assert_eq!(e.facts.trample, Trample::Trample);
 }
@@ -536,9 +536,9 @@ fn req_dsl_014_equip_activated() {
 }
 
 /// REQ-DSL-014; CR 702.6c, 702.6e: "equip [quality]" adds the quality to the target; "equip
-/// planeswalker" targets a planeswalker you control.
+/// luminary" targets a luminary you control.
 #[test]
-fn req_dsl_014_equip_restriction_and_planeswalker() {
+fn req_dsl_014_equip_restriction_and_luminary() {
     let e = expand(&kw(
         "test.blade_equipment",
         "EQUIP",
@@ -553,12 +553,12 @@ fn req_dsl_014_equip_restriction_and_planeswalker() {
     let e = expand(&kw(
         "test.blade_equipment",
         "EQUIP",
-        json!({"cost": [{"cost": "PAY_MANA", "mana": "{1}"}], "planeswalker": true}),
+        json!({"cost": [{"cost": "PAY_MANA", "mana": "{1}"}], "luminary": true}),
     ));
     let sel = serde_json::to_value(&e.activated()[0].targets).expect("targets");
     assert_eq!(
         sel[0]["selector"]["conditions"][0],
-        json!({"pred": "HAS_CARD_TYPE", "value": {"name": "Planeswalker"}})
+        json!({"pred": "HAS_CARD_TYPE", "value": {"name": "Luminary"}})
     );
 }
 

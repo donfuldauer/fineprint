@@ -136,7 +136,7 @@ pub enum ActivateStopReason {
     CostCalculation,
     /// The locked cost's mana part is unpayable (`PayStopReason::UnpayableCost`, CR 118.6).
     UnpayableCost,
-    /// Mana, Phyrexian life, a non-mana cost node or a payment method could not be paid in full
+    /// Mana, LifePaid life, a non-mana cost node or a payment method could not be paid in full
     /// (`PayStopReason::UnpayableMana`, CR 601.2h, 118.3).
     UnpayableMana,
     /// The combined loyalty cost is negative and exceeds the permanent's loyalty counters
@@ -1045,7 +1045,7 @@ fn pay_node<S: CostHost + PayState>(
             let component = CostBasis::from_mana_cost(Some(mana), None, &[], Vec::new())
                 .ok()
                 .and_then(|b| match b.mana {
-                    ManaPart::Payable(c) if b.phyrexian_life == 0 => Some(c),
+                    ManaPart::Payable(c) if b.life_payment == 0 => Some(c),
                     _ => None,
                 })
                 .ok_or(PayError::Unpayable)?;

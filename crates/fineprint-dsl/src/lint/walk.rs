@@ -348,7 +348,7 @@ impl<'a> AbilityFacts<'a> {
     }
 }
 
-/// Facts of one partner ability (`commanderEligibility.partnerAbilities[k]`).
+/// Facts of one partner ability (`leaderEligibility.partnerAbilities[k]`).
 #[derive(Debug)]
 pub(super) struct PartnerFacts<'a> {
     /// Index in `partnerAbilities`.
@@ -363,7 +363,7 @@ impl PartnerFacts<'_> {
     /// The partner ability's location.
     pub(super) fn location(&self) -> LintLocation {
         LintLocation::card(format!(
-            "commanderEligibility.partnerAbilities[{}]",
+            "leaderEligibility.partnerAbilities[{}]",
             self.index
         ))
     }
@@ -421,7 +421,7 @@ impl RawJson {
                 .map(|f| f.abilities.iter().map(Encoded::of).collect())
                 .collect(),
             partners: def
-                .commander_eligibility
+                .leader_eligibility
                 .iter()
                 .flat_map(|e| e.partner_abilities.iter())
                 .map(|p| Encoded::of(p.as_ability()))

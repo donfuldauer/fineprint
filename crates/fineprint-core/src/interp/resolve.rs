@@ -134,7 +134,7 @@ fn resolve_slots(
             Some(p) => push_player(env, &mut out, p),
             None => unresolved(&mut out),
         },
-        // CR 508.5: the player the source is attacking (or the controller of the planeswalker /
+        // CR 508.5: the player the source is attacking (or the controller of the luminary /
         // protector of the battle it is attacking); once the source is no longer attacking
         // (removed from combat, CR 506.4), the one it was attacking just before. The
         // environment retains that player; the interpreter does not check that the source is

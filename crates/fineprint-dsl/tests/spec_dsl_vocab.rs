@@ -60,7 +60,7 @@ fn req_sub_001_token_letters_and_names() {
             "Junk",
             "Lander",
             "Mutagen",
-            "Vibranium",
+            "Resonantite",
             "Heartwood"
         ]
     );
@@ -82,7 +82,7 @@ fn req_sub_001_token_characteristics() {
     assert_eq!((back.power, back.toughness), (Some(0), Some(0)));
     assert!(back.card_types.iter().any(|c| c == "Artifact"));
     assert!(back.card_types.iter().any(|c| c == "Creature"));
-    assert!(back.subtypes.iter().any(|s| s == "Phyrexian"));
+    assert!(back.subtypes.iter().any(|s| s == "Augmented"));
     assert!(inc.faces[0].card_types == ["Artifact"]);
     let heart = v.token("Heartwood").unwrap();
     assert_eq!(heart.faces[0].colors, ["red", "green"]);
@@ -106,18 +106,18 @@ fn req_sub_001_token_characteristics() {
     );
 }
 
-/// REQ-SUB-001, REQ-DSL-014: Empower Jace is a keyword action only, never a predefined token.
+/// REQ-SUB-001, REQ-DSL-014: Empower Ally is a keyword action only, never a predefined token.
 /// CR 701.71, CR 111.10
 #[test]
-fn req_sub_001_empower_jace_is_not_a_token() {
+fn req_sub_001_empower_ally_is_not_a_token() {
     let v = vocab();
-    let action = v.keyword_action("EMPOWER_JACE").expect("keyword action");
+    let action = v.keyword_action("EMPOWER_ALLY").expect("keyword action");
     assert_eq!(action.rule_ref, "701.71");
-    assert!(v.keyword_ability("EMPOWER_JACE").is_none());
+    assert!(v.keyword_ability("EMPOWER_ALLY").is_none());
     assert!(
         v.predefined_tokens
             .iter()
-            .all(|t| !t.rule_ref.starts_with("701.") && !t.name.contains("Jace"))
+            .all(|t| !t.rule_ref.starts_with("701.") && !t.name.contains("Ally"))
     );
 }
 
@@ -228,7 +228,7 @@ fn req_obj_001_types_and_subtypes() {
         [
             "Artifact",
             "Battle",
-            "Conspiracy",
+            "Intrigue",
             "Creature",
             "Dungeon",
             "Enchantment",
@@ -237,10 +237,10 @@ fn req_obj_001_types_and_subtypes() {
             "Land",
             "Phenomenon",
             "Plane",
-            "Planeswalker",
+            "Luminary",
             "Scheme",
             "Sorcery",
-            "Vanguard"
+            "Persona"
         ]
     );
     for s in ["Basic", "Legendary", "Snow", "World", "Ongoing"] {
@@ -249,16 +249,16 @@ fn req_obj_001_types_and_subtypes() {
     let creature: Vec<&str> = v.subtypes_of("Creature").collect();
     assert!(!creature.is_empty());
     assert_eq!(creature, v.subtypes_of("Kindred").collect::<Vec<_>>());
-    assert!(v.is_subtype_of("Creature", "Time Lord"));
+    assert!(v.is_subtype_of("Creature", "Time Keeper"));
     assert!(!v.is_subtype_of("Creature", "Time"));
     assert_eq!(
         v.subtypes_of("Instant").collect::<Vec<_>>(),
         v.subtypes_of("Sorcery").collect::<Vec<_>>()
     );
     assert!(v.subtypes_of("Instant").count() > 0);
-    assert!(v.is_subtype_of("Land", "Urza\u{2019}s"));
-    assert!(v.is_subtype_of("Plane", "The Abyss"));
-    for ct in ["Conspiracy", "Phenomenon", "Scheme", "Vanguard"] {
+    assert!(v.is_subtype_of("Land", "Inventor\u{2019}s"));
+    assert!(v.is_subtype_of("Plane", "Realm001"));
+    for ct in ["Intrigue", "Phenomenon", "Scheme", "Persona"] {
         assert_eq!(v.subtypes_of(ct).count(), 0, "{ct}");
     }
     let groups: Vec<(&str, &str)> = v
@@ -272,7 +272,7 @@ fn req_obj_001_types_and_subtypes() {
             ("artifact", "205.3g"),
             ("enchantment", "205.3h"),
             ("land", "205.3i"),
-            ("planeswalker", "205.3j"),
+            ("luminary", "205.3j"),
             ("spell", "205.3k"),
             ("creature", "205.3m"),
             ("planar", "205.3n"),

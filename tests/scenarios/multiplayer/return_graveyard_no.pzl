@@ -9,13 +9,13 @@
     "903.9a",
     "704.6d"
   ],
-  "format": "LIVE:commander",
+  "format": "LIVE:leader",
   "rulesBaseline": "test-baseline",
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.clear_board": "3f92833f28e78342e0f2ebcaa2ab646d7c67194fb0f5f1b1365de8ebb50db952",
-      "test.leader_2_2": "b3f9d63ec53716959efb61702136767bf1bf51cff8cad2e19c7c0cf149fb04f3"
+      "test.clear_board": "bec879a5e475cff74c03d67fcb6f45bcb493613ff7c6ce783af70da6697dd578",
+      "test.leader_2_2": "c372c10795b76a52f4920a7bb26e0d41e5b44cee51ebda558c5fe0893685faec"
     }
   },
   "prngSeed": 130,
@@ -49,7 +49,7 @@
       "owner": "p3",
       "controller": "p2",
       "designations": {
-        "commander": true
+        "leader": true
       }
     }
   ],

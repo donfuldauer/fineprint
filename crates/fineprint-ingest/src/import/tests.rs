@@ -24,7 +24,7 @@ use super::fetch::{run_capped, run_capped_to_file};
 use super::json_array::{ArrayError, parse_elements, split_array, validate_array};
 use super::mtgjson::{cross_check, parse_atomic};
 use super::normalize::{
-    import_oracle_cards, import_rulings, normalize_card, oracle_text_hash, split_type_line,
+    import_oracle_cards, import_rulings, normalize_card, rules_text_hash, split_type_line,
 };
 use super::recompute::{
     cmc_matches, color_identity, cost_colors, cost_mana_value, face_colors, letters_mask,
@@ -76,8 +76,8 @@ fn symbol_tables() {
         (S::Variable(Variable::Z), 0, 0),
         (S::Hybrid(Color::White, Color::Blue), 1, 3),
         (S::GenericHybrid(2, Color::Black), 2, 4),
-        (S::Phyrexian(Color::Green), 1, 16),
-        (S::HybridPhyrexian(Color::Red, Color::White), 1, 9),
+        (S::LifePaid(Color::Green), 1, 16),
+        (S::HybridLifePaid(Color::Red, Color::White), 1, 9),
     ];
     for (s, mv, bits) in cases {
         assert_eq!(symbol_mana_value(s), mv, "{s:?}");
@@ -171,7 +171,7 @@ fn letters_and_cmc() {
     assert!(!cmc_matches(4.0, u64::MAX));
 }
 
-/// REQ-ING-002: the type-line split and the Oracle text hash.
+/// REQ-ING-002: the type-line split and the Rules text hash.
 #[test]
 fn type_line_and_hash() {
     let (s, t, sub) = split_type_line("World Elite Host Ongoing Test \u{2014} A \u{2014} B");
@@ -181,12 +181,12 @@ fn type_line_and_hash() {
     let (s, t, sub) = split_type_line("");
     assert!(s.is_empty() && t.is_empty() && sub.is_empty());
     assert_eq!(
-        oracle_text_hash(&[]),
+        rules_text_hash(&[]),
         fineprint_base::hash::sha256(b"").to_hex()
     );
 }
 
-/// REQ-ING-001: the oracle_id shape.
+/// REQ-ING-001: the source_id shape.
 #[test]
 fn uuid_shape() {
     assert!(is_uuid_shape("0123abcd-0000-4000-8000-00000000000f"));

@@ -442,7 +442,7 @@ pub fn basis_of(items: &[CostAST]) -> CostBasis {
     }
     CostBasis {
         mana: ManaPart::Payable(mana),
-        phyrexian_life: 0,
+        life_payment: 0,
         other,
     }
 }

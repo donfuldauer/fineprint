@@ -541,7 +541,7 @@ pub const KIND_IDS: [&str; 13] = [
     "COMPANION",
     "FORETELL",
     "ROLL_PLANAR_DIE",
-    "TURN_CONSPIRACY_FACE_UP",
+    "TURN_INTRIGUE_FACE_UP",
     "PLOT",
     "UNLOCK",
     "UNLOCK_LEFT",

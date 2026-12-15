@@ -524,7 +524,7 @@ fn player(n: u64) -> SbaSubject {
 
 // REQ-SBA-001, SRS 9: one entry per rule CR 704.5a-704.5t and CR 704.5v-704.5aa (no 704.5l, no
 // 704.5o, no 704.5u), in order, with id, crRef, action and variant gate; CR 704.5c is inactive in
-// Two-Headed Giant games, every other entry (CR 704.5a, CR 704.5j-704.5t and CR 704.5v-704.5aa
+// Paired Teams games, every other entry (CR 704.5a, CR 704.5j-704.5t and CR 704.5v-704.5aa
 // included) is active.
 #[test]
 fn registry_shape() {
@@ -542,7 +542,7 @@ fn registry_shape() {
         assert_eq!(entry.cr_ref, format!("CR {}", entry.id));
         assert!(entry.active_in(GameVariant::Standard));
         assert_eq!(
-            entry.active_in(GameVariant::TwoHeadedGiant),
+            entry.active_in(GameVariant::PairedTeams),
             entry.id != "704.5c"
         );
         assert_eq!(r.get(entry.id).unwrap().id, entry.id);
@@ -550,7 +550,7 @@ fn registry_shape() {
     }
     assert_eq!(
         r.get("704.5c").unwrap().gate,
-        VariantGate::Except(GameVariant::TwoHeadedGiant)
+        VariantGate::Except(GameVariant::PairedTeams)
     );
     assert_eq!(r.get("704.5a").unwrap().gate, VariantGate::All);
     let actions: Vec<SbaAction> = r.entries().iter().map(|e| e.action).collect();
@@ -631,8 +631,8 @@ fn default_environment_answers() {
     stored.spell_copies.insert(o);
     stored.card_copies.insert(o);
     stored.exempt.insert(o);
-    stored.variant = GameVariant::TwoHeadedGiant;
-    assert_eq!(stored.variant(), GameVariant::TwoHeadedGiant);
+    stored.variant = GameVariant::PairedTeams;
+    assert_eq!(stored.variant(), GameVariant::PairedTeams);
     assert!(stored.is_spell_copy(o) && stored.is_card_copy(o) && stored.exempt_from_copy_sba(o));
     assert_eq!(stored.deathtouch_damaged(), BTreeSet::from([o]));
     stored.clear_deathtouch_damaged();
@@ -698,7 +698,7 @@ fn sba_704_5b_empty_library_draw() {
     assert!(w.events.empty_library_draws().is_empty());
 }
 
-// REQ-SBA-001, CR 704.5c: ten poison counters lose, nine do not; ignored in Two-Headed Giant.
+// REQ-SBA-001, CR 704.5c: ten poison counters lose, nine do not; ignored in Paired Teams.
 #[test]
 fn sba_704_5c_poison() {
     let mut w = World::new();
@@ -706,11 +706,11 @@ fn sba_704_5c_poison() {
     w.set_poison(2, 9);
     assert_eq!(w.found(player(1)), ["704.5c"]);
     assert!(w.found(player(2)).is_empty());
-    w.env.variant = GameVariant::TwoHeadedGiant;
+    w.env.variant = GameVariant::PairedTeams;
     assert!(w.check().is_empty());
     let out = pass(&mut w);
     assert!(!out.performed && !w.lost(1));
-    // CR 704.5a is not ignored in Two-Headed Giant.
+    // CR 704.5a is not ignored in Paired Teams.
     w.set_life(2, 0);
     assert_eq!(w.found(player(2)), ["704.5a"]);
     w.env.variant = GameVariant::Standard;
@@ -890,7 +890,7 @@ fn sba_704_5h_deathtouch() {
     assert!(w.zones.object(unhit).is_some());
 }
 
-// REQ-SBA-001, CR 704.5i, CR 306.5c: a planeswalker with no loyalty counters is put into the
+// REQ-SBA-001, CR 704.5i, CR 306.5c: a luminary with no loyalty counters is put into the
 // graveyard; with 3 it is not; other permanents are unaffected.
 #[test]
 fn sba_704_5i_loyalty() {
@@ -898,12 +898,12 @@ fn sba_704_5i_loyalty() {
     let empty = w.create(
         1,
         ZoneKind::Battlefield,
-        noncreature("test.walker_0", "Planeswalker"),
+        noncreature("test.luminary_0", "Luminary"),
     );
     let loyal = w.create(
         1,
         ZoneKind::Battlefield,
-        noncreature("test.walker_3", "Planeswalker"),
+        noncreature("test.luminary_3", "Luminary"),
     );
     w.counters(loyal, "loyalty", 3);
     let artifact = w.create(
@@ -915,7 +915,7 @@ fn sba_704_5i_loyalty() {
     w.create(
         1,
         ZoneKind::Graveyard,
-        noncreature("test.walker_gy", "Planeswalker"),
+        noncreature("test.luminary_gy", "Luminary"),
     );
     let findings = w.check();
     assert_eq!(
@@ -1014,7 +1014,7 @@ fn multi_permanent_board_each_evaluated() {
 // ---------------------------------------------------------------------------------------------
 
 /// The scenario of several SBAs at once, objects created in the given order of kinds.
-/// Returns the world and (zero-toughness card, lethal card, walker card).
+/// Returns the world and (zero-toughness card, lethal card, luminary card).
 fn several(order: &[u8]) -> (World, [CardId; 3]) {
     let mut w = World::new();
     let mut cards = [CardId::new(0); 3];
@@ -1035,7 +1035,7 @@ fn several(order: &[u8]) -> (World, [CardId; 3]) {
                 let c = w.create(
                     2,
                     ZoneKind::Battlefield,
-                    noncreature("test.walker_0", "Planeswalker"),
+                    noncreature("test.luminary_0", "Luminary"),
                 );
                 cards[2] = w.card_of(c);
             }
@@ -1050,7 +1050,7 @@ fn several(order: &[u8]) -> (World, [CardId; 3]) {
 }
 
 // REQ-SBA-001, CR 704.3, CR 704.8: a 0-toughness creature, a lethal-damage creature, a
-// 0-loyalty planeswalker, a token in the graveyard and a 0-life player are handled in ONE pass:
+// 0-loyalty luminary, a token in the graveyard and a 0-life player are handled in ONE pass:
 // one outcome, the moves in ONE executed batch, LKI of every dying permanent from before the pass
 // (the +1/+1 counter of the creature killed by -1/-1 counters is in its LKI). The same creature
 // is also a CR 704.5q finding: although it moves, its counter removal (N = 1 of each) is in the
@@ -1075,7 +1075,7 @@ fn several_sbas_are_one_event() {
     let (moves, removals) = batch_shape(&out);
     assert_eq!(moves.len(), 3);
     // CR 701.8b (#209 FP-155): the lethal-damage creature (CR 704.5g) is destroyed, cause
-    // `StateBasedDestroy`; the 0-toughness creature (CR 704.5f) and the 0-loyalty planeswalker
+    // `StateBasedDestroy`; the 0-toughness creature (CR 704.5f) and the 0-loyalty luminary
     // (CR 704.5i) are put into the graveyard, cause `StateBasedAction`.
     for &(o, cause) in &moves {
         let card = w.lki.get(o).expect("LKI of a moved permanent").card();
@@ -1453,14 +1453,14 @@ fn phased_out_704_5h_deathtouch() {
     );
 }
 
-// REQ-SBA-001, CR 702.26b, CR 704.5i: a phased-out planeswalker with 0 loyalty is not checked.
+// REQ-SBA-001, CR 702.26b, CR 704.5i: a phased-out luminary with 0 loyalty is not checked.
 #[test]
 fn phased_out_704_5i_loyalty() {
     let mut w = World::new();
     let pw = w.create(
         1,
         ZoneKind::Battlefield,
-        noncreature("test.walker_0", "Planeswalker"),
+        noncreature("test.luminary_0", "Luminary"),
     );
     w.phase(pw, true);
     assert!(w.check().is_empty());
@@ -3283,11 +3283,11 @@ const NEW_ENTRIES: [&str; 9] = [
     "704.5j", "704.5k", "704.5m", "704.5n", "704.5p", "704.5q", "704.5r", "704.5s", "704.5t",
 ];
 
-// REQ-SBA-001, CR 704.3, CR 704.6: every new entry is active in Two-Headed Giant games, and the
+// REQ-SBA-001, CR 704.3, CR 704.6: every new entry is active in Paired Teams games, and the
 // old and new entries are found together and performed in ONE pass with ONE batch.
 #[test]
-fn new_entries_one_pass_and_two_headed_giant() {
-    for variant in [GameVariant::Standard, GameVariant::TwoHeadedGiant] {
+fn new_entries_one_pass_and_paired_teams() {
+    for variant in [GameVariant::Standard, GameVariant::PairedTeams] {
         let (mut w, [l1, l2]) = new_entries_board();
         w.env.variant = variant;
         let entries: BTreeSet<&str> = w.check().into_iter().map(|f| f.entry_id).collect();
@@ -6727,7 +6727,7 @@ fn destroyed_kinds(out: &SbaOutcome) -> BTreeMap<ObjectId, bool> {
 // REQ-SBA-001, REQ-EVENT-001, CR 701.8b, CR 704.5g, CR 704.5h, CR 704.5f, CR 704.5i: a
 // creature with lethal damage (704.5g) and one with deathtouch damage (704.5h) move with cause
 // `StateBasedDestroy` and their trigger events carry `Destroyed`; a 0-toughness creature
-// (704.5f) and a 0-loyalty planeswalker (704.5i) move with `StateBasedAction` and carry no
+// (704.5f) and a 0-loyalty luminary (704.5i) move with `StateBasedAction` and carry no
 // `Destroyed`. All four moves are in the one SBA batch.
 #[test]
 fn req_sba_001_cr_701_8b_destroy_findings_move_as_state_based_destroy() {
@@ -6738,15 +6738,15 @@ fn req_sba_001_cr_701_8b_destroy_findings_move_as_state_based_destroy() {
     w.damage(touched, 1);
     w.env.deathtouch = BTreeSet::from([touched]);
     let zero = w.creature(2, 0);
-    let walker = w.create(
+    let luminary = w.create(
         2,
         ZoneKind::Battlefield,
-        noncreature("test.walker_0", "Planeswalker"),
+        noncreature("test.luminary_0", "Luminary"),
     );
     assert_eq!(w.found(obj(lethal)), ["704.5g"]);
     assert_eq!(w.found(obj(touched)), ["704.5h"]);
     assert_eq!(w.found(obj(zero)), ["704.5f"]);
-    assert_eq!(w.found(obj(walker)), ["704.5i"]);
+    assert_eq!(w.found(obj(luminary)), ["704.5i"]);
     let out = pass(&mut w);
     assert_eq!(out.executed.len(), 1);
     assert_eq!(
@@ -6755,7 +6755,7 @@ fn req_sba_001_cr_701_8b_destroy_findings_move_as_state_based_destroy() {
             (lethal, ZoneChangeCause::StateBasedDestroy),
             (touched, ZoneChangeCause::StateBasedDestroy),
             (zero, ZoneChangeCause::StateBasedAction),
-            (walker, ZoneChangeCause::StateBasedAction),
+            (luminary, ZoneChangeCause::StateBasedAction),
         ]
     );
     assert_eq!(
@@ -6764,10 +6764,10 @@ fn req_sba_001_cr_701_8b_destroy_findings_move_as_state_based_destroy() {
             (lethal, true),
             (touched, true),
             (zero, false),
-            (walker, false)
+            (luminary, false)
         ])
     );
-    for o in [lethal, touched, zero, walker] {
+    for o in [lethal, touched, zero, luminary] {
         assert!(w.zones.object(o).is_none());
     }
 }

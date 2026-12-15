@@ -52,7 +52,7 @@ fn load(files: &[Value]) -> Result<Overrides, String> {
 }
 
 fn full(d: &CardDefinitionDSL) -> Value {
-    json!({"oracle_id":ID,"oracleTextHash":d.source.oracle_text_hash,"definition":d,"overrideSource":"client"})
+    json!({"sourceId":ID,"rulesTextHash":d.source.rules_text_hash,"definition":d,"overrideSource":"client"})
 }
 
 // REQ-ING-012. All seven fields are independently framed, normalized and ordered.
@@ -65,7 +65,7 @@ fn every_characteristic_changes_the_correct_face() {
         let mut changed = pair.clone();
         let f = &mut changed[1];
         match i {
-            0 => f.oracle_text = Some("Other".into()),
+            0 => f.rules_text = Some("Other".into()),
             1 => f.subtypes.push("Test".into()),
             2 => f.mana_cost_text = Some("{3}".into()),
             3 => f.power = Some("1".into()),
@@ -75,12 +75,12 @@ fn every_characteristic_changes_the_correct_face() {
         }
         assert_eq!(face_hash(&changed[0]), face_hash(&face));
         assert_ne!(face_hash(&changed[1]), face_hash(&other));
-        assert_ne!(oracle_text_hash(&changed), oracle_text_hash(&pair));
+        assert_ne!(rules_text_hash(&changed), rules_text_hash(&pair));
     }
-    assert_ne!(oracle_text_hash(&pair), oracle_text_hash(&[other, face]));
+    assert_ne!(rules_text_hash(&pair), rules_text_hash(&[other, face]));
     assert_eq!(
-        record("Flying\r\nHaste").oracle_text_hash,
-        record("Flying\nHaste").oracle_text_hash
+        record("Flying\r\nHaste").rules_text_hash,
+        record("Flying\nHaste").rules_text_hash
     );
 }
 
@@ -101,7 +101,7 @@ fn stale_and_forged() {
     assert_eq!(d.source.verified_by, None);
     assert_eq!(d.support_status, SupportStatus::AutoParsed);
     let mut changed = record("Flying");
-    changed.oracle_text_hash = input.oracle_text_hash.clone();
+    changed.rules_text_hash = input.rules_text_hash.clone();
     for source in [&files, &Overrides::default()] {
         let stale = run(&changed, source, &accepted);
         assert_eq!(
@@ -111,7 +111,7 @@ fn stale_and_forged() {
         );
         assert!(stale.changes[ID].stale_override);
         assert!(stale.issues[ID][0].contains("stale override"));
-        assert_eq!(stale.changes[ID].fields, ["faces[0].oracle_text"]);
+        assert_eq!(stale.changes[ID].fields, ["faces[0].rules_text"]);
     }
     let fresh = run(&changed, &Overrides::default(), &base);
     assert!(!fresh.changes[ID].stale_override);
@@ -136,7 +136,7 @@ fn patch_and_residue() {
     let base = initial(&r);
     let abilities = &base.definitions[ID].faces[0].abilities;
     let a = abilities[0].base();
-    let mut patch = json!({"oracle_id":ID,"oracleTextHash":r.oracle_text_hash,"ability":abilities[0],"abilityId":a.ability_id});
+    let mut patch = json!({"sourceId":ID,"rulesTextHash":r.rules_text_hash,"ability":abilities[0],"abilityId":a.ability_id});
     for i in 0..2 {
         if i == 1 {
             patch.as_object_mut().unwrap().remove("abilityId");
@@ -159,7 +159,7 @@ fn patch_and_residue() {
         SupportStatus::Partial,
         "{partial:?}"
     );
-    patch["oracleTextHash"] = json!(unknown.oracle_text_hash);
+    patch["rulesTextHash"] = json!(unknown.rules_text_hash);
     let fixed = run(&unknown, &load(&[patch.clone()]).unwrap(), &partial);
     assert_eq!(
         fixed.definitions[ID].support_status,
@@ -179,7 +179,7 @@ fn tests_must_run() {
     let r = record("");
     let base = initial(&r);
     let d = &base.definitions[ID];
-    let mut submission = json!({"oracle_id":ID,"oracleTextHash":r.oracle_text_hash,"tests":[{
+    let mut submission = json!({"sourceId":ID,"rulesTextHash":r.rules_text_hash,"tests":[{
         "pzlVersion":1,"title":"subject characteristics","requirements":["REQ-ING-010"],"cr":[],
         "format":"testformat","rulesBaseline":fineprint_core::format::RULES_BASELINE,
         "cardDatabase":{"version":"1","definitionHashes":{(ID):d.definition_hash}},
@@ -236,8 +236,8 @@ fn directory_errors() {
     for invalid in [
         json!("garbage"),
         json!(null),
-        json!({"oracle_id":"bad","oracleTextHash":"no"}),
-        json!({"oracle_id":ID,"oracleTextHash":r.oracle_text_hash,"tests":[null]}),
+        json!({"sourceId":"bad","rulesTextHash":"no"}),
+        json!({"sourceId":ID,"rulesTextHash":r.rules_text_hash,"tests":[null]}),
         json!("a".repeat(4 * 1024 * 1024 + 1)),
     ] {
         assert!(load(&[invalid]).is_err());
@@ -257,7 +257,7 @@ fn stale_span_and_unknown_keyword() {
     let input = record("Flying");
     let base = initial(&input);
     let ability = &base.definitions[ID].faces[0].abilities[0];
-    let patch = json!({"oracle_id":ID,"oracleTextHash":input.oracle_text_hash,"ability":ability,"face":0,"textSpan":ability.base().text_span});
+    let patch = json!({"sourceId":ID,"rulesTextHash":input.rules_text_hash,"ability":ability,"face":0,"textSpan":ability.base().text_span});
     let changed = record("Haste");
     let result = run(&changed, &load(&[patch]).unwrap(), &base);
     assert_eq!(
@@ -290,7 +290,7 @@ fn keys_and_selectors_are_unambiguous() {
     let r = record("Flying, haste");
     let d = &initial(&r).definitions[ID];
     let a = &d.faces[0].abilities[0];
-    let mut entry = json!({"oracle_id":ID,"oracleTextHash":r.oracle_text_hash,"ability":a,"face":0,"textSpan":a.base().text_span});
+    let mut entry = json!({"sourceId":ID,"rulesTextHash":r.rules_text_hash,"ability":a,"face":0,"textSpan":a.base().text_span});
     let rejected = run(&r, &load(&[entry.clone()]).unwrap(), &Build::default());
     assert!(rejected.issues[ID][0].contains("ambiguous"));
     entry["textSpan"] = json!([8, 2]);

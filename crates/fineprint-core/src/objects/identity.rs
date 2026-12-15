@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-//! Color identity for Commander (REQ-OBJ-001, CR 903.4).
+//! Color identity for Leader (REQ-OBJ-001, CR 903.4).
 
 use fineprint_dsl::card::ColorBitmask;
 use fineprint_dsl::mana::{ManaCostDSL, ManaSymbol};

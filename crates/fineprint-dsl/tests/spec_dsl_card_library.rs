@@ -41,8 +41,8 @@ const G: u8 = 16;
 /// Hand-written expectations: (cardDefId, mana value, face colors, color identity), first face (the modal back is checked separately).
 /// Lands have no cost and no color; a colored mana land's identity is its produced color.
 const EXPECTED: [(&str, u32, u8, u8); 154] = [
-    ("test.oath129_leader", 0, 0, 0),
-    ("test.oath129_signature", 0, 0, 0),
+    ("test.spell_leader129_leader", 0, 0, 0),
+    ("test.spell_leader129_signature", 0, 0, 0),
     ("test.proof_learn", 1, 0, 0),
     ("test.proof_replicate", 1, 0, 0),
     ("test.proof_soulbond", 1, 0, 0),
@@ -74,9 +74,9 @@ const EXPECTED: [(&str, u32, u8, u8); 154] = [
     ("test.digital_seek", 0, 0, 0),
     ("test.digital_draft", 0, 0, 0),
     ("test.subgame_after", 0, 0, 0),
-    ("test.vanguard_bonus", 0, 0, 0),
-    ("test.vanguard_offset", 0, 0, 0),
-    ("test.conspiracy_bonus", 0, 0, 0),
+    ("test.persona_bonus", 0, 0, 0),
+    ("test.persona_offset", 0, 0, 0),
+    ("test.intrigue_bonus", 0, 0, 0),
     ("test.sector_guide", 0, 0, 0),
     ("test.visit_every_roll", 0, 0, 0),
     ("test.payment_bestow", 2, 0, 0),
@@ -102,7 +102,7 @@ const EXPECTED: [(&str, u32, u8, u8); 154] = [
     ("test.sba_role", 2, 0, 0),
     ("test.sba_saga", 2, 0, 0),
     ("test.sba_speed", 2, 0, 0),
-    ("test.sba_walker", 2, 0, 0),
+    ("test.sba_luminary", 2, 0, 0),
     ("test.sba_world", 2, 0, 0),
     ("test.second_hit", 2, 0, 0),
     ("test.combat_flanker", 2, 0, 0),
@@ -113,7 +113,7 @@ const EXPECTED: [(&str, u32, u8, u8); 154] = [
     ("test.toll", 2, 0, 0),
     ("test.twin_hit", 2, 0, 0),
     ("test.two_blockers", 2, 0, 0),
-    ("test.walker_trample", 2, 0, 0),
+    ("test.luminary_trample", 2, 0, 0),
     ("test.wide_blocker", 2, 0, 0),
     ("test.minimum_three", 2, 0, 0),
     ("test.protected_unit", 2, 0, 0),
@@ -350,8 +350,8 @@ fn req_nfr_004_naming_convention() {
 #[test]
 fn req_nfr_004_no_card_data_members() {
     const FORBIDDEN: [&str; 5] = [
-        "oracle_text",
-        "oracleText",
+        "rules_text",
+        "rulesText",
         "flavor_text",
         "artist",
         "image_uris",
@@ -359,7 +359,7 @@ fn req_nfr_004_no_card_data_members() {
     for path in card_library::library_paths() {
         let text = std::fs::read_to_string(&path).expect("read card file");
         for word in FORBIDDEN {
-            // Quoted, so the allowed member `oracleTextHash` does not match `oracleText`.
+            // Quoted, so the allowed member `rulesTextHash` does not match `rulesText`.
             assert!(
                 !text.contains(&format!("\"{word}\"")),
                 "{}: contains forbidden member name {word}",

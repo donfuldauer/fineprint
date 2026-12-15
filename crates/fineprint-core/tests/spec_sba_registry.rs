@@ -54,7 +54,7 @@ fn req_sba_001_registry_get() {
     }
 }
 
-// REQ-SBA-001, CR 704.5c, 704.6b: 704.5c is ignored in Two-Headed Giant and active in a
+// REQ-SBA-001, CR 704.5c, 704.6b: 704.5c is ignored in Paired Teams and active in a
 // standard game; every other entry (704.5a included) is active in both.
 #[test]
 fn req_sba_001_registry_active_in_variant_gate() {
@@ -66,16 +66,16 @@ fn req_sba_001_registry_active_in_variant_gate() {
             e.id
         );
         assert_eq!(
-            e.active_in(GameVariant::TwoHeadedGiant),
+            e.active_in(GameVariant::PairedTeams),
             e.id != "704.5c",
-            "{} in Two-Headed Giant",
+            "{} in Paired Teams",
             e.id
         );
     }
     assert!(
         r.get("704.5a")
             .expect("present")
-            .active_in(GameVariant::TwoHeadedGiant)
+            .active_in(GameVariant::PairedTeams)
     );
 }
 
@@ -92,7 +92,7 @@ fn req_sba_001_registry_standard_is_deterministic() {
                     e.id,
                     e.cr_ref,
                     e.active_in(GameVariant::Standard),
-                    e.active_in(GameVariant::TwoHeadedGiant),
+                    e.active_in(GameVariant::PairedTeams),
                 )
             })
             .collect()
@@ -118,8 +118,8 @@ fn req_sba_001_registry_new_entries_actions_and_gate() {
         assert_eq!(e.cr_ref, format!("CR {id}"));
         assert!(e.active_in(GameVariant::Standard), "{id} in Standard");
         assert!(
-            e.active_in(GameVariant::TwoHeadedGiant),
-            "{id} in Two-Headed Giant"
+            e.active_in(GameVariant::PairedTeams),
+            "{id} in Paired Teams"
         );
         let ok = match id {
             "704.5j" => matches!(e.action, SbaAction::LegendChoice),
@@ -156,8 +156,8 @@ fn req_sba_001_704_5v_to_704_5aa_registry_entries() {
         assert_eq!(e.gate, VariantGate::All, "{id} gate");
         assert!(e.active_in(GameVariant::Standard), "{id} in Standard");
         assert!(
-            e.active_in(GameVariant::TwoHeadedGiant),
-            "{id} in Two-Headed Giant"
+            e.active_in(GameVariant::PairedTeams),
+            "{id} in Paired Teams"
         );
         let ok = match id {
             "704.5v" | "704.5w" | "704.5z" => matches!(e.action, SbaAction::PutIntoGraveyard),

@@ -4,7 +4,7 @@
 
 //! Tests for keyword family ext_d (REQ-DSL-014; REQ-DOC-001 for the CR citations): the keyword
 //! macros of CR 702.137 to 702.171. Per macro: registration against the interface table (id,
-//! CR heading name and rule, cr_rules present in `cr-cache/rules.txt`, params, multiplicity),
+//! vocabulary name and CR heading, cr_rules present in `cr-cache/rules.txt`, params, multiplicity),
 //! the expansion shape, the parameter errors and the multiplicity of two equal instances. Then
 //! the family surface and seeded property tests (determinism, no panic on hostile params).
 //! Synthetic data only (R5: no card data).
@@ -33,7 +33,7 @@ const CARD: &str = "test.ext_d_2_2";
 struct Row {
     /// The vocab id.
     id: &'static str,
-    /// The CR heading name.
+    /// The vocabulary name.
     name: &'static str,
     /// The CR heading rule.
     cr_ref: &'static str,
@@ -56,6 +56,15 @@ const IND: Multiplicity = Multiplicity::Independent;
 
 /// The interface table of the brief, in ascending id order.
 const TABLE: &[Row] = &[
+    Row {
+        id: "ARM_REINFORCEMENTS",
+        name: "Arm Reinforcements",
+        cr_ref: "702.163",
+        cr_rules: &["702.163a"],
+        params: &[],
+        multiplicity: IND,
+        kinds: &["TRIGGERED"],
+    },
     Row {
         id: "BACKUP",
         name: "Backup",
@@ -89,15 +98,6 @@ const TABLE: &[Row] = &[
         cr_ref: "702.139",
         cr_rules: &["702.139a", "702.139b"],
         params: &[("condition", ParamKind::Name, true)],
-        multiplicity: IND,
-        kinds: &[],
-    },
-    Row {
-        id: "COMPLEATED",
-        name: "Compleated",
-        cr_ref: "702.150",
-        cr_rules: &["702.150a"],
-        params: &[],
         multiplicity: IND,
         kinds: &[],
     },
@@ -167,15 +167,6 @@ const TABLE: &[Row] = &[
         kinds: &["STATIC", "TRIGGERED"],
     },
     Row {
-        id: "FOR_MIRRODIN",
-        name: "For Mirrodin!",
-        cr_ref: "702.163",
-        cr_rules: &["702.163a"],
-        params: &[],
-        multiplicity: IND,
-        kinds: &["TRIGGERED"],
-    },
-    Row {
         id: "LIVING_METAL",
         name: "Living Metal",
         cr_ref: "702.161",
@@ -241,6 +232,15 @@ const TABLE: &[Row] = &[
         params: &[C],
         multiplicity: IND,
         kinds: &["ACTIVATED"],
+    },
+    Row {
+        id: "REMADE",
+        name: "Remade",
+        cr_ref: "702.150",
+        cr_rules: &["702.150a"],
+        params: &[],
+        multiplicity: IND,
+        kinds: &[],
     },
     Row {
         id: "SADDLE",
@@ -498,9 +498,29 @@ fn contract(id: &str) {
                     "{id}: {r} is not in cr-cache/rules.txt"
                 );
             }
-            let heading = format!("{}. {}", m.cr_ref, m.name);
+            // Pin the complete source heading where the vocabulary uses a distinct name.
+            // The interface table above independently checks the exported name.
+            let source_digest = match id {
+                "REMADE" => {
+                    Some("8b1bed816e1f560479221a391f08a314f59ac79b65aa105b9f09dff663be89c8")
+                }
+                "ARM_REINFORCEMENTS" => {
+                    Some("79d84bdbaa6ea852a10327250eed6e7a2d6aaa81af022469671e8f4d03061bb7")
+                }
+                _ => None,
+            };
+            let prefix = format!("{}. ", m.cr_ref);
+            let heading = format!("{prefix}{}", m.name);
             assert!(
-                text.lines().any(|l| l.trim_end() == heading),
+                text.lines().map(str::trim_end).any(|line| {
+                    line.starts_with(&prefix)
+                        && match source_digest {
+                            Some(pin) => {
+                                fineprint_base::hash::sha256(line.as_bytes()).to_hex() == pin
+                            }
+                            None => line == heading,
+                        }
+                }),
                 "{id}: heading {heading:?}"
             );
         }
@@ -600,7 +620,7 @@ contract_tests! {
     req_dsl_014_boast_contract => "BOAST";
     req_dsl_014_cleave_contract => "CLEAVE";
     req_dsl_014_companion_contract => "COMPANION";
-    req_dsl_014_compleated_contract => "COMPLEATED";
+    req_dsl_014_remade_contract => "REMADE";
     req_dsl_014_craft_contract => "CRAFT";
     req_dsl_014_daybound_and_nightbound_contract => "DAYBOUND_AND_NIGHTBOUND";
     req_dsl_014_decayed_contract => "DECAYED";
@@ -608,7 +628,7 @@ contract_tests! {
     req_dsl_014_disguise_contract => "DISGUISE";
     req_dsl_014_encore_contract => "ENCORE";
     req_dsl_014_enlist_contract => "ENLIST";
-    req_dsl_014_for_mirrodin_contract => "FOR_MIRRODIN";
+    req_dsl_014_arm_reinforcements_contract => "ARM_REINFORCEMENTS";
     req_dsl_014_living_metal_contract => "LIVING_METAL";
     req_dsl_014_more_than_meets_the_eye_contract => "MORE_THAN_MEETS_THE_EYE";
     req_dsl_014_mutate_contract => "MUTATE";
@@ -875,20 +895,17 @@ fn req_dsl_014_cleave_expansion() {
     );
 }
 
-/// REQ-DSL-014; CR 702.150a: a REPLACEMENT on entering, when Phyrexian mana was paid with life,
+/// REQ-DSL-014; CR 702.150a: a REPLACEMENT on entering, when LifePaid mana was paid with life,
 /// reducing the loyalty counters by two per symbol.
 #[test]
-fn req_dsl_014_compleated_expansion() {
-    let e = ex("COMPLEATED", Value::Null);
+fn req_dsl_014_remade_expansion() {
+    let e = ex("REMADE", Value::Null);
     assert_eq!(kinds(&e), ["REPLACEMENT"]);
     let w = wire(&e, 0);
     assert_eq!(w["match"]["event"], "ENTERS");
     assert_eq!(w["replaceWith"][0]["set"]["counterKind"], "loyalty");
     assert_eq!(w["replaceWith"][0]["set"]["counterReductionPerSymbol"], 2);
-    assert_eq!(
-        w["condition"]["lhs"],
-        json!({"MEMORY": "phyrexianLifePaid"})
-    );
+    assert_eq!(w["condition"]["lhs"], json!({"MEMORY": "lifePayment"}));
 }
 
 /// REQ-DSL-014; CR 702.151a, 702.151b: attach (sorcery, another target creature you control),
@@ -1060,8 +1077,8 @@ fn req_dsl_014_more_than_meets_the_eye_expansion() {
 /// REQ-DSL-014; CR 702.163a: an entering trigger creating a 2/2 red Rebel creature token, then
 /// attaching this Equipment to it.
 #[test]
-fn req_dsl_014_for_mirrodin_expansion() {
-    let e = ex("FOR_MIRRODIN", Value::Null);
+fn req_dsl_014_arm_reinforcements_expansion() {
+    let e = ex("ARM_REINFORCEMENTS", Value::Null);
     assert_eq!(kinds(&e), ["TRIGGERED"]);
     let w = wire(&e, 0);
     assert_eq!(w["trigger"]["event"]["kind"], "ENTERS");
@@ -1079,7 +1096,7 @@ fn req_dsl_014_for_mirrodin_expansion() {
     assert_eq!(w["effect"][1]["op"], "ATTACH");
     assert_eq!(
         w["effect"][1]["to"],
-        json!({"ref": "REMEMBERED", "key": "forMirrodin.token"})
+        json!({"ref": "REMEMBERED", "key": "armReinforcements.token"})
     );
 }
 

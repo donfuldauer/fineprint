@@ -802,7 +802,7 @@ summary:hover {
 .multi .hud {
   flex-wrap: wrap;
 }
-.commanders {
+.leaders {
   color: var(--gold);
 }
 @media (max-width: 720px) {

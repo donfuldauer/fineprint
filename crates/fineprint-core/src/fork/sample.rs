@@ -50,7 +50,7 @@ pub(super) fn determinize(
     // 1. Classify.
     // Mirror the view projection without granting the viewer permanent knowledge.
     let subjects = control.viewing_players(viewer);
-    let partner = crate::format::thg::partner(&parent.game, viewer);
+    let partner = crate::format::paired::partner(&parent.game, viewer);
     let mut hidden = classify(parent, &subjects, partner)?;
     // Linked slots consume one copy from this game's pool. They remain
     // unknown for LKI and digital-state cleanup, and confer no knowledge.

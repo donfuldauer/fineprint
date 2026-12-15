@@ -2,7 +2,7 @@
   "cardDefId": "test.split_hall",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.split_hall",
@@ -76,10 +76,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "15a5fa3145d50d975bbb9a1a9e37c84adfde27c0aeb7e4d821046a1afe91351b"
+  "definitionHash": "fd5f80ca85f17bb8f644f55a5a1d6c4c9c356f5f9acea7ec01e1e58ebad729b5"
 }

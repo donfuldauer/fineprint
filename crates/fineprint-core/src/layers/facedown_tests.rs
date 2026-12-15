@@ -273,7 +273,7 @@ fn normal(tag: &str, mana_cost: &str, pt: (i64, i64), subtype: &str) -> CardDefi
         dsl_version: DSL_VERSION.to_owned(),
         definition_hash: String::new(),
         source: ProvenanceDSL {
-            oracle_text_hash: "0".repeat(64),
+            rules_text_hash: "0".repeat(64),
             origin: Origin::Parser,
             parser_version: None,
             override_source: None,
@@ -286,7 +286,7 @@ fn normal(tag: &str, mana_cost: &str, pt: (i64, i64), subtype: &str) -> CardDefi
         faces: vec![face(tag, mana_cost, pt, subtype)],
         meld_partner: None,
         color_identity: ColorBitmask::NONE,
-        commander_eligibility: None,
+        leader_eligibility: None,
         legalities: BTreeMap::new(),
         digital_only: false,
         related_tokens: None,

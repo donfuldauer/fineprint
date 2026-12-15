@@ -1544,7 +1544,7 @@ fn expand_disturb(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 // CR 702.173
 // CR 702.173a
 /// FREERUNNING [cost] (CR 702.173): k0 STATIC [ALT_COST_GRANT `{cost, requires:
-/// "COMBAT_DAMAGE_BY_ASSASSIN_OR_COMMANDER"}`].
+/// "COMBAT_DAMAGE_BY_ASSASSIN_OR_LEADER"}`].
 const FREERUNNING: KeywordMacro = KeywordMacro {
     id: "FREERUNNING",
     name: "Freerunning",
@@ -1561,7 +1561,7 @@ fn expand_freerunning(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         a,
         vec![(
             "requires",
-            Value::String("COMBAT_DAMAGE_BY_ASSASSIN_OR_COMMANDER".to_owned()),
+            Value::String("COMBAT_DAMAGE_BY_ASSASSIN_OR_LEADER".to_owned()),
         )],
     )?]))
 }
