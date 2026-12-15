@@ -653,6 +653,19 @@ impl TokenHost for World {
 }
 
 impl World {
+    // CR 707.2, 708.2. A face-down original contributes only its layer-one
+    // values. The copy has neither a hidden face nor a link to the printed card.
+    pub(super) fn public_copy_definition(
+        &self,
+        source: ObjectId,
+    ) -> Result<CardDefinitionDSL, Interrupt> {
+        let board = Board::of(self);
+        let env = GameEnvironment::new(&self.game, &board);
+        let values = copiable_values(self.game.effects(), &env, source)
+            .map_err(|e| failure(e.to_string()))?;
+        definition(copy_face(&values), None).map_err(|e| failure(e.to_string()))
+    }
+
     fn issue_token(&mut self, def: CardDefinitionDSL) -> Result<CardId, ChoiceError> {
         let card = self
             .game

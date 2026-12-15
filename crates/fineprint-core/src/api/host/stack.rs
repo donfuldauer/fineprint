@@ -169,12 +169,19 @@ impl World {
             .cloned()
             .ok_or_else(|| failure("original left stack".into()))?;
         let id = if let EntryKind::Spell(facts) = &mut entry.kind {
-            let def = self
+            let record = self
                 .zones
                 .object(original)
-                .and_then(|o| self.defs.get(&o.card))
-                .cloned()
                 .ok_or_else(|| failure("missing original".into()))?;
+            let face_down = record.face_down;
+            let def = if face_down {
+                self.public_copy_definition(original)?
+            } else {
+                self.defs
+                    .get(&record.card)
+                    .cloned()
+                    .ok_or_else(|| failure("missing original".into()))?
+            };
             let card = self
                 .game
                 .issue_card_id()
@@ -193,10 +200,10 @@ impl World {
                 )
                 .map_err(|e| failure(e.to_string()))?;
             self.events.markers_mut().mark_spell_copy(card);
-            if self.play.back_faces.contains(&original) {
+            if !face_down && self.play.back_faces.contains(&original) {
                 self.play.back_faces.insert(id);
             }
-            if let Some((mode, _)) = self.play.cost_layers.get(&original).cloned() {
+            if !face_down && let Some((mode, _)) = self.play.cost_layers.get(&original).cloned() {
                 self.cost_layer(id, p, &mode)?;
             }
             facts.is_copy = true;

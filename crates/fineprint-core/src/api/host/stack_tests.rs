@@ -371,3 +371,88 @@ fn req_cast_002_nested_cast_selects_a_legal_face() {
     assert!(state.play.back_faces.contains(&spell.id));
     assert_eq!(state.face(spell.id).expect("cast face").name, "test.back");
 }
+
+/// REQ-CAST-003, REQ-API-002, REQ-CORE-004. Copies of hidden spells
+/// expose only the copiable profile, both on the stack and as tokens.
+#[test]
+fn req_cast_003_face_down_spell_copy_keeps_only_public_values() {
+    use crate::interp::InterpEnv;
+    use crate::layouts::FaceDownProfile;
+    for (mode, profile) in [
+        ("MORPH", FaceDownProfile::default_2_2()),
+        ("DISGUISE", FaceDownProfile::with_ward_2()),
+    ] {
+        let (mut w, _, object) = setup("Creature");
+        let face = face_mut(&mut w, object);
+        face.name = "test.hidden".into();
+        face.abilities
+            .push(crate::layers::keyword_counter_ability("FLYING"));
+        let req = request(object, mode);
+        let spell = w.put_on_stack(&req);
+        let proposal = Proposal::default();
+        w.finish_entry(&req, spell, &proposal).expect("announce");
+        let original = w.zones.object(spell).unwrap().card;
+        let copy = w.put_copy_on_stack(spell, P2, &proposal);
+        w.check_action().expect("copy");
+        let again = w.put_copy_on_stack(copy, P2, &proposal);
+        w.check_action().expect("copy of copy");
+        with_choices(w, |w, c| {
+            for id in [again, copy] {
+                let card = w.zones.object(id).unwrap().card;
+                assert_ne!(card, original);
+                assert_ne!(w.defs[&card].card_def_id, w.defs[&original].card_def_id);
+                assert!(w.events.markers().is_spell_copy(card));
+                assert_eq!(
+                    w.object(id).unwrap().characteristics,
+                    *profile.characteristics()
+                );
+                for player in [P1, P2] {
+                    let view = w.play.knowledge.project(&w.zones, player).unwrap();
+                    let visible = view.stack.iter().find(|item| item.id == id).unwrap();
+                    assert_eq!(visible.card, Some(card));
+                    assert!(!visible.face_down);
+                    if player == P2 {
+                        assert!(
+                            view.stack
+                                .iter()
+                                .find(|item| item.id == spell)
+                                .unwrap()
+                                .card
+                                .is_none()
+                        );
+                    }
+                }
+                w.resolve_top(c).expect("copy resolves");
+                let token = w.zones.object_of_card(card).unwrap();
+                assert!(w.events.markers().is_token(card));
+                assert!(!w.events.markers().is_spell_copy(card));
+                let permanent = w.permanents.get(token).unwrap();
+                assert_eq!(permanent.controller(), P2);
+                assert!(!permanent.status().face_down);
+                assert_eq!(
+                    w.object(token).unwrap().characteristics,
+                    *profile.characteristics()
+                );
+                for player in [P1, P2] {
+                    let view = w.play.knowledge.project(&w.zones, player).unwrap();
+                    assert_eq!(
+                        view.battlefield
+                            .iter()
+                            .find(|item| item.id == token)
+                            .unwrap()
+                            .card,
+                        Some(card)
+                    );
+                }
+                assert!(
+                    !w.priority_actions(P2)
+                        .contains(&ChoiceResponse::SpecialAction {
+                            object: token,
+                            kind: "TURN_FACE_UP".into(),
+                        })
+                );
+                assert!(w.zones.object(spell).unwrap().face_down);
+            }
+        });
+    }
+}
