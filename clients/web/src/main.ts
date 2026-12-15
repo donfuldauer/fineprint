@@ -160,6 +160,22 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
       "Play a friend on this device, take on a bot or watch a match unfold.",
     ),
   );
+  const guide = el("p", "mode-guide");
+  const descriptions: Record<string, string> = {
+    "two-headed-giant": "Adjacent seats share a turn and life total. Choose a controller for each hand.",
+    archenemy: "Seat 1 uses the scheme deck. The other seats take their turns together.",
+    planechase: "Inspect the current plane in Command. Roll the planar die from your available actions.",
+    commander: "Cast your leader from Command. The table tracks commander damage separately.",
+    brawl: "Choose a commander deck and follow your leader in the Command zone.",
+    oathbreaker: "Your leader and signature spell begin in Command.",
+    multiplayer: "Every seat plays independently. Other players can respond during your turn.",
+    vanguard: "Your avatar adjusts your starting resources and stays in Command.",
+    conspiracy: "Choose your agendas before the opening hand. Pass the device for hidden choices.",
+    ante: "Cards at stake are visible to the table. Only the local game is affected.",
+    unset: "Open Attractions and follow the visit and sector prompts.",
+    digital: "Play with generated cards and private choices on this device.",
+    subgame: "A nested game can temporarily take over the table. Finish it to resume the original game.",
+  };
   let pool = pack.decks;
   function showDecks() {
     art.replaceChildren();
@@ -256,6 +272,8 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
   function formatChanged() {
     const currentFormat = formats[mode.selectedIndex];
     const { min, max } = currentFormat.players;
+    guide.textContent = descriptions[currentFormat.formatId] ??
+      "Pass the device between human seats, or set all seats to Bot to watch.";
     const listings = pack.byFormat?.[currentFormat.formatId] ?? pack.decks;
     pool = listings.filter(
       (listing, i) =>
@@ -350,6 +368,7 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
       field("Players", count),
       el("div", "field", seedLabel, el("div", "seed", seed, shuffle)),
     ),
+    guide,
     seats,
     message,
     start,
@@ -358,6 +377,8 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
     }),
   );
   app.className = "lobby";
+  delete app.dataset.viewer;
+  delete app.dataset.format;
   app.replaceChildren(intro, panel);
 }
 

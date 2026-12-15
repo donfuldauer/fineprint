@@ -218,3 +218,34 @@ test("REQ-NFR-002 · each choice produces its typed response", async ({
     expect(JSON.parse(answer), choiceType).toEqual(expected);
   }
 });
+
+// REQ-NET-002, REQ-NET-003. Card identities come only from the current viewer.
+test("REQ-NFR-003 · companion selection uses private labels only for its seat", async ({page}) => {
+  await page.addScriptTag({ path: "target/control/choices.js" });
+  for (const viewerId of ["PLAYER_1", "PLAYER_2"]) {
+    await page.evaluate((viewerId) => {
+      const view = {
+        viewerId,
+        players: [
+          { playerId: "PLAYER_1", designations: { companionOptions: { OBJ_8: "test.guide" } } },
+          { playerId: "PLAYER_2", designations: {} },
+        ],
+        zones: { battlefield: [], stack: [], command: [], exile: [], hands: {}, graveyards: {} },
+      };
+      const request = {
+        choiceType: "PREGAME_ACTION", chooser: 1, min: 0, max: 1,
+        payload: { eligible: [8] }, reason: { cr: "103.2b", source: null },
+      };
+      document.body.replaceChildren(Controls.decision(
+        request, view, (a) => { window.answer = a; }, { "test.guide": { name: "Trail guide" } },
+      ));
+    }, viewerId);
+    if (viewerId === "PLAYER_1") {
+      await page.getByRole("button", { name: "Trail guide #8" }).click();
+      await page.getByRole("button", { name: "Confirm selection" }).click();
+      expect(await page.evaluate(() => window.answer)).toEqual({submitPregame: {objects: [8]}});
+    } else {
+      await expect(page.locator("body")).not.toContainText("Trail guide");
+    }
+  }
+});

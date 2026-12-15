@@ -196,7 +196,7 @@ export function decision(
     el("div", "eyebrow", seat(q.chooser) + " · Your decision"),
     heading,
   );
-  if (q.reason.cr.startsWith("Subgame ")) note(q.reason.cr.split(" · ")[0]);
+  if (q.reason.cr?.startsWith("Subgame ")) note(q.reason.cr.split(" · ")[0]);
   if (q.reason.source != null) note(object(q.reason.source));
   switch (q.choiceType) {
     case "PRIORITY_ACTION": {
@@ -458,6 +458,19 @@ export function decision(
       );
       break;
     case "PREGAME_ACTION": {
+      const owner = view.players?.find((p) => p.playerId === view.viewerId);
+      const options = (owner?.designations as {
+        companionOptions?: Record<string, string>;
+      } | undefined)?.companionOptions;
+      if (options && q.payload.eligible.some((id) => options["OBJ_" + id])) {
+        heading.textContent = "Reveal a companion";
+        note("Choose one to reveal to the table, or confirm without a selection.");
+        for (const id of q.payload.eligible) {
+          const key = "OBJ_" + id;
+          const def = options[key];
+          if (def) cards.set(key, labels?.[def]?.name || title(def));
+        }
+      }
       const objects = subset(form, q.payload.eligible, object, q.min, q.max);
       confirm("Confirm selection", () => ({
         submitPregame: { objects: objects() },

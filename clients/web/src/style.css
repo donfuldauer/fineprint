@@ -816,3 +816,21 @@ summary:hover {
     padding: 0.5rem;
   }
 }
+.mode-guide {
+  border-inline-start: 2px solid var(--gold);
+  margin: 0;
+  padding: 0.25rem 0.8rem;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.hud .role {
+  font-size: 0.8rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 1rem;
+  background: #edca8912;
+  color: var(--gold);
+  overflow-wrap: anywhere;
+}
+.side[data-priority] .hud {
+  border-color: #edca8977;
+}

@@ -90,7 +90,7 @@ function card(c: CardView, pack: Pack) {
   return tile;
 }
 
-function board(view: View, pack: Pack, humans: Set<Integer>) {
+function board(view: View, pack: Pack, humans: Set<Integer>, format: string) {
   const { zones: z, turnInfo: t } = view;
   const board = el("section", "mat");
   const row = (cards: CardView[]) =>
@@ -131,6 +131,18 @@ function board(view: View, pack: Pack, humans: Set<Integer>) {
       !p.inGame && el("span", "active", "Out"),
     );
     if (id === t.priorityPlayerId) hud.append(el("span", "active", "Priority"));
+    const index = view.players.indexOf(p);
+    if (format === "two-headed-giant")
+      hud.append(el("span", "role", "Team " + (Math.floor(index / 2) + 1)));
+    if (format === "archenemy")
+      hud.append(el("span", "role", index === 0 ? "Archenemy" : "Coalition"));
+    const companion = (p.designations as { companion?: string } | undefined)?.companion;
+    if (companion)
+      hud.append(el("span", "role", "Companion · " +
+        (pack.cards?.[companion]?.name || title(companion))));
+    for (const [key, value] of Object.entries(p.counters ?? {})) {
+      if (value) hud.append(el("span", "pile", title(key) + " × " + value));
+    }
     for (const [source, amount] of Object.entries(
       p.commanderDamageTaken ?? {},
     )) {
@@ -156,6 +168,8 @@ function board(view: View, pack: Pack, humans: Set<Integer>) {
       permanents.length ? row(permanents) : el("div", "empty", "Battlefield"),
     );
     area.dataset.seat = id;
+    if (id === t.activePlayerId) area.dataset.active = "true";
+    if (id === t.priorityPlayerId) area.dataset.priority = "true";
     const hand = z.hands[id];
     if (mine) {
       const cards = hand.filter((h): h is CardView => "objectId" in h);
@@ -239,6 +253,7 @@ export function play(game: Game) {
   error.role = "alert";
   game.info(title(format) + "  ·  Seed " + seed);
   app.className = "table";
+  app.dataset.format = format;
   function leave() {
     stopped = true;
     game.restart();
@@ -353,7 +368,12 @@ export function play(game: Game) {
       ),
     );
     if (!over) {
-      if (viewer != null && players.includes(viewer) && humans.has(viewer)) {
+      if (
+        viewer != null &&
+        players.includes(viewer) &&
+        humans.has(viewer) &&
+        view.players.some((p) => p.playerId === view.viewerId && p.inGame)
+      ) {
         const you = viewer;
         rail.append(
           button(
@@ -362,6 +382,7 @@ export function play(game: Game) {
               if (window.confirm(seat(you) + ", concede this game?")) {
                 try {
                   engine.concede(session, you);
+                  viewer = null;
                   history.push(seat(you) + " conceded");
                   render();
                 } catch (err) {
@@ -384,7 +405,7 @@ export function play(game: Game) {
       );
     }
     app.dataset.viewer = view.viewerId ?? "SPECTATOR";
-    app.append(board(view, pack, humans), rail);
+    app.append(board(view, pack, humans, format), rail);
   }
   let timer = 0;
   function render() {
