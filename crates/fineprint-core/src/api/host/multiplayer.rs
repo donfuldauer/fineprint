@@ -157,6 +157,9 @@ impl World {
             if !self.has_lost(p) || !self.play.departed.insert(p) {
                 continue;
             }
+            if !self.play.drawn.contains(&p) {
+                self.publish_loss(p);
+            }
             let active = self.game.turn().active_player().unwrap_or(p);
             let at = seats.iter().position(|&x| x == active).unwrap_or_default();
             let next: Vec<_> = seats
@@ -220,6 +223,12 @@ impl World {
             }
         }
         Ok(())
+    }
+    pub(super) fn publish_loss(&mut self, player: PlayerId) {
+        self.publish(crate::view::OmniscientEvent::PlayerLeftGame {
+            player,
+            reason: crate::view::PlayerLeftReason::LostTheGame,
+        });
     }
     pub(in crate::api) fn eliminated(&self, p: PlayerId) -> bool {
         self.has_lost(p)

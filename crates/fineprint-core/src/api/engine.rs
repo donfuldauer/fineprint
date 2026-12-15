@@ -799,6 +799,7 @@ impl Session {
             return Err(ApiError::GameOver);
         }
         if crate::format::thg::enabled(&self.live.format)
+            || (crate::format::archenemy::enabled(&self.live.format) && player.get() == 1)
             || self
                 .players
                 .iter()
@@ -846,8 +847,19 @@ impl Session {
         self.excluded = None;
         self.departures
             .push((self.answers.len(), self.edits.len(), wire));
-        self.settle()?;
-        self.delta = vec![crate::view::OmniscientEvent::PlayerLeftGame { player, reason }];
+        let logged = self.live.events.log().len();
+        let markers = self.settle()?;
+        self.delta = super::domain::collect(&self.live, logged, markers, Vec::new());
+        for event in &mut self.delta {
+            if let crate::view::OmniscientEvent::PlayerLeftGame {
+                player: seat,
+                reason: cause,
+            } = event
+                && *seat == player
+            {
+                *cause = reason;
+            }
+        }
         self.record_tick();
         Ok(self.result(Vec::new()))
     }
@@ -866,6 +878,13 @@ impl Session {
                 Terminal::TimeoutLoss(_) => crate::view::PlayerLeftReason::TimedOut,
             },
         }];
+        if let Some(mate) = crate::format::thg::partner(&self.live.game, player) {
+            self.delta
+                .push(crate::view::OmniscientEvent::PlayerLeftGame {
+                    player: mate,
+                    reason: crate::view::PlayerLeftReason::LostTheGame,
+                });
+        }
         self.terminal = Some(terminal);
         self.chunk = None;
         self.result(Vec::new())

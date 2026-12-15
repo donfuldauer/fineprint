@@ -385,16 +385,36 @@ impl World {
         {
             return;
         }
-        let mut winners = remaining;
+        let winners = remaining;
         let mut losers = losers;
         losers.retain(|p| !self.play.drawn.contains(p));
-        winners.sort_unstable();
-        losers.sort_unstable();
         let reason = if winners.is_empty() {
             GameOverReason::Draw
         } else {
             GameOverReason::StateBasedAction
         };
+        self.finish_loss(winners, losers, reason);
+    }
+
+    fn finish_loss(
+        &mut self,
+        mut winners: Vec<PlayerId>,
+        mut losers: Vec<PlayerId>,
+        reason: GameOverReason,
+    ) {
+        // CR 904.2, 104.2c. Earlier losses do not exclude members of the winning team.
+        if crate::format::archenemy::enabled(&self.format) && winners.iter().any(|p| p.get() != 1) {
+            winners = self
+                .game
+                .turn_order()
+                .iter()
+                .copied()
+                .filter(|p| p.get() != 1)
+                .collect();
+            losers.retain(|p| p.get() == 1);
+        }
+        winners.sort_unstable();
+        losers.sort_unstable();
         self.game_over = Some(GameOver {
             winners,
             losers,
@@ -413,27 +433,21 @@ impl World {
         // Nobody holds priority after the game ended; a failure leaves the old value, which
         // nothing reads any more.
         let _ = self.game.set_priority_player(None);
-        let mut winners: Vec<PlayerId> = self
+        let winners: Vec<PlayerId> = self
             .game
             .turn_order()
             .iter()
             .copied()
             .filter(|&p| !self.has_lost(p))
             .collect();
-        winners.sort_unstable();
-        let mut losers: Vec<PlayerId> = self
+        let losers: Vec<PlayerId> = self
             .game
             .turn_order()
             .iter()
             .copied()
             .filter(|&p| self.has_lost(p) && !self.play.drawn.contains(&p))
             .collect();
-        losers.sort_unstable();
-        self.game_over = Some(GameOver {
-            winners,
-            losers,
-            reason,
-        });
+        self.finish_loss(winners, losers, reason);
     }
 
     /// Moves `cards` (in this order) to the bottom of their owners' libraries as one batch.
@@ -896,6 +910,13 @@ impl HeartbeatHost for World {
                 && let Err(e) = self.departures()
             {
                 self.play.error = Some(e);
+            }
+            if self.game.player_count() <= 2 || crate::format::thg::enabled(&self.format) {
+                for &p in snap.game.turn_order() {
+                    if self.has_lost(p) && !snap.has_lost(p) {
+                        self.publish_loss(p);
+                    }
+                }
             }
             self.check_game_over();
         }
