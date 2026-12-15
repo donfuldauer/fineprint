@@ -1,0 +1,166 @@
+{
+  "pzlVersion": 1,
+  "title": "Spend black and colorless mana on a creature",
+  "requirements": [
+    "REQ-ING-009",
+    "REQ-TEST-001",
+    "REQ-CAST-001"
+  ],
+  "cr": [
+    "605.1a",
+    "601.2h",
+    "903.4"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.mana_land_black": "80fa07e5325d39649b29624afc20a686d8b9694e16ae2281e8f3a0a5d6fef851",
+      "test.mana_land_colorless": "7eefe19fdc1e8b8c3694a8ede526da10ea05cee6c8cfe09f12271e24179dbcdd",
+      "test.vanilla_black_2_1": "44b1bca93124466978dc388f53aa892030d7f79f420cf581a79e6acc21c7cf07"
+    }
+  },
+  "prngSeed": 114,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "library": []
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20,
+      "zones": {
+        "hand": [
+          {
+            "id": "spell",
+            "card": "test.vanilla_black_2_1"
+          }
+        ],
+        "graveyard": [],
+        "library": []
+      }
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "land0",
+      "card": "test.mana_land_black",
+      "owner": "p2"
+    },
+    {
+      "id": "land1",
+      "card": "test.mana_land_colorless",
+      "owner": "p2"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p2",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p2",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "ACTIVATE",
+        "object": "land0",
+        "ability_id": "a0"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "ACTIVATE",
+        "object": "land1",
+        "ability_id": "a0"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "INITIATE_CAST",
+        "object": "spell",
+        "face_index": 0,
+        "cast_mode": "NORMAL"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PAY_MANA_AND_COSTS",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PAY_COSTS",
+        "auto_pay": true,
+        "methods": [],
+        "mana_abilities": []
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "land0",
+        "land1",
+        "spell"
+      ],
+      "order": "any"
+    },
+    {
+      "kind": "zone",
+      "zone": "hand",
+      "contents": [],
+      "owner": "p2"
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    },
+    {
+      "kind": "characteristics",
+      "object": "spell",
+      "expect": {
+        "colors": [
+          "B"
+        ]
+      }
+    }
+  ]
+}
