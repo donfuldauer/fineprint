@@ -58,6 +58,10 @@ impl SpellTrial {
             scheduler: Some(scheduler),
             game_over: None,
         };
+        world
+            .play
+            .turns
+            .insert(active, world.game.turn().turn_number());
         let result = (|| {
             if !world.zones.is_empty(ZoneId::Stack) {
                 return Err(unsupported("LIVE requires pre-cast inputs in hand"));
