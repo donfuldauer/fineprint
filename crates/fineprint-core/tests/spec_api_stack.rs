@@ -146,3 +146,82 @@ fn req_cast_003_both_seats_can_retarget_and_replay() {
         assert_eq!(play(copy), play(copy));
     }
 }
+
+#[test]
+fn req_cast_002_nested_cast_and_card_copy_pay_their_own_costs() {
+    for (copy, free) in [(false, false), (false, true), (true, true)] {
+        let objects = json!({"zones":["HAND"],"pred":"IS_CREATURE","count":{"LITERAL":1}});
+        let effect = if copy {
+            json!({"op":"NATIVE_EFFECT","id":"native.copy.cast_copy_of_card","version":1,"params":{"objects":objects,"withoutPaying":true}})
+        } else if free {
+            json!({"op":"CAST_FROM","objects":objects,"withoutPaying":true})
+        } else {
+            json!({"op":"CAST_FROM","objects":objects,"altCost":[{"cost":"PAY_LIFE","amount":{"LITERAL":2}}]})
+        };
+        let spell = synthetic(
+            "test.nested",
+            "Instant",
+            json!({
+                "kind":"SPELL","abilityId":"nest","effect":[effect]
+            }),
+        );
+        let mut engine = RulesEngine::new();
+        let mut config = cfg();
+        config.starting_player = Some(FIRST);
+        config.format.starting_hand_size = 5;
+        config.format.deck.max_copies = 6;
+        config.decks = vec![
+            deck(&[(&spell.card_def_id, 3), (ID_GREEN_2_2, 3)]),
+            deck(&[(&spell.card_def_id, 6)]),
+        ];
+        let report = engine.register_card_definitions(vec![def(GREEN_2_2), spell]);
+        assert!(report.rejected.is_empty(), "{report:?}");
+        let s = start(&mut engine, config, 91);
+        let req = run_until(&mut engine, s, |r| {
+            r.chooser == FIRST
+                && matches!(&r.payload,ChoicePayload::PriorityAction{actions,..} if actions.iter().any(|a|matches!(a,ChoiceResponse::InitiateCast{..})))
+        });
+        let ChoicePayload::PriorityAction { actions, .. } = req.payload else {
+            panic!("expected cast")
+        };
+        let action = actions
+            .into_iter()
+            .find(|a| matches!(a, ChoiceResponse::InitiateCast { .. }))
+            .expect("cast");
+        let hand = engine
+            .get_player_view(s, Viewer::Player(FIRST))
+            .expect("view")
+            .zones
+            .hands["PLAYER_1"]
+            .len();
+        respond(&mut engine, s, FIRST, req.request_id, action).expect("cast");
+        let mut saw_nested = false;
+        for _ in 0..30 {
+            let view = engine
+                .get_player_view(s, Viewer::Player(FIRST))
+                .expect("view");
+            saw_nested |= view
+                .zones
+                .stack
+                .iter()
+                .any(|o| o.card_def_id.as_deref() == Some(ID_GREEN_2_2));
+            if !view.zones.battlefield.is_empty() {
+                break;
+            }
+            step(&mut engine, s);
+        }
+        let view = engine
+            .get_player_view(s, Viewer::Player(FIRST))
+            .expect("view");
+        assert!(saw_nested);
+        assert_eq!(
+            view.zones.battlefield[0].card_def_id.as_deref(),
+            Some(ID_GREEN_2_2)
+        );
+        assert_eq!(view.players[0].life, if free { 20 } else { 18 });
+        assert_eq!(
+            view.zones.hands["PLAYER_1"].len(),
+            hand - if copy { 1 } else { 2 }
+        );
+    }
+}
