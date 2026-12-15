@@ -288,8 +288,16 @@ fn drive_batch(w: &World, batch: EventBatch, sba: bool, answers: &[ChoiceRespons
             }
             Status::Pending(r) => r.clone(),
         };
-        let answer = answers.next().expect("more requests than answers").clone();
-        session.submit(pending.request_id, answer).unwrap();
+        if pending.reason.cr == "CR 404.3" {
+            assert_eq!(pending.choice_type, ChoiceType::OrderCards);
+            assert_eq!(pending.chooser, p(1));
+            assert!(!pending.hidden);
+            assert_eq!((pending.min, pending.max), (2, 2));
+            session.submit_default(pending.request_id).unwrap();
+        } else {
+            let answer = answers.next().expect("more requests than answers").clone();
+            session.submit(pending.request_id, answer).unwrap();
+        }
         asked.push(pending);
     }
 }
@@ -2501,6 +2509,8 @@ fn req_event_001_r1_f5_different_objects_never_merge() {
         run.state.zone_of_card(w.card_of(xs[0])),
         Some(ZoneId::Exile)
     );
+    assert_eq!(run.asked.len(), 1);
+    assert_eq!(run.asked[0].reason.cr, "CR 404.3");
 }
 
 /// REQ-EVENT-001, F6: CR 614.1c, CR 603.6d, CR 616.1c: an enters-as-copy is part of the entry;
@@ -4018,6 +4028,8 @@ fn req_event_001_r4_j2_lki_keeps_pre_sba_counters() {
     assert_eq!(one.hash, two.hash);
     assert_eq!(one.state.registry, two.state.registry);
     check_j2(&one, x, Some(y));
+    assert_eq!(one.asked.len(), 1);
+    assert_eq!(one.asked[0].reason.cr, "CR 404.3");
 }
 
 /// REQ-EVENT-001, REQ-CORE-001, round 4 J3: CR 704.7, CR 616.1, CR 616.1f: e1 redirects the
@@ -4526,6 +4538,8 @@ fn req_event_001_r5_e2_child_counter_removal_on_moving_object() {
     assert_eq!(moves_of(report, y), 1);
     let record = run.state.lki.get(y).expect("no LKI for Y");
     assert_eq!(record.counters().get("shield"), Some(&1));
+    assert_eq!(run.asked.len(), 1);
+    assert_eq!(run.asked[0].reason.cr, "CR 404.3");
 }
 
 /// REQ-EVENT-001, round 5 N3: CR 616.2, CR 704.7: the `Instead` child STARTS at the group's
