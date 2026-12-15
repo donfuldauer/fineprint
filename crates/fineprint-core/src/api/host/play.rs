@@ -31,6 +31,7 @@ pub(crate) struct Play {
     pub(crate) control: crate::turn::PlayerControl,
     pub(crate) opening: Option<crate::turn::start::StartCursor>,
     pub(crate) suspended: Option<crate::choice::ChoiceType>,
+    pub(super) equip_walkers: BTreeSet<ObjectId>,
     pub(super) injected_layers: crate::layers::PostLayerEffects,
     pub(super) injected: Vec<crate::triggers::TriggerRegistration>,
     pub(super) suppress_triggers: bool,
@@ -70,6 +71,10 @@ impl Play {
         self.knowledge.encode_canonical(out);
         self.back_faces.encode_canonical(out);
         self.turns.encode_canonical(out);
+        if !self.equip_walkers.is_empty() {
+            out.extend_from_slice(b"EQUIP_WALKER");
+            self.equip_walkers.encode_canonical(out);
+        }
         self.lands.encode_canonical(out);
         self.pools.encode_canonical(out);
         self.used_turn.encode_canonical(out);
@@ -140,11 +145,26 @@ impl World {
         self.play.error.take().map_or(Ok(()), Err)
     }
 
-    pub(super) fn activation(&self, object: ObjectId, id: &str) -> Option<&ActivatedAbilityAST> {
-        self.face(object)?.abilities.iter().find_map(|a| match a {
-            AbilityAST::Activated(a) if a.base.ability_id == id => Some(a),
-            _ => None,
-        })
+    fn activations(face: &CardFaceDSL) -> Vec<ActivatedAbilityAST> {
+        let mut abilities = Vec::new();
+        for ability in &face.abilities {
+            match ability {
+                AbilityAST::Activated(a) => abilities.push(a.clone()),
+                AbilityAST::Keyword(k) if k.keyword == "EQUIP" => {
+                    if let Ok(exp) = crate::keywords::KeywordRegistry::with_all().expand(k) {
+                        abilities.extend(exp.activated().into_iter().cloned());
+                    }
+                }
+                _ => {}
+            }
+        }
+        abilities
+    }
+
+    pub(super) fn activation(&self, object: ObjectId, id: &str) -> Option<ActivatedAbilityAST> {
+        Self::activations(self.face(object)?)
+            .into_iter()
+            .find(|a| a.base.ability_id == id)
     }
 
     // Intrinsic land abilities and fixed-output mana instructions resolve immediately.
@@ -566,10 +586,7 @@ impl ActionHost for World {
             let Some(face) = self.face(object) else {
                 continue;
             };
-            for a in &face.abilities {
-                let AbilityAST::Activated(a) = a else {
-                    continue;
-                };
+            for a in &Self::activations(face) {
                 let facts = self.facts(p, object, a);
                 let req = CastRequest {
                     caster: p,

@@ -67,6 +67,15 @@ impl World {
         }
     }
     pub(super) fn script(&self, req: &CastRequest) -> Script {
+        if let CastKind::Ability { ability_id } = &req.kind
+            && let Some(a) = self.activation(req.object, ability_id)
+        {
+            return Script {
+                slots: a.targets.unwrap_or_default(),
+                modes: a.modes,
+                effect: a.effect,
+            };
+        }
         let mut out = Script::default();
         if let Some(face) = self.request_face(req) {
             for a in &face.abilities {
@@ -115,12 +124,29 @@ impl World {
                 {
                     continue;
                 }
-                if self.face(id).is_some_and(|f| {
-                    keyword(f, "Shroud") || keyword(f, "Hexproof") && o.controller != ctx.controller
-                }) {
-                    continue;
-                }
                 out.push(ChoiceTarget::Object(id));
+            }
+        }
+        // CR 608.2b: use the same interpreted targeting rules at resolution
+        // and during trigger placement as during spell announcement.
+        if !out.is_empty()
+            && let Some(source) = ctx.source
+        {
+            let req = CastRequest {
+                caster: ctx.controller,
+                object: source,
+                kind: CastKind::Ability {
+                    ability_id: String::new(),
+                },
+            };
+            if let Ok(rules) = self.live_rules()
+                && !rules
+                    .entries(fineprint_dsl::ability::RuleKind::TargetingRule)
+                    .is_empty()
+            {
+                let mut snapshot = self.clone();
+                snapshot.play.rules = rules;
+                out.retain(|&target| targeting_allows(&snapshot, &req, source, target));
             }
         }
         out.sort();
@@ -282,6 +308,12 @@ impl World {
                 EntryKind::Activated,
             ),
         };
+        // CR 702.6e: the as-though exception is scoped to this equip activation.
+        if let CastKind::Ability{ability_id}=&req.kind && self.face(source).is_some_and(|f|f.abilities.iter().any(|a|matches!(a,
+            AbilityAST::Keyword(k) if k.keyword=="EQUIP" && ability_id==&format!("{}.k0",k.base.ability_id)
+            && k.params.as_ref().and_then(|p|p.get("planeswalker")).and_then(serde_json::Value::as_bool)==Some(true)))){
+            self.play.equip_walkers.insert(id);
+        }
         self.play.stack.push(StackEntry {
             id,
             controller: req.caster,
@@ -373,7 +405,25 @@ impl CastState for World {
             req.object
         })
     }
-    fn source_has_quality(&self, req: &CastRequest, _: ObjectId, q: &str) -> bool {
+    fn source_has_quality(&self, req: &CastRequest, stack: ObjectId, q: &str) -> bool {
+        if let Ok(selector) = serde_json::from_str::<ObjectSelectorAST>(q) {
+            let id = if self.object(req.object).is_some() {
+                req.object
+            } else {
+                stack
+            };
+            let ctx = context(req.caster, id);
+            if let ObjectSelectorAST::Filter(f) = &selector
+                && f.zones.is_none()
+                && let Some(view) = self.object(id)
+            {
+                return f.predicate.as_ref().is_none_or(|p| {
+                    interp::eval_predicate_object(self, &ctx, p, &view) == Ok(true)
+                });
+            }
+            return interp::select_objects(self, &ctx, &selector)
+                .is_ok_and(|s| s.items.contains(&id));
+        }
         self.request_face(req)
             .is_some_and(|f| has_type(f, q) || keyword(f, q) || f.subtypes.iter().any(|s| s == q))
     }
@@ -449,9 +499,16 @@ impl ResolveState for World {
                 ChoiceTarget::Object(o) => Referent::Object(o),
             });
         }
+        if self.play.equip_walkers.contains(&e.id) {
+            ctx.chosen.insert(
+                "equipPlaneswalker".into(),
+                crate::interp::ChosenValue::Number(1),
+            );
+        }
         self.instruction(choices, &ctx, &e.instructions[index])
     }
     fn remove_ability(&mut self, id: ObjectId) {
+        self.play.equip_walkers.remove(&id);
         self.pop_entry(id);
     }
     fn move_spell(&mut self, id: ObjectId, to: SpellDestination) {

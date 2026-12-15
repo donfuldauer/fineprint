@@ -17,11 +17,42 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
     for (k, v) in fields {
         let item = match v {
             EventField::Object(o) => Referent::Object(*o),
+            EventField::Objects(ids) => {
+                ctx.bindings.insert(
+                    k.clone(),
+                    ids.iter().copied().map(Referent::Object).collect(),
+                );
+                continue;
+            }
             EventField::Player(p) => Referent::Player(*p),
             EventField::Value(_) => continue,
         };
         ctx.bindings.insert(k.clone(), vec![item]);
     }
+}
+
+// CR 603.2: discover printed and keyword-generated abilities together.
+fn combat_triggers(world: &World, id: ObjectId) -> Vec<TriggeredAbilityAST> {
+    let Some(card) = world.combat_object(id) else {
+        return vec![];
+    };
+    let mut registry = None;
+    let mut out = Vec::new();
+    for ability in &card.characteristics.abilities {
+        match ability {
+            AbilityAST::Triggered(t) => out.push(t.clone()),
+            AbilityAST::Keyword(k) if k.keyword != "WARD" => {
+                if let Ok(exp) = registry
+                    .get_or_insert_with(crate::keywords::KeywordRegistry::with_all)
+                    .expand(k)
+                {
+                    out.extend(exp.triggered().into_iter().cloned());
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 struct Views<'a> {
@@ -48,15 +79,12 @@ impl TriggerEnv for Views<'_> {
             if perm.status().phased_out {
                 continue;
             }
-            let Some(f) = w.face(source) else { continue };
-            for a in &f.abilities {
-                if let AbilityAST::Triggered(a) = a
-                    && a.effect.iter().all(super::instructions::supported)
-                {
+            for a in combat_triggers(w, source) {
+                if a.effect.iter().all(super::instructions::supported) {
                     regs.push(TriggerRegistration {
                         source,
                         controller: perm.controller(),
-                        ability: a.clone(),
+                        ability: a,
                     });
                 }
             }
@@ -185,10 +213,15 @@ impl World {
         {
             return Some(r.ability.clone());
         }
-        self.face(id)?.abilities.iter().find_map(|a| match a {
-            AbilityAST::Triggered(a) if a.base.ability_id == name => Some(a.clone()),
-            _ => None,
-        })
+        combat_triggers(self, id)
+            .into_iter()
+            .find(|a| a.base.ability_id == name)
+            .or_else(|| {
+                self.face(id)?.abilities.iter().find_map(|a| match a {
+                    AbilityAST::Triggered(t) if t.base.ability_id == name => Some(t.clone()),
+                    _ => None,
+                })
+            })
     }
     fn enqueue(&mut self, waiting: Vec<WaitingTrigger>, origin: TriggerOrigin) {
         for t in waiting {

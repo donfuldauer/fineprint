@@ -550,6 +550,16 @@ impl HeartbeatHost for World {
         let registry = SbaRegistry::standard();
         let effects = snap.game.effects().clone();
         let defs = Arc::clone(&self.defs);
+        let old_aura = self.sba_env.illegal_aura_targets.clone();
+        let old_equip = self.sba_env.illegal_equipment_targets.clone();
+        for id in self.permanents.ids() {
+            if let Some(target) = self.permanents.attached_to(id)
+                && !self.attachment_rules_allow(id, target)
+            {
+                self.sba_env.illegal_aura_targets.insert((id, target));
+                self.sba_env.illegal_equipment_targets.insert((id, target));
+            }
+        }
         let view_env = self.sba_env.clone();
         let mut post = |ctx: &EventContext<'_>,
                         view: &mut dyn FnMut(
@@ -593,6 +603,8 @@ impl HeartbeatHost for World {
                 choices,
             )
         };
+        self.sba_env.illegal_aura_targets = old_aura;
+        self.sba_env.illegal_equipment_targets = old_equip;
         if out.is_ok()
             && let Err(e) = self.observe_batches(&snap)
         {

@@ -44,6 +44,7 @@ pub(super) struct Combat {
     active: Option<PlayerId>,
     defender: Option<PlayerId>,
     declared: bool,
+    seen_blocked: BTreeSet<ObjectId>,
     walkers: BTreeSet<ObjectId>,
     bands: Vec<BTreeSet<ObjectId>>,
     first: Option<DamageStart>,
@@ -99,7 +100,7 @@ impl PostLayerEnvironment for World {
 }
 
 impl World {
-    fn combat_object(&self, id: ObjectId) -> Option<Evaluated> {
+    pub(super) fn combat_object(&self, id: ObjectId) -> Option<Evaluated> {
         if self.permanents.get(id)?.status().phased_out {
             return None;
         }
@@ -126,6 +127,11 @@ impl World {
     /// Rebuild from the layer-evaluated board at every declaration and priority window.
     pub(super) fn live_rules(&self) -> Result<RuleSet, Interrupt> {
         let mut effects = self.play.injected_layers.clone();
+        for (rule, _) in &self.play.hooks.rules {
+            effects
+                .register_rule(EffectId::new(effects.len() as u64), rule.clone())
+                .map_err(|e| failure(format!("resolved rule: {e:?}")))?;
+        }
         let mut registry = None;
         for id in self.permanents.ids() {
             let Some(card) = self.combat_object(id) else {
@@ -175,7 +181,38 @@ impl World {
                         .collect(),
                     _ => continue,
                 };
-                for modification in rules {
+                // CR 702.11, 702.16, 702.18: bind the protected object
+                // and expand the current player set into concrete caster ids.
+                let mut bound = Vec::new();
+                for mut m in rules {
+                    if m.kind == RuleKind::TargetingRule {
+                        if !m.params.contains_key("target_player")
+                            && !m.params.contains_key("target_object")
+                        {
+                            m.params.insert("target_object".into(), id.get().into());
+                        }
+                        if let Some(raw) = m.params.get("source_player")
+                            && !raw.is_u64()
+                        {
+                            if let Ok(selector) =
+                                serde_json::from_value::<PlayerSelectorAST>(raw.clone())
+                            {
+                                for &p in self.game.turn_order() {
+                                    if self.matches_player(&selector, controller, Some(id), p) {
+                                        let mut single = m.clone();
+                                        single
+                                            .params
+                                            .insert("source_player".into(), p.get().into());
+                                        bound.push(single);
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                    bound.push(m);
+                }
+                for modification in bound {
                     let players = if let Some(raw) = modification.params.get("players") {
                         let Ok(selector) = serde_json::from_value::<PlayerSelectorAST>(raw.clone())
                         else {
@@ -219,7 +256,15 @@ impl World {
         Ok(build_rule_set(&effects, self))
     }
 
-    fn combat_selects(&self, entry: &RuleEntry, key: &str, id: ObjectId) -> bool {
+    pub(super) fn combat_selects(&self, entry: &RuleEntry, key: &str, id: ObjectId) -> bool {
+        if let Some(bound) = entry
+            .modification
+            .params
+            .get(&format!("bound:{key}"))
+            .and_then(serde_json::Value::as_u64)
+        {
+            return bound == id.get();
+        }
         let Some(raw) = entry.modification.params.get(key) else {
             return false;
         };
@@ -229,6 +274,180 @@ impl World {
         let mut context = EvalContext::new(entry.controller);
         context.source = entry.source;
         select_objects(self, &context, &selector).is_ok_and(|r| r.items.contains(&id))
+    }
+
+    // CR 611.2c, 702.23, 702.25, 702.39. Freeze references in resolved
+    // effects while their targets and trigger variables are still in scope.
+    pub(super) fn resolved_parts(
+        &mut self,
+        ctx: &EvalContext,
+        parts: &[StaticEffect],
+        duration: &fineprint_dsl::effect::DurationAST,
+    ) -> Result<(), Interrupt> {
+        use fineprint_dsl::ability::{Affected, PtValue};
+        use fineprint_dsl::expr::ReferenceAST;
+        let hook = crate::effects::expiry_hook(self, ctx, duration)
+            .map_err(|e| failure(format!("{e:?}")))?;
+        for part in parts {
+            let timestamp = self
+                .game
+                .stamp_resolved_effect()
+                .map_err(|e| failure(e.to_string()))?;
+            match part {
+                StaticEffect::Rule(r) => {
+                    let mut modification = r.clone();
+                    for (key, value) in &r.params {
+                        if let Ok(ObjectSelectorAST::Ref(ReferenceAST::Target { slot })) =
+                            serde_json::from_value(value.clone())
+                        {
+                            let Some(Some(crate::interp::Referent::Object(id))) =
+                                ctx.targets.get(slot as usize)
+                            else {
+                                continue;
+                            };
+                            modification
+                                .params
+                                .insert(format!("bound:{key}"), id.get().into());
+                        }
+                    }
+                    let players =
+                        PlayerAffected::Fixed(self.game.turn_order().iter().copied().collect());
+                    self.play.hooks.rules.push((
+                        RuleEffect {
+                            controller: ctx.controller,
+                            source: ctx.source,
+                            timestamp,
+                            origin: EffectOrigin::Resolved,
+                            players,
+                            modification,
+                        },
+                        hook.clone(),
+                    ));
+                }
+                StaticEffect::Char(c) => {
+                    let Affected::Selector(selector) = &c.affected else {
+                        return Err(failure("resolved effect requires selector".into()));
+                    };
+                    let ids = select_objects(self, ctx, selector)
+                        .map_err(|e| failure(e.to_string()))?
+                        .items
+                        .into_iter()
+                        .collect();
+                    let mut frozen = c.clone();
+                    for value in [
+                        &mut frozen.modification.power,
+                        &mut frozen.modification.toughness,
+                    ] {
+                        if let Some(PtValue::Expr(expr)) = value {
+                            *value = Some(PtValue::Int(
+                                crate::interp::eval_value(self, ctx, expr)
+                                    .map_err(|e| failure(e.to_string()))?,
+                            ));
+                        }
+                    }
+                    let modification = crate::layers::statics::compile(
+                        &Board::of(self).static_inputs(),
+                        ctx,
+                        &Default::default(),
+                        &frozen,
+                    )
+                    .map_err(failure)?;
+                    let id = self
+                        .game
+                        .register_effect(
+                            crate::layers::ContinuousEffect {
+                                controller: ctx.controller,
+                                source: ctx.source,
+                                timestamp,
+                                origin: EffectOrigin::Resolved,
+                                layer: c.layer,
+                                is_cda: false,
+                                affected: crate::layers::Affected::Objects(ids),
+                                modification,
+                            },
+                            None,
+                        )
+                        .map_err(|e| failure(e.to_string()))?;
+                    self.play.hooks.continuous.push((id, hook.clone()));
+                }
+                StaticEffect::Player(_) => {
+                    return Err(failure("unsupported resolved player effect".into()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // CR 702.16e, 615.1: compile prevention only for this batch. Register it
+    // on the replacement bus so other applicable effects still compete.
+    pub(super) fn protection_effects(
+        &self,
+        batch: &EventBatch,
+        registry: &mut crate::replacement::ReplacementRegistry,
+    ) -> Result<Vec<EffectId>, Interrupt> {
+        use crate::replacement::{Action, BusEventKind, EventMatcher, ReplacementEffect};
+        use fineprint_dsl::ability::{EventSubject, ReplacementOp};
+        let mut ids = Vec::new();
+        if !batch
+            .events()
+            .iter()
+            .any(|e| matches!(e.event(), GameEvent::Damage { .. }))
+        {
+            return Ok(ids);
+        }
+        let mut macros = None;
+        let mut next = u64::MAX;
+        for id in self.permanents.ids() {
+            let Some(card) = self.combat_object(id) else {
+                continue;
+            };
+            let Some(controller) = card.controller else {
+                continue;
+            };
+            let ctx = super::environment::context(controller, id);
+            for keyword in keywords(&card) {
+                let Ok(exp) = macros
+                    .get_or_insert_with(KeywordRegistry::with_all)
+                    .expand(keyword)
+                else {
+                    continue;
+                };
+                for r in exp.replacements() {
+                    if r.matcher.event != EventKind::DamageDealt
+                        || !matches!(
+                            r.replace_with.as_slice(),
+                            [ReplacementOp::Prevent { amount: None }]
+                        )
+                    {
+                        continue;
+                    }
+                    let EventSubject::Object(sel) = &r.matcher.affected else {
+                        continue;
+                    };
+                    let Ok(sources) = select_objects(self, &ctx, sel) else {
+                        continue;
+                    };
+                    while registry.get(EffectId::new(next)).is_some() {
+                        next = next.saturating_sub(1);
+                    }
+                    let key = EffectId::new(next);
+                    let mut matcher = EventMatcher::new(BusEventKind::Damage);
+                    matcher.affected_object = Some(id);
+                    registry
+                        .add(
+                            ReplacementEffect::new(key, matcher, Action::Prevent { then: vec![] })
+                                .with_source(id)
+                                .with_description("protection"),
+                        )
+                        .map_err(|e| failure(e.to_string()))?;
+                    registry
+                        .damage_sources
+                        .insert(key, sources.items.into_iter().collect());
+                    ids.push(key);
+                }
+            }
+        }
+        Ok(ids)
     }
 
     fn defending_seats(&self) -> Vec<PlayerId> {
@@ -624,7 +843,13 @@ impl AttackHost for World {
                     id,
                     tapped: p.status().tapped,
                     is_battle: card.characteristics.card_types.contains("Battle"),
-                    has_haste: has(&card, "HASTE"),
+                    has_haste: has(&card, "HASTE")
+                        || self
+                            .play
+                            .combat
+                            .rules
+                            .applying(RuleKind::HasteAsThough, active)
+                            .any(|e| self.combat_selects(e, "objects", id)),
                     controlled_since_turn_began: p.controlled_continuously_since_start_of(turn),
                     has_defender: key.defender,
                     has_vigilance: key.vigilance,
@@ -837,10 +1062,18 @@ impl BlockState for World {
         }
         // Each pair has its own "by" binding. The detector groups ONE_OR_MORE
         // registrations across the simultaneous declaration, including multiple blockers.
+        let previous = self.play.combat.seen_blocked.clone();
         for &(attacker, blocker) in &events.blocked_by {
+            self.play.combat.seen_blocked.insert(attacker);
             self.publish(Domain::BlockDeclared { attacker, blocker });
             self.play.combat.triggers.push(
                 combat_event(EventKind::BecomesBlocked, attacker)
+                    .with_field(
+                        "alreadyBlocked",
+                        EventField::Value(fineprint_dsl::ability::FilterValue::Bool(
+                            previous.contains(&attacker),
+                        )),
+                    )
                     .with_field("by", EventField::Object(blocker)),
             );
         }
@@ -1493,5 +1726,82 @@ mod tests {
         let rules = w.live_rules().expect("pass B");
         assert_eq!(rules.land_plays_allowed(P1), 3);
         assert_eq!(rules.land_plays_allowed(P2), 2);
+    }
+
+    #[test]
+    fn req_dsl_014_targeting_consumes_live_static_rules() {
+        use crate::casting::{CastKind, CastRequest, targeting_allows};
+        for (kw, own) in [("SHROUD", false), ("HEXPROOF", true)] {
+            let (mut w, a, b) = board(&[], &[kw]);
+            w.play.rules = w.live_rules().expect("rules");
+            let mut req = CastRequest {
+                object: a,
+                caster: P1,
+                kind: CastKind::Ability {
+                    ability_id: "test".into(),
+                },
+            };
+            assert!(!targeting_allows(&w, &req, a, ChoiceTarget::Object(b)));
+            req.caster = P2;
+            assert_eq!(targeting_allows(&w, &req, a, ChoiceTarget::Object(b)), own);
+        }
+    }
+
+    #[test]
+    fn req_dsl_014_protection_prevents_only_matching_damage() {
+        let (mut w, a, b) = board(&[], &[]);
+        let card = w.zones.object(b).expect("target").card;
+        let face = &mut Arc::make_mut(&mut w.defs)
+            .get_mut(&card)
+            .expect("target")
+            .faces[0];
+        face.abilities.push(serde_json::from_value(serde_json::json!({
+          "kind":"KEYWORD","abilityId":"protect","keyword":"PROTECTION","params":{"from":"EVERYTHING"}
+        })).expect("keyword"));
+        assert!(!w.attachment_rules_allow(a, crate::permanent::AttachTarget::Permanent(b)));
+        let session = ChoiceSession::start(
+            w,
+            move |world: &mut World, choices: &mut ChoiceContext<'_>| {
+                world.apply_combat_damage(
+                    &[CombatDamage {
+                        source: a,
+                        target: DamageTarget::Object(b),
+                        amount: 1,
+                    }],
+                    choices,
+                )
+            },
+        )
+        .expect("damage");
+        let Status::Done { state, .. } = session.status() else {
+            panic!("expected mandatory prevention")
+        };
+        assert_eq!(state.events.markers().damage(b), 0);
+    }
+
+    #[test]
+    fn req_dsl_014_turn_002_rampage_groups_all_blockers_once() {
+        let (mut w, a, b) = board(&[], &[]);
+        let card = w.zones.object(a).expect("attacker").card;
+        let face = &mut Arc::make_mut(&mut w.defs)
+            .get_mut(&card)
+            .expect("attacker")
+            .faces[0];
+        face.abilities.push(
+            serde_json::from_value(serde_json::json!({
+              "kind":"KEYWORD","abilityId":"ramp","keyword":"RAMPAGE","params":{"n":1}
+            }))
+            .expect("keyword"),
+        );
+        let pair = |id| {
+            combat_event(EventKind::BecomesBlocked, a).with_field("by", EventField::Object(id))
+        };
+        let c = ObjectId::new(999);
+        w.detect_events(&[pair(b), pair(c)]).expect("detection");
+        assert_eq!(w.play.waiting.len(), 1);
+        assert_eq!(
+            w.play.waiting[0].0.bindings.get("$rampageBlockers"),
+            Some(&EventField::Objects(vec![b, c]))
+        );
     }
 }

@@ -21,6 +21,8 @@ use crate::zones::{Moved, ZoneKind};
 pub enum EventField {
     /// An object (its id in the view the field is read in).
     Object(ObjectId),
+    /// All object occurrences bound by an explicitly grouped matcher (CR 603.2c).
+    Objects(Vec<ObjectId>),
     /// A player.
     Player(PlayerId),
     /// A plain value compared with a filter value of the same variant.

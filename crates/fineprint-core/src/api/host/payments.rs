@@ -138,7 +138,7 @@ impl ActivateState for World {
         if let CastKind::Ability { ability_id } = &req.kind
             && let Some(a) = self.activation(id, ability_id)
         {
-            return self.facts(req.caster, id, a);
+            return self.facts(req.caster, id, &a);
         }
         ActivationFacts {
             controller: req.caster,
