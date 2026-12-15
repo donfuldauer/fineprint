@@ -199,11 +199,16 @@ fn destination(route: FinalRoute) -> Option<SpellDestination> {
 }
 
 /// Moves the spell `id` along `route` (a route of [`spell_route`]) and returns the route.
-fn move_along<S: ResolveState>(state: &mut S, id: ObjectId, route: FinalRoute) -> FinalRoute {
+fn move_along<S: ResolveState>(
+    state: &mut S,
+    ctx: &mut ChoiceContext<'_>,
+    id: ObjectId,
+    route: FinalRoute,
+) -> Result<FinalRoute, Interrupt> {
     if let Some(to) = destination(route) {
-        state.move_spell(id, to);
+        state.finish_spell(ctx, id, to)?;
     }
-    route
+    Ok(route)
 }
 
 /// The source information to use (CR 608.2b, 608.2h, 113.7a): last known iff the entry has a
@@ -251,21 +256,22 @@ fn run<S: ResolveState>(
 /// 702.34a, 702.180a).
 fn not_resolved<S: ResolveState>(
     state: &mut S,
+    ctx: &mut ChoiceContext<'_>,
     entry: &StackEntry,
     reason: NoResolveReason,
-) -> ResolveOutcome {
+) -> Result<ResolveOutcome, Interrupt> {
     let route = match &entry.kind {
-        EntryKind::Spell(facts) => move_along(state, entry.id, spell_route(facts, false)),
+        EntryKind::Spell(facts) => move_along(state, ctx, entry.id, spell_route(facts, false))?,
         EntryKind::Triggered(_) | EntryKind::Activated => {
             state.remove_ability(entry.id);
             FinalRoute::AbilityCeased
         }
     };
-    ResolveOutcome::DidNotResolve {
+    Ok(ResolveOutcome::DidNotResolve {
         object: entry.id,
         reason,
         route,
-    }
+    })
 }
 
 /// An instant spell, a sorcery spell or an ability (CR 608.2).
@@ -279,31 +285,19 @@ fn resolve_instant_or_ability<S: ResolveState>(
     if entry.has_intervening_if && matches!(entry.kind, EntryKind::Triggered(_)) {
         let view = source_view(state, entry);
         if !state.intervening_if_holds(entry, view) {
-            return Ok(not_resolved(
-                state,
-                entry,
-                NoResolveReason::InterveningIfFalse,
-            ));
+            return not_resolved(state, ctx, entry, NoResolveReason::InterveningIfFalse);
         }
     }
     // CR 608.2b: the target recheck.
     let check = recheck_targets(state, entry);
     if check.all_illegal() {
-        return Ok(not_resolved(
-            state,
-            entry,
-            NoResolveReason::AllTargetsIllegal,
-        ));
+        return not_resolved(state, ctx, entry, NoResolveReason::AllTargetsIllegal);
     }
     // CR 603.5: the "may" of an optional triggered ability is chosen as it resolves.
     if let EntryKind::Triggered(trigger) = &entry.kind
         && !ask_optional_trigger(ctx, trigger)?
     {
-        return Ok(not_resolved(
-            state,
-            entry,
-            NoResolveReason::OptionalDeclined,
-        ));
+        return not_resolved(state, ctx, entry, NoResolveReason::OptionalDeclined);
     }
     // CR 608.2c: the instructions in the order written, each exactly once, on the entry
     // snapshot; CR 608.2m: they all run even if the object leaves the stack meanwhile.
@@ -365,11 +359,7 @@ fn resolve_permanent<S: ResolveState>(
                 // CR 608.3b, 702.103e, 702.140b: it resolves as a creature spell (CR 608.3a).
                 PermanentSpellKind::BestowedAura | PermanentSpellKind::Mutating => {}
                 PermanentSpellKind::Plain | PermanentSpellKind::Aura => {
-                    return Ok(not_resolved(
-                        state,
-                        entry,
-                        NoResolveReason::AllTargetsIllegal,
-                    ));
+                    return not_resolved(state, ctx, entry, NoResolveReason::AllTargetsIllegal);
                 }
             }
         } else if let Some(record) = lowest_slot_legal(&check) {
@@ -408,7 +398,7 @@ fn resolve_permanent<S: ResolveState>(
         }
     } else {
         // CR 608.3e: it could not be put onto the battlefield.
-        move_along(state, id, spell_route(facts, true))
+        move_along(state, ctx, id, spell_route(facts, true))?
     };
     Ok(ResolveOutcome::Resolved { object: id, route })
 }

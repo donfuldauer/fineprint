@@ -464,14 +464,18 @@ impl World {
                 .object(id)
                 .is_some_and(|o| o.zone == ZoneId::Exile)
             {
-                self.execute_one(GameEvent::ZoneChange {
-                    object: id,
-                    request: MoveRequest {
-                        position: Position::Bottom,
-                        ..MoveRequest::new(ZoneKind::Library)
-                    },
-                    cause: ZoneChangeCause::Other,
-                })?;
+                crate::effects::EffectHost::emit(
+                    self,
+                    c,
+                    EventBatch::from_events(vec![GameEvent::ZoneChange {
+                        object: id,
+                        request: MoveRequest {
+                            position: Position::Bottom,
+                            ..MoveRequest::new(ZoneKind::Library)
+                        },
+                        cause: ZoneChangeCause::Other,
+                    }]),
+                )?;
             }
         }
         Ok(())
