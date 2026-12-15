@@ -222,6 +222,15 @@ struct FpResult fp_get_player_view(struct FpEngine *engine,
                                    const uint8_t *data,
                                    size_t len);
 
+// getDomainEvents with the positional array and result contract of fp_call.
+//
+// # Safety
+// Same engine and input requirements as fp_call.
+struct FpResult fp_get_domain_events(struct FpEngine *engine,
+                                     uint32_t encoding,
+                                     const uint8_t *data,
+                                     size_t len);
+
 // getPendingChoice with the positional array and result contract of fp_call.
 //
 // # Safety

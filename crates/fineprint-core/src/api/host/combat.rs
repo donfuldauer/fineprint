@@ -13,7 +13,7 @@ use fineprint_dsl::ability::{EventKind, RuleKind, StaticEffect};
 use fineprint_dsl::card::AbilityAST;
 use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, Zone};
 
-use super::{Board, World, failure};
+use super::{Board, Domain, World, failure};
 use crate::casting::PayError;
 use crate::choice::{
     ChoiceContext, ChoiceError, ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceResponse,
@@ -577,6 +577,13 @@ impl AttackState for World {
     fn queue_attack_triggers(&mut self, declaration: &Declaration) {
         self.play.combat.declared |= !declaration.is_empty();
         for (&id, &target) in declaration {
+            self.publish(Domain::AttackDeclared {
+                attacker: id,
+                target: match target {
+                    AttackTarget::Permanent(o) => crate::view::Holder::Object(o),
+                    AttackTarget::Player(p) => crate::view::Holder::Player(p),
+                },
+            });
             let mut event = combat_event(EventKind::Attacks, id);
             if declaration.len() == 1 {
                 event.kinds.push(EventKind::AttacksAlone);
@@ -657,6 +664,7 @@ impl BlockState for World {
         // Each pair has its own "by" binding. The detector groups ONE_OR_MORE
         // registrations across the simultaneous declaration, including multiple blockers.
         for &(attacker, blocker) in &events.blocked_by {
+            self.publish(Domain::BlockDeclared { attacker, blocker });
             self.play.combat.triggers.push(
                 combat_event(EventKind::BecomesBlocked, attacker)
                     .with_field("by", EventField::Object(blocker)),
@@ -962,6 +970,20 @@ mod tests {
         let Status::Done { state, .. } = session.status() else {
             panic!("damage pending")
         };
+        let events = crate::api::domain::collect(state, 0, state.play.domain.clone(), Vec::new());
+        let attack = events
+            .iter()
+            .position(|e| matches!(e, Domain::AttackDeclared { .. }))
+            .expect("attack");
+        let block = events
+            .iter()
+            .position(|e| matches!(e, Domain::BlockDeclared { .. }))
+            .expect("block");
+        let damage = events
+            .iter()
+            .position(|e| matches!(e, Domain::DamageDealt { combat: true, .. }))
+            .expect("damage");
+        assert!(attack < block && block < damage);
         assert_eq!(state.events.markers().damage(a), 2);
         assert_eq!(state.events.markers().damage(b), 2);
         assert_eq!(state.game.player(P2).expect("P2").life(), 20);

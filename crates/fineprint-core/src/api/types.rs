@@ -222,10 +222,12 @@ pub struct GameOver {
 /// # Security
 ///
 /// `events` are omniscient (host-trusted): they reveal hidden information such as the cards a
-/// player draws. They must NOT be forwarded to a client until the redacted per-player view
-/// exists (R12, REQ-CORE-004).
+/// player draws. Never forward them to clients. Route `pending` to its chooser only.
+/// Use `domain_events` for the acting viewer (R12, REQ-CORE-004).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StepResult {
+    /// Ordered notifications projected for the caller (REQ-NET-004).
+    pub domain_events: Vec<crate::view::EngineDomainEvent>,
     /// The game events executed by this call only, in execution order (the engine's
     /// executed-event type, with outcomes and new object ids).
     pub events: Vec<ExecutedEvent>,

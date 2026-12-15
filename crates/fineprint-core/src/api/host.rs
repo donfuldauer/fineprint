@@ -57,6 +57,7 @@ use crate::turn::{
     run_planned_turn, sba_pass_post_batch,
 };
 use crate::txn::Transactional;
+use crate::view::OmniscientEvent as Domain;
 use crate::zones::{MoveRequest, Position, ZoneId, ZoneKind, Zones};
 use play::Play;
 
@@ -567,10 +568,47 @@ impl HeartbeatHost for World {
     }
 
     fn resolve_top(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
-        if self.stack_is_empty() {
-            return Err(unsupported("no stack object"));
+        let top = self
+            .play
+            .stack
+            .last()
+            .ok_or_else(|| unsupported("no stack object"))?;
+        let controller = top.controller;
+        let trigger = match &top.kind {
+            crate::resolve::EntryKind::Triggered(t) => {
+                t.source.map(|id| (id, t.ability_id.clone()))
+            }
+            _ => None,
+        };
+        match crate::resolve::resolve_top(self, choices)? {
+            crate::resolve::ResolveOutcome::Resolved { object, .. } => {
+                self.publish(Domain::StackResolved { controller, object })
+            }
+            crate::resolve::ResolveOutcome::DidNotResolve { reason, .. } => {
+                use crate::resolve::NoResolveReason;
+                use crate::view::TriggerRemovedReason;
+                let reason = match reason {
+                    NoResolveReason::InterveningIfFalse => {
+                        Some(TriggerRemovedReason::InterveningIfFalse)
+                    }
+                    NoResolveReason::AllTargetsIllegal => {
+                        Some(TriggerRemovedReason::NoLegalTargets)
+                    }
+                    NoResolveReason::OptionalDeclined => None,
+                };
+                if let (Some((source, ability_id)), Some(reason)) = (trigger, reason) {
+                    self.publish(Domain::TriggerRemoved {
+                        controller,
+                        source,
+                        ability_id,
+                        reason,
+                    });
+                }
+            }
+            crate::resolve::ResolveOutcome::EmptyStack => {
+                return Err(unsupported("no stack object"));
+            }
         }
-        crate::resolve::resolve_top(self, choices)?;
         self.check_action()
     }
 

@@ -28,6 +28,8 @@ use fineprint_dsl::mana::ManaCostDSL;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
+    // Ephemeral markers within one resumable chunk. Never included in canonical state.
+    pub(crate) domain: Vec<crate::api::domain::Marker>,
     pub(super) combat: combat::Combat,
     pub(super) reversed: bool,
     pub(super) exiled: BTreeMap<ObjectId, (PlayerId, u64, String)>,
@@ -664,6 +666,7 @@ impl World {
                     .knowledge
                     .reveal_to_all(&self.zones, object)
                     .map_err(|e| failure(format!("{e:?}")))?;
+                self.publish(Domain::CardRevealed { object });
             }
         }
         Ok(())

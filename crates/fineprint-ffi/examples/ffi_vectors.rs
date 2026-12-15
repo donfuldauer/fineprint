@@ -63,6 +63,7 @@ fn main() {
     let pending = t.ok("getPendingChoice", json!([id]));
     let chooser = &pending["chooser"];
     let view = t.ok("getPlayerView", json!([id, chooser]));
+    t.ok("getDomainEvents", json!([id, chooser]));
     let object = &view["zones"]["hands"][view["viewerId"].as_str().unwrap()][0]["objectId"];
     t.ok("getOmniscientState", json!([id]));
     t.ok("inspectObject", json!([id, object, chooser]));

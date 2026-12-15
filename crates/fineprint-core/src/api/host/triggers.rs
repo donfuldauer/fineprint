@@ -391,9 +391,23 @@ impl World {
                 targets: vec![],
             });
             self.bind(id, script, &s.targets)?;
+            if let Some(source) = t.source {
+                self.publish(Domain::TriggerPutOnStack {
+                    controller: t.controller,
+                    source,
+                    stack_object: id,
+                    ability_id: t.ability_id.clone(),
+                });
+            }
         }
         for removed in &placement.removed {
             if let Some(id) = removed.trigger.source {
+                self.publish(Domain::TriggerRemoved {
+                    controller: removed.trigger.controller,
+                    source: id,
+                    ability_id: removed.trigger.ability_id.clone(),
+                    reason: crate::view::TriggerRemovedReason::NoLegalTargets,
+                });
                 self.play
                     .state_triggers
                     .instance_left_stack(id, &removed.trigger.ability_id);

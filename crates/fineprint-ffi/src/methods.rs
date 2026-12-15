@@ -225,6 +225,21 @@ pub unsafe extern "C" fn fp_get_player_view(
     unsafe { fp_call(engine, encoding, c"getPlayerView".as_ptr(), data, len) }
 }
 
+/// getDomainEvents with the positional array and result contract of fp_call.
+///
+/// # Safety
+/// Same engine and input requirements as fp_call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fp_get_domain_events(
+    engine: *mut FpEngine,
+    encoding: u32,
+    data: *const u8,
+    len: usize,
+) -> FpResult {
+    // SAFETY: The static method name is terminated. The caller supplies the other inputs.
+    unsafe { fp_call(engine, encoding, c"getDomainEvents".as_ptr(), data, len) }
+}
+
 /// getPendingChoice with the positional array and result contract of fp_call.
 ///
 /// # Safety

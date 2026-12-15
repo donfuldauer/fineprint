@@ -85,7 +85,14 @@ export async function exercise({ cards, bytes, hashes }) {
       ),
     );
     e.setPlayerYields(id, q.chooser, { autoPassUntil: null });
-    e.submitAction(id, q.chooser, action);
+    const initial = e.getDomainEvents(id, "SPECTATOR");
+    check(
+      initial.some((item) => item.type === "CardsDrawnEvent") &&
+        !JSON.stringify(initial).includes("OBJ_"),
+      "opening draws stay private",
+    );
+    const step = e.submitAction(id, q.chooser, action);
+    check(step.domainEvents[0].type === "ChoiceMadeEvent", "decision event");
     rejects(() => e.submitAction(id, q.chooser, action));
     const save = e.serializeState(id);
     const restored = e.deserializeState(save);

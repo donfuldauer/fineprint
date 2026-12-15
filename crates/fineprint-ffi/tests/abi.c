@@ -24,6 +24,7 @@ static const struct { const char *name; Entry invoke; } methods[] = {
     {"loadReplayLog", fp_load_replay_log},
     {"getOmniscientState", fp_get_omniscient_state},
     {"getPlayerView", fp_get_player_view},
+    {"getDomainEvents", fp_get_domain_events},
     {"getPendingChoice", fp_get_pending_choice},
     {"inspectObject", fp_inspect_object},
     {"explainLegality", fp_explain_legality},

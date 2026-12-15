@@ -38,7 +38,7 @@ use crate::api::{IRulesEngine, MatchConfig, MatchSessionId, PlayerAction};
 ///
 /// # Errors
 /// As listed above.
-pub fn load_replay_log<E: IRulesEngine>(
+pub fn load_replay_log<E: IRulesEngine + ?Sized>(
     engine: &mut E,
     log: &ReplayLog,
     database: &[CardDefinitionDSL],
@@ -102,7 +102,7 @@ pub fn load_replay_log<E: IRulesEngine>(
 }
 
 /// The omniscient state hash after `applied` actions, checked against the recorded one.
-fn checkpoint<E: IRulesEngine>(
+fn checkpoint<E: IRulesEngine + ?Sized>(
     engine: &E,
     session: MatchSessionId,
     log: &ReplayLog,
@@ -124,7 +124,7 @@ fn checkpoint<E: IRulesEngine>(
 }
 
 /// The drift of `log` against `engine` and `database` (SRS 13.5), in the documented order.
-fn drift<E: IRulesEngine>(
+fn drift<E: IRulesEngine + ?Sized>(
     engine: &E,
     log: &ReplayLog,
     database: &[CardDefinitionDSL],

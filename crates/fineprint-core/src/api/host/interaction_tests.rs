@@ -69,6 +69,10 @@ fn req_api_002_intrinsic_mana_and_foretell() {
         with_choices(w, |w, c| {
             w.take_action(P1, &action, c).expect("produce");
             assert_eq!(w.mana_pool(P1).len(), 1);
+            let events = crate::api::domain::collect(w, 0, w.play.domain.clone(), Vec::new());
+            assert!(events.windows(2).any(|pair| matches!(pair,[
+                Domain::CostPaid {source:a,..}, Domain::AbilityActivated {source:b,..}
+            ] if *a == source && *b == source)));
             assert!(w.activate_mana_ability(P1, source, &ability_id).is_err());
             let special = ChoiceResponse::SpecialAction {
                 kind: "FORETELL".into(),
@@ -238,6 +242,8 @@ fn req_api_002_instructions_and_cleanup() {
         ] {
             w.instruction(c, &ctx, &ins).expect("counter");
             assert_eq!(w.events.markers().counter(id, "charge"), n);
+            let events = crate::api::domain::collect(w, 0, w.play.domain.clone(), Vec::new());
+            assert!(events.iter().any(|e| matches!(e, Domain::CountersChanged{target:crate::view::Holder::Object(o),delta} if *o == id && *delta == if n==0 {-1} else {1})));
         }
         let prevent = Instruction::Prevent {
             duration: DurationAST::UntilEndOfTurn,
@@ -307,6 +313,28 @@ fn req_api_002_intervening_condition() {
             }
             w.resolve_top(c).expect("resolve");
             assert!(w.stack_is_empty());
+            let events = crate::api::domain::collect(w, 0, w.play.domain.clone(), Vec::new());
+            assert!(
+                events
+                    .iter()
+                    .any(|e| matches!(e, Domain::TriggerPutOnStack { .. }))
+            );
+            assert_eq!(
+                events
+                    .iter()
+                    .any(|e| matches!(e, Domain::StackResolved { .. })),
+                !changed
+            );
+            assert_eq!(
+                events.iter().any(|e| matches!(
+                    e,
+                    Domain::TriggerRemoved {
+                        reason: crate::view::TriggerRemovedReason::InterveningIfFalse,
+                        ..
+                    }
+                )),
+                changed
+            );
             assert_eq!(
                 w.player_stat(P1, &PlayerStat::Life),
                 Some(if changed { 20 } else { 22 })
