@@ -10,7 +10,8 @@
     "121.6b",
     "614.6",
     "702.52a",
-    "702.52b"
+    "702.52b",
+    "404.3"
   ],
   "format": "LIVE",
   "rulesBaseline": "test-baseline",
@@ -155,6 +156,21 @@
       },
       "answer": {
         "type": "YES"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "ORDER_CARDS",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "SUBMIT_ORDERING",
+        "graveyard": [
+          "last",
+          "land"
+        ],
+        "top": [],
+        "bottom": []
       }
     }
   ],

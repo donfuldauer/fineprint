@@ -490,6 +490,9 @@ fn req_turn_002_attack_as_though_ignores_defender() {
             .with("ignore", json!("DEFENDER")),
         fx(2, RuleKind::AttackAsThough).with("ignore", json!("HASTE")),
         fx(3, RuleKind::AttackAsThough).with("ignore", json!(7)),
+        fx(4, RuleKind::AttackRestriction)
+            .attackers(&[1, 2])
+            .with("keyword", json!("DEFENDER")),
     ]);
     let got: Vec<u64> = listed(&h).into_iter().map(|(c, _)| c).collect();
     assert_eq!(got, vec![1]);
