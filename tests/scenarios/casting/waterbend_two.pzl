@@ -37,13 +37,13 @@
   ],
   "battlefield": [
     {
-      "id": "one",
-      "card": "test.vanilla_colorless_2_2",
+      "id": "two",
+      "card": "test.water_altar",
       "owner": "p1"
     },
     {
-      "id": "two",
-      "card": "test.water_altar",
+      "id": "one",
+      "card": "test.vanilla_colorless_2_2",
       "owner": "p1"
     }
   ],
@@ -65,26 +65,6 @@
         "type": "ACTIVATE",
         "object": "two",
         "ability_id": "a0"
-      }
-    },
-    {
-      "expect": {
-        "choiceType": "PAY_MANA_AND_COSTS",
-        "chooser": "p1"
-      },
-      "answer": {
-        "type": "PAY_COSTS",
-        "auto_pay": false,
-        "methods": [
-          [
-            0,
-            [
-              "two",
-              "one"
-            ]
-          ]
-        ],
-        "mana_abilities": []
       }
     },
     {

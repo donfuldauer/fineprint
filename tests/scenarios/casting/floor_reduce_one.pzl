@@ -86,6 +86,39 @@
   "script": [
     {
       "expect": {
+        "chooser": "p1",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "ACTIVATE",
+        "object": "land0",
+        "ability_id": "intrinsic:Forest"
+      }
+    },
+    {
+      "expect": {
+        "chooser": "p1",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "ACTIVATE",
+        "object": "land1",
+        "ability_id": "intrinsic:Forest"
+      }
+    },
+    {
+      "expect": {
+        "chooser": "p1",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "ACTIVATE",
+        "object": "land2",
+        "ability_id": "intrinsic:Forest"
+      }
+    },
+    {
+      "expect": {
         "choiceType": "PRIORITY_ACTION",
         "chooser": "p1"
       },

@@ -68,6 +68,28 @@
   "script": [
     {
       "expect": {
+        "chooser": "p1",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "ACTIVATE",
+        "object": "source",
+        "ability_id": "intrinsic:Mountain"
+      }
+    },
+    {
+      "expect": {
+        "chooser": "p1",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "ACTIVATE",
+        "object": "other",
+        "ability_id": "intrinsic:Mountain"
+      }
+    },
+    {
+      "expect": {
         "choiceType": "PRIORITY_ACTION",
         "chooser": "p1"
       },
