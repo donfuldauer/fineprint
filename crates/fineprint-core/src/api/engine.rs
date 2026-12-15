@@ -663,7 +663,7 @@ impl Session {
     /// The view source over the live world with `knowledge`.
     fn view_source<'a>(&'a self, id: MatchSessionId, knowledge: &'a Knowledge) -> ViewSource<'a> {
         let w = &self.live;
-        ViewSource::new(
+        let source = ViewSource::new(
             &w.game,
             &w.zones,
             &w.permanents,
@@ -681,7 +681,11 @@ impl Session {
         .with_format(&w.format)
         .with_state_version(self.state_version())
         .with_match_id(&format!("match-{}", id.0))
-        .with_sandboxed(self.sandbox.sandboxed())
+        .with_sandboxed(self.sandbox.sandboxed());
+        match w.play.day_night {
+            Some(value) => source.with_day_night(value),
+            None => source,
+        }
     }
 
     fn is_over(&self) -> bool {

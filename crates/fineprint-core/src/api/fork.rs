@@ -376,6 +376,41 @@ mod tests {
     use crate::api::test_support::*;
     use crate::zones::ZoneId;
 
+    /// REQ-API-002, REQ-NET-002: unset, explicitly neither, day and night are distinct.
+    #[test]
+    fn req_net_002_live_day_night_views() {
+        use crate::designations::{DayNight, DesignationHost};
+        let (mut e, parent) = started(TimeoutPolicy::AutoPass, 123);
+        for (designation, expected) in [
+            (None, None),
+            (Some(DayNight::Neither), Some("NEITHER")),
+            (Some(DayNight::Day), Some("DAY")),
+            (Some(DayNight::Night), Some("NIGHT")),
+        ] {
+            if let Some(value) = designation {
+                e.session_mut(parent).unwrap().live.set_day_night(value);
+            }
+            for viewer in [Viewer::Player(P1), Viewer::Player(P2), Viewer::Spectator] {
+                assert_eq!(
+                    e.get_player_view(parent, viewer)
+                        .unwrap()
+                        .turn_info
+                        .day_night
+                        .as_deref(),
+                    expected
+                );
+            }
+            assert_eq!(
+                e.get_omniscient_state(parent)
+                    .unwrap()
+                    .turn_info
+                    .day_night
+                    .as_deref(),
+                expected
+            );
+        }
+    }
+
     fn opts(salt: Option<u64>) -> ForkOptions {
         ForkOptions {
             determinize_for: Some(P1),

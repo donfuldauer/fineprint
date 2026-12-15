@@ -65,7 +65,7 @@ pub(crate) struct Play {
     pub(super) phased_under: BTreeMap<ObjectId, PlayerId>,
     pub(super) previous_casts: BTreeMap<PlayerId, i64>,
     pub(super) face_down_effects: BTreeMap<ObjectId, fineprint_base::ids::EffectId>,
-    pub(super) day_night: Option<crate::designations::DayNight>,
+    pub(in crate::api) day_night: Option<crate::designations::DayNight>,
     pub(super) speed_turn: BTreeMap<PlayerId, u64>,
     pub(super) inherent: Vec<PendingTrigger>,
     pub(super) sourceless: crate::triggers::SourcelessTriggers,
