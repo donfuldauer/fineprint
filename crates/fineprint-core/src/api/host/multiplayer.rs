@@ -150,6 +150,7 @@ impl World {
         // CR 800.4i. Snapshot simultaneous departures on the same board.
         for &p in &seats {
             if self.has_lost(p) && !self.play.departed.contains(&p) {
+                self.disclose_faces(Some(p));
                 self.remember_departing_player(p);
             }
         }
@@ -224,6 +225,44 @@ impl World {
         }
         Ok(())
     }
+    // CR 708.9. Snapshot the identities before removing records, including
+    // hidden components under a face-up top. No move or turn-up event occurs.
+    pub(super) fn disclose_faces(&mut self, owner: Option<PlayerId>) {
+        if let Some(p) = owner {
+            if self.zones.players().contains(&p) {
+                self.play
+                    .knowledge
+                    .on_player_leaves(&self.zones, p)
+                    .expect("registered player");
+            }
+        } else {
+            self.play.knowledge.on_game_end(&self.zones);
+        }
+        for zone in [ZoneId::Battlefield, ZoneId::Stack] {
+            for object in self.zones.contents(zone) {
+                let Some(record) = self.zones.object(object).copied() else {
+                    continue;
+                };
+                if owner.is_some_and(|p| p != record.owner) {
+                    continue;
+                }
+                for card in self.parts(object) {
+                    let hidden = self
+                        .permanents
+                        .get(object)
+                        .filter(|p| !p.components.is_empty())
+                        .map_or(record.face_down, |p| p.hidden_parts.contains(&card));
+                    if hidden && let Some(def) = self.defs.get(&card) {
+                        self.publish(crate::view::OmniscientEvent::FaceDownRevealed {
+                            object,
+                            card_def_id: def.card_def_id.clone(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn publish_loss(&mut self, player: PlayerId) {
         self.publish(crate::view::OmniscientEvent::PlayerLeftGame {
             player,
@@ -307,5 +346,53 @@ mod tests {
         assert_eq!(w.player_stat(P1, &PlayerStat::HandSize), Some(2));
         assert_eq!(w.player_stat(P1, &PlayerStat::LibrarySize), Some(5));
         assert_eq!(w.player_stat(P2, &PlayerStat::LibrarySize), Some(5));
+    }
+
+    // REQ-NET-004, REQ-CORE-004. CR 708.9, 800.4a.
+    #[test]
+    fn req_net_004_departure_public_faces_only() {
+        let (mut w, _) = world(1, 1);
+        let mut face = |kind, owner| {
+            let card = w.game.issue_card_id().unwrap();
+            Arc::make_mut(&mut w.defs).insert(card, crate::api::test_support::defs().remove(0));
+            w.zones
+                .create_object(
+                    &mut w.ids,
+                    card,
+                    owner,
+                    MoveRequest {
+                        face_down: true,
+                        ..MoveRequest::new(kind)
+                    },
+                )
+                .unwrap()
+        };
+        let permanent = face(ZoneKind::Battlefield, P1);
+        let spell = face(ZoneKind::Stack, P1);
+        let other = face(ZoneKind::Battlefield, P2);
+        face(ZoneKind::Exile, P1);
+        let revealed = |w: &World| {
+            w.play
+                .domain
+                .iter()
+                .filter_map(|(_, e)| match e {
+                    crate::view::OmniscientEvent::FaceDownRevealed {
+                        object,
+                        card_def_id,
+                    } => {
+                        assert_eq!(card_def_id, crate::api::test_support::GREEN);
+                        Some(*object)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        w.lose_seat(P1).unwrap();
+        assert_eq!(revealed(&w), [permanent, spell]);
+        assert!(w.zones.object(permanent).is_none());
+        assert!(w.zones.object(spell).is_none());
+        assert_eq!(w.events.log().len(), 0);
+        w.disclose_faces(None);
+        assert_eq!(revealed(&w), [permanent, spell, other]);
     }
 }

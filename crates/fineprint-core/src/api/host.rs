@@ -415,6 +415,7 @@ impl World {
         }
         winners.sort_unstable();
         losers.sort_unstable();
+        self.disclose_faces(None);
         self.game_over = Some(GameOver {
             winners,
             losers,
@@ -694,6 +695,7 @@ impl HeartbeatHost for World {
                     return;
                 }
 
+                self.disclose_faces(None);
                 self.game_over = Some(GameOver {
                     winners: Vec::new(),
                     losers: Vec::new(),

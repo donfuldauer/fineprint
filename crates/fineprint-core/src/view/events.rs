@@ -219,6 +219,13 @@ pub enum OmniscientEvent {
         /// The resulting tapped state.
         tapped: bool,
     },
+    /// CR 708.9. A compulsory public reveal before departure or game end.
+    FaceDownRevealed {
+        /// Public object, including the merged permanent for a component.
+        object: ObjectId,
+        /// Revealed definition, never the physical card ID.
+        card_def_id: String,
+    },
     /// A reveal action. The object is named only if still visible.
     CardRevealed {
         /// The object.
@@ -495,6 +502,14 @@ pub enum EngineDomainEvent {
         object_id: Option<String>,
         /// The resulting tapped state.
         tapped: bool,
+    },
+    /// CR 708.9. Public identity preserved after the object disappears.
+    #[serde(rename = "FaceDownRevealedEvent", rename_all = "camelCase")]
+    FaceDownRevealed {
+        /// Last public object.
+        object_id: String,
+        /// Disclosed definition.
+        card_def_id: String,
     },
     /// A reveal action. The object is named only if still visible.
     #[serde(rename = "CardRevealedEvent", rename_all = "camelCase")]
@@ -806,6 +821,13 @@ impl Sight {
             OmniscientEvent::TappedChanged { object, tapped } => EngineDomainEvent::TappedChanged {
                 object_id: self.id(*object),
                 tapped: *tapped,
+            },
+            OmniscientEvent::FaceDownRevealed {
+                object,
+                card_def_id,
+            } => EngineDomainEvent::FaceDownRevealed {
+                object_id: object_wire(*object),
+                card_def_id: card_def_id.clone(),
             },
             OmniscientEvent::CardRevealed { object } => EngineDomainEvent::CardRevealed {
                 object_id: self.id(*object),

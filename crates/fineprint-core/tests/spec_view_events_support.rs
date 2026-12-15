@@ -326,6 +326,13 @@ pub fn model(o: &EvOracle, ev: &OmniscientEvent) -> EngineDomainEvent {
             object_id: vis_id(o, *object),
             tapped: *tapped,
         },
+        OmniscientEvent::FaceDownRevealed {
+            object,
+            card_def_id,
+        } => EngineDomainEvent::FaceDownRevealed {
+            object_id: ostr(*object),
+            card_def_id: card_def_id.clone(),
+        },
         OmniscientEvent::CardRevealed { object } => EngineDomainEvent::CardRevealed {
             object_id: vis_id(o, *object),
         },
@@ -501,6 +508,7 @@ pub fn wire_type(ev: &OmniscientEvent) -> &'static str {
         OmniscientEvent::LifeChanged { .. } => "LifeChangedEvent",
         OmniscientEvent::TappedChanged { .. } => "TappedChangedEvent",
         OmniscientEvent::CardRevealed { .. } => "CardRevealedEvent",
+        OmniscientEvent::FaceDownRevealed { .. } => "FaceDownRevealedEvent",
         OmniscientEvent::TriggerPutOnStack { .. } => "TriggerPutOnStackEvent",
         OmniscientEvent::TriggerRemoved { .. } => "TriggerRemovedEvent",
         OmniscientEvent::CostPaid { .. } => "CostPaidEvent",
@@ -536,6 +544,7 @@ pub fn out_type(ev: &EngineDomainEvent) -> &'static str {
         EngineDomainEvent::LifeChanged { .. } => "LifeChangedEvent",
         EngineDomainEvent::TappedChanged { .. } => "TappedChangedEvent",
         EngineDomainEvent::CardRevealed { .. } => "CardRevealedEvent",
+        EngineDomainEvent::FaceDownRevealed { .. } => "FaceDownRevealedEvent",
         EngineDomainEvent::TriggerPutOnStack { .. } => "TriggerPutOnStackEvent",
         EngineDomainEvent::TriggerRemoved { .. } => "TriggerRemovedEvent",
         EngineDomainEvent::CostPaid { .. } => "CostPaidEvent",

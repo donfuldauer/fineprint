@@ -870,6 +870,7 @@ impl Session {
             Terminal::Concede(p) => (p, GameOverReason::Concede),
             Terminal::TimeoutLoss(p) => (p, GameOverReason::Timeout),
         };
+        let skip = self.live.play.domain.len();
         self.live.end_by_loss(player, reason);
         self.delta = vec![crate::view::OmniscientEvent::PlayerLeftGame {
             player,
@@ -885,6 +886,11 @@ impl Session {
                     reason: crate::view::PlayerLeftReason::LostTheGame,
                 });
         }
+        self.delta.extend(
+            self.live.play.domain[skip..]
+                .iter()
+                .map(|(_, event)| event.clone()),
+        );
         self.terminal = Some(terminal);
         self.chunk = None;
         self.result(Vec::new())
