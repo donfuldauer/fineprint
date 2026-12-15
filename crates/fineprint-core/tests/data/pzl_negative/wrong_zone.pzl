@@ -10,9 +10,9 @@
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.mana_land_green": "692b72ae1971efed1a372a4ee5d8897bd83df00c738a12496efa979dd7ba179f",
-      "test.vanilla_white_1_1": "168ce6ad9b4766080ac7d9c8f678a991278faabc2ee1e4927880e05c3637dece",
-      "test.flier_2_2": "fd2d5eeeeb17df2cfc75df291119a8c5aeeabc8fc565a711c8f8d7dbf1b1c24e"
+      "test.mana_land_green": "6fe3d773e2e48b07473f57bd2d125ce02ecbec85780f335e8bdaa6bd7a5ba4d6",
+      "test.vanilla_white_1_1": "49e2c1eed7d8b1ebca4521cb7dc276d9bc5d887f4b9d5f4f4d670387af890fb6",
+      "test.flier_2_2": "f1fe65447747defe75b447954cd8b5cc4e1ab363bc80c46b4ee47c1de099c1d4"
     }
   },
   "prngSeed": 1,
