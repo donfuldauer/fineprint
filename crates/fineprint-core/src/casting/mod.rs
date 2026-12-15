@@ -134,10 +134,10 @@ pub use cost::{
     CostBasis, CostError, LockedCost, ManaComponent, ManaPart, ReductionStep, SymbolChoice,
     determine_total_cost,
 };
-pub(crate) use pay::optional_payment;
 pub use pay::{
     ManaActivation, PayError, PayOutcome, PayRolledBack, PayState, PayStopReason, pay_total_cost,
 };
+pub(crate) use pay::{optional_payment, pay_locked};
 
 pub use activate::{
     ActivateOutcome, ActivateRolledBack, ActivateState, ActivateStopReason, ActivationFacts,

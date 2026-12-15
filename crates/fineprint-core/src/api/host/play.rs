@@ -11,11 +11,11 @@ use crate::actions::{
     TurnFaceUpCandidate,
 };
 use crate::casting::{
-    self, ActivateOutcome, ActivateState, AnnounceOutcome, CastKind, CastRequest, CostBasis,
-    ManaPart, PayOutcome, PayState,
+    self, ActivateOutcome, ActivateState, AnnounceOutcome, CastKind, CastRequest, PayOutcome,
+    PayState,
 };
 use crate::layers::{CostStages, RuleSet};
-use crate::mana::{ManaPool, ManaType, ManaUnit, SpendPurpose, plan_payment};
+use crate::mana::{ManaPool, ManaType, ManaUnit};
 use crate::resolve::StackEntry;
 use crate::triggers::PendingTrigger;
 use crate::txn::Transactions;
@@ -1037,9 +1037,7 @@ impl ActionHost for World {
         out
     }
     fn turn_face_up_candidates(&self, player: PlayerId) -> Vec<TurnFaceUpCandidate> {
-        use crate::actions::FaceDownOrigin;
         use crate::effects::StateHost;
-        use crate::state::DesignationValue;
         self.permanents
             .ids()
             .into_iter()
@@ -1048,24 +1046,10 @@ impl ActionHost for World {
                 if self.live_controller(object) != Some(player) || !p.status().face_down {
                     return None;
                 }
-                self.special_payment(player, object, "TURN_FACE_UP")?;
-                let origin = match p.designation("faceDownProfile") {
-                    Some(DesignationValue::Text(profile)) if profile == "MANIFEST" => {
-                        FaceDownOrigin::Manifest {
-                            creature_card: true,
-                            has_mana_cost: true,
-                            instant_or_sorcery: false,
-                        }
-                    }
-                    Some(DesignationValue::Text(profile)) if profile == "CLOAK" => {
-                        FaceDownOrigin::Cloak {
-                            creature_card: true,
-                            has_mana_cost: true,
-                            instant_or_sorcery: false,
-                        }
-                    }
-                    _ => return None,
-                };
+                let origin = self
+                    .payable_routes(player, object, "TURN_FACE_UP")
+                    .first()?
+                    .origin();
                 Some(TurnFaceUpCandidate {
                     object,
                     on_battlefield: true,
@@ -1081,8 +1065,8 @@ impl ActionHost for World {
 }
 
 impl World {
-    // Alternative-cost actions take no stack slot. A player can float mana with priority first.
-    fn special_cost(&self, id: ObjectId, action_kind: &str) -> Option<ManaCostDSL> {
+    // Alternative-cost actions take no stack slot.
+    pub(super) fn special_cost(&self, id: ObjectId, action_kind: &str) -> Option<ManaCostDSL> {
         if let Some(half) = crate::layouts::actions::parse_unlock_kind(action_kind) {
             let def = self.defs.get(&self.zones.object(id)?.card)?;
             return crate::layouts::actions::unlock_cost(def, half)
@@ -1109,40 +1093,15 @@ impl World {
             _ => None,
         }
     }
-    fn special_payment(
-        &self,
-        p: PlayerId,
-        id: ObjectId,
-        action_kind: &str,
-    ) -> Option<crate::mana::PaymentPlan> {
-        let alt = self.special_cost(id, action_kind)?;
-        let cost = match action_kind {
-            "FORETELL" => ManaCostDSL::parse("{2}").ok()?,
-            "PLOT" | "TURN_FACE_UP" | "UNLOCK_LEFT" | "UNLOCK_RIGHT" => alt,
-            _ => return None,
-        };
-        let ManaPart::Payable(component) =
-            CostBasis::from_mana_cost(Some(&cost), None, &[], vec![])
-                .ok()?
-                .mana
-        else {
-            return None;
-        };
-        plan_payment(
-            self.mana_pool(p),
-            &component,
-            &SpendPurpose::new(["special"]),
-        )
-    }
     fn specials(&self, p: PlayerId) -> Vec<SpecialCandidate> {
         let mut out = vec![];
         for object in self.zones.contents(ZoneId::Hand(p)) {
-            for kind in ["FORETELL", "PLOT"] {
-                if self.special_payment(p, object, kind).is_some() {
+            for kind in ["FORETELL", "PLOT", "SUSPEND"] {
+                if !self.payable_routes(p, object, kind).is_empty() {
                     out.push(SpecialCandidate {
                         kind: kind.into(),
                         object,
-                        could_begin_to_cast: false,
+                        could_begin_to_cast: kind == "SUSPEND",
                         available: true,
                     });
                 }
@@ -1153,7 +1112,7 @@ impl World {
             for half in [SplitHalf::Left, SplitHalf::Right] {
                 let kind = crate::layouts::actions::unlock_kind(half);
                 if self.may_unlock(object, p, half)
-                    && self.special_payment(p, object, kind).is_some()
+                    && !self.payable_routes(p, object, kind).is_empty()
                 {
                     out.push(SpecialCandidate {
                         kind: kind.into(),
@@ -1173,12 +1132,18 @@ impl World {
         action_kind: &str,
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
-        let plan = self
-            .special_payment(p, id, action_kind)
-            .ok_or_else(|| failure("special action cost".into()))?;
-        crate::mana::spend(self.mana_pool_mut(p), &plan);
+        let Some(route) = self.pay_special(p, id, action_kind, choices)? else {
+            return Ok(());
+        };
         if action_kind == "TURN_FACE_UP" {
             self.execute_one(GameEvent::TurnFaceUp { object: id })?;
+            if route.mega {
+                self.execute_one(GameEvent::AddCounters {
+                    target: crate::events::CounterTarget::Object(id),
+                    kind: "+1/+1".into(),
+                    amount: 1,
+                })?;
+            }
             return Ok(());
         }
         if let Some(half) = crate::layouts::actions::parse_unlock_kind(action_kind) {
@@ -1209,6 +1174,14 @@ impl World {
         }) else {
             return Ok(());
         };
+        if let Some(amount) = route.counters {
+            self.execute_one(GameEvent::AddCounters {
+                target: crate::events::CounterTarget::Object(new),
+                kind: "time".into(),
+                amount,
+            })?;
+            return Ok(());
+        }
         if action_kind == "FORETELL" {
             self.play
                 .knowledge

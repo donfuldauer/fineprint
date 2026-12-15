@@ -168,8 +168,19 @@ pub(super) fn ask_symbols(
     slots: Vec<Vec<String>>,
     cr: &str,
 ) -> Result<Vec<u32>, Interrupt> {
-    if slots.is_empty() {
-        return Ok(vec![]);
+    Ok(ask_mana(ctx, p, id, slots, None, cr)?.0)
+}
+
+pub(super) fn ask_mana(
+    ctx: &mut ChoiceContext<'_>,
+    p: PlayerId,
+    id: ObjectId,
+    slots: Vec<Vec<String>>,
+    x_range: Option<(u64, u64)>,
+    cr: &str,
+) -> Result<(Vec<u32>, Option<u64>), Interrupt> {
+    if slots.is_empty() && x_range.is_none() {
+        return Ok((vec![], None));
     }
     let request = PendingChoiceRequest {
         request_id: ctx.next_request_id(),
@@ -186,7 +197,7 @@ pub(super) fn ask_symbols(
         default_on_timeout: ChoiceResponse::ConfigureCosts {
             alternative: None,
             additional: vec![],
-            x: None,
+            x: x_range.map(|(min, _)| min),
             symbol_options: vec![0; slots.len()],
             harmonize: None,
         },
@@ -198,17 +209,20 @@ pub(super) fn ask_symbols(
         payload: ChoicePayload::ChooseCostsAndX {
             alternative_costs: vec![],
             additional_costs: vec![],
-            x_range: None,
+            x_range,
             symbol_slots: slots,
             harmonize_candidates: vec![],
         },
     };
     let answer = ctx.ask(request.clone())?;
     request.validate(&answer).map_err(failure)?;
-    let ChoiceResponse::ConfigureCosts { symbol_options, .. } = answer else {
+    let ChoiceResponse::ConfigureCosts {
+        symbol_options, x, ..
+    } = answer
+    else {
         return Err(failure("expected mana choices".into()));
     };
-    Ok(symbol_options)
+    Ok((symbol_options, x))
 }
 
 impl World {

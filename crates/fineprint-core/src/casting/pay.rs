@@ -414,6 +414,29 @@ pub fn pay_total_cost<S: PayState>(
     locked: &LockedCost,
     base_history: SpellHistory,
 ) -> Result<PayOutcome, Interrupt> {
+    pay_locked(
+        txn,
+        cast_checkpoint,
+        ctx,
+        player,
+        stack_object,
+        locked,
+        Some(base_history),
+    )
+}
+
+// Special actions share payment and durable reversal with casts. Without
+// spell history there is no spell to modify or cast trigger to publish.
+pub(crate) fn pay_locked<S: PayState>(
+    txn: &mut Transactions<S>,
+    cast_checkpoint: TxnId,
+    ctx: &mut ChoiceContext<'_>,
+    player: PlayerId,
+    stack_object: ObjectId,
+    locked: &LockedCost,
+    base_history: Option<SpellHistory>,
+) -> Result<PayOutcome, Interrupt> {
+    let special = base_history.is_none();
     if !is_innermost(txn, cast_checkpoint) {
         return Err(procedure_error(
             "pay_total_cost: the cast checkpoint is not the innermost open transaction".to_owned(),
@@ -433,11 +456,23 @@ pub fn pay_total_cost<S: PayState>(
     // before the window has ended.
     let mut offers = Vec::new();
     let mut methods = Vec::new();
-    if !mana.is_zero() {
+    let purpose = |s: &S| {
+        if special {
+            SpendPurpose::new(["special"])
+        } else {
+            s.purpose(player, stack_object)
+        }
+    };
+    if !mana.is_zero()
+        && !(special
+            && plan_payment(txn.state().mana_pool(player), &mana, &purpose(txn.state())).is_some())
+    {
         let mut scratch = txn.state().clone();
         let mut listed = Vec::new();
         for round in 1..=MAX_WINDOW_REQUESTS {
-            offers = scratch.payment_methods(player, stack_object, locked);
+            if !special {
+                offers = scratch.payment_methods(player, stack_object, locked);
+            }
             // The last request lists no ability, so it ends the window.
             let abilities = if round < MAX_WINDOW_REQUESTS {
                 let mut a = scratch.available_mana_abilities(player);
@@ -450,7 +485,7 @@ pub fn pay_total_cost<S: PayState>(
             } else {
                 Vec::new()
             };
-            let purpose = scratch.purpose(player, stack_object);
+            let purpose = purpose(&scratch);
             let auto_pay = plan_payment(scratch.mana_pool(player), &mana, &purpose).is_some();
             let request = pay_request(
                 ctx,
@@ -502,7 +537,9 @@ pub fn pay_total_cost<S: PayState>(
         activate_all(txn, player, &listed)?;
         // The real state now equals the scratch copy's final state (R3), so the offers match the
         // request that ended the window.
-        offers = txn.state().payment_methods(player, stack_object, locked);
+        if !special {
+            offers = txn.state().payment_methods(player, stack_object, locked);
+        }
     }
     let answer = Answer { methods };
 
@@ -539,7 +576,7 @@ pub fn pay_total_cost<S: PayState>(
         .partition(|item| !txn.state().cost_is_late(player, item));
 
     // CR 601.2h, 118.3: no partial payment; the mana plan exists before anything is spent.
-    let purpose = txn.state().purpose(player, stack_object);
+    let purpose = purpose(txn.state());
     let Some(plan) = plan_payment(txn.state().mana_pool(player), &remaining, &purpose) else {
         return rolled_back(txn, cast_checkpoint, PayStopReason::UnpayableMana)
             .map(PayOutcome::RolledBack);
@@ -567,20 +604,21 @@ pub fn pay_total_cost<S: PayState>(
     }
 
     // CR 601.2i: step 9, the spell becomes cast.
-    let mut history = base_history;
-    history.costs_paid.extend(costs_paid);
-    for unit in &spent {
-        let key = (
-            unit.mana_type.as_str().to_owned(),
-            unit.source_kind().to_owned(),
-        );
-        let n = history.mana_spent.entry(key).or_insert(0);
-        *n = n.saturating_add(1);
+    if let Some(mut history) = base_history {
+        history.costs_paid.extend(costs_paid);
+        for unit in &spent {
+            let key = (
+                unit.mana_type.as_str().to_owned(),
+                unit.source_kind().to_owned(),
+            );
+            let n = history.mana_spent.entry(key).or_insert(0);
+            *n = n.saturating_add(1);
+        }
+        let state = txn.state_mut();
+        state.record_cast(player, stack_object, history);
+        // CR 603.3: the cast triggers wait for the next time a player would receive priority.
+        state.queue_cast_triggers(player, stack_object);
     }
-    let state = txn.state_mut();
-    state.record_cast(player, stack_object, history);
-    // CR 603.3: the cast triggers wait for the next time a player would receive priority.
-    state.queue_cast_triggers(player, stack_object);
     txn.commit(cast_checkpoint).map_err(txn_error)?;
     let riders_fired = spent.iter().map(|u| u.riders.clone()).collect();
     Ok(PayOutcome::Committed {

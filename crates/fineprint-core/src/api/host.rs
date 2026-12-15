@@ -51,6 +51,7 @@ mod rules_tests;
 mod sagas;
 mod sandbox;
 pub(crate) mod smoke;
+mod specials;
 mod stack;
 mod state;
 mod symbols;
