@@ -1090,3 +1090,25 @@ the mana window, so selection needs the live state and choice context.
 
 Consumers affected: casting, activation, live host, and test hosts. Existing
 hosts inherit deterministic defaults. No new serialized fields or variants.
+
+## CR-055 — PlayerRules: asymmetric influence and multiplayer sessions
+Requested by: #124, #125, #126   Kind: additive   Status: open
+
+Change: add `PlayerRules::seat_ranges: Vec<Option<u32>>` (`seatRanges`, omitted
+when empty and defaulting to empty). An empty list uses `rangeOfInfluence`
+for every player. A nonempty list must have one entry per submitted deck in
+seat order, with null meaning unlimited. Keep `api::SUPPORTED_SEATS = 2`
+as the minimum. Accept seat counts within the configured min/max up to
+`api::MAX_SEATS = 32`. Add `format::multiplayer() -> FormatConfig` with id
+`multiplayer`, 3–32 seats, free first mulligan and multiple defenders.
+Existing constructed presets stay two-player. Existing concession and timeout
+actions may now return a pending choice when more than one player remains.
+Retain original seat IDs, including departed players, for views and replays.
+
+Why: REQ-FMT-001, REQ-TURN-001/002, REQ-FMT-003, REQ-API-002 and REQ-SUB-003
+require multiplayer configuration, first draw, priority and continued play
+after a loss. Different seats may have different influence distances.
+
+Consumers affected: Rust struct literals add `seat_ranges: Vec::new()`.
+Bindings, clients, replay and setup use the same format JSON. Older strict
+readers reject the optional member. Existing two-seat encodings are unchanged.
