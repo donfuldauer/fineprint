@@ -1151,3 +1151,25 @@ durable dependencies and committing the activation in its nested checkpoint.
 Consumers affected: casting, activation, live payment adapter. Existing
 hosts retain deterministic defaults. Choice envelopes and saved answers
 do not change.
+
+## CR-058 — Commander deck designations and community rules (#127–129)
+Requested by: #127, #128 and #129   Kind: additive   Status: open
+
+Change: add DeckSubmission.command_zone (commandZone, Vec<String>, default
+empty, omitted when empty). Each id selects one physical card already counted
+in main. Use one or two commanders. Oathbreaker uses consecutive leader and
+signature pairs. Add CommanderRules.non_cr (nonCR, bool, default and omitted
+false). Add format::commander(), brawl(), community::oathbreaker() and preset
+lookups commander, brawl and oathbreaker. Default CardCatalog::definition
+returns None unless full CardDefinitionDSL is available. Add deck issue
+codes INVALID_COMMANDER and COLOR_IDENTITY. Existing commanderDamageTaken
+uses CARD_<n> physical card keys. Threshold zero disables that loss condition.
+
+Why: REQ-FMT-002 and REQ-FMT-005 require explicit leadership, pregame identity
+validation, persistent tax and damage accounting, and a marked community module.
+The same main list can have multiple legal command-zone configurations.
+
+Consumers affected: engine setup, format validation, replay and saves, clients,
+test decks and bindings. Add empty command_zone to Rust literals and false
+non_cr to existing commander settings. Older strict readers reject new fields.
+Existing nonvariant decks and saves retain their serialized bytes.
