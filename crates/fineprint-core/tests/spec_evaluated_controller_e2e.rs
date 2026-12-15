@@ -26,7 +26,8 @@ fn req_core_003_req_layer_001_final_chapter_sacrifice() {
     let session = ChoiceSession::start(s, |s, ch| {
         let mut inputs = s.clone();
         let mut ctx = s.ctx();
-        ctx.provider = &LayeredProvider::new(&inputs.effects, &inputs.layer);
+        let provider = LayeredProvider::new(&inputs.effects, &inputs.layer);
+        ctx.provider = &provider;
         Ok(perform_all(
             &SbaRegistry::standard(),
             &mut ctx,
@@ -62,7 +63,8 @@ fn req_core_003_req_layer_001_leaves_trigger() {
     s.gain_control(1, id, P2);
     let snapshot = s.clone();
     let mut ctx = s.ctx();
-    ctx.provider = &LayeredProvider::new(&snapshot.effects, &snapshot.layer);
+    let provider = LayeredProvider::new(&snapshot.effects, &snapshot.layer);
+    ctx.provider = &provider;
     ctx.execute(GameEvent::ZoneChange {
         object: id,
         request: MoveRequest::new(ZoneKind::Graveyard),

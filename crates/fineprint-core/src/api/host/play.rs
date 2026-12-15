@@ -101,7 +101,14 @@ pub(super) fn keyword(face: &CardFaceDSL, k: &str) -> bool {
 
 impl World {
     pub(super) fn face(&self, id: ObjectId) -> Option<&CardFaceDSL> {
-        self.face_at(id, u32::from(self.play.back_faces.contains(&id)))
+        let prepared = self
+            .zones
+            .object(id)
+            .is_some_and(|o| self.events.markers().is_prepare_spell(o.card));
+        self.face_at(
+            id,
+            u32::from(prepared || self.play.back_faces.contains(&id)),
+        )
     }
     pub(super) fn face_at(&self, id: ObjectId, index: u32) -> Option<&CardFaceDSL> {
         let card = self
@@ -114,6 +121,11 @@ impl World {
             .and_then(|p| p.components.first().copied())
             .unwrap_or(card);
         let def = self.defs.get(&card)?;
+        if self.events.markers().is_prepare_spell(card) {
+            return def.faces.get(1).filter(|face| {
+                index == 1 && face.face_kind == fineprint_dsl::card::FaceKind::PrepareSpell
+            });
+        }
         if index == 0 && p.is_some_and(|p| p.transformed || p.melded) {
             return def.faces.get(1).or_else(|| def.faces.first());
         }
@@ -340,8 +352,34 @@ impl World {
         self.check_action()
     }
 
+    // CR 723.3c: permission follows the controller at announcement.
+    fn prepared_cast_source(&self, id: ObjectId, caster: PlayerId) -> Option<ObjectId> {
+        use crate::layouts::actions::{PrepareCopyState, can_cast_prepare_copy};
+        use crate::memory::CharacteristicsProvider;
+        let copy = self.zones.object(id)?;
+        let source = self.events.markers().prepared_source(copy.card, id)?;
+        let permanent = self.permanents.get(source)?;
+        let board = Board::of(self);
+        let env = GameEnvironment::new(&self.game, &board);
+        let provider = LayeredProvider::new(self.game.effects(), &env);
+        let state = PrepareCopyState {
+            source,
+            source_on_battlefield: !permanent.status().phased_out,
+            source_prepared: permanent
+                .designations()
+                .contains_key(crate::layouts::PREPARED_DESIGNATION),
+            source_controller: provider
+                .controller(source)
+                .unwrap_or_else(|| permanent.controller()),
+            copy_zone: copy.zone.kind(),
+        };
+        can_cast_prepare_copy(&state, caster).ok()?;
+        Some(source)
+    }
+
     // One checkpoint covers announcement, locking the cost, the mana window and payment.
     fn cast(&mut self, req: &CastRequest, ctx: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        let prepared = self.prepared_cast_source(req.object, req.caster);
         let mut txn = Transactions::new(self.clone());
         let cp = txn.checkpoint();
         let AnnounceOutcome::Announced {
@@ -365,6 +403,13 @@ impl World {
             .map_err(|e| failure(format!("transaction: {e:?}")))?;
         if matches!(result, PayOutcome::Committed { .. }) {
             self.finish_entry(req, stack_object, &proposal)?;
+            if let Some(source) = prepared
+                && self.permanents.get(source).is_some()
+            {
+                self.permanents
+                    .clear_designation(source, crate::layouts::PREPARED_DESIGNATION)
+                    .map_err(|e| failure(e.to_string()))?;
+            }
         } else {
             self.play.reversed = true;
         }
@@ -430,6 +475,11 @@ impl ActionHost for World {
             .into_iter()
             .map(|o| (o, Zone::Hand, "NORMAL", None))
             .collect();
+        for object in self.zones.contents(ZoneId::Exile) {
+            if self.prepared_cast_source(object, p).is_some() {
+                origins.push((object, Zone::Exile, "NORMAL", Some("PREPARED".into())));
+            }
+        }
         for (&object, (player, turn, kind)) in &self.play.exiled {
             if *player == p
                 && self.game.turn().turn_number() > *turn
@@ -457,6 +507,11 @@ impl ActionHost for World {
             })
             .filter_map(|(object, zone, mode, own_permission, face_index)| {
                 let f = self.face_at(object, face_index)?;
+                if f.face_kind == fineprint_dsl::card::FaceKind::PrepareSpell
+                    && own_permission.as_deref() != Some("PREPARED")
+                {
+                    return None;
+                }
                 if has_type(f, "Land") || !self.spell_supported(p, object, f) {
                     return None;
                 }
