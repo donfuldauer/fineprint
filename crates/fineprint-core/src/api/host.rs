@@ -55,8 +55,8 @@ use crate::state::{GameEnvironment, GameState, ObjectWorld};
 use crate::triggers::TriggerPlacement;
 use crate::turn::{
     ExpiryPoint, FollowUpId, GameStartHost, HeartbeatHost, SbaStage, StartOptions,
-    TurnBasedRegistry, TurnHost, TurnScheduler, TurnState, UntapOptions, run_game_start,
-    run_planned_turn, sba_pass_post_batch,
+    TurnBasedRegistry, TurnHost, TurnScheduler, TurnState, UntapOptions, run_planned_turn,
+    sba_pass_post_batch,
 };
 use crate::txn::Transactional;
 use crate::view::OmniscientEvent as Domain;
@@ -881,10 +881,30 @@ pub(super) fn advance(w: &mut World, choices: &mut ChoiceContext<'_>) -> Result<
     }
     let Some(mut scheduler) = w.scheduler.take() else {
         let options = w.start.clone();
-        let report = run_game_start(w, &options, choices)?;
+        let mut cursor = w.play.opening.take();
+        let result = crate::turn::start::run_from_cursor(w, &options, choices, &mut cursor);
+        if result.is_err() {
+            w.play.opening = cursor;
+        }
+        let report = result?;
         w.scheduler = Some(TurnScheduler::new(report.starting_player));
         return Ok(());
     };
+    let registry = TurnBasedRegistry::standard();
+    if let Some(choice) = w.play.suspended.take() {
+        let mut turn_state = std::mem::take(&mut w.turn_state);
+        let result = crate::turn::control::resume_turn(
+            w,
+            &mut turn_state,
+            &registry,
+            &mut scheduler,
+            choice,
+            choices,
+        );
+        w.turn_state = turn_state;
+        w.scheduler = Some(scheduler);
+        return result.map(|_| ());
+    }
     let order = w.game.turn_order().to_vec();
     let planned = {
         let view: &World = w;
@@ -895,7 +915,6 @@ pub(super) fn advance(w: &mut World, choices: &mut ChoiceContext<'_>) -> Result<
         w.check_game_over();
         return Ok(());
     };
-    let registry = TurnBasedRegistry::standard();
     let mut turn_state = std::mem::take(&mut w.turn_state);
     let result = run_planned_turn(
         w,

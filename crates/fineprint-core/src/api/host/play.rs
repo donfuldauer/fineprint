@@ -28,6 +28,8 @@ use fineprint_dsl::mana::ManaCostDSL;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
+    pub(crate) opening: Option<crate::turn::start::StartCursor>,
+    pub(crate) suspended: Option<crate::choice::ChoiceType>,
     // Ephemeral markers within one resumable chunk. Never included in canonical state.
     pub(crate) domain: Vec<crate::api::domain::Marker>,
     pub(crate) back_faces: BTreeSet<ObjectId>,
