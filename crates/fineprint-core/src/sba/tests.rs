@@ -4235,7 +4235,21 @@ fn design_same_object_side_events_in_one_batch() {
             Err(BusInterrupt::Pending(r)) => Err(Interrupt::Pending(r)),
         }
     };
-    let session = ChoiceSession::start(w.clone(), procedure).unwrap();
+    let mut session = ChoiceSession::start(w.clone(), procedure).unwrap();
+    // CR 404.3: X and Y enter the same owner's graveyard together.
+    let request = session.pending().expect("expected graveyard order");
+    assert_graveyard_order(&w, request);
+    assert_eq!(request.chooser, p(1));
+    session
+        .submit(
+            request.request_id,
+            ChoiceResponse::SubmitOrdering {
+                top: vec![],
+                bottom: vec![],
+                graveyard: vec![y, x],
+            },
+        )
+        .unwrap();
     let Status::Done { state, output } = session.status() else {
         panic!("pending");
     };
