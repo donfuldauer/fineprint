@@ -25,7 +25,7 @@ impl World {
         }
     }
 
-    fn edit_components(
+    pub(super) fn edit_components(
         &mut self,
         command: &SandboxCommand,
     ) -> Result<SandboxApplied, SandboxError> {

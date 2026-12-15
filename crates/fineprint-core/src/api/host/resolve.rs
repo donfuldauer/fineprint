@@ -405,6 +405,9 @@ impl World {
             && k.params.as_ref().and_then(|p|p.get("planeswalker")).and_then(serde_json::Value::as_bool)==Some(true)))){
             self.play.equip_walkers.insert(id);
         }
+        self.play
+            .flip_snapshot
+            .insert(id, self.play.flips.get(&source).copied().unwrap_or(0));
         self.play.stack.push(StackEntry {
             id,
             controller: req.caster,
@@ -516,6 +519,7 @@ impl World {
         }
         self.play.stack.retain(|e| e.id != id);
         self.play.slots.remove(&id);
+        self.play.flip_snapshot.remove(&id);
     }
 }
 
@@ -1035,10 +1039,10 @@ impl ResolveState for World {
     }
     fn merge_with(
         &mut self,
-        _: &mut ChoiceContext<'_>,
-        _: ObjectId,
-        _: ObjectId,
+        c: &mut ChoiceContext<'_>,
+        spell: ObjectId,
+        target: ObjectId,
     ) -> Result<(), Interrupt> {
-        Err(unsupported("mutating layout"))
+        self.merge_spell(c, spell, target)
     }
 }

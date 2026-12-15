@@ -28,6 +28,8 @@ use fineprint_dsl::mana::ManaCostDSL;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
+    pub(super) flips: BTreeMap<ObjectId, u64>,
+    pub(super) flip_snapshot: BTreeMap<ObjectId, u64>,
     pub(crate) loop_paused: bool,
     pub(super) entry: super::replacement::Entry,
     pub(crate) control: crate::turn::PlayerControl,
@@ -1046,7 +1048,7 @@ impl World {
         face_index: u32,
     ) -> Option<ManaCostDSL> {
         match mode {
-            "PLOT" => ManaCostDSL::parse("{0}").ok(),
+            "PLOT" | "DISCOVER" => ManaCostDSL::parse("{0}").ok(),
             "WARPED" => self.face_at(object, face_index)?.mana_cost.clone(),
             name if crate::keywords::cost_kind(name).is_some() => self.special_cost(object, mode),
             _ => self.face_at(object, face_index)?.mana_cost.clone(),
