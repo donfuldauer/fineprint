@@ -1,0 +1,131 @@
+{
+  "pzlVersion": 1,
+  "title": "The resolving alternative is exiled instead of going to graveyard",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-OBJ-002"
+  ],
+  "cr": [
+    "716.3d"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.adventure_unit": "a12bd6a3f5113c123c9088a8e78dced63f5fa30eaeda71c5e0b6c60520bf5f10",
+      "test.basic_forest_control": "3e84cd6dc07bf3beac9699a11eb0a4294af82bee7906f2d6c252cab39d9f32d0",
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 116,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "hand": [
+          {
+            "id": "spell",
+            "card": "test.adventure_unit"
+          }
+        ],
+        "library": [
+          {
+            "id": "drawn",
+            "card": "test.vanilla_colorless_2_2"
+          },
+          {
+            "id": "left",
+            "card": "test.vanilla_colorless_2_2"
+          }
+        ]
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "land0",
+      "card": "test.basic_forest_control",
+      "owner": "p1"
+    },
+    {
+      "id": "land1",
+      "card": "test.basic_forest_control",
+      "owner": "p1"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "INITIATE_CAST",
+        "object": "spell",
+        "face_index": 1,
+        "cast_mode": "NORMAL"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "hand",
+      "contents": [
+        "drawn"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "exile",
+      "contents": [
+        "spell"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    }
+  ]
+}

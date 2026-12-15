@@ -1,0 +1,75 @@
+{
+  "cardDefId": "test.adventure_unit",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.adventure_unit",
+      "cardTypes": [
+        "Creature"
+      ],
+      "subtypes": [],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "manaCost": "{2}",
+      "abilities": [],
+      "text": [],
+      "power": {
+        "LITERAL": 2
+      },
+      "toughness": {
+        "LITERAL": 2
+      }
+    },
+    {
+      "cardTypes": [
+        "Instant"
+      ],
+      "faceKind": "ADVENTURE",
+      "manaCost": "{0}",
+      "subtypes": [],
+      "supertypes": [],
+      "abilities": [
+        {
+          "kind": "SPELL",
+          "abilityId": "a0",
+          "textSpan": [
+            0,
+            0
+          ],
+          "effect": [
+            {
+              "op": "DRAW",
+              "player": {
+                "ref": "CONTROLLER"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ]
+        }
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        }
+      ],
+      "name": "test.adventure_unit"
+    }
+  ],
+  "layout": "ADVENTURER",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "a12bd6a3f5113c123c9088a8e78dced63f5fa30eaeda71c5e0b6c60520bf5f10"
+}

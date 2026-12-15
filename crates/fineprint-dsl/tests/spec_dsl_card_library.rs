@@ -17,7 +17,7 @@ use fineprint_dsl::lint::{
 };
 use fineprint_dsl::text::TextToken;
 
-const FAMILIES: [&str; 11] = [
+const FAMILIES: [&str; 12] = [
     "creatures",
     "lands",
     "keywords",
@@ -26,6 +26,7 @@ const FAMILIES: [&str; 11] = [
     "equipment",
     "layers",
     "demo",
+    "layouts",
     "casting",
     "combat",
     "sba",
@@ -39,7 +40,7 @@ const G: u8 = 16;
 
 /// Hand-written expectations: (cardDefId, mana value, face colors, color identity), first face (the modal back is checked separately).
 /// Lands have no cost and no color; a colored mana land's identity is its produced color.
-const EXPECTED: [(&str, u32, u8, u8); 77] = [
+const EXPECTED: [(&str, u32, u8, u8); 84] = [
     ("test.sba_aura", 2, 0, 0),
     ("test.sba_battle_v", 2, 0, 0),
     ("test.sba_battle_w", 2, 0, 0),
@@ -66,6 +67,13 @@ const EXPECTED: [(&str, u32, u8, u8); 77] = [
     ("test.repeat_spell", 2, 0, 0),
     ("test.volunteer", 2, 0, 0),
     ("test.water_altar", 2, 0, 0),
+    ("test.adventure_unit", 2, 0, 0),
+    ("test.omen_unit", 2, 0, 0),
+    ("test.pair_one", 2, 0, 0),
+    ("test.pair_two", 2, 0, 0),
+    ("test.prepared_unit", 2, 0, 0),
+    ("test.vessel", 2, 0, 0),
+    ("test.split_hall", 0, 0, 0),
     ("test.basic_island", 0, 0, 0),
     ("test.basic_mountain", 0, 0, 0),
     ("test.basic_plains", 0, 0, 0),
@@ -182,6 +190,19 @@ fn req_ing_009_every_card_is_lint_clean() {
             mana_value: Some(*mv),
             colors: Some(mask(*colors)),
         }];
+        if matches!(
+            card.def.card_def_id.as_str(),
+            "test.prepared_unit"
+                | "test.omen_unit"
+                | "test.adventure_unit"
+                | "test.pair_one"
+                | "test.split_hall"
+        ) {
+            faces.push(SourceFaceCharacteristics {
+                mana_value: Some(0),
+                colors: Some(mask(0)),
+            });
+        }
         if card.def.card_def_id == "test.modal_guard" {
             faces.push(SourceFaceCharacteristics {
                 mana_value: Some(3),
