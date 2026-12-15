@@ -15,6 +15,7 @@ pub(crate) struct Supplements {
     pub(super) controller: Option<PlayerId>,
     pub(super) rolls: u32,
     schemes: Vec<ObjectId>,
+    abandoned: std::collections::BTreeSet<ObjectId>,
     pub(super) cranks: BTreeMap<PlayerId, i64>,
     pub(super) upkeep: Option<PlayerId>,
 }
@@ -31,15 +32,18 @@ impl Supplements {
             self.cranks.encode_canonical(out);
             self.upkeep.encode_canonical(out);
         }
-        if self.decks.is_empty() {
-            return;
+        if !self.decks.is_empty() {
+            out.extend_from_slice(b"supplement");
+            self.decks.encode_canonical(out);
+            self.controller.encode_canonical(out);
+            self.plane.encode_canonical(out);
+            self.schemes.encode_canonical(out);
+            self.rolls.encode_canonical(out);
         }
-        out.extend_from_slice(b"supplement");
-        self.decks.encode_canonical(out);
-        self.controller.encode_canonical(out);
-        self.plane.encode_canonical(out);
-        self.schemes.encode_canonical(out);
-        self.rolls.encode_canonical(out);
+        if !self.abandoned.is_empty() {
+            out.extend_from_slice(b"ABANDONED-SCHEMES");
+            self.abandoned.encode_canonical(out);
+        }
     }
 }
 
@@ -207,6 +211,10 @@ impl World {
     // when the referenced one is no longer a face-up ongoing scheme.
     pub(super) fn abandon_scheme(&mut self, id: ObjectId) -> Result<(), Interrupt> {
         if self.play.variants.schemes.contains(&id) && self.ongoing_scheme(id) {
+            // CR 113.7a. Pending triggers outlive their original source.
+            if self.unresolved(id) {
+                self.play.variants.abandoned.insert(id);
+            }
             self.play.variants.schemes.retain(|&active| active != id);
             self.bottom_supplement(id)?;
             self.refresh_supplements()?;
@@ -237,7 +245,11 @@ impl World {
             self.planeswalk(false)?;
             return Ok(true);
         }
-        if self.play.variants.schemes.is_empty()
+        let mut abandoned = std::mem::take(&mut self.play.variants.abandoned);
+        abandoned.retain(|&id| self.unresolved(id));
+        self.play.variants.abandoned = abandoned;
+        if !self.play.variants.abandoned.is_empty()
+            || self.play.variants.schemes.is_empty()
             || self
                 .play
                 .variants
@@ -591,5 +603,30 @@ mod tests {
             w.zones.object(w.play.variants.plane.unwrap()).unwrap().card,
             replacement
         );
+    }
+
+    // REQ-SBA-001. CR 704.6e, 113.7a.
+    #[test]
+    fn req_sba_001_abandoned_scheme_trigger_hold() {
+        let (mut w, _) = world(2, 0);
+        w.format = Arc::new(crate::format::archenemy::preset());
+        w.game.set_active_player(Some(P1)).unwrap();
+        supplementary(&mut w, P1, "Scheme", None, false);
+        supplementary(&mut w, P1, "Scheme", Some("SCHEME_SET"), true);
+        w.scheme_phase(Phase::PrecombatMain).unwrap();
+        w.scheme_phase(Phase::PrecombatMain).unwrap();
+        let source = w.play.variants.schemes[0];
+        w.abandon_scheme(source).unwrap();
+        assert!(w.zones.object(source).is_none());
+        assert!(!w.variant_sba().unwrap());
+        with_choices(w, |w, c| {
+            w.place_triggers(&[P1, P2], c).unwrap();
+            assert!(!w.variant_sba().unwrap());
+            assert_eq!(w.play.variants.schemes.len(), 1);
+            w.resolve_top(c).unwrap();
+            assert!(w.variant_sba().unwrap());
+            assert!(w.play.variants.abandoned.is_empty());
+            assert_eq!(w.play.variants.decks[&P1].len(), 2);
+        });
     }
 }
