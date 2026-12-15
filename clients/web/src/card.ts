@@ -112,11 +112,13 @@ function positionPreview() {
 }
 
 /** Visible card tile. The table may replace the default action without losing inspection. */
-export function card(c: CardView, pack: Pack): HTMLButtonElement {
+export function card(
+  c: CardView, pack: Pack, links: string[] = [], displayName?: string,
+): HTMLButtonElement {
   const a = c.evaluatedCharacteristics;
   const color = a?.colors[0] ?? "";
   const stats = a?.power != null ? a.power + "/" + a.toughness : "";
-  const shortName = String(
+  const shortName = displayName ?? String(
     (c.cardDefId && pack.cards?.[c.cardDefId]?.name) || name(c),
   );
   const state = c.combatState as
@@ -128,7 +130,6 @@ export function card(c: CardView, pack: Pack): HTMLButtonElement {
     c.markedDamage > 0 && c.markedDamage + " damage",
     state?.attacking && "Attacking " + title(state.attacking),
     state?.blocking.length && "Blocking",
-    c.attachedTo && "Attached to " + title(c.attachedTo),
     ...Object.entries(c.counters).map(([k, v]) => k + " × " + v),
   ]
     .filter(Boolean)
@@ -163,6 +164,7 @@ export function card(c: CardView, pack: Pack): HTMLButtonElement {
         "div", "detail",
         el("div", "eyebrow", types + " " + id),
         el("h2", "", shortName),
+        ...links.map((text) => el("strong", "relation", text)),
         a?.manaCost && el("strong", "price", a.manaCost + " · " + manaLabel(a.manaCost)),
         keywords.size > 0 && el("strong", "", [...keywords].join(" · ")),
         desc && el("p", "", String(desc)),

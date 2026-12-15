@@ -394,6 +394,8 @@ summary:hover {
   margin: auto;
 }
 .mat {
+  align-self: start;
+  width: 100%;
   min-width: 0;
   position: relative;
   display: flex;
@@ -583,6 +585,7 @@ summary:hover {
 }
 .rail {
   align-self: start;
+  min-height: 0;
   display: grid;
   gap: 1rem;
   padding: 1rem;
@@ -653,6 +656,7 @@ summary:hover {
   cursor: pointer;
 }
 .log {
+  min-height: 0;
   border-top: 1px solid var(--line);
   padding-top: 1rem;
 }
@@ -662,8 +666,13 @@ summary:hover {
   margin: 0;
   font-size: 0.8rem;
   color: var(--muted);
-  max-height: 24vh;
-  overflow: auto;
+  /* Reserve a stable history viewport even when a match has just started. */
+  height: clamp(6rem, 17dvh, 12rem);
+  min-height: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
 }
 .events li {
   border-bottom: 1px solid var(--line);
