@@ -69,6 +69,9 @@ pub(super) fn supported(i: &Instruction) -> bool {
             | Discover { .. }
             | Blight { .. }
             | Waterbend { .. }
+            | CopySpellOrAbility { .. }
+            | ChangeTargets { .. }
+            | CastFrom { .. }
             | Draw { .. }
             | Attach { .. }
             | Goad { .. }
@@ -151,6 +154,9 @@ impl World {
             | Discover { .. }
             | Blight { .. }
             | Waterbend { .. } => crate::effects::execute_state_instruction(self, choices, ctx, i)?,
+            CopySpellOrAbility { .. } | ChangeTargets { .. } | CastFrom { .. } => {
+                self.stack_instruction(choices, ctx, i)?
+            }
             NativeEffect(ast) => {
                 let report = crate::native::NativeRegistry::builtin().invoke(
                     self,
@@ -454,7 +460,7 @@ impl World {
             return false;
         }
         if s.subtypes.contains("Aura") {
-            return types.contains("Creature") && self.sba_env.aura_can_enchant(id, host);
+            return self.sba_env.aura_can_enchant(id, host);
         }
         let equip_walker = types.contains("Planeswalker")
             && self.play.hooks.current.as_ref().is_some_and(|ctx| {
@@ -609,6 +615,8 @@ impl EffectHost for World {
         // Nested proposals (e.g. milling for dredge) have already been
         // executed and observed when the rewritten batch is ready.
         let batch = self.apply_live_replacements(choices, batch)?;
+        let mut attachments = Vec::new();
+        let batch = self.choose_aura_hosts(choices, batch, &mut attachments)?;
         let before = self.clone();
         let mut registry = self.replacements.clone();
         let cost_effects = self.cost_replacements(&mut registry, &batch)?;
@@ -637,6 +645,13 @@ impl EffectHost for World {
             registry.remove(id);
         }
         self.replacements = registry;
+        for (card, target) in attachments {
+            if let Some(attachment) = self.zones.object_of_card(card)
+                && self.permanents.get(attachment).is_some()
+            {
+                self.execute_one(GameEvent::Attach { attachment, target })?;
+            }
+        }
         self.apply_damaged_counters(&before)?;
         self.observe_batches(&before)?;
         self.play.stack.retain(|e| {

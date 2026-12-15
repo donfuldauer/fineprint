@@ -15,6 +15,13 @@ impl crate::native::NativeHost for World {
     ) -> Result<crate::native::NativeOutput, Interrupt> {
         self.run_action_native(call, choices)
     }
+    fn cast_copy_of_card(
+        &mut self,
+        call: &crate::native::NativeCall<'_>,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<crate::native::NativeOutput, Interrupt> {
+        self.cast_card_copy(call, choices)
+    }
     fn player_control_mut(&mut self) -> Option<&mut PlayerControl> {
         Some(&mut self.play.control)
     }
