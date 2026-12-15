@@ -1367,3 +1367,20 @@ shared turns without sharing a life total.
 Consumers affected: format selection, game initialization, scenario host,
 turn ordering, opponent predicates and combat. Existing designation
 serialization already covers these flags and other formats are unchanged.
+
+## CR-066 — Optional digital actions and format (#140, #141)
+Requested by: #140, #141   Kind: additive   Status: open
+
+Change: add preset "digital" to ALL_PRESET_IDS with digitalExtensions.enabled
+and cardPolicy.allowDigitalOnly true. Register native.digital@1 under the
+existing NativeEffectAST with params.kind one of CONJURE, DUPLICATE, SEEK,
+PERPETUAL, DRAFT, SPECIALIZE, DOUBLE_TEAM, HEIST, INTENSITY or INCORPORATE.
+Parameters select a definition, zone, predicate, object selector, pool, variants
+or modifier per docs/EXT-DIGITAL.md. Boons use delayed triggers. Retain the
+native invocation and existing choice protocol for replay. Include modified
+physical definitions and intensity in state digests only when present.
+
+Why: REQ-FMT-004 requires optional digital mechanics independent of CR.
+
+Consumers affected: native registry, format discovery, deck validation, live
+host, client demo generation and replay. No existing default changes.
