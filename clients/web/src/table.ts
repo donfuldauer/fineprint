@@ -191,9 +191,16 @@ function board(view: View, pack: Pack, humans: Set<Integer>, format: string) {
   return board;
 }
 
-function passOnly(q: PendingChoice) {
-  return q.choiceType === "PRIORITY_ACTION" && q.payload.canPass &&
-    q.payload.actions.every((action) => action === "passPriority");
+// Classify only the engine's offered actions. An activation may be nonmana.
+function passWindow(q: PendingChoice) {
+  if (q.choiceType !== "PRIORITY_ACTION" || !q.payload.canPass) return;
+  let abilities = false;
+  for (const action of q.payload.actions) {
+    if (action === "passPriority") continue;
+    if (!action || typeof action !== "object" || !("activate" in action)) return;
+    abilities = true;
+  }
+  return abilities ? "abilities" : "empty";
 }
 
 // This is a trusted, single-device host. A shared screen must not carry an old player's
@@ -206,7 +213,42 @@ export function play(game: Game) {
   let fast = humans.size === 0;
   let submissions = 0;
   const history: string[] = [];
-  const autoPass = new Set<Integer>();
+  const autoPass = { empty: new Set<Integer>(), abilities: new Set<Integer>() };
+  function holdPriority(id: Integer) {
+    autoPass.empty.delete(id);
+    autoPass.abilities.delete(id);
+  }
+  function holdButton(id: Integer) {
+    const hold = button("Hold priority", () => {
+      if (!hold.isConnected || stopped) return;
+      holdPriority(id);
+      render();
+    });
+    return hold;
+  }
+  function preferences(q: PendingChoice) {
+    const setting = (kind: keyof typeof autoPass, label: string) => {
+      const toggle = el("input");
+      toggle.type = "checkbox";
+      toggle.checked = autoPass[kind].has(q.chooser);
+      toggle.onchange = () => {
+        if (!toggle.isConnected || stopped) return;
+        if (toggle.checked) autoPass[kind].add(q.chooser);
+        else autoPass[kind].delete(q.chooser);
+        // Leave all other selections, errors and decision controls in place.
+        if (passWindow(q) === kind) render();
+      };
+      if (kind === "abilities") toggle.setAttribute("aria-describedby", "ability-note");
+      return el("label", "autopass", toggle, label);
+    };
+    const note = el("small", "hint", "Includes all activated abilities, even nonmana abilities.");
+    note.id = "ability-note";
+    return el("div", "",
+      setting("empty", "Auto-pass when I have no actions"),
+      setting("abilities", "Auto-pass when only abilities are available"),
+      note,
+    );
+  }
   let draft: CastDraft | undefined;
   let proposal: string | undefined;
   let disconnect: (() => void) | undefined;
@@ -296,7 +338,7 @@ export function play(game: Game) {
       button("New match", leave, "primary"),
     );
   }
-  function draw(q: PendingChoice | null, over: GameOver | null) {
+  function draw(q: PendingChoice | null, over: GameOver | null, hold?: HTMLButtonElement) {
     const match = draft ?? game;
     const view = match.engine.getPlayerView(match.session, viewer ?? "SPECTATOR");
     clearView();
@@ -305,6 +347,9 @@ export function play(game: Game) {
     const mat = board(view, pack, humans, format);
     if (over) rail.append(finish(over, view.stateHash));
     else if (q && bot) {
+      // A lone human can interrupt a run of passes even between their prompts.
+      if (viewer != null && (autoPass.empty.has(viewer) || autoPass.abilities.has(viewer)))
+        rail.append(holdButton(viewer));
       rail.append(
         el(
           "section",
@@ -334,6 +379,7 @@ export function play(game: Game) {
             answer(q, response, view);
             render();
           } catch (err) {
+            if (hold) holdPriority(q.chooser);
             // A rejected answer leaves the pending choice intact. If the
             // initial cast or live replay failed, return to the live prompt.
             if (!draft?.answers.length) {
@@ -356,17 +402,8 @@ export function play(game: Game) {
         form.append(cancel);
       }
       disconnect = connectBoard(mat, form, cancel);
-      const toggle = el("input");
-      toggle.type = "checkbox";
-      toggle.checked = autoPass.has(q.chooser);
-      toggle.onchange = () => {
-        if (!toggle.isConnected) return;
-        if (toggle.checked) autoPass.add(q.chooser);
-        else autoPass.delete(q.chooser);
-        // Preserve selections on all other prompts.
-        if (passOnly(q)) render();
-      };
-      rail.append(form, el("label", "autopass", toggle, "Auto-pass when I have no actions"));
+      if (hold) rail.append(hold);
+      rail.append(form, preferences(q));
     }
     rail.append(error);
     if (activity) rail.append(el("div", "activity",
@@ -413,6 +450,10 @@ export function play(game: Game) {
                   history.push(seat(you) + " conceded");
                   render();
                 } catch (err) {
+                  if (hold) {
+                    holdPriority(you);
+                    render();
+                  }
                   error.textContent = String(err);
                 }
               }
@@ -446,34 +487,34 @@ export function play(game: Game) {
         throw new Error("The engine returned no decision or outcome.");
       // REQ-API-005. Submit an ordinary recorded pass without revealing
       // another hand or asking for a private handoff just to pass.
-      if (!over && q && autoPass.has(q.chooser) && passOnly(q)) {
+      const kind = q && passWindow(q);
+      if (!over && !draft && q && humans.has(q.chooser) && kind && autoPass[kind].has(q.chooser)) {
+        const hold = holdButton(q.chooser);
         if (viewer !== q.chooser) {
           viewer = null;
           clearView();
           delete app.dataset.viewer;
           app.append(el("section", "panel handoff",
             el("h2", "", seat(q.chooser) + " is passing"),
-            button("Hold priority", () => {
-              autoPass.delete(q.chooser);
-              render();
-            }),
+            hold,
           ));
         } else {
-          draw(q, null);
+          draw(q, null, hold);
         }
         timer = window.setTimeout(() => {
-          if (stopped || !autoPass.has(q.chooser)) return;
+          // A new render detaches this prompt, even if its seat still auto-passes.
+          if (stopped || !hold.isConnected || !autoPass[kind].has(q.chooser)) return;
           try {
             if (submissions >= 100_000)
               throw new Error("The 100,000 decision safety limit was reached.");
             submit(q, "passPriority");
             render();
           } catch (err) {
-            autoPass.delete(q.chooser);
+            holdPriority(q.chooser);
             render();
             if (viewer === q.chooser) error.textContent = String(err);
           }
-        }, 180);
+        }, 500);
         return;
       }
       if (over || (humans.size > 1 && q && viewer !== q.chooser)) viewer = null;

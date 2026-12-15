@@ -26,7 +26,14 @@ Choose a format and assign each seat to a human or bot. The engine supplies the 
 
 When casting from priority, use **Cancel cast** while choosing modes, costs, targets or how to divide an effect. This returns you to the same priority decision. At payment, **Cancel** is available only when the engine allows it. Spells already cast cannot be taken back.
 
-Each human starts with manual priority. Check **Auto-pass when I have no actions** in your decision panel to pass automatically only when passing is the sole action offered. Uncheck it to hold priority again. All other decisions remain manual. This setting applies to your seat for the current match, including turns when another player is active.
+### Priority preferences
+
+Each human starts with manual priority. The two independent settings in the decision panel apply only to your seat for this match.
+
+- **Auto-pass when I have no actions** passes only when passing is your sole option.
+- **Auto-pass when only abilities are available** skips windows with at least one activated ability and no other action besides passing. This includes **all activated abilities**, even nonmana abilities.
+
+Enable both to cover both situations. The game still stops for lands you can play, spells you can cast, special actions and all other decisions. Uncheck either setting individually, or press **Hold priority** during automatic play to turn both off for the indicated seat. On a private passing screen, this returns to handoff before the player sees their cards.
 
 This is a trusted local table. Redaction protects what appears on screen. Anyone with developer access to the host device can inspect the engine's memory. The match log keeps the most recent 80 entries on screen and uses generic labels for private decisions. The final result includes the state hash.
 
