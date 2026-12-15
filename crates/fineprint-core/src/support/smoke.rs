@@ -33,7 +33,7 @@ pub struct Plan {
     pub destination: ZoneKind,
     /// Printed characteristics expected in that zone.
     pub result: Characteristics,
-    /// A synthetic target when an Aura needs one.
+    /// A synthetic permanent for a required battlefield target.
     pub target: Option<CardDefinitionDSL>,
 }
 
@@ -280,6 +280,8 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
                 .unwrap_or("Creature"),
         };
         Some(target(d, kind)?)
+    } else if c.abilities.iter().any(requires_creature) {
+        Some(target(d, "Creature")?)
     } else {
         None
     };
@@ -291,6 +293,21 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
         destination,
         result,
         target,
+    })
+}
+
+// Supply the ordinary cast's required creature even if an alternate cost
+// would remove targeting. Stack targets are provided by SpellTrial itself.
+fn requires_creature(ability: &AbilityAST) -> bool {
+    use fineprint_dsl::expr::{ObjectSelectorAST, PredicateAST};
+    let AbilityAST::Spell(spell) = ability else {
+        return false;
+    };
+    spell.targets.iter().flatten().any(|slot| {
+        slot.min > 0
+            && matches!(&slot.selector, ObjectSelectorAST::Filter(filter)
+            if matches!(filter.predicate.as_deref(), Some(PredicateAST::IsCreature))
+                && filter.zones.as_ref().is_none_or(|z| z.contains(&Zone::Battlefield)))
     })
 }
 
@@ -356,16 +373,21 @@ fn check_face(d: &CardDefinitionDSL, face_index: u32) -> Result<(), String> {
     }
     let mut permanents = crate::permanent::Permanents::default();
     if let Some(target) = target {
+        let owner = if expected == ZoneKind::Graveyard {
+            PlayerId::new(2)
+        } else {
+            player
+        };
         let other = game.issue_card_id().map_err(|e| e.to_string())?;
         let o = zones
             .create_object(
                 &mut ids,
                 other,
-                player,
+                owner,
                 MoveRequest::new(ZoneKind::Battlefield),
             )
             .map_err(|e| e.to_string())?;
-        permanents.enter(o, player, 0).map_err(|e| e.to_string())?;
+        permanents.enter(o, owner, 0).map_err(|e| e.to_string())?;
         defs.insert(other, target);
     }
     defs.insert(card, d.clone());

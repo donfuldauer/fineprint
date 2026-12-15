@@ -9,7 +9,7 @@ use std::fs;
 #[test]
 fn entire_synthetic_library() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/cards");
-    let mut count = 0;
+    let mut catalog = BTreeMap::new();
     let mut failures = vec![];
     for dir in fs::read_dir(root)
         .unwrap()
@@ -22,14 +22,16 @@ fn entire_synthetic_library() {
             .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
         {
             let d = CardDefinitionDSL::from_json(&fs::read(file.path()).unwrap()).unwrap();
-            match run_smoke(&d) {
-                Ok(bytes) => assert_eq!(bytes, smoke(&d).unwrap()),
-                Err(e) => failures.push(format!("{}: {e}", d.card_def_id)),
-            }
-            count += 1;
+            assert!(catalog.insert(d.card_def_id.clone(), d).is_none());
         }
     }
-    assert!(count >= 43);
+    assert!(catalog.len() >= 43);
+    for d in catalog.values() {
+        match run_with_catalog(d, &catalog) {
+            Ok(bytes) => assert_eq!(bytes, generate(d, &catalog).unwrap()),
+            Err(e) => failures.push(format!("{}: {e}", d.card_def_id)),
+        }
+    }
     failures.sort();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
@@ -210,4 +212,32 @@ fn smoke_is_not_behavioral_evidence() {
     assert!(engine.get_card_support_report().iter().any(
         |r| r.card_def_id == subject && r.faults.iter().any(|f| f.contains("generated smoke"))
     ));
+}
+
+// REQ-ING-010(a). Missing and stale spellbook cards cannot pass via the catalog.
+#[test]
+fn draft_checks_real_dependency_seals() {
+    let draft = CardDefinitionDSL::from_json(include_bytes!(
+        "../../../../tests/fixtures/cards/layouts/digital_draft.json"
+    ))
+    .unwrap();
+    let mut candidate = CardDefinitionDSL::from_json(include_bytes!(
+        "../../../../tests/fixtures/cards/creatures/leader_2_2.json"
+    ))
+    .unwrap();
+    assert!(
+        run_smoke(&draft)
+            .unwrap_err()
+            .contains("missing draft dependency")
+    );
+    let key = candidate.card_def_id.clone();
+    let bytes =
+        run_with_catalog(&draft, &BTreeMap::from([(key.clone(), candidate.clone())])).unwrap();
+    let parsed = parse_scenario(&bytes).unwrap();
+    assert_eq!(
+        parsed.setup.card_database.definition_hashes[&key],
+        candidate.definition_hash
+    );
+    candidate.definition_hash.clear();
+    assert!(run_with_catalog(&draft, &BTreeMap::from([(key, candidate)])).is_err());
 }

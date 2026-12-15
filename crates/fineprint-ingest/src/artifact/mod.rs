@@ -182,7 +182,8 @@ fn run(args: &[OsString]) -> Result<String, String> {
             card.support_status,
             SupportStatus::AutoParsed | SupportStatus::Verified
         ) {
-            crate::tests::run_smoke(card).map_err(|_| "generated smoke test failed")?;
+            crate::tests::run_with_catalog(card, &built.definitions)
+                .map_err(|_| "generated smoke test failed")?;
             smoke_count += 1;
         }
     }
