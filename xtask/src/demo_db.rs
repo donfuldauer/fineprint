@@ -144,10 +144,13 @@ impl Demo {
     fn exercise(&self, first: u64, games: u64) -> Result<(), String> {
         // Drop completed matches in bounded batches instead of retaining the whole sweep.
         let mut engine = load(&self.db)?;
-        let end = first
-            .checked_add(games.max(1))
+        let last = first
+            .checked_add(games.saturating_sub(1))
             .ok_or("seed range overflows")?;
-        for seed in first..end {
+        if games > 0 {
+            eprintln!("Playing {games} demo games with seeds {first} through {last}");
+        }
+        for seed in first..=last {
             if seed != first && (seed - first).is_multiple_of(16) {
                 engine = load(&self.db)?;
             }
@@ -166,8 +169,9 @@ impl Demo {
             ) {
                 return Err(format!("seed {seed}: unexpected result {result:?}"));
             }
-            if (seed - first + 1).is_multiple_of(10) {
-                eprintln!("{} / {games} completed", seed - first + 1);
+            let completed = seed - first + 1;
+            if completed == 1 || completed == games || completed.is_multiple_of(10) {
+                eprintln!("{completed} / {games} completed");
             }
         }
         Ok(())
@@ -222,7 +226,8 @@ mod tests {
         let again = build(DECKS, LABELS).unwrap();
         assert_eq!(demo.db, again.db);
         assert_eq!(demo.json, again.json);
-        demo.exercise(0, 0).unwrap();
+        demo.exercise(u64::MAX, 0).unwrap();
+        assert!(demo.exercise(u64::MAX, 2).is_err());
         let data: serde_json::Value = serde_json::from_slice(&demo.json).unwrap();
         assert_ne!(data["decks"][0]["deck"], data["decks"][1]["deck"]);
         for d in &demo.config.decks {
