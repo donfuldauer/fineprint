@@ -156,6 +156,7 @@ export function card(c: CardView, pack: Pack): HTMLButtonElement {
     ];
   }
 
+  let inspecting = false;
   function inspect() {
     if (!tile.isConnected || document.querySelector("dialog[open]")) return;
     clearCardPreview();
@@ -167,7 +168,11 @@ export function card(c: CardView, pack: Pack): HTMLButtonElement {
       ),
       button("Close", () => dialog.close()),
     );
-    dialog.onclose = () => dialog.remove();
+    inspecting = true;
+    dialog.onclose = () => {
+      inspecting = false;
+      dialog.remove();
+    };
     document.body.append(dialog);
     dialog.showModal();
   }
@@ -198,10 +203,13 @@ export function card(c: CardView, pack: Pack): HTMLButtonElement {
   tile.addEventListener("pointerenter", (e) => {
     if (e.pointerType === "mouse" && !e.buttons) show();
   });
+  // Assistive technology may move focus without a preceding key event.
+  // Ignore pointer focus and the browser returning focus after inspection.
   tile.addEventListener("focus", () => {
-    if (tile.matches(":focus-visible")) show();
+    if (!inspecting && !tile.matches(":active")) show();
   });
   tile.addEventListener("pointerdown", hide);
+  tile.addEventListener("click", hide, true);
   tile.addEventListener("pointerleave", hide);
   tile.addEventListener("blur", hide);
   tile.addEventListener("dragstart", hide);
