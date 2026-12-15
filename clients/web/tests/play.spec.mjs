@@ -15,6 +15,8 @@ function seats(page) {
   return page.getByRole("group", { name: /^Player [0-9]+ control$/ });
 }
 async function start(page) {
+  const preset = page.getByRole("checkbox", { name: "Streamlined play", exact: true });
+  if (await preset.isEnabled()) await preset.uncheck();
   await page.getByRole("button", { name: "Start game" }).click();
   await expect(page.locator("main.table")).toBeVisible();
 }
@@ -327,9 +329,13 @@ test("REQ-CORE-006 · each registered table completes at its native outcome", as
         ? page.getByRole("textbox", { name: "Seed" })
         : page.getByLabel("Seed", { exact: true });
       await seed.fill(String(game.seed));
+      const preset = page.getByRole("checkbox", { name: "Streamlined play", exact: true });
+      await expect(preset).toBeDisabled();
+      await expect(preset).not.toBeChecked();
       await start(page);
       await expect(page.locator("main")).toHaveAttribute("data-format", mode);
       await expect(page.locator("main")).toHaveAttribute("data-viewer", "SPECTATOR");
+      await expect(page.getByRole("checkbox", { name: "Auto-tap on click" })).toHaveCount(0);
       await expect(page.locator(".hand, .decision")).toHaveCount(0);
       const terminal = page.locator(".hash, .error:not(:empty)");
       if (isDefault) {
@@ -403,4 +409,251 @@ test("REQ-NET-002 · each seat can leave every table in private", async ({page})
       });
     }
   }
+});
+
+function autoPass(page) {
+  return page.getByRole("checkbox", { name: "Auto-pass when I have no actions" });
+}
+
+test("REQ-CAST-001 · cancel targeting above a bot spell, then recast and pay", async ({
+  page,
+}) => {
+  await lobby(page);
+  await start(page);
+  const form = page.locator(".decision");
+  const button = (name) => form.getByRole("button", { name }).first();
+  const phase = page.locator(".phase");
+  await button("Keep hand").click();
+
+  // Seed 42. Leave the bot's Sentinel on the stack and respond with Heat Arc.
+  for (let step = 0; step < 40; step++) {
+    await expect(form).toBeVisible();
+    if ((await phase.textContent()).includes("Stack · 1")) break;
+    const land = button(/^Play Red Source/);
+    await (await land.isVisible() ? land : button("Pass priority")).click();
+  }
+  await expect(phase).toContainText("Turn 4");
+  await expect(phase).toContainText("Stack · 1");
+  await expect(page.locator(".side[data-active]")).toHaveAttribute("data-seat", "PLAYER_2");
+  await expect(button(/^Cast Heat Arc/)).toBeVisible();
+  const original = await page.locator("main").innerText();
+  const cancel = button("Cancel cast");
+  await button(/^Cast Heat Arc/).click();
+  await button("Confirm targets").click();
+  await expect(form.getByRole("alert")).toContainText("Choose at least 1");
+  await cancel.click();
+  await expect(button(/^Cast Heat Arc/)).toBeVisible();
+  expect(await page.locator("main").innerText()).toBe(original);
+
+  await button(/^Cast Heat Arc/).click();
+  await button("Player 2").click();
+  await cancel.click();
+  await expect(button(/^Cast Heat Arc/)).toBeVisible();
+  expect(await page.locator("main").innerText()).toBe(original);
+
+  await button(/^Cast Heat Arc/).click();
+  await button("Player 2").click();
+  await button("Confirm targets").click();
+  await button(/^Red Source/).click();
+  await button("Pay selected").click();
+  await button("Auto-pay").click();
+  await expect(phase).toContainText("Stack · 2");
+  const entries = page.locator(".stack-entry");
+  await expect(entries).toHaveCount(2);
+  await expect(entries.first().locator(".stack-summary")).toContainText("Heat Arc");
+  await expect(entries.last().locator(".stack-summary")).toContainText("Sentinel");
+  await expect(entries.first().locator(".stack-targets")).toContainText("Player 2");
+  await expect(entries.last().locator(".stack-targets")).toContainText("No targets");
+  await expect(page.locator('.hud[data-player="PLAYER_2"]')).toHaveClass(/\bstack-target\b/);
+  await expect(page.locator('.stack-arrow[data-to="PLAYER_2"]')).toHaveCount(1);
+  await expect(page.locator(".hand")).not.toContainText("Heat Arc");
+  await expect(page.locator('[data-seat="PLAYER_1"] .card').filter({ hasText: "Tapped" })).toHaveCount(1);
+  await expect(button("Pass priority")).toBeVisible();
+  await expect(button(/^Cancel/)).toHaveCount(0);
+});
+
+test("REQ-API-002 REQ-API-005 · auto-pass empty priority and return to manual play", async ({
+  page,
+}) => {
+  await lobby(page);
+  await start(page);
+  const option = autoPass(page);
+  const form = page.locator(".decision");
+  const pass = form.getByRole("button", { name: "Pass priority" });
+  await expect(option).not.toBeChecked();
+  await form.getByRole("button", { name: "Keep hand" }).click();
+  await expect(pass).toBeVisible();
+  await expect(page.locator(".phase")).toContainText("Upkeep");
+  await expect(form.getByRole("button")).toHaveCount(1);
+  await option.check();
+  const land = form.getByRole("button", { name: /^Play Red Source/ }).first();
+  await expect(land).toBeVisible();
+  await expect(option).toBeChecked();
+  await land.click();
+  await form.getByRole("button", { name: /^Cast Heat Arc/ }).click();
+  await expect(form.getByRole("button", { name: "Confirm targets" })).toBeVisible();
+  await form.getByRole("button", { name: "Cancel cast" }).click();
+  await expect(option).toBeChecked();
+  await option.uncheck();
+  await form.getByRole("button", { name: /^Cast Heat Arc/ }).click();
+  await form.getByRole("button", { name: "Player 2" }).click();
+  await form.getByRole("button", { name: "Confirm targets" }).click();
+  await form.getByRole("button", { name: /^Red Source/ }).click();
+  await form.getByRole("button", { name: "Pay selected" }).click();
+  await form.getByRole("button", { name: "Auto-pay" }).click();
+  await expect(pass).toBeVisible();
+  await expect(form.getByRole("button")).toHaveCount(1);
+  await expect(page.locator(".phase")).toContainText("Stack · 1");
+  await expect(option).not.toBeChecked();
+});
+
+test("REQ-NET-003 REQ-API-002 · auto-pass belongs to one private seat", async ({
+  page,
+}) => {
+  await lobby(page);
+  await seats(page).nth(1).getByRole("button", { name: "Human" }).click();
+  await start(page);
+  const option = autoPass(page);
+  expect(await openSeat(page)).toBe("PLAYER_1");
+  await option.check();
+  await page.getByRole("button", { name: "Keep hand" }).click();
+  await expect(option).toHaveCount(0);
+  expect(await openSeat(page)).toBe("PLAYER_2");
+  await expect(option).not.toBeChecked();
+  await page.getByRole("button", { name: "Keep hand" }).click();
+  // Player 1's empty upkeep priority passes privately. Player 2 must still act.
+  await expect(page.locator(".handoff h2")).toHaveText("Pass to Player 2");
+  expect(await openSeat(page)).toBe("PLAYER_2");
+  await expect(page.getByRole("button", { name: "Pass priority" })).toBeVisible();
+  await expect(page.locator(".hand")).toHaveAttribute("data-hand", "PLAYER_2");
+  await expect(option).not.toBeChecked();
+  await page.getByRole("button", { name: "Pass priority" }).click();
+  expect(await openSeat(page)).toBe("PLAYER_1");
+  await expect(option).toBeChecked();
+  await expect(page.getByRole("button", { name: /^Play Red Source/ }).first()).toBeVisible();
+});
+
+const inHand = (page, name) => page.locator(".hand .card").filter({ hasText: name });
+const myLands = (page) => page.locator(".side.mine > .battlefield .card").filter({ hasText: "Red Source" });
+
+async function firstMain(page) {
+  await lobby(page);
+  await start(page);
+  await page.getByRole("button", { name: "Keep hand" }).click();
+  await page.getByRole("button", { name: "Pass priority" }).click();
+  await expect(page.locator(".decision [data-direct=play]").first()).toBeVisible();
+}
+
+test("REQ-API-002 REQ-NFR-003 · Table controls drop a land only on its owner's battlefield", async ({ page }) => {
+  await firstMain(page);
+  const lands = inHand(page, "Red Source");
+  const land = lands.first();
+  const field = page.locator(".side.mine > .battlefield");
+  // Seed 42 has two copies. A zone change gives the played land a new identity.
+  await expect(land).toHaveAttribute("data-object", "OBJ_123");
+  await expect(lands.nth(1)).toHaveAttribute("data-object", "OBJ_127");
+  const count = await lands.count();
+  await land.dragTo(page.locator('.side[data-seat="PLAYER_2"]'));
+  await expect(lands).toHaveCount(count);
+  await expect(myLands(page)).toHaveCount(0);
+  await expect(page.locator(".drag-over, .dragging")).toHaveCount(0);
+
+  await land.dragTo(field);
+  await expect(myLands(page)).toHaveAttribute("data-object", "OBJ_135");
+  await expect(page.locator('.card[data-object="OBJ_123"]')).toHaveCount(0);
+  await expect(lands).toHaveAttribute("data-object", "OBJ_127");
+  await expect(lands).toHaveCount(count - 1);
+  await expect(page.locator(".drag-over, .dragging")).toHaveCount(0);
+  // After using the land play, the other land is inspectable only.
+  await expect(land).not.toHaveClass(/\bplayable\b/);
+  await land.click();
+  await expect(page.locator("dialog.inspect")).toContainText("Red Source");
+  await page.keyboard.press("Escape");
+  await expect(myLands(page)).toHaveCount(1);
+  await expect(lands).toHaveCount(count - 1);
+});
+
+test("REQ-CAST-001 REQ-API-002 · Table controls synchronize targeting, cancellation and mana", async ({ page }) => {
+  await firstMain(page);
+  await inHand(page, "Red Source").first().click();
+  const spell = inHand(page, "Heat Arc");
+  const opponent = page.locator('.hud[data-player="PLAYER_2"]');
+  const form = page.locator(".decision");
+  const button = (name) => form.getByRole("button", { name });
+  const target = form.locator('[data-direct="target"][data-player="PLAYER_2"]');
+  await expect(spell).toHaveClass(/\bplayable\b/);
+  await spell.hover();
+  await expect(page.locator(".card-preview")).toContainText("Heat Arc");
+  await spell.click();
+  await opponent.click();
+  await expect(target).toHaveAttribute("aria-pressed", "true");
+  await expect(opponent).toHaveClass(/\bselected\b/);
+  await target.click();
+  await expect(opponent).not.toHaveClass(/\bselected\b/);
+  await expect(target).toHaveAttribute("aria-pressed", "false");
+  await opponent.click();
+  const staleOpponent = await opponent.elementHandle();
+  await button("Cancel cast").click();
+  await expect(page.locator(".phase")).toContainText("Stack · 0");
+  await expect(spell).toHaveClass(/\bplayable\b/);
+  await spell.focus();
+  await expect(page.locator(".card-preview")).toContainText("Heat Arc");
+  await spell.press("Enter");
+  await expect(target).toHaveAttribute("aria-pressed", "false");
+  // A late click from the old decision must not select a target on the new cast.
+  await staleOpponent.evaluate((node) => node.click());
+  await expect(target).toHaveAttribute("aria-pressed", "false");
+  await opponent.click();
+  await button("Confirm targets").click();
+  const source = form.locator("[data-direct=mana]");
+  const land = myLands(page);
+  await expect(source).toHaveAttribute("aria-pressed", "false");
+  await land.click();
+  await expect(source).toHaveAttribute("aria-pressed", "true");
+  await expect(land).toHaveClass(/\bselected\b/);
+  await button("Clear sources").click();
+  await expect(land).not.toHaveClass(/\bselected\b/);
+  await expect(source).toHaveAttribute("aria-pressed", "false");
+  await land.click();
+  await button("Pay selected").click();
+  await button("Auto-pay").click();
+  await expect(page.locator(".phase")).toContainText("Stack · 1");
+  await expect(spell).toHaveCount(0);
+  await expect(land).toContainText("Tapped");
+});
+
+test("REQ-NET-003 · Table controls discard private previews before handoff", async ({ page }) => {
+  await lobby(page);
+  await seats(page).nth(1).getByRole("button", { name: "Human" }).click();
+  await start(page);
+  expect(await openSeat(page)).toBe("PLAYER_1");
+  await inHand(page, "Heat Arc").hover();
+  await expect(page.locator(".card-preview")).toContainText("Heat Arc");
+  // Submit without moving the pointer, so cleanup cannot rely on mouseleave.
+  await page.getByRole("button", { name: "Keep hand" }).evaluate((node) => node.click());
+  await expect(page.locator(".handoff")).toBeVisible();
+  await expect(page.locator(".card-preview, dialog.inspect")).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText("Heat Arc");
+  expect(await openSeat(page)).toBe("PLAYER_2");
+  await expect(page.locator(".card-preview")).toHaveCount(0);
+});
+
+test.describe("Table controls on touch screens", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("REQ-NFR-003 REQ-API-002 · tap to inspect, play and activate a land", async ({ page }) => {
+    await firstMain(page);
+    const land = inHand(page, "Red Source").first();
+    await land.locator(".inspect-icon").tap();
+    await expect(page.locator("dialog.inspect")).toContainText("Red Source");
+    await expect(myLands(page)).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await land.tap();
+    await expect(myLands(page)).toHaveCount(1);
+    await expect(page.locator(".decision [data-direct=activate]")).toBeVisible();
+    await myLands(page).tap();
+    await expect(myLands(page)).toContainText("Tapped");
+    await expect(page.locator(".decision [data-direct=activate]")).toHaveCount(0);
+    await expect(page.locator(".card-preview, dialog.inspect")).toHaveCount(0);
+  });
 });

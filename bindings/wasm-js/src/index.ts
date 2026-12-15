@@ -412,9 +412,49 @@ function run<T>(op: () => T): T {
   }
 }
 
+/** Relationships in a single viewer's current stack, indexed from the top. */
+export interface DemoStackEntry {
+  kind: "spell" | "activated" | "triggered";
+  controller: string;
+  object: string | null;
+  source: string | null;
+  targets: (string | null)[];
+}
+
+export interface ChoiceAdvice {
+  passWindow: "empty" | "mana" | "abilities" | null;
+  payment: Answer | null;
+  canMulligan: boolean;
+}
+
+const adviceForChoice = Symbol();
+
+/** Read-only suggestions for the answering seat's current request. */
+export function choiceAdvice(
+  engine: RulesEngine,
+  session: Integer,
+  chooser: Integer,
+  requestId: Integer,
+): ChoiceAdvice {
+  return engine[adviceForChoice](session, chooser, requestId);
+}
+
+const stackForDemo = Symbol();
+
+/** Local demo adapter. STACK_n references are valid only within this result. */
+export function demoStack(engine: RulesEngine, session: Integer, viewer: Viewer): DemoStackEntry[] {
+  return engine[stackForDemo](session, viewer);
+}
+
 /** Trusted in-process host. Only expose views to the named viewer and requests to their chooser. */
 export class RulesEngine {
   #raw = new WasmEngine();
+  [adviceForChoice](session: Integer, chooser: Integer, requestId: Integer): ChoiceAdvice {
+    return this.#call("choiceAdvice", session, chooser, requestId);
+  }
+  [stackForDemo](session: Integer, viewer: Viewer): DemoStackEntry[] {
+    return this.#call("demoStack", session, viewer);
+  }
   #call<T>(method: string, ...args: unknown[]): T {
     return run(() => parse<T>(this.#raw.call(method, encode(args))));
   }

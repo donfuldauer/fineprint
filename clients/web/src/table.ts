@@ -3,7 +3,8 @@
 // https://mozilla.org/MPL/2.0/.
 
 import type {
-  CardView,
+  Answer,
+  ChoiceAdvice,
   GameOver,
   Integer,
   PendingChoice,
@@ -12,250 +13,32 @@ import type {
   View,
 } from "@fineprint/wasm";
 import type { Pack } from "./main";
-import { landscape } from "./art";
+import { CastMirror } from "./cast";
+import { payDroppedSpell } from "./payment";
+import { choiceAdvice, demoStack } from "@fineprint/wasm";
+import { board } from "./board";
+import { clearCardPreview } from "./card";
+import { Combat } from "./combat";
+import { connectStack } from "./stack";
+import { connectBlocks } from "./block-links";
+import { connectBoard } from "./interactions";
+import "./interactions.css";
 import { decision } from "./choices";
-import { button, el, name, player, seat, title } from "./ui";
+import { button, el, name, player, seat, title, visible } from "./ui";
 
 interface Game {
   app: HTMLElement;
   engine: RulesEngine;
+  database: Uint8Array;
   session: Integer;
   players: Integer[];
   humans: Set<Integer>;
+  streamlined?: boolean;
   seed: Integer;
   format: string;
   info: (msg: string) => void;
   restart: () => void;
   pack: Pack;
-}
-
-function card(c: CardView, pack: Pack) {
-  const a = c.evaluatedCharacteristics;
-  const color = a?.colors[0] ?? "";
-  const stats = a?.power != null ? a.power + "/" + a.toughness : "";
-  const shortName = String(
-    (c.cardDefId && pack.cards?.[c.cardDefId]?.name) || name(c),
-  );
-  const state = c.combatState as
-    | { attacking: string | null; blocking: string[] }
-    | undefined;
-  const flags = [
-    c.status.tapped && "Tapped",
-    c.summoningSick && "Sick",
-    c.markedDamage > 0 && c.markedDamage + " damage",
-    state?.attacking && "Attacking " + title(state.attacking),
-    state?.blocking.length && "Blocking",
-    c.attachedTo && "Attached to " + title(c.attachedTo),
-    ...Object.entries(c.counters).map(([k, v]) => k + " × " + v),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const id = "#" + c.objectId.slice(4);
-  const types = (a?.cardTypes ?? []).map(title).join(" · ");
-  const tile = el(
-    "button",
-    "card" + (c.status.tapped ? " tapped" : ""),
-    landscape(shortName, color),
-    el("span", "cost", a?.manaCost ?? ""),
-    el("b", "", shortName),
-    el("small", "", id + "  " + types),
-    el("strong", "stats", stats),
-    el("span", "flags", flags),
-  );
-  tile.type = "button";
-  tile.onclick = () => {
-    const dialog = el("dialog", "inspect");
-    const desc = c.cardDefId ? pack.cards?.[c.cardDefId]?.description : "";
-    dialog.append(
-      landscape(shortName, color),
-      el(
-        "div",
-        "detail",
-        el("div", "eyebrow", types + " " + id),
-        el("h2", "", shortName),
-        el("strong", "", [a?.manaCost, stats].filter(Boolean).join(" · ")),
-        el("p", "", String(desc ?? "")),
-        el("p", "", flags),
-        ...Object.values(c.memory ?? {})
-          .filter((m) => m.kind === "CARD_NAME")
-          .map((m) =>
-            el(
-              "p",
-              "hint",
-              "Chosen name · " + (pack.cards?.[m.value]?.name ?? m.value),
-            ),
-          ),
-        el("p", "", "Controlled by " + seat(c.controllerId)),
-        ...(a?.abilities ?? []).map((ab) =>
-          el("p", "hint", title(ab.keyword || ab.kind) + " · " + ab.abilityId),
-        ),
-        button("Close", () => dialog.close()),
-      ),
-    );
-    dialog.onclose = () => dialog.remove();
-    document.body.append(dialog);
-    dialog.showModal();
-  };
-  return tile;
-}
-
-function board(view: View, pack: Pack, humans: Set<Integer>, format: string) {
-  const { zones: z, turnInfo: t } = view;
-  const board = el("section", "mat");
-  const row = (cards: CardView[]) =>
-    el("div", "cards", ...cards.map((c) => card(c, pack)));
-  const shelf = (text: string, cards: CardView[]) =>
-    el(
-      "details",
-      "shelf",
-      el("summary", "", text + " · " + cards.length),
-      row(cards),
-    );
-  const players = [...view.players].sort(
-    (a, b) =>
-      Number(a.playerId === view.viewerId) -
-      Number(b.playerId === view.viewerId),
-  );
-  if (players.length > 2) board.classList.add("multi");
-  for (const p of players) {
-    const id = p.playerId,
-      mine = id === view.viewerId;
-    const human = Array.from(humans).some((h) => player(h) === id);
-    const mana = p.manaPool.map((m) => m.color + " × " + m.amount).join(" · ");
-    const hud = el(
-      "div",
-      "hud",
-      el("strong", "life", String(p.life)),
-      el(
-        "div",
-        "",
-        el("strong", "", seat(id)),
-        el("small", "", mine ? "Your seat" : human ? "Human" : "Bot"),
-      ),
-      el("div", "pile", "Hand " + p.handCount),
-      el("div", "pile", "Library " + p.libraryCount),
-      el("div", "pile", "Grave " + z.graveyards[id].length),
-      mana && el("div", "pile", mana),
-      id === t.activePlayerId && el("span", "active", "Active"),
-      !p.inGame && el("span", "active", "Out"),
-    );
-    if (id === t.priorityPlayerId) hud.append(el("span", "active", "Priority"));
-    const index = view.players.indexOf(p);
-    if (format === "paired-teams")
-      hud.append(el("span", "role", "Team " + (Math.floor(index / 2) + 1)));
-    if (format === "raid-boss")
-      hud.append(el("span", "role", index === 0 ? "Raid Boss" : "Coalition"));
-    const companion = (p.designations as { companion?: string } | undefined)?.companion;
-    if (companion)
-      hud.append(el("span", "role", "Companion · " +
-        (pack.cards?.[companion]?.name || title(companion))));
-    for (const [key, value] of Object.entries(p.counters ?? {})) {
-      if (value) hud.append(el("span", "pile", title(key) + " × " + value));
-    }
-    for (const [source, amount] of Object.entries(
-      p.leaderDamageTaken ?? {},
-    )) {
-      if (amount > 0)
-        hud.append(
-          el("div", "pile", "Leader · " + title(source) + " · " + amount),
-        );
-    }
-    const leaders = z.command.filter((c) => c.ownerId === id);
-    if (leaders.length)
-      hud.append(
-        el(
-          "small",
-          "leaders",
-          "Command · " + leaders.map(name).join(", "),
-        ),
-      );
-    const permanents = z.battlefield.filter((c) => c.controllerId === id);
-    const area = el(
-      "section",
-      "side" + (mine ? " mine" : ""),
-      hud,
-      permanents.length ? row(permanents) : el("div", "empty", "Battlefield"),
-    );
-    area.dataset.seat = id;
-    if (id === t.activePlayerId) area.dataset.active = "true";
-    if (id === t.priorityPlayerId) area.dataset.priority = "true";
-    const hand = z.hands[id];
-    if (mine) {
-      const cards = hand.filter((h): h is CardView => "objectId" in h);
-      const visible = el(
-        "section",
-        "hand",
-        el("h3", "", "Your hand · " + cards.length),
-        row(cards),
-      );
-      visible.dataset.hand = id;
-      area.append(visible);
-    } else {
-      const known = hand
-        .filter((c) => c.cardDefId)
-        .map((c) => title(c.cardDefId));
-      if (known.length)
-        area.append(el("small", "", "Known in hand · " + known.join(", ")));
-    }
-    const lib = z.libraries[id];
-    if (Array.isArray(lib.knownContents) && lib.knownContents.length) {
-      area.append(
-        el(
-          "details",
-          "shelf",
-          el("summary", "", "Known in library"),
-          el("p", "", lib.knownContents.map(title).join(", ")),
-          ...Object.entries(lib.knownPositions ?? {}).map(([i, n]) =>
-            el("p", "", "Position " + (Number(i) + 1) + " · " + title(n)),
-          ),
-        ),
-      );
-    }
-    if (z.graveyards[id].length)
-      area.append(shelf("Graveyard", z.graveyards[id]));
-    board.append(area);
-    if (p === players[players.length - 2]) {
-      board.append(
-        el(
-          "div",
-          "phase",
-          el("span", "", "Turn " + t.turnNumber),
-          el("b", "", title(t.step ?? t.phase ?? "Setup")),
-          el("span", "", "Stack · " + z.stack.length),
-        ),
-      );
-      if (z.stack.length) board.append(row(z.stack));
-    }
-  }
-  for (const [id, reveals] of Object.entries(z.agendaReveals ?? {}))
-    board.append(
-      el(
-        "div",
-        "leaders",
-        seat(id) +
-          " revealed " +
-          reveals.map((key) => pack.cards?.[key]?.name ?? key).join(", "),
-      ),
-    );
-  if (z.ante?.length)
-    board.append(
-      el(
-        "div",
-        "leaders",
-        "Ante · " +
-          z.ante
-            .map(
-              (c) =>
-                seat(c.ownerId) +
-                " · " +
-                (pack.cards?.[c.cardDefId]?.name ?? title(c.cardDefId)),
-            )
-            .join(" / "),
-      ),
-    );
-  if (z.command.length) board.append(shelf("Command", z.command));
-  if (z.exile.length) board.append(shelf("Exile", z.exile));
-  return board;
 }
 
 // This is a trusted, single-device host. A shared screen must not carry an old player's
@@ -268,6 +51,109 @@ export function play(game: Game) {
   let fast = humans.size === 0;
   let submissions = 0;
   const history: string[] = [];
+  const autoPass = { empty: new Set<Integer>(), abilities: new Set<Integer>() };
+  const solo = game.streamlined && players.length > 1 ? viewer : null;
+  const clickTap = new Set<Integer>();
+  if (solo !== null) {
+    autoPass.empty.add(solo);
+    clickTap.add(solo);
+  }
+  // Rendering and batch scheduling may revisit the same pending object.
+  // Reuse its classification only for this exact prompt, never by seat or turn.
+  const windows = new WeakMap<PendingChoice, ChoiceAdvice["passWindow"]>();
+  function passWindow(q: PendingChoice) {
+    if (q.choiceType !== "PRIORITY_ACTION") return null;
+    if (!windows.has(q))
+      windows.set(q, choiceAdvice(engine, session, q.chooser, q.requestId).passWindow);
+    return windows.get(q);
+  }
+  function passing(q: PendingChoice) {
+    if (!autoPass.empty.has(q.chooser) && !autoPass.abilities.has(q.chooser)) return false;
+    const kind = passWindow(q);
+    return kind === "mana" || (kind != null && autoPass[kind].has(q.chooser));
+  }
+  function holdPriority(id: Integer) {
+    autoPass.empty.delete(id);
+    autoPass.abilities.delete(id);
+  }
+  function holdButton(id: Integer) {
+    const hold = button("Hold priority", () => {
+      if (!hold.isConnected || stopped) return;
+      holdPriority(id);
+      render();
+    });
+    return hold;
+  }
+  function preferences(q: PendingChoice) {
+    const setting = (kind: keyof typeof autoPass, label: string) => {
+      const toggle = el("input");
+      toggle.type = "checkbox";
+      toggle.checked = autoPass[kind].has(q.chooser);
+      toggle.onchange = () => {
+        if (!toggle.isConnected || stopped) return;
+        if (toggle.checked) autoPass[kind].add(q.chooser);
+        else autoPass[kind].delete(q.chooser);
+        // Leave all other selections, errors and decision controls in place.
+        const prompt = passWindow(q);
+        if (prompt === kind || prompt === "mana") render();
+      };
+      toggle.setAttribute("aria-describedby", kind + "-note");
+      return el("label", "autopass", toggle, label);
+    };
+    const tap = el("input");
+    tap.type = "checkbox";
+    tap.checked = clickTap.has(q.chooser);
+    tap.onchange = () => {
+      if (!tap.isConnected || stopped) return;
+      if (tap.checked) clickTap.add(q.chooser);
+      else clickTap.delete(q.chooser);
+    };
+    const note = el("small", "hint", "Includes all activated abilities, even nonmana abilities.");
+    note.id = "abilities-note";
+    const taps = el("small", "hint", "Also passes when you can only tap for mana with basic land abilities.");
+    taps.id = "empty-note";
+    return el("div", "",
+      el("label", "autopass", tap, "Auto-tap on click"),
+      setting("empty", "Auto-pass when I have no actions"),
+      taps,
+      setting("abilities", "Auto-pass when only abilities are available"),
+      note,
+    );
+  }
+  const mirror = humans.size ? new CastMirror(engine, session, game.database, seed) : undefined;
+  let proposal: { name?: string; chooser: Integer; autoTap: boolean } | undefined;
+  let disconnect: (() => void) | undefined;
+  let unlinkStack: (() => void) | undefined;
+  let unlinkBlocks: (() => void) | undefined;
+  function attachLinks(mat: HTMLElement) {
+    unlinkStack = connectStack(mat);
+    unlinkBlocks = connectBlocks(mat);
+  }
+  function detachLinks() {
+    combat.disconnect();
+    unlinkBlocks?.();
+    unlinkBlocks = undefined;
+    unlinkStack?.();
+    unlinkStack = undefined;
+  }
+  const combat = new Combat(pack, humans);
+  let observed = -1;
+  let stackKey = "";
+  let cue: "blocks" | "attack" | "stack" | undefined;
+  // Inspect committed changes even inside an automated batch. Shared-device
+  // combat history must only contain information a spectator could see.
+  function observe() {
+    if (!humans.size || mirror?.draft || observed === submissions) return;
+    observed = submissions;
+    const audience = humans.size === 1 && viewer !== null ? viewer : "SPECTATOR";
+    const battle = combat.observe(engine.getPlayerView(session, audience));
+    if (audience === "SPECTATOR") return;
+    const entries = demoStack(engine, session, audience);
+    const key = entries.length ? JSON.stringify(entries) : "";
+    cue = battle ?? (key && key !== stackKey ? "stack" : undefined);
+    stackKey = key;
+  }
+  let activity = "";
   const error = el("p", "error");
   error.role = "alert";
   game.info(title(format) + "  ·  Seed " + seed);
@@ -275,9 +161,17 @@ export function play(game: Game) {
   app.dataset.format = format;
   function leave() {
     stopped = true;
+    proposal = undefined;
+    window.clearTimeout(timer);
+    mirror?.dispose();
+    clearView();
     game.restart();
   }
   function clearView() {
+    detachLinks();
+    disconnect?.();
+    disconnect = undefined;
+    clearCardPreview();
     document.querySelectorAll("dialog").forEach((dialog) => dialog.remove());
     app.replaceChildren();
     error.textContent = "";
@@ -289,6 +183,7 @@ export function play(game: Game) {
       const events = step.events.map(
         (e) => title(e.type) + (e.amount != null ? " " + e.amount : ""),
       );
+      if (events.length) activity = seat(q.chooser) + " · " + events.join(" · ");
       history.push(
         seat(q.chooser) +
           " · " +
@@ -296,6 +191,25 @@ export function play(game: Game) {
           (events.length ? "  —  " + events.join(", ") : ""),
       );
     }
+  }
+  function answer(q: PendingChoice, response: Answer, view: View, autoTap = false) {
+    if (q.choiceType === "PRIORITY_ACTION" &&
+        typeof response === "object" && "initiateCast" in response) {
+      const id = "OBJ_" + response.initiateCast.object;
+      const source = visible(view).find((c) => c.objectId === id);
+      proposal = {
+        chooser: q.chooser,
+        autoTap,
+        name: source && ((source.cardDefId && pack.cards?.[source.cardDefId]?.name) || name(source)),
+      };
+    }
+    mirror!.answer(q, response, record);
+    if (mirror!.draft) return;
+    const cast = proposal;
+    proposal = undefined;
+    if (cast?.chooser === q.chooser && (cast.autoTap || clickTap.has(q.chooser)))
+      payDroppedSpell(engine, session, cast.chooser, (payment, action) =>
+        mirror!.answer(payment, action, record));
   }
   function finish(result: GameOver, hash: string) {
     return el(
@@ -316,13 +230,26 @@ export function play(game: Game) {
       button("New match", leave, "primary"),
     );
   }
-  function draw(q: PendingChoice | null, over: GameOver | null) {
-    const view = engine.getPlayerView(session, viewer ?? "SPECTATOR");
+  function draw(
+    q: PendingChoice | null,
+    over: GameOver | null,
+    hold?: HTMLButtonElement,
+    flow?: HTMLElement,
+  ) {
+    const match = mirror?.draft ?? game;
+    const view = match.engine.getPlayerView(match.session, viewer ?? "SPECTATOR");
     clearView();
     const bot = q && !humans.has(q.chooser);
     const rail = el("aside", "rail");
+    const entries = demoStack(match.engine, match.session, viewer ?? "SPECTATOR");
+    const mat = board(view, pack, humans, format, entries);
+    let declaration: HTMLFormElement | undefined;
     if (over) rail.append(finish(over, view.stateHash));
+    else if (flow) rail.append(flow);
     else if (q && bot) {
+      // A lone human can interrupt a run of passes even between their prompts.
+      if (viewer != null && (autoPass.empty.has(viewer) || autoPass.abilities.has(viewer)))
+        rail.append(holdButton(viewer));
       rail.append(
         el(
           "section",
@@ -342,29 +269,55 @@ export function play(game: Game) {
           ),
         ),
       );
-    } else if (q && viewer === q.chooser) {
-      const form = decision(
+    } else if (q && viewer === q.chooser && view.viewerId === player(q.chooser)) {
+      const form: HTMLFormElement = decision(
         q,
         view,
-        (response) => {
+        (response, autoTap = false) => {
+          if (!form.isConnected) return;
           try {
-            record(
-              engine.submitAction(session, q.chooser, {
-                requestId: q.requestId,
-                response,
-              }),
-              q,
-            );
+            answer(q, response, view, autoTap);
             render();
           } catch (err) {
+            if (hold) holdPriority(q.chooser);
+            proposal = undefined;
+            render();
             error.textContent = String(err);
           }
         },
         pack.cards,
+        proposal?.name,
+        (response) => form.isConnected && !stopped &&
+          match.engine.explainLegality(match.session, q.chooser, {
+            requestId: q.requestId,
+            response,
+          }).legal,
+        q.choiceType === "MULLIGAN_DECISION" &&
+          choiceAdvice(match.engine, match.session, q.chooser, q.requestId).canMulligan,
       );
-      rail.append(form);
+      let cancel: HTMLButtonElement | undefined;
+      if (mirror?.draft) {
+        cancel = button("Cancel cast", () => {
+          if (!form.isConnected) return;
+          mirror.cancel();
+          proposal = undefined;
+          render();
+        });
+        form.append(cancel);
+      }
+      disconnect = connectBoard(mat, form, cancel);
+      if (q.choiceType === "DECLARE_BLOCKERS") declaration = form;
+      if (hold) rail.append(hold);
+      rail.append(form, preferences(q));
     }
+    const readout = combat.decorate(mat, view);
+    const actions = declaration?.querySelector(".actions");
+    if (actions) actions.before(readout);
     rail.append(error);
+    if (!actions) rail.append(readout);
+    if (activity) rail.append(el("div", "activity",
+      el("h3", "", "Latest event"), el("span", "", activity)));
+
     const log = el(
       "ol",
       "events",
@@ -398,13 +351,19 @@ export function play(game: Game) {
           button(
             "Concede",
             () => {
+              if (!rail.isConnected || stopped) return;
               if (window.confirm(seat(you) + ", concede this game?")) {
                 try {
-                  engine.concede(session, you);
+                  mirror!.concede(you);
+                  proposal = undefined;
                   viewer = null;
                   history.push(seat(you) + " conceded");
                   render();
                 } catch (err) {
+                  if (hold) {
+                    holdPriority(you);
+                    render();
+                  }
                   error.textContent = String(err);
                 }
               }
@@ -417,24 +376,155 @@ export function play(game: Game) {
         button(
           "End match",
           () => {
-            if (window.confirm("Leave this table?")) leave();
+            if (rail.isConnected && !stopped && window.confirm("Leave this table?")) leave();
           },
           "quiet",
         ),
       );
     }
     app.dataset.viewer = view.viewerId ?? "SPECTATOR";
-    app.append(board(view, pack, humans, format), rail);
+    app.append(mat, rail);
+    attachLinks(mat);
   }
   let timer = 0;
+
+  // REQ-API-005. Keep one interruptible panel while alternating real bot
+  // decisions and ordinary recorded passes for the single human seat.
+  function advance(first: PendingChoice, you: Integer, delay: number) {
+    const hold = holdButton(you);
+    const progress = el("p", "hint", "Advancing to your next decision…");
+    const startedAt = submissions;
+    let request: PendingChoice | null = first;
+    let waiting = false;
+    const pause = button("Pause", () => {
+      if (stopped || !pause.isConnected) return;
+      window.clearTimeout(timer);
+      waiting = !waiting;
+      pause.textContent = waiting ? "Resume" : "Pause";
+      if (waiting) {
+        progress.textContent = "Play paused";
+        clearCardPreview();
+        const view = engine.getPlayerView(session, you);
+        const mat = board(view, pack, humans, format, demoStack(engine, session, you));
+        detachLinks();
+        app.querySelector(".mat")?.replaceWith(mat);
+        app.querySelector(".combat-readout")?.replaceWith(combat.decorate(mat, view));
+        attachLinks(mat);
+      } else schedule();
+    });
+    const panel = el("section", "flow-status",
+      el("div", "eyebrow", "Streamlined play"),
+      progress,
+      el("div", "row", hold, pause),
+    );
+    draw(first, null, hold, panel);
+
+    function accepted(step: StepResult, choice: PendingChoice) {
+      record(step, choice);
+      request = step.gameOver ? null : step.pending;
+    }
+    function schedule() {
+      progress.textContent = "Advancing play · " + (submissions - startedAt) + " decisions";
+      timer = window.setTimeout(batch, 40);
+    }
+    function batch() {
+      if (stopped || waiting || !panel.isConnected) return;
+      try {
+        const start = performance.now();
+        for (let i = 0; i < 4; i++) {
+          if (!request || mirror!.draft ||
+              (humans.has(request.chooser) && !passing(request))) break;
+          if (submissions >= 100_000)
+            throw new Error("The 100,000 decision safety limit was reached.");
+          if (request.chooser === you) mirror!.answer(request, "passPriority", accepted);
+          else accepted(mirror!.botStep(), request);
+          observe();
+          if (cue) return render();
+          if (performance.now() - start >= 40) break;
+        }
+        if (request && !mirror!.draft && (!humans.has(request.chooser) || passing(request)))
+          schedule();
+        else render();
+      } catch (err) {
+        holdPriority(you);
+        paused = !!request && !humans.has(request.chooser);
+        render();
+        error.textContent = String(err);
+      }
+    }
+    // Give the player a chance to hold before the first automatic pass.
+    timer = window.setTimeout(batch, delay || 350);
+  }
+
   function render() {
     window.clearTimeout(timer);
     if (stopped) return;
     try {
-      const q = engine.getPendingChoice(session);
+      const match = mirror?.draft ?? game;
+      const q = match.engine.getPendingChoice(match.session);
       const over = engine.getGameOver(session);
+      if (over) mirror?.dispose();
+      if (!mirror?.draft || q?.chooser !== proposal?.chooser || viewer !== q?.chooser)
+        proposal = undefined;
       if (!over && !q)
         throw new Error("The engine returned no decision or outcome.");
+      observe();
+      const notice = cue;
+      cue = undefined;
+      if (!over && q && viewer !== null && notice === "blocks") {
+        const you = viewer;
+        const hold = button("Hold priority", () => {
+          if (!hold.isConnected || stopped) return;
+          holdPriority(you);
+          hold.disabled = true;
+          message.textContent = "Automatic passes off. Continue to see the next decision.";
+        });
+        const proceed = button("Continue combat", () => {
+          if (proceed.isConnected && !stopped) render();
+        }, "primary");
+        const message = el("p", "hint", "Check the numbered pairs before damage. You can still respond at priority.");
+        draw(q, null, hold, el("section", "combat-pause",
+          el("div", "eyebrow", "Blocks declared"), message, proceed, hold));
+        return;
+      }
+      const delay = notice ? 1800 : 0;
+      if (!over && q && !mirror?.draft && !paused && solo !== null && viewer === solo &&
+          (autoPass.empty.has(solo) || autoPass.abilities.has(solo)) &&
+          (!humans.has(q.chooser) || passing(q))) {
+        advance(q, solo, delay);
+        return;
+      }
+      // REQ-API-005. Submit an ordinary recorded pass without revealing
+      // another hand or asking for a private handoff just to pass.
+      if (!over && !mirror?.draft && q && humans.has(q.chooser) && passing(q)) {
+        const hold = holdButton(q.chooser);
+        if (viewer !== q.chooser) {
+          viewer = null;
+          clearView();
+          delete app.dataset.viewer;
+          app.append(el("section", "panel handoff",
+            el("h2", "", seat(q.chooser) + " is passing"),
+            hold,
+          ));
+        } else {
+          draw(q, null, hold);
+        }
+        timer = window.setTimeout(() => {
+          // A new render detaches this prompt, even if its seat still auto-passes.
+          if (stopped || !hold.isConnected || !passing(q)) return;
+          try {
+            if (submissions >= 100_000)
+              throw new Error("The 100,000 decision safety limit was reached.");
+            mirror!.answer(q, "passPriority", record);
+            render();
+          } catch (err) {
+            holdPriority(q.chooser);
+            render();
+            if (viewer === q.chooser) error.textContent = String(err);
+          }
+        }, delay || 500);
+        return;
+      }
       if (over || (humans.size > 1 && q && viewer !== q.chooser)) viewer = null;
       if (!over && q && humans.has(q.chooser) && viewer !== q.chooser) {
         viewer = null;
@@ -478,10 +568,11 @@ export function play(game: Game) {
                 throw new Error(
                   "The 100,000 decision safety limit was reached.",
                 );
-              const step = engine.demoBotStep(session, seed);
+              const step = mirror ? mirror.botStep() : engine.demoBotStep(session, seed);
               record(step, request);
               request = step.pending;
-              if (step.gameOver || performance.now() - started > 65) break;
+              observe();
+              if (cue || step.gameOver || performance.now() - started > 65) break;
             }
             render();
           } catch (err) {
@@ -490,9 +581,11 @@ export function play(game: Game) {
             error.textContent = String(err);
           }
         },
-        fast ? 0 : 300,
+        delay || (fast ? 0 : 300),
       );
     } catch (err) {
+      mirror?.dispose();
+      proposal = undefined;
       clearView();
       delete app.dataset.viewer;
       error.textContent = String(err);

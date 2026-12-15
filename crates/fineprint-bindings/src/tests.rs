@@ -4,10 +4,19 @@
 
 use super::*;
 
+const ACTIVATED_LAND: &str =
+    include_str!("../../../tests/fixtures/cards/lands/mana_land_green.json");
+const BASIC_LAND: &str =
+    include_str!("../../../tests/fixtures/cards/layers/basic_forest_control.json");
+
 fn vector() -> (Engine, Value, Value) {
+    vector_with_land(ACTIVATED_LAND)
+}
+
+fn vector_with_land(land: &str) -> (Engine, Value, Value) {
     let mut engine = Engine::default();
     let cards: Vec<Value> = [
-        include_str!("../../../tests/fixtures/cards/lands/mana_land_green.json"),
+        land,
         include_str!("../../../tests/fixtures/cards/creatures/vanilla_green_2_2.json"),
     ]
     .map(|json| serde_json::from_str(json).unwrap())
@@ -418,4 +427,180 @@ fn req_api_002_shortcut_binding() {
         .unwrap();
     }
     panic!("expected priority")
+}
+
+// REQ-API-001, REQ-API-002, REQ-NET-003. Advice is scoped to the current
+// chooser and request. Failed and successful queries leave the session intact.
+#[test]
+fn choice_advice_rejects_stale_requests_and_other_seats() {
+    let (mut engine, cfg, _) = vector();
+    let id = engine.call("createMatch", json!([cfg, 42])).unwrap();
+    let q = engine.call("getPendingChoice", json!([id])).unwrap();
+    assert_eq!(q["choiceType"], "MULLIGAN_DECISION");
+    let request = &q["requestId"];
+    let chooser = &q["chooser"];
+    let players = engine.call("getPlayers", json!([id])).unwrap();
+    let other = players
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| *p != chooser)
+        .unwrap();
+    let saved = engine.call("serializeState", json!([id])).unwrap();
+    let args = json!([id, chooser, request]);
+    for invalid in [
+        json!([id, other, request]),
+        json!([id, u64::MAX, request]),
+        json!([id, "SPECTATOR", request]),
+        json!([id, chooser, u64::MAX]),
+        json!([u64::MAX, chooser, request]),
+    ] {
+        assert!(engine.call("choiceAdvice", invalid).is_err());
+    }
+    let advice = engine.call("choiceAdvice", args.clone()).unwrap();
+    assert_eq!(
+        advice,
+        json!({"passWindow":null, "payment":null, "canMulligan":true})
+    );
+    assert_eq!(engine.call("choiceAdvice", args.clone()).unwrap(), advice);
+    assert_eq!(engine.call("serializeState", json!([id])).unwrap(), saved);
+    assert_eq!(engine.call("getPendingChoice", json!([id])).unwrap(), q);
+    let redraw = json!({"requestId":request,"response":"takeMulligan"});
+    engine
+        .call("submitAction", json!([id, chooser, redraw]))
+        .unwrap();
+    assert!(engine.call("choiceAdvice", args).is_err());
+}
+
+// REQ-API-005, REQ-CAST-001, REQ-NFR-003. Exercise both ordinary intrinsic
+// taps and explicit activated abilities through real offered wire actions.
+#[test]
+fn choice_advice_tracks_priority_and_recommends_only_safe_payments() {
+    for (land, window) in [(BASIC_LAND, "mana"), (ACTIVATED_LAND, "abilities")] {
+        let (mut engine, mut cfg, _) = vector_with_land(land);
+        // Six cards from this eight-card deck guarantee two of each kind.
+        cfg["format"]["startingHandSize"] = json!(6);
+        let id = engine.call("createMatch", json!([cfg, 42])).unwrap();
+        let mut saw_empty = false;
+        let mut saw_activation = false;
+        let mut saw_taps = false;
+        let mut finished = false;
+        for _ in 0..128 {
+            let q = engine.call("getPendingChoice", json!([id])).unwrap();
+            let chooser = &q["chooser"];
+            let request = &q["requestId"];
+            let before = engine.call("serializeState", json!([id])).unwrap();
+            let advice = engine
+                .call("choiceAdvice", json!([id, chooser, request]))
+                .unwrap();
+            assert_eq!(engine.call("serializeState", json!([id])).unwrap(), before);
+            let response = match q["choiceType"].as_str().unwrap() {
+                "MULLIGAN_DECISION" => json!({"keepHand":{"bottom":[]}}),
+                "PRIORITY_ACTION" => {
+                    assert!(advice["payment"].is_null());
+                    assert_eq!(advice["canMulligan"], false);
+                    let actions = q["payload"]["actions"].as_array().unwrap();
+                    if let Some(action) = actions
+                        .iter()
+                        .find(|a| a["playLand"].is_object() || a["initiateCast"].is_object())
+                    {
+                        assert!(advice["passWindow"].is_null());
+                        action.clone()
+                    } else {
+                        if actions.iter().any(|a| a["activate"].is_object()) {
+                            assert_eq!(advice["passWindow"], window);
+                            saw_activation = true;
+                        } else {
+                            assert_eq!(advice["passWindow"], "empty");
+                            saw_empty = true;
+                        }
+                        json!("passPriority")
+                    }
+                }
+                "PAY_MANA_AND_COSTS" => {
+                    assert!(advice["passWindow"].is_null());
+                    let payment = &advice["payment"];
+                    if window == "abilities" {
+                        assert!(payment.is_null(), "non-intrinsic payment needs user input");
+                        finished = true;
+                        break;
+                    }
+                    let pay = &payment["payCosts"];
+                    assert_eq!(pay["methods"], json!([]));
+                    if saw_taps {
+                        assert_eq!(pay["auto_pay"], true);
+                        assert_eq!(pay["mana_abilities"], json!([]));
+                        finished = true;
+                    } else {
+                        assert_eq!(pay["auto_pay"], false);
+                        let pairs = pay["mana_abilities"].as_array().unwrap();
+                        assert_eq!(pairs.len(), 2);
+                        assert_ne!(pairs[0][0], pairs[1][0]);
+                        let offered = q["payload"]["manaAbilities"].as_array().unwrap();
+                        assert!(pairs.iter().all(|pair| offered.contains(pair)));
+                        saw_taps = true;
+                    }
+                    payment.clone()
+                }
+                _ => q["defaultOnTimeout"].clone(),
+            };
+            let action = json!({"requestId":request,"response":response});
+            engine
+                .call("submitAction", json!([id, chooser, action]))
+                .unwrap();
+            if finished {
+                break;
+            }
+        }
+        assert!(saw_empty && saw_activation && finished, "{window}");
+        assert_eq!(saw_taps, window == "mana");
+    }
+}
+
+// REQ-API-002, CR 103.5. After a free multiplayer redraw, the number taken
+// can reach the hand size while the binding still offers a legal redraw.
+#[test]
+fn choice_advice_matches_legality_after_a_free_mulligan() {
+    let (mut engine, cfg, _) = vector();
+    let formats = engine.call("getFormats", json!([])).unwrap();
+    let mut format = formats
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["formatId"] == "multiplayer")
+        .unwrap()
+        .clone();
+    format["banlistRef"] = Value::Null;
+    format["deck"]["minMain"] = json!(8);
+    format["startingHandSize"] = json!(2);
+    let deck = &cfg["decks"][0];
+    let config = json!({"format":format, "decks":[deck,deck,deck]});
+    let id = engine.call("createMatch", json!([config, 42])).unwrap();
+    let mut saw_free = false;
+    for _ in 0..12 {
+        let q = engine.call("getPendingChoice", json!([id])).unwrap();
+        assert_eq!(q["choiceType"], "MULLIGAN_DECISION");
+        let chooser = &q["chooser"];
+        let request = &q["requestId"];
+        let action = json!({"requestId":request,"response":"takeMulligan"});
+        let advice = engine
+            .call("choiceAdvice", json!([id, chooser, request]))
+            .unwrap();
+        let legality = engine
+            .call("explainLegality", json!([id, chooser, action]))
+            .unwrap();
+        assert_eq!(advice["canMulligan"], legality["legal"]);
+        if q["payload"]["mulligansTaken"] == 2 {
+            assert_eq!(advice["canMulligan"], true);
+            saw_free = true;
+        }
+        if legality["legal"] == false {
+            assert!(saw_free);
+            return;
+        }
+        engine
+            .call("submitAction", json!([id, chooser, action]))
+            .unwrap();
+    }
+    panic!("expected to reach a request with no legal redraw");
 }

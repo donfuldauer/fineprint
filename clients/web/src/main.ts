@@ -129,6 +129,7 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
   const seedLabel = el("label", "", "Seed");
   seedLabel.htmlFor = seed.id;
   seed.value = "42";
+  seed.title = "Use the same seed and decks to replay a deal.";
   const shuffle = button(
     "⤨",
     () => {
@@ -137,6 +138,7 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
     "shuffle",
   );
   shuffle.setAttribute("aria-label", "Randomize seed");
+  shuffle.title = "Deal a different opening hand";
   const mode = select(
     formats.map((f) => title(f.formatId)),
     Math.max(
@@ -147,6 +149,24 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
   const seats = el("div", "seats");
   const count = select([]);
   const choices: { human: boolean; deck: number }[] = [];
+  const streamlined = el("input");
+  streamlined.type = "checkbox";
+  const help = el("small");
+  help.id = "flow-help";
+  streamlined.setAttribute("aria-describedby", help.id);
+  const flowSetting = el("div", "flow-setting",
+    el("label", "", streamlined, "Streamlined play"), help,
+  );
+  let preferFlow = true;
+  streamlined.onchange = () => { preferFlow = streamlined.checked; };
+  function refreshFlow() {
+    const eligible = choices.length > 1 && choices.filter((c) => c.human).length === 1;
+    streamlined.disabled = !eligible;
+    streamlined.checked = eligible && preferFlow;
+    help.textContent = eligible
+      ? "Auto-tap for spells on click. Pass automatically when you have no actions or only basic mana taps."
+      : "Available when one human plays against bots.";
+  }
   const art = el("div", "duel");
   const intro = el(
     "section",
@@ -158,6 +178,17 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
       "p",
       "introCopy",
       "Play a friend on this device, take on a bot or watch a match unfold.",
+    ),
+  );
+  const quickStart = el(
+    "details", "quick-start",
+    el("summary", "", "How to play your first turn"),
+    el("ol", "",
+      el("li", "", "For a practice match, keep the default seats and press Start game. Use the shuffle button for a different deal."),
+      el("li", "", "Hover over cards or tap the little i for details. Keep your opening hand or take a mulligan."),
+      el("li", "", "Pass priority until a land lights up. Drag it onto your battlefield or tap the card to play it."),
+      el("li", "", "Tap a lit spell to cast it, then confirm any targets or cancel. Dragging a spell always tries to pay automatically. For manual payment, turn off Auto-tap on click and tap the spell."),
+      el("li", "", "Pass priority to let the other players respond. Auto-pass can skip pauses when all you can do is tap for mana."),
     ),
   );
   const guide = el("p", "mode-guide");
@@ -219,6 +250,7 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
       who.role = "group";
       function update(human: boolean) {
         current.human = human;
+        refreshFlow();
         who.children[0].setAttribute("aria-pressed", String(human));
         who.children[1].setAttribute("aria-pressed", String(!human));
       }
@@ -344,11 +376,14 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
         );
         const players = engine.getPlayers(session);
         const humans = new Set(players.filter((_, i) => choices[i].human));
+        window.scrollTo(0, 0);
         play({
           app,
+          database: collection.db,
           engine,
           session,
           humans,
+          streamlined: streamlined.checked,
           players,
           seed: value,
           format: format.formatId,
@@ -378,8 +413,10 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
     ),
     guide,
     seats,
+    flowSetting,
     message,
     start,
+    quickStart,
     importPanel(open, (e) => {
       message.textContent = String(e);
     }),

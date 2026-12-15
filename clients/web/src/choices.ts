@@ -9,9 +9,43 @@ import type {
   Target,
   View,
 } from "@fineprint/wasm";
-import { button, el, field, name, seat, select, title, visible } from "./ui";
+import { button, el, field, name, player, seat, select, title, visible } from "./ui";
 
-type Decision = (answer: Answer) => void;
+type Decision = (answer: Answer, autoTap?: boolean) => void;
+
+// The rail and the table share buttons. Keep identifiers in their wire
+// representation so duplicate names and large object IDs stay distinct.
+function bindAction(control: HTMLButtonElement, answer: Answer) {
+  if (answer === "passPriority") control.dataset.direct = "pass";
+  if (typeof answer === "string") return;
+  if ("playLand" in answer) bindObject(control, "play", answer.playLand.object);
+  if ("initiateCast" in answer) bindObject(control, "cast", answer.initiateCast.object);
+  if ("activate" in answer) {
+    bindObject(control, "activate", answer.activate.object);
+    control.title = "Activate this ability from the table or here.";
+  }
+  if ("specialAction" in answer) bindObject(control, "special", answer.specialAction.object);
+}
+
+function bindObject(
+  control: HTMLButtonElement,
+  action: "play" | "cast" | "activate" | "special" | "mana",
+  id: Integer,
+) {
+  control.dataset.direct = action;
+  control.dataset.object = "OBJ_" + id;
+}
+
+/** Expand simple mana symbols for display and preserve unfamiliar costs as written. */
+export function manaLabel(cost: string) {
+  const colors: Record<string, string> = {
+    W: "white", U: "blue", B: "black", R: "red", G: "green", C: "colorless",
+  };
+  return cost.replace(/\{([WUBRGC]|[0-9]+)\}/g, (_, value: string, index: number) =>
+    (cost[index - 1] === "}" ? " + " : "") +
+    (colors[value] ? "1 " + colors[value] : value + " generic"),
+  );
+}
 
 function numeric(min: Integer, max: Integer) {
   const input = el("input");
@@ -37,11 +71,19 @@ function subset<T>(
   minimum: Integer,
   maximum: Integer,
   summary?: (items: T[]) => string,
+  bind?: (control: HTMLButtonElement, value: T) => void,
+  resetLabel?: string,
 ) {
   const keys: number[] = [];
   const list = el("div", "selection");
   const count = el("small");
+  count.setAttribute("aria-live", "polite");
+  const reset = resetLabel && button(resetLabel, () => {
+    keys.length = 0;
+    show();
+  }, "quiet");
   const show = () => {
+    if (reset) reset.disabled = !keys.length;
     count.textContent =
       keys.length +
       " selected · choose " +
@@ -58,21 +100,24 @@ function subset<T>(
     }
   };
   items.forEach((item, i) => {
-    list.append(
-      button(
-        describe(item, i),
-        () => {
-          const index = keys.indexOf(i);
-          if (index !== -1) keys.splice(index, 1);
-          else if (maximum === 1 && keys.length) keys[0] = i;
-          else if (keys.length < maximum) keys.push(i);
-          show();
-        },
-        "option",
-      ),
+    const control = button(
+      describe(item, i),
+      () => {
+        const index = keys.indexOf(i);
+        if (index !== -1) keys.splice(index, 1);
+        else if ((maximum === 1 || maximum === 1n) && keys.length) keys[0] = i;
+        else if (keys.length < maximum) keys.push(i);
+        show();
+      },
+      "option",
     );
+    bind?.(control, item);
+    list.append(control);
   });
-  if (items.length) form.append(list, count);
+  if (items.length) {
+    form.append(list, count);
+    if (reset) form.append(reset);
+  }
   show();
   return () => {
     if (keys.length < minimum)
@@ -188,11 +233,15 @@ function powerRequirement(validator: unknown, candidates: Integer[]) {
   };
 }
 
+/** Render the chooser's rail. castName is the visible name from a local cast draft. */
 export function decision(
   q: PendingChoice,
   view: View,
   send: Decision,
   labels?: Record<string, { name?: string }>,
+  castName?: string,
+  legal?: (answer: Answer) => boolean,
+  canMulligan = false,
 ) {
   const cards = new Map(
     visible(view).map((c) => [
@@ -210,8 +259,19 @@ export function decision(
   const options = el("div", "actions");
   const error = el("p", "error");
   error.setAttribute("role", "alert");
-  const action = (text: string, answer: Answer, cls = "") =>
-    options.append(button(text, () => send(answer), cls));
+  const action = (text: string, answer: Answer, cls = "") => {
+    const control = button(text, () => {
+      if (typeof answer !== "string" && "initiateCast" in answer &&
+          control.dataset.autoTap === "true") send(answer, true);
+      else send(answer);
+    }, cls);
+    bindAction(control, answer);
+    if (answer === "passPriority") {
+      control.setAttribute("aria-label", text);
+      control.dataset.cue = view.zones.stack.length ? "Stack in play" : "Next";
+    }
+    options.append(control);
+  };
   function confirm(text: string, read: () => Answer) {
     const ok = el("button", "primary", text);
     ok.type = "submit";
@@ -231,7 +291,8 @@ export function decision(
     heading,
   );
   if (q.reason.cr?.startsWith("Subgame ")) note(q.reason.cr.split(" · ")[0]);
-  if (q.reason.source != null) note(object(q.reason.source));
+  if (castName) note(castName + (q.reason.source != null ? " #" + q.reason.source : ""));
+  else if (q.reason.source != null) note(object(q.reason.source));
   switch (q.choiceType) {
     case "PRIORITY_ACTION": {
       heading.textContent = "Your priority";
@@ -247,14 +308,13 @@ export function decision(
       const { hand, toBottom } = q.payload;
       if (toBottom > 0)
         note("Put " + toBottom + " on the bottom in selection order.");
-      else note("Keep these cards or draw a new hand.");
+      else note(canMulligan ? "Keep these cards or draw a new hand." : "Keep these cards.");
       const bottom =
         toBottom > 0
           ? subset(form, hand, object, toBottom, toBottom)
           : () => [];
       confirm("Keep hand", () => ({ keepHand: { bottom: bottom() } }));
-      if (q.payload.mulligansTaken < hand.length)
-        action("Take mulligan", "takeMulligan");
+      if (canMulligan) action("Take mulligan", "takeMulligan");
       break;
     }
     case "CHOOSE_MODES": {
@@ -324,13 +384,23 @@ export function decision(
       break;
     }
     case "CHOOSE_TARGETS": {
+      form.onclick = (event) => {
+        if (event.target instanceof HTMLButtonElement && event.target.dataset.direct === "target")
+          error.textContent = "";
+      };
+      note("Tap targets here or on the table, then confirm. Tap again to undo.");
       const slots = q.payload.slots.map((s, i) => {
         note("Target " + (i + 1));
         const items = q.payload.mayKeepIllegal
           ? [...s.legal, ...s.current]
           : s.legal;
         const choices = [...new Map(items.map((t) => [target(t), t])).values()];
-        return subset(form, choices, target, s.min, s.max);
+        return subset(form, choices, target, s.min, s.max, undefined, (control, t) => {
+          control.dataset.direct = "target";
+          control.dataset.slot = String(i);
+          if ("object" in t) control.dataset.object = "OBJ_" + t.object;
+          else control.dataset.player = player(t.player);
+        });
       });
       confirm("Confirm targets", () => ({
         selectTargets: { targets: slots.map((read) => read()) },
@@ -351,7 +421,9 @@ export function decision(
     }
     case "PAY_MANA_AND_COSTS": {
       const p = q.payload;
-      note(p.lockedTotal);
+      const cost = manaLabel(p.lockedTotal);
+      note("Cost · " + p.lockedTotal + (cost === p.lockedTotal ? "" : " · " + cost));
+      if (p.autoPay) note("Auto-pay lets the game pay for you immediately.");
       if (p.autoPay)
         action("Auto-pay", {
           payCosts: { auto_pay: true, methods: [], mana_abilities: [] },
@@ -361,13 +433,18 @@ export function decision(
         const read = subset(form, ids, object, 0, ids.length);
         return (): [number, Integer[]] => [i, read()];
       });
-      if (p.manaAbilities.length) note("Mana abilities in activation order");
+      if (p.manaAbilities.length)
+        note("Select sources in activation order on the table or below, then choose Pay selected.");
+      else note("Choose Pay selected to confirm payment.");
       const mana = subset(
         form,
         p.manaAbilities,
         ([id, a]) => object(id) + " · " + a,
         0,
         p.manaAbilities.length,
+        undefined,
+        (control, [id]) => bindObject(control, "mana", id),
+        "Clear sources",
       );
       if (p.optional) action("Decline", "declineOptionalPayment");
       if (p.cancellable) action("Cancel", "cancelAndRollback");
@@ -381,8 +458,31 @@ export function decision(
       break;
     }
     case "DECLARE_ATTACKERS": {
-      const options = q.payload.attackers.map(([id, targets]) => {
+      const { attackers } = q.payload;
+      const controls: HTMLSelectElement[] = [];
+      if (attackers.length) {
+        note("Tap creatures to attack or hold back. Confirm with Declare attackers.");
+        const count = el("small", "combat-count");
+        count.setAttribute("aria-live", "polite");
+        const update = () => {
+          const n = controls.filter((control) => control.selectedIndex > 0).length;
+          count.textContent = n + (n === 1 ? " attacker" : " attackers") + " selected";
+        };
+        form.addEventListener("change", update);
+        update();
+        form.append(count);
+        const setAll = (index: number) => {
+          for (const control of controls) control.selectedIndex = index;
+          form.dispatchEvent(new Event("change"));
+        };
+        if (attackers.every(([, targets]) => targets.length === 1))
+          form.append(button("Attack all", () => setAll(1)));
+        form.append(button("Hold back all", () => setAll(0), "quiet"));
+      }
+      const options = attackers.map(([id, targets]) => {
         const s = select(["Hold back", ...targets.map(target)]);
+        if (targets.length) s.dataset.attacker = "OBJ_" + id;
+        controls.push(s);
         form.append(field(object(id), s));
         return (): [Integer, Target][] =>
           s.selectedIndex ? [[id, targets[s.selectedIndex - 1]]] : [];
@@ -393,14 +493,75 @@ export function decision(
       break;
     }
     case "DECLARE_BLOCKERS": {
-      const blocks = q.payload.blockers.map(([id, ids, cap]) => {
-        note(object(id));
-        const read = subset(form, ids, object, 0, cap);
-        return (): [Integer, Integer[]] => [id, read()];
+      const { blockers } = q.payload;
+      const hint = el("p", "block-status");
+      hint.setAttribute("role", "status");
+      const matrix = el("div", "block-matrix");
+      const history: Integer[][][] = [];
+      let selected: Integer[][] = blockers.map(() => []);
+      const undo = button("Undo block", () => {
+        const previous = history.pop();
+        if (previous) {
+          selected = previous;
+          show();
+        }
       });
+      const clear = button("No blocks", () => edit(blockers.map(() => [])));
+      function edit(next: Integer[][]) {
+        history.push(selected);
+        if (history.length > 80) history.shift();
+        selected = next;
+        show();
+      }
+      const groups = blockers.map(([id, ids, cap], index) => {
+        const capacity = el("small", "block-capacity");
+        const list = el("div", "selection");
+        const group = el("div", "block-group",
+          el("div", "block-heading", el("b", "", object(id)), capacity), list);
+        group.setAttribute("role", "group");
+        group.setAttribute("aria-label", object(id));
+        matrix.append(group);
+        const controls = ids.map(attacker => {
+          const control = button(object(attacker), () => {
+            const current = selected[index];
+            const next = selected.slice();
+            if (current.includes(attacker))
+              next[index] = current.filter(value => value !== attacker);
+            else if (BigInt(cap) === 1n) next[index] = [attacker];
+            else if (current.length < cap) next[index] = [...current, attacker];
+            else return;
+            edit(next);
+          }, "option");
+          control.dataset.direct = "block";
+          control.dataset.object = "OBJ_" + id;
+          control.dataset.attacker = "OBJ_" + attacker;
+          list.append(control);
+          return control;
+        });
+        return () => {
+          const current = selected[index];
+          capacity.textContent = current.length + " / " + cap;
+          controls.forEach((control, i) => {
+            const order = current.indexOf(ids[i]);
+            control.setAttribute("aria-pressed", String(order >= 0));
+            control.dataset.order = order >= 0 ? String(order + 1) : "";
+            control.disabled = order < 0 && BigInt(cap) !== 1n && current.length >= cap;
+          });
+        };
+      });
+      function show() {
+        groups.forEach(group => group());
+        clear.disabled = !selected.some(ids => ids.length);
+        undo.disabled = !history.length;
+        form.dispatchEvent(new Event("blockedit"));
+      }
+      note("Drag a blocker to an attacker, or tap both in either order. Confirm to finish.");
+      form.append(hint, el("div", "block-tools", undo, clear), options, matrix);
+      show();
       confirm("Declare blockers", () => ({
         submitBlockers: {
-          blocks: blocks.map((read) => read()).filter(([, ids]) => ids.length),
+          blocks: blockers.flatMap(([id], i): [Integer, Integer[]][] =>
+            selected[i].length ? [[id, selected[i]]] : []),
         },
       }));
       break;
@@ -441,10 +602,10 @@ export function decision(
         rule ? (ids) => "Total power " + rule.total(ids) : undefined,
       );
       confirm("Select", () => {
-        const selected = objects();
-        if (rule && rule.total(selected) < rule.minimum)
+        const answer: Answer = { submitObjectSelection: { objects: objects() } };
+        if (rule && !legal?.(answer))
           throw new Error("Total power must be at least " + rule.minimum + ".");
-        return { submitObjectSelection: { objects: selected } };
+        return answer;
       });
       break;
     }
@@ -540,6 +701,7 @@ export function decision(
     default:
       q satisfies never;
   }
-  form.append(options, error);
+  if (!options.parentElement) form.append(options);
+  form.append(error);
   return form;
 }

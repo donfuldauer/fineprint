@@ -124,6 +124,15 @@ pub(crate) struct Play {
     pub(super) error: Option<Interrupt>,
 }
 impl Play {
+    #[cfg(test)]
+    pub(in crate::api) fn demo_push(&mut self, entry: StackEntry) {
+        self.stack.push(entry);
+    }
+
+    pub(in crate::api) fn demo_entries(&self) -> &[StackEntry] {
+        &self.stack
+    }
+
     pub(super) fn encode(&self, permanents: &crate::permanent::Permanents, out: &mut Vec<u8>) {
         self.ante.encode(out);
         if !self.agenda_reveals.is_empty() {
@@ -367,6 +376,12 @@ impl World {
             .into_iter()
             .flat_map(Self::activations)
             .find(|a| a.base.ability_id == id)
+    }
+
+    // Only for an already offered activation. Other mana abilities may
+    // require additional costs or a choice of output.
+    pub(in crate::api) fn intrinsic_tap(&self, object: ObjectId, id: &str) -> bool {
+        id.starts_with("intrinsic:") && self.production(object, id).is_some()
     }
 
     // Intrinsic land abilities and fixed-output mana instructions resolve immediately.

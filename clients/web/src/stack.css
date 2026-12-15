@@ -1,0 +1,135 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+   If a copy of the MPL was not distributed with this file, You can obtain one at
+   https://mozilla.org/MPL/2.0/. */
+.stack-panel {
+  display: grid;
+  gap: 0.42rem;
+  min-width: 0;
+}
+.stack-entry {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.8rem;
+  padding: 0.38rem 0.65rem;
+  background: linear-gradient(110deg, #332c1c, #172720 55%);
+  border: 1px solid #cba7686b;
+  border-left: 3px solid #f6cd89;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.stack-panel:has(.stack-entry ~ .stack-entry) .stack-entry {
+  margin-right: 28px;
+}
+.stack-entry .card {
+  --w: 78px;
+  --art-h: 40px;
+  flex: none;
+}
+.stack-entry .card :is(b, .flags, .stats, .cost) {
+  display: none;
+}
+.stack-origin {
+  flex: 1 1 8rem;
+}
+.stack-origin small {
+  color: #d6c7ab;
+}
+.stack-origin .stack-summary {
+  display: block;
+  text-align: left;
+}
+.stack-targets {
+  flex: 1 1 9rem;
+  display: flex;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  color: #beccc4;
+}
+.stack-targets span {
+  color: #fff0c9;
+  border-radius: 8px;
+  padding: 0.4rem 0.68rem;
+  background: #372e1f;
+  border: 1px solid #daac62;
+  font-size: 0.88rem;
+  font-weight: 750;
+}
+.stack-targets span::before {
+  content: "◎ ";
+  color: #efbd68;
+}
+.stack-targets span.related {
+  color: #1b201d;
+  background: #ffda94;
+}
+.mat .stack-target {
+  outline: 2px solid #ffcf78;
+  outline-offset: 1px;
+}
+.mat .stack-related {
+  box-shadow: 0 0 0 3px #ffdc8f, 0 0 20px #ffc65b78;
+}
+.stack-links {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  pointer-events: none;
+  overflow: visible;
+}
+.stack-arrow {
+  fill: none;
+  stroke: #ffd388;
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  filter: drop-shadow(0 1px 2px #0a150f);
+}
+.stack-arrow.related {
+  stroke-width: 3.5;
+}
+.stack-arrow.unrelated {
+  opacity: 0.12;
+}
+@media (max-width: 540px) {
+  .stack-entry {
+    gap: 0.35rem 0.55rem;
+  }
+  .stack-targets {
+    flex: 1 1 100%;
+  }
+}
+.stack-targets span.related::before {
+  color: inherit;
+}
+.stack-entry .ability-icon {
+  display: grid;
+  place-items: center;
+  color: #ffd388;
+  background: radial-gradient(circle, #725132, #162621);
+  font-size: 1.5rem;
+}
+button.stack-jump {
+  display: none;
+}
+@media (max-width: 670px) {
+  button.stack-jump {
+    display: grid;
+    text-align: left;
+    gap: 0.22rem;
+    padding: 0.42rem 0.66rem;
+    font-size: 0.84rem;
+    color: #fff1ce;
+    background: #372e1f;
+    border: 1px solid #daac62;
+    overflow-wrap: anywhere;
+    max-height: 24dvh;
+    overflow-y: auto;
+  }
+  .stack-jump small {
+    color: #ffcd76;
+  }
+}
