@@ -14,6 +14,10 @@ use fineprint_dsl::ability::FilterValue;
 use fineprint_dsl::effect::Instruction;
 use fineprint_dsl::expr::{ReferenceAST, Zone};
 
+pub(super) fn gravestorm(script: &[Instruction]) -> bool {
+    use fineprint_dsl::expr::{HistoryQuery, ValueExpressionAST};
+    matches!(script,[Instruction::Repeat{body,times:ValueExpressionAST::History(h)}] if matches!(h.as_ref(),HistoryQuery::CreaturesDiedThisTurn{condition:None}) && matches!(body.as_slice(),[Instruction::CopySpellOrAbility{objects:ObjectSelectorAST::Ref(ReferenceAST::SelfRef),..}]))
+}
 pub(super) fn storm(script: &[Instruction]) -> bool {
     matches!(script,[Instruction::Repeat{body,times:fineprint_dsl::expr::ValueExpressionAST::Math{..}}] if matches!(body.as_slice(),[Instruction::CopySpellOrAbility{objects:ObjectSelectorAST::Ref(ReferenceAST::SelfRef),..}]))
 }
@@ -36,6 +40,57 @@ pub(super) fn on_cast(script: &[Instruction]) -> bool {
 }
 
 impl World {
+    pub(super) fn control_history(&mut self, id: ObjectId, p: PlayerId) {
+        if self
+            .play
+            .upkeep_control
+            .get(&id)
+            .is_some_and(|last| *last != p)
+        {
+            self.play.upkeep_control.remove(&id);
+        }
+        if let Some(&(owner, effect)) = self.play.suspend_haste.get(&id)
+            && owner != p
+        {
+            self.game.remove_effect(effect);
+            self.play.suspend_haste.remove(&id);
+        }
+    }
+    pub(super) fn grant_suspend_haste(
+        &mut self,
+        id: ObjectId,
+        controller: PlayerId,
+    ) -> Result<(), Interrupt> {
+        use crate::layers::{Affected, ContinuousEffect, EffectOrigin, LayerModification};
+        let timestamp = self
+            .game
+            .stamp_resolved_effect()
+            .map_err(|e| failure(e.to_string()))?;
+        let effect = self
+            .game
+            .register_effect(
+                ContinuousEffect {
+                    source: Some(id),
+                    controller,
+                    timestamp,
+                    origin: EffectOrigin::Resolved,
+                    layer: fineprint_dsl::ability::Layer::L6,
+                    is_cda: false,
+                    affected: Affected::Objects([id].into()),
+                    modification: LayerModification::AddAbility(
+                        crate::layers::keyword_counter_ability("haste"),
+                    ),
+                },
+                None,
+            )
+            .map_err(|e| failure(e.to_string()))?;
+        self.play.suspend_haste.insert(id, (controller, effect));
+        Ok(())
+    }
+    pub(super) fn has_live_haste(&self, id: ObjectId) -> bool {
+        self.combat_object(id).is_some_and(|v|v.characteristics.abilities.iter().any(|a| matches!(a,fineprint_dsl::ability::AbilityAST::Keyword(k) if k.keyword=="HASTE")))
+    }
+
     pub(super) fn resolve_keyword_instruction(
         &mut self,
         c: &mut ChoiceContext<'_>,
@@ -48,7 +103,35 @@ impl World {
         let Some(source) = t.source else {
             return Ok(false);
         };
-        if storm(&e.instructions)
+        if matches!(
+            e.instructions.as_slice(),
+            [Instruction::CastFrom {
+                objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
+                without_paying: Some(true),
+                ..
+            }]
+        ) && let Some(record) = self.zones.object(source)
+            && record.zone == ZoneId::Exile
+            && self
+                .face(source)
+                .is_some_and(|f| super::play::keyword(f, "SUSPEND"))
+        {
+            let card = record.card;
+            self.cast_nested(c, e.controller, source, Some(vec![]))?;
+            if let Some(spell) = self.zones.object_of_card(card)
+                && self
+                    .zones
+                    .object(spell)
+                    .is_some_and(|o| o.zone == ZoneId::Stack && o.controller == e.controller)
+                && self
+                    .face(spell)
+                    .is_some_and(|f| super::play::has_type(f, "Creature"))
+            {
+                self.grant_suspend_haste(spell, e.controller)?;
+            }
+            return Ok(true);
+        }
+        if (storm(&e.instructions) || gravestorm(&e.instructions))
             && let Some(EventField::Value(FilterValue::Int(n))) = t.bindings.get("$storm")
         {
             // CR 702.40a, 707.10. The captured count excludes the storm spell and later responses.
@@ -345,6 +428,97 @@ mod tests {
         })
         .expect("damage");
         w.apply_damaged_counters(&before).expect("results");
+    }
+    #[test]
+    fn req_dsl_014_echo_upkeep_boundary_and_reacquisition() {
+        let (mut w, id) = world(0, 0);
+        grant(
+            &mut w,
+            id,
+            "ECHO",
+            json!({"cost":{"cost":"PAY_MANA","mana":"{1}"}}),
+        );
+        w.game.set_active_player(Some(P1)).expect("active");
+        let upkeep = fineprint_dsl::ability::StepId::Upkeep;
+        w.phase_triggers(upkeep);
+        assert_eq!(w.play.waiting.len(), 1);
+        assert_eq!(
+            w.play.waiting[0].0.bindings.get("$echoController"),
+            Some(&EventField::Player(P1))
+        );
+        w.play.waiting.clear();
+        w.control_history(id, P1);
+        w.phase_triggers(upkeep);
+        assert!(w.play.waiting.is_empty());
+        w.control_history(id, P2);
+        w.control_history(id, P1);
+        w.phase_triggers(upkeep);
+        assert_eq!(w.play.waiting.len(), 1);
+    }
+    #[test]
+    fn req_dsl_014_suspend_haste_expires_on_first_loss() {
+        let (mut w, id) = world(0, 0);
+        w.grant_suspend_haste(id, P1).expect("haste");
+        assert!(w.has_live_haste(id));
+        w.control_history(id, P1);
+        assert!(w.has_live_haste(id));
+        w.control_history(id, P2);
+        w.control_history(id, P1);
+        assert!(!w.has_live_haste(id));
+    }
+    #[test]
+    fn req_dsl_014_prowl_freerunning_lki_and_reset() {
+        let (mut w, id) = world(0, 1);
+        let spell = w.zones.contents(ZoneId::Hand(P1))[0];
+        for obj in [id, spell] {
+            let card = w.zones.object(obj).expect("card").card;
+            let f = &mut Arc::make_mut(&mut w.defs)
+                .get_mut(&card)
+                .expect("def")
+                .faces[0];
+            f.card_types = vec!["Creature".into()];
+            f.subtypes = vec!["Assassin".into()];
+        }
+        for key in ["PROWL", "FREERUNNING"] {
+            grant(
+                &mut w,
+                spell,
+                key,
+                json!({"cost":{"cost":"PAY_MANA","mana":"{1}"}}),
+            );
+        }
+        damage(&mut w, id, DamageTarget::Player(P2), false);
+        assert!(w.cost_rules(spell, 0).is_empty());
+        damage(&mut w, id, DamageTarget::Player(P2), true);
+        w.move_card(id, ZoneKind::Graveyard, None, ZoneChangeCause::Other)
+            .expect("dead");
+        assert_eq!(w.play.grave_count, 1);
+        assert_eq!(w.cost_rules(spell, 0).len(), 2);
+        w.begin_turn(P2).expect("next turn");
+        assert!(w.cost_rules(spell, 0).is_empty());
+        assert_eq!(w.play.grave_count, 0);
+    }
+    #[test]
+    fn req_dsl_014_mayhem_bound_to_discarded_incarnation() {
+        let (mut w, _) = world(0, 1);
+        let card = w.zones.contents(ZoneId::Hand(P1))[0];
+        grant(
+            &mut w,
+            card,
+            "MAYHEM",
+            json!({"cost":{"cost":"PAY_MANA","mana":"{1}"}}),
+        );
+        let grave = w
+            .move_card(card, ZoneKind::Graveyard, None, ZoneChangeCause::Discard)
+            .expect("discard");
+        assert_eq!(w.cost_rules(grave, 0).len(), 1);
+        let exile = w
+            .move_card(grave, ZoneKind::Exile, None, ZoneChangeCause::Other)
+            .expect("exile");
+        let returned = w
+            .move_card(exile, ZoneKind::Graveyard, None, ZoneChangeCause::Other)
+            .expect("return");
+        assert!(w.cost_rules(returned, 0).is_empty());
     }
     #[test]
     fn req_dsl_014_damage_keywords_use_lki_once() {
