@@ -810,9 +810,7 @@ jobs:
           dotnet build clients/dotnet-demo -c Release --no-restore
           demo=clients/dotnet-demo/bin/Release/net10.0/FinePrint.Demo.dll
           dotnet "$demo" --db target/demo/demo.fpdb --decks target/demo/decks.json --seed 42 > game.jsonl
-          for seat in 1 2; do
-            printf 'concede\n' | dotnet "$demo" --human "$seat" > "seat-$seat.txt"
-          done
+          python clients/dotnet-demo/seats.py "$demo"
           python clients/dotnet-demo/check.py
 
   cli-demo:
