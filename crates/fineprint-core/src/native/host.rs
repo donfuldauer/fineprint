@@ -54,6 +54,19 @@ pub trait NativeHost: EffectHost {
         )))
     }
 
+    /// CR 707.12: create a card copy and cast it.
+    ///
+    /// # Errors
+    /// Invalid arguments, unavailable casts and pending decisions propagate.
+    fn cast_copy_of_card(
+        &mut self,
+        _call: &NativeCall<'_>,
+        _choices: &mut ChoiceContext<'_>,
+    ) -> Result<NativeOutput, Interrupt> {
+        Err(Interrupt::Error(crate::choice::ChoiceError::Procedure(
+            "card copy casting unavailable".into(),
+        )))
+    }
     /// The player-controlling effects (REQ-TURN-003), if this host has them.
     fn player_control_mut(&mut self) -> Option<&mut PlayerControl> {
         None

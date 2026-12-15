@@ -69,6 +69,9 @@ pub(super) fn supported(i: &Instruction) -> bool {
             | Discover { .. }
             | Blight { .. }
             | Waterbend { .. }
+            | CopySpellOrAbility { .. }
+            | ChangeTargets { .. }
+            | CastFrom { .. }
             | Draw { .. }
             | Attach { .. }
             | Goad { .. }
@@ -151,6 +154,9 @@ impl World {
             | Discover { .. }
             | Blight { .. }
             | Waterbend { .. } => crate::effects::execute_state_instruction(self, choices, ctx, i)?,
+            CopySpellOrAbility { .. } | ChangeTargets { .. } | CastFrom { .. } => {
+                self.stack_instruction(choices, ctx, i)?
+            }
             NativeEffect(ast) => {
                 let report = crate::native::NativeRegistry::builtin().invoke(
                     self,

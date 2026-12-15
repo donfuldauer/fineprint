@@ -322,6 +322,7 @@ impl World {
                 None
             };
         }
+        self.play.proposals.insert(id, proposal.clone());
         self.bind(id, script, &proposal.targets)?;
         // CR 702.21a. A single object is targeted once even across multiple slots.
         let targets: std::collections::BTreeSet<_> = proposal
@@ -520,6 +521,7 @@ impl World {
         self.play.stack.retain(|e| e.id != id);
         self.play.slots.remove(&id);
         self.play.flip_snapshot.remove(&id);
+        self.play.proposals.remove(&id);
     }
 }
 

@@ -11,6 +11,11 @@ use super::{NativeDeclaration, NativeKey, NativeSpec};
 /// Every built-in native, in registration order.
 pub(super) fn builtins() -> Vec<NativeSpec> {
     let mut entries = vec![
+        NativeSpec::new(
+            NativeKey::new("native.copy.cast_copy_of_card", 1),
+            NativeDeclaration::default(),
+            |host, call, choices| host.cast_copy_of_card(call, choices),
+        ),
         // CR 728.1, CR 728.1a, CR 728.4: restart the game. It changes no layer and no RuleSet
         // kind (docs/DECISIONS.md "#64 FP-062 — Empty declarations of the turn natives").
         NativeSpec::new(
