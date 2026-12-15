@@ -76,6 +76,7 @@ mod tests;
 
 pub use error::EventError;
 pub use exec::EventContext;
+pub(crate) use exec::damage_keywords;
 pub use history::{History, HistoryQuery, HistoryScope, HistoryStat};
 pub use order::{GraveyardOrder, GraveyardOrderGroup};
 pub use state::{EventLog, EventState, ObjectMarkers};

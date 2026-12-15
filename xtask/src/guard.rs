@@ -736,7 +736,12 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         // Bind source and recipient metadata, without consulting a RuleSet.
         ("api/host/action_native.rs", "action_parts") => matches!(
             kind,
-            "UntapRule" | "Prohibition" | "AttackRestriction" | "BlockRestriction"
+            "UntapRule"
+                | "Prohibition"
+                | "AttackRestriction"
+                | "BlockRestriction"
+                | "AltCostGrant"
+                | "CastPermission"
         ),
         ("api/host/combat.rs", "live_rules") => matches!(
             kind,
@@ -753,7 +758,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
                 | "CostReduction"
         ),
         ("api/host/instructions.rs", "attachment_rules_allow") => kind == "SbaRule",
-        ("api/host/play.rs", "during_search") => kind == "CastPermission",
+        ("api/host/payments.rs", "spell_stages") => kind == "CostReduction",
+        ("api/host/trigger_keywords.rs", "cascade") | ("api/host/play.rs", "during_search") => {
+            kind == "CastPermission"
+        }
         ("api/host/play.rs", "cast_candidates") | ("api/host/payments.rs", "cost_nodes") => {
             kind == "AltCostGrant"
         }

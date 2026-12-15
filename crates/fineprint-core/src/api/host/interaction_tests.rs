@@ -550,3 +550,112 @@ fn req_dsl_014_action_clash_learn_time_travel() {
         Some(&crate::memory::ChoiceValue::Number(0))
     );
 }
+
+fn expanded_action(name: &str, params: serde_json::Value) -> Vec<Instruction> {
+    use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
+    let mut keyword = KeywordInstanceAST::new(AbilityBase::new("test.action"), name);
+    keyword.params = Some(serde_json::from_value(params).expect("params"));
+    crate::keywords::expand_action(&keyword).expect("action expansion")
+}
+
+/// REQ-DSL-014. Airbend grants its owner the alternate cost on the new
+/// exiled object, immediately. A subsequent move removes the permission.
+#[test]
+fn req_dsl_014_action_airbend() {
+    let (mut w, source) = world(2, 1);
+    own_turn(&mut w);
+    with_choices(w, move |w, c| {
+        let id = w.zones.contents(ZoneId::Hand(P1))[0];
+        let mut ctx = environment::context(P1, source);
+        ctx.targets.push(Some(Referent::Object(id)));
+        for i in expanded_action("AIRBEND", json!({"objects":{"ref":"TARGET","slot":0}})) {
+            w.instruction(c, &ctx, &i).expect("airbend");
+        }
+        let exile = w.zones.contents(ZoneId::Exile)[0];
+        assert_ne!(id, exile);
+        assert_eq!(w.play.exiled[&exile].0, P1);
+        assert!(!w.cast_candidates(P1).iter().any(|m| m.object == exile));
+        for _ in 0..2 {
+            w.mana_pool_mut(P1)
+                .add(crate::mana::ManaUnit::new(ManaType::Colorless, source));
+        }
+        assert!(
+            w.cast_candidates(P1)
+                .iter()
+                .any(|m| m.object == exile && m.cast_mode == "AIRBEND")
+        );
+        assert!(!w.cast_candidates(P2).iter().any(|m| m.object == exile));
+        w.execute_one(GameEvent::ZoneChange {
+            object: exile,
+            request: MoveRequest::new(ZoneKind::Graveyard),
+            cause: ZoneChangeCause::Other,
+        })
+        .expect("move");
+        assert!(!w.cast_candidates(P1).iter().any(|m| m.object == exile));
+    });
+}
+
+/// REQ-DSL-014. One two-mana card alone cannot pay evidence three.
+/// The second selection completes the batch, tracking the original card.
+#[test]
+fn req_dsl_014_action_evidence() {
+    use crate::choice::{ChoiceSession, Status};
+    let (mut w, source) = world(2, 2);
+    own_turn(&mut w);
+    for object in w.zones.contents(ZoneId::Hand(P1)) {
+        w.execute_one(GameEvent::ZoneChange {
+            object,
+            request: MoveRequest::new(ZoneKind::Graveyard),
+            cause: ZoneChangeCause::Other,
+        })
+        .expect("graveyard");
+    }
+    let ids = w.zones.contents(ZoneId::Graveyard(P1));
+    let proc = move |w: &mut World, c: &mut ChoiceContext<'_>| {
+        let ctx = environment::context(P1, source);
+        for i in expanded_action("COLLECT_EVIDENCE", json!({"n":3})) {
+            w.instruction(c, &ctx, &i)?;
+        }
+        Ok::<(), Interrupt>(())
+    };
+    let mut session = ChoiceSession::start(w, proc).expect("session");
+    let request = session.pending().expect("select");
+    session
+        .submit(
+            request.request_id,
+            ChoiceResponse::SubmitObjectSelection {
+                objects: vec![ids[0]],
+            },
+        )
+        .expect("pay");
+    let Status::Done { state, .. } = session.status() else {
+        panic!("the only remaining card should be automatic")
+    };
+    assert_eq!(state.zones.contents(ZoneId::Exile).len(), 2);
+    assert!(state.zones.contents(ZoneId::Graveyard(P1)).is_empty());
+}
+
+/// REQ-DSL-014. Recruit remembers the object in the graveyard,
+/// independently of the discarded card's former identity in hand.
+#[test]
+fn req_dsl_014_action_recruit_discard() {
+    let (mut w, source) = world(2, 0);
+    own_turn(&mut w);
+    with_choices(w, move |w, c| {
+        let mut ctx = environment::context(P1, source);
+        let instructions = expanded_action("RECRUIT", json!({}));
+        for i in instructions
+            .iter()
+            .take_while(|i| !matches!(i, Instruction::If { .. }))
+        {
+            w.instruction(c, &ctx, i).expect("recruit");
+        }
+        w.install_links(&mut ctx);
+        let discarded = w.zones.contents(ZoneId::Graveyard(P1));
+        assert_eq!(discarded.len(), 1);
+        assert_eq!(
+            ctx.linked["action.recruit.discarded"],
+            vec![Referent::Object(discarded[0])]
+        );
+    });
+}

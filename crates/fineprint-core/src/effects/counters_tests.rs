@@ -1461,3 +1461,23 @@ fn wrong_family_error_text() {
         "wrong instruction family: POPULATE is not a counter instruction"
     );
 }
+
+/// REQ-DSL-014, CR 701.39a. The affected controller breaks ties.
+#[test]
+fn req_dsl_014_bolster_ties() {
+    use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
+    let mut host = THost::new();
+    let first = host.creature(1);
+    let second = host.creature(1);
+    let opponent = host.creature(2);
+    let ctx = ctx_with(1, &[], &[]);
+    let mut k = KeywordInstanceAST::new(AbilityBase::new("test.bolster"), "BOLSTER");
+    k.params = Some(BTreeMap::from([("n".into(), 2.into())]));
+    let ins = crate::keywords::expand_action(&k).expect("expand");
+    let req = trun(counter_exec, &host, &ctx, &ins[0], &[]).pending();
+    assert_eq!(req.chooser, p(1));
+    let result = trun(counter_exec, &host, &ctx, &ins[0], &[select(&[second])]).done();
+    assert_eq!(result.ocount(first, "+1/+1"), 0);
+    assert_eq!(result.ocount(second, "+1/+1"), 2);
+    assert_eq!(result.ocount(opponent, "+1/+1"), 0);
+}

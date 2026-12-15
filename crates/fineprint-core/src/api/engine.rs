@@ -386,6 +386,19 @@ impl Session {
                 }
             }
         }
+        for def in origin
+            .cards
+            .values()
+            .filter(|d| World::dungeon_data(d).is_some())
+        {
+            for &owner in &players {
+                let card = game.issue_card_id().map_err(internal)?;
+                defs.insert(card, def.clone());
+                zones
+                    .add_outside_card(owner, crate::zones::OutsidePool::Dungeon, card)
+                    .map_err(internal)?;
+            }
+        }
         let world = World {
             catalog: Arc::clone(&origin.cards),
             vocabulary: fineprint_dsl::vocab::RulesVocabulary::bundled().map_err(internal)?,
@@ -1259,6 +1272,13 @@ impl IRulesEngine for RulesEngine {
                     cards.insert(entry.card_def_id.clone(), def.clone());
                 }
             }
+        }
+        for def in self
+            .cards
+            .values()
+            .filter(|d| World::dungeon_data(d).is_some())
+        {
+            cards.insert(def.card_def_id.clone(), def.clone());
         }
         World::include_tokens(&mut cards, &self.cards);
         let origin = Origin {

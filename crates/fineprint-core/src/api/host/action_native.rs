@@ -362,6 +362,25 @@ impl World {
                 out.push(part.clone());
                 continue;
             };
+            // CR 701.65a. Only the cards still in exile, by their new
+            // identities. A later exit and return cannot inherit this grant.
+            if matches!(r.kind,RuleKind::AltCostGrant|RuleKind::CastPermission)
+                && r.params.get("who").is_some_and(|v|v=="OWNER")
+                && r.params.get("from")==Some(&serde_json::json!(["EXILE"]))
+                && let Some(ids)=ctx.linked.get("action.airbend.exiled")
+                && let Some(raw)=r.params.get("objects")
+                && parts.iter().any(|part|matches!(part,StaticEffect::Rule(other) if other.kind!=r.kind && matches!(other.kind,RuleKind::AltCostGrant|RuleKind::CastPermission) && other.params==r.params))
+            {
+                if r.kind==RuleKind::AltCostGrant{
+                    let selector=serde_json::from_value(raw.clone()).map_err(|_|invalid())?;
+                    for id in interp::select_objects(self,ctx,&selector).map_err(|_|invalid())?.items{
+                        if ids.contains(&interp::Referent::Object(id)) && let Some(record)=self.zones.object(id) && record.zone==ZoneId::Exile{
+                            self.play.exiled.insert(id,(record.owner,self.game.turn().turn_number(),"AIRBEND".into()));
+                        }
+                    }
+                }
+                continue;
+            }
             let key = match r.kind {
                 RuleKind::Prohibition
                     if r.params.get("action").and_then(|a| a.as_str()) == Some("ACTIVATE") =>
@@ -420,5 +439,70 @@ impl World {
             }
         }
         Ok(out)
+    }
+}
+
+impl World {
+    // CR 400.7, 701.65a, 701.70a. Capture card identities immediately
+    // before the move and link only the objects created in the expected zone.
+    pub(super) fn zone_action(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        i: &fineprint_dsl::effect::Instruction,
+    ) -> Result<(), Interrupt> {
+        use fineprint_dsl::effect::{Instruction, MemoryStore};
+        use fineprint_dsl::expr::{ReferenceAST, ValueExpressionAST, Zone};
+        let (key, old, to) = match i {
+            Instruction::Move {
+                objects: ObjectSelectorAST::Ref(ReferenceAST::Remembered { key }),
+                to_zone: Zone::Exile,
+                ..
+            } if key == "action.airbend.exiled" => {
+                let objs = ctx
+                    .linked
+                    .get(key)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| match r {
+                        interp::Referent::Object(o) => Some(*o),
+                        _ => None,
+                    })
+                    .collect();
+                (key.as_str(), objs, ZoneKind::Exile)
+            }
+            Instruction::Discard {
+                count: ValueExpressionAST::Memory(k),
+                ..
+            } if k == "action.recruit.count" => (
+                "action.recruit.discarded",
+                self.zones.contents(ZoneId::Hand(ctx.controller)),
+                ZoneKind::Graveyard,
+            ),
+            _ => return effects::execute_zone_instruction(self, choices, ctx, i),
+        };
+        let cards: Vec<_> = old
+            .into_iter()
+            .filter_map(|id| self.zones.object(id).map(|o| (id, o.card)))
+            .collect();
+        effects::execute_zone_instruction(self, choices, ctx, i)?;
+        let mut moved: Vec<_> = cards
+            .into_iter()
+            .filter_map(|(old, card)| {
+                self.zones.object_of_card(card).filter(|&new| {
+                    old != new && self.zones.object(new).is_some_and(|o| o.zone.kind() == to)
+                })
+            })
+            .collect();
+        moved.sort_unstable();
+        moved.dedup();
+        effects::FlowHost::remember(
+            self,
+            ctx.source,
+            key,
+            MemoryStore::Memory,
+            effects::Remembered::Objects(moved),
+        )
+        .map_err(Interrupt::Error)
     }
 }

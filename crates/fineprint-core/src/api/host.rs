@@ -34,6 +34,7 @@ mod loop_state;
 pub(crate) use layouts::room_base;
 #[path = "../turn/control_host.rs"]
 mod control_host;
+mod designation;
 mod environment;
 mod flow;
 #[cfg(test)]
@@ -50,6 +51,7 @@ pub(crate) mod smoke;
 mod stack;
 mod state;
 mod tokens;
+mod trigger_keywords;
 mod triggers;
 use super::types::{GameOver, GameOverReason};
 use crate::choice::{ChoiceContext, ChoiceError, ChoiceResponse, Interrupt};
@@ -639,6 +641,7 @@ impl HeartbeatHost for World {
         if self.game_over.is_some() {
             return Ok(idle_sba());
         }
+        self.refresh_dungeons();
         self.refresh_chapters();
         let snap = self.clone();
         let board = Board::of(&snap);
@@ -701,6 +704,20 @@ impl HeartbeatHost for World {
                 choices,
             )
         };
+        if out.is_ok() {
+            use crate::designations::{DesignationChange, DesignationHost};
+            for p in snap.game.turn_order().iter().copied() {
+                if let Some(progress) = snap.dungeon_progress(p)
+                    && self.dungeon_progress(p).is_none()
+                {
+                    self.set_player_designation(p, "ventureMarker", None);
+                    self.record(DesignationChange::DungeonCompleted {
+                        player: p,
+                        dungeon: progress.dungeon,
+                    });
+                }
+            }
+        }
         self.sba_env.illegal_aura_targets = old_aura;
         self.sba_env.illegal_equipment_targets = old_equip;
         if out.is_ok()
@@ -836,6 +853,10 @@ impl TurnHost for World {
             .turns
             .insert(active, self.game.turn().turn_number());
         self.play.lands.clear();
+        self.play.previous_casts.clear();
+        for (p, _) in &self.play.cast {
+            *self.play.previous_casts.entry(*p).or_default() += 1;
+        }
         self.play.cast.clear();
         self.play.died.clear();
         self.play.used_turn.clear();
@@ -882,14 +903,21 @@ impl TurnHost for World {
         Ok(())
     }
 
-    /// Phasing effects are outside the current action catalog.
-    fn apply_phasing(&mut self, _active: PlayerId) -> Result<(), Interrupt> {
-        Ok(())
+    fn apply_phasing(&mut self, active: PlayerId) -> Result<(), Interrupt> {
+        self.phasing_step(active)
     }
 
-    /// It is never day or night through this host, so the check does nothing.
-    fn check_day_night(&mut self, _previous_active: Option<PlayerId>) -> Result<(), Interrupt> {
-        Ok(())
+    fn check_day_night(&mut self, previous_active: Option<PlayerId>) -> Result<(), Interrupt> {
+        if let Some(player) = previous_active {
+            let n = self
+                .play
+                .previous_casts
+                .get(&player)
+                .copied()
+                .unwrap_or_default();
+            crate::designations::apply_untap_day_night_check(self, &[n]);
+        }
+        self.check_action()
     }
 
     /// CR 701.43a. Exertions end at the next actual untap step of the exerting player.
@@ -903,7 +931,7 @@ impl TurnHost for World {
             .into_iter()
             .filter(|&id| {
                 self.permanents.get(id).is_some_and(|p| {
-                    p.controller() == active
+                    self.live_controller(id) == Some(active)
                         && p.status().tapped
                         && p.designation(&format!("exertedBy:{}", active.get()))
                             .is_none()
@@ -1166,3 +1194,6 @@ mod host_tests;
 
 #[cfg(test)]
 mod interaction_tests;
+
+#[cfg(test)]
+mod state_tests;

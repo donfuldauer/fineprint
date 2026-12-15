@@ -1194,9 +1194,31 @@ impl World {
                 continue;
             };
             let key = source
-                .and_then(|id| before.combat_object(id))
-                .as_ref()
-                .map(facts)
+                .and_then(|id| {
+                    before
+                        .combat_object(id)
+                        .map(|c| facts(&c))
+                        .or_else(|| {
+                            before
+                                .lki
+                                .get(id)
+                                .map(|r| crate::events::damage_keywords(r.characteristics()))
+                        })
+                        .or_else(|| {
+                            before.face(id).map(|f| {
+                                let mut key = KeywordFacts::default();
+                                let registry = KeywordRegistry::with_all();
+                                for a in &f.abilities {
+                                    if let AbilityAST::Keyword(k) = a
+                                        && let Ok(e) = registry.expand(k)
+                                    {
+                                        key.merge(&e.facts);
+                                    }
+                                }
+                                key
+                            })
+                        })
+                })
                 .unwrap_or_default();
             if let DamageTarget::Object(target) = target
                 && let Some(card) = before.combat_object(target)

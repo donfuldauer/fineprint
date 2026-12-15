@@ -28,6 +28,12 @@ use fineprint_dsl::mana::ManaCostDSL;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
+    pub(super) phased_under: BTreeMap<ObjectId, PlayerId>,
+    pub(super) previous_casts: BTreeMap<PlayerId, i64>,
+    pub(super) face_down_effects: BTreeMap<ObjectId, fineprint_base::ids::EffectId>,
+    pub(super) day_night: Option<crate::designations::DayNight>,
+    pub(super) speed_turn: BTreeMap<PlayerId, u64>,
+    pub(super) sourceless: crate::triggers::SourcelessTriggers,
     pub(super) flips: BTreeMap<ObjectId, u64>,
     pub(super) flip_snapshot: BTreeMap<ObjectId, u64>,
     pub(crate) loop_paused: bool,
@@ -278,8 +284,8 @@ impl World {
                 continue;
             };
             let Some(face) = self.face(id) else { continue };
-            if perm.controller() != p
-                || perm.status().phased_out
+            if self.live_controller(id) != Some(p)
+                || perm.status().face_down
                 || perm.status().tapped
                 || (has_type(face, "Creature")
                     && !keyword(face, "haste")
@@ -639,6 +645,7 @@ impl World {
                 .get_mut_or_default(stack_object)
                 .set_choice("gift", crate::memory::ChoiceValue::Player(player));
         }
+        txn.state_mut().play.costs = txn.state().spell_stages(req, stack_object);
         let live = txn.state();
         let basis = live.cost_basis(req, stack_object, &proposal);
         let order = live.reduction_order(req, stack_object, &proposal);
@@ -794,8 +801,11 @@ impl ActionHost for World {
                 continue;
             }
             if *player == p
-                && self.game.turn().turn_number() > *turn
-                && self.zones.object(object).is_some()
+                && (kind == "AIRBEND" || self.game.turn().turn_number() > *turn)
+                && self
+                    .zones
+                    .object(object)
+                    .is_some_and(|o| o.zone == ZoneId::Exile)
             {
                 origins.push((object, Zone::Exile, kind.as_str(), Some(kind.clone())));
             }
@@ -886,7 +896,7 @@ impl ActionHost for World {
             let Some(perm) = self.permanents.get(object) else {
                 continue;
             };
-            if perm.controller() != p || perm.status().phased_out {
+            if self.live_controller(object) != Some(p) || perm.status().face_down {
                 continue;
             }
             let Some(face) = self.face(object) else {
@@ -933,8 +943,44 @@ impl ActionHost for World {
         }
         out
     }
-    fn turn_face_up_candidates(&self, _: PlayerId) -> Vec<TurnFaceUpCandidate> {
-        Vec::new()
+    fn turn_face_up_candidates(&self, player: PlayerId) -> Vec<TurnFaceUpCandidate> {
+        use crate::actions::FaceDownOrigin;
+        use crate::effects::StateHost;
+        use crate::state::DesignationValue;
+        self.permanents
+            .ids()
+            .into_iter()
+            .filter_map(|object| {
+                let p = self.permanents.get(object)?;
+                if self.live_controller(object) != Some(player) || !p.status().face_down {
+                    return None;
+                }
+                self.special_payment(player, object, "TURN_FACE_UP")?;
+                let origin = match p.designation("faceDownProfile") {
+                    Some(DesignationValue::Text(profile)) if profile == "MANIFEST" => {
+                        FaceDownOrigin::Manifest {
+                            creature_card: true,
+                            has_mana_cost: true,
+                            instant_or_sorcery: false,
+                        }
+                    }
+                    Some(DesignationValue::Text(profile)) if profile == "CLOAK" => {
+                        FaceDownOrigin::Cloak {
+                            creature_card: true,
+                            has_mana_cost: true,
+                            instant_or_sorcery: false,
+                        }
+                    }
+                    _ => return None,
+                };
+                Some(TurnFaceUpCandidate {
+                    object,
+                    on_battlefield: true,
+                    merged_instant_or_sorcery: self.face_down_is_instant_or_sorcery(object),
+                    origin,
+                })
+            })
+            .collect()
     }
     fn special_candidates(&self, p: PlayerId) -> Vec<SpecialCandidate> {
         self.specials(p)
@@ -948,6 +994,12 @@ impl World {
             let def = self.defs.get(&self.zones.object(id)?.card)?;
             return crate::layouts::actions::unlock_cost(def, half)
                 .ok()
+                .flatten();
+        }
+        if action_kind == "TURN_FACE_UP" {
+            let face = self.face(id)?;
+            return has_type(face, "Creature")
+                .then(|| face.mana_cost.clone())
                 .flatten();
         }
         let a = self.face(id)?.abilities.iter().find_map(|a| match a {
@@ -973,7 +1025,7 @@ impl World {
         let alt = self.special_cost(id, action_kind)?;
         let cost = match action_kind {
             "FORETELL" => ManaCostDSL::parse("{2}").ok()?,
-            "PLOT" | "UNLOCK_LEFT" | "UNLOCK_RIGHT" => alt,
+            "PLOT" | "TURN_FACE_UP" | "UNLOCK_LEFT" | "UNLOCK_RIGHT" => alt,
             _ => return None,
         };
         let ManaPart::Payable(component) =
@@ -1032,6 +1084,10 @@ impl World {
             .special_payment(p, id, action_kind)
             .ok_or_else(|| failure("special action cost".into()))?;
         crate::mana::spend(self.mana_pool_mut(p), &plan);
+        if action_kind == "TURN_FACE_UP" {
+            self.execute_one(GameEvent::TurnFaceUp { object: id })?;
+            return Ok(());
+        }
         if let Some(half) = crate::layouts::actions::parse_unlock_kind(action_kind) {
             return self.unlock_door(id, half);
         }
@@ -1072,6 +1128,7 @@ impl World {
     ) -> Option<ManaCostDSL> {
         match mode {
             "PLOT" | "DISCOVER" => ManaCostDSL::parse("{0}").ok(),
+            "AIRBEND" => ManaCostDSL::parse("{2}").ok(),
             "WARPED" => self.face_at(object, face_index)?.mana_cost.clone(),
             name if crate::keywords::cost_kind(name).is_some() => self.special_cost(object, mode),
             _ => self.face_at(object, face_index)?.mana_cost.clone(),
