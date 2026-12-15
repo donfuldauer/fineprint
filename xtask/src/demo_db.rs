@@ -23,6 +23,8 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+#[path = "fuzz.rs"]
+pub(crate) mod fuzz;
 #[path = "../../tests/fixtures/cards/loader.rs"]
 mod library;
 
