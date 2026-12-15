@@ -33,3 +33,11 @@ defaultOnTimeout. Paste a JSON response from payload.actions to play it,
 or enter `concede`. Multiple humans require a private terminal with ANSI
 clear-screen and clear-scrollback support. Disable terminal logging, and
 hand off the device only at the seat prompt.
+
+Run with `--list` to see the registered modes. For a shared four-player table,
+use `--format multiplayer --players 4 --human all` in an interactive terminal.
+For mixed play try `--format commander --players 4 --human 1,3`. The packaged
+Commander, Brawl and Oathbreaker decks include their command-zone selections.
+A deck pack may provide `byFormat` entries keyed by format ID. The client
+cycles through the matching array of named decks to fill the selected seats,
+falling back to the top-level `decks` array when no override is present.

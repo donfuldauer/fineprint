@@ -379,7 +379,7 @@ export function play(game: Game) {
       const over = engine.getGameOver(session);
       if (!over && !q)
         throw new Error("The engine returned no decision or outcome.");
-      if (over) viewer = null;
+      if (over || (humans.size > 1 && q && viewer !== q.chooser)) viewer = null;
       if (!over && q && humans.has(q.chooser) && viewer !== q.chooser) {
         viewer = null;
         clearView();

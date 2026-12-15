@@ -29,3 +29,11 @@ Use the displayed default as a template when submitting more complex answers.
 Try `view` for the full redacted state, `inspect OBJ_121` for a visible object,
 `explain-legality 0` or `explain-legality "passPriority"` to check without committing,
 and `concede` to leave. Events always use the spectator projection.
+
+Run with `--list` to see the registered modes. For a shared four-player table,
+use `--format multiplayer --players 4 --human all` in an interactive terminal.
+For mixed play try `--format commander --players 4 --human 1,3`. The packaged
+Commander, Brawl and Oathbreaker decks include their command-zone selections.
+A deck pack may provide `byFormat` entries keyed by format ID. The client
+cycles through the matching array of named decks to fill the selected seats,
+falling back to the top-level `decks` array when no override is present.

@@ -201,3 +201,50 @@ test("REQ-NFR-002 · invalid files fail safely, a client-supplied database regis
   await start(page);
   await expect(page.locator(".hand")).toHaveCount(1);
 });
+
+test("REQ-NFR-003 · five private seats can continue after an opening concession", async ({
+  page,
+}) => {
+  await lobby(page);
+  await page.getByLabel("Format").selectOption({ label: "Multiplayer" });
+  await page
+    .getByLabel("Players", { exact: true })
+    .selectOption({ label: "5" });
+  await expect(seats(page)).toHaveCount(5);
+  for (let i = 1; i < 5; i++)
+    await seats(page).nth(i).getByRole("button", { name: "Human" }).click();
+  await start(page);
+  const departed = await openSeat(page);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Concede" }).click();
+  const remaining = new Set();
+  for (let i = 0; i < 4; i++) {
+    const key = await openSeat(page);
+    expect(key).not.toBe(departed);
+    remaining.add(key);
+    await page.getByRole("button", { name: "Keep hand" }).click();
+    while (await page.locator('[data-choice="PREGAME_ACTION"]').isVisible()) {
+      await page.getByRole("button", { name: "Confirm selection" }).click();
+    }
+  }
+  expect(remaining.size).toBe(4);
+});
+
+test("REQ-NFR-003 · mixed multiplayer clears the previous hand before a bot turn", async ({
+  page,
+}) => {
+  await lobby(page);
+  await page.getByLabel("Format").selectOption({ label: "Multiplayer" });
+  await seats(page).nth(2).getByRole("button", { name: "Human" }).click();
+  await start(page);
+  const seen = new Set();
+  for (let i = 0; i < 2; i++) {
+    seen.add(await openSeat(page));
+    await page.getByRole("button", { name: "Keep hand" }).click();
+    while (await page.locator('[data-choice="PREGAME_ACTION"]').isVisible()) {
+      await page.getByRole("button", { name: "Confirm selection" }).click();
+    }
+    await expect(page.locator(".hand")).toHaveCount(0);
+  }
+  expect(seen).toEqual(new Set(["PLAYER_1", "PLAYER_3"]));
+});

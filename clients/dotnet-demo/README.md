@@ -15,3 +15,11 @@ The default match plays both seats automatically and prints the public event str
 Use `--list` for presets. Supply `--format ID`, `--db FILE.fpdb` and `--decks FILE.json` for a local collection. The deck file uses the generated manifest shape with a formatId and one entry containing a deck per seat. The local demo clears the external ban list reference. It does not validate tournament eligibility.
 
 Choose human seats using one-based numbers such as `--human 1,3` or `--human all`. Each human receives only their player view and request. On a shared terminal, pass control at the prompt and avoid session recording and scrollback. This local console relies on trusted participants. Enter a listed number for an offered action or use Enter for the displayed default. For structured decisions supply the response alone, for example `{"selectModes":{"modes":[0]}}` or `{"selectTargets":{"targets":[[{"player":2}]]}}`. The [portable schema](../../bindings/wasm-js/src/index.ts) lists response variants. Use `view` to inspect the seat projection, `bot` for one automated decision, or `concede` to leave the game.
+
+Run with `--list` to see the registered modes. For a shared four-player table,
+use `--format multiplayer --players 4 --human all` in an interactive terminal.
+For mixed play try `--format commander --players 4 --human 1,3`. The packaged
+Commander, Brawl and Oathbreaker decks include their command-zone selections.
+A deck pack may provide `byFormat` entries keyed by format ID. The client
+cycles through the matching array of named decks to fill the selected seats,
+falling back to the top-level `decks` array when no override is present.

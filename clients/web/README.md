@@ -32,3 +32,9 @@ npm test
 ```
 
 The native example drives a full seeded bot match through the shared Rust binding and records its final hash, decision count and outcome in `target/parity.json`. Playwright drives the built web app against those expectations, plays lands from every private seat in all advertised formats, plays each seat against a bot, and imports both malformed and valid databases. All demo definitions are synthetic.
+
+Choose Multiplayer for a free-for-all or select a Commander format. The
+packaged collection selects four seats and the matching deck lists. Change
+Players to choose a different supported count. Select Human or Bot separately
+at every seat, then start. Pass the device before revealing each hand. The
+board displays command-zone cards and tracks the active and priority seats.
