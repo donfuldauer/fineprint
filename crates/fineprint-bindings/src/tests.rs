@@ -343,3 +343,40 @@ fn req_net_004_binding_forwards_projected_events() {
         engine.call("getDomainEvents", json!([id, seat])).unwrap()
     );
 }
+
+#[test]
+fn req_api_002_shortcut_binding() {
+    let (mut e, cfg, _) = vector();
+    let id = e.call("createMatch", json!([cfg, 17])).unwrap();
+    for _ in 0..10 {
+        let q = e.call("getPendingChoice", json!([id])).unwrap();
+        let p = &q["chooser"];
+        if q["payload"]["canProposeShortcut"] == true {
+            let proposal = json!({"sequence":[{"player":p,"response":"passPriority"}]});
+            let result = e.call("proposeShortcut", json!([id, p, proposal])).unwrap();
+            let r = &result["pending"];
+            assert_eq!(r["choiceType"], "SHORTCUT_RESPONSE");
+            assert_ne!(&r["chooser"], p);
+            let step = e
+                .call(
+                    "submitAction",
+                    json!([id,r["chooser"],{"requestId":r["requestId"],"response":"accept"}]),
+                )
+                .unwrap();
+            assert!(
+                step["domainEvents"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v["type"] == "ShortcutAppliedEvent" && v["iterations"] == 1)
+            );
+            return;
+        }
+        e.call(
+            "submitAction",
+            json!([id,p,{"requestId":q["requestId"],"response":q["defaultOnTimeout"]}]),
+        )
+        .unwrap();
+    }
+    panic!("expected priority")
+}

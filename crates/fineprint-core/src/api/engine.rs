@@ -7,6 +7,8 @@
 
 #[path = "inspect.rs"]
 pub(crate) mod inspect;
+#[path = "shortcut.rs"]
+mod shortcut;
 
 use core::fmt;
 use std::collections::BTreeMap;
@@ -148,6 +150,19 @@ pub trait IRulesEngine {
         player: PlayerId,
     ) -> Result<StepResult, ApiError>;
 
+    /// Propose up to 256 explicit priority decisions, starting with the caller's.
+    /// Each other seat answers via submit_action. Agreed play stops on an unforeseen
+    /// choice, an illegal step, or game end.
+    ///
+    /// # Errors
+    /// Session, priority, membership or proposal validation failed.
+    fn propose_shortcut(
+        &mut self,
+        session: MatchSessionId,
+        player: PlayerId,
+        sequence: Vec<(PlayerId, ChoiceResponse)>,
+    ) -> Result<StepResult, ApiError>;
+
     /// `setPlayerYields`: stores `player`'s yield settings. A client convenience: in this
     /// version it does not change the engine's behaviour, and every pass is still a recorded
     /// answer.
@@ -163,7 +178,7 @@ pub trait IRulesEngine {
 
     /// `getPendingChoice`: the pending request, or `None` once the game is over. Pure.
     ///
-    /// Request ids count the answers the match has accepted: the first request is 0, the next
+    /// Request ids count accepted external answers and shortcut proposals: the first request is 0, the next
     /// 1, and so on, across the whole match.
     ///
     /// # Errors
@@ -193,7 +208,7 @@ pub trait IRulesEngine {
     /// the same `matchId`, `stateVersion` and `stateHash` as every view at the same moment.
     /// Pure.
     ///
-    /// `stateVersion` is the number of answers the match has accepted, plus 1 once a
+    /// `stateVersion` is the number of accepted external answers and shortcut proposals, plus 1 once a
     /// concession or a timeout loss ended the game; `stateHash` is `0x` and the lowercase hex
     /// of the game state hash; `matchId` is `match-<session id>`.
     ///
@@ -283,10 +298,11 @@ struct Session {
     journal: Option<Journal>,
     origin: Origin,
     players: Vec<PlayerId>,
-    /// Every accepted answer, in order.
+    /// External answers in order. Agreed steps are derived from the proposals.
     answers: Vec<ChoiceResponse>,
-    /// The number of answers accepted before the current chunk started.
-    chunk_base: usize,
+    shortcuts: Vec<super::wire::ShortcutWire>,
+    shortcut: Option<crate::loops::ShortcutRound>,
+    excluded: Option<ChoiceResponse>,
     terminal: Option<Terminal>,
     yields: BTreeMap<PlayerId, PriorityYieldConfig>,
     control: PlayerControl,
@@ -364,7 +380,9 @@ impl Session {
             origin,
             players,
             answers: Vec::new(),
-            chunk_base: 0,
+            shortcuts: Vec::new(),
+            shortcut: None,
+            excluded: None,
             terminal: None,
             yields: BTreeMap::new(),
             control: PlayerControl::new(),
@@ -411,7 +429,6 @@ impl Session {
                     let next = ChoiceSession::start(state, procedure(Arc::clone(&self.tap)))
                         .map_err(internal)?;
                     self.chunk = Some(next);
-                    self.chunk_base = self.answers.len();
                 }
             }
         }
@@ -423,7 +440,8 @@ impl Session {
     /// The state version (REQ-NET-001): the accepted answers, plus 1 once a concession or a
     /// timeout loss ended the game. Every state-changing call raises it.
     fn state_version(&self) -> u64 {
-        let answers = u64::try_from(self.answers.len()).unwrap_or(u64::MAX);
+        let answers = u64::try_from(self.answers.len().saturating_add(self.shortcuts.len()))
+            .unwrap_or(u64::MAX);
         answers.saturating_add(u64::from(self.terminal.is_some()))
     }
 
@@ -456,11 +474,7 @@ impl Session {
         if self.is_over() {
             return None;
         }
-        let mut request = self.chunk.as_ref()?.pending()?.clone();
-        let local = usize::try_from(request.request_id.get()).ok()?;
-        let global = u64::try_from(self.chunk_base.checked_add(local)?).ok()?;
-        request.request_id = RequestId::new(global);
-        Some(request)
+        self.facade_request(RequestId::new(self.state_version()))
     }
 
     fn check_player(&self, player: PlayerId) -> Result<(), ApiError> {
@@ -473,6 +487,20 @@ impl Session {
 
     /// Answers the pending request (already checked against the match-wide id) and advances.
     fn answer(&mut self, response: ChoiceResponse) -> Result<StepResult, ApiError> {
+        let request = self.pending().ok_or(ApiError::NoPendingChoice)?;
+        request
+            .validate(&response)
+            .map_err(ApiError::IllegalResponse)?;
+        let events = if self.shortcut.is_some() {
+            self.respond_shortcut(request.chooser, &response)?
+        } else {
+            self.play_answer(response.clone())?
+        };
+        self.answers.push(response);
+        Ok(self.result(events))
+    }
+
+    fn play_answer(&mut self, response: ChoiceResponse) -> Result<Vec<ExecutedEvent>, ApiError> {
         let chunk = self.chunk.as_mut().ok_or(ApiError::NoPendingChoice)?;
         let (local, player) = chunk
             .pending()
@@ -480,7 +508,7 @@ impl Session {
             .ok_or(ApiError::NoPendingChoice)?;
         let logged = self.live.events.log().len();
         let saved = read_tap(&self.tap);
-        if let Err(e) = chunk.submit(local, response.clone()) {
+        if let Err(e) = chunk.submit(local, response) {
             write_tap(&self.tap, saved);
             return Err(match e {
                 ChoiceError::StaleRequest { .. } => ApiError::StaleRequest,
@@ -490,7 +518,7 @@ impl Session {
                 other => ApiError::Internal(other.to_string()),
             });
         }
-        self.answers.push(response);
+        self.excluded = None;
         let markers = self.settle()?;
         self.delta = super::domain::collect(
             &self.live,
@@ -507,7 +535,7 @@ impl Session {
             .iter()
             .flat_map(|b| b.events.iter().cloned())
             .collect();
-        Ok(self.result(events))
+        Ok(events)
     }
 
     /// Ends the game outside the choice protocol.
@@ -595,6 +623,7 @@ impl Session {
             starting_player: self.origin.starting_player.map(PlayerId::get),
             cards,
             answers: self.answers.iter().map(AnswerWire::from).collect(),
+            shortcuts: self.shortcuts.clone(),
             terminal: self.terminal.map(|t| match t {
                 Terminal::Concede(p) => TerminalWire::Concede(p.get()),
                 Terminal::TimeoutLoss(p) => TerminalWire::TimeoutLoss(p.get()),
@@ -858,9 +887,30 @@ impl RulesEngine {
             cards: Arc::new(cards),
         };
         let mut session = Session::open(origin).map_err(|e| e.to_string())?;
-        for answer in wire.answers {
-            let response = ChoiceResponse::from(answer);
-            session.answer(response).map_err(|e| e.to_string())?;
+        let mut shortcuts = wire.shortcuts.into_iter().peekable();
+        for answer in wire.answers.into_iter().map(Some).chain([None]) {
+            if shortcuts
+                .peek()
+                .is_some_and(|p| p.at == session.answers.len())
+            {
+                let proposal = shortcuts.next().ok_or("missing proposal")?;
+                let sequence = proposal
+                    .sequence
+                    .into_iter()
+                    .map(|(p, a)| (PlayerId::new(p), ChoiceResponse::from(a)))
+                    .collect::<Vec<_>>();
+                session
+                    .propose(PlayerId::new(proposal.player), &sequence)
+                    .map_err(|e| e.to_string())?;
+            }
+            if let Some(answer) = answer {
+                session
+                    .answer(ChoiceResponse::from(answer))
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        if shortcuts.next().is_some() {
+            return Err("out-of-order shortcut".into());
         }
         if let Some(t) = wire.terminal {
             let terminal = match t {
@@ -1091,6 +1141,22 @@ impl IRulesEngine for RulesEngine {
         self.insert(session)
     }
 
+    fn propose_shortcut(
+        &mut self,
+        session: MatchSessionId,
+        player: PlayerId,
+        sequence: Vec<(PlayerId, ChoiceResponse)>,
+    ) -> Result<StepResult, ApiError> {
+        let s = self.playing(session, player)?;
+        let result = s.propose(player, &sequence)?;
+        s.accepted(
+            session,
+            player,
+            ReplayAction::ProposeShortcut { player, sequence },
+            result,
+        )
+    }
+
     fn submit_action(
         &mut self,
         session: MatchSessionId,
@@ -1109,10 +1175,6 @@ impl IRulesEngine for RulesEngine {
         s.control
             .check_answerer(&pending, player)
             .map_err(|_| ApiError::NotYourChoice)?;
-        // R12: the answer is untrusted; validated against the pending request first.
-        pending
-            .validate(&response)
-            .map_err(ApiError::IllegalResponse)?;
         let result = s.answer(response.clone())?;
         s.accepted(
             session,
@@ -1153,12 +1215,7 @@ impl IRulesEngine for RulesEngine {
         let result = match s.origin.format.timeout_policy {
             TimeoutPolicy::GameLoss => Ok(s.end(Terminal::TimeoutLoss(player))),
             TimeoutPolicy::AutoPass | TimeoutPolicy::AutoPassThenDefaultChoice => {
-                let response = if pending.choice_type == ChoiceType::PriorityAction {
-                    ChoiceResponse::PassPriority
-                } else {
-                    pending.default_on_timeout.clone()
-                };
-                s.answer(response)
+                s.answer(pending.default_on_timeout)
             }
         }?;
         s.accepted(session, player, ReplayAction::Timeout { player }, result)

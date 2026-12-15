@@ -75,6 +75,9 @@ pub fn load_replay_log<E: IRulesEngine + ?Sized>(
     let mut hash = checkpoint(engine, session, log, 0)?;
     for (index, action) in log.actions.iter().take(n).enumerate() {
         let applied = match action {
+            ReplayAction::ProposeShortcut { player, sequence } => {
+                engine.propose_shortcut(session, *player, sequence.clone())
+            }
             ReplayAction::Respond {
                 player,
                 request_id,
