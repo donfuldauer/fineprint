@@ -1041,3 +1041,20 @@ copy and retarget operations. Encode nonempty additional decision data
 in the canonical stack projection. Existing unmodified proposals keep
 their byte representation. The session envelope and answer types are
 unchanged. Consumers include the engine, native registry and replay checks.
+
+## CR-047 — Registered dungeon rooms and exits (#334, #215)
+
+REQ-SUB-003, REQ-SBA-001, REQ-API-002. Additive. For a DUNGEON
+definition, the first face's DUNGEON_LAYOUT keyword instance carries a
+`rooms` parameter, an ordered array of objects with a string `id` and
+an array of string `exits`. The id of the first room identifies the
+entrance. Validate the graph as a DungeonLayout keyed by cardDefId.
+A TRIGGERED ability on that face with abilityId matching a room id
+is that room's ability. The face's name and subtypes are eligible
+qualities for a restricted venture.
+
+Each registered layout supplies one card per player outside the game.
+Include these definitions in the session catalog at match creation.
+Existing registration, binding, hashing and save formats carry all room
+data, including unchosen paths. Definitions without a layout supply no
+dungeon. No new wire fields or instruction discriminants.
