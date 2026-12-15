@@ -1229,3 +1229,16 @@ Why: REQ-TURN-002 and REQ-SBA-001 require team turns and team loss checks.
 Consumers affected: format selection, player mutation, turn scheduler,
 combat, redacted player views, match result and state-based actions.
 Existing non-team formats and wire layouts are unchanged.
+
+## CR-063 — Opponent queries in team formats (#134)
+Requested by: #134   Kind: additive   Status: open
+
+Change: add InterpEnv::opponents(&self, first: PlayerId, second: PlayerId)
+returning bool. The default implementation compares player IDs for
+inequality. Hosts with teams also exclude the player's teammates.
+
+Why: REQ-DSL-003 and REQ-TURN-002 require opponent references and
+history conditions to distinguish teammates from opponents.
+
+Consumers affected: live interpreter, static queries, EachOpponent and
+opponent damage checks. No serialized state or schema changes.
