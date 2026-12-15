@@ -249,3 +249,77 @@ test("REQ-NFR-003 · companion selection uses private labels only for its seat",
     }
   }
 });
+
+async function showChoice(page, request) {
+  await page.evaluate((request) => {
+    window.answer = null;
+    const view = {
+      zones: { battlefield: [], stack: [], command: [], exile: [], hands: {}, graveyards: {} },
+    };
+    document.body.replaceChildren(Controls.decision(
+      { chooser: 2, min: 1, max: 1, reason: { source: null }, ...request },
+      view, (value) => { window.answer = value; },
+    ));
+  }, request);
+}
+
+// REQ-LOOP-001, REQ-NET-003, CR 733.2b.
+test("shortcut endpoints keep their absolute indices", async ({ page }) => {
+  await page.addScriptTag({ path: "target/control/choices.js" });
+  const show = (options) => showChoice(page, {
+    choiceType: "SHORTCUT_RESPONSE",
+    payload: { sequence: ["Other", "Pass", "Other", "Pass"] },
+    options,
+  });
+  const buttons = page.getByRole("button");
+  await show({ enumerated: ["yes", { number: 3 }, { number: 1 }, { number: 3 },
+    null, { number: "0" }, { number: 2.5 }, { number: 4 }] });
+  await expect(buttons).toHaveText(["Accept", "Stop at Pass (step 2)", "Stop at Pass (step 4)"]);
+  for (const [position, at_index] of [[1, 1], [2, 3]]) {
+    await buttons.nth(position).click();
+    expect(await page.evaluate(() => window.answer)).toEqual({ shorten: { at_index } });
+  }
+  await show({ enumerated: ["yes"] });
+  await expect(buttons).toHaveText(["Accept"]);
+  await buttons.first().click();
+  expect(await page.evaluate(() => window.answer)).toBe("accept");
+  await show({ enumerated: ["yes", { number: 0 }] });
+  await buttons.last().click();
+  expect(await page.evaluate(() => window.answer)).toEqual({ shorten: { at_index: 0 } });
+  await show({ validator: { rule: "payload" } });
+  await expect(buttons).toHaveCount(5);
+});
+
+// REQ-NET-003, REQ-TEST-001, CR 702.194a.
+test("Teamwork checks signed combined power before sending", async ({ page }) => {
+  await page.addScriptTag({ path: "target/control/choices.js" });
+  const show = (minimum, powers) => showChoice(page, {
+    choiceType: "SELECT_OBJECTS_FROM_ZONE",
+    min: 1, max: 3, payload: { candidates: [21, 22, 23] },
+    options: { validator: { rule: { totalPower: { minimum, powers } } } },
+  });
+  await show(3, [[21, 3], [22, -1], [23, 1]]);
+  await expect(page.locator(".hint")).toContainText("total power at least 3");
+  const select = page.getByRole("button", { name: "Select", exact: true });
+  await page.getByText("Card #21 · Power 3").click();
+  await page.getByText("Card #22 · Power -1").click();
+  await expect(page.locator("small")).toContainText("Total power 2");
+  await select.click();
+  await expect(page.getByRole("alert")).toContainText("at least 3");
+  expect(await page.evaluate(() => window.answer)).toBeNull();
+  await page.getByText("Card #23 · Power 1").click();
+  await select.click();
+  expect(await page.evaluate(() => window.answer)).toEqual({
+    submitObjectSelection: { objects: [21, 22, 23] },
+  });
+  await show(1, [[21, 9007199254740992n], [22, 1], [23, -9007199254740992n]]);
+  for (const button of await page.locator(".option").all()) await button.click();
+  await expect(page.locator("small")).toContainText("Total power 1");
+  await select.click();
+  expect(await page.evaluate(() => window.answer)).toEqual({
+    submitObjectSelection: { objects: [21, 22, 23] },
+  });
+  await show(1, [[21, 3], [21, 1], [23, 1]]);
+  await expect(page.getByRole("alert")).toContainText("Invalid power");
+  await expect(select).toHaveCount(0);
+});

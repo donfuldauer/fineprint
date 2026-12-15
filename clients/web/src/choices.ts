@@ -36,6 +36,7 @@ function subset<T>(
   describe: (value: T, i: number) => string,
   minimum: Integer,
   maximum: Integer,
+  summary?: (items: T[]) => string,
 ) {
   const keys: number[] = [];
   const list = el("div", "selection");
@@ -45,7 +46,8 @@ function subset<T>(
       keys.length +
       " selected · choose " +
       minimum +
-      (minimum === maximum ? "" : "–" + maximum);
+      (minimum === maximum ? "" : "–" + maximum) +
+      (summary ? " · " + summary(keys.map((i) => items[i])) : "");
     for (let i = 0; i < list.children.length; i++) {
       const index = keys.indexOf(i);
       list.children[i].setAttribute("aria-pressed", String(index !== -1));
@@ -153,6 +155,38 @@ function label(answer: Answer, object: (id: Integer) => string) {
 }
 
 const face = (index: number) => (index ? " · Face " + (index + 1) : "");
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function integer(value: unknown): value is Integer {
+  return typeof value === "bigint" || Number.isSafeInteger(value);
+}
+
+// CR 702.194a. A malformed contract must not turn into an ordinary
+// count-only choice. Widen powers before adding signed values.
+function powerRequirement(validator: unknown, candidates: Integer[]) {
+  if (!record(validator) || !record(validator.rule) ||
+      !("totalPower" in validator.rule)) return undefined;
+  const rule = validator.rule.totalPower;
+  if (!record(rule) || !integer(rule.minimum) || !Array.isArray(rule.powers)
+      || rule.powers.length !== candidates.length) return null;
+  const powers = new Map<bigint, bigint>();
+  for (const [i, id] of candidates.entries()) {
+    const pair: unknown = rule.powers[i];
+    if (!Array.isArray(pair) || pair.length !== 2 ||
+        !integer(pair[0]) || !integer(pair[1]) || BigInt(pair[0]) !== BigInt(id) ||
+        (i > 0 && candidates[i - 1] >= id)) return null;
+    powers.set(BigInt(id), BigInt(pair[1]));
+  }
+  const power = (id: Integer) => powers.get(BigInt(id))!;
+  return {
+    minimum: BigInt(rule.minimum),
+    power,
+    total: (ids: Integer[]) => ids.reduce<bigint>((sum, id) => sum + power(id), 0n),
+  };
+}
 
 export function decision(
   q: PendingChoice,
@@ -393,10 +427,25 @@ export function decision(
       );
       break;
     case "SELECT_OBJECTS_FROM_ZONE": {
-      const objects = subset(form, q.payload.candidates, object, q.min, q.max);
-      confirm("Select", () => ({
-        submitObjectSelection: { objects: objects() },
-      }));
+      const { candidates } = q.payload;
+      const rule = powerRequirement(q.options?.validator, candidates);
+      if (rule === null) {
+        error.textContent = "Invalid power requirements.";
+        break;
+      }
+      if (rule) note("Choose creatures with total power at least " + rule.minimum + ".");
+      const objects = subset(
+        form, candidates,
+        (id) => rule ? object(id) + " · Power " + rule.power(id) : object(id),
+        q.min, q.max,
+        rule ? (ids) => "Total power " + rule.total(ids) : undefined,
+      );
+      confirm("Select", () => {
+        const selected = objects();
+        if (rule && rule.total(selected) < rule.minimum)
+          throw new Error("Total power must be at least " + rule.minimum + ".");
+        return { submitObjectSelection: { objects: selected } };
+      });
       break;
     }
     case "ORDER_CARDS": {
@@ -451,12 +500,23 @@ export function decision(
       confirm("Untap", () => ({ submitSet: { objects: objects() } }));
       break;
     }
-    case "SHORTCUT_RESPONSE":
+    case "SHORTCUT_RESPONSE": {
+      // CR 733.2b. The menu refers to absolute positions in the original
+      // sequence. Never number the filtered choices as a new sequence.
       action("Accept", "accept", "primary");
-      q.payload.sequence.forEach((text, at_index) =>
-        action("Stop at " + text, { shorten: { at_index } }),
-      );
+      const menu = q.options?.enumerated;
+      const allowed = new Set<bigint>();
+      if (Array.isArray(menu)) {
+        for (const entry of menu)
+          if (record(entry) && integer(entry.number)) allowed.add(BigInt(entry.number));
+      }
+      q.payload.sequence.forEach((text, at_index) => {
+        if (menu !== undefined && !allowed.has(BigInt(at_index))) return;
+        const label = menu === undefined ? text : text + " (step " + (at_index + 1) + ")";
+        action("Stop at " + label, { shorten: { at_index } });
+      });
       break;
+    }
     case "PREGAME_ACTION": {
       const owner = view.players?.find((p) => p.playerId === view.viewerId);
       const options = (owner?.designations as {
