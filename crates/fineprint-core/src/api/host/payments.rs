@@ -900,6 +900,10 @@ impl PayState for World {
             return Ok(Ok(ManaActivation::default()));
         }
         let mut candidates = self.eligible(p, source, &action, Some(selector));
+        let sneak = matches!(action, CostAction::ReturnToHand) && self.play.sneak.contains_key(&id);
+        if sneak {
+            candidates.retain(|&attacker| self.sneak_target(attacker).is_some());
+        }
         candidates.sort();
         candidates.dedup();
         let Some(default) = candidates.get(..n) else {
@@ -937,6 +941,9 @@ impl PayState for World {
             };
             objects
         };
+        if sneak {
+            self.play.sneak.insert(id, self.sneak_target(objects[0]));
+        }
         let paid = self.apply_with_replacements(p, source, &action, &objects, Some(ctx))?;
         if paid.is_ok()
             && matches!(action, CostAction::Tap)

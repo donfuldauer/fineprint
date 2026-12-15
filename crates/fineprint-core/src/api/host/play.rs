@@ -41,6 +41,7 @@ pub(crate) struct Play {
     pub(super) involved: BTreeMap<PlayerId, u64>,
     pub(super) drawn: BTreeSet<PlayerId>,
     pub(super) departed: BTreeSet<PlayerId>,
+    pub(super) sneak: BTreeMap<ObjectId, Option<crate::permanent::AttackTarget>>,
     pub(super) grave_count: i64,
     pub(super) prowl: BTreeMap<PlayerId, BTreeSet<String>>,
     pub(super) freerunning: BTreeSet<PlayerId>,
@@ -138,6 +139,10 @@ impl Play {
         if !self.equip_walkers.is_empty() {
             out.extend_from_slice(b"EQUIP_WALKER");
             self.equip_walkers.encode_canonical(out);
+        }
+        if !self.sneak.is_empty() {
+            out.extend_from_slice(b"sneak-target");
+            self.sneak.encode_canonical(out);
         }
         self.lands.encode_canonical(out);
         self.pools.encode_canonical(out);
@@ -696,6 +701,9 @@ impl World {
             return Err(failure("illegal proposal".into()));
         };
         txn.state_mut().check_action()?;
+        if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="SNEAK") {
+            txn.state_mut().play.sneak.insert(stack_object, None);
+        }
         let spec = txn.state().keyword_cost_spec(req);
         let (alternative, additional) = txn.state().chosen_costs(req, &proposal);
         if (!spec.alternative_costs.is_empty() && alternative.is_none())
@@ -754,6 +762,16 @@ impl World {
         let cost = casting::determine_total_cost(&basis, &extra, live.cost_stages(), &order)
             .map_err(|e| failure(format!("cost: {e:?}")))?;
         let history = live.base_history(req, stack_object, &proposal);
+        let rules = live.additional_rules(req);
+        let teamwork: Vec<_> = proposal
+            .costs
+            .additional
+            .iter()
+            .filter_map(|&i| {
+                let rule = super::payments::additional_at(&rules, i as usize)?;
+                rule.params.get("minTotalPower")?.as_i64()
+            })
+            .collect();
         // CR 702.180b. The tap is part of this transaction, so cancellation restores it.
         if let Some(id) = proposal.costs.harmonize {
             let power = crate::interp::InterpEnv::object(live, id)
@@ -767,6 +785,10 @@ impl World {
                     crate::memory::ChoiceValue::Number(power),
                 );
             txn.state_mut().execute_one(GameEvent::Tap { object: id })?;
+        }
+        for power in teamwork {
+            txn.state_mut()
+                .pay_teamwork(ctx, req.caster, stack_object, power)?;
         }
         let result =
             casting::pay_total_cost(&mut txn, cp, ctx, req.caster, stack_object, &cost, history)?;
@@ -989,6 +1011,18 @@ impl ActionHost for World {
                 {
                     return None;
                 }
+                if mode == "SNEAK"
+                    && (self.events.step() != Some(Step::DeclareBlockers)
+                        || self.game.turn().active_player() != Some(p)
+                        || !self.permanents.ids().into_iter().any(|id| {
+                            self.live_controller(id) == Some(p) && self.sneak_target(id).is_some()
+                        }))
+                {
+                    return None;
+                }
+                if mode == "BEAM_ME_UP" && !has_type(f, "Instant") && !has_type(f, "Sorcery") {
+                    return None;
+                }
                 let face_down = matches!(mode, "MORPH" | "DISGUISE");
                 if (face_down && face_index != 0) || (!face_down && has_type(f, "Land")) {
                     return None;
@@ -1021,7 +1055,7 @@ impl ActionHost for World {
                     is_land: false,
                     instant_timing: !face_down
                         && mode != "PLOT"
-                        && (has_type(f, "Instant") || keyword(f, "Flash")),
+                        && (mode == "SNEAK" || has_type(f, "Instant") || keyword(f, "Flash")),
                     own_permission,
                 })
             })

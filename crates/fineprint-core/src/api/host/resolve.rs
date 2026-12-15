@@ -686,7 +686,8 @@ impl World {
             .get(&id)
             .map(|(profile, _)| profile.clone())
             .filter(|profile| matches!(profile.as_str(), "MORPH" | "DISGUISE"));
-        if profile.is_none() && mode.attach_to.is_none() && !mode.as_token {
+        let sneak = self.play.sneak.get(&id).copied().flatten();
+        if sneak.is_none() && profile.is_none() && mode.attach_to.is_none() && !mode.as_token {
             return self.move_card(
                 id,
                 ZoneKind::Battlefield,
@@ -717,6 +718,12 @@ impl World {
             .object_of_card(card)
             .ok_or_else(|| failure("missing permanent".into()))?;
         if self.permanents.get(new).is_some() {
+            if let Some(target) = sneak {
+                self.permanents
+                    .set_tapped(new, true)
+                    .map_err(|e| failure(format!("{e:?}")))?;
+                crate::combat::AttackState::set_attacking(self, new, target);
+            }
             if let Some(profile) = profile {
                 crate::effects::StateHost::set_face_down_profile(self, new, &profile)?;
             }
@@ -757,6 +764,7 @@ impl World {
     }
 
     pub(super) fn pop_entry(&mut self, id: ObjectId) {
+        self.play.sneak.remove(&id);
         if let Some(e) = self.play.stack.iter().find(|e| e.id == id)
             && let EntryKind::Triggered(t) = &e.kind
             && let Some(source) = t.source
@@ -1215,7 +1223,7 @@ impl ResolveState for World {
         let buyback = to == SpellDestination::Hand
             && history.is_some_and(|h| crate::keywords::was_cast_with(h, "buyback"));
         let exile = history.is_some_and(|h| {
-            ["harmonize", "flashback", "jump_start"]
+            ["flashback", "harmonize", "jump_start", "beam_me_up"]
                 .iter()
                 .any(|name| crate::keywords::was_cast_with(h, name))
         });
@@ -1277,7 +1285,7 @@ impl ResolveState for World {
         // CR 702.34, 702.180a, 702.27. Read payment history while the spell exists.
         let zone = match self.memories.get(id).and_then(|m| m.spell_history()) {
             Some(h)
-                if ["flashback", "harmonize", "jump_start"]
+                if ["flashback", "harmonize", "jump_start", "beam_me_up"]
                     .iter()
                     .any(|k| crate::keywords::was_cast_with(h, k)) =>
             {
