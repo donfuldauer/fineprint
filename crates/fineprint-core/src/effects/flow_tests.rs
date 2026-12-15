@@ -975,7 +975,7 @@ fn req_dsl_014_endure_asks_the_permanents_controller() {
     let id = h.creature(2);
     let ctx = sctx(1, Some(id), &[]);
     let mut k = KeywordInstanceAST::new(AbilityBase::new("endure"), "ENDURE");
-    k.params = Some(BTreeMap::from([("n".into(), 2.into())]));
+    k.params = Some(std::collections::BTreeMap::from([("n".into(), 2.into())]));
     let ins = crate::keywords::expand_action(&k).expect("expansion");
     let choice = frun(&h, &ctx, &ins[0], &[]).pending();
     assert_eq!(choice.chooser, p(2));
