@@ -1,0 +1,32 @@
+{
+  "cardDefId": "test.sba_walker",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.sba_walker",
+      "cardTypes": [
+        "Planeswalker"
+      ],
+      "subtypes": [],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "manaCost": "{2}",
+      "abilities": [],
+      "text": [],
+      "loyalty": 3
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "d79a4009592586fcc12e2c449c63972ff45ea6fae983888aa9126352c45edc35"
+}

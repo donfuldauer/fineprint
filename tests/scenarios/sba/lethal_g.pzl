@@ -1,0 +1,92 @@
+{
+  "pzlVersion": 1,
+  "title": "Lethal damage destroys only the indicated creature",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-SBA-001"
+  ],
+  "cr": [
+    "704.5g"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 117,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "gone",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p1"
+    },
+    {
+      "id": "safe",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p1"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 1,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "answer": {
+        "type": "SETUP",
+        "damage": {
+          "gone": 2,
+          "safe": 1
+        },
+        "deathtouch": []
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "safe"
+      ],
+      "order": "any"
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [
+        "gone"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "events",
+      "events": [
+        {
+          "type": "ZONE_CHANGE",
+          "fields": {
+            "object": "gone",
+            "to": "GRAVEYARD"
+          }
+        }
+      ]
+    }
+  ]
+}

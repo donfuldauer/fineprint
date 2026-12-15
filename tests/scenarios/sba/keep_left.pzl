@@ -1,0 +1,94 @@
+{
+  "pzlVersion": 1,
+  "title": "The controller chooses the surviving legend",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-SBA-001"
+  ],
+  "cr": [
+    "704.5j"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.sba_legend": "5943107bfdf2a7ef60eb0da8929514ae134e896d3d845f4963192b6310c7e44d"
+    }
+  },
+  "prngSeed": 117,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "left",
+      "card": "test.sba_legend",
+      "owner": "p1"
+    },
+    {
+      "id": "right",
+      "card": "test.sba_legend",
+      "owner": "p1"
+    },
+    {
+      "id": "opponent",
+      "card": "test.sba_legend",
+      "owner": "p2"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 1,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "chooser": "p1",
+        "choiceType": "SELECT_OBJECTS_FROM_ZONE"
+      },
+      "answer": {
+        "type": "SUBMIT_OBJECT_SELECTION",
+        "objects": [
+          "left"
+        ]
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "left",
+        "opponent"
+      ],
+      "order": "any"
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [
+        "right"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [],
+      "owner": "p2"
+    }
+  ]
+}

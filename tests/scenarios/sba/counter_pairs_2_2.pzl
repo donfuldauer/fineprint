@@ -1,0 +1,72 @@
+{
+  "pzlVersion": 1,
+  "title": "Remove opposite counter pairs up to the smaller quantity",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-SBA-001"
+  ],
+  "cr": [
+    "704.5q"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 117,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "body",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p1",
+      "counters": {
+        "+1/+1": 2,
+        "-1/-1": 2
+      }
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 1,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "body"
+      ],
+      "order": "any"
+    },
+    {
+      "kind": "counters",
+      "target": "body",
+      "counter": "+1/+1",
+      "equals": 0
+    },
+    {
+      "kind": "counters",
+      "target": "body",
+      "counter": "-1/-1",
+      "equals": 0
+    }
+  ]
+}
