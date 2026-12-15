@@ -238,6 +238,65 @@ mod tests {
     use fineprint_dsl::card::ColorBitmask;
 
     #[test]
+    fn req_fmt_002_005_command_tax_and_control() {
+        use crate::casting::{CastKind, CastRequest, CastState, PayState};
+        let (mut w, leader) = world(2, 1);
+        w.format = Arc::new(community::oathbreaker());
+        let card = w.zones.object(leader).unwrap().card;
+        w.play.command.leaders.insert(card, P1);
+        let sig = w.zones.contents(ZoneId::Hand(P1))[0];
+        let sig = w
+            .move_card(sig, ZoneKind::Command, None, ZoneChangeCause::Other)
+            .unwrap();
+        let signature = w.zones.object(sig).unwrap().card;
+        w.play
+            .command
+            .signatures
+            .insert(signature, w.defs[&card].card_def_id.clone());
+        assert!(w.can_cast_command(sig, P1));
+        assert!(!w.can_cast_command(sig, P2));
+        w.permanents.set_controller(leader, P2, 1).unwrap();
+        assert!(!w.can_cast_command(sig, P1));
+        w.permanents.set_controller(leader, P1, 2).unwrap();
+        let mut current = sig;
+        for (n, zone) in [
+            ZoneKind::Hand,
+            ZoneKind::Graveyard,
+            ZoneKind::Library,
+            ZoneKind::Exile,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let req = CastRequest {
+                caster: P1,
+                object: current,
+                kind: CastKind::Spell {
+                    face_index: 0,
+                    cast_mode: "NORMAL".into(),
+                },
+            };
+            let tax = 2 * n as u64;
+            assert_eq!(w.command_tax(current), tax);
+            let stack = w.put_on_stack(&req);
+            assert_ne!(stack, current);
+            assert_eq!(w.command_tax(current), tax);
+            w.record_cast(P1, stack, crate::memory::SpellHistory::default());
+            w.play.stack.pop();
+            current = w
+                .move_card(stack, zone, None, ZoneChangeCause::Other)
+                .unwrap();
+            assert_eq!(w.zones.object(current).unwrap().zone, ZoneId::Command);
+            assert_eq!(w.command_tax(current), tax + 2);
+            assert_eq!(w.command_tax(leader), 0);
+        }
+        let leader = w
+            .move_card(leader, ZoneKind::Command, None, ZoneChangeCause::Other)
+            .unwrap();
+        assert_eq!(w.command_tax(leader), 0);
+        assert!(!w.can_cast_command(current, P1));
+    }
+    #[test]
     fn req_fmt_002_005_command_cast() {
         for mut f in [
             format::commander(),
