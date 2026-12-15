@@ -1173,3 +1173,20 @@ Consumers affected: engine setup, format validation, replay and saves, clients,
 test decks and bindings. Add empty command_zone to Rust literals and false
 non_cr to existing commander settings. Older strict readers reject new fields.
 Existing nonvariant decks and saves retain their serialized bytes.
+
+## CR-060 — Advertise supported client modes (#132)
+Requested by: #132   Kind: additive   Status: open
+
+Change: add format::ALL_PRESET_IDS listing every playable preset, keeping
+PRESET_IDS as the existing two-seat list. getFormats returns all supported
+presets. Add optional commandZone string arrays to .NET and TypeScript Deck
+models per CR-058. Add optional byFormat mappings to the local demo pack.
+Each value is an array of named decks for the corresponding format. Clients
+without a matching entry fall back to the original decks array.
+
+Why: REQ-NFR-003 requires choosing multiplayer and Commander presets from
+every client, with compatible decks and no change to default duel setup.
+
+Consumers affected: shared bindings, .NET and TypeScript models, demo-db,
+CLI, C, .NET and web clients. Existing JSON payloads remain valid. Old hosts
+may ignore the new pack metadata. No engine rules are changed.
