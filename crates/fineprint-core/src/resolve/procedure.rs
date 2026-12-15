@@ -73,6 +73,18 @@ pub trait ResolveState: Transactional {
     /// through the replacement bus; the resolver reports the route it chose.
     fn move_spell(&mut self, id: ObjectId, to: SpellDestination);
 
+    /// CR 608.2n. Successful nonpermanent resolution may require a choice
+    /// between replacement effects on the final zone change.
+    fn finish_spell(
+        &mut self,
+        _ctx: &mut ChoiceContext<'_>,
+        id: ObjectId,
+        to: SpellDestination,
+    ) -> Result<(), Interrupt> {
+        self.move_spell(id, to);
+        Ok(())
+    }
+
     /// Puts the permanent spell `id` onto the battlefield under its controller's control
     /// (CR 608.3a, 608.3c, 608.3f). Returns false if it could not be put there (CR 608.3e).
     fn enter_battlefield(&mut self, id: ObjectId, mode: EntryMode) -> bool;
@@ -309,7 +321,13 @@ fn resolve_instant_or_ability<S: ResolveState>(
     }
     // CR 608.2n: the final step.
     let route = match &entry.kind {
-        EntryKind::Spell(facts) => move_along(state, id, spell_route(facts, true)),
+        EntryKind::Spell(facts) => {
+            let route = spell_route(facts, true);
+            if let Some(to) = destination(route) {
+                state.finish_spell(ctx, id, to)?;
+            }
+            route
+        }
         EntryKind::Triggered(_) | EntryKind::Activated => {
             state.remove_ability(id);
             FinalRoute::AbilityCeased
