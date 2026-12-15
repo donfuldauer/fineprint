@@ -861,7 +861,7 @@ Lands later:
 - Replay and golden-hash verification: the replay format, the recorder, drift detection and
   `cargo xtask golden` landed with #83 FP-081; the golden corpus and its CI jobs land with
   #106 FP-104.
-- Benchmarks beyond the layer recompute benchmark (#36 FP-035): land with #120 FP-118. Fuzzer: lands with #119 FP-117.
+- Fuzzer: lands with #119 FP-117.
 - `dotnet test` for FinePrint.Core: lands with #103 FP-101.
 - `wasm-pack test` / wasm-bindgen + npm: lands with #104 FP-102.
 - Parser-coverage measurement from the CI cache: lands with #101 FP-099.
@@ -1027,6 +1027,53 @@ not attributed to any crate. `xtask coverage` runs the same flags as the CI job
   `crate_of_rooted`. `spikes/libs/**` (`src`, `examples`, `tests`) is measured as
   `fineprint-spike-libs` with no exemption.
 - CI installs `llvm-tools` and `cargo-llvm-cov` itself (not in `rust-toolchain.toml`).
+
+### Performance comparison (REQ-LAYER-005, REQ-NFR-009)
+
+The **Performance trend** check publishes a Markdown table in the Actions summary for rules PRs.
+It compares the head with the nearest reachable `phase-<NN>-green` baseline. Each phase tag
+stores its medians as a `trend-<commit>` artifact for 90 days. An expired artifact is recovered
+by measuring the tagged commit in a separate worktree. The first phase with this harness
+establishes the baseline. Missing or malformed measurements fail the job.
+
+Use the `review-base/*` review PR, a `gate/*` branch or the `review:gate` label for the
+phase gate. For a late gate, run **Performance trend** manually on the candidate branch with
+`gate` selected before tagging. A regression over 10% in any metric fails a gate, including a
+decrease in throughput or an increase in latency. Other PRs show the comparison for diagnosis.
+
+To reproduce locally, run from the repository root with an empty Criterion output directory.
+
+```sh
+export CRITERION_HOME="$(mktemp -d)"
+cargo bench --locked -p fineprint-core --bench layers_recompute -- recompute_200 --noplot
+cargo run --release --locked -p xtask -- bench "$CRITERION_HOME" medians.json
+# To compare with a previously saved baseline, append its path and optionally --gate.
+```
+
+Both fixed boards apply the same effect mix to 200 permanents. The evaluator visits candidate
+objects at each applicable layer and tests dependencies between effects. More applicable
+selectors and dependent effects can increase cost even at a fixed board size. Criterion
+reports median elapsed time per full evaluation. The separate four-player Commander target
+is **≤2 ms** on the standard GitHub-hosted `ubuntu-latest` runner. This target is informational.
+
+The throughput workload uses the same two synthetic decks and seeded demo policy as the
+clients. It registers the database before timing and repeats a complete seed-1 game five
+times, including match creation. The heartbeat rate counts distinct priority requests
+per second including the work between decisions. Consecutive retries count once.
+The bot rate counts games completed per second. Both use the median of the five rates.
+
+Illustrative local measurements from the shared Linux development machine under concurrent
+build load used the optimized simulation engine at `55db005` with the two board generators
+from this change. The local layer probe timed eleven individual calls per board.
+Use the hosted table for phase comparisons.
+
+| Measurement | Local median |
+|---|---:|
+| Two players, 200 permanents | 98.22 ms |
+| Four players, 200 permanents | 107.53 ms |
+| Priority decisions per second | 39.57 |
+| Bot games per second | 0.143 |
+
 
 ## Repository guards (REQ-NFR-012, REQ-NFR-004, REQ-ARCH-001, REQ-DSL-013)
 

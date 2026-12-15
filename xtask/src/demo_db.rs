@@ -26,6 +26,9 @@ use std::{
 #[path = "../../tests/fixtures/cards/loader.rs"]
 mod library;
 
+#[path = "bench.rs"]
+pub(crate) mod bench;
+
 const DECKS: &str = include_str!("../../tests/demo-decks/decks.json");
 const LABELS: &str = include_str!("../../tests/demo-decks/labels.json");
 const USAGE: &str =

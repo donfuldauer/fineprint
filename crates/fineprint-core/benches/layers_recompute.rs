@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! Full-board layer recompute benchmark (REQ-LAYER-005, REQ-NFR-009): 200 synthetic permanents
-//! controlled by 4 players, with static selector effects in layers 4, 5, 6, 7b and 7c, resolved
+//! controlled by 2 or 4 players, with static selector effects in layers 4, 5, 6, 7b and 7c, resolved
 //! effects on locked sets, counters, one characteristic-defining P/T per player and layer-4
 //! effects that depend on each other. The SRS target (at most 2 ms per full-board recompute on
 //! the reference runner) is measured here and never asserted (R7). Synthetic objects only (R5);
@@ -26,8 +26,6 @@ use fineprint_dsl::expr::{ObjectSelectorAST, PredicateAST, SelectorFilter, WordR
 
 /// Permanents on the board.
 const PERMANENTS: u64 = 200;
-/// Players; each controls `PERMANENTS / PLAYERS` permanents.
-const PLAYERS: u64 = 4;
 /// One creature subtype per player.
 const SUBTYPES: [&str; 4] = ["Elf", "Goblin", "Soldier", "Zombie"];
 
@@ -74,7 +72,7 @@ struct Board {
 /// Permanent `i` (1-based): the first of each player is a creature with a
 /// characteristic-defining P/T; then every tenth is an artifact and every tenth plus five a
 /// land; the rest are creatures of their controller's subtype.
-fn permanent(i: u64) -> ObjectBase {
+fn permanent<const PLAYERS: u64>(i: u64) -> ObjectBase {
     let player = (i - 1) % PLAYERS;
     let size = i64::try_from(i % 5).unwrap_or(0) + 1;
     let mut c = Characteristics {
@@ -118,9 +116,9 @@ fn permanent(i: u64) -> ObjectBase {
 }
 
 impl Board {
-    fn new() -> Board {
+    fn new<const PLAYERS: u64>() -> Board {
         let bases = (1..=PERMANENTS)
-            .map(|i| (ObjectId::new(i), permanent(i)))
+            .map(|i| (ObjectId::new(i), permanent::<PLAYERS>(i)))
             .collect();
         let counters = (7..=PERMANENTS)
             .step_by(7)
@@ -189,7 +187,7 @@ impl LayerEnvironment for Board {
 }
 
 /// A static effect of permanent `source`'s own ability.
-fn stat(
+fn stat<const PLAYERS: u64>(
     source: u64,
     t: u64,
     layer: Layer,
@@ -220,11 +218,11 @@ fn add_types(card: &[&str], sub: &[&str]) -> LayerModification {
 /// and a layer-7c boost to that subtype (static selectors); a layer-4 "artifacts are creatures"
 /// effect the subtype grants depend on, a layer-5 color addition, a layer-7b set on artifacts;
 /// and resolved effects locked to fixed sets in layers 6, 7b and 7c.
-fn effects() -> ContinuousEffects {
+fn effects<const PLAYERS: u64>() -> ContinuousEffects {
     let mut out: Vec<ContinuousEffect> = Vec::new();
     for (n, word) in (1_u64..).zip(SUBTYPES) {
         let creatures = filter(PredicateAST::IsCreature);
-        out.push(stat(
+        out.push(stat::<PLAYERS>(
             n,
             10 + n,
             Layer::L4,
@@ -232,14 +230,14 @@ fn effects() -> ContinuousEffects {
             add_types(&[], &[word]),
         ));
         let flying = LayerModification::AddAbility(keyword("flying"));
-        out.push(stat(n, 20 + n, Layer::L6, subtype(word), flying));
+        out.push(stat::<PLAYERS>(n, 20 + n, Layer::L6, subtype(word), flying));
         let boost = LayerModification::ModifyPt {
             power: 1,
             toughness: 1,
         };
-        out.push(stat(n, 30 + n, Layer::L7c, subtype(word), boost));
+        out.push(stat::<PLAYERS>(n, 30 + n, Layer::L7c, subtype(word), boost));
     }
-    out.push(stat(
+    out.push(stat::<PLAYERS>(
         10,
         15,
         Layer::L4,
@@ -247,7 +245,7 @@ fn effects() -> ContinuousEffects {
         add_types(&["Creature"], &[]),
     ));
     let white = LayerModification::AddColors(ColorBitmask::WHITE);
-    out.push(stat(
+    out.push(stat::<PLAYERS>(
         20,
         40,
         Layer::L5,
@@ -258,7 +256,7 @@ fn effects() -> ContinuousEffects {
         power: Some(2),
         toughness: Some(2),
     };
-    out.push(stat(30, 41, Layer::L7b, artifacts(), two));
+    out.push(stat::<PLAYERS>(30, 41, Layer::L7b, artifacts(), two));
     let layers = [Layer::L6, Layer::L7b, Layer::L7c];
     let mods = [
         LayerModification::RemoveAllAbilities,
@@ -279,7 +277,7 @@ fn effects() -> ContinuousEffects {
         out.push(ContinuousEffect {
             source: None,
             origin: EffectOrigin::Resolved,
-            ..stat(
+            ..stat::<PLAYERS>(
                 1 + k,
                 50 + k,
                 layers[which],
@@ -298,8 +296,15 @@ fn effects() -> ContinuousEffects {
 }
 
 fn bench(c: &mut Criterion) {
-    let board = Board::new();
-    let registry = effects();
+    let duel = Board::new::<2>();
+    let duel_effects = effects::<2>();
+    assert_eq!(duel.bases.len(), 200);
+    assert_eq!(duel.cda_value.len(), 2);
+    c.bench_function("duel_recompute_200", |b| {
+        b.iter(|| black_box(evaluate_all(black_box(&duel_effects), &duel)));
+    });
+    let board = Board::new::<4>();
+    let registry = effects::<4>();
     let mut warm = LayerCache::new();
     assert_eq!(
         warm.evaluate_all(&registry, &board),
