@@ -33,6 +33,7 @@ pub(crate) struct Play {
     pub(crate) control: crate::turn::PlayerControl,
     pub(crate) opening: Option<crate::turn::start::StartCursor>,
     pub(crate) suspended: Option<crate::choice::ChoiceType>,
+    pub(super) equip_walkers: BTreeSet<ObjectId>,
     pub(super) injected_layers: crate::layers::PostLayerEffects,
     pub(super) injected: Vec<crate::triggers::TriggerRegistration>,
     pub(super) suppress_triggers: bool,
@@ -59,6 +60,8 @@ pub(crate) struct Play {
     // Zones stores card-backed spells. This list orders both spells and cardless abilities.
     pub(super) stack: Vec<StackEntry>,
     pub(super) slots: BTreeMap<ObjectId, Vec<TargetSlotAST>>,
+    pub(super) cost_layers: BTreeMap<ObjectId, (String, fineprint_base::ids::EffectId)>,
+    pub(super) delayed_costs: BTreeMap<ObjectId, (PlayerId, TriggeredAbilityAST)>,
     pub(super) waiting: Vec<(PendingTrigger, TriggeredAbilityAST)>,
     pub(super) cursor: usize,
     pub(super) hooks: super::instructions::Hooks,
@@ -72,11 +75,23 @@ impl Play {
         self.knowledge.encode_canonical(out);
         self.back_faces.encode_canonical(out);
         self.turns.encode_canonical(out);
+        if !self.equip_walkers.is_empty() {
+            out.extend_from_slice(b"EQUIP_WALKER");
+            self.equip_walkers.encode_canonical(out);
+        }
         self.lands.encode_canonical(out);
         self.pools.encode_canonical(out);
         self.used_turn.encode_canonical(out);
         self.used_game.encode_canonical(out);
         self.loyalty.encode_canonical(out);
+        if !self.delayed_costs.is_empty() {
+            out.extend_from_slice(b"delayed-costs");
+            for (&id, (p, trigger)) in &self.delayed_costs {
+                id.encode_canonical(out);
+                p.encode_canonical(out);
+                trigger.base.ability_id.encode_canonical(out);
+            }
+        }
         (self.stack.len() as u64).encode_canonical(out);
         for entry in &self.stack {
             entry.id.encode_canonical(out);
@@ -150,11 +165,26 @@ impl World {
         self.play.error.take().map_or(Ok(()), Err)
     }
 
-    pub(super) fn activation(&self, object: ObjectId, id: &str) -> Option<&ActivatedAbilityAST> {
-        self.face(object)?.abilities.iter().find_map(|a| match a {
-            AbilityAST::Activated(a) if a.base.ability_id == id => Some(a),
-            _ => None,
-        })
+    fn activations(face: &CardFaceDSL) -> Vec<ActivatedAbilityAST> {
+        let mut abilities = Vec::new();
+        for ability in &face.abilities {
+            match ability {
+                AbilityAST::Activated(a) => abilities.push(a.clone()),
+                AbilityAST::Keyword(k) if k.keyword == "EQUIP" => {
+                    if let Ok(exp) = crate::keywords::KeywordRegistry::with_all().expand(k) {
+                        abilities.extend(exp.activated().into_iter().cloned());
+                    }
+                }
+                _ => {}
+            }
+        }
+        abilities
+    }
+
+    pub(super) fn activation(&self, object: ObjectId, id: &str) -> Option<ActivatedAbilityAST> {
+        Self::activations(self.face(object)?)
+            .into_iter()
+            .find(|a| a.base.ability_id == id)
     }
 
     // Intrinsic land abilities and fixed-output mana instructions resolve immediately.
@@ -544,6 +574,45 @@ impl World {
         {
             return Err(failure("invalid keyword cost choice".into()));
         }
+        if additional.iter().any(|payment| payment.keyword == "GIFT") {
+            use crate::choice::*;
+            let players: Vec<_> = crate::interp::InterpEnv::players(txn.state())
+                .into_iter()
+                .filter(|&p| crate::casting::CastState::are_opponents(txn.state(), req.caster, p))
+                .collect();
+            let Some(&player) = players.first() else {
+                return Err(failure("gift has no opponent".into()));
+            };
+            let request = PendingChoiceRequest {
+                request_id: ctx.next_request_id(),
+                chooser: req.caster,
+                choice_type: ChoiceType::ChoosePlayer,
+                reason: ChoiceReason {
+                    cr: "CR 702.174a".into(),
+                    source: Some(stack_object),
+                },
+                min: 1,
+                max: 1,
+                hidden: false,
+                reveal_to: vec![],
+                default_on_timeout: ChoiceResponse::SubmitPlayer { player },
+                options: ChoiceOptions::Validator(ValidatorContract {
+                    min: 1,
+                    max: 1,
+                    rule: ValidatorRule::Payload,
+                }),
+                payload: ChoicePayload::ChoosePlayer { players },
+            };
+            let answer = ctx.ask(request.clone())?;
+            request.validate(&answer).map_err(failure)?;
+            let ChoiceResponse::SubmitPlayer { player } = answer else {
+                return Err(failure("expected gift recipient".into()));
+            };
+            txn.state_mut()
+                .memories
+                .get_mut_or_default(stack_object)
+                .set_choice("gift", crate::memory::ChoiceValue::Player(player));
+        }
         let live = txn.state();
         let basis = live.cost_basis(req, stack_object, &proposal);
         let order = live.reduction_order(req, stack_object, &proposal);
@@ -744,6 +813,14 @@ impl ActionHost for World {
                         cast_mode: mode.into(),
                     },
                 };
+                if mode == "BESTOW"
+                    && self.script(&req).slots.iter().any(|s| {
+                        self.candidates(&super::environment::context(p, object), s)
+                            .is_empty()
+                    })
+                {
+                    return None;
+                }
                 if !self.affordable(&req, &pool) {
                     return None;
                 }
@@ -787,10 +864,7 @@ impl ActionHost for World {
             let Some(face) = self.face(object) else {
                 continue;
             };
-            for a in &face.abilities {
-                let AbilityAST::Activated(a) = a else {
-                    continue;
-                };
+            for a in &Self::activations(face) {
                 let facts = self.facts(p, object, a);
                 let req = CastRequest {
                     caster: p,
@@ -970,6 +1044,7 @@ impl World {
     ) -> Option<ManaCostDSL> {
         match mode {
             "PLOT" => ManaCostDSL::parse("{0}").ok(),
+            "WARPED" => self.face_at(object, face_index)?.mana_cost.clone(),
             name if crate::keywords::cost_kind(name).is_some() => self.special_cost(object, mode),
             _ => self.face_at(object, face_index)?.mana_cost.clone(),
         }

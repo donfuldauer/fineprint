@@ -959,7 +959,7 @@ fn inline_creature(color: &str, subtype: &str, p: i64, t: i64) -> TokenSource {
 }
 
 /// The gift effect of `kind` for the chosen player (CR 702.174d-i).
-fn gift_effect(a: &KeywordArgs<'_>, kind: &str) -> Result<Instruction, KeywordError> {
+pub(crate) fn gift_effect(a: &KeywordArgs<'_>, kind: &str) -> Result<Instruction, KeywordError> {
     let chosen = PlayerSelectorAST::Ref(ReferenceAST::Chosen {
         key: GIFT_CHOICE_KEY.to_owned(),
     });
@@ -1414,7 +1414,7 @@ const ESCAPE: KeywordMacro = KeywordMacro {
 };
 
 /// Parameter `counters`: `{"kind": <non-empty string>, "count": <1..=2^53-1>}`, nothing else.
-fn escape_counters(a: &KeywordArgs<'_>) -> Result<Option<(String, i64)>, KeywordError> {
+pub(crate) fn escape_counters(a: &KeywordArgs<'_>) -> Result<Option<(String, i64)>, KeywordError> {
     let Some(v) = a.raw(COUNTERS) else {
         return Ok(None);
     };

@@ -67,6 +67,15 @@ impl World {
         }
     }
     pub(super) fn script(&self, req: &CastRequest) -> Script {
+        if let CastKind::Ability { ability_id } = &req.kind
+            && let Some(a) = self.activation(req.object, ability_id)
+        {
+            return Script {
+                slots: a.targets.unwrap_or_default(),
+                modes: a.modes,
+                effect: a.effect,
+            };
+        }
         let mut out = Script::default();
         if let Some(face) = self.request_face(req) {
             for a in &face.abilities {
@@ -90,6 +99,21 @@ impl World {
                     _ => (),
                 }
             }
+        }
+        if let CastKind::Spell { cast_mode, .. } = &req.kind
+            && cast_mode == "BESTOW"
+        {
+            out.slots.push(TargetSlotAST {
+                slot: 0,
+                min: 1,
+                max: 1,
+                selector: ObjectSelectorAST::Filter(fineprint_dsl::expr::SelectorFilter {
+                    zones: Some(vec![Zone::Battlefield]),
+                    count: None,
+                    ordering: None,
+                    predicate: Some(Box::new(PredicateAST::IsCreature)),
+                }),
+            });
         }
         out
     }
@@ -115,12 +139,29 @@ impl World {
                 {
                     continue;
                 }
-                if self.face(id).is_some_and(|f| {
-                    keyword(f, "Shroud") || keyword(f, "Hexproof") && o.controller != ctx.controller
-                }) {
-                    continue;
-                }
                 out.push(ChoiceTarget::Object(id));
+            }
+        }
+        // CR 608.2b: use the same interpreted targeting rules at resolution
+        // and during trigger placement as during spell announcement.
+        if !out.is_empty()
+            && let Some(source) = ctx.source
+        {
+            let req = CastRequest {
+                caster: ctx.controller,
+                object: source,
+                kind: CastKind::Ability {
+                    ability_id: String::new(),
+                },
+            };
+            if let Ok(rules) = self.live_rules()
+                && !rules
+                    .entries(fineprint_dsl::ability::RuleKind::TargetingRule)
+                    .is_empty()
+            {
+                let mut snapshot = self.clone();
+                snapshot.play.rules = rules;
+                out.retain(|&target| targeting_allows(&snapshot, &req, source, target));
             }
         }
         out.sort();
@@ -227,7 +268,43 @@ impl World {
         proposal: &Proposal,
     ) -> Result<(), Interrupt> {
         self.check_action()?;
-        let script = self.script(req).select(&proposal.modes);
+        let mut script = self.script(req).select(&proposal.modes);
+        if let CastKind::Spell { cast_mode, .. } = &req.kind
+            && matches!(cast_mode.as_str(), "OVERLOAD" | "BESTOW")
+        {
+            self.cost_layer(id, req.caster, cast_mode)?;
+            if cast_mode == "OVERLOAD" {
+                script.effect =
+                    crate::layers::overload::instructions(&script.effect, &script.slots)
+                        .map_err(failure)?;
+                script.slots.clear();
+            }
+        }
+        // CR 702.174j. A promised gift is the first instruction on the same spell.
+        if let Some(crate::memory::ChoiceValue::Player(player)) =
+            self.memories.get(id).and_then(|m| m.choice("gift"))
+            && let Some(face) = self.request_face(req)
+            && (has_type(face, "Instant") || has_type(face, "Sorcery"))
+        {
+            for a in &face.abilities {
+                if let AbilityAST::Keyword(k) = a
+                    && k.keyword == "GIFT"
+                {
+                    let args = crate::keywords::KeywordArgs::new(k);
+                    let kind = args
+                        .raw("kind")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| failure("gift kind".into()))?;
+                    let mut effect = crate::keywords::gift_effect(&args, kind)
+                        .map_err(|e| failure(e.to_string()))?;
+                    if let Instruction::NativeEffect(n) = &mut effect {
+                        n.params
+                            .insert("player".into(), serde_json::Value::from(player.get()));
+                    }
+                    script.effect.insert(0, effect);
+                }
+            }
+        }
         if let Some(h) = self.memories.get(id).and_then(|m| m.spell_history())
             && let Some(entry) = self.play.stack.iter_mut().find(|e| e.id == id)
             && let EntryKind::Spell(facts) = &mut entry.kind
@@ -298,6 +375,9 @@ impl World {
                 let mut facts = spell_facts(face);
                 facts.adventure = face.face_kind == fineprint_dsl::card::FaceKind::Adventure;
                 facts.omen = face.face_kind == fineprint_dsl::card::FaceKind::Omen;
+                if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="BESTOW") {
+                    facts.permanent = Some(PermanentSpellKind::BestowedAura);
+                }
                 if face_index == 1 {
                     self.play.play_back = Some(req.object);
                 }
@@ -315,6 +395,12 @@ impl World {
                 EntryKind::Activated,
             ),
         };
+        // CR 702.6e: the as-though exception is scoped to this equip activation.
+        if let CastKind::Ability{ability_id}=&req.kind && self.face(source).is_some_and(|f|f.abilities.iter().any(|a|matches!(a,
+            AbilityAST::Keyword(k) if k.keyword=="EQUIP" && ability_id==&format!("{}.k0",k.base.ability_id)
+            && k.params.as_ref().and_then(|p|p.get("planeswalker")).and_then(serde_json::Value::as_bool)==Some(true)))){
+            self.play.equip_walkers.insert(id);
+        }
         self.play.stack.push(StackEntry {
             id,
             controller: req.caster,
@@ -326,6 +412,94 @@ impl World {
             instructions: vec![],
         });
         Ok(id)
+    }
+
+    // CR 702.96c, 702.103b, 702.176a. Keep these effects in the common layer
+    // pipeline so later modifications and inspection see the same characteristics.
+    pub(super) fn cost_layer(
+        &mut self,
+        id: ObjectId,
+        controller: PlayerId,
+        mode: &str,
+    ) -> Result<(), Interrupt> {
+        use crate::layers::{Affected, ContinuousEffect, EffectOrigin, LayerModification};
+        use fineprint_dsl::ability::Layer;
+        let base = Board::of(self)
+            .base(id)
+            .ok_or_else(|| failure("missing cost effect source".into()))?
+            .characteristics;
+        let (layer, modification) = match mode {
+            "OVERLOAD" => (
+                Layer::L3,
+                LayerModification::SetText(crate::layers::overload::text(&base.rules_text)),
+            ),
+            "IMPENDING" | "BESTOW" => {
+                let mut types = base.card_types;
+                types.remove("Creature");
+                let subtypes = if mode == "BESTOW" {
+                    types.insert("Enchantment".into());
+                    Some(["Aura".into()].into())
+                } else {
+                    None
+                };
+                (
+                    Layer::L4,
+                    LayerModification::SetTypes {
+                        supertypes: None,
+                        card_types: Some(types),
+                        subtypes,
+                    },
+                )
+            }
+            _ => return Err(failure("unsupported cost effect".into())),
+        };
+        if self.game.timestamps().object_timestamp(id).is_none() {
+            self.game
+                .stamp_object(id, crate::layers::StampReason::EntersZone)
+                .map_err(|e| failure(e.to_string()))?;
+        }
+        let timestamp = self
+            .game
+            .timestamps()
+            .object_timestamp(id)
+            .ok_or_else(|| failure("unstamped spell".into()))?;
+        let effect = self
+            .game
+            .register_effect(
+                ContinuousEffect {
+                    source: Some(id),
+                    controller,
+                    timestamp,
+                    layer,
+                    is_cda: false,
+                    origin: EffectOrigin::Resolved,
+                    affected: Affected::Objects([id].into()),
+                    modification,
+                },
+                None,
+            )
+            .map_err(|e| failure(e.to_string()))?;
+        self.play.cost_layers.insert(id, (mode.into(), effect));
+        Ok(())
+    }
+    pub(super) fn expire_cost_layers(&mut self) {
+        let mut expired = vec![];
+        for (&id, (name, effect)) in &self.play.cost_layers {
+            if self.zones.object(id).is_none()
+                || name == "BESTOW"
+                    && self
+                        .permanents
+                        .get(id)
+                        .is_some_and(|p| p.attached_to().is_none())
+                || name == "IMPENDING" && self.events.markers().counter(id, "time") == 0
+            {
+                self.game.remove_effect(*effect);
+                expired.push(id);
+            }
+        }
+        for id in expired {
+            self.play.cost_layers.remove(&id);
+        }
     }
     pub(super) fn pop_entry(&mut self, id: ObjectId) {
         if let Some(e) = self.play.stack.iter().find(|e| e.id == id)
@@ -384,6 +558,9 @@ impl CastState for World {
         modes: &[u32],
         costs: &CostChoice,
     ) -> Vec<TargetSlotSpec> {
+        if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="OVERLOAD") {
+            return vec![];
+        }
         let mut ctx = context(req.caster, req.object);
         ctx.x = costs.x.and_then(|n| i64::try_from(n).ok());
         self.script(req)
@@ -406,7 +583,25 @@ impl CastState for World {
             req.object
         })
     }
-    fn source_has_quality(&self, req: &CastRequest, _: ObjectId, q: &str) -> bool {
+    fn source_has_quality(&self, req: &CastRequest, stack: ObjectId, q: &str) -> bool {
+        if let Ok(selector) = serde_json::from_str::<ObjectSelectorAST>(q) {
+            let id = if self.object(req.object).is_some() {
+                req.object
+            } else {
+                stack
+            };
+            let ctx = context(req.caster, id);
+            if let ObjectSelectorAST::Filter(f) = &selector
+                && f.zones.is_none()
+                && let Some(view) = self.object(id)
+            {
+                return f.predicate.as_ref().is_none_or(|p| {
+                    interp::eval_predicate_object(self, &ctx, p, &view) == Ok(true)
+                });
+            }
+            return interp::select_objects(self, &ctx, &selector)
+                .is_ok_and(|s| s.items.contains(&id));
+        }
         self.request_face(req)
             .is_some_and(|f| has_type(f, q) || keyword(f, q) || f.subtypes.iter().any(|s| s == q))
     }
@@ -461,7 +656,81 @@ impl ResolveState for World {
         if choices.resolution_ended() {
             return Ok(());
         }
+        if let EntryKind::Triggered(t) = &e.kind
+            && let Some(crate::triggers::EventField::Object(id)) =
+                t.bindings.get("$discardedToExile")
+            && matches!(
+                e.instructions.as_slice(),
+                [Instruction::May { .. }, Instruction::If { .. }]
+            )
+        {
+            // CR 702.35a-b. A declined or failed proposal leaves the original
+            // object in exile until the second instruction moves it.
+            use crate::choice::*;
+            if !self
+                .zones
+                .object(*id)
+                .is_some_and(|r| r.zone == ZoneId::Exile)
+            {
+                return Ok(());
+            }
+            if index == 0 {
+                let request = PendingChoiceRequest {
+                    request_id: choices.next_request_id(),
+                    chooser: e.controller,
+                    choice_type: ChoiceType::ChooseOptionalTrigger,
+                    reason: ChoiceReason {
+                        cr: "CR 702.35a".into(),
+                        source: Some(*id),
+                    },
+                    min: 1,
+                    max: 1,
+                    hidden: false,
+                    reveal_to: vec![],
+                    default_on_timeout: ChoiceResponse::No,
+                    options: ChoiceOptions::Validator(ValidatorContract {
+                        min: 1,
+                        max: 1,
+                        rule: ValidatorRule::Payload,
+                    }),
+                    payload: ChoicePayload::ChooseOptionalTrigger {
+                        description: "Cast for madness cost".into(),
+                    },
+                };
+                let answer = choices.ask(request.clone())?;
+                request.validate(&answer).map_err(failure)?;
+                if answer == ChoiceResponse::Yes {
+                    self.perform(
+                        e.controller,
+                        &ChoiceResponse::InitiateCast {
+                            object: *id,
+                            face_index: 0,
+                            cast_mode: "MADNESS".into(),
+                        },
+                        choices,
+                    )?;
+                    self.play.reversed = false;
+                }
+            } else {
+                self.move_card(*id, ZoneKind::Graveyard, None, ZoneChangeCause::Other)?;
+            }
+            return Ok(());
+        }
         let mut ctx = context(e.controller, e.source.unwrap_or(e.id));
+        if let Some(crate::memory::ChoiceValue::Player(player)) =
+            self.memories.get(e.id).and_then(|m| m.choice("gift"))
+        {
+            ctx.chosen
+                .insert("gift".into(), interp::ChosenValue::Player(*player));
+            if index == 0
+                && matches!(
+                    &e.instructions[index],
+                    Instruction::CreatePredefinedToken { .. }
+                )
+            {
+                ctx.controller = *player;
+            }
+        }
         ctx.x = self
             .memory(e.id)
             .and_then(|m| m.spell_history())
@@ -509,9 +778,45 @@ impl ResolveState for World {
             }
             return self.check_action();
         }
+        if self.play.equip_walkers.contains(&e.id) {
+            ctx.chosen.insert(
+                "equipPlaneswalker".into(),
+                crate::interp::ChosenValue::Number(1),
+            );
+        }
+        if let EntryKind::Triggered(t) = &e.kind
+            && t.origin == crate::triggers::TriggerOrigin::Delayed
+            && let Some(crate::triggers::EventField::Object(object)) =
+                t.bindings.get("$warpPermanent")
+            && matches!(
+                e.instructions[index],
+                Instruction::Move {
+                    to_zone: Zone::Exile,
+                    ..
+                }
+            )
+        {
+            if self.permanents.get(*object).is_some() {
+                let new = self.move_card(*object, ZoneKind::Exile, None, ZoneChangeCause::Exile)?;
+                if let Some(record) = self.zones.object(new)
+                    && record.zone == ZoneId::Exile
+                {
+                    self.play.exiled.insert(
+                        new,
+                        (
+                            record.owner,
+                            self.game.turn().turn_number(),
+                            "WARPED".into(),
+                        ),
+                    );
+                }
+            }
+            return Ok(());
+        }
         self.instruction(choices, &ctx, &e.instructions[index])
     }
     fn remove_ability(&mut self, id: ObjectId) {
+        self.play.equip_walkers.remove(&id);
         self.pop_entry(id);
     }
     fn move_spell(&mut self, id: ObjectId, to: SpellDestination) {
@@ -564,6 +869,11 @@ impl ResolveState for World {
         let Some(entry) = self.stack_entry(id) else {
             return false;
         };
+        let history = self
+            .memories
+            .get(id)
+            .and_then(|m| m.spell_history())
+            .cloned();
         match self.move_card(
             id,
             ZoneKind::Battlefield,
@@ -593,6 +903,13 @@ impl ResolveState for World {
                     }
                     markers.resolve_permanent_copy(record.card);
                 }
+                if let Some(h) = history
+                    && self.permanents.get(new).is_some()
+                    && let Err(e) = self.cost_entry(new, entry.controller, &h)
+                {
+                    self.play.error = Some(e);
+                    return false;
+                }
                 if let Some(target) = mode.attach_to {
                     let target = match target {
                         ChoiceTarget::Object(o) => crate::permanent::AttachTarget::Permanent(o),
@@ -605,6 +922,19 @@ impl ResolveState for World {
                         self.play.error = Some(err);
                         return false;
                     }
+                }
+                if mode.attach_to.is_some()
+                    && matches!(
+                        entry.kind,
+                        EntryKind::Spell(SpellFacts {
+                            permanent: Some(PermanentSpellKind::BestowedAura),
+                            ..
+                        })
+                    )
+                    && let Err(e) = self.cost_layer(new, entry.controller, "BESTOW")
+                {
+                    self.play.error = Some(e);
+                    return false;
                 }
                 if let Some(n) = self.face(new).and_then(|f| f.loyalty)
                     && n > 0
