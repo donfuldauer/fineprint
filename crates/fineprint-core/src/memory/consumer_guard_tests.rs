@@ -57,22 +57,84 @@ const CONSUMERS: [(&str, &str); 8] = [
 /// feeds it to `layers::evaluate` (CR 614.12).
 const ETB: &str = include_str!("../replacement/etb.rs");
 
-/// The code of `source` before its first `#[cfg(test)]` line, with every `//` comment removed
-/// (whole comment lines and trailing comments), so documentation naming a forbidden item does
-/// not count.
+/// Remove literals and Rust comments before matching the end of a test item.
+/// Keep scanning production items even when a file interleaves test modules.
 fn code_of(source: &str) -> String {
-    let mut out = String::new();
-    for line in source.lines() {
-        if line.trim_start().starts_with("#[cfg(test)]") {
-            break;
+    let mut text = source;
+    let mut code = String::new();
+    while !text.is_empty() {
+        if text.starts_with("//") {
+            text = text.split_once('\n').map_or("", |(_, tail)| tail);
+            code.push('\n');
+        } else if text.starts_with("/*") {
+            let mut depth = 1;
+            text = &text[2..];
+            while !text.is_empty() && depth > 0 {
+                if let Some(tail) = text.strip_prefix("/*") {
+                    depth += 1;
+                    text = tail;
+                } else if let Some(tail) = text.strip_prefix("*/") {
+                    depth -= 1;
+                    text = tail;
+                } else {
+                    text = &text[text.chars().next().unwrap().len_utf8()..];
+                }
+            }
+        } else if let Some(rest) = text.strip_prefix('r')
+            && let Some(body) = rest.trim_start_matches('#').strip_prefix('"')
+        {
+            let hashes = &rest[..rest.len() - body.len() - 1];
+            text = body
+                .split_once(&format!("\"{hashes}"))
+                .expect("raw string")
+                .1;
+        } else if let Some(rest) = text.strip_prefix('"') {
+            let mut chars = rest.chars();
+            while let Some(c) = chars.next() {
+                if c == '"' {
+                    break;
+                }
+                if c == '\\' {
+                    chars.next();
+                }
+            }
+            text = chars.as_str();
+        } else if text.starts_with("'{'")
+            || text.starts_with("'}'")
+            || text.starts_with("';'")
+            || text.starts_with("'\\\"'")
+            || text.starts_with("'\"'")
+        {
+            text = &text[if text.starts_with("'\\") { 4 } else { 3 }..];
+        } else {
+            let c = text.chars().next().unwrap();
+            code.push(c);
+            text = &text[c.len_utf8()..];
         }
-        let code = line.find("//").map_or(line, |i| &line[..i]);
-        out.push_str(code);
-        out.push('\n');
     }
-    out
+    let mut result = String::new();
+    let mut rest = code.as_str();
+    while let Some((prefix, item)) = rest.split_once("#[cfg(test)]") {
+        result.push_str(prefix);
+        let mut depth = 0;
+        let end = item
+            .char_indices()
+            .find_map(|(i, c)| {
+                match c {
+                    '{' => depth += 1,
+                    '}' if depth == 1 => return Some(i + 1),
+                    '}' => depth -= 1,
+                    ';' if depth == 0 => return Some(i + 1),
+                    _ => {}
+                }
+                None
+            })
+            .expect("end of test item");
+        rest = &item[end..];
+    }
+    result.push_str(rest);
+    result
 }
-
 /// The forbidden items `source`'s code contains.
 fn base_reads(source: &str) -> Vec<&'static str> {
     let code = code_of(source);
@@ -105,7 +167,11 @@ fn req_layer_001_consumers_read_no_base_characteristics() {
 // through the layer pipeline.
 #[test]
 fn req_layer_001_etb_projection_evaluates_through_layers() {
-    assert!(code_of(ETB).contains("evaluate("));
+    let code = code_of(ETB);
+    // Both paths have independent behavior checks in replacement::etb::tests:
+    // own_static_changes_projected_type and continuous_effect_in_force_changes_projected_type.
+    assert!(code.contains("evaluate(ctx.continuous,"));
+    assert!(code.contains("evaluate(&continuous,"));
 }
 
 // REQ-LAYER-001: the guard discriminates. A forbidden read in code is caught (also before a
@@ -124,6 +190,20 @@ fn req_layer_001_guard_discriminates() {
     assert!(base_reads("// env.base(id)\n/// ObjectBase\n//! LayerEnvironment::base\n").is_empty());
     assert!(base_reads("fn f() {} // ObjectBase\n").is_empty());
     assert!(base_reads("fn f() {}\n#[cfg(test)]\nfn g() { env.base(id); }\n").is_empty());
+    assert_eq!(
+        base_reads(
+            r#"#[cfg(test)] mod checks { fn f() { let _ = "}"; } }
+        fn prod() { let _ = "//"; env.base(id); }"#
+        ),
+        [".base("]
+    );
+    assert_eq!(
+        base_reads(
+            r##"#[cfg(test)] fn fixture() { let _ = r#"}"#; }
+        /* ObjectBase /* .base( */ */ fn prod() { env.base(id); }"##
+        ),
+        [".base("]
+    );
     assert!(!code_of("// evaluate(\n").contains("evaluate("));
 }
 
