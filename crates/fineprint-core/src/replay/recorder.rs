@@ -116,7 +116,9 @@ impl<E: IRulesEngine> ReplayRecorder<E> {
                 .ok_or_else(|| ReplayError::MissingDefinition(entry.card_def_id.clone()))?;
             definition_hashes.insert(entry.card_def_id.clone(), hash.clone());
         }
+        let mut native_records = Vec::new();
         if let Ok(native) = self.inner.export_replay_log(session) {
+            native_records = native.native_records;
             definition_hashes.extend(native.header.definition_hashes);
         }
         let sandboxed = self
@@ -140,6 +142,7 @@ impl<E: IRulesEngine> ReplayRecorder<E> {
             starting_player: rec.config.starting_player,
             actions: rec.actions.clone(),
             state_hashes: rec.state_hashes.clone(),
+            native_records,
         })
     }
 

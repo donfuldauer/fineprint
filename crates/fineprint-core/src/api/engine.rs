@@ -315,6 +315,9 @@ type Chunk = ChoiceSession<World, (), Procedure>;
 struct Journal {
     // Definitions used by a now-rewound timeline still matter to strict replay.
     rewound: BTreeMap<String, String>,
+    // The replay keeps all branches; the live state contains just the active one.
+    native_archive: Vec<crate::native::NativeRecord>,
+    native_start: usize,
     actions: Vec<ReplayAction>,
     hashes: Vec<String>,
 }
@@ -1096,6 +1099,18 @@ impl IRulesEngine for RulesEngine {
             starting_player: s.origin.starting_player,
             actions: journal.actions.clone(),
             state_hashes: journal.hashes.clone(),
+            native_records: journal
+                .native_archive
+                .iter()
+                .chain(
+                    s.live
+                        .game
+                        .native_records()
+                        .iter()
+                        .skip(journal.native_start),
+                )
+                .cloned()
+                .collect(),
         })
     }
 
@@ -1256,6 +1271,8 @@ impl IRulesEngine for RulesEngine {
         let mut session = Session::open(origin)?;
         session.journal = Some(Journal {
             rewound: BTreeMap::new(),
+            native_archive: Vec::new(),
+            native_start: 0,
             actions: Vec::new(),
             hashes: vec![session.checkpoint()],
         });

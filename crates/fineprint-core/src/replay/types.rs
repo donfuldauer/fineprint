@@ -91,6 +91,8 @@ pub struct ReplayLog {
     /// `actions.len() + 1` omniscient state hashes (`0x` + 64 lowercase hex): entry `i` is the
     /// hash after the first `i` actions, entry 0 right after `create_match`.
     pub state_hashes: Vec<String>,
+    /// Every resolved native on the recorded timeline (REQ-DSL-015).
+    pub native_records: Vec<crate::native::NativeRecord>,
 }
 
 impl ReplayLog {
@@ -286,6 +288,8 @@ pub struct ReplayLoadResult {
 pub enum ReplayError {
     /// The bytes or the structure of a log are invalid.
     Malformed(String),
+    /// A recorded invocation is unknown to this engine.
+    Native(crate::native::NativeError),
     /// The input is larger than allowed.
     TooLarge {
         /// The input length.
@@ -336,6 +340,7 @@ pub enum ReplayError {
 impl fmt::Display for ReplayError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            ReplayError::Native(e) => e.fmt(f),
             ReplayError::Malformed(m) => write!(f, "malformed replay: {m}"),
             ReplayError::TooLarge { len, max } => {
                 write!(f, "replay of {len} bytes exceeds the limit of {max} bytes")

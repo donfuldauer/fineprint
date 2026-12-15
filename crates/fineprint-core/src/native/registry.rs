@@ -87,6 +87,24 @@ pub struct NativeRegistry {
 }
 
 impl NativeRegistry {
+    /// Check the recorded dispatch vocabulary without making payment-only
+    /// operations available as ordinary stack instructions.
+    pub(crate) fn validate_records(records: &[NativeRecord]) -> Result<(), NativeError> {
+        if records.is_empty() {
+            return Ok(());
+        }
+        let registry = Self::builtin();
+        for record in records {
+            let key = &record.key;
+            let payment = key.version() == 1
+                && matches!(key.id(), "native.mana.add" | "native.mana.reveal_top");
+            if !payment && !registry.contains(key) {
+                return Err(NativeError::Unknown(key.clone()));
+            }
+        }
+        Ok(())
+    }
+
     /// An empty registry.
     #[must_use]
     pub fn new() -> NativeRegistry {

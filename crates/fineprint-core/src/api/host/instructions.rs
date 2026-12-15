@@ -89,13 +89,14 @@ impl World {
         }
         match i {
             NativeEffect(ast) => {
-                crate::native::NativeRegistry::builtin().invoke(
+                let report = crate::native::NativeRegistry::builtin().invoke(
                     self,
                     ast,
                     ctx.controller,
                     ctx.source,
                     choices,
                 )?;
+                self.game.record_native(report.record);
             }
             Draw { .. }
             | Mill { .. }

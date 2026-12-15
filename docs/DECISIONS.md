@@ -16998,3 +16998,30 @@ the work of the batch executor.
 **Rationale** — A band does not increase a blocker's declared capacity. Damage from another simultaneous attacker counts toward lethal even when that attacker has a larger object ID. Grouped blocker events must preserve the list that a resolving trigger counts.
 
 **Alternatives** — Adding band IDs to every attack reply changes ordinary replay bytes. Rebuilding bands from current keywords loses announcements when abilities change.
+
+## #302 FP-183 — Native invocation history (REQ-DSL-015, REQ-API-005, REQ-ING-013)
+
+**Decision.** Successful native dispatch appends a NativeRecord to a copy-on-write
+journal on GameState. The optional native_records field is part of MessagePack
+state. The /native_records Merkle leaf uses the existing typed DSL encoding of the
+ordered vector. Both are omitted when empty. Restart carries the history forward.
+Replay uses an optional nativeRecords field and archives calls before sandbox
+rewinds, including calls made on discarded branches. A full load compares that
+history after verifying every checkpoint. Unknown keys are rejected even for a
+partial load.
+
+Fixed-output payment aliases that predate the native key grammar map to
+native.mana.add@1 in the journal. The reveal payment has its own key.
+These dispatches are recognized only in the payment path. Coverage counts the
+source spelling, including historical aliases, and includes the exact share as
+nativeCards over nativeUsage.definitionsScanned alongside the strict target
+result. A legacy FPDB v1 header without that extension is verified as written
+before its breakdown is reconstructed from the records.
+
+**Rationale.** Empty histories preserve the bytes and hashes of existing games
+without native calls. Copy-on-write keeps previews isolated. Replaying a match
+needs all executed calls, while restoring a checkpoint needs its active history.
+
+**Alternatives.** A set of keys loses multiplicity and arguments. Counting
+registered definitions cannot distinguish an executed instruction from an
+unused ability. Exposing the journal in player views could leak concealed data.
