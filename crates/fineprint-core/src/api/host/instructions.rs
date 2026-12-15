@@ -53,7 +53,11 @@ pub(super) fn supported(i: &Instruction) -> bool {
     }
     matches!(
         i,
-        Transform { .. }
+        SetDesignation { .. }
+            | Venture
+            | RingTempts
+            | IncreaseSpeed { .. }
+            | Transform { .. }
             | Convert { .. }
             | TurnFaceUp { .. }
             | TurnFaceDown { .. }
@@ -138,6 +142,10 @@ impl World {
             self.play.hooks.current = Some(ctx.clone());
         }
         match i {
+            SetDesignation { .. } | Venture | RingTempts | IncreaseSpeed { .. } => {
+                crate::designations::execute_designation_instruction(self, choices, ctx, i)?;
+                self.check_action()?;
+            }
             Transform { .. }
             | Convert { .. }
             | TurnFaceUp { .. }

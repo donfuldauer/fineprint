@@ -390,6 +390,7 @@ impl World {
         // Recompile when a source or one of the supported graveyard counts can change.
         // Match timestamps come from entry order, never the order of inspection.
         self.expire_flow(None)?;
+        self.expire_face_down()?;
         self.expire_cost_layers();
         let mut refresh = false;
         for batch in self.events.log().batches().iter().skip(self.play.cursor) {
@@ -871,6 +872,12 @@ impl World {
                 effect: a.effect.clone(),
             }
             .select(&s.modes);
+            if let Some(source) = t.source {
+                self.play.flip_snapshot.insert(
+                    id,
+                    self.play.flips.get(&source).copied().unwrap_or_default(),
+                );
+            }
             self.play.stack.push(StackEntry {
                 id,
                 controller: t.controller,
