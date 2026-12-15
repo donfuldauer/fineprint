@@ -87,11 +87,72 @@ pub enum Verdict {
     NoEffect,
 }
 
+/// The consuming procedures of SRS §§14.4.3 and 14.6. Keep the pass-B index partitioned
+/// at insertion and lookup. In particular, targeting and activation rechecking an action
+/// prohibition consult the *same* permission domain as priority (REQ-DSL-013).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Procedure {
+    Cost,
+    Announcement,
+    Payment,
+    Priority,
+    Cleanup,
+    Attack,
+    Block,
+    Damage,
+    Targeting,
+    Sequencing,
+    Untap,
+    Mana,
+    Life,
+    Draw,
+    Zone,
+    StateBased,
+    Station,
+}
+
+fn procedure(kind: RuleKind) -> Procedure {
+    match kind {
+        RuleKind::CostIncrease
+        | RuleKind::CostReduction
+        | RuleKind::CostMinimum
+        | RuleKind::CostSet => Procedure::Cost,
+        RuleKind::AltCostGrant | RuleKind::AdditionalCostRequire => Procedure::Announcement,
+        RuleKind::PaymentMethod => Procedure::Payment,
+        RuleKind::CastPermission
+        | RuleKind::PlayPermission
+        | RuleKind::TimingPermission
+        | RuleKind::Prohibition
+        | RuleKind::AdditionalLandPlay => Procedure::Priority,
+        RuleKind::MaxHandSize => Procedure::Cleanup,
+        RuleKind::AttackRestriction
+        | RuleKind::AttackRequirement
+        | RuleKind::AttackCost
+        | RuleKind::AttackAsThough
+        | RuleKind::HasteAsThough => Procedure::Attack,
+        RuleKind::BlockRestriction
+        | RuleKind::BlockRequirement
+        | RuleKind::BlockCost
+        | RuleKind::BlockCapacity
+        | RuleKind::Evasion => Procedure::Block,
+        RuleKind::DamageAssignment => Procedure::Damage,
+        RuleKind::TargetingRule => Procedure::Targeting,
+        RuleKind::Skip => Procedure::Sequencing,
+        RuleKind::UntapRule => Procedure::Untap,
+        RuleKind::ManaRule => Procedure::Mana,
+        RuleKind::LifeRule => Procedure::Life,
+        RuleKind::DrawRule => Procedure::Draw,
+        RuleKind::ZoneRule => Procedure::Zone,
+        RuleKind::WinLoseRule | RuleKind::SbaRule => Procedure::StateBased,
+        RuleKind::StationSubstitute => Procedure::Station,
+    }
+}
+
 /// The result of pass B (CR 613.11): every rule effect in force, grouped by [`RuleKind`], each
 /// group in application order.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct RuleSet {
-    groups: BTreeMap<RuleKind, Vec<RuleEntry>>,
+    groups: BTreeMap<(Procedure, RuleKind), Vec<RuleEntry>>,
     /// The application position of each entry, across all kinds.
     position: BTreeMap<EffectId, usize>,
 }
@@ -100,7 +161,9 @@ impl RuleSet {
     /// The entries of `kind`, in application order; empty if none.
     #[must_use]
     pub fn entries(&self, kind: RuleKind) -> &[RuleEntry] {
-        self.groups.get(&kind).map_or(&[], Vec::as_slice)
+        self.groups
+            .get(&(procedure(kind), kind))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// The entries of `kind` that modify the rules for `player`, in application order.
@@ -132,11 +195,12 @@ impl RuleSet {
                 .find(|e| e.action() == Some(action))
                 .map(|e| e.id)
         };
-        // CR 101.2: the "can't" effect takes precedence.
+        let allowed = matching(permission);
+        // CR 101.2: evaluate the prohibition last, overriding even a later permission.
         if let Some(by) = matching(RuleKind::Prohibition) {
             return Verdict::Prohibited { by };
         }
-        match matching(permission) {
+        match allowed {
             Some(by) => Verdict::Permitted { by },
             None => Verdict::NoEffect,
         }
@@ -273,9 +337,63 @@ pub fn build_rule_set(effects: &PostLayerEffects, env: &dyn PostLayerEnvironment
         let at = set.position.len();
         set.position.insert(id, at);
         set.groups
-            .entry(effect.modification.kind)
+            .entry((
+                procedure(effect.modification.kind),
+                effect.modification.kind,
+            ))
             .or_default()
             .push(entry);
     }
     set
+}
+
+/// REQ-DSL-013. Independent ownership expectations from SRS §14.4.3, including
+/// the non-combat procedures not repeated in the abbreviated §14.6 table.
+#[test]
+fn req_dsl_013_unique_procedure_for_every_rule_kind() {
+    use Procedure::*;
+    let mut expected = BTreeMap::new();
+    for (owner, names) in [
+        (Cost, "COST_INCREASE COST_REDUCTION COST_MINIMUM COST_SET"),
+        (Announcement, "ALT_COST_GRANT ADDITIONAL_COST_REQUIRE"),
+        (Payment, "PAYMENT_METHOD"),
+        (
+            Priority,
+            "CAST_PERMISSION PLAY_PERMISSION TIMING_PERMISSION PROHIBITION ADDITIONAL_LAND_PLAY",
+        ),
+        (Cleanup, "MAX_HAND_SIZE"),
+        (
+            Attack,
+            "ATTACK_RESTRICTION ATTACK_REQUIREMENT ATTACK_COST HASTE_AS_THOUGH ATTACK_AS_THOUGH",
+        ),
+        (
+            Block,
+            "BLOCK_RESTRICTION BLOCK_REQUIREMENT BLOCK_COST BLOCK_CAPACITY EVASION",
+        ),
+        (Damage, "DAMAGE_ASSIGNMENT"),
+        (Targeting, "TARGETING_RULE"),
+        (Sequencing, "SKIP"),
+        (Untap, "UNTAP_RULE"),
+        (Mana, "MANA_RULE"),
+        (Life, "LIFE_RULE"),
+        (Draw, "DRAW_RULE"),
+        (Zone, "ZONE_RULE"),
+        (StateBased, "WIN_LOSE_RULE SBA_RULE"),
+        (Station, "STATION_SUBSTITUTE"),
+    ] {
+        for name in names.split_whitespace() {
+            assert!(
+                expected.insert(name, owner).is_none(),
+                "duplicate owner for {name}"
+            );
+        }
+    }
+    for &kind in RuleKind::ALL {
+        assert_eq!(
+            expected.remove(kind.as_str()),
+            Some(procedure(kind)),
+            "{kind:?}"
+        );
+    }
+    assert!(expected.is_empty(), "unknown kinds: {expected:?}");
 }

@@ -41,8 +41,8 @@
 //! - `card.name.eq("...")` and `card.name.eq_ignore_ascii_case("...")` (`.as_str() == "..."`
 //!   is covered by the first form).
 //!
-//! Not caught: names stored in a local alias first, comparisons built across lines (other than
-//! `match` arms), non-literal constants, byte strings, `matches!` split over lines, and
+//! Also checks multiline comparisons, method chains and matches, including raw literals.
+//! Not caught: names stored in a local alias first, non-literal constants, byte strings, and
 //! identifiers hidden by macros. Exempt: files under `crates/fineprint-core/src/support/`, and
 //! any line carrying the marker `// guard-allow: card-branch (<reason>)` with a non-empty
 //! reason (see [`ALLOW_MARKER`]).
@@ -92,10 +92,15 @@ pub const CARD_BRANCH_ALLOWED_PATHS: [&str; 1] = ["crates/fineprint-core/src/sup
 pub const ALLOW_MARKER: &str = "// guard-allow: card-branch (";
 
 /// Identifiers that denote card identity.
-const CARD_IDENTS: [&str; 6] = [
+const CARD_IDENTS: [&str; 11] = [
     "card_def_id",
     "cardDefId",
     "card_name",
+    "cardName",
+    "cardDefinitionId",
+    "card_definition_id",
+    "oracle_id",
+    "oracleId",
     "name",
     "def_id",
     "definition_id",
@@ -594,11 +599,28 @@ fn matches_macro_literal(line: &str) -> bool {
 
 /// `<card expr>.eq("...")` and `<card expr>.eq_ignore_ascii_case("...")`.
 fn eq_method_literal(line: &str) -> bool {
-    for pat in [".eq(", ".eq_ignore_ascii_case("] {
+    for pat in [
+        ".eq(",
+        ".eq_ignore_ascii_case(",
+        ".starts_with(",
+        ".ends_with(",
+        ".contains(",
+    ] {
         for (idx, _) in line.match_indices(pat) {
             let recv = back_operand(line.get(..idx).unwrap_or(""));
             let arg = line.get(idx + pat.len()..).unwrap_or("");
-            if has_card_ident(recv) && starts_with_literal(arg) {
+            // A bare `name` can be a wire-format validator, or a nested
+            // constructor. Require an identity receiver for substring tests.
+            let identity = if pat.starts_with(".eq") {
+                has_card_ident(recv)
+            } else {
+                recv.split(['.', '('])
+                    .take_while(|s| !s.contains(')'))
+                    .any(|word| {
+                        CARD_IDENTS.contains(&word) && (word != "name" || recv.contains(".name"))
+                    })
+            };
+            if identity && starts_with_literal(arg) {
                 return true;
             }
         }
@@ -665,6 +687,206 @@ fn allowed_by_marker(raw: &str) -> bool {
         .is_some_and(|reason| !reason.trim().is_empty())
 }
 
+/// The pass-B registry groups effects for all procedures. Only the readers below
+/// may select specific kinds (SRS §§14.4.3, 14.6). Macros produce, rather than
+/// consume, modifications. Inspection enumerates the entire registry.
+fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
+    match (path, function) {
+        ("layers/post/rules.rs", "procedure") => true,
+        ("layers/post/rules.rs", "query") | ("casting/announce.rs", "action_prohibitions") => {
+            kind == "Prohibition"
+        }
+        ("layers/post/rules.rs", "max_hand_size") => kind == "MaxHandSize",
+        ("layers/post/rules.rs", "land_plays_allowed") | ("actions/generate.rs", "check_land") => {
+            matches!(kind, "PlayPermission" | "AdditionalLandPlay")
+        }
+        ("actions/generate.rs", "check_cast") => {
+            matches!(kind, "Prohibition" | "CastPermission" | "TimingPermission")
+        }
+        ("actions/generate.rs", "check_activate" | "check_special_kind") => kind == "Prohibition",
+        ("layers/post/rules.rs", "cost_stages") => matches!(
+            kind,
+            "AltCostGrant"
+                | "AdditionalCostRequire"
+                | "CostIncrease"
+                | "CostReduction"
+                | "CostMinimum"
+                | "CostSet"
+        ),
+        ("casting/cost.rs", "increase") => kind == "CostIncrease",
+        ("casting/cost.rs", "reduction_symbols") => kind == "CostReduction",
+        ("casting/cost.rs", "apply_total_effect") => matches!(kind, "CostMinimum" | "CostSet"),
+        ("casting/announce.rs", "targeting_allows") | ("api/host/resolve.rs", "candidates") => {
+            kind == "TargetingRule"
+        }
+        ("combat/attack.rs", "new" | "restricted") => matches!(
+            kind,
+            "AttackAsThough"
+                | "AttackRestriction"
+                | "AttackRequirement"
+                | "AttackCost"
+                | "HasteAsThough"
+        ),
+        ("combat/block.rs", "new") => matches!(
+            kind,
+            "Evasion" | "BlockRestriction" | "BlockRequirement" | "BlockCost" | "BlockCapacity"
+        ),
+        ("api/host/combat.rs", "candidates") => kind == "HasteAsThough",
+        ("api/host/combat.rs", "banding_right" | "announce_bands") => kind == "DamageAssignment",
+        // Bind source and recipient metadata, without consulting a RuleSet.
+        ("api/host/combat.rs", "live_rules") => matches!(
+            kind,
+            "TargetingRule"
+                | "CastPermission"
+                | "PlayPermission"
+                | "TimingPermission"
+                | "AdditionalLandPlay"
+                | "MaxHandSize"
+                | "AltCostGrant"
+                | "PaymentMethod"
+                | "CostReduction"
+        ),
+        ("api/host/instructions.rs", "attachment_rules_allow") => kind == "SbaRule",
+        ("api/host/play.rs", "during_search") => kind == "CastPermission",
+        ("api/host/play.rs", "cast_candidates") | ("api/host/payments.rs", "cost_nodes") => {
+            kind == "AltCostGrant"
+        }
+        ("api/host/payments.rs", "keyword_cost_spec" | "additional_cost_bases") => {
+            matches!(kind, "AdditionalCostRequire" | "AltCostGrant")
+        }
+        ("api/inspect.rs", "rules") => kind == "ALL",
+        _ => false,
+    }
+}
+
+/// Scan tokens instead of physical lines so imports, qualified names and
+/// multiline accesses obey the same constraints. Do not treat fixture setup as
+/// a procedure. Reject imports that would hide a variant from this audit.
+fn query_violations(path: &str, lines: &[String]) -> Vec<Violation> {
+    let Some(module) = path.strip_prefix("crates/fineprint-core/src/") else {
+        return vec![];
+    };
+    if module.starts_with("keywords/")
+        || module.contains("tests/")
+        || module.ends_with("tests.rs")
+        || !lines.iter().any(|l| l.contains("RuleKind"))
+    {
+        return vec![];
+    }
+    let mut tokens = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let mut chars = line.char_indices().peekable();
+        while let Some((start, ch)) = chars.next() {
+            if ch.is_whitespace() {
+                continue;
+            }
+            if is_ident_char(ch) {
+                while chars.peek().is_some_and(|(_, c)| is_ident_char(*c)) {
+                    chars.next();
+                }
+            }
+            let end = chars.peek().map_or(line.len(), |(j, _)| *j);
+            tokens.push((&line[start..end], i + 1));
+        }
+    }
+    let token = |i| tokens.get(i).map_or("", |&(s, _)| s);
+    let mut out = Vec::new();
+    let mut function = "";
+    let mut imported = false;
+    let mut test_item = false;
+    let mut test_depth = 0usize;
+    for (i, &(s, line)) in tokens.iter().enumerate() {
+        if s == "#"
+            && token(i + 1) == "["
+            && (token(i + 2) == "test"
+                || (token(i + 2) == "cfg" && token(i + 3) == "(" && token(i + 4) == "test"))
+        {
+            test_item = true;
+        }
+        if test_item {
+            match s {
+                "{" => test_depth += 1,
+                "}" if test_depth > 0 => {
+                    test_depth -= 1;
+                    test_item = test_depth != 0;
+                }
+                ";" if test_depth == 0 => test_item = false,
+                _ => {}
+            }
+            continue;
+        }
+        match s {
+            "use" => imported = true,
+            ";" => imported = false,
+            "fn" => function = token(i + 1),
+            "RuleKind"
+                if token(i + 1) == "as"
+                    || (token(i + 1) == ":"
+                        && token(i + 2) == ":"
+                        && (imported || !allows_rule(module, function, token(i + 3)))) =>
+            {
+                out.push(violation(
+                    path,
+                    Some(line),
+                    format!(
+                        "unlisted rule access in {function}: RuleKind::{}",
+                        token(i + 3)
+                    ),
+                ));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Join expression continuations, retaining the first source line for diagnostics.
+/// Avoid crossing statement boundaries or combining unrelated physical lines.
+fn join_card_expressions(lines: &mut [String]) {
+    let mut start: Option<usize> = None;
+    for i in 0..lines.len() {
+        let current = lines[i].trim();
+        if current.is_empty() {
+            continue;
+        }
+        if let Some(j) = start {
+            let previous: &str = lines[j].trim_end();
+            let continues = [
+                "==",
+                "!=",
+                ".",
+                ".eq(",
+                ".eq_ignore_ascii_case(",
+                "matches!(",
+                "matches! (",
+                "match",
+                "=",
+                ",",
+            ]
+            .iter()
+            .any(|s| previous.ends_with(s))
+                || current.starts_with('.')
+                || current.starts_with("==")
+                || current.starts_with("!=");
+            if continues
+                && (has_card_ident(previous)
+                    || has_card_ident(current)
+                    || previous.contains("matches!")
+                    || ends_with_literal(previous))
+            {
+                let next = std::mem::take(&mut lines[i]);
+                lines[j].truncate(lines[j].trim_end().len());
+                if !lines[j].ends_with('.') && !next.trim_start().starts_with('.') {
+                    lines[j].push(' ');
+                }
+                lines[j].push_str(next.trim_start());
+                continue;
+            }
+        }
+        start = Some(i);
+    }
+}
+
 /// REQ-DSL-013, REQ-ARCH-001: report card-specific branches in `fineprint-core` sources.
 pub fn check_card_branch(path: &str, content: &str) -> Vec<Violation> {
     if !path.starts_with(CARD_BRANCH_ROOT)
@@ -675,9 +897,10 @@ pub fn check_card_branch(path: &str, content: &str) -> Vec<Violation> {
     {
         return Vec::new();
     }
-    let code = lex_lines(content);
+    let mut code = lex_lines(content);
+    let mut out = query_violations(path, &code);
+    join_card_expressions(&mut code);
     let raw: Vec<&str> = content.split('\n').collect();
-    let mut out = Vec::new();
     for (i, line) in code.iter().enumerate() {
         let hit = compares_literal(line)
             || matches_macro_literal(line)
@@ -1052,6 +1275,45 @@ mod tests {
 
     fn branch(src: &str) -> usize {
         check_card_branch("crates/fineprint-core/src/x.rs", src).len()
+    }
+
+    #[test]
+    fn req_dsl_013_multiline_identity_branches() {
+        for source in [
+            "if def.card_def_id\n    ==\n  \"test.a\" {}",
+            "if \"test.a\" !=\n    card.cardName {}",
+            "if matches!(\ncard.oracle_id,\n\"test.a\"\n) {}",
+            "if card.name\n.starts_with(\"test.a\") {}",
+            "if card.card_definition_id.ends_with(\"test.a\") {}",
+            "if card.card_name.contains(\"test.a\") {}",
+            "if card.cardDefinitionId\n .eq(\n\"test.a\") {}",
+        ] {
+            assert_eq!(branch(source), 1, "{source}");
+        }
+        assert_eq!(branch("if card.name\n == other.name {}"), 0);
+    }
+
+    #[test]
+    fn req_dsl_013_wrong_query_fails_even_in_an_allowed_module() {
+        let path = "crates/fineprint-core/src/combat/attack.rs";
+        for src in [
+            "fn new() { rules.entries(RuleKind::BlockCost); }",
+            "fn new() { rules.applying(RuleKind\n ::\n DamageAssignment, player); }",
+            "use fineprint_dsl::ability::RuleKind::{AttackCost};",
+            "use fineprint_dsl::ability::RuleKind as K;",
+            "fn unknown() { rules.entries(RuleKind::AttackCost); }",
+        ] {
+            assert_eq!(check_card_branch(path, src).len(), 1, "{src}");
+        }
+        let allowed = "fn new() { rules.entries(RuleKind::AttackCost); }";
+        assert!(check_card_branch(path, allowed).is_empty());
+        assert_eq!(branch(allowed), 1);
+        assert_eq!(
+            branch(
+                "// RuleKind::BlockCost\n#[cfg(test)] mod test { fn f() { let k=RuleKind::BlockCost; } }"
+            ),
+            0
+        );
     }
 
     /// REQ-DSL-013, REQ-ARCH-001: card-branch violations.
