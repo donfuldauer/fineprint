@@ -471,3 +471,61 @@ fn req_cast_001_spend_restrictions_and_prohibitions() {
     let stack = w.put_on_stack(&req);
     assert!(unit.allowed_for(&w.purpose(P, stack)));
 }
+
+/// REQ-DSL-014. The selected modes determine their mandatory costs while
+/// an independent kicker keeps the first optional payment slot.
+#[test]
+fn req_cast_001_automatic_mode_payments() {
+    use crate::casting::{CastState, ManaPart, Proposal};
+    use fineprint_dsl::ability::{AbilityAST, AbilityBase, KeywordInstanceAST};
+    for (keyword_id, printed_max, max, modes, times) in [
+        ("ENTWINE", 1, 3, 3, 1),
+        ("ESCALATE", 3, 3, 3, 2),
+        ("SPREE", 3, 3, 2, 2),
+        ("TIERED", 3, 1, 1, 1),
+    ] {
+        let (mut w, _) = world(1, 1);
+        let req = spell(&mut w, "{0}");
+        let cost = json!([{"cost":"PAY_MANA","mana":"{1}"}]);
+        let per_mode = matches!(keyword_id, "SPREE" | "TIERED");
+        let mut mode = KeywordInstanceAST::new(AbilityBase::new("modal"), keyword_id);
+        if !per_mode {
+            mode.params = Some(BTreeMap::from([("cost".into(), cost.clone())]));
+        }
+        let mut kicker = KeywordInstanceAST::new(AbilityBase::new("extra"), "KICKER");
+        kicker.params = Some(BTreeMap::from([("cost".into(), cost.clone())]));
+        let entries: Vec<_> = (0..3)
+            .map(|i| {
+                let mut m = json!({"id":format!("mode{i}"),"effect":[]});
+                if per_mode {
+                    m["cost"] = cost.clone();
+                }
+                m
+            })
+            .collect();
+        face(&mut w, req.object).abilities = vec![
+            AbilityAST::Keyword(mode),
+            AbilityAST::Keyword(kicker),
+            serde_json::from_value(json!({"kind":"SPELL","abilityId":"m","effect":[],
+            "modes":{"min":1,"max":printed_max,"modes":entries}}))
+            .unwrap(),
+        ];
+        assert_eq!(w.mode_spec(&req).unwrap().max, max);
+        let mut p = Proposal {
+            modes: (0..modes).collect(),
+            ..Default::default()
+        };
+        assert_eq!(w.cost_spec(&req, &p.modes).additional_costs, ["KICKER"]);
+        assert_eq!(w.announced_bases(&req, &p).1.len(), times);
+        p.costs.additional.push(0);
+        assert_eq!(w.announced_bases(&req, &p).1.len(), times + 1);
+        let (_, additional) = w.chosen_costs(&req, &p);
+        assert_eq!(additional[0].keyword, "KICKER");
+        assert_eq!(additional[1].keyword, keyword_id);
+        assert_eq!(additional[1].times, times as u64);
+        if keyword_id == "ENTWINE" {
+            p.modes.pop();
+            assert_eq!(w.announced_bases(&req, &p).0.mana, ManaPart::Unpayable);
+        }
+    }
+}
