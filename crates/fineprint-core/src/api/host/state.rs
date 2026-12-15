@@ -577,15 +577,8 @@ impl World {
         };
         let mut action = KeywordInstanceAST::new(AbilityBase::new("look"), "SURVEIL");
         action.params = Some(BTreeMap::from([("n".into(), serde_json::json!(1))]));
-        let mut surveil = crate::keywords::expand_action(&action).map_err(err)?;
-        // With a single card there is no reordering choice. If not moved to
-        // the graveyard it stays on top (CR 701.25a).
-        if matches!(
-            surveil.last(),
-            Some(fineprint_dsl::effect::Instruction::PutOnTopOrBottom { .. })
-        ) {
-            surveil.pop();
-        }
+        // CR 701.25d: retain completion even when no ordering is needed.
+        let surveil = crate::keywords::expand_action(&action).map_err(err)?;
         let mut d = self
             .defs
             .get(&card)

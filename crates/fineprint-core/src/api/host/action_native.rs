@@ -518,6 +518,34 @@ impl World {
     ) -> Result<(), Interrupt> {
         use fineprint_dsl::effect::{Instruction, MemoryStore};
         use fineprint_dsl::expr::{ReferenceAST, ValueExpressionAST, Zone};
+        // CR 701.22d, 701.25d: the closing reorder completes the macro,
+        // including when every examined card has already moved. Detect only
+        // after all ordering choices succeed. Ordinary reorders are silent.
+        if let Instruction::PutOnTopOrBottom {
+            objects: ObjectSelectorAST::Filter(filter),
+            player,
+            ..
+        } = i
+            && let Some(fineprint_dsl::expr::PredicateAST::SameAs {
+                reference: ReferenceAST::Remembered { key },
+            }) = filter.predicate.as_deref()
+        {
+            use fineprint_dsl::ability::EventKind;
+            let kind = match key.as_str() {
+                "action.scry.looked" => EventKind::Scry,
+                "action.surveil.looked" => EventKind::Surveil,
+                _ => return effects::execute_zone_instruction(self, choices, ctx, i),
+            };
+            let viewers = interp::resolve_players(self, ctx, player)
+                .map_err(|e| failure(e.to_string()))?
+                .items;
+            effects::execute_zone_instruction(self, choices, ctx, i)?;
+            let events = viewers
+                .into_iter()
+                .map(|p| crate::triggers::TriggerEvent::new(vec![kind]).with_player(p))
+                .collect::<Vec<_>>();
+            return self.detect_events(&events);
+        }
         let (key, old, to) = match i {
             Instruction::Move {
                 objects: ObjectSelectorAST::Ref(ReferenceAST::Remembered { key }),
