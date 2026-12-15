@@ -207,7 +207,14 @@ body:has(.block-pick) .card-preview {
     font-size: 0.78rem;
     color: #bcecff;
   }
+  .block-jump > :is(span, button) {
+    position: relative;
+    z-index: 3;
+    background-color: #10201f;
+  }
   .block-jump span {
+    border-radius: 5px;
+    padding: 0.2rem 0.3rem;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
