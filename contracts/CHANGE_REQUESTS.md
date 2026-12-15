@@ -1027,3 +1027,17 @@ exchange, regeneration shields, nonlibrary searches, face-down pile shuffling,
 vote counts, amass subtype, dungeon quality and repeated connive. Old readers
 must reject rather than misinterpret unknown operations. Until adopted, partial
 fits should use existing expressible operations or report unsupported inputs.
+
+## CR-050 — Nested card copy casts and retained stack proposals (#334)
+
+REQ-CAST-003, REQ-DSL-015, REQ-CORE-006. Add an optional NativeHost
+procedure for native.copy.cast_copy_of_card version 1. Its objects selector
+identifies the cards to copy and withoutPaying selects the free casting
+procedure. The default host rejects unsupported invocations. Reuse the
+existing announcement, payment, replacement and replay procedures.
+
+Retain chosen modes, cost choices and division on stack entries through
+copy and retarget operations. Encode nonempty additional decision data
+in the canonical stack projection. Existing unmodified proposals keep
+their byte representation. The session envelope and answer types are
+unchanged. Consumers include the engine, native registry and replay checks.
