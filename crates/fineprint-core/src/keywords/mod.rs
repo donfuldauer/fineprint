@@ -105,6 +105,7 @@ pub use costs::{
     AdditionalPayment, COST_IDS, CostChoiceError, CostKind, check_cost_choice, cost_kind,
     paid_times, record_spell_history, register_costs, was_cast_with,
 };
+pub(crate) use costs::{escape_counters, gift_effect};
 pub use deferred::{DEFERRED_KEYWORDS, DeferredKeyword, deferred_keyword};
 pub use evergreen::{EVERGREEN_IDS, register_evergreen};
 pub use ext_a::{EXT_A_IDS, register_ext_a};
