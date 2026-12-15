@@ -31,9 +31,11 @@ npx --no-install playwright install --with-deps chromium firefox webkit
 npm test
 ```
 
-The native example runs a seeded bot game to completion for each registered format through the shared Rust binding. It records each final hash, decision count and outcome in `target/parity.json`. Playwright checks that the format picker matches the engine registry and that the built app reproduces every result in Chromium, Firefox and WebKit.
+`npm run parity` generates a separate synthetic test collection in the repository’s `target/client-matrix` directory. The native example runs a seed-42 bot game to completion for each registered format through the shared Rust binding. It records each final hash, decision count and outcome in `target/parity.json`. Playwright checks that the format picker matches the engine registry and that the built app reproduces every result in Chromium, Firefox and WebKit.
 
-The tests play a land and exercise concession from every private seat in each default table. They also play both seats against a bot in a duel, pass priority from two human seats during a bot’s turn in multiplayer, check that handoffs hide private information, and import malformed and valid databases. All demo definitions are synthetic.
+The browser starts Standard with the packaged demo, then imports `matrix.fpdb` and its matching `decks.json` through the collection picker for the remaining bot games. The native reference uses the same files. The test collection uses faster creatures to keep full-game checks practical. It stays outside the published app.
+
+All human interactions and file-validation tests use the packaged demo. The tests play a land and exercise concession from every private seat in each default table. They also play both seats against a bot in a duel, pass priority from two human seats during a bot’s turn in multiplayer, check that handoffs hide private information, and import malformed and valid databases. All demo definitions are synthetic.
 
 Choose Multiplayer for a free-for-all or select a Commander format. The
 packaged collection selects four seats and the matching deck lists. Change

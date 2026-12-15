@@ -3,9 +3,17 @@
 // https://mozilla.org/MPL/2.0/.
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+const matrix = resolve("../../target/client-matrix");
+// A failed generation must not leave a passing reference from a previous run.
+rmSync("target/parity.json", { force: true });
+execFileSync(
+  "cargo",
+  ["run", "--release", "--locked", "-p", "xtask", "--", "client-matrix"],
+  { cwd: resolve("../.."), stdio: "inherit" },
+);
 const output = execFileSync(
   "cargo",
   [
@@ -20,6 +28,7 @@ const output = execFileSync(
     "--",
     resolve("public/demo"),
     "--matrix",
+    matrix,
   ],
   { stderr: "inherit" },
 );

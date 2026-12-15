@@ -284,7 +284,7 @@ function display(value) {
 test("REQ-CORE-006 · each registered table completes at its native outcome", async ({page}) => {
   test.setTimeout(2_700_000);
   const { matrix, ...golden } = JSON.parse(readFileSync("target/parity.json", "utf8"));
-  expect(matrix.length).toBeGreaterThan(0);
+  expect(matrix.length).toBeGreaterThanOrEqual(18);
   await lobby(page);
   const formats = await page.getByLabel("Format").locator("option").allTextContents();
   expect(formats).toEqual(matrix.map(({mode}) => display(mode)));
@@ -294,13 +294,33 @@ test("REQ-CORE-006 · each registered table completes at its native outcome", as
   const initial = await page.getByLabel("Format").evaluate((el) => el.selectedIndex);
   expect(initial).toBeGreaterThanOrEqual(0);
   const first = matrix[initial];
+  expect(first.mode).toBe("standard");
   expect(first.game).toEqual(golden);
+  await expect(page.getByText("Demo collection", { exact: true })).toBeVisible();
   expect(golden.seed).toBe(42);
   for (const {mode, seats: count, game} of [first, ...matrix.filter((entry) => entry !== first)]) {
     await test.step(mode, async () => {
       const isDefault = mode === first.mode;
-      if (!isDefault)
+      expect(game.seed).toBe(42);
+      expect(game.decisions).toBeGreaterThan(0);
+      expect(game.result.winners.length).toBeGreaterThan(0);
+      expect(game.result.reason).toBeTruthy();
+      expect(game.hash).toMatch(/^0x[0-9a-f]{64}$/);
+      if (!isDefault) {
+        // New match normally retains the imported collection. Use the
+        // visible loader on the first switch or after any lobby reset.
+        const active = page.getByText("matrix.fpdb", { exact: true });
+        if (!(await active.isVisible())) {
+          await page.getByText("Import a collection").click();
+          const dir = "../../target/client-matrix/";
+          await page.getByLabel("Card database").setInputFiles(dir + "matrix.fpdb");
+          await page.getByLabel("Deck lists").setInputFiles(dir + "decks.json");
+          await page.getByRole("button", { name: "Load collection" }).click();
+        }
+        await expect(active).toBeVisible();
+        await expect(page.getByLabel("Format").locator("option")).toHaveText(formats);
         await page.getByLabel("Format").selectOption({ label: display(mode) });
+      }
       await expect(seats(page)).toHaveCount(count);
       await seats(page).first().getByRole("button", {name:"Bot"}).click();
       const seed = isDefault
@@ -326,6 +346,7 @@ test("REQ-CORE-006 · each registered table completes at its native outcome", as
       }
       await expect(terminal).toBeVisible({timeout: 420_000});
       await expect(terminal).toHaveText(game.hash);
+      await expect(page.locator(".events li").first()).toBeVisible();
       const names = game.result.winners.map((winner) => "Player " + winner);
       const verdict = names.length
         ? names.join(" & ") + (names.length > 1 ? " win" : " wins")
