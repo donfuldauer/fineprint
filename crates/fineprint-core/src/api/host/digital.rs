@@ -96,14 +96,32 @@ impl World {
             );
         }
     }
-    fn digital_base(&self, card: CardId) -> Result<CardDefinitionDSL, Interrupt> {
+    /// A sampled slot starts from its new definition, never the old
+    /// specialization, intensity, or perpetual edits of that physical card.
+    pub(in crate::api) fn prune_digital(&mut self, sampled: &std::collections::BTreeSet<CardId>) {
+        let digital = &mut self.play.digital;
+        let keep = |card: &CardId| self.defs.contains_key(card) && !sampled.contains(card);
+        for card in digital.edits.keys().filter(|c| !keep(c)) {
+            if let Some(id) = self.zones.object_of_card(*card) {
+                self.memories.clear_transient_choice(id, "intensity");
+            }
+        }
+        digital.base.retain(|card, _| keep(card));
+        digital.edits.retain(|card, _| keep(card));
+        digital.changed.retain(|card, _| keep(card));
+        digital.specialized.retain(keep);
+    }
+
+    pub(in crate::api) fn printed_card(&self, card: CardId) -> Option<&CardDefinitionDSL> {
         self.play
             .digital
             .base
             .get(&card)
             .or_else(|| self.defs.get(&card))
-            .cloned()
-            .ok_or_else(invalid)
+    }
+
+    fn digital_base(&self, card: CardId) -> Result<CardDefinitionDSL, Interrupt> {
+        self.printed_card(card).cloned().ok_or_else(invalid)
     }
     fn digital_edit(
         &mut self,
@@ -465,6 +483,38 @@ mod tests {
     }
 
     /// REQ-FMT-004, digital extension (docs/EXT-DIGITAL.md).
+    #[test]
+    fn req_api_004_digital_assignments() {
+        let (mut w, known_id) = world(1, 0);
+        let id = w.library(P2)[0];
+        let hidden = w.zones.object(id).unwrap().card;
+        let known = w.zones.object(known_id).unwrap().card;
+        for card in [hidden, known] {
+            w.digital_edit(card, |edit| edit.intensity = Some(3))
+                .unwrap();
+            w.play.digital.specialized.insert(card);
+        }
+        let mut replacement = w.defs[&hidden].clone();
+        replacement.card_def_id = "test.replacement".into();
+        Arc::make_mut(&mut w.defs).insert(hidden, replacement.clone());
+        w.prune_digital(&std::collections::BTreeSet::from([hidden]));
+        assert_eq!(w.digital_base(hidden).unwrap(), replacement);
+        assert!(w.memories.get(id).is_none());
+        assert!(
+            w.memories
+                .get(known_id)
+                .unwrap()
+                .choice("intensity")
+                .is_some()
+        );
+        let digital = &w.play.digital;
+        for card in [hidden, known] {
+            assert_eq!(digital.changed.contains_key(&card), card == known);
+            assert_eq!(digital.edits.contains_key(&card), card == known);
+            assert_eq!(digital.specialized.contains(&card), card == known);
+        }
+    }
+
     #[test]
     fn req_fmt_004_seek_keeps_order_and_gate() {
         let (mut w, source) = world(6, 0);

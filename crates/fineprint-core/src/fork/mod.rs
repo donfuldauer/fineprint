@@ -292,8 +292,19 @@ pub(crate) fn fork_with_control(
     ctx: &ForkContext,
     control: &crate::turn::PlayerControl,
 ) -> Result<ForkComponents, ForkError> {
+    fork_assignments(parent, request, ctx, control).map(|(child, _)| child)
+}
+
+/// Also return every slot whose physical identity was re-assigned, even
+/// when the replacement has the same printed name as the original.
+pub(crate) fn fork_assignments(
+    parent: &ForkComponents,
+    request: &ForkRequest,
+    ctx: &ForkContext,
+    control: &crate::turn::PlayerControl,
+) -> Result<(ForkComponents, std::collections::BTreeSet<CardId>), ForkError> {
     match request.determinize_for {
-        None => Ok(parent.clone()),
+        None => Ok((parent.clone(), std::collections::BTreeSet::new())),
         Some(viewer) => sample::determinize(parent, viewer, request.fork_salt, ctx, control),
     }
 }

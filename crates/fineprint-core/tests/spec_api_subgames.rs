@@ -15,6 +15,16 @@ use support::*;
 /// one parent at a time, with no concession leaking into the parent.
 #[test]
 fn req_zone_002_play_two_children_and_resume() {
+    nested(false);
+}
+
+/// REQ-API-004. A sampled child must also unwind both enclosing games.
+#[test]
+fn req_api_004_fork_two_children_and_resume() {
+    nested(true);
+}
+
+fn nested(fork: bool) {
     let mut engine = RulesEngine::new();
     let mut spell = def(GREEN_2_2);
     spell.card_def_id = "test.inner_spell".into();
@@ -44,6 +54,7 @@ fn req_zone_002_play_two_children_and_resume() {
     assert!(engine.create_match(cfg.clone(), 7).is_err());
     cfg.format.format_id = "subgame".into();
     cfg.format.starting_hand_size = 7;
+    cfg.format.deck_lists_open = fork;
     let mut id = start(&mut engine, cfg, 7);
     for depth in 1..=2 {
         let mut cast = false;
@@ -73,6 +84,19 @@ fn req_zone_002_play_two_children_and_resume() {
         let save = bytes(&engine, id);
         id = engine.deserialize_state(&save).unwrap();
         assert_eq!(pending(&engine, id).unwrap(), q);
+    }
+    if fork {
+        let viewer = pending(&engine, id).unwrap().chooser;
+        id = engine
+            .fork_match(
+                id,
+                fineprint_core::api::ForkOptions {
+                    determinize_for: Some(viewer),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        id = engine.deserialize_state(&bytes(&engine, id)).unwrap();
     }
     for remaining in [1, 0] {
         let q = pending(&engine, id).unwrap();

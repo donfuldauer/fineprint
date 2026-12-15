@@ -256,6 +256,17 @@ impl MemoryTable {
         Arc::make_mut(&mut self.memories).entry(id).or_default()
     }
 
+    /// Drop a transient digital choice without retaining an empty entry.
+    pub(crate) fn clear_transient_choice(&mut self, id: ObjectId, key: &str) {
+        let table = Arc::make_mut(&mut self.memories);
+        if let Some(memory) = table.get_mut(&id) {
+            memory.choices.remove(key);
+            if memory.is_empty() {
+                table.remove(&id);
+            }
+        }
+    }
+
     /// The number of objects with a Memory.
     #[must_use]
     pub fn len(&self) -> usize {

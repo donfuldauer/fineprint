@@ -39,7 +39,7 @@ pub(super) fn determinize(
     salt: u64,
     ctx: &ForkContext,
     control: &crate::turn::PlayerControl,
-) -> Result<ForkComponents, ForkError> {
+) -> Result<(ForkComponents, BTreeSet<CardId>), ForkError> {
     let mut players = parent.zones.players();
     players.sort_unstable();
     players.dedup();
@@ -81,7 +81,7 @@ pub(super) fn determinize(
         permute_library(&mut child, plan, &mut prng)?;
     }
     *child.game.prng_mut() = prng;
-    Ok(child)
+    Ok((child, hidden.slot_cards))
 }
 
 /// Step 1: the unknown slots and the identified counts. Reads `defs` of identified cards only.
@@ -102,13 +102,12 @@ fn classify(
         let Some(record) = parent.zones.object(id).copied() else {
             continue;
         };
-        let mut known = partner.is_some_and(|p| record.zone == ZoneId::Hand(p));
-        for &subject in subjects {
-            known |= parent
+        let known = partner.is_some_and(|p| record.zone == ZoneId::Hand(p))
+            || parent
                 .knowledge
-                .can_identify(&parent.zones, subject, id)
-                .map_err(internal)?;
-        }
+                .live_object_view(record, subjects, &parent.permanents)
+                .card
+                .is_some();
         let token = markers.is_token(record.card);
         if known {
             if token {

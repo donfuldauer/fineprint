@@ -911,3 +911,20 @@ fn req_api_004_teammate_hand_and_controlled_positions() {
         assert_eq!(w.c, before);
     }
 }
+
+/// REQ-API-004, REQ-CORE-004. Implicit battlefield knowledge follows control.
+#[test]
+fn req_api_004_face_down_control_change() {
+    let mut w = World::new(42, 2);
+    let id = w.add("hidden", P1, ZoneKind::Battlefield, true);
+    w.c.permanents.set_controller(id, P2, 0).unwrap();
+    let ctx = ForkContext::default();
+    let child = fork_components(&w.c, &det(P2, 0), &ctx).unwrap();
+    assert_eq!(def_id(&child, id), "test.fork_hidden");
+    assert!(matches!(
+        fork_components(&w.c, &det(P1, 0), &ctx),
+        Err(ForkError::MissingDeckList(_))
+    ));
+    w.c.knowledge.add_known(&w.c.zones, id, P1).unwrap();
+    assert!(fork_components(&w.c, &det(P1, 0), &ctx).is_ok());
+}
