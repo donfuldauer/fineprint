@@ -1530,7 +1530,7 @@ fn random_face(rng: &mut Pcg64Dxsm) -> CardFaceDSL {
 }
 
 fn random_definition(rng: &mut Pcg64Dxsm) -> CardDefinitionDSL {
-    let versions = ["1.0", "1.3", "1.0.7", "1.12.0"];
+    let versions = ["2.0", "2.3", "2.0.7", "2.12.0"];
     let mut legalities = BTreeMap::new();
     for _ in 0..below(rng, 5) {
         legalities.insert(
