@@ -92,7 +92,7 @@ const DEFAULT_LIFE: i64 = 20;
 
 fn live_format(setup: &Setup) -> Result<Option<crate::format::FormatConfig>, String> {
     if setup.format == "LIVE" {
-        return Ok(crate::format::preset("modern"));
+        return Ok(crate::format::preset("open-duel"));
     }
     let Some(id) = setup.format.strip_prefix("LIVE:") else {
         return Ok(None);
@@ -102,7 +102,7 @@ fn live_format(setup: &Setup) -> Result<Option<crate::format::FormatConfig>, Str
     if !(format.players.min..=format.players.max).contains(&count) {
         return Err("invalid seat count for live preset".into());
     }
-    if crate::format::thg::enabled(&format)
+    if crate::format::paired::enabled(&format)
         && setup.players.chunks_exact(2).any(|pair| {
             pair[0].life != pair[1].life
                 || pair[0].counters.get("poison") != pair[1].counters.get("poison")
@@ -1128,10 +1128,10 @@ impl StateHost {
                 }
             }
         }
-        if live.as_ref().is_some_and(|f| f.format_id == "archenemy") {
-            crate::format::thg::install_archenemy(&mut game);
-        } else if live.as_ref().is_some_and(crate::format::thg::enabled) {
-            crate::format::thg::install(&mut game);
+        if live.as_ref().is_some_and(|f| f.format_id == "raid-boss") {
+            crate::format::paired::install_raid_boss(&mut game);
+        } else if live.as_ref().is_some_and(crate::format::paired::enabled) {
+            crate::format::paired::install(&mut game);
         }
         let pid = |name: &str| -> Result<PlayerId, String> {
             player_ids
@@ -1686,7 +1686,7 @@ fn result(w: &World, order: &[PlayerId]) -> ObservedResult {
         || (remaining.len() == 2
             && order.iter().copied().any(|id| {
                 !lost(id)
-                    && crate::format::thg::partner(&w.game, id).is_some_and(|mate| !lost(mate))
+                    && crate::format::paired::partner(&w.game, id).is_some_and(|mate| !lost(mate))
             }))
     {
         "WON"
@@ -1956,13 +1956,13 @@ mod tests {
 
     // CR 701.52, 702.159. REQ-ING-010, REQ-TEST-001.
     #[test]
-    fn req_ing_010_attraction_placement_observes_trigger_without_priority() {
+    fn req_ing_010_venue_placement_observes_trigger_without_priority() {
         let mut def = CardDefinitionDSL::from_json(FLIER).unwrap();
-        def.layout = fineprint_dsl::card::LayoutBehavior::Attraction;
+        def.layout = fineprint_dsl::card::LayoutBehavior::Venue;
         def.card_def_id = "test.placement".into();
         let face = &mut def.faces[0];
         face.card_types = vec!["Artifact".into()];
-        face.subtypes = vec!["Attraction".into()];
+        face.subtypes = vec!["Venue".into()];
         face.power = None;
         face.toughness = None;
         face.abilities = vec![serde_json::from_value(json!({

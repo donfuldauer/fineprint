@@ -287,7 +287,7 @@ fn def(id: &str, layout: LayoutBehavior, faces: Vec<CardFaceDSL>) -> CardDefinit
         dsl_version: DSL_VERSION.to_owned(),
         definition_hash: String::new(),
         source: ProvenanceDSL {
-            oracle_text_hash: "0".repeat(64),
+            rules_text_hash: "0".repeat(64),
             origin: Origin::Parser,
             parser_version: None,
             override_source: None,
@@ -300,7 +300,7 @@ fn def(id: &str, layout: LayoutBehavior, faces: Vec<CardFaceDSL>) -> CardDefinit
         faces,
         meld_partner: None,
         color_identity: ColorBitmask::NONE,
-        commander_eligibility: None,
+        leader_eligibility: None,
         legalities: BTreeMap::new(),
         digital_only: false,
         related_tokens: None,

@@ -16,8 +16,8 @@ const POOLS: [OutsidePool; 5] = [
     OutsidePool::Sideboard,
     OutsidePool::Companion,
     OutsidePool::Lesson,
-    OutsidePool::AttractionDeck,
-    OutsidePool::ContraptionDeck,
+    OutsidePool::VenueDeck,
+    OutsidePool::DeviceDeck,
 ];
 
 // REQ-SBA-001, CR 704.5d, 704.5e: `cease_to_exist` removes the object from every zone, returns

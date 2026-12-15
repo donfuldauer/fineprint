@@ -11,20 +11,20 @@
 //! through [`BanListSource`] and [`CardCatalog`]; no card data lives in this crate.
 
 pub(crate) mod ante;
-pub mod archenemy;
-mod commander;
 pub mod community;
 pub(crate) mod digital_1;
 pub(crate) mod digital_2;
-pub mod ext_unset;
-pub mod planechase;
+pub mod ext_carnival;
+mod leader;
+pub(crate) mod persona_intrigue;
+pub mod raid_boss;
 pub mod subgames;
-pub(crate) mod vanguard_conspiracy;
-pub use commander::{brawl, commander};
+pub mod world_tour;
+pub use leader::{leader, short_leader};
 mod banlist;
 mod config;
+pub mod paired;
 mod presets;
-pub mod thg;
 mod validate;
 
 #[cfg(test)]
@@ -32,29 +32,29 @@ mod tests;
 
 pub use banlist::{BanList, BanListRef, BanListSource, CardCatalog, CardFacts};
 pub use config::{
-    CardPolicy, CommanderRules, DeckRules, DigitalExtensions, FirstTurnDrawRule, FormatConfig,
-    FormatConfigError, MulliganRule, MulliganRules, PlayerRules, PolicyAction, RULES_BASELINE,
+    CardPolicy, DeckRules, DigitalExtensions, FirstTurnDrawRule, FormatConfig, FormatConfigError,
+    LeaderRules, MulliganRule, MulliganRules, PlayerRules, PolicyAction, RULES_BASELINE,
     TimeoutPolicy,
 };
 /// Public client menu. PRESET_IDS remains the two-player constructed subset.
 pub const ALL_PRESET_IDS: &[&str] = &[
-    "standard",
-    "pioneer",
-    "modern",
-    "legacy",
-    "vintage",
+    "core-duel",
+    "frontier-duel",
+    "open-duel",
+    "heritage-duel",
+    "archive-duel",
     "digital",
     "multiplayer",
-    "commander",
-    "brawl",
-    "oathbreaker",
-    "two-headed-giant",
-    "unset",
-    "planechase",
+    "leader",
+    "short-leader",
+    "spell-leader",
+    "paired-teams",
+    "carnival",
+    "world-tour",
     "subgame",
-    "archenemy",
-    "vanguard",
-    "conspiracy",
+    "raid-boss",
+    "persona",
+    "intrigue",
     "ante",
 ];
 

@@ -120,8 +120,8 @@ fn req_cast_001_select_symbols_and_mode_costs() {
             panic!("resolved symbols")
         };
         assert_eq!(mana.to_mana_cost().unwrap().to_string(), expect);
-        assert_eq!(base.phyrexian_life, life);
-        assert_eq!(extra[0].phyrexian_life, if life == 0 { 0 } else { 2 });
+        assert_eq!(base.life_payment, life);
+        assert_eq!(extra[0].life_payment, if life == 0 { 0 } else { 2 });
         assert!(matches!(extra[0].mana,ManaPart::Payable(m) if m.generic==3));
     }
     prop.costs.symbol_options[0] = 3;
@@ -134,7 +134,7 @@ fn req_cast_001_select_symbols_and_mode_costs() {
 }
 
 #[test]
-fn req_api_002_phyrexian_life_limit() {
+fn req_api_002_life_payment_limit() {
     let (mut w, _) = world(1, 1);
     let req = spell(&mut w, "{W/P}{W/U/P}");
     for life in [1, 2, 3, 4, 5] {
@@ -145,7 +145,7 @@ fn req_api_002_phyrexian_life_limit() {
 }
 
 #[test]
-fn req_api_001_phyrexian_payment_replay() {
+fn req_api_001_life_paid_payment_replay() {
     use crate::api::{
         IRulesEngine, PlayerAction, RulesEngine,
         test_support::{config, defs, scripted},
@@ -210,7 +210,7 @@ fn req_api_001_phyrexian_payment_replay() {
             return;
         }
     }
-    panic!("no Phyrexian payment offered");
+    panic!("no LifePaid payment offered");
 }
 
 fn main_phase(w: &mut World) {
@@ -583,7 +583,7 @@ fn req_cast_001_preview_shared_nonmana_resources() {
         w.mana_pool_mut(P).empty();
     }
 }
-/// REQ-CAST-001, REQ-CORE-005. An optional Phyrexian payment charges
+/// REQ-CAST-001, REQ-CORE-005. An optional LifePaid payment charges
 /// its chooser atomically and can be declined by either seat.
 #[test]
 fn req_cast_001_optional_life_both_seats() {
@@ -591,7 +591,7 @@ fn req_cast_001_optional_life_both_seats() {
     use crate::choice::{ChoiceSession, Status};
     let (w, id) = world(1, 0);
     let mut basis = CostBasis::free(vec![]);
-    basis.phyrexian_life = 2;
+    basis.life_payment = 2;
     let cost =
         determine_total_cost(&basis, &[], &crate::layers::CostStages::default(), &[]).unwrap();
     for player in [P, PlayerId::new(2)] {

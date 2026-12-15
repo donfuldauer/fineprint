@@ -1009,7 +1009,8 @@ fn deserialize_rejects_each_invalid_case() {
     corrupt(&|w| w.format_version = 0);
     // Version 1 (no layer members) is not read (CR-005).
     corrupt(&|w| w.format_version = 1);
-    corrupt(&|w| w.format_version = 3);
+    corrupt(&|w| w.format_version = 2);
+    corrupt(&|w| w.format_version = 4);
     corrupt(&|w| w.format_version = u32::MAX);
     corrupt(&|w| w.prng_algorithm = "PCG64".into());
     corrupt(&|w| w.prng_algorithm = String::new());

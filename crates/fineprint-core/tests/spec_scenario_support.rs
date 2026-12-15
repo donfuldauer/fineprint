@@ -17,18 +17,18 @@ use fineprint_core::scenario::*;
 use serde_json::{Value, json};
 
 /// Library hash of `test.vanilla_green_2_2` (copied from tests/fixtures/cards/).
-pub const GREEN_2_2_HASH: &str = "e8744f6f3091b0523468ddb9b545c8a7213bdc9828ed949e50d7ea6450b2ffa4";
+pub const GREEN_2_2_HASH: &str = "6033481311b12e0eede2e8f88e6628e396bf802579030d7b2958bedc5e328fd3";
 /// Library hash of `test.vanilla_white_1_1`.
-pub const WHITE_1_1_HASH: &str = "168ce6ad9b4766080ac7d9c8f678a991278faabc2ee1e4927880e05c3637dece";
+pub const WHITE_1_1_HASH: &str = "49e2c1eed7d8b1ebca4521cb7dc276d9bc5d887f4b9d5f4f4d670387af890fb6";
 /// Library hash of `test.flier_2_2`.
-pub const FLIER_2_2_HASH: &str = "fd2d5eeeeb17df2cfc75df291119a8c5aeeabc8fc565a711c8f8d7dbf1b1c24e";
+pub const FLIER_2_2_HASH: &str = "f1fe65447747defe75b447954cd8b5cc4e1ab363bc80c46b4ee47c1de099c1d4";
 /// Library hash of `test.mana_land_green`.
 pub const LAND_GREEN_HASH: &str =
-    "692b72ae1971efed1a372a4ee5d8897bd83df00c738a12496efa979dd7ba179f";
+    "6fe3d773e2e48b07473f57bd2d125ce02ecbec85780f335e8bdaa6bd7a5ba4d6";
 /// Library hash of `test.aura_plus_2_2`.
-pub const AURA_2_2_HASH: &str = "e570d8b755bd5286bca5e525cd01fd67fd6bb276cffa57de86c648a4fbb39e46";
+pub const AURA_2_2_HASH: &str = "68bbdfe10056fc0de8b847fff18e546feab3f329d57255292718898a67b84a1c";
 /// Library hash of `test.draw_two`.
-pub const DRAW_TWO_HASH: &str = "2de8baeed4d632a5c76d70d79b199cd1a29d97f128e1ca463f1dbea8614e134a";
+pub const DRAW_TWO_HASH: &str = "24095e18ed88ff85d6c0030a004271ac768819a9d09da24816f0d07579874f88";
 
 /// Deterministic xorshift64 (constant seeds only; no clock, no `rand`).
 pub struct Rng(pub u64);

@@ -16,7 +16,7 @@ fn options(symbol: ManaSymbol, reduction: bool) -> Vec<(SymbolChoice, String)> {
     use SymbolChoice::*;
     let life = (Life, "Pay 2 life".to_owned());
     let mut choices = match symbol {
-        Hybrid(a, b) | HybridPhyrexian(a, b) => vec![
+        Hybrid(a, b) | HybridLifePaid(a, b) => vec![
             (First, Colored(a).to_string()),
             (Second, Colored(b).to_string()),
         ],
@@ -28,10 +28,10 @@ fn options(symbol: ManaSymbol, reduction: bool) -> Vec<(SymbolChoice, String)> {
             (First, Colorless.to_string()),
             (Second, Colored(c).to_string()),
         ],
-        Phyrexian(c) if !reduction => vec![(First, Colored(c).to_string()), life.clone()],
+        LifePaid(c) if !reduction => vec![(First, Colored(c).to_string()), life.clone()],
         _ => vec![],
     };
-    if !reduction && matches!(symbol, HybridPhyrexian(..)) {
+    if !reduction && matches!(symbol, HybridLifePaid(..)) {
         choices.push(life);
     }
     choices
@@ -69,12 +69,12 @@ pub(super) fn mode_label(nodes: &[CostAST]) -> String {
 fn unpayable() -> CostBasis {
     CostBasis {
         mana: ManaPart::Unpayable,
-        phyrexian_life: 0,
+        life_payment: 0,
         other: vec![],
     }
 }
 
-// Consume exactly one answer per hybrid or Phyrexian symbol, across every
+// Consume exactly one answer per hybrid or LifePaid symbol, across every
 // PayMana node. A mana-less alternative never swallows the first additional cost.
 pub(super) fn bases(
     nodes: Vec<CostAST>,

@@ -74,11 +74,11 @@ fn scripted_deck(defs: &[CardDefinitionDSL]) -> Result<(DeckSubmission, u32), Re
             d.layout,
             L::Token
                 | L::DfcToken
-                | L::Attraction
+                | L::Venue
                 | L::Planar
                 | L::Scheme
-                | L::Vanguard
-                | L::Conspiracy
+                | L::Persona
+                | L::Intrigue
                 | L::Dungeon
         )
     });
@@ -105,7 +105,7 @@ fn scripted_deck(defs: &[CardDefinitionDSL]) -> Result<(DeckSubmission, u32), Re
 
 /// The scripted format (see the module documentation).
 fn scripted_format(max_copies: u32) -> Result<FormatConfig, ReplayError> {
-    let mut format = preset("standard").ok_or_else(|| {
+    let mut format = preset("core-duel").ok_or_else(|| {
         ReplayError::Api(ApiError::Internal(
             "the standard preset is missing".to_owned(),
         ))

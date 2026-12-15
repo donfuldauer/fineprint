@@ -157,7 +157,7 @@ impl World {
     ) -> Result<(), Interrupt> {
         if !self
             .format
-            .commander
+            .leader
             .as_ref()
             .is_some_and(|f| f.remove_perpetual_on_command_zone)
         {
@@ -743,14 +743,14 @@ Ok::<(),Interrupt>(())
 
     // REQ-FMT-004. EXT-DIGITAL 1.0. A stale static must expire on return from the stack.
     #[test]
-    fn req_fmt_004_clear_stack_commander_statics() {
+    fn req_fmt_004_clear_stack_leader_statics() {
         use crate::choice::{ChoiceSession, Status};
         use crate::layers::{Affected, ContinuousEffect, EffectOrigin, LayerModification};
         use fineprint_dsl::ability::Layer;
         let (mut w, id) = world(0, 0);
-        let mut format = crate::format::commander();
+        let mut format = crate::format::leader();
         format
-            .commander
+            .leader
             .as_mut()
             .unwrap()
             .remove_perpetual_on_command_zone = true;

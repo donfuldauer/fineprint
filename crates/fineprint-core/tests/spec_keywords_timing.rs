@@ -116,8 +116,8 @@ fn equip_abilities(params: &[Value]) -> (World, Vec<ActivatedAbilityAST>) {
         Obj::creature(2, KP1, 2, 2).color("green"),
         Obj::creature(3, KP2, 2, 2).color("red"),
         Obj::thing(4, KP1, &["Artifact"]),
-        Obj::thing(5, KP1, &["Planeswalker"]),
-        Obj::thing(6, KP2, &["Planeswalker"]),
+        Obj::thing(5, KP1, &["Luminary"]),
+        Obj::thing(6, KP2, &["Luminary"]),
     ]);
     let acts: Vec<ActivatedAbilityAST> = w.exp(EQ).activated().into_iter().cloned().collect();
     (w, acts)
@@ -203,13 +203,13 @@ fn equip_restriction_narrows_targets() {
     assert!(w.exp(EQ).replacements().is_empty());
 }
 
-/// REQ-DSL-014 (CR 702.6e): "Equip planeswalker" targets a planeswalker you control instead.
+/// REQ-DSL-014 (CR 702.6e): "Equip luminary" targets a luminary you control instead.
 #[test]
-fn equip_planeswalker_variant() {
+fn equip_luminary_variant() {
     // CR 702.6e
     let (w, acts) = equip_abilities(&[json!({
         "cost": [mana_cost("{1}")],
-        "planeswalker": true,
+        "luminary": true,
     })]);
     assert_eq!(acts.len(), 1);
     assert_eq!(equip_targets(&w, &acts[0]), vec![5]);

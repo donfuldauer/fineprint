@@ -266,9 +266,9 @@ fn mv_202_3f_hybrid() {
     assert_eq!(plain_mv(Some(&cost("{2/B}{2/B}{2/B}")), OFF), 6);
 }
 
-// REQ-OBJ-001, CR 202.3g: Phyrexian symbols contribute 1 each.
+// REQ-OBJ-001, CR 202.3g: LifePaid symbols contribute 1 each.
 #[test]
-fn mv_202_3g_phyrexian() {
+fn mv_202_3g_life_paid() {
     assert_eq!(plain_mv(Some(&cost("{1}{W/P}{W/P}")), OFF), 3);
     assert_eq!(plain_mv(Some(&cost("{W/U/P}")), OFF), 1);
 }
@@ -293,8 +293,8 @@ fn symbol_mana_value_every_variant() {
         (ManaSymbol::Snow, 1, 1),
         (ManaSymbol::Hybrid(Color::White, Color::Blue), 1, 1),
         (ManaSymbol::GenericHybrid(2, Color::Black), 2, 2),
-        (ManaSymbol::Phyrexian(Color::Green), 1, 1),
-        (ManaSymbol::HybridPhyrexian(Color::White, Color::Blue), 1, 1),
+        (ManaSymbol::LifePaid(Color::Green), 1, 1),
+        (ManaSymbol::HybridLifePaid(Color::White, Color::Blue), 1, 1),
         (ManaSymbol::Variable(Variable::X), 0, 7),
         (ManaSymbol::Variable(Variable::Y), 0, 8),
         (ManaSymbol::Variable(Variable::Z), 0, 9),
@@ -578,18 +578,18 @@ fn validate_any_supertype_any_card_type() {
         assert!(v.is_supertype(st));
     }
     for ct in [
-        "Artifact", "Creature", "Instant", "Land", "Scheme", "Vanguard",
+        "Artifact", "Creature", "Instant", "Land", "Scheme", "Persona",
     ] {
         assert_eq!(validate_types(&supertypes, &[ct], &[], v), Ok(()), "{ct}");
     }
 }
 
-// REQ-OBJ-001, CR 205.3r: phenomenon, scheme, vanguard and conspiracy have no subtypes.
+// REQ-OBJ-001, CR 205.3r: phenomenon, scheme, persona and intrigue have no subtypes.
 #[test]
 fn validate_no_subtype_card_types() {
     let v = vocab();
     let creature_sub = first_subtype("Creature");
-    for ct in ["Phenomenon", "Scheme", "Vanguard", "Conspiracy"] {
+    for ct in ["Phenomenon", "Scheme", "Persona", "Intrigue"] {
         assert_eq!(v.subtypes_of(ct).count(), 0, "{ct}");
         assert_eq!(
             validate_types(&[], &[ct], &[&creature_sub], v),

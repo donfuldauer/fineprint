@@ -10,13 +10,13 @@ use fineprint_dsl::card::LayoutBehavior;
 #[must_use]
 pub fn preset() -> FormatConfig {
     let mut f = super::multiplayer();
-    f.format_id = "planechase".into();
+    f.format_id = "world-tour".into();
     f.players.min = 2;
     f
 }
 
 pub(crate) fn enabled(f: &FormatConfig) -> bool {
-    f.format_id == "planechase"
+    f.format_id == "world-tour"
 }
 
 // CR 901.3 and 904.3. Validate printed names, including distinct IDs sharing a name.

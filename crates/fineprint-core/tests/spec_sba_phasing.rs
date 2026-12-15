@@ -207,12 +207,12 @@ fn req_sba_001_phasing_704_5h_check_keeps_flag() {
     assert_died(&r, a);
 }
 
-// REQ-SBA-001, CR 704.5i, 702.26b, 702.26d: a phased-out planeswalker with no loyalty counters
+// REQ-SBA-001, CR 704.5i, 702.26b, 702.26d: a phased-out luminary with no loyalty counters
 // has no finding and stays; phased in, 704.5i moves it to the graveyard.
 #[test]
 fn req_sba_001_phasing_704_5i_ignored_while_phased_out() {
     let mut s = Sim::new();
-    let w = s.walker(P1, 0);
+    let w = s.luminary(P1, 0);
     phase(&mut s, w, true);
     assert_eq!(s.check(), vec![]);
     let r = assert_idle_pass(&s, w);

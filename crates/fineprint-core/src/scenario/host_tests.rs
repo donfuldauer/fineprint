@@ -23,8 +23,8 @@ const AURA_JSON: &[u8] =
 const LAND_JSON: &[u8] =
     include_bytes!("../../../../tests/fixtures/cards/lands/mana_land_white.json");
 
-const AURA_HASH: &str = "e570d8b755bd5286bca5e525cd01fd67fd6bb276cffa57de86c648a4fbb39e46";
-const LAND_HASH: &str = "4098288176ff2a03f9b8042bba16b59e3fdf590fa4a2a37198d7b2c73458a4f6";
+const AURA_HASH: &str = "68bbdfe10056fc0de8b847fff18e546feab3f329d57255292718898a67b84a1c";
+const LAND_HASH: &str = "508c2e9f09cac9f82e992f58c0e0225e1d01e0e240046f5449cc70c5b6dece50";
 
 /// A host with the five library cards these tests use.
 pub(super) fn host() -> StateHost {
@@ -721,9 +721,9 @@ fn req_layer_001_static_charge_threshold_uses_candidate_counters() {
 
 /// REQ-TURN-002, REQ-SBA-001. A named live preset installs its team rules before priority.
 #[test]
-fn req_test_001_live_thg_setup() {
+fn req_test_001_live_paired_setup() {
     let mut s = sample_setup();
-    s.format = "LIVE:two-headed-giant".into();
+    s.format = "LIVE:paired-teams".into();
     assert!(build_err(&s).contains("seat count"));
     s.battlefield.clear();
     s.players = (1..=4)

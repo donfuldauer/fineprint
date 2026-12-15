@@ -378,7 +378,7 @@ fn req_dsl_006_event_kind_closed_set() {
         "ROLLED_DIE",
         "FLIPPED_COIN",
         "PLAYER_LOST",
-        "PLANESWALKED",
+        "TRAVELED",
         "SPECIAL_ACTION_TAKEN",
         "MUTATED",
     ];

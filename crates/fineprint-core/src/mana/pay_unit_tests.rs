@@ -642,7 +642,7 @@ fn locked(m: ManaComponent, life: u64, other: Vec<CostAST>) -> LockedCost {
     determine_total_cost(
         &CostBasis {
             mana: ManaPart::Payable(m),
-            phyrexian_life: life,
+            life_payment: life,
             other,
         },
         &[],
@@ -656,7 +656,7 @@ fn unpayable() -> LockedCost {
     determine_total_cost(
         &CostBasis {
             mana: ManaPart::Unpayable,
-            phyrexian_life: 0,
+            life_payment: 0,
             other: Vec::new(),
         },
         &[],

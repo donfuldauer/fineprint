@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-const MAGIC: &[u8] = b"FPDB\x01";
-/// Upper bound for v1 database input (bytes).
+const MAGIC: &[u8] = b"FPDB\x02";
+/// Upper bound for v2 database input (bytes).
 pub const MAX_DATABASE_BYTES: usize = 512 * 1024 * 1024;
 const MAX_CARDS: usize = 200_000;
 const MAX_ROW: usize = 4 * 1024 * 1024;
@@ -274,7 +274,7 @@ impl CompiledDatabase {
         &self.cards
     }
 
-    /// Build the unique v1 representation. The client may return a signature
+    /// Build the unique v2 representation. The client may return a signature
     /// over the 32-byte payload digest, or an empty vector for unsigned output.
     ///
     /// # Errors
@@ -396,7 +396,7 @@ impl CompiledDatabase {
             manifest.tests.clone(),
             manifest.stale.clone(),
         )?;
-        // Legacy FPDB v1 signed headers predate the native breakdown. Fill
+        // Signed headers can omit the native breakdown. Fill
         // only the missing extension, after verifying the original bytes.
         if manifest.coverage.native_usage.is_none() {
             manifest
@@ -441,7 +441,7 @@ impl Manifest {
                     card.support_status != SupportStatus::Partial
                         || hash.len() != 64
                         || !hash.bytes().all(|b| b.is_ascii_hexdigit())
-                        || *hash == card.source.oracle_text_hash
+                        || *hash == card.source.rules_text_hash
                 })
             {
                 return Err("inconsistent card evidence".into());
@@ -497,8 +497,8 @@ impl CompiledDatabase {
             if base.support_status == SupportStatus::Verified {
                 base.support_status = SupportStatus::AutoParsed;
                 evidence.push(CardOverride {
-                    oracle_id: id.clone(),
-                    oracle_text_hash: base.source.oracle_text_hash.clone(),
+                    source_id: id.clone(),
+                    rules_text_hash: base.source.rules_text_hash.clone(),
                     override_source: None,
                     change: Change::TestsOnly,
                     tests: self
@@ -519,8 +519,8 @@ impl CompiledDatabase {
             }
             if base.source.origin == Origin::ClientOverride {
                 overrides.push(CardOverride {
-                    oracle_id: id.clone(),
-                    oracle_text_hash: base.source.oracle_text_hash.clone(),
+                    source_id: id.clone(),
+                    rules_text_hash: base.source.rules_text_hash.clone(),
                     override_source: base.source.override_source.clone(),
                     change: Change::Definition(Box::new(card.clone())),
                     tests: Vec::new(),
@@ -530,7 +530,7 @@ impl CompiledDatabase {
                 base.source.origin = Origin::Parser;
                 base.source.override_source = None;
                 if let Some(current) = self.manifest.stale.get(id) {
-                    base.source.oracle_text_hash = current.clone();
+                    base.source.rules_text_hash = current.clone();
                 }
             } else if self.manifest.stale.contains_key(id) {
                 return Err(invalid("non-override marked stale"));
@@ -568,5 +568,29 @@ impl CompiledDatabase {
             }
         }
         Ok(staged)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn req_ing_014_database_rejects_incompatible_versions() {
+        let mut bytes = CompiledDatabase::encode(
+            &BTreeMap::new(),
+            &Printings::default(),
+            &BTreeMap::new(),
+            BTreeMap::new(),
+            |_| Ok(Vec::new()),
+        )
+        .unwrap();
+        assert_eq!(&bytes[..5], b"FPDB\x02");
+        CompiledDatabase::decode(&bytes).unwrap();
+        for incompatible in [1, 3] {
+            bytes[4] = incompatible;
+            assert!(matches!(CompiledDatabase::decode(&bytes),
+                Err(message) if message == "invalid database version or size"));
+        }
     }
 }

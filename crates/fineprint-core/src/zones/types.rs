@@ -280,10 +280,10 @@ pub enum OutsidePool {
     Companion,
     /// Lesson cards outside the game.
     Lesson,
-    /// The Attraction deck.
-    AttractionDeck,
-    /// The Contraption deck.
-    ContraptionDeck,
+    /// The Venue deck.
+    VenueDeck,
+    /// The Device deck.
+    DeviceDeck,
     /// A spellbook.
     Spellbook,
     /// Dungeon cards available to their owner for a venture (CR 701.49c).
@@ -297,8 +297,8 @@ impl OutsidePool {
             OutsidePool::Sideboard => 0,
             OutsidePool::Companion => 1,
             OutsidePool::Lesson => 2,
-            OutsidePool::AttractionDeck => 3,
-            OutsidePool::ContraptionDeck => 4,
+            OutsidePool::VenueDeck => 3,
+            OutsidePool::DeviceDeck => 4,
             OutsidePool::Spellbook => 5,
             OutsidePool::Dungeon => 6,
         }

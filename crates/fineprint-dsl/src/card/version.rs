@@ -7,10 +7,10 @@
 use std::fmt;
 
 /// The DSL version this engine writes.
-pub const DSL_VERSION: &str = "1.0";
+pub const DSL_VERSION: &str = "2.0";
 
 /// The only DSL major version this engine accepts.
-pub const DSL_MAJOR: u64 = 1;
+pub const DSL_MAJOR: u64 = 2;
 
 /// A parsed `dslVersion` (semantic version without pre-release or build suffix).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -574,7 +574,7 @@ impl World {
         let valid = match target {
             AttackTarget::Player(p) => defenders.contains(&p),
             AttackTarget::Permanent(o) => self
-                .planeswalkers()
+                .luminaries()
                 .into_iter()
                 .chain(self.battles())
                 .any(|(id, p)| id == o && defenders.contains(&p)),
@@ -734,7 +734,7 @@ mod tests {
                 &mut w,
                 source,
                 "NINJUTSU",
-                json!({"commander":command,"cost":{"cost":"PAY_MANA","mana":"{0}"}}),
+                json!({"leader":command,"cost":{"cost":"PAY_MANA","mana":"{0}"}}),
             );
             let target = AttackTarget::Player(P2);
             w.permanents

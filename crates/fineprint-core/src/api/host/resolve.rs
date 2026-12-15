@@ -571,8 +571,8 @@ impl World {
         // CR 702.6e: the as-though exception is scoped to this equip activation.
         if let CastKind::Ability{ability_id}=&req.kind && self.face(source).is_some_and(|f|f.abilities.iter().any(|a|matches!(a,
             AbilityAST::Keyword(k) if k.keyword=="EQUIP" && ability_id==&format!("{}.k0",k.base.ability_id)
-            && k.params.as_ref().and_then(|p|p.get("planeswalker")).and_then(serde_json::Value::as_bool)==Some(true)))){
-            self.play.equip_walkers.insert(id);
+            && k.params.as_ref().and_then(|p|p.get("luminary")).and_then(serde_json::Value::as_bool)==Some(true)))){
+            self.play.equip_luminaries.insert(id);
         }
         self.play
             .flip_snapshot
@@ -806,7 +806,7 @@ impl CastState for World {
         &self.play.rules
     }
     fn are_opponents(&self, a: PlayerId, b: PlayerId) -> bool {
-        !crate::format::thg::allied(&self.game, a, b)
+        !crate::format::paired::allied(&self.game, a, b)
     }
     fn target_controller(&self, t: ChoiceTarget) -> PlayerId {
         match t {
@@ -1177,9 +1177,9 @@ impl ResolveState for World {
             }
             return self.check_action();
         }
-        if self.play.equip_walkers.contains(&e.id) {
+        if self.play.equip_luminaries.contains(&e.id) {
             ctx.chosen.insert(
-                "equipPlaneswalker".into(),
+                "equipLuminary".into(),
                 crate::interp::ChosenValue::Number(1),
             );
         }
@@ -1283,7 +1283,7 @@ impl ResolveState for World {
         self.instruction(choices, &ctx, &e.instructions[index])
     }
     fn remove_ability(&mut self, id: ObjectId) {
-        self.play.equip_walkers.remove(&id);
+        self.play.equip_luminaries.remove(&id);
         self.pop_entry(id);
     }
     fn finish_spell(

@@ -135,12 +135,12 @@ fn has_type(view: &ObjectView, t: &str) -> bool {
     view.characteristics.card_types.contains(t)
 }
 
-/// Whether damage can be dealt to `id` now (CR 120.1a): a creature, planeswalker or battle on
+/// Whether damage can be dealt to `id` now (CR 120.1a): a creature, luminary or battle on
 /// the battlefield.
 fn damageable<H: EffectHost>(host: &H, id: ObjectId) -> bool {
     on_battlefield(host, id)
         && host.object(id).is_some_and(|v| {
-            has_type(&v, "Creature") || has_type(&v, "Planeswalker") || has_type(&v, "Battle")
+            has_type(&v, "Creature") || has_type(&v, "Luminary") || has_type(&v, "Battle")
         })
 }
 
@@ -194,7 +194,7 @@ fn subject_parts<H: EffectHost>(
 }
 
 /// The legal damage recipients a subject names (CR 120.1a; others are ignored, CR 101.3):
-/// players in APNAP order, then creatures, planeswalkers and battles ascending.
+/// players in APNAP order, then creatures, luminaries and battles ascending.
 fn damage_recipients<H: EffectHost>(
     host: &H,
     ctx: &EvalContext,

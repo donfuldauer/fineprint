@@ -1141,7 +1141,7 @@ pub trait EndTurnHost: HeartbeatHost {
     /// Whatever the host returns.
     fn exile_stack(&mut self) -> Result<(), Interrupt>;
 
-    /// CR 725.1d, CR 725.2d: "remove all creatures and planeswalkers from combat."
+    /// CR 725.1d, CR 725.2d: "remove all creatures and luminaries from combat."
     ///
     /// # Errors
     /// Whatever the host returns.

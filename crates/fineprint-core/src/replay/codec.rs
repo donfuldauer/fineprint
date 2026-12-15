@@ -4,7 +4,7 @@
 
 //! The `.fpreplay` codec (REQ-API-005, R12): MessagePack body + SHA-256 trailer.
 //!
-//! The shared answer schema uses the original replay v1 camelCase fields.
+//! The shared answer schema uses the replay v2 camelCase fields.
 
 use std::collections::BTreeMap;
 use std::io::Cursor;

@@ -1701,7 +1701,7 @@ fn expand_battle_cry(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 // CR 702.92
 // CR 702.92a
 /// LIVING WEAPON (CR 702.92): k0 TRIGGERED on `ENTERS` of SELF. Effect: `CREATE_TOKEN{inline:
-/// {"cardTypes":["Creature"],"subtypes":["Phyrexian","Germ"],"colors":["black"],"power":0,
+/// {"cardTypes":["Creature"],"subtypes":["LifePaid","Germ"],"colors":["black"],"power":0,
 /// "toughness":0}, count: 1, modifiers: {"rememberAs":"livingWeapon.germ"}, controller:
 /// CONTROLLER}` then `ATTACH{objects: SELF, to: {"ref":"REMEMBERED","key":
 /// "livingWeapon.germ"}}`.
@@ -1715,15 +1715,12 @@ const LIVING_WEAPON: KeywordMacro = KeywordMacro {
     expand: expand_living_weapon,
 };
 
-/// CR 702.92a: "create a 0/0 black Phyrexian Germ creature token, then attach this Equipment to
+/// CR 702.92a: "create a 0/0 black LifePaid Germ creature token, then attach this Equipment to
 /// it."
 fn expand_living_weapon(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let germ = TokenSource::Inline(BTreeMap::from([
         ("cardTypes".to_owned(), Value::from(vec!["Creature"])),
-        (
-            "subtypes".to_owned(),
-            Value::from(vec!["Phyrexian", "Germ"]),
-        ),
+        ("subtypes".to_owned(), Value::from(vec!["LifePaid", "Germ"])),
         ("colors".to_owned(), Value::from(vec!["black"])),
         ("power".to_owned(), Value::from(0)),
         ("toughness".to_owned(), Value::from(0)),

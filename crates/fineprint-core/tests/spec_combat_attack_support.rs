@@ -8,7 +8,7 @@
 //! #67 FP-065 brief only; nothing here reads the implementation.
 //!
 //! Each `spec_combat_attack*.rs` file includes this file with `#[path]`; on its own it is an
-//! empty test target. Nothing here is card data (R5): creatures, planeswalkers and battles are
+//! empty test target. Nothing here is card data (R5): creatures, luminaries and battles are
 //! plain synthetic ids, every label is `test.*`.
 //!
 //! Selector conventions of the test host (the brief leaves selectors to the host):
@@ -331,7 +331,7 @@ pub struct Host {
     pub players: Vec<PlayerId>,
     pub defenders: BTreeSet<PlayerId>,
     pub cands: Vec<Cand>,
-    /// `(planeswalker, controller)`.
+    /// `(luminary, controller)`.
     pub pws: Vec<(u64, u64)>,
     /// `(battle, protector)`.
     pub battles: Vec<(u64, u64)>,
@@ -464,7 +464,7 @@ impl AttackHost for Host {
         self.defenders.clone()
     }
 
-    fn planeswalkers(&self) -> Vec<(ObjectId, PlayerId)> {
+    fn luminaries(&self) -> Vec<(ObjectId, PlayerId)> {
         self.pws.iter().map(|&(o, p)| (oid(o), pid(p))).collect()
     }
 
@@ -803,8 +803,8 @@ impl AttackHost for Game {
         self.host.defending_players()
     }
 
-    fn planeswalkers(&self) -> Vec<(ObjectId, PlayerId)> {
-        self.host.planeswalkers()
+    fn luminaries(&self) -> Vec<(ObjectId, PlayerId)> {
+        self.host.luminaries()
     }
 
     fn battles(&self) -> Vec<(ObjectId, PlayerId)> {

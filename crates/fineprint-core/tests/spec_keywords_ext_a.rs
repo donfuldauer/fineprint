@@ -162,11 +162,11 @@ const TABLE: [Row; 25] = [
         kinds: &[K::S],
         redundant: false,
     },
-    // CR 702.49a, 702.49d: Ninjutsu [cost] and its commander variant (CR-073).
+    // CR 702.49a, 702.49d: Ninjutsu [cost] and its leader variant (CR-073).
     Row {
         id: "NINJUTSU",
         cr_ref: "702.49",
-        params: &[("cost", true), ("commander", false)],
+        params: &[("cost", true), ("leader", false)],
         kinds: &[K::A],
         redundant: false,
     },
@@ -347,8 +347,8 @@ fn valid_value(name: &str, variant: u8) -> Value {
         ("n", _) => json!(5),
         ("quality", 0) => quality_a(),
         ("quality", _) => quality_b(),
-        ("megamorph" | "commander", 0) => json!(true),
-        ("megamorph" | "commander", _) => json!(false),
+        ("megamorph" | "leader", 0) => json!(true),
+        ("megamorph" | "leader", _) => json!(false),
         ("ability", 0) => activated_a(),
         ("ability", _) => activated_b(),
         _ => panic!("no fixture for parameter {name}"),
@@ -377,7 +377,7 @@ fn wrong_values(param: &str) -> Vec<Value> {
             json!({"cost": "TEST_NOT_A_COST"}),
         ],
         "quality" => vec![json!(3), json!("IS_CREATURE"), Value::Null, json!(true)],
-        "commander" => vec![
+        "leader" => vec![
             json!("false"),
             json!("true"),
             json!(0),
@@ -888,7 +888,7 @@ fn check_params(id: &str) {
         let want_kind = match param {
             "n" => Some(ParamKind::Count),
             "cost" => Some(ParamKind::Cost),
-            "megamorph" | "commander" => Some(ParamKind::Flag),
+            "megamorph" | "leader" => Some(ParamKind::Flag),
             _ => None,
         };
         if let Some(k) = want_kind {
@@ -1343,15 +1343,15 @@ fn req_dsl_014_ninjutsu_semantics() {
     assert_carries_cost(id, &[]);
 }
 
-/// REQ-DSL-014 (CR 702.49a, 702.49d). Commander ninjutsu extends activation
+/// REQ-DSL-014 (CR 702.49a, 702.49d). Leader ninjutsu extends activation
 /// to the command zone while retaining the same costs and resolution.
 #[test]
-fn req_dsl_014_ninjutsu_commander_activation_zones() {
+fn req_dsl_014_ninjutsu_leader_activation_zones() {
     let id = "NINJUTSU";
     let ordinary = expand_req(id);
-    let flagged = |value: bool| expand_with(id, &[("cost", cost_a()), ("commander", json!(value))]);
+    let flagged = |value: bool| expand_with(id, &[("cost", cost_a()), ("leader", json!(value))]);
     assert_eq!(flagged(false), ordinary);
-    assert_carries_cost(id, &[("commander", json!(true))]);
+    assert_carries_cost(id, &[("leader", json!(true))]);
 
     let mut expected = ej(&ordinary);
     assert_eq!(kinds(&ordinary), [K::A]);

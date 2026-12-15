@@ -311,7 +311,7 @@ impl AttackHost for Attacks {
         [KP2].into_iter().collect()
     }
 
-    fn planeswalkers(&self) -> Vec<(ObjectId, PlayerId)> {
+    fn luminaries(&self) -> Vec<(ObjectId, PlayerId)> {
         Vec::new()
     }
 
@@ -709,27 +709,27 @@ fn trample_excess_goes_to_player() {
     assert_eq!(check_assignment(&h, &all_blocker), Ok(()));
 }
 
-/// REQ-DSL-014 (CR 702.19c): trample over planeswalkers attacking a planeswalker may assign the
-/// excess beyond the blocker's lethal damage and the planeswalker's loyalty to its controller;
+/// REQ-DSL-014 (CR 702.19c): trample over luminaries attacking a luminary may assign the
+/// excess beyond the blocker's lethal damage and the luminary's loyalty to its controller;
 /// plain trample may not.
 #[test]
-fn trample_over_planeswalkers_variant() {
+fn trample_over_luminaries_variant() {
     // CR 702.19c, CR 702.19b
-    let over = json!({"overPlaneswalkers": true});
+    let over = json!({"overLuminaries": true});
     let a = assign(1, &[(to_obj(10), 2), (to_obj(50), 2), (to_player(KP2), 2)]);
     let mk = |o: Obj| {
         let mut h = Fight::new(
             vec![
                 o,
                 Obj::creature(10, KP2, 2, 2),
-                Obj::thing(50, KP2, &["Planeswalker"]),
+                Obj::thing(50, KP2, &["Luminary"]),
             ],
             &[1],
             &[(1, &[10])],
         );
         h.attacked.insert(
             1,
-            Attacked::Planeswalker {
+            Attacked::Luminary {
                 id: oid(50),
                 loyalty: 2,
                 controller: KP2,
@@ -738,7 +738,7 @@ fn trample_over_planeswalkers_variant() {
         h
     };
     let h = mk(Obj::creature(1, KP1, 6, 6).kwp("TRAMPLE", over.clone()));
-    assert_eq!(h.w.facts(1).trample, Trample::OverPlaneswalkers);
+    assert_eq!(h.w.facts(1).trample, Trample::OverLuminaries);
     assert_eq!(check_assignment(&h, &a), Ok(()));
     let h = mk(Obj::creature(1, KP1, 6, 6).kw(&["TRAMPLE"]));
     assert!(
@@ -750,11 +750,11 @@ fn trample_over_planeswalkers_variant() {
     assert_eq!(r.len(), 1);
     assert_eq!(
         r[0].params.get("assignment"),
-        Some(&json!("TRAMPLE_OVER_PLANESWALKERS"))
+        Some(&json!("TRAMPLE_OVER_LUMINARIES"))
     );
 }
 
-/// REQ-DSL-014 (CR 702.19g): multiple instances of trample (or of trample over planeswalkers)
+/// REQ-DSL-014 (CR 702.19g): multiple instances of trample (or of trample over luminaries)
 /// are redundant.
 #[test]
 fn trample_multiple_instances_are_redundant() {
@@ -765,7 +765,7 @@ fn trample_multiple_instances_are_redundant() {
         .expand_all(&[inst("a1", "TRAMPLE", None), inst("a1", "TRAMPLE", None)])
         .expect("expands");
     assert_eq!(one, two);
-    let over = || inst("a1", "TRAMPLE", Some(json!({"overPlaneswalkers": true})));
+    let over = || inst("a1", "TRAMPLE", Some(json!({"overLuminaries": true})));
     assert_eq!(
         r.expand_all(&[over()]).expect("expands"),
         r.expand_all(&[over(), over()]).expect("expands")

@@ -66,13 +66,13 @@ impl CanonicalEncode for AttachTarget {
     }
 }
 
-/// What an attacking creature is attacking: a player, or a permanent (a planeswalker or a
+/// What an attacking creature is attacking: a player, or a permanent (a luminary or a
 /// battle, CR 506.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AttackTarget {
     /// Attacking this player.
     Player(PlayerId),
-    /// Attacking the permanent (planeswalker or battle) with this id.
+    /// Attacking the permanent (luminary or battle) with this id.
     Permanent(ObjectId),
 }
 
@@ -98,8 +98,8 @@ pub enum AttackState {
     /// Not an attacking creature.
     #[default]
     NotAttacking,
-    /// An attacking creature. `None` is an attacker whose planeswalker or battle was removed from
-    /// combat: it is still attacking, but not attacking any player, planeswalker or battle
+    /// An attacking creature. `None` is an attacker whose luminary or battle was removed from
+    /// combat: it is still attacking, but not attacking any player, luminary or battle
     /// (CR 506.4c).
     Attacking(Option<AttackTarget>),
 }

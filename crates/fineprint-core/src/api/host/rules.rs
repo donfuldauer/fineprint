@@ -27,7 +27,7 @@ impl World {
         };
         self.live_rules().is_ok_and(|rules| {
             std::iter::once(p)
-                .chain(crate::format::thg::partner(&self.game, p))
+                .chain(crate::format::paired::partner(&self.game, p))
                 .any(|seat| {
                     rules
                         .applying(RuleKind::LifeRule, seat)

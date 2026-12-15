@@ -5,7 +5,7 @@
 //! Supplementary artifacts and sector designations (REQ-OBJ-002, REQ-SBA-001).
 use super::*;
 use crate::choice::ChoicePayload;
-use crate::format::ext_unset::{contraption, enabled};
+use crate::format::ext_carnival::{device, enabled};
 use crate::state::DesignationValue;
 use fineprint_dsl::ability::{AbilityAST, EventKind};
 
@@ -65,7 +65,7 @@ impl World {
         };
         let Some(index) = deck
             .iter()
-            .rposition(|id| self.defs.get(id).is_some_and(|d| contraption(d) == machine))
+            .rposition(|id| self.defs.get(id).is_some_and(|d| device(d) == machine))
         else {
             return Ok(());
         };
@@ -96,11 +96,7 @@ impl World {
                     .set_designation(id, "sprocket", DesignationValue::Text(n))
                     .map_err(|e| failure(e.to_string()))?;
             }
-            let label = if machine {
-                "ASSEMBLED"
-            } else {
-                "ATTRACTION_OPENED"
-            };
+            let label = if machine { "ASSEMBLED" } else { "VENUE_OPENED" };
             let mut event = variants::occurrence(EventKind::DesignationGained, p, id, label);
             if let Some(source) = assembler {
                 event = event.with_field("assembler", crate::triggers::EventField::Object(source));
@@ -131,31 +127,31 @@ impl World {
         let n = self.game.prng_mut().next_bounded(6).unwrap_or_default() + 1;
         let label = format!("VISIT_{n}");
         let events = self
-            .artifacts(p, "Attraction")
+            .artifacts(p, "Venue")
             .into_iter()
             .map(|id| variants::occurrence(EventKind::RolledDie, p, id, &label))
             .collect::<Vec<_>>();
         self.detect_events(&events)
     }
     // CR 505.5. Only precombat main has the turn-based roll.
-    pub(super) fn unset_phase(&mut self, phase: Phase) -> Result<(), Interrupt> {
+    pub(super) fn carnival_phase(&mut self, phase: Phase) -> Result<(), Interrupt> {
         if enabled(&self.format)
             && phase == Phase::PrecombatMain
             && let Some(p) = self.game.turn().active_player()
-            && !self.artifacts(p, "Attraction").is_empty()
+            && !self.artifacts(p, "Venue").is_empty()
         {
             self.visit_roll(p)?
         }
         Ok(())
     }
     // Official Unstable mechanics: advance once on upkeep, starting at 3.
-    pub(super) fn unset_step(&mut self, step: Step) {
+    pub(super) fn carnival_step(&mut self, step: Step) {
         if enabled(&self.format) && step == Step::Upkeep {
             self.play.variants.upkeep = self.game.turn().active_player();
         }
     }
     fn crank(&mut self, c: &mut ChoiceContext<'_>, p: PlayerId) -> Result<(), Interrupt> {
-        let ids = self.artifacts(p, "Contraption");
+        let ids = self.artifacts(p, "Device");
         if ids.is_empty() {
             return Ok(());
         }
@@ -174,7 +170,7 @@ impl World {
                     p,
                     id,
                     ChoicePayload::ChooseOptionalTrigger {
-                        description: "Crank this Contraption?".into(),
+                        description: "Crank this Device?".into(),
                     },
                     ChoiceResponse::No,
                 )? == ChoiceResponse::Yes
@@ -190,7 +186,7 @@ impl World {
         self.detect_events(&events)
     }
     // CR 704.5u, 702.158b–c. Sector is an object designation, never copied.
-    pub(super) fn unset_sba(&mut self, c: &mut ChoiceContext<'_>) -> Result<bool, Interrupt> {
+    pub(super) fn carnival_sba(&mut self, c: &mut ChoiceContext<'_>) -> Result<bool, Interrupt> {
         if !enabled(&self.format) {
             return Ok(false);
         }
@@ -269,17 +265,17 @@ mod tests {
     use crate::api::host::host_tests::{with_choices, world};
     use crate::api::test_support::{P1, P2, defs};
     use crate::choice::{ChoiceSession, Status};
-    use crate::format::{CardCatalog, CardFacts, DeckSubmission, ext_unset};
+    use crate::format::{CardCatalog, CardFacts, DeckSubmission, ext_carnival};
     use fineprint_dsl::card::LayoutBehavior;
     use serde_json::json;
 
     fn ride(n: usize) -> CardDefinitionDSL {
         let mut d = defs().remove(0);
-        d.layout = LayoutBehavior::Attraction;
+        d.layout = LayoutBehavior::Venue;
         let f = &mut d.faces[0];
         f.name = format!("Synthetic wheel {n}");
         f.card_types = vec!["Artifact".into()];
-        f.subtypes = vec!["Attraction".into()];
+        f.subtypes = vec!["Venue".into()];
         f.abilities=(1..=6).map(|n|serde_json::from_value(json!({"kind":"TRIGGERED","abilityId":format!("light{n}"),"trigger":{"mode":"EVENT","event":{"kind":"ROLLED_DIE","subject":{"ref":"SELF"},"filters":{"variant":format!("VISIT_{n}")}}},"effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]})).unwrap()).collect();
         d
     }
@@ -312,17 +308,17 @@ mod tests {
             sideboard: vec![],
             command_zone: catalog.0.keys().cloned().collect(),
         };
-        assert!(ext_unset::validate(&deck, &catalog).is_ok());
+        assert!(ext_carnival::validate(&deck, &catalog).is_ok());
         deck.command_zone.pop();
-        assert!(ext_unset::validate(&deck, &catalog).is_err());
+        assert!(ext_carnival::validate(&deck, &catalog).is_err());
         deck.command_zone.push("1".into());
-        assert!(ext_unset::validate(&deck, &catalog).is_err());
+        assert!(ext_carnival::validate(&deck, &catalog).is_err());
         deck.command_zone.clear();
         deck.main.push(DeckEntry {
             card_def_id: "0".into(),
             count: 1,
         });
-        for format in [crate::format::multiplayer(), ext_unset::preset()] {
+        for format in [crate::format::multiplayer(), ext_carnival::preset()] {
             let result = validate_deck(&deck, &format, &catalog, &catalog);
             assert!(result.errors.iter().any(
                 |e| e.code == DeckIssueCode::NotLegal && e.card_def_id.as_deref() == Some("0")
@@ -332,7 +328,7 @@ mod tests {
     #[test]
     fn req_obj_002_visit_and_junkyard() {
         let (mut w, _) = world(1, 0);
-        w.format = Arc::new(ext_unset::preset());
+        w.format = Arc::new(ext_carnival::preset());
         let card = w.game.issue_card_id().unwrap();
         Arc::make_mut(&mut w.defs).insert(card, ride(1));
         w.play.variants.decks.insert(P1, vec![card]);
@@ -352,13 +348,13 @@ mod tests {
                     .contains(&w.zones.object_of_card(card).unwrap())
             );
             w.open_supplement(c, P1, false, None).unwrap();
-            assert!(w.artifacts(P1, "Attraction").is_empty());
+            assert!(w.artifacts(P1, "Venue").is_empty());
         });
     }
     #[test]
     fn req_sba_001_sector_order() {
         let (mut w, id) = world(1, 0);
-        w.format = Arc::new(ext_unset::preset());
+        w.format = Arc::new(ext_carnival::preset());
         let p2 = w.zones.contents(ZoneId::Library(P2))[0];
         let mut d = ride(0);
         d.layout = LayoutBehavior::Normal;
@@ -372,9 +368,10 @@ mod tests {
         let p2 = w
             .move_card(p2, ZoneKind::Battlefield, Some(P2), ZoneChangeCause::Other)
             .unwrap();
-        let mut session =
-            ChoiceSession::start(w, |w: &mut World, c: &mut ChoiceContext<'_>| w.unset_sba(c))
-                .unwrap();
+        let mut session = ChoiceSession::start(w, |w: &mut World, c: &mut ChoiceContext<'_>| {
+            w.carnival_sba(c)
+        })
+        .unwrap();
         for p in [P2, P1] {
             let request = session.pending().unwrap();
             assert_eq!(request.chooser, p);
@@ -405,7 +402,7 @@ mod tests {
         ];
         Arc::make_mut(&mut w.defs).insert(w.zones.object(target).unwrap().card, d);
         assert!(!w.can_augment(target));
-        w.format = Arc::new(ext_unset::preset());
+        w.format = Arc::new(ext_carnival::preset());
         assert!(w.can_augment(target));
         w.join_host(source, source).unwrap();
         assert_eq!(w.zones.object(source).unwrap().zone, ZoneId::Hand(P1));
@@ -420,15 +417,12 @@ mod tests {
     fn req_dsl_015_assemble_both_spellings_choose_once_and_record() {
         use fineprint_dsl::effect::{Instruction, NativeEffectAST};
         for player in [P1, P2] {
-            for id in [
-                "native.action.assemble",
-                "native.action.assemble_a_contraption",
-            ] {
+            for id in ["native.action.assemble", "native.action.assemble_a_device"] {
                 let (mut w, source) = world(1, 0);
-                w.format = Arc::new(ext_unset::preset());
+                w.format = Arc::new(ext_carnival::preset());
                 let mut d = ride(0);
                 d.layout = LayoutBehavior::Normal;
-                d.faces[0].subtypes = vec!["Contraption".into()];
+                d.faces[0].subtypes = vec!["Device".into()];
                 d.faces[0].abilities.clear();
                 let card = w.game.issue_card_id().unwrap();
                 Arc::make_mut(&mut w.defs).insert(card, d);
@@ -470,11 +464,11 @@ mod tests {
     #[test]
     fn req_obj_002_sprocket_choice_and_crank() {
         let (mut w, _) = world(1, 0);
-        w.format = Arc::new(ext_unset::preset());
+        w.format = Arc::new(ext_carnival::preset());
         let mut d = ride(0);
         d.layout = LayoutBehavior::Normal;
         let f = &mut d.faces[0];
-        f.subtypes = vec!["Contraption".into()];
+        f.subtypes = vec!["Device".into()];
         f.abilities =
             vec![serde_json::from_value(json!({
             "kind":"TRIGGERED", "abilityId":"machine",

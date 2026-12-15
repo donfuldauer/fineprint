@@ -1084,7 +1084,7 @@ fn req_dsl_014_req_cast_001_cr_601_2f_prop_total_cost_unchanged_by_every_method(
             let copy = remaining;
             let b = CostBasis {
                 mana: ManaPart::Payable(remaining),
-                phyrexian_life: 0,
+                life_payment: 0,
                 other: Vec::new(),
             };
             let locked = lock(&b, &[]);

@@ -271,7 +271,7 @@ impl AttackHost for H {
         self.defenders.clone()
     }
 
-    fn planeswalkers(&self) -> Vec<(ObjectId, PlayerId)> {
+    fn luminaries(&self) -> Vec<(ObjectId, PlayerId)> {
         self.pws.clone()
     }
 
@@ -586,7 +586,7 @@ fn req_turn_002_duplicate_candidates_merge_conservatively() {
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-fn req_turn_002_targets_players_planeswalkers_battles() {
+fn req_turn_002_targets_players_luminaries_battles() {
     // REQ-TURN-002; CR 506.2, 506.3, 508.1b, 310.9b.
     let mut h = H::two(&[1]);
     h.pws = vec![(o(30), p(2)), (o(31), p(1))];
@@ -612,7 +612,7 @@ fn req_turn_002_targets_players_planeswalkers_battles() {
 
 #[test]
 fn req_turn_002_four_player_targets() {
-    // REQ-TURN-002; CR 802.2, 802.3: every defending player, their planeswalkers and battles;
+    // REQ-TURN-002; CR 802.2, 802.3: every defending player, their luminaries and battles;
     // the attacker is never a target, even if the host lists it.
     let mut h = H::four(&[1, 2]);
     h.defenders.insert(p(1));
@@ -998,8 +998,8 @@ fn req_turn_002_goad_same_goader_twice_adds_none() {
 }
 
 #[test]
-fn req_turn_002_goad_planeswalker_obeys_only_first() {
-    // REQ-TURN-002; CR 701.15b: attacking a planeswalker is not attacking a player.
+fn req_turn_002_goad_luminary_obeys_only_first() {
+    // REQ-TURN-002; CR 701.15b: attacking a luminary is not attacking a player.
     let mut h = H::four(&[1]);
     h.pws = vec![(o(30), p(3))];
     h.goad.insert(o(1), [p(2)].into_iter().collect());
@@ -1611,7 +1611,7 @@ fn gen_instance(rng: &mut Rng) -> Instance {
     let n = 1 + rng.below(5);
     let creatures: Vec<u64> = (1..=n).collect();
     let mut host = H::four(&creatures);
-    // 1 or 2 defending players and an optional planeswalker: at most 3 targets.
+    // 1 or 2 defending players and an optional luminary: at most 3 targets.
     let first = 2 + rng.below(3);
     let mut defenders: BTreeSet<PlayerId> = [p(first)].into_iter().collect();
     if rng.coin() {

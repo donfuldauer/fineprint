@@ -2,19 +2,19 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-//! Two-Headed Giant. Adjacent pairs share one turn and one life and poison ledger.
+//! Paired Teams. Adjacent pairs share one turn and one life and poison ledger.
 
 use super::{FirstTurnDrawRule, FormatConfig};
 use crate::state::{DesignationValue, GameState};
 use fineprint_base::ids::PlayerId;
 
-const FLAG: &str = "twoHeadedGiant";
+const FLAG: &str = "pairedTeams";
 
 /// A four-seat game with the primary player first in each pair.
 #[must_use]
 pub fn preset() -> FormatConfig {
     let mut f = super::multiplayer();
-    f.format_id = "two-headed-giant".into();
+    f.format_id = "paired-teams".into();
     f.players.min = 4;
     f.players.max = 4;
     f.players.teams = Some(2);
@@ -25,7 +25,7 @@ pub fn preset() -> FormatConfig {
 }
 
 pub(crate) fn enabled(format: &FormatConfig) -> bool {
-    !super::archenemy::enabled(format)
+    !super::raid_boss::enabled(format)
         && format.players.teams == Some(2)
         && format.players.shared_team_turns
 }
@@ -48,11 +48,11 @@ pub(crate) fn partner(game: &GameState, p: PlayerId) -> Option<PlayerId> {
     (game.player(mate)?.designation(FLAG) == Some(&DesignationValue::Flag)).then_some(mate)
 }
 
-pub(crate) fn install_archenemy(game: &mut GameState) {
+pub(crate) fn install_raid_boss(game: &mut GameState) {
     for (n, id) in game.turn_order().to_vec().into_iter().enumerate() {
         if let Some(mut player) = game.player_mut(id) {
             player.set_designation(
-                if n == 0 { "archenemy" } else { "archenemyTeam" },
+                if n == 0 { "raid-boss" } else { "raidBossTeam" },
                 DesignationValue::Flag,
             );
         }
@@ -60,7 +60,7 @@ pub(crate) fn install_archenemy(game: &mut GameState) {
 }
 fn coalition(game: &GameState, p: PlayerId) -> bool {
     game.player(p)
-        .is_some_and(|seat| seat.designation("archenemyTeam") == Some(&DesignationValue::Flag))
+        .is_some_and(|seat| seat.designation("raidBossTeam") == Some(&DesignationValue::Flag))
 }
 fn surviving(game: &GameState, p: PlayerId) -> bool {
     game.player(p)
@@ -105,7 +105,7 @@ mod tests {
     #[test]
     fn req_turn_002_coalition_keeps_individual_life() {
         let mut game = GameState::new(9, 5, 20).unwrap();
-        install_archenemy(&mut game);
+        install_raid_boss(&mut game);
         let seats = game.turn_order().to_vec();
         assert_eq!(members(&game, seats[0]).count(), 1);
         assert_eq!(members(&game, seats[1]).collect::<Vec<_>>(), seats[1..]);

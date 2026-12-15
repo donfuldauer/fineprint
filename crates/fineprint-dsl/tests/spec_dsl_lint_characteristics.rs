@@ -27,7 +27,7 @@ const W: Severity = Severity::Warning;
 
 use Color::{Black as B, Blue as U, Green as G, Red as R, White as Wh};
 use ManaSymbol::{
-    Colored, ColorlessHybrid, Generic, GenericHybrid, Hybrid, HybridPhyrexian, Phyrexian,
+    Colored, ColorlessHybrid, Generic, GenericHybrid, Hybrid, HybridLifePaid, LifePaid,
 };
 
 fn mv_ctx(values: &[Option<u32>]) -> LintContext {
@@ -103,11 +103,7 @@ fn mv_table() -> Vec<(Option<ManaCostDSL>, u32, ColorBitmask)> {
             m(&[Wh, U]),
         ),
         // CR 202.3g: {1}{W/P}{W/P} = 3
-        (
-            c(vec![Generic(1), Phyrexian(Wh), Phyrexian(Wh)]),
-            3,
-            m(&[Wh]),
-        ),
+        (c(vec![Generic(1), LifePaid(Wh), LifePaid(Wh)]), 3, m(&[Wh])),
         // CR 202.3e: {X}{X}{R} = 1
         (
             c(vec![
@@ -123,8 +119,8 @@ fn mv_table() -> Vec<(Option<ManaCostDSL>, u32, ColorBitmask)> {
         (c(vec![ManaSymbol::Snow]), 1, ColorBitmask::NONE),
         // CR 202.3f: {C/W} = 1
         (c(vec![ColorlessHybrid(Wh)]), 1, m(&[Wh])),
-        // CR 202.3f, 202.3g: hybrid Phyrexian = 1
-        (c(vec![HybridPhyrexian(G, U)]), 1, m(&[G, U])),
+        // CR 202.3f, 202.3g: hybrid LifePaid = 1
+        (c(vec![HybridLifePaid(G, U)]), 1, m(&[G, U])),
         // CR 202.3: {0} = 0
         (c(vec![Generic(0)]), 0, ColorBitmask::NONE),
         // CR 202.3a: no mana cost = 0
@@ -325,8 +321,8 @@ fn req_obj_001_colors_mismatch() {
         LintId::COLORS,
         &[(E, "faces[0]".to_string()), (W, "faces[0]".to_string())],
     );
-    // Phyrexian and hybrid Phyrexian contribute their colors
-    let d = costed(c(vec![Phyrexian(B), HybridPhyrexian(G, U)]), m(&[B, G, U]));
+    // LifePaid and hybrid LifePaid contribute their colors
+    let d = costed(c(vec![LifePaid(B), HybridLifePaid(G, U)]), m(&[B, G, U]));
     let r = run(&d, &colors_ctx(&[Some(m(&[B, G]))]));
     assert_exactly(&r, LintId::COLORS, &[(E, "faces[0]".to_string())]);
 }

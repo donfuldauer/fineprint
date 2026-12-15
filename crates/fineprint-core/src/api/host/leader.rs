@@ -45,7 +45,7 @@ impl Command {
     }
 }
 impl World {
-    pub(super) fn is_commander(&self, id: ObjectId) -> bool {
+    pub(super) fn is_leader(&self, id: ObjectId) -> bool {
         !self.play.command.leaders.is_empty()
             && self
                 .parts(id)
@@ -91,7 +91,7 @@ impl World {
             .unwrap_or_default();
         n.saturating_mul(
             self.format
-                .commander
+                .leader
                 .as_ref()
                 .map_or(0, |cfg| u64::from(cfg.tax_per_cast)),
         )
@@ -135,7 +135,7 @@ impl World {
         if self.play.command.signatures.contains_key(&o.card) && m.to != ZoneKind::Stack {
             return Ok(MoveRequest::new(ZoneKind::Command));
         }
-        if self.is_commander(id)
+        if self.is_leader(id)
             && self.parts(id).len() == 1
             && (matches!(m.to, ZoneKind::Hand | ZoneKind::Library)
                 || community::active(&self.format)
@@ -152,11 +152,11 @@ impl World {
         id: ObjectId,
         to: ZoneKind,
     ) -> Result<(), Interrupt> {
-        // Oathbreaker 906.10. Each merged leader has its own replacement.
+        // SpellLeader 906.10. Each merged leader has its own replacement.
         let eligible = matches!(to, ZoneKind::Hand | ZoneKind::Library)
             || community::active(&self.format)
                 && matches!(to, ZoneKind::Graveyard | ZoneKind::Exile);
-        if !eligible || !self.is_commander(id) {
+        if !eligible || !self.is_leader(id) {
             return Ok(());
         }
         let parts = self.parts(id);
@@ -220,7 +220,7 @@ impl World {
     pub(super) fn command_losses(&mut self, out: &mut SbaOutcome) {
         let Some(limit) = self
             .format
-            .commander
+            .leader
             .as_ref()
             .filter(|s| s.enabled && s.damage_threshold != 0)
             .map(|s| i64::from(s.damage_threshold))
@@ -262,7 +262,7 @@ mod tests {
             let top = w.zones.contents(ZoneId::Library(P1))[0];
             let card = w.zones.object(top).unwrap().card;
             w.play.command.leaders.insert(card, P1);
-            w.format = Arc::new(format::commander());
+            w.format = Arc::new(format::leader());
             let mut session =
                 ChoiceSession::start(w, |w: &mut World, c: &mut ChoiceContext<'_>| {
                     w.emit(
@@ -307,18 +307,18 @@ mod tests {
         use crate::replacement::{
             Action, BusEventKind, EventMatcher, Modification, ReplacementEffect,
         };
-        for oath in [false, true] {
+        for with_signature in [false, true] {
             for accept in [false, true] {
                 let (mut w, id) = world(2, 0);
                 let card = w.zones.object(id).unwrap().card;
-                w.format = Arc::new(if oath {
-                    community::oathbreaker()
+                w.format = Arc::new(if with_signature {
+                    community::spell_leader()
                 } else {
-                    format::commander()
+                    format::leader()
                 });
                 w.play.command.leaders.insert(card, P1);
                 w.permanents.set_controller(id, P2, 0).unwrap();
-                if !oath {
+                if !with_signature {
                     let mut matcher = EventMatcher::new(BusEventKind::ZoneChange);
                     matcher.affected_object = Some(id);
                     matcher.to = Some(ZoneKind::Graveyard);
@@ -361,7 +361,7 @@ mod tests {
                 let actual = state.zones.object_of_card(card).unwrap();
                 let expected = if accept {
                     ZoneId::Command
-                } else if oath {
+                } else if with_signature {
                     ZoneId::Graveyard(P1)
                 } else {
                     ZoneId::Hand(P1)
@@ -385,7 +385,7 @@ mod tests {
     fn req_fmt_002_005_command_tax_and_control() {
         use crate::casting::{CastKind, CastRequest, CastState, PayState};
         let (mut w, leader) = world(2, 1);
-        w.format = Arc::new(community::oathbreaker());
+        w.format = Arc::new(community::spell_leader());
         let card = w.zones.object(leader).unwrap().card;
         w.play.command.leaders.insert(card, P1);
         let sig = w.zones.contents(ZoneId::Hand(P1))[0];
@@ -443,11 +443,11 @@ mod tests {
     #[test]
     fn req_fmt_002_005_command_cast() {
         for mut f in [
-            format::commander(),
-            format::brawl(),
-            community::oathbreaker(),
+            format::leader(),
+            format::short_leader(),
+            community::spell_leader(),
         ] {
-            let oath = community::active(&f);
+            let with_signature = community::active(&f);
             let mut e = RulesEngine::new();
             let mut cards = defs();
             for c in &mut cards {
@@ -456,8 +456,8 @@ mod tests {
             let face = &mut cards[0].faces[0];
             face.supertypes = vec!["Legendary".into()];
             face.mana_cost = Some(fineprint_dsl::mana::ManaCostDSL::parse("{0}").unwrap());
-            if oath {
-                face.card_types = vec!["Planeswalker".into()];
+            if with_signature {
+                face.card_types = vec!["Luminary".into()];
                 face.subtypes.clear();
                 face.power = None;
                 face.toughness = None;
@@ -481,7 +481,7 @@ mod tests {
             let mut deck = mixed_deck();
             assert!(!e.validate_deck(&deck, &cfg.format).valid);
             deck.command_zone = vec![GREEN.into()];
-            if oath {
+            if with_signature {
                 deck.command_zone.push(RED.into());
             }
             let result = e.validate_deck(&deck, &cfg.format);
@@ -514,11 +514,11 @@ mod tests {
                     }
                 }
                 e.submit_action(session, req.chooser, action).unwrap();
-                if casts == if oath { 2 } else { 1 } {
+                if casts == if with_signature { 2 } else { 1 } {
                     break;
                 }
             }
-            assert_eq!(casts, if oath { 2 } else { 1 });
+            assert_eq!(casts, if with_signature { 2 } else { 1 });
         }
     }
 
@@ -527,7 +527,7 @@ mod tests {
     fn req_fmt_002_003_command_damage() {
         let (mut w, id) = world(2, 0);
         let card = w.zones.object(id).unwrap().card;
-        w.format = Arc::new(format::commander());
+        w.format = Arc::new(format::leader());
         w.play.command.leaders.insert(card, P1);
         w.game.player_mut(P2).unwrap().set_life(40);
         with_choices(w, |w, c| {
@@ -562,7 +562,7 @@ mod tests {
             w.permanents.get_mut(id).unwrap().components = vec![a, b];
             let (leader, normal) = if primary { (a, b) } else { (b, a) };
             w.play.command.leaders.insert(leader, P1);
-            w.format = Arc::new(format::commander());
+            w.format = Arc::new(format::leader());
             let session = ChoiceSession::replay(
                 w,
                 |w: &mut World, c: &mut ChoiceContext<'_>| {
@@ -605,7 +605,7 @@ mod tests {
         ] {
             let (mut w, id) = world(2, 0);
             let card = w.zones.object(id).unwrap().card;
-            w.format = Arc::new(format::commander());
+            w.format = Arc::new(format::leader());
             w.play.command.leaders.insert(card, P1);
             for answer in [ChoiceResponse::Yes, ChoiceResponse::No] {
                 let session = ChoiceSession::replay(
@@ -627,7 +627,7 @@ mod tests {
                     panic!("extra choice")
                 };
                 let new = state.zones.object_of_card(card).unwrap();
-                assert!(state.is_commander(new));
+                assert!(state.is_leader(new));
                 assert_eq!(
                     state.zones.object(new).unwrap().zone.kind(),
                     if answer == ChoiceResponse::Yes {
@@ -640,7 +640,7 @@ mod tests {
         }
     }
 
-    // REQ-FMT-005. Oathbreaker 906.10, CR 731.3.
+    // REQ-FMT-005. SpellLeader 906.10, CR 731.3.
     #[test]
     fn req_fmt_005_component_replacement() {
         use crate::effects::EffectHost;
@@ -654,7 +654,7 @@ mod tests {
                 w.permanents.get_mut(id).unwrap().components = vec![a, b];
                 let leader = if first { a } else { b };
                 w.play.command.leaders.insert(leader, P1);
-                w.format = Arc::new(community::oathbreaker());
+                w.format = Arc::new(community::spell_leader());
                 for answer in [ChoiceResponse::Yes, ChoiceResponse::No] {
                     let session = ChoiceSession::replay(
                         w.clone(),

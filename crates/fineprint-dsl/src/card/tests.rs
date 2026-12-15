@@ -69,7 +69,7 @@ fn definition() -> CardDefinitionDSL {
         dsl_version: DSL_VERSION.to_owned(),
         definition_hash: String::new(),
         source: ProvenanceDSL {
-            oracle_text_hash: "0".repeat(64),
+            rules_text_hash: "0".repeat(64),
             origin: Origin::Parser,
             parser_version: Some("0.1.0".to_owned()),
             override_source: None,
@@ -82,7 +82,7 @@ fn definition() -> CardDefinitionDSL {
         faces: vec![face("test.flier_2_2", Some("{1}{W}"))],
         meld_partner: None,
         color_identity: ColorBitmask::WHITE,
-        commander_eligibility: None,
+        leader_eligibility: None,
         legalities,
         digital_only: false,
         related_tokens: None,
@@ -167,8 +167,8 @@ fn req_dsl_002_enums_round_trip() {
     assert_eq!(
         layouts.join(" "),
         "NORMAL SPLIT ROOM FLIP LEVELER DFC_NONMODAL DFC_MODAL MELD SAGA ADVENTURER CLASS \
-         ATTRACTION PROTOTYPE CASE OMEN STATION PREPARATION MUTATE TOKEN DFC_TOKEN PLANAR SCHEME \
-         VANGUARD CONSPIRACY DUNGEON"
+         VENUE PROTOTYPE CASE OMEN STATION PREPARATION MUTATE TOKEN DFC_TOKEN PLANAR SCHEME \
+         PERSONA INTRIGUE DUNGEON"
     );
     let kinds: Vec<&str> = FaceKind::ALL.iter().map(|k| k.as_str()).collect();
     assert_eq!(
@@ -295,36 +295,36 @@ fn req_dsl_001_version_parse() {
 /// REQ-DSL-001 (SRS §14.1 item 5): a different major version is rejected with a clear error.
 #[test]
 fn req_dsl_001_version_check() {
-    assert_eq!(DSL_VERSION, "1.0");
-    assert_eq!(DSL_MAJOR, 1);
+    assert_eq!(DSL_VERSION, "2.0");
+    assert_eq!(DSL_MAJOR, 2);
     assert_eq!(
         check_dsl_version(DSL_VERSION).map(|v| v.major),
         Ok(DSL_MAJOR)
     );
-    assert!(check_dsl_version("1.7.3").is_ok());
-    assert!(check_dsl_version("1.999").is_ok());
-    let err = check_dsl_version("2.0").expect_err("major 2");
+    assert!(check_dsl_version("2.7.3").is_ok());
+    assert!(check_dsl_version("2.999").is_ok());
+    let err = check_dsl_version("1.0").expect_err("major 1");
     assert_eq!(
         err,
         DslVersionError::MajorMismatch {
-            found: 2,
-            supported: 1
+            found: 1,
+            supported: 2
         }
     );
     let text = err.to_string();
     assert!(
-        text.contains("dslVersion") && text.contains('2') && text.contains('1'),
+        text.contains("dslVersion") && text.contains('1') && text.contains('2'),
         "{text}"
     );
     assert_eq!(
         check_dsl_version("0.9"),
         Err(DslVersionError::MajorMismatch {
             found: 0,
-            supported: 1
+            supported: 2
         })
     );
     assert!(matches!(
-        check_dsl_version("1"),
+        check_dsl_version("2"),
         Err(DslVersionError::Malformed(_))
     ));
     assert!(
@@ -386,7 +386,7 @@ fn req_dsl_002_json_member_names() {
     let mut full = definition();
     full.known_gaps = Some(vec!["gap".into()]);
     full.meld_partner = Some("test.partner".into());
-    full.commander_eligibility = Some(CommanderEligibilityDSL {
+    full.leader_eligibility = Some(LeaderEligibilityDSL {
         eligible: true,
         partner_abilities: vec![partner("p1")],
     });
@@ -402,17 +402,17 @@ fn req_dsl_002_json_member_names() {
     for key in [
         "knownGaps",
         "meldPartner",
-        "commanderEligibility",
+        "leaderEligibility",
         "relatedTokens",
     ] {
         assert!(v.get(key).is_some(), "{key}");
     }
-    assert!(v["commanderEligibility"].get("partnerAbilities").is_some());
+    assert!(v["leaderEligibility"].get("partnerAbilities").is_some());
     for key in [
         "overrideSource",
         "verifiedBy",
         "rulesBaseline",
-        "oracleTextHash",
+        "rulesTextHash",
     ] {
         assert!(v["source"].get(key).is_some(), "{key}");
     }
@@ -571,22 +571,22 @@ fn req_dsl_001_from_json_rejections() {
         )))
     );
     // Wrong major, even with an otherwise unknown shape.
-    let future = br#"{"dslVersion":"2.0","somethingNew":[1,2,3]}"#;
-    let err = CardDefinitionDSL::from_json(future).expect_err("major 2");
+    let future = br#"{"dslVersion":"1.0","somethingNew":[1,2,3]}"#;
+    let err = CardDefinitionDSL::from_json(future).expect_err("major 1");
     assert_eq!(
         err,
         CardDefinitionError::Version(DslVersionError::MajorMismatch {
-            found: 2,
-            supported: 1
+            found: 1,
+            supported: 2
         })
     );
     assert!(err.to_string().contains("dslVersion"), "{err}");
-    let mut major2 = good.clone();
-    major2["dslVersion"] = json!("2.1");
+    let mut major1 = good.clone();
+    major1["dslVersion"] = json!("1.1");
     assert!(matches!(
-        CardDefinitionDSL::from_json(&json_bytes(&major2)),
+        CardDefinitionDSL::from_json(&json_bytes(&major1)),
         Err(CardDefinitionError::Version(
-            DslVersionError::MajorMismatch { found: 2, .. }
+            DslVersionError::MajorMismatch { found: 1, .. }
         ))
     ));
 
@@ -725,7 +725,7 @@ fn req_dsl_002_error_display() {
         (
             CardDefinitionError::Version(DslVersionError::MajorMismatch {
                 found: 3,
-                supported: 1,
+                supported: 2,
             }),
             "dslVersion major 3",
         ),
@@ -761,7 +761,7 @@ fn random_definition(rng: &mut Pcg64Dxsm) -> CardDefinitionDSL {
     def.known_gaps = (pick(2) == 1).then(|| vec!["gap \u{1F602} \"quoted\"\n".to_owned()]);
     def.meld_partner = (pick(2) == 1).then(|| "test.partner".to_owned());
     def.related_tokens = (pick(2) == 1).then(Vec::new);
-    def.commander_eligibility = (pick(2) == 1).then(|| CommanderEligibilityDSL {
+    def.leader_eligibility = (pick(2) == 1).then(|| LeaderEligibilityDSL {
         eligible: pick(2) == 1,
         partner_abilities: vec![partner(&format!("p{}", pick(5)))],
     });
@@ -913,7 +913,7 @@ fn full_definition() -> CardDefinitionDSL {
     def.source.verified_by = Some(vec!["0".repeat(64)]);
     def.known_gaps = Some(vec!["gap".into()]);
     def.meld_partner = Some("test.partner".into());
-    def.commander_eligibility = Some(CommanderEligibilityDSL {
+    def.leader_eligibility = Some(LeaderEligibilityDSL {
         eligible: true,
         partner_abilities: vec![partner("p1")],
     });
@@ -947,7 +947,7 @@ fn req_obj_001_optional_members_reject_null() {
     let top = [
         "knownGaps",
         "meldPartner",
-        "commanderEligibility",
+        "leaderEligibility",
         "relatedTokens",
     ];
     let source = ["parserVersion", "overrideSource", "verifiedBy"];
@@ -1080,7 +1080,7 @@ fn req_dsl_001_from_json_lossless() {
     source["source"] = positional(
         &good["source"],
         &[
-            "oracleTextHash",
+            "rulesTextHash",
             "origin",
             "parserVersion",
             "overrideSource",
@@ -1113,13 +1113,13 @@ fn req_dsl_001_from_json_lossless() {
     );
     assert!(serde_json::from_value::<CardDefinitionDSL>(face.clone()).is_ok());
     assert_schema_both_ways(face, "positional face");
-    let mut commander = good.clone();
-    commander["commanderEligibility"] = positional(
-        &good["commanderEligibility"],
+    let mut leader = good.clone();
+    leader["leaderEligibility"] = positional(
+        &good["leaderEligibility"],
         &["eligible", "partnerAbilities"],
     );
-    assert!(serde_json::from_value::<CardDefinitionDSL>(commander.clone()).is_ok());
-    assert_schema_both_ways(commander, "positional commanderEligibility");
+    assert!(serde_json::from_value::<CardDefinitionDSL>(leader.clone()).is_ok());
+    assert_schema_both_ways(leader, "positional leaderEligibility");
 
     // A singleton-object enum.
     let mut layout = good.clone();
@@ -1424,15 +1424,15 @@ fn req_dsl_001_random_review_mutations_never_panic() {
 #[test]
 fn req_dsl_001_seal_checks_dsl_version() {
     let mut other = definition();
-    other.dsl_version = "2.0".into();
+    other.dsl_version = "1.0".into();
     match other.seal() {
-        Err(CanonicalError::Serialize(msg)) => assert!(msg.contains('2'), "{msg}"),
+        Err(CanonicalError::Serialize(msg)) => assert!(msg.contains('1'), "{msg}"),
         r => panic!("unexpected {r:?}"),
     }
     let mut bad = definition();
     bad.dsl_version = "abc".into();
     assert!(matches!(bad.seal(), Err(CanonicalError::Serialize(_))));
-    for version in ["1.0", "1.7.3", "1.999"] {
+    for version in ["2.0", "2.7.3", "2.999"] {
         let mut def = definition();
         def.dsl_version = version.into();
         let sealed = def.seal().expect(version);
@@ -1630,7 +1630,7 @@ fn valid_partners() -> Vec<Value> {
     ]
 }
 
-/// A synthetic two-face definition with a commander eligibility, so every AST position exists
+/// A synthetic two-face definition with a leader eligibility, so every AST position exists
 /// (abilities are also checked on the second face).
 fn two_face_definition() -> CardDefinitionDSL {
     let mut def = definition();
@@ -1642,7 +1642,7 @@ fn two_face_definition() -> CardDefinitionDSL {
     )];
     def.layout = LayoutBehavior::DfcNonmodal;
     def.faces.push(back);
-    def.commander_eligibility = Some(CommanderEligibilityDSL {
+    def.leader_eligibility = Some(LeaderEligibilityDSL {
         eligible: true,
         partner_abilities: vec![partner("p1")],
     });
@@ -1679,7 +1679,7 @@ impl Position {
             }
             Position::BackAbility => def.faces[1].abilities = vec![ability_of(content)],
             Position::Partner => {
-                if let Some(c) = def.commander_eligibility.as_mut() {
+                if let Some(c) = def.leader_eligibility.as_mut() {
                     c.partner_abilities = vec![partner_of(content)];
                 }
             }
@@ -1707,7 +1707,7 @@ impl Position {
             Position::Toughness => &v["faces"][0]["toughness"],
             Position::Text => &v["faces"][0]["text"],
             Position::BackAbility => &v["faces"][1]["abilities"][0],
-            Position::Partner => &v["commanderEligibility"]["partnerAbilities"][0],
+            Position::Partner => &v["leaderEligibility"]["partnerAbilities"][0],
         }
     }
 
@@ -1718,7 +1718,7 @@ impl Position {
             Position::Toughness => &mut v["faces"][0]["toughness"],
             Position::Text => &mut v["faces"][0]["text"],
             Position::BackAbility => &mut v["faces"][1]["abilities"][0],
-            Position::Partner => &mut v["commanderEligibility"]["partnerAbilities"][0],
+            Position::Partner => &mut v["leaderEligibility"]["partnerAbilities"][0],
         };
         *slot = content;
     }
@@ -2112,7 +2112,7 @@ fn req_nfr_006_non_canonical_ast_spelling_rejected() {
                    "params": null}),
         ),
         (
-            "/commanderEligibility/partnerAbilities/0",
+            "/leaderEligibility/partnerAbilities/0",
             json!({"abilityId": "p1", "kind": "KEYWORD", "keyword": "PARTNER",
                    "linkIds": null}),
         ),

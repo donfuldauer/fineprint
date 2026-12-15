@@ -1190,7 +1190,7 @@ fn req_cast_001_payment_order_and_no_partial_payment() {
         &[SymbolChoice::Life],
         vec![CostAST::Forage, CostAST::TapSource, CostAST::UntapSource],
     );
-    assert_eq!(lc.phyrexian_life(), 2);
+    assert_eq!(lc.life_payment(), 2);
 
     let s = drive(build(ItemMode::Ok), &lc, &[pay_plain()]);
     let (state, run) = done(&s);
@@ -1237,7 +1237,7 @@ fn req_cast_001_payment_order_and_no_partial_payment() {
 // D8. Life
 // ---------------------------------------------------------------------------------------------
 
-/// REQ-CAST-001: Phyrexian life is paid with `pay_life`; a player who cannot pay rolls back with
+/// REQ-CAST-001: LifePaid life is paid with `pay_life`; a player who cannot pay rolls back with
 /// nothing paid (CR 118.3, 118.3b, 601.2h).
 #[test]
 fn req_cast_001_life_payment() {

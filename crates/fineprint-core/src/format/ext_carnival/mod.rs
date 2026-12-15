@@ -11,33 +11,33 @@ use fineprint_dsl::card::{CardDefinitionDSL, LayoutBehavior};
 #[must_use]
 pub fn preset() -> FormatConfig {
     let mut f = super::multiplayer();
-    f.format_id = "unset".into();
+    f.format_id = "carnival".into();
     f.players.min = 2;
     f
 }
 pub(crate) fn enabled(f: &FormatConfig) -> bool {
-    f.format_id == "unset"
+    f.format_id == "carnival"
 }
-pub(crate) fn contraption(d: &CardDefinitionDSL) -> bool {
+pub(crate) fn device(d: &CardDefinitionDSL) -> bool {
     d.faces
         .first()
-        .is_some_and(|f| f.subtypes.iter().any(|s| s == "Contraption"))
+        .is_some_and(|f| f.subtypes.iter().any(|s| s == "Device"))
 }
 pub(crate) fn supplementary(d: &CardDefinitionDSL) -> bool {
-    d.layout == LayoutBehavior::Attraction
-        || contraption(d)
+    d.layout == LayoutBehavior::Venue
+        || device(d)
         || d.faces
             .first()
-            .is_some_and(|f| f.subtypes.iter().any(|s| s == "Attraction"))
+            .is_some_and(|f| f.subtypes.iter().any(|s| s == "Venue"))
 }
 pub(crate) fn exclusive_action(id: &str) -> bool {
     matches!(
         id,
         "native.action.augment"
-            | "native.action.open_an_attraction"
-            | "native.action.roll_to_visit_your_attractions"
+            | "native.action.open_a_venue"
+            | "native.action.roll_to_visit_your_venues"
             | "native.action.assemble"
-            | "native.action.assemble_a_contraption"
+            | "native.action.assemble_a_device"
     )
 }
 
@@ -48,23 +48,23 @@ pub(crate) fn validate(d: &DeckSubmission, cat: &dyn CardCatalog) -> Result<(), 
         return Err(invalid);
     }
     let mut names = std::collections::BTreeSet::new();
-    let mut attractions = 0;
+    let mut venues = 0;
     for key in &d.command_zone {
         let card = cat.definition(key).ok_or(DeckIssueCode::UnknownCard)?;
         let face = card.faces.first().ok_or(invalid)?;
         if !face.card_types.iter().any(|s| s == "Artifact") || !names.insert(&face.name) {
             return Err(invalid);
         }
-        if card.layout == LayoutBehavior::Attraction
-            && face.subtypes.iter().any(|s| s == "Attraction")
-            && !contraption(card)
+        if card.layout == LayoutBehavior::Venue
+            && face.subtypes.iter().any(|s| s == "Venue")
+            && !device(card)
         {
-            attractions += 1;
-        } else if !contraption(card) || card.layout != LayoutBehavior::Normal {
+            venues += 1;
+        } else if !device(card) || card.layout != LayoutBehavior::Normal {
             return Err(invalid);
         }
     }
-    if (1..10).contains(&attractions) || (1..15).contains(&(d.command_zone.len() - attractions)) {
+    if (1..10).contains(&venues) || (1..15).contains(&(d.command_zone.len() - venues)) {
         return Err(invalid);
     }
     Ok(())

@@ -163,17 +163,17 @@ fn succeeded(r: &Run) -> bool {
 // =============================================================================================
 
 /// REQ-DSL-010, REQ-EVENT-001: one batch of non-combat Damage from the source (with its
-/// controller) to each legal recipient: players, creatures, planeswalkers, battles; a
+/// controller) to each legal recipient: players, creatures, luminaries, battles; a
 /// non-creature permanent is ignored.
 #[test]
 fn d1_deal_damage_one_batch_to_legal_recipients() {
     // CR 120.2b: damage dealt as an effect; the spell or ability specifies the source.
     // CR 120.1a: damage can't be dealt to an object that's not a battle, a creature or a
-    // planeswalker.
+    // luminary.
     let mut h = Host::new();
     let s = h.add(ZoneKind::Battlefield, P1, Card::Creature(1, 1));
     let c = h.add(ZoneKind::Battlefield, P2, Card::Creature(2, 5));
-    let pw = h.add(ZoneKind::Battlefield, P2, Card::Planeswalker);
+    let pw = h.add(ZoneKind::Battlefield, P2, Card::Luminary);
     let bt = h.add(ZoneKind::Battlefield, P2, Card::Battle);
     let land = h.add(ZoneKind::Battlefield, P2, Card::Land);
     let mut recips = rp(&[P2]);
@@ -1360,7 +1360,7 @@ fn damage_property_random_instructions_keep_state_consistent() {
         Card::Creature(1, 1),
         Card::Creature(3, 2),
         Card::Creature(0, 4),
-        Card::Planeswalker,
+        Card::Luminary,
     ];
     for seed in 0..200_u64 {
         let mut rng = Lcg::new(seed ^ 0xD);

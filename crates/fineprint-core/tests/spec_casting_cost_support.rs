@@ -261,8 +261,8 @@ pub fn is_choice_symbol(s: ManaSymbol) -> bool {
         ManaSymbol::Hybrid(..)
             | ManaSymbol::GenericHybrid(..)
             | ManaSymbol::ColorlessHybrid(_)
-            | ManaSymbol::Phyrexian(_)
-            | ManaSymbol::HybridPhyrexian(..)
+            | ManaSymbol::LifePaid(_)
+            | ManaSymbol::HybridLifePaid(..)
     )
 }
 
@@ -273,7 +273,7 @@ pub fn is_half_symbol(s: ManaSymbol) -> bool {
         ManaSymbol::Hybrid(..)
             | ManaSymbol::GenericHybrid(..)
             | ManaSymbol::ColorlessHybrid(_)
-            | ManaSymbol::HybridPhyrexian(..)
+            | ManaSymbol::HybridLifePaid(..)
     )
 }
 
@@ -291,7 +291,7 @@ pub fn oracle_basis(
         }
         return Ok(CostBasis {
             mana: ManaPart::Unpayable,
-            phyrexian_life: 0,
+            life_payment: 0,
             other,
         });
     };
@@ -333,9 +333,9 @@ pub fn oracle_basis(
             | (ManaSymbol::Hybrid(_, a), Some(SymbolChoice::Second))
             | (ManaSymbol::GenericHybrid(_, a), Some(SymbolChoice::Second))
             | (ManaSymbol::ColorlessHybrid(a), Some(SymbolChoice::Second))
-            | (ManaSymbol::Phyrexian(a), Some(SymbolChoice::First))
-            | (ManaSymbol::HybridPhyrexian(a, _), Some(SymbolChoice::First))
-            | (ManaSymbol::HybridPhyrexian(_, a), Some(SymbolChoice::Second)) => {
+            | (ManaSymbol::LifePaid(a), Some(SymbolChoice::First))
+            | (ManaSymbol::HybridLifePaid(a, _), Some(SymbolChoice::First))
+            | (ManaSymbol::HybridLifePaid(_, a), Some(SymbolChoice::Second)) => {
                 bump(col_mut(&mut m, a), 1, &mut errs);
             }
             (ManaSymbol::GenericHybrid(n, _), Some(SymbolChoice::First)) => {
@@ -345,7 +345,7 @@ pub fn oracle_basis(
                 bump(&mut m.colorless, 1, &mut errs);
             }
             (
-                ManaSymbol::Phyrexian(_) | ManaSymbol::HybridPhyrexian(..),
+                ManaSymbol::LifePaid(_) | ManaSymbol::HybridLifePaid(..),
                 Some(SymbolChoice::Life),
             ) => {
                 life += 2;
@@ -356,7 +356,7 @@ pub fn oracle_basis(
     if errs.is_empty() {
         Ok(CostBasis {
             mana: ManaPart::Payable(m),
-            phyrexian_life: life,
+            life_payment: life,
             other,
         })
     } else {
@@ -368,14 +368,14 @@ pub fn oracle_basis(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Expected {
     pub mana: ManaPart,
-    pub phyrexian_life: u64,
+    pub life_payment: u64,
     pub other: Vec<CostAST>,
 }
 
 impl Expected {
     pub fn matches(&self, locked: &LockedCost) -> bool {
         *locked.mana() == self.mana
-            && locked.phyrexian_life() == self.phyrexian_life
+            && locked.life_payment() == self.life_payment
             && locked.other() == self.other.as_slice()
     }
 }
@@ -462,8 +462,8 @@ fn apply_reduction(
                 | (ManaSymbol::Hybrid(_, a), SymbolChoice::Second)
                 | (ManaSymbol::GenericHybrid(_, a), SymbolChoice::Second)
                 | (ManaSymbol::ColorlessHybrid(a), SymbolChoice::Second)
-                | (ManaSymbol::HybridPhyrexian(a, _), SymbolChoice::First)
-                | (ManaSymbol::HybridPhyrexian(_, a), SymbolChoice::Second) => Half::Colored(a),
+                | (ManaSymbol::HybridLifePaid(a, _), SymbolChoice::First)
+                | (ManaSymbol::HybridLifePaid(_, a), SymbolChoice::Second) => Half::Colored(a),
                 (ManaSymbol::GenericHybrid(n, _), SymbolChoice::First) => {
                     Half::Generic(u64::from(n))
                 }
@@ -473,7 +473,7 @@ fn apply_reduction(
         } else {
             match s {
                 ManaSymbol::Generic(n) => Half::Generic(u64::from(n)),
-                ManaSymbol::Colored(c) | ManaSymbol::Phyrexian(c) => Half::Colored(c),
+                ManaSymbol::Colored(c) | ManaSymbol::LifePaid(c) => Half::Colored(c),
                 ManaSymbol::Colorless => Half::Colorless,
                 ManaSymbol::Snow => Half::Snow,
                 _ => unreachable!("filtered above"),
@@ -516,7 +516,7 @@ pub fn oracle_total(
     let mut errs = Vec::new();
     // (a) basis plus additional costs.
     let mut mana = b.mana;
-    let mut life = b.phyrexian_life;
+    let mut life = b.life_payment;
     let mut other = b.other.clone();
     for a in additional {
         match (a.mana, &mut mana) {
@@ -526,7 +526,7 @@ pub fn oracle_total(
             }
             (ManaPart::Payable(_), ManaPart::Unpayable) => {}
         }
-        life += a.phyrexian_life;
+        life += a.life_payment;
         other.extend(a.other.iter().cloned());
     }
     // (b) increases in list order.
@@ -621,7 +621,7 @@ pub fn oracle_total(
     if errs.is_empty() {
         Ok(Expected {
             mana,
-            phyrexian_life: life,
+            life_payment: life,
             other,
         })
     } else {
@@ -649,7 +649,7 @@ pub fn assert_agrees(
 }
 
 /// The canonical text the brief pins for `to_mana_cost` (S: canonical symbols).
-pub fn oracle_text(m: &ManaComponent) -> Option<String> {
+pub fn rules_text(m: &ManaComponent) -> Option<String> {
     if m.generic > MAX_GENERIC {
         return None;
     }
@@ -719,10 +719,10 @@ impl Gen {
             }
             5 => ManaSymbol::GenericHybrid(1 + self.below(3) as u32, self.color()),
             6 => ManaSymbol::ColorlessHybrid(self.color()),
-            7 => ManaSymbol::Phyrexian(self.color()),
+            7 => ManaSymbol::LifePaid(self.color()),
             _ => {
                 let (a, b) = self.two_colors();
-                ManaSymbol::HybridPhyrexian(a, b)
+                ManaSymbol::HybridLifePaid(a, b)
             }
         }
     }
@@ -742,14 +742,14 @@ impl Gen {
     /// A valid choice for a choice symbol of `from_mana_cost`.
     pub fn valid_choice(&mut self, s: ManaSymbol) -> SymbolChoice {
         match s {
-            ManaSymbol::Phyrexian(_) => {
+            ManaSymbol::LifePaid(_) => {
                 if self.chance(1, 2) {
                     SymbolChoice::First
                 } else {
                     SymbolChoice::Life
                 }
             }
-            ManaSymbol::HybridPhyrexian(..) => match self.below(3) {
+            ManaSymbol::HybridLifePaid(..) => match self.below(3) {
                 0 => SymbolChoice::First,
                 1 => SymbolChoice::Second,
                 _ => SymbolChoice::Life,

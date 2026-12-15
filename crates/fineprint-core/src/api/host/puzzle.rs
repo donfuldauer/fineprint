@@ -61,7 +61,7 @@ impl SpellTrial {
             game_over: None,
         };
         world.play.inline_subgames = true;
-        for player in crate::format::thg::members(&world.game, active) {
+        for player in crate::format::paired::members(&world.game, active) {
             world
                 .play
                 .turns
@@ -70,8 +70,8 @@ impl SpellTrial {
         world.puzzle_leaders(format)?;
         // CR 901.4, 904.4. In exact setups the first plane is already
         // exposed. The remaining supplemental cards are in top-first order.
-        let planar = crate::format::planechase::enabled(&world.format);
-        if planar || crate::format::archenemy::enabled(&world.format) {
+        let planar = crate::format::world_tour::enabled(&world.format);
+        if planar || crate::format::raid_boss::enabled(&world.format) {
             for id in world.zones.contents(ZoneId::Command) {
                 let Some(o) = world.zones.object(id).copied() else {
                     continue;
@@ -150,12 +150,12 @@ impl SpellTrial {
 
 impl World {
     fn puzzle_leaders(&mut self, format: &FormatConfig) -> Result<(), Interrupt> {
-        if format.commander.as_ref().is_some_and(|rules| rules.enabled) {
+        if format.leader.as_ref().is_some_and(|rules| rules.enabled) {
             let mut signatures = Vec::new();
             for id in self.zones.contents(ZoneId::Command).into_iter().chain(
                 self.permanents.ids().into_iter().filter(|id| {
                     self.permanents.get(*id).is_some_and(|p| {
-                        p.designation("commander") == Some(&crate::state::DesignationValue::Flag)
+                        p.designation("leader") == Some(&crate::state::DesignationValue::Flag)
                     })
                 }),
             ) {
@@ -218,8 +218,8 @@ mod tests {
     fn req_test_001_supplement_setup_and_stack_rejection() {
         let (mut w, _) = world(1, 0);
         w.game.set_active_player(Some(P1)).unwrap();
-        let mut format = crate::format::commander();
-        format.format_id = "archenemy".into();
+        let mut format = crate::format::leader();
+        format.format_id = "raid-boss".into();
         for layout in [LayoutBehavior::Planar, LayoutBehavior::Scheme] {
             let mut def = defs().remove(0);
             def.layout = layout;
@@ -230,7 +230,7 @@ mod tests {
                 .create_object(&mut w.ids, card, P1, MoveRequest::new(ZoneKind::Command))
                 .unwrap();
             w.puzzle_leaders(&format).unwrap();
-            assert!(!w.is_commander(obj));
+            assert!(!w.is_leader(obj));
             assert!(!w.can_cast_command(obj, P1));
         }
         let card = w.game.issue_card_id().unwrap();

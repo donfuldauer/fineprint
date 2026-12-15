@@ -32,12 +32,12 @@ pub fn symbol_colors(symbol: ManaSymbol) -> ColorBitmask {
     match symbol {
         // CR 202.2: the color of a colored mana symbol.
         ManaSymbol::Colored(c) => color_mask(c),
-        // CR 107.4e, 107.4f, 202.2d: a hybrid (Phyrexian) symbol is all of its component colors.
-        ManaSymbol::Hybrid(a, b) | ManaSymbol::HybridPhyrexian(a, b) => {
+        // CR 107.4e, 107.4f, 202.2d: a hybrid (LifePaid) symbol is all of its component colors.
+        ManaSymbol::Hybrid(a, b) | ManaSymbol::HybridLifePaid(a, b) => {
             union_colors(color_mask(a), color_mask(b))
         }
         // CR 107.4e: {n/c} is c; CR 107.4f, 202.2d: {c/P} is c.
-        ManaSymbol::GenericHybrid(_, c) | ManaSymbol::Phyrexian(c) => color_mask(c),
+        ManaSymbol::GenericHybrid(_, c) | ManaSymbol::LifePaid(c) => color_mask(c),
         // CR 107.4e, 202.2d: {C/c} is a colored symbol of exactly the one color c (colorless is
         // not a color).
         ManaSymbol::ColorlessHybrid(c) => color_mask(c),

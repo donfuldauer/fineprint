@@ -23,7 +23,7 @@ fn def(effect: Vec<Value>) -> CardDefinitionDSL {
         "colorIdentity": 0,
         "definitionHash": "0000000000000000000000000000000000000000000000000000000000000000",
         "digitalOnly": false,
-        "dslVersion": "1.0",
+        "dslVersion": "2.0",
         "faces": [{
             "abilities": [{
                 "abilityId": "a0",
@@ -42,7 +42,7 @@ fn def(effect: Vec<Value>) -> CardDefinitionDSL {
         "layout": "NORMAL",
         "legalities": {"testformat": "LEGAL"},
         "source": {
-            "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+            "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
             "origin": "PARSER",
             "rulesBaseline": "test-baseline"
         },

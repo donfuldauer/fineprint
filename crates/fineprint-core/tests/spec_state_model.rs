@@ -43,7 +43,7 @@ fn base() -> GameState {
 #[test]
 fn constants_have_documented_values() {
     assert_eq!(MAX_PLAYERS, 256);
-    assert_eq!(STATE_FORMAT_VERSION, 2);
+    assert_eq!(STATE_FORMAT_VERSION, 3);
 }
 
 // REQ-CORE-001, REQ-CORE-002: a fresh state.

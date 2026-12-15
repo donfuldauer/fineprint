@@ -3,8 +3,8 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! REQ-FMT-005, REQ-FMT-002, REQ-API-002, REQ-SBA-001.
-//! Oathbreaker community rules 906.4a, 906.9–12 (https://oathbreakermtg.org/rules/).
-//! Compare with Commander CR 903.9a, 903.9b and 704.6d using only public sessions.
+//! SpellLeader community rules 906.4a, 906.9–12 (https://oathbreakermtg.org/rules/).
+//! Compare with Leader CR 903.9a, 903.9b and 704.6d using only public sessions.
 
 #[path = "spec_api_support.rs"]
 mod support;
@@ -22,13 +22,13 @@ use serde_json::json;
 use support::*;
 
 fn play(mode: &str, seat: u32, destination: &str, accept: bool, restore: bool) -> Vec<String> {
-    let oath = mode == "oathbreaker";
+    let with_signature = mode == "spell-leader";
     let active = PlayerId::new(seat.into());
     let other = PlayerId::new((3 - seat).into());
     let mut format = preset(mode).expect("registered preset");
     format.banlist_ref = None;
-    let mut leader = def(if oath {
-        include_str!("../../../tests/fixtures/cards/sba/sba_walker.json")
+    let mut leader = def(if with_signature {
+        include_str!("../../../tests/fixtures/cards/sba/sba_luminary.json")
     } else {
         include_str!("../../../tests/fixtures/cards/creatures/leader_2_2.json")
     });
@@ -70,13 +70,13 @@ fn play(mode: &str, seat: u32, destination: &str, accept: bool, restore: bool) -
         "effect":[{"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,"params":{"mana":"{W}{W}"}}]
     })).unwrap()];
     let land = land.seal().unwrap();
-    let n = if mode == "commander" { 100 } else { 60 };
+    let n = if mode == "leader" { 100 } else { 60 };
     let mut entries = vec![
         (leader.card_def_id.as_str(), 1),
-        (land.card_def_id.as_str(), n - 1 - u32::from(oath)),
+        (land.card_def_id.as_str(), n - 1 - u32::from(with_signature)),
     ];
     let mut command = vec![leader.card_def_id.clone()];
-    if oath {
+    if with_signature {
         entries.push((&signature.card_def_id, 1));
         command.push(signature.card_def_id.clone());
     }
@@ -115,13 +115,13 @@ fn play(mode: &str, seat: u32, destination: &str, accept: bool, restore: bool) -
                 };
                 let expected = if !accept {
                     vec![(ZoneId::Battlefield, target)]
-                } else if oath || matches!(destination, "HAND" | "LIBRARY") {
+                } else if with_signature || matches!(destination, "HAND" | "LIBRARY") {
                     vec![(ZoneId::Battlefield, ZoneId::Command)]
                 } else {
                     vec![(ZoneId::Battlefield, target), (target, ZoneId::Command)]
                 };
                 assert_eq!(moves, expected, "{mode} {destination} {accept}");
-                if !oath || !accept || seat == 1 {
+                if !with_signature || !accept || seat == 1 {
                     return trace;
                 }
                 // P2 spends the two mana on a second leader after both cards
@@ -180,12 +180,12 @@ fn play(mode: &str, seat: u32, destination: &str, accept: bool, restore: bool) -
                     assert!(hand.iter().all(|entry| matches!(entry, HandEntryView::Hidden(h) if h.hidden && h.card_def_id.is_none())));
                     answer = available[0].clone();
                     casts += 1;
-                } else if casts == 1 && oath {
+                } else if casts == 1 && with_signature {
                     assert_eq!(available.len(), 1, "associated signature");
                     answer = available[0].clone();
                     casts += 1;
                 } else if casts > 0 {
-                    if oath {
+                    if with_signature {
                         assert!(available.is_empty(), "second signature must cost two");
                         let cards = json!(view.zones.command);
                         assert!(
@@ -198,10 +198,10 @@ fn play(mode: &str, seat: u32, destination: &str, accept: bool, restore: bool) -
                             "{cards}"
                         );
                     }
-                    if oath {
+                    if with_signature {
                         assert!(opponent_pass);
                     }
-                    if oath && accept && seat == 1 {
+                    if with_signature && accept && seat == 1 {
                         repeat_signature = true;
                         answer = actions
                             .iter()
@@ -220,7 +220,7 @@ fn play(mode: &str, seat: u32, destination: &str, accept: bool, restore: bool) -
                 }
             } else if r.chooser == other
                 && casts == 2
-                && oath
+                && with_signature
                 && !view.zones.stack.is_empty()
                 && !activated
             {
@@ -284,8 +284,8 @@ fn req_fmt_005_signature_requires_leader_returns_and_charges_its_own_tax() {
     for accept in [true, false] {
         for seat in [1, 2] {
             assert_eq!(
-                play("oathbreaker", seat, "GRAVEYARD", accept, false),
-                play("oathbreaker", seat, "GRAVEYARD", accept, true)
+                play("spell-leader", seat, "GRAVEYARD", accept, false),
+                play("spell-leader", seat, "GRAVEYARD", accept, true)
             );
         }
     }
@@ -293,7 +293,7 @@ fn req_fmt_005_signature_requires_leader_returns_and_charges_its_own_tax() {
 
 #[test]
 fn req_fmt_002_req_sba_001_replacement_versus_state_based_return() {
-    for mode in ["commander", "brawl"] {
+    for mode in ["leader", "short-leader"] {
         for destination in ["HAND", "LIBRARY", "GRAVEYARD", "EXILE"] {
             for accept in [false, true] {
                 play(mode, 2, destination, accept, true);

@@ -40,7 +40,7 @@ use crate::api::{IRulesEngine, MatchConfig, MatchSessionId, PlayerAction};
 /// Both registration and playback are transactional. Only a successful load
 /// commits the registry and session. Every required definition through the
 /// requested prefix must have a matching pin, including deck validation inputs
-/// and the Conspiracy name catalog.
+/// and the Intrigue name catalog.
 ///
 /// # Errors
 /// As listed above.

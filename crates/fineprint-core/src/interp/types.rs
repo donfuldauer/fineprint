@@ -181,7 +181,7 @@ pub trait InterpEnv {
     /// attached to a player). `ENCHANTED`, `EQUIPPED` and `ATTACHED_TO` all read this.
     fn attached_to(&self, object: ObjectId) -> Option<Referent>;
     /// The defending player `attacker`'s abilities refer to (CR 508.5): the player `attacker`
-    /// is attacking, the controller of the planeswalker it is attacking, or the protector of
+    /// is attacking, the controller of the luminary it is attacking, or the protector of
     /// the battle it is attacking; and, if `attacker` is no longer attacking (removed from
     /// combat, CR 506.4), the player it was attacking immediately before it was removed. The
     /// implementation must therefore retain that player when a creature is removed from

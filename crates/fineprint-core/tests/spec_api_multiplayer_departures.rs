@@ -54,7 +54,7 @@ impl Table {
             decks[0] = deck(&[(&spell.card_def_id, 4), (ID_GREEN_2_2, 4)]);
             definitions.push(spell);
         }
-        if mode == "planechase" {
+        if mode == "world-tour" {
             let plane = def(include_str!(
                 "../../../tests/fixtures/cards/layouts/plane_empty.json"
             ));
@@ -253,7 +253,7 @@ fn req_fmt_003_ante_retains_physical_card() {
 #[test]
 fn req_fmt_003_planar_controller_successor() {
     check(|reload| {
-        let mut t = Table::new("planechase", None, reload);
+        let mut t = Table::new("world-tour", None, reload);
         let command = |t: &Table| t.view()["zones"]["command"].clone();
         assert_eq!(command(&t)[0]["controllerId"], "PLAYER_1");
         t.leave(P2);

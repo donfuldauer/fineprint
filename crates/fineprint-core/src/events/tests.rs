@@ -825,21 +825,21 @@ fn req_event_001_cr_120_3a_damage_to_player() {
 fn req_event_001_noncreature_keeps_old_damage_without_new_marks() {
     // REQ-EVENT-001, REQ-API-002, CR 120.3e, 120.6. The same object has different
     // evaluated types in successive snapshots.
-    struct Walker(bool);
-    impl CharacteristicsProvider for Walker {
+    struct Luminary(bool);
+    impl CharacteristicsProvider for Luminary {
         fn characteristics(&self, _: ObjectId) -> Option<Characteristics> {
             let mut c = chars("test.changing_type");
             if !self.0 {
                 c.card_types.clear();
             }
-            c.card_types.insert("Planeswalker".to_owned());
+            c.card_types.insert("Luminary".to_owned());
             Some(c)
         }
     }
     let mut w = World::new();
     let id = w.create(1, 1, ZoneKind::Battlefield);
     for (creature, expected) in [(false, 0), (true, 3), (false, 3)] {
-        let provider = Walker(creature);
+        let provider = Luminary(creature);
         let mut ctx = w.ctx();
         ctx.provider = &provider;
         ctx.execute(EventInstance::new(GameEvent::Damage {

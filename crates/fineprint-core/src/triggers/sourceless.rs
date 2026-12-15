@@ -19,7 +19,7 @@ use super::place::{PendingTrigger, TriggerOrigin};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SourcelessKind {
     /// Planar controller (CR 901.8).
-    Planeswalk,
+    Travel,
     /// Being the monarch (CR 726.2).
     Monarch,
     /// Having the initiative (CR 727.2).
@@ -35,8 +35,8 @@ pub enum SourcelessKind {
 /// (CR 702.179d).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SourcelessAbility {
-    /// Planeswalking ability (CR 901.8).
-    Planeswalk,
+    /// Traveling ability (CR 901.8).
+    Travel,
     /// "At the beginning of the monarch's end step, that player draws a card" (CR 726.2).
     MonarchEndStep,
     /// "Whenever a creature deals combat damage to the monarch, its controller becomes the
@@ -63,7 +63,7 @@ impl SourcelessAbility {
     #[must_use]
     pub fn kind(self) -> SourcelessKind {
         match self {
-            Self::Planeswalk => SourcelessKind::Planeswalk,
+            Self::Travel => SourcelessKind::Travel,
             SourcelessAbility::MonarchEndStep | SourcelessAbility::MonarchCombatDamage => {
                 SourcelessKind::Monarch
             }
@@ -86,7 +86,7 @@ impl SourcelessAbility {
             SourcelessAbility::InitiativeTaken => "sourceless.initiative.taken",
             SourcelessAbility::RadCounters => "sourceless.rad_counters",
             SourcelessAbility::Speed => "sourceless.speed",
-            Self::Planeswalk => "sourceless.planeswalk",
+            Self::Travel => "sourceless.travel",
         }
     }
 }

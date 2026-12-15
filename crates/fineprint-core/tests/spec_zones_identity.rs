@@ -54,8 +54,8 @@ const POOLS: [OutsidePool; 6] = [
     OutsidePool::Sideboard,
     OutsidePool::Companion,
     OutsidePool::Lesson,
-    OutsidePool::AttractionDeck,
-    OutsidePool::ContraptionDeck,
+    OutsidePool::VenueDeck,
+    OutsidePool::DeviceDeck,
     OutsidePool::Spellbook,
 ];
 

@@ -360,8 +360,8 @@ fn wrong_format_version_is_decode_error() {
     let name = b"format_version";
     let at = find(&b, name).expect("named-field MessagePack keeps `format_version`");
     let vpos = at + name.len();
-    assert_eq!(b[vpos], 0x02, "format_version 2 is a positive fixint");
-    for bad in [0x01u8, 0x00, 0x03, 0x7F] {
+    assert_eq!(b[vpos], 0x03, "format_version 3 is a positive fixint");
+    for bad in [0x01u8, 0x00, 0x02, 0x04, 0x7F] {
         let mut c = b.clone();
         c[vpos] = bad;
         assert!(

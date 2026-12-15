@@ -231,9 +231,9 @@ impl TriggerEnv for Views<'_> {
                             w.play.variants.is_active(source)
                                 || zone == ZoneId::Command
                                     && w.face(source).is_some_and(|f| {
-                                        f.card_types.iter().any(|t| {
-                                            matches!(t.as_str(), "Vanguard" | "Conspiracy")
-                                        })
+                                        f.card_types
+                                            .iter()
+                                            .any(|t| matches!(t.as_str(), "Persona" | "Intrigue"))
                                     })
                                 || zone == ZoneId::Stack
                                     && scan.cast_keywords.contains_key(&ability.base.ability_id)
@@ -670,8 +670,7 @@ impl World {
                     && let Some(c) = before.combat_object(id)
                 {
                     if c.characteristics.card_types.contains("Creature")
-                        && (c.characteristics.subtypes.contains("Assassin")
-                            || before.is_commander(id))
+                        && (c.characteristics.subtypes.contains("Assassin") || before.is_leader(id))
                     {
                         self.play.freerunning.insert(p);
                     }
@@ -766,7 +765,7 @@ impl World {
                         refresh |= m.to == ZoneId::Command
                             && self
                                 .format
-                                .commander
+                                .leader
                                 .as_ref()
                                 .is_some_and(|f| f.remove_perpetual_on_command_zone);
                         refresh |= [m.from.kind(), m.to.kind()]

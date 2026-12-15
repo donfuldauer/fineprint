@@ -4,8 +4,8 @@
 
 //! Keyword family ext_d (REQ-DSL-014, SRS 14.7): the keyword macros of CR 702.137 to 702.171
 //! (spectacle, companion, mutate, encore, boast, demonstrate, daybound and nightbound, decayed,
-//! cleave, compleated, reconfigure, enlist, read ahead, ravenous, space sculptor, prototype,
-//! living metal, More Than Meets the Eye, For Mirrodin!, backup, craft, disguise, solved and
+//! cleave, remade, reconfigure, enlist, read ahead, ravenous, space sculptor, prototype,
+//! living metal, More Than Meets the Eye, Arm Reinforcements, backup, craft, disguise, solved and
 //! saddle; visit, CR 702.159, is deferred). Each expands into generic nodes only: STATIC
 //! abilities with RULE or CHAR effects, TRIGGERED, ACTIVATED and REPLACEMENT abilities. No macro
 //! sets a [`KeywordFacts`] flag. Expansion shapes, parameter keys and the seam gaps are listed
@@ -52,11 +52,11 @@ use super::{
 
 /// The ids of the macros registered by [`register_ext_d`], ascending (REQ-DSL-014).
 pub const EXT_D_IDS: &[&str] = &[
+    ARM_REINFORCEMENTS.id,
     BACKUP.id,
     BOAST.id,
     CLEAVE.id,
     COMPANION.id,
-    COMPLEATED.id,
     CRAFT.id,
     DAYBOUND_AND_NIGHTBOUND.id,
     DECAYED.id,
@@ -64,7 +64,6 @@ pub const EXT_D_IDS: &[&str] = &[
     DISGUISE.id,
     ENCORE.id,
     ENLIST.id,
-    FOR_MIRRODIN.id,
     LIVING_METAL.id,
     MORE_THAN_MEETS_THE_EYE.id,
     MUTATE.id,
@@ -72,6 +71,7 @@ pub const EXT_D_IDS: &[&str] = &[
     RAVENOUS.id,
     READ_AHEAD.id,
     RECONFIGURE.id,
+    REMADE.id,
     SADDLE.id,
     SOLVED.id,
     SPACE_SCULPTOR.id,
@@ -86,11 +86,11 @@ pub const EXT_D_IDS: &[&str] = &[
 /// it stay registered).
 pub fn register_ext_d(r: &mut KeywordRegistry) -> Result<(), KeywordError> {
     for m in [
+        ARM_REINFORCEMENTS,
         BACKUP,
         BOAST,
         CLEAVE,
         COMPANION,
-        COMPLEATED,
         CRAFT,
         DAYBOUND_AND_NIGHTBOUND,
         DECAYED,
@@ -98,7 +98,6 @@ pub fn register_ext_d(r: &mut KeywordRegistry) -> Result<(), KeywordError> {
         DISGUISE,
         ENCORE,
         ENLIST,
-        FOR_MIRRODIN,
         LIVING_METAL,
         MORE_THAN_MEETS_THE_EYE,
         MUTATE,
@@ -106,6 +105,7 @@ pub fn register_ext_d(r: &mut KeywordRegistry) -> Result<(), KeywordError> {
         RAVENOUS,
         READ_AHEAD,
         RECONFIGURE,
+        REMADE,
         SADDLE,
         SOLVED,
         SPACE_SCULPTOR,
@@ -1334,25 +1334,25 @@ fn expand_demonstrate(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 
 // CR 702.163
 // CR 702.163a
-/// FOR MIRRODIN! (CR 702.163): k0 TRIGGERED on `ENTERS` (subject `{"ref":"SELF"}`). Effect:
+/// ARM REINFORCEMENTS (CR 702.163): k0 TRIGGERED on `ENTERS` (subject `{"ref":"SELF"}`). Effect:
 /// `CREATE_TOKEN{inline: {cardTypes:["Creature"], subtypes:["Rebel"], colors:["red"], power: 2,
-/// toughness: 2}, count: 1, modifiers: {"rememberAs":"forMirrodin.token"}}`, then
-/// `ATTACH{objects: SELF, to: {"ref":"REMEMBERED","key":"forMirrodin.token"}}`.
-const FOR_MIRRODIN: KeywordMacro = KeywordMacro {
-    id: "FOR_MIRRODIN",
-    name: "For Mirrodin!",
+/// toughness: 2}, count: 1, modifiers: {"rememberAs":"armReinforcements.token"}}`, then
+/// `ATTACH{objects: SELF, to: {"ref":"REMEMBERED","key":"armReinforcements.token"}}`.
+const ARM_REINFORCEMENTS: KeywordMacro = KeywordMacro {
+    id: "ARM_REINFORCEMENTS",
+    name: "Arm Reinforcements",
     cr_ref: "702.163",
     cr_rules: &["702.163a"],
     params: NO_PARAMS,
     multiplicity: Multiplicity::Independent,
-    expand: expand_for_mirrodin,
+    expand: expand_arm_reinforcements,
 };
 
-/// The memory key of the token For Mirrodin! creates.
-const FOR_MIRRODIN_TOKEN_KEY: &str = "forMirrodin.token";
+/// The memory key of the token Arm Reinforcements creates.
+const ARM_REINFORCEMENTS_TOKEN_KEY: &str = "armReinforcements.token";
 
 /// CR 702.163a: "create a 2/2 red Rebel creature token, then attach this Equipment to it".
-fn expand_for_mirrodin(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
+fn expand_arm_reinforcements(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let token = Instruction::CreateToken {
         token: TokenSource::Inline(BTreeMap::from([
             ("cardTypes".to_owned(), strings(&["Creature"])),
@@ -1364,13 +1364,13 @@ fn expand_for_mirrodin(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         count: literal(1),
         modifiers: Some(BTreeMap::from([(
             "rememberAs".to_owned(),
-            text(FOR_MIRRODIN_TOKEN_KEY),
+            text(ARM_REINFORCEMENTS_TOKEN_KEY),
         )])),
         controller: None,
     };
     let attach = Instruction::Attach {
         objects: self_ref(),
-        to: reference(remembered(FOR_MIRRODIN_TOKEN_KEY)),
+        to: reference(remembered(ARM_REINFORCEMENTS_TOKEN_KEY)),
     };
     let enters = event(EventKind::Enters, self_ref(), None, None);
     Ok(expansion(vec![AbilityAST::Triggered(triggered(
@@ -1586,35 +1586,35 @@ fn expand_decayed(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 
 // CR 702.150
 // CR 702.150a
-/// COMPLEATED (CR 702.150): k0 REPLACEMENT (condition `COMPARE GE {"MEMORY":
-/// "phyrexianLifePaid"} 1`) on `ENTERS` of SELF: `MODIFY_EVENT {"counterKind":"loyalty",
-/// "counterReductionPerSymbol":2,"perSymbolMemory":"phyrexianLifePaid"}` (it enters with that
-/// many loyalty counters minus two for each Phyrexian mana symbol paid with life).
-const COMPLEATED: KeywordMacro = KeywordMacro {
-    id: "COMPLEATED",
-    name: "Compleated",
+/// REMADE (CR 702.150): k0 REPLACEMENT (condition `COMPARE GE {"MEMORY":
+/// "lifePayment"} 1`) on `ENTERS` of SELF: `MODIFY_EVENT {"counterKind":"loyalty",
+/// "counterReductionPerSymbol":2,"perSymbolMemory":"lifePayment"}` (it enters with that
+/// many loyalty counters minus two for each LifePaid mana symbol paid with life).
+const REMADE: KeywordMacro = KeywordMacro {
+    id: "REMADE",
+    name: "Remade",
     cr_ref: "702.150",
     cr_rules: &["702.150a"],
     params: NO_PARAMS,
     multiplicity: Multiplicity::Independent,
-    expand: expand_compleated,
+    expand: expand_remade,
 };
 
-/// The memory key of the number of Phyrexian mana symbols paid with life.
-const PHYREXIAN_LIFE_KEY: &str = "phyrexianLifePaid";
+/// The memory key of the number of LifePaid mana symbols paid with life.
+const LIFE_PAYMENT_KEY: &str = "lifePayment";
 
 /// CR 702.150a.
-fn expand_compleated(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
+fn expand_remade(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let k0 = self_replacement(
         with_condition(
             a.base(0),
-            compare(Cmp::Ge, memory(PHYREXIAN_LIFE_KEY), literal(1)),
+            compare(Cmp::Ge, memory(LIFE_PAYMENT_KEY), literal(1)),
         ),
         EventKind::Enters,
         vec![modify_event(vec![
             ("counterKind", fname(LOYALTY)),
             ("counterReductionPerSymbol", FilterValue::Int(2)),
-            ("perSymbolMemory", fname(PHYREXIAN_LIFE_KEY)),
+            ("perSymbolMemory", fname(LIFE_PAYMENT_KEY)),
         ])],
     );
     Ok(expansion(vec![k0]))

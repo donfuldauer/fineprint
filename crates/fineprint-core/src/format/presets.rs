@@ -10,7 +10,13 @@ use super::config::{
 };
 
 /// Placeholder preset ids; the card lists behind them are data the client supplies.
-pub const PRESET_IDS: [&str; 5] = ["standard", "pioneer", "modern", "legacy", "vintage"];
+pub const PRESET_IDS: [&str; 5] = [
+    "core-duel",
+    "frontier-duel",
+    "open-duel",
+    "heritage-duel",
+    "archive-duel",
+];
 
 /// Version of the ban lists the presets reference (the SRS example version).
 pub const PRESET_BANLIST_VERSION: &str = "2026-11-10";
@@ -19,18 +25,18 @@ pub const PRESET_BANLIST_VERSION: &str = "2026-11-10";
 /// policy.
 pub fn preset(id: &str) -> Option<FormatConfig> {
     match id {
-        "unset" => return Some(super::ext_unset::preset()),
+        "carnival" => return Some(super::ext_carnival::preset()),
         "subgame" => return Some(super::subgames::preset()),
-        "planechase" => return Some(super::planechase::preset()),
-        "archenemy" => return Some(super::archenemy::preset()),
+        "world-tour" => return Some(super::world_tour::preset()),
+        "raid-boss" => return Some(super::raid_boss::preset()),
         "digital" => return Some(super::digital_1::preset()),
-        "vanguard" | "conspiracy" => return Some(super::vanguard_conspiracy::preset(id)),
+        "persona" | "intrigue" => return Some(super::persona_intrigue::preset(id)),
         "ante" => return Some(super::ante::preset()),
-        "commander" => return Some(super::commander()),
-        "brawl" => return Some(super::brawl()),
-        "oathbreaker" => return Some(super::community::oathbreaker()),
+        "leader" => return Some(super::leader()),
+        "short-leader" => return Some(super::short_leader()),
+        "spell-leader" => return Some(super::community::spell_leader()),
         "multiplayer" => return Some(multiplayer()),
-        "two-headed-giant" => return Some(super::thg::preset()),
+        "paired-teams" => return Some(super::paired::preset()),
         _ => (),
     }
     if !PRESET_IDS.contains(&id) {
@@ -67,7 +73,7 @@ pub(super) fn constructed(id: &str) -> FormatConfig {
             free_first_mulligan_multiplayer: false,
         },
         first_turn_draw_rule: FirstTurnDrawRule::CrDefault,
-        commander: None,
+        leader: None,
         card_policy: CardPolicy::casual(),
         timeout_policy: TimeoutPolicy::AutoPassThenDefaultChoice,
         deck_lists_open: false,

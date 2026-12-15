@@ -195,7 +195,7 @@ fn leave_of_an_attachment_keeps_its_host_unchanged() {
 #[test]
 fn leave_rewrites_combat_of_others() {
     // REQ-ZONE-001; CR 506.4, CR 506.4c, CR 509.1h
-    // 1: planeswalker being attacked; 2: attacks 1; 3: attacks a player; 4: blocks 5 and 1;
+    // 1: luminary being attacked; 2: attacks 1; 3: attacks a player; 4: blocks 5 and 1;
     // 5: attacker, blocked by 4 and 6; 6: blocks 5.
     let mut c = with(6);
     c.set_attack(
@@ -809,7 +809,7 @@ fn combat_setters_reject_unknown_ids_unchanged() {
 #[test]
 fn remove_from_combat_semantics() {
     // REQ-ZONE-001; CR 506.4, CR 506.4c, CR 509.1h
-    // 1: planeswalker/battle being attacked, also blocking 5; 2: attacks 1; 3: attacks a
+    // 1: luminary/battle being attacked, also blocking 5; 2: attacks 1; 3: attacks a
     // player; 4: blocks 1 (as an attacker) and 5; 5: attacker blocked by 1 and 4.
     let mut c = with(5);
     c.set_blocking(o(1), &[o(5)]).unwrap();

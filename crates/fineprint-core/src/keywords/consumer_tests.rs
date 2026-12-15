@@ -359,7 +359,7 @@ impl AttackHost for Attacks {
         [p(2)].into_iter().collect()
     }
 
-    fn planeswalkers(&self) -> Vec<(ObjectId, PlayerId)> {
+    fn luminaries(&self) -> Vec<(ObjectId, PlayerId)> {
         Vec::new()
     }
 

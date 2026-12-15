@@ -792,7 +792,7 @@ pub(super) fn continue_heartbeat<H: HeartbeatHost + ?Sized>(
                 match host.try_take_action(player, &response, choices)? {
                     ActionOutcome::Taken => {
                         state.passed.clear();
-                        intended = crate::format::thg::primary(host.game(), player);
+                        intended = crate::format::paired::primary(host.game(), player);
                         break 'grant;
                     }
                     // CR 734.2: "the player who had priority retains it and may take another

@@ -9,7 +9,7 @@ use fineprint_dsl::{
     mana::ManaCostDSL,
 };
 pub(crate) fn preset() -> super::FormatConfig {
-    let mut f = super::preset("modern").expect("constructed");
+    let mut f = super::preset("open-duel").expect("constructed");
     f.format_id = "digital".into();
     f.banlist_ref = None;
     f.digital_extensions.enabled = true;

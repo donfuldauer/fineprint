@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 //! Command-zone selection, partner abilities and color identity (REQ-FMT-002).
 use super::{
-    CardCatalog, CommanderRules, DeckIssueCode as Error, DeckSubmission, FormatConfig, community,
+    CardCatalog, DeckIssueCode as Error, DeckSubmission, FormatConfig, LeaderRules, community,
     multiplayer,
 };
 use fineprint_dsl::{
@@ -12,15 +12,15 @@ use fineprint_dsl::{
 };
 use std::collections::BTreeSet;
 
-/// Singleton Commander.
+/// Singleton Leader.
 #[must_use]
-pub fn commander() -> FormatConfig {
-    variant("commander", 100, 40, 21, false)
+pub fn leader() -> FormatConfig {
+    variant("leader", 100, 40, 21, false)
 }
-/// Brawl. Multiplayer games start at 30 life.
+/// ShortLeader. Multiplayer games start at 30 life.
 #[must_use]
-pub fn brawl() -> FormatConfig {
-    variant("brawl", 60, 25, 0, false)
+pub fn short_leader() -> FormatConfig {
+    variant("short-leader", 60, 25, 0, false)
 }
 pub(super) fn variant(id: &str, size: u32, life: i64, damage: u32, non_cr: bool) -> FormatConfig {
     let mut f = multiplayer();
@@ -32,7 +32,7 @@ pub(super) fn variant(id: &str, size: u32, life: i64, damage: u32, non_cr: bool)
     f.deck.max_copies = 1;
     f.deck.max_sideboard = 0;
     f.deck.enforce_color_identity = true;
-    f.commander = Some(CommanderRules {
+    f.leader = Some(LeaderRules {
         enabled: true,
         damage_threshold: damage,
         tax_per_cast: 2,
@@ -49,17 +49,17 @@ fn eligible(c: &Card, f: &FormatConfig) -> bool {
         return false;
     };
     if community::active(f) {
-        return has(&a.card_types, "Planeswalker");
+        return has(&a.card_types, "Luminary");
     }
-    c.commander_eligibility.as_ref().is_some_and(|k| k.eligible)
+    c.leader_eligibility.as_ref().is_some_and(|k| k.eligible)
         || has(&a.supertypes, "Legendary")
             && (has(&a.card_types, "Creature")
                 || has(&a.subtypes, "Vehicle")
                 || (has(&a.subtypes, "Spacecraft") && a.power.is_some() && a.toughness.is_some())
-                || (f.format_id == "brawl" && has(&a.card_types, "Planeswalker")))
+                || (f.format_id == "short-leader" && has(&a.card_types, "Luminary")))
 }
 fn abilities(c: &Card) -> impl Iterator<Item = &KeywordInstanceAST> {
-    c.commander_eligibility
+    c.leader_eligibility
         .iter()
         .flat_map(|k| &k.partner_abilities)
         .map(|p| p.as_ability())
@@ -91,7 +91,7 @@ fn pairs(a: &Card, b: &Card, f: &FormatConfig) -> bool {
         "DOCTORS_COMPANION" if !community::active(f) => {
             eligible(b, f)
                 && has(&face.card_types, "Creature")
-                && has(&face.subtypes, "Time Lord")
+                && has(&face.subtypes, "Time Keeper")
                 && has(&face.subtypes, "Doctor")
                 && face.subtypes.len() == 2
         }
@@ -139,14 +139,14 @@ pub(super) fn validate(
     f: &FormatConfig,
     cat: &dyn CardCatalog,
 ) -> Result<(), Error> {
-    let invalid = Error::InvalidCommander;
-    if super::ext_unset::enabled(f) {
-        return super::ext_unset::validate(d, cat);
+    let invalid = Error::InvalidLeader;
+    if super::ext_carnival::enabled(f) {
+        return super::ext_carnival::validate(d, cat);
     }
-    if super::planechase::enabled(f) || super::archenemy::enabled(f) {
-        return super::planechase::validate(d, f, cat);
+    if super::world_tour::enabled(f) || super::raid_boss::enabled(f) {
+        return super::world_tour::validate(d, f, cat);
     }
-    if !f.commander.as_ref().is_some_and(|x| x.enabled) {
+    if !f.leader.as_ref().is_some_and(|x| x.enabled) {
         return if d.command_zone.is_empty() {
             Ok(())
         } else {
@@ -203,7 +203,7 @@ pub(super) fn validate(
         let colors = mask(c);
         if f.deck.enforce_color_identity
             && colors & !identity != 0
-            && !(f.format_id == "brawl"
+            && !(f.format_id == "short-leader"
                 && identity == 0
                 && land
                 && colors.count_ones() == 1
@@ -218,7 +218,7 @@ pub(super) fn validate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fineprint_dsl::card::{ColorBitmask, CommanderEligibilityDSL, PartnerAbilityDSL};
+    use fineprint_dsl::card::{ColorBitmask, LeaderEligibilityDSL, PartnerAbilityDSL};
     use serde_json::json;
     fn sample(id: &str, kw: &str, params: serde_json::Value) -> Card {
         let mut c = Card::from_json(include_bytes!(
@@ -232,7 +232,7 @@ mod tests {
             json!({"kind":"KEYWORD","abilityId":"a1","keyword":kw,"params":params}),
         )
         .unwrap();
-        c.commander_eligibility = Some(CommanderEligibilityDSL {
+        c.leader_eligibility = Some(LeaderEligibilityDSL {
             eligible: true,
             partner_abilities: vec![p],
         });
@@ -240,7 +240,7 @@ mod tests {
     }
     #[test]
     fn req_fmt_002_pairings() {
-        let f = commander();
+        let f = leader();
         for k in [
             "PARTNER",
             "FRIENDS_FOREVER",
@@ -276,13 +276,13 @@ mod tests {
         assert!(pairs(&a, &b, &f));
         let a = sample("test.a", "DOCTORS_COMPANION", json!({}));
         b.faces[0].card_types = vec!["Creature".into()];
-        b.faces[0].subtypes = vec!["Time Lord".into(), "Doctor".into()];
+        b.faces[0].subtypes = vec!["Time Keeper".into(), "Doctor".into()];
         assert!(pairs(&a, &b, &f));
         b.faces[0].subtypes.push("Human".into());
         assert!(!pairs(&a, &b, &f));
     }
     #[test]
-    fn req_fmt_002_brawl_land_exception_and_partner_union() {
+    fn req_fmt_002_short_leader_land_exception_and_partner_union() {
         struct Cards(Vec<Card>);
         impl CardCatalog for Cards {
             fn definition(&self, id: &str) -> Option<&Card> {
@@ -311,12 +311,9 @@ mod tests {
         };
         data.0[0].color_identity = ColorBitmask::RED;
         data.0[1].color_identity = ColorBitmask::GREEN;
-        assert!(validate(&deck, &commander(), &data).is_ok());
+        assert!(validate(&deck, &leader(), &data).is_ok());
         data.0[2].color_identity = ColorBitmask::WHITE;
-        assert_eq!(
-            validate(&deck, &commander(), &data),
-            Err(Error::ColorIdentity)
-        );
+        assert_eq!(validate(&deck, &leader(), &data), Err(Error::ColorIdentity));
         deck.command_zone.pop();
         data.0[0].color_identity = ColorBitmask::NONE;
         for x in &mut data.0[1..] {
@@ -325,12 +322,12 @@ mod tests {
             x.faces[0].supertypes = vec!["Basic".into()];
             x.faces[0].subtypes = vec!["Forest".into()];
         }
-        assert!(validate(&deck, &brawl(), &data).is_ok());
+        assert!(validate(&deck, &short_leader(), &data).is_ok());
+        assert_eq!(validate(&deck, &leader(), &data), Err(Error::ColorIdentity));
+        data.0[1].faces[0].subtypes = vec!["Island".into()];
         assert_eq!(
-            validate(&deck, &commander(), &data),
+            validate(&deck, &short_leader(), &data),
             Err(Error::ColorIdentity)
         );
-        data.0[1].faces[0].subtypes = vec!["Island".into()];
-        assert_eq!(validate(&deck, &brawl(), &data), Err(Error::ColorIdentity));
     }
 }

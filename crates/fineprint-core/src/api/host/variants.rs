@@ -91,13 +91,13 @@ impl World {
     }
     // CR 901.5-6. The initial reveal produces no triggers.
     pub(super) fn planar_turn(&mut self, p: PlayerId) -> Result<(), Interrupt> {
-        if !crate::format::planechase::enabled(&self.format) {
+        if !crate::format::world_tour::enabled(&self.format) {
             return Ok(());
         }
         self.play.variants.rolls = 0;
         self.play.variants.controller = Some(p);
         if self.play.variants.plane.is_none() {
-            self.planeswalk(true)?
+            self.travel(true)?
         } else {
             self.refresh_supplements()?;
         }
@@ -108,7 +108,7 @@ impl World {
             .is_some_and(|f| super::play::has_type(f, "Phenomenon"))
     }
     // CR 901.11, 704.6f. Pass both views for the look-back matcher.
-    pub(super) fn planeswalk(&mut self, initial: bool) -> Result<(), Interrupt> {
+    pub(super) fn travel(&mut self, initial: bool) -> Result<(), Interrupt> {
         let Some(p) = self.play.variants.controller else {
             return Ok(());
         };
@@ -128,7 +128,7 @@ impl World {
             self.play.variants.plane = Some(id);
             self.refresh_supplements()?;
             if !initial {
-                let ev = TriggerEvent::new(vec![EventKind::Planeswalked])
+                let ev = TriggerEvent::new(vec![EventKind::Traveled])
                     .with_object(old, Some(id))
                     .with_player(p);
                 self.observe(&before, &[ev])?;
@@ -151,11 +151,11 @@ impl World {
         let symbol = match self.game.prng_mut().next_bounded(6) {
             Some(0) => {
                 let mut sources = crate::triggers::SourcelessTriggers::new();
-                sources.register(p, SourcelessKind::Planeswalk);
+                sources.register(p, SourcelessKind::Travel);
                 self.play
                     .inherent
-                    .extend(sources.fire(p, p, SourcelessAbility::Planeswalk));
-                "PLANESWALKER"
+                    .extend(sources.fire(p, p, SourcelessAbility::Travel));
+                "LUMINARY"
             }
             Some(1) => "CHAOS_ENSUES",
             _ => "BLANK",
@@ -164,7 +164,7 @@ impl World {
     }
     // CR 904.9. A turn-based action before the first main-phase priority.
     pub(super) fn scheme_phase(&mut self, phase: Phase) -> Result<(), Interrupt> {
-        if phase != Phase::PrecombatMain || !crate::format::archenemy::enabled(&self.format) {
+        if phase != Phase::PrecombatMain || !crate::format::raid_boss::enabled(&self.format) {
             return Ok(());
         }
         let p = PlayerId::new(1);
@@ -183,7 +183,7 @@ impl World {
     ) -> Result<(), Interrupt> {
         if p != PlayerId::new(1) {
             return Err(failure(
-                "only the archenemy may set a scheme in motion".into(),
+                "only the raid boss may set a scheme in motion".into(),
             ));
         }
         let id = if let Some(id) = scheme {
@@ -242,7 +242,7 @@ impl World {
             && self.phenomenon(id)
             && !self.unresolved(id)
         {
-            self.planeswalk(false)?;
+            self.travel(false)?;
             return Ok(true);
         }
         let mut abandoned = std::mem::take(&mut self.play.variants.abandoned);
@@ -280,7 +280,7 @@ impl World {
         p: PlayerId,
         next: Option<PlayerId>,
     ) -> Result<(), Interrupt> {
-        if !crate::format::planechase::enabled(&self.format) {
+        if !crate::format::world_tour::enabled(&self.format) {
             return Ok(());
         }
         self.play.variants.decks.remove(&p);
@@ -309,12 +309,12 @@ impl World {
             }
         }
         if self.zones.object(id).is_some_and(|o| o.owner == p) {
-            let walk = TriggerOrigin::Sourceless(SourcelessAbility::Planeswalk);
+            let walk = TriggerOrigin::Sourceless(SourcelessAbility::Travel);
             self.play.inherent.retain(|t| t.origin != walk);
             self.play
                 .stack
                 .retain(|e| !matches!(&e.kind,EntryKind::Triggered(t) if t.origin==walk));
-            self.planeswalk(false)?;
+            self.travel(false)?;
         }
         Ok(())
     }
@@ -353,7 +353,7 @@ mod tests {
         f.subtypes.clear();
         f.abilities.clear();
         if let Some(event_kind) = event {
-            let e = if event_kind == "PLANESWALKED" {
+            let e = if event_kind == "TRAVELED" {
                 json!({"kind":event_kind,"subject":{"ref":"SELF"}})
             } else {
                 json!({"kind":"DESIGNATION_GAINED","subject":{"ref":"SELF"},"filters":{"variant":event_kind}})
@@ -382,10 +382,10 @@ mod tests {
             for name in [
                 "ABANDON",
                 "SET_IN_MOTION",
-                "PLANESWALK",
+                "TRAVEL",
                 "ASSEMBLE",
-                "OPEN_AN_ATTRACTION",
-                "ROLL_TO_VISIT_YOUR_ATTRACTIONS",
+                "OPEN_A_VENUE",
+                "ROLL_TO_VISIT_YOUR_VENUES",
                 "ACTIVATE",
             ] {
                 assert!(w.instruction(c, &ctx, &action(name)).is_err(), "{name}");
@@ -400,13 +400,13 @@ mod tests {
     fn req_dsl_014_direct_walk_uses_planar_controller_without_die() {
         for (active, other) in [(P1, P2), (P2, P1)] {
             let (mut w, _) = world(1, 0);
-            w.format = Arc::new(crate::format::planechase::preset());
+            w.format = Arc::new(crate::format::world_tour::preset());
             let next = supplementary(&mut w, active, "Plane", None, false);
-            let first = supplementary(&mut w, other, "Plane", Some("PLANESWALKED"), false);
+            let first = supplementary(&mut w, other, "Plane", Some("TRAVELED"), false);
             w.planar_turn(other).unwrap();
             w.planar_turn(active).unwrap();
             with_choices(w, |w, c| {
-                let walk = action("PLANESWALK");
+                let walk = action("TRAVEL");
                 let ctx = crate::interp::EvalContext::new(other);
                 assert!(w.instruction(c, &ctx, &walk).is_err());
                 assert!(w.game.native_records().is_empty());
@@ -419,7 +419,7 @@ mod tests {
                 assert_eq!(w.play.waiting[0].0.controller, active);
                 assert_eq!(
                     w.game.native_records()[0].key,
-                    crate::native::NativeKey::new("native.action.planeswalk", 1)
+                    crate::native::NativeKey::new("native.action.travel", 1)
                 );
             });
         }
@@ -429,7 +429,7 @@ mod tests {
     #[test]
     fn req_dsl_014_scheme_ability_abandons_only_its_source() {
         let (mut w, _) = world(1, 0);
-        w.format = Arc::new(crate::format::archenemy::preset());
+        w.format = Arc::new(crate::format::raid_boss::preset());
         w.game.set_active_player(Some(P1)).unwrap();
         w.game.set_turn_number(1);
         w.begin_turn(P1).unwrap();
@@ -497,7 +497,7 @@ mod tests {
     fn req_obj_002_planar_activation_follows_controller() {
         use crate::actions::ActionHost;
         let (mut w, _) = world(2, 0);
-        w.format = Arc::new(crate::format::planechase::preset());
+        w.format = Arc::new(crate::format::world_tour::preset());
         let card = supplementary(&mut w, P1, "Plane", None, false);
         let face = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
         face.abilities.push(
@@ -522,10 +522,10 @@ mod tests {
 
     // CR 901.5, 901.11 and 704.6f. Outgoing trigger retains its printed instructions.
     #[test]
-    fn req_obj_002_event_002_sba_001_planeswalk() {
+    fn req_obj_002_event_002_sba_001_travel() {
         let (mut w, _) = world(2, 0);
-        w.format = Arc::new(crate::format::planechase::preset());
-        supplementary(&mut w, P1, "Plane", Some("PLANESWALKED"), false);
+        w.format = Arc::new(crate::format::world_tour::preset());
+        supplementary(&mut w, P1, "Plane", Some("TRAVELED"), false);
         supplementary(&mut w, P1, "Phenomenon", None, false);
         supplementary(&mut w, P2, "Plane", None, false);
         supplementary(
@@ -541,7 +541,7 @@ mod tests {
         assert!(w.play.waiting.is_empty());
         assert!(!w.payable_routes(P1, old, "ROLL_PLANAR_DIE").is_empty());
         w.planar_turn(P2).unwrap();
-        w.planeswalk(false).unwrap();
+        w.travel(false).unwrap();
         assert!(w.zones.object(old).is_none());
         assert_eq!(w.play.waiting.len(), 2);
         assert!(w.play.waiting.iter().all(|(t, _)| t.controller == P2));
@@ -570,7 +570,7 @@ mod tests {
     #[test]
     fn req_obj_002_sba_001_schemes() {
         let (mut w, _) = world(2, 0);
-        w.format = Arc::new(crate::format::archenemy::preset());
+        w.format = Arc::new(crate::format::raid_boss::preset());
         w.game.set_active_player(Some(P1)).unwrap();
         supplementary(&mut w, P1, "Scheme", Some("SCHEME_SET"), false);
         supplementary(&mut w, P1, "Scheme", None, true);
@@ -593,7 +593,7 @@ mod tests {
     #[test]
     fn req_obj_002_planes_on_departure() {
         let (mut w, _) = world(2, 0);
-        w.format = Arc::new(crate::format::planechase::preset());
+        w.format = Arc::new(crate::format::world_tour::preset());
         supplementary(&mut w, P1, "Plane", None, false);
         let replacement = supplementary(&mut w, P2, "Plane", None, false);
         w.planar_turn(P1).unwrap();
@@ -609,7 +609,7 @@ mod tests {
     #[test]
     fn req_sba_001_abandoned_scheme_trigger_hold() {
         let (mut w, _) = world(2, 0);
-        w.format = Arc::new(crate::format::archenemy::preset());
+        w.format = Arc::new(crate::format::raid_boss::preset());
         w.game.set_active_player(Some(P1)).unwrap();
         supplementary(&mut w, P1, "Scheme", None, false);
         supplementary(&mut w, P1, "Scheme", Some("SCHEME_SET"), true);

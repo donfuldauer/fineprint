@@ -32,8 +32,8 @@ pub struct FormatConfig {
     pub mulligan: MulliganRules,
     /// First-turn draw rule (`CrDefault` follows CR 103.8a-c per SRS §11.1).
     pub first_turn_draw_rule: FirstTurnDrawRule,
-    /// Commander settings; JSON null when absent.
-    pub commander: Option<CommanderRules>,
+    /// Leader settings; JSON null when absent.
+    pub leader: Option<LeaderRules>,
     /// Card coverage policy (REQ-ING-008).
     pub card_policy: CardPolicy,
     /// What happens when a player times out.
@@ -68,7 +68,7 @@ pub struct DeckRules {
     pub max_copies: u32,
     /// Whether basic lands are exempt from the copy limit.
     pub basic_land_exempt: bool,
-    /// Enforce deck color identity when commanders are enabled.
+    /// Enforce deck color identity when leaders are enabled.
     pub enforce_color_identity: bool,
 }
 
@@ -123,16 +123,16 @@ pub enum FirstTurnDrawRule {
     AlwaysSkip,
 }
 
-/// Commander settings.
+/// Leader settings.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CommanderRules {
+pub struct LeaderRules {
     /// Published community extension.
     #[serde(rename = "nonCR", default, skip_serializing_if = "std::ops::Not::not")]
     pub non_cr: bool,
-    /// Whether the commander variant is on.
+    /// Whether the leader variant is on.
     pub enabled: bool,
-    /// Commander damage that loses the game.
+    /// Leader damage that loses the game.
     pub damage_threshold: u32,
     /// Additional generic cost per previous cast.
     pub tax_per_cast: u32,

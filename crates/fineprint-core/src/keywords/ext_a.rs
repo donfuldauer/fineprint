@@ -1149,7 +1149,7 @@ fn expand_transmute(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// ["BATTLEFIELD"],"count":{"LITERAL":1},"op":"AND","conditions":[IS_CREATURE, ATTACKING,
 /// CONTROLLED_BY CONTROLLER]}}]`. Effect: `[MOVE{objects: S, toZone: BATTLEFIELD, tapped:
 /// true}]`. The host returns only unblocked attackers, remembers the defender and reveals the
-/// source. The optional commander flag adds the command zone (CR 702.49a–d).
+/// source. The optional leader flag adds the command zone (CR 702.49a–d).
 const NINJUTSU: KeywordMacro = KeywordMacro {
     id: "NINJUTSU",
     name: "Ninjutsu",
@@ -1158,7 +1158,7 @@ const NINJUTSU: KeywordMacro = KeywordMacro {
     params: &[
         COST_PARAM,
         ParamSpec {
-            name: "commander",
+            name: "leader",
             kind: ParamKind::Flag,
             required: false,
         },
@@ -1170,7 +1170,7 @@ const NINJUTSU: KeywordMacro = KeywordMacro {
 /// CR 702.49a, 702.49d.
 fn expand_ninjutsu(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let cost = cost_param(a)?;
-    let zones: &[Zone] = if a.flag("commander")?.unwrap_or(false) {
+    let zones: &[Zone] = if a.flag("leader")?.unwrap_or(false) {
         &[Zone::Hand, Zone::Command]
     } else {
         &[Zone::Hand]

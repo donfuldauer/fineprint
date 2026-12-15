@@ -104,7 +104,7 @@ fn req_dsl_014_deferred_table_is_well_formed() {
         assert!(!d.milestone.trim().is_empty(), "{} has no milestone", d.id);
         assert!(!d.cr_rules.is_empty(), "{} has no cr_rules", d.id);
         // Brief clause 1c says every rule starts with cr_ref, but the brief also lists CR 718.1
-        // (the Attraction rule justifying the VISIT deferral) as a cited rule, which cannot start
+        // (the Venue rule justifying the VISIT deferral) as a cited rule, which cannot start
         // with 702.159. Cross-references outside the keyword's own 702 block are therefore
         // allowed only from this pinned list; every other rule must start with cr_ref, and at
         // least one must.

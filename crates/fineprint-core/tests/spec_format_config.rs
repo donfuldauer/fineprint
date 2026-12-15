@@ -29,17 +29,17 @@ fn srs_config() -> FormatConfig {
 fn srs_example_round_trips() {
     let cfg = srs_config();
     assert_eq!(serde_json::to_value(&cfg).unwrap(), srs_value());
-    assert_eq!(cfg.format_id, "commander");
+    assert_eq!(cfg.format_id, "leader");
     assert_eq!(cfg.rules_baseline, RULES_BASELINE);
     assert_eq!(RULES_BASELINE, "CR-2026-11-06");
     assert_eq!(cfg.starting_life, 40);
     assert_eq!(cfg.deck.max_main, Some(100));
     assert_eq!(
         cfg.banlist_ref.as_deref(),
-        Some("banlists/commander@2026-11-10")
+        Some("banlists/leader@2026-11-10")
     );
     assert_eq!(cfg.first_turn_draw_rule, FirstTurnDrawRule::CrDefault);
-    assert!(cfg.commander.is_some());
+    assert!(cfg.leader.is_some());
     assert_eq!(cfg.check(), Ok(()));
     // Re-parse of the re-serialization is identical.
     let again: FormatConfig = serde_json::from_value(serde_json::to_value(&cfg).unwrap()).unwrap();
@@ -57,7 +57,7 @@ fn unknown_members_rejected_everywhere() {
         "deck",
         "players",
         "mulligan",
-        "commander",
+        "leader",
         "cardPolicy",
         "digitalExtensions",
     ] {
@@ -77,7 +77,7 @@ fn unknown_members_rejected_everywhere() {
 #[test]
 fn missing_required_members_rejected() {
     let base = srs_value();
-    let optional_top = ["commander", "banlistRef"];
+    let optional_top = ["leader", "banlistRef"];
     for key in base.as_object().unwrap().keys() {
         if optional_top.contains(&key.as_str()) {
             continue;
@@ -98,7 +98,7 @@ fn missing_required_members_rejected() {
         "deck",
         "players",
         "mulligan",
-        "commander",
+        "leader",
         "cardPolicy",
         "digitalExtensions",
     ] {
@@ -185,14 +185,14 @@ fn enum_variants_round_trip_in_config() {
 /// REQ-FMT-001: None members serialize as JSON null (always present).
 #[test]
 fn none_members_serialize_as_null() {
-    let c = standard();
+    let c = core_duel();
     let v = serde_json::to_value(&c).unwrap();
-    assert!(v.as_object().unwrap().contains_key("commander"));
-    assert_eq!(v["commander"], Value::Null);
+    assert!(v.as_object().unwrap().contains_key("leader"));
+    assert_eq!(v["leader"], Value::Null);
     assert_eq!(v["deck"]["maxMain"], Value::Null);
     assert_eq!(v["players"]["teams"], Value::Null);
     assert_eq!(v["players"]["rangeOfInfluence"], Value::Null);
-    let mut c2 = standard();
+    let mut c2 = core_duel();
     c2.banlist_ref = None;
     let v2 = serde_json::to_value(&c2).unwrap();
     assert!(v2.as_object().unwrap().contains_key("banlistRef"));
@@ -204,7 +204,7 @@ fn none_members_serialize_as_null() {
 /// REQ-FMT-001: serialization uses camelCase member names.
 #[test]
 fn camel_case_member_names() {
-    let v = serde_json::to_value(standard()).unwrap();
+    let v = serde_json::to_value(core_duel()).unwrap();
     let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
     keys.sort_unstable();
     let mut want = vec![
@@ -216,7 +216,7 @@ fn camel_case_member_names() {
         "startingHandSize",
         "mulligan",
         "firstTurnDrawRule",
-        "commander",
+        "leader",
         "cardPolicy",
         "timeoutPolicy",
         "deckListsOpen",
@@ -229,7 +229,7 @@ fn camel_case_member_names() {
 }
 
 fn valid() -> FormatConfig {
-    standard()
+    core_duel()
 }
 
 /// REQ-FMT-001: a valid config is Ok.
@@ -301,8 +301,8 @@ fn check_player_range() {
 fn check_bad_banlist_ref() {
     for bad in [
         "",
-        "standard",
-        "banlists/standard",
+        "core-duel",
+        "banlists/core-duel",
         "banlists/@v",
         "banlists/a/b@v",
     ] {
@@ -363,7 +363,7 @@ fn error_is_ordered_and_cloneable() {
 /// REQ-FMT-001: the format rules are data: a config can carry non-default values untouched.
 #[test]
 fn rules_are_configurable_not_hardcoded() {
-    let mut c = standard();
+    let mut c = core_duel();
     c.starting_life = -5;
     c.starting_hand_size = 0;
     c.first_turn_draw_rule = FirstTurnDrawRule::AlwaysSkip;
@@ -374,7 +374,7 @@ fn rules_are_configurable_not_hardcoded() {
         enabled: true,
         set: vec!["test.ext".into()],
     };
-    c.commander = Some(CommanderRules {
+    c.leader = Some(LeaderRules {
         non_cr: false,
         enabled: true,
         damage_threshold: 7,

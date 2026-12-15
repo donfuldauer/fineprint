@@ -12,7 +12,7 @@ use fineprint_dsl::card::{Legality, SupportStatus};
 use super::*;
 
 const SRS_JSON: &str = r#"{
-  "formatId": "commander",
+  "formatId": "leader",
   "rulesBaseline": "CR-2026-11-06",
   "deck": { "minMain": 100, "maxMain": 100, "maxSideboard": 0, "maxCopies": 1,
             "basicLandExempt": true, "enforceColorIdentity": true },
@@ -22,7 +22,7 @@ const SRS_JSON: &str = r#"{
   "startingHandSize": 7,
   "mulligan": { "rule": "LONDON", "freeFirstMulliganMultiplayer": true },
   "firstTurnDrawRule": "CR_DEFAULT",
-  "commander": { "enabled": true, "damageThreshold": 21, "taxPerCast": 2,
+  "leader": { "enabled": true, "damageThreshold": 21, "taxPerCast": 2,
                  "removePerpetualOnCommandZone": true },
   "cardPolicy": { "minSupportStatus": "AUTO_PARSED", "onPartial": "WARN",
                   "onUnsupported": "REJECT", "allowDigitalOnly": false },
@@ -30,7 +30,7 @@ const SRS_JSON: &str = r#"{
   "deckListsOpen": false,
   "ante": false,
   "digitalExtensions": { "enabled": false, "set": [] },
-  "banlistRef": "banlists/commander@2026-11-10"
+  "banlistRef": "banlists/leader@2026-11-10"
 }"#;
 
 struct Catalog(BTreeMap<String, CardFacts>);
@@ -99,7 +99,7 @@ fn lists() -> Lists {
 }
 
 fn fmt() -> FormatConfig {
-    let mut f = preset("modern").unwrap();
+    let mut f = preset("open-duel").unwrap();
     f.banlist_ref = Some(format!("banlists/std@{PRESET_BANLIST_VERSION}"));
     f.deck.min_main = 4;
     f
@@ -133,15 +133,15 @@ fn req_fmt_001_srs_example_round_trips() {
     let v: serde_json::Value = serde_json::from_str(SRS_JSON).unwrap();
     let c: FormatConfig = serde_json::from_str(SRS_JSON).unwrap();
     assert_eq!(serde_json::to_value(&c).unwrap(), v);
-    assert_eq!(c.commander.as_ref().unwrap().damage_threshold, 21);
+    assert_eq!(c.leader.as_ref().unwrap().damage_threshold, 21);
     assert!(c.check().is_ok());
 }
 
 #[test]
 fn req_fmt_001_nulls_serialize_and_unknown_members_rejected() {
-    let p = preset("standard").unwrap();
+    let p = preset("core-duel").unwrap();
     let v = serde_json::to_value(&p).unwrap();
-    assert!(v["commander"].is_null());
+    assert!(v["leader"].is_null());
     assert!(v["deck"]["maxMain"].is_null());
     assert!(v["players"]["teams"].is_null());
     assert!(v["players"]["rangeOfInfluence"].is_null());
@@ -210,7 +210,7 @@ fn req_fmt_001_issue_code_strings() {
 
 #[test]
 fn req_fmt_001_check_each_error_and_order() {
-    let ok = preset("standard").unwrap();
+    let ok = preset("core-duel").unwrap();
     assert_eq!(ok.check(), Ok(()));
     let mut f = ok.clone();
     f.format_id.clear();
@@ -287,7 +287,13 @@ fn req_fmt_001_banlist_ref_parse_table() {
 fn req_fmt_001_presets() {
     assert_eq!(
         PRESET_IDS,
-        ["standard", "pioneer", "modern", "legacy", "vintage"]
+        [
+            "core-duel",
+            "frontier-duel",
+            "open-duel",
+            "heritage-duel",
+            "archive-duel"
+        ]
     );
     assert!(preset("unknown").is_none());
     assert!(preset("").is_none());
@@ -311,7 +317,7 @@ fn req_fmt_001_presets() {
         assert_eq!(p.mulligan.rule, MulliganRule::London);
         assert!(!p.mulligan.free_first_mulligan_multiplayer);
         assert_eq!(p.first_turn_draw_rule, FirstTurnDrawRule::CrDefault);
-        assert!(p.commander.is_none());
+        assert!(p.leader.is_none());
         assert_eq!(p.card_policy, CardPolicy::casual());
         assert_eq!(p.timeout_policy, TimeoutPolicy::AutoPassThenDefaultChoice);
         assert!(!p.deck_lists_open && !p.ante);
@@ -338,9 +344,9 @@ fn req_fmt_001_card_policy_constructors_and_tournament() {
     assert_eq!(t.on_partial, PolicyAction::Reject);
     assert_eq!(t.on_unsupported, PolicyAction::Reject);
     assert!(!t.allow_digital_only);
-    let f = preset("legacy").unwrap().with_tournament_policy();
+    let f = preset("heritage-duel").unwrap().with_tournament_policy();
     assert_eq!(f.card_policy, t);
-    assert_eq!(f.format_id, "legacy");
+    assert_eq!(f.format_id, "heritage-duel");
 }
 
 #[test]

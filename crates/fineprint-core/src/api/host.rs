@@ -28,15 +28,15 @@ use fineprint_dsl::expr::ObjectSelectorAST;
 use fineprint_dsl::vocab::RulesVocabulary;
 
 mod action_native;
+mod carnival;
 mod casual;
 mod combat;
-mod commander;
 mod companion;
 mod digital;
+mod leader;
 mod subgame;
-mod unset;
 mod variants;
-pub(super) use commander::Command;
+pub(super) use leader::Command;
 mod layouts;
 mod loop_state;
 mod multiplayer;
@@ -234,7 +234,7 @@ impl ObjectWorld for Board<'_> {
         );
         let characteristics = if self.events.markers().is_prepare_spell(record.card) {
             crate::layouts::prepare_spell_characteristics(def, self.vocab?).ok()?
-        } else if def.layout == fineprint_dsl::card::LayoutBehavior::Attraction {
+        } else if def.layout == fineprint_dsl::card::LayoutBehavior::Venue {
             // CR 718.1. A single printed face, including the face-up junkyard.
             crate::objects::Characteristics::from_face(def.faces.first()?, self.vocab?).ok()?
         } else if def.layout == fineprint_dsl::card::LayoutBehavior::DfcToken
@@ -487,11 +487,11 @@ impl World {
         let (losers, remaining): (Vec<PlayerId>, Vec<PlayerId>) =
             order.iter().partition(|&&p| self.has_lost(p));
         if remaining.len() > 1
-            && !(crate::format::archenemy::enabled(&self.format)
+            && !(crate::format::raid_boss::enabled(&self.format)
                 && losers.iter().any(|p| p.get() == 1))
-            && !(crate::format::thg::enabled(&self.format)
+            && !(crate::format::paired::enabled(&self.format)
                 && remaining.len() == 2
-                && crate::format::thg::partner(&self.game, remaining[0]) == Some(remaining[1]))
+                && crate::format::paired::partner(&self.game, remaining[0]) == Some(remaining[1]))
         {
             return;
         }
@@ -513,7 +513,7 @@ impl World {
         reason: GameOverReason,
     ) {
         // CR 904.2, 104.2c. Earlier losses do not exclude members of the winning team.
-        if crate::format::archenemy::enabled(&self.format) && winners.iter().any(|p| p.get() != 1) {
+        if crate::format::raid_boss::enabled(&self.format) && winners.iter().any(|p| p.get() != 1) {
             winners = self
                 .game
                 .turn_order()
@@ -536,7 +536,8 @@ impl World {
     /// Ends the game outside a run: `loser` loses (CR 104.3a for a concession; a timeout under
     /// the game-loss policy alike) and, in a game of two, the other player wins at once.
     pub(super) fn end_by_loss(&mut self, loser: PlayerId, reason: GameOverReason) {
-        for loser in std::iter::once(loser).chain(crate::format::thg::partner(&self.game, loser)) {
+        for loser in std::iter::once(loser).chain(crate::format::paired::partner(&self.game, loser))
+        {
             if let Some(mut p) = self.game.player_mut(loser) {
                 p.set_designation(LOST_THE_GAME, crate::state::DesignationValue::Flag);
             }
@@ -628,7 +629,7 @@ impl GameStartHost for World {
     fn starting_hand_size(&self, p: PlayerId) -> u32 {
         self.format
             .starting_hand_size
-            .saturating_add_signed(self.vanguard_modifiers(p).0)
+            .saturating_add_signed(self.persona_modifiers(p).0)
     }
     fn before_decision(&mut self, request: u64) {
         self.restore_edit(request);
@@ -732,13 +733,13 @@ impl GameStartHost for World {
 
     fn set_player_life(&mut self, player: PlayerId, life: i64) -> Result<(), Interrupt> {
         // CR 902.4.
-        let life = life.saturating_add(self.vanguard_modifiers(player).1);
+        let life = life.saturating_add(self.persona_modifiers(player).1);
         let mut p = self
             .game
             .player_mut(player)
             .ok_or_else(|| failure("unknown player".to_owned()))?;
         p.set_life(
-            if crate::format::archenemy::enabled(&self.format) && player.get() == 1 {
+            if crate::format::raid_boss::enabled(&self.format) && player.get() == 1 {
                 40
             } else {
                 life
@@ -875,7 +876,7 @@ impl HeartbeatHost for World {
             }
         }
         let returned =
-            self.unset_sba(choices)? | self.variant_sba()? | self.command_returns(choices)?;
+            self.carnival_sba(choices)? | self.variant_sba()? | self.command_returns(choices)?;
         self.refresh_dungeons();
         self.refresh_chapters();
         let snap = self.clone();
@@ -910,13 +911,13 @@ impl HeartbeatHost for World {
             }
         }
         self.sba_env.cannot_lose = snap.loss_immunity()?;
-        if crate::format::thg::enabled(&self.format) {
-            self.sba_env.variant = crate::sba::GameVariant::TwoHeadedGiant;
+        if crate::format::paired::enabled(&self.format) {
+            self.sba_env.variant = crate::sba::GameVariant::PairedTeams;
             registry.team_losses();
             for seat in self.sba_env.cannot_lose.clone() {
                 self.sba_env
                     .cannot_lose
-                    .extend(crate::format::thg::partner(&self.game, seat));
+                    .extend(crate::format::paired::partner(&self.game, seat));
             }
         }
         let view_env = self.sba_env.clone();
@@ -1009,10 +1010,10 @@ impl HeartbeatHost for World {
             self.play.error = Some(e);
         }
         if out.as_ref().is_ok_and(|o| !o.lost_players.is_empty()) {
-            if crate::format::thg::enabled(&self.format) {
+            if crate::format::paired::enabled(&self.format) {
                 for p in snap.game.turn_order().iter().copied() {
                     if self.has_lost(p)
-                        && let Some(mate) = crate::format::thg::partner(&self.game, p)
+                        && let Some(mate) = crate::format::paired::partner(&self.game, p)
                         && let Some(mut player) = self.game.player_mut(mate)
                     {
                         player.set_designation(LOST_THE_GAME, crate::state::DesignationValue::Flag);
@@ -1023,7 +1024,7 @@ impl HeartbeatHost for World {
             {
                 self.play.error = Some(e);
             }
-            if self.game.player_count() <= 2 || crate::format::thg::enabled(&self.format) {
+            if self.game.player_count() <= 2 || crate::format::paired::enabled(&self.format) {
                 for &p in snap.game.turn_order() {
                     if self.has_lost(p) && !snap.has_lost(p) {
                         self.publish_loss(p);
@@ -1111,7 +1112,7 @@ impl TurnHost for World {
         // CR 302.6, 500.1. Advance the shared turn clock once before
         // recording each member's control cutoff and expiring effects.
         self.execute_one(GameEvent::TurnBegins { player: active })?;
-        for active in crate::format::thg::members(&self.game, active) {
+        for active in crate::format::paired::members(&self.game, active) {
             self.play.control.begin_turn(active);
             self.fire_hooks(crate::effects::TurnEvent::TurnBegins {
                 player: active,
@@ -1130,7 +1131,7 @@ impl TurnHost for World {
         }
         self.execute_one(GameEvent::PhaseBegins { phase })?;
         self.scheme_phase(phase)?;
-        self.unset_phase(phase)
+        self.carnival_phase(phase)
     }
 
     fn begin_step(&mut self, step: Step) -> Result<(), Interrupt> {
@@ -1138,7 +1139,7 @@ impl TurnHost for World {
             return Ok(());
         }
         self.execute_one(GameEvent::StepBegins { step })?;
-        self.unset_step(step);
+        self.carnival_step(step);
         Ok(())
     }
 
@@ -1287,7 +1288,7 @@ impl TurnHost for World {
         }
         self.play
             .rules
-            .hand_limit_from(player, 7 + i64::from(self.vanguard_modifiers(player).0))
+            .hand_limit_from(player, 7 + i64::from(self.persona_modifiers(player).0))
             .and_then(|n| u64::try_from(n).ok())
     }
 
@@ -1438,7 +1439,7 @@ pub(super) fn advance(w: &mut World, choices: &mut ChoiceContext<'_>) -> Result<
         .turn_order()
         .iter()
         .copied()
-        .filter(|&p| crate::format::thg::primary(&w.game, p) == p)
+        .filter(|&p| crate::format::paired::primary(&w.game, p) == p)
         .collect();
     let mut dropped = vec![];
     let planned = {

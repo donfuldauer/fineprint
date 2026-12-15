@@ -327,7 +327,7 @@ pub fn apply_assist(
 /// The mana of a waterbend cost item as a [`ManaComponent`] (REQ-DSL-014; CR 701.67a,
 /// 701.67b): the only mana [`PaymentMethod::Waterbend`] may pay, whatever other generic mana
 /// the total cost holds. `None` for any other cost node, and for a waterbend mana cost that
-/// needs choices this function can't make (`{X}`, hybrid or Phyrexian symbols).
+/// needs choices this function can't make (`{X}`, hybrid or LifePaid symbols).
 #[must_use]
 pub fn waterbend_portion(item: &CostAST) -> Option<ManaComponent> {
     let CostAST::Waterbend { mana } = item else {

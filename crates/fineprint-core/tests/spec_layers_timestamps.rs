@@ -113,7 +113,7 @@ fn game_start_and_special_card_stamp_fresh_objects() {
         .stamp_object(&mut tsg, oid(3), StampReason::SpecialCardTurnedFaceUp)
         .unwrap();
     assert!(a < b && b < c);
-    // 613.7j: a face-down conspiracy turned face up gets a new timestamp
+    // 613.7j: a face-down intrigue turned face up gets a new timestamp
     let d = ledger
         .stamp_object(&mut tsg, oid(2), StampReason::SpecialCardTurnedFaceUp)
         .unwrap();

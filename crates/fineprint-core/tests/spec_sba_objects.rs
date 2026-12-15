@@ -381,14 +381,14 @@ fn req_sba_001_704_5g_and_5h_on_one_creature_move_once() {
 // 704.5i
 // ---------------------------------------------------------------------------------------------
 
-// REQ-SBA-001, REQ-TEST-001, CR 704.5i, 306.5c: a planeswalker with 0 loyalty goes to its
+// REQ-SBA-001, REQ-TEST-001, CR 704.5i, 306.5c: a luminary with 0 loyalty goes to its
 // owner's graveyard; with 1 loyalty it stays; a creature without loyalty is no 704.5i finding.
 #[test]
 fn req_sba_001_704_5i_zero_loyalty() {
     let mut s = Sim::new();
-    let zero = s.walker(P2, 0);
-    let one = s.walker(P1, 1);
-    let three = s.walker(P1, 3);
+    let zero = s.luminary(P2, 0);
+    let one = s.luminary(P1, 1);
+    let three = s.luminary(P1, 3);
     let creature = s.creature(P1, "test.vanilla_2_2", 2, 2);
     assert_eq!(s.check(), vec![finding("704.5i", obj(zero))]);
     let r = run_sba(s);
@@ -399,12 +399,12 @@ fn req_sba_001_704_5i_zero_loyalty() {
     assert_stayed(&r, creature);
 }
 
-// REQ-SBA-001, CR 704.5i, 306.5c: loyalty is the number of loyalty counters: a planeswalker
+// REQ-SBA-001, CR 704.5i, 306.5c: loyalty is the number of loyalty counters: a luminary
 // whose counters were all removed has loyalty 0.
 #[test]
 fn req_sba_001_704_5i_loyalty_counters_removed() {
     let mut s = Sim::new();
-    let w = s.walker(P1, 2);
+    let w = s.luminary(P1, 2);
     s.layer
         .counters
         .get_mut(&w)

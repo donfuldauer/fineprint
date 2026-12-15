@@ -84,7 +84,7 @@ pub const ACTION_IDS: &[&str] = &[
     "DISCOVER",
     "DOUBLE",
     "EARTHBEND",
-    "EMPOWER_JACE",
+    "EMPOWER_ALLY",
     "ENDURE",
     "EXCHANGE",
     "EXERT",
@@ -105,15 +105,14 @@ pub const ACTION_IDS: &[&str] = &[
     "MELD",
     "MILL",
     "MONSTROSITY",
-    "OPEN_AN_ATTRACTION",
-    "PLANESWALK",
+    "OPEN_A_VENUE",
     "PLAY",
     "POPULATE",
     "PROLIFERATE",
     "RECRUIT",
     "REGENERATE",
     "REVEAL",
-    "ROLL_TO_VISIT_YOUR_ATTRACTIONS",
+    "ROLL_TO_VISIT_YOUR_VENUES",
     "SACRIFICE",
     "SCRY",
     "SEARCH",
@@ -126,6 +125,7 @@ pub const ACTION_IDS: &[&str] = &[
     "THE_RING_TEMPTS_YOU",
     "TIME_TRAVEL",
     "TRANSFORM",
+    "TRAVEL",
     "TRIPLE",
     "VENTURE_INTO_THE_DUNGEON",
     "VOTE",
@@ -158,16 +158,16 @@ pub const ACTION_MACRO_IDS: &[&str] = &[
     LEARN.id,
     MANIFEST_DREAD.id,
     MONSTROSITY.id,
-    OPEN_AN_ATTRACTION.id,
-    PLANESWALK.id,
+    OPEN_A_VENUE.id,
     RECRUIT.id,
-    ROLL_TO_VISIT_YOUR_ATTRACTIONS.id,
+    ROLL_TO_VISIT_YOUR_VENUES.id,
     SCRY.id,
     SET_IN_MOTION.id,
     SUPPORT.id,
     SURVEIL.id,
     SUSPECT.id,
     TIME_TRAVEL.id,
+    TRAVEL.id,
     TRIPLE.id,
 ];
 
@@ -310,7 +310,7 @@ const DIRECT: &[(&str, &str)] = &[
     ("DESTROY", "DESTROY"),
     ("DISCARD", "DISCARD"),
     ("DISCOVER", "DISCOVER"),
-    ("EMPOWER_JACE", "EMPOWER_JACE"),
+    ("EMPOWER_ALLY", "EMPOWER_ALLY"),
     ("EXCHANGE", "EXCHANGE_CONTROL"),
     ("EXILE", "MOVE"),
     ("EXPLORE", "EXPLORE"),
@@ -362,16 +362,16 @@ const MACROS: &[ActionMacro] = &[
     LEARN,
     MANIFEST_DREAD,
     MONSTROSITY,
-    OPEN_AN_ATTRACTION,
-    PLANESWALK,
+    OPEN_A_VENUE,
     RECRUIT,
-    ROLL_TO_VISIT_YOUR_ATTRACTIONS,
+    ROLL_TO_VISIT_YOUR_VENUES,
     SCRY,
     SET_IN_MOTION,
     SUPPORT,
     SURVEIL,
     SUSPECT,
     TIME_TRAVEL,
+    TRAVEL,
     TRIPLE,
 ];
 
@@ -823,7 +823,7 @@ const ACTIVATE: ActionMacro = ActionMacro {
 
 // CR 701.33
 // CR 701.33b
-/// ABANDON (CR 701.33b): a scheme-deck operation (Archenemy), native.
+/// ABANDON (CR 701.33b): a scheme-deck operation (RaidBoss), native.
 const ABANDON: ActionMacro = ActionMacro {
     id: "ABANDON",
     name: "Abandon",
@@ -859,10 +859,10 @@ const LEARN: ActionMacro = ActionMacro {
 
 // CR 701.51
 // CR 701.51b
-/// OPEN_AN_ATTRACTION (CR 701.51b): an Attraction-deck operation, native.
-const OPEN_AN_ATTRACTION: ActionMacro = ActionMacro {
-    id: "OPEN_AN_ATTRACTION",
-    name: "Open an Attraction",
+/// OPEN_A_VENUE (CR 701.51b): a Venue-deck operation, native.
+const OPEN_A_VENUE: ActionMacro = ActionMacro {
+    id: "OPEN_A_VENUE",
+    name: "Open a Venue",
     cr_ref: "701.51",
     cr_rules: &["701.51b"],
     params: NO_PARAMS,
@@ -871,10 +871,10 @@ const OPEN_AN_ATTRACTION: ActionMacro = ActionMacro {
 
 // CR 701.31
 // CR 701.31b
-/// PLANESWALK (CR 701.31b): a planar-deck operation (Planechase), native.
-const PLANESWALK: ActionMacro = ActionMacro {
-    id: "PLANESWALK",
-    name: "Planeswalk",
+/// TRAVEL (CR 701.31b): a planar-deck operation (WorldTour), native.
+const TRAVEL: ActionMacro = ActionMacro {
+    id: "TRAVEL",
+    name: "Travel",
     cr_ref: "701.31",
     cr_rules: &["701.31b"],
     params: NO_PARAMS,
@@ -883,10 +883,10 @@ const PLANESWALK: ActionMacro = ActionMacro {
 
 // CR 701.52
 // CR 701.52a
-/// ROLL_TO_VISIT_YOUR_ATTRACTIONS (CR 701.52a): a die roll and Attraction visits, native.
-const ROLL_TO_VISIT_YOUR_ATTRACTIONS: ActionMacro = ActionMacro {
-    id: "ROLL_TO_VISIT_YOUR_ATTRACTIONS",
-    name: "Roll to Visit Your Attractions",
+/// ROLL_TO_VISIT_YOUR_VENUES (CR 701.52a): a die roll and Venue visits, native.
+const ROLL_TO_VISIT_YOUR_VENUES: ActionMacro = ActionMacro {
+    id: "ROLL_TO_VISIT_YOUR_VENUES",
+    name: "Roll to Visit Your Venues",
     cr_ref: "701.52",
     cr_rules: &["701.52a"],
     params: NO_PARAMS,
@@ -896,7 +896,7 @@ const ROLL_TO_VISIT_YOUR_ATTRACTIONS: ActionMacro = ActionMacro {
 // CR 701.32
 // CR 701.32b
 // CR 701.32c
-/// SET_IN_MOTION (CR 701.32b, 701.32c): a scheme-deck operation (Archenemy), native.
+/// SET_IN_MOTION (CR 701.32b, 701.32c): a scheme-deck operation (RaidBoss), native.
 const SET_IN_MOTION: ActionMacro = ActionMacro {
     id: "SET_IN_MOTION",
     name: "Set in Motion",
@@ -1795,7 +1795,7 @@ fn expand_exert(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> {
 // CR 701.72
 // CR 701.72a
 /// ASSIMILATE (CR 701.72a): `objects` (required): GAIN_CONTROL (permanently), PUT_COUNTERS
-/// +1/+1 1, and a permanent CHAR layer 4 `ADD_TYPES` (Artifact Creature, subtype Borg).
+/// +1/+1 1, and a permanent CHAR layer 4 `ADD_TYPES` (Artifact Creature, subtype Kin013).
 const ASSIMILATE: ActionMacro = ActionMacro {
     id: "ASSIMILATE",
     name: "Assimilate",
@@ -1805,7 +1805,7 @@ const ASSIMILATE: ActionMacro = ActionMacro {
     expand: expand_assimilate,
 };
 
-/// CR 701.72a: gain control of it and put a +1/+1 counter on it; it becomes a Borg artifact
+/// CR 701.72a: gain control of it and put a +1/+1 counter on it; it becomes a Kin013 artifact
 /// creature. GAP: 701.72b (a card in another zone) and the 701.72c link.
 fn expand_assimilate(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> {
     let objects = objects_req(a)?;
@@ -1815,7 +1815,7 @@ fn expand_assimilate(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordErr
         .insert("cardTypes".to_owned(), strings(&["Artifact", "Creature"]));
     types
         .params
-        .insert("subtypes".to_owned(), strings(&["Borg"]));
+        .insert("subtypes".to_owned(), strings(&["Kin013"]));
     Ok(vec![
         Instruction::GainControl {
             objects: objects.clone(),

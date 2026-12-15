@@ -19,9 +19,9 @@ use fineprint_base::hash::sha256;
 use fineprint_base::prng::Pcg64Dxsm;
 use fineprint_dsl::canonical::{CanonicalError, MAX_SAFE_INTEGER, canonicalize};
 use fineprint_dsl::card::{
-    CardDefinitionDSL, CardDefinitionError, CardFaceDSL, ColorBitmask, CommanderEligibilityDSL,
-    DSL_MAJOR, DSL_VERSION, DslVersion, DslVersionError, FaceKind, LayoutBehavior, Legality,
-    Origin, ProvenanceDSL, SupportStatus, check_dsl_version,
+    CardDefinitionDSL, CardDefinitionError, CardFaceDSL, ColorBitmask, DSL_MAJOR, DSL_VERSION,
+    DslVersion, DslVersionError, FaceKind, LayoutBehavior, LeaderEligibilityDSL, Legality, Origin,
+    ProvenanceDSL, SupportStatus, check_dsl_version,
 };
 use fineprint_dsl::mana::{Color, ManaCostDSL, ManaSymbol};
 use serde_json::{Value, json};
@@ -71,10 +71,10 @@ fn minimal() -> CardDefinitionDSL {
     legalities.insert("testformat".to_string(), Legality::Legal);
     CardDefinitionDSL {
         card_def_id: "test.vanilla_1_1".to_string(),
-        dsl_version: "1.0".to_string(),
+        dsl_version: "2.0".to_string(),
         definition_hash: String::new(),
         source: ProvenanceDSL {
-            oracle_text_hash: "0000".to_string(),
+            rules_text_hash: "0000".to_string(),
             origin: Origin::Parser,
             parser_version: None,
             override_source: None,
@@ -87,7 +87,7 @@ fn minimal() -> CardDefinitionDSL {
         faces: vec![face],
         meld_partner: None,
         color_identity: bitmask(16),
-        commander_eligibility: None,
+        leader_eligibility: None,
         legalities,
         digital_only: false,
         related_tokens: None,
@@ -96,30 +96,30 @@ fn minimal() -> CardDefinitionDSL {
 
 /// Canonical JSON of `minimal()` without `definitionHash`, written by hand.
 const PINNED_WITHOUT_HASH: &str = concat!(
-    r#"{"cardDefId":"test.vanilla_1_1","colorIdentity":16,"digitalOnly":false,"dslVersion":"1.0","#,
+    r#"{"cardDefId":"test.vanilla_1_1","colorIdentity":16,"digitalOnly":false,"dslVersion":"2.0","#,
     r#""faces":[{"abilities":[],"cardTypes":["Creature"],"faceKind":"MAIN","manaCost":"{1}{G}","#,
     r#""name":"Test Vanilla","power":{"LITERAL":1},"subtypes":[],"supertypes":[],"text":[],"#,
     r#""toughness":{"LITERAL":1}}],"#,
     r#""layout":"NORMAL","legalities":{"testformat":"LEGAL"},"#,
-    r#""source":{"oracleTextHash":"0000","origin":"PARSER","rulesBaseline":"test-baseline"},"#,
+    r#""source":{"origin":"PARSER","rulesBaseline":"test-baseline","rulesTextHash":"0000"},"#,
     r#""supportStatus":"AUTO_PARSED"}"#
 );
 
 /// `printf %s "$PINNED_WITHOUT_HASH" | sha256sum`. Regenerated for #159 FP-140 when the power and
 /// toughness placeholders `1` became the real value expression `{"LITERAL":1}` (previously
 /// `36337ac7f9d175df1da81a397b1b788a4f2c88ee12dcc1b937584e5ca34f3aa3`).
-const PINNED_HASH: &str = "e930e89d0aec056f27c5a0bac081553c5435af9dbebf4b13f42d65b294d2b770";
+const PINNED_HASH: &str = "5022b5fd38a56475ccedb16edd41086213ba51f786da794f8019852366e21711";
 
 /// Canonical JSON of the sealed `minimal()`, written by hand.
 const PINNED_SEALED: &str = concat!(
     r#"{"cardDefId":"test.vanilla_1_1","colorIdentity":16,"#,
-    r#""definitionHash":"e930e89d0aec056f27c5a0bac081553c5435af9dbebf4b13f42d65b294d2b770","#,
-    r#""digitalOnly":false,"dslVersion":"1.0","#,
+    r#""definitionHash":"5022b5fd38a56475ccedb16edd41086213ba51f786da794f8019852366e21711","#,
+    r#""digitalOnly":false,"dslVersion":"2.0","#,
     r#""faces":[{"abilities":[],"cardTypes":["Creature"],"faceKind":"MAIN","manaCost":"{1}{G}","#,
     r#""name":"Test Vanilla","power":{"LITERAL":1},"subtypes":[],"supertypes":[],"text":[],"#,
     r#""toughness":{"LITERAL":1}}],"#,
     r#""layout":"NORMAL","legalities":{"testformat":"LEGAL"},"#,
-    r#""source":{"oracleTextHash":"0000","origin":"PARSER","rulesBaseline":"test-baseline"},"#,
+    r#""source":{"origin":"PARSER","rulesBaseline":"test-baseline","rulesTextHash":"0000"},"#,
     r#""supportStatus":"AUTO_PARSED"}"#
 );
 
@@ -163,10 +163,10 @@ fn rich() -> CardDefinitionDSL {
     legalities.insert("delta".to_string(), Legality::NotLegal);
     CardDefinitionDSL {
         card_def_id: "test.modal_pair".to_string(),
-        dsl_version: "1.0".to_string(),
+        dsl_version: "2.0".to_string(),
         definition_hash: String::new(),
         source: ProvenanceDSL {
-            oracle_text_hash: "ab".repeat(32),
+            rules_text_hash: "ab".repeat(32),
             origin: Origin::Mixed,
             parser_version: Some("0.1.0".to_string()),
             override_source: Some("test-override".to_string()),
@@ -179,7 +179,7 @@ fn rich() -> CardDefinitionDSL {
         faces: vec![front, back],
         meld_partner: Some("test.meld_other".to_string()),
         color_identity: bitmask(0b10011),
-        commander_eligibility: Some(CommanderEligibilityDSL {
+        leader_eligibility: Some(LeaderEligibilityDSL {
             eligible: true,
             partner_abilities: vec![pa(rich_partner())],
         }),
@@ -366,7 +366,7 @@ fn req_dsl_001_enums_all_as_str_serde_agree() {
             (LayoutBehavior::Saga, "SAGA"),
             (LayoutBehavior::Adventurer, "ADVENTURER"),
             (LayoutBehavior::Class, "CLASS"),
-            (LayoutBehavior::Attraction, "ATTRACTION"),
+            (LayoutBehavior::Venue, "VENUE"),
             (LayoutBehavior::Prototype, "PROTOTYPE"),
             (LayoutBehavior::Case, "CASE"),
             (LayoutBehavior::Omen, "OMEN"),
@@ -377,8 +377,8 @@ fn req_dsl_001_enums_all_as_str_serde_agree() {
             (LayoutBehavior::DfcToken, "DFC_TOKEN"),
             (LayoutBehavior::Planar, "PLANAR"),
             (LayoutBehavior::Scheme, "SCHEME"),
-            (LayoutBehavior::Vanguard, "VANGUARD"),
-            (LayoutBehavior::Conspiracy, "CONSPIRACY"),
+            (LayoutBehavior::Persona, "PERSONA"),
+            (LayoutBehavior::Intrigue, "INTRIGUE"),
             (LayoutBehavior::Dungeon, "DUNGEON"),
         ]
     );
@@ -463,22 +463,22 @@ fn req_obj_001_color_bitmask() {
 /// REQ-DSL-002: DslVersion parsing and check_dsl_version.
 #[test]
 fn req_dsl_002_dsl_version_table() {
-    assert_eq!(DSL_VERSION, "1.0");
-    assert_eq!(DSL_MAJOR, 1);
+    assert_eq!(DSL_VERSION, "2.0");
+    assert_eq!(DSL_MAJOR, 2);
     assert_eq!(
         check_dsl_version(DSL_VERSION),
         Ok(DslVersion {
-            major: 1,
+            major: 2,
             minor: 0,
             patch: 0
         })
     );
     let ok: &[(&str, (u64, u64, u64))] = &[
-        ("1.0", (1, 0, 0)),
-        ("1.7.3", (1, 7, 3)),
-        ("1.0.0", (1, 0, 0)),
-        ("1.10.20", (1, 10, 20)),
-        ("1.18446744073709551615", (1, u64::MAX, 0)),
+        ("2.0", (2, 0, 0)),
+        ("2.7.3", (2, 7, 3)),
+        ("2.0.0", (2, 0, 0)),
+        ("2.10.20", (2, 10, 20)),
+        ("2.18446744073709551615", (2, u64::MAX, 0)),
     ];
     for (s, (major, minor, patch)) in ok {
         let v = DslVersion {
@@ -492,11 +492,11 @@ fn req_dsl_002_dsl_version_table() {
     }
     assert!(
         DslVersion {
-            major: 1,
-            minor: 2,
+            major: 2,
+            minor: 1,
             patch: 0
         } < DslVersion {
-            major: 1,
+            major: 2,
             minor: 10,
             patch: 0
         }
@@ -504,8 +504,8 @@ fn req_dsl_002_dsl_version_table() {
 
     let mismatch: &[(&str, u64)] = &[
         ("0.9", 0),
-        ("2.0", 2),
-        ("2.0.1", 2),
+        ("1.0", 1),
+        ("1.0.1", 1),
         ("10.0", 10),
         ("10.0.0", 10),
         ("0.0", 0),
@@ -517,14 +517,14 @@ fn req_dsl_002_dsl_version_table() {
             e,
             DslVersionError::MajorMismatch {
                 found: *found,
-                supported: 1
+                supported: 2
             },
             "{s}"
         );
         let d = e.to_string();
         assert!(d.contains("dslVersion"), "{d}");
         assert!(d.contains(&found.to_string()), "{d}");
-        assert!(d.contains('1'), "{d}");
+        assert!(d.contains('2'), "{d}");
         // The text itself is a well-formed version.
         assert!(DslVersion::parse(s).is_ok(), "{s}");
     }
@@ -587,10 +587,10 @@ const TOP_REQUIRED: &[&str] = &[
 const TOP_OPTIONAL: &[&str] = &[
     "knownGaps",
     "meldPartner",
-    "commanderEligibility",
+    "leaderEligibility",
     "relatedTokens",
 ];
-const SOURCE_REQUIRED: &[&str] = &["oracleTextHash", "origin", "rulesBaseline"];
+const SOURCE_REQUIRED: &[&str] = &["rulesTextHash", "origin", "rulesBaseline"];
 const SOURCE_OPTIONAL: &[&str] = &["parserVersion", "overrideSource", "verifiedBy"];
 const FACE_REQUIRED: &[&str] = &[
     "faceKind",
@@ -625,7 +625,7 @@ fn req_dsl_001_json_member_names_and_omitted_optionals() {
     assert_eq!(keys(&r["faces"][0]), all(FACE_REQUIRED, FACE_OPTIONAL));
     assert_eq!(keys(&r["faces"][1]), set(FACE_REQUIRED));
     assert_eq!(
-        keys(&r["commanderEligibility"]),
+        keys(&r["leaderEligibility"]),
         set(&["eligible", "partnerAbilities"])
     );
 
@@ -635,7 +635,7 @@ fn req_dsl_001_json_member_names_and_omitted_optionals() {
 
     // Value forms.
     assert_eq!(r["cardDefId"], json!("test.modal_pair"));
-    assert_eq!(r["dslVersion"], json!("1.0"));
+    assert_eq!(r["dslVersion"], json!("2.0"));
     assert_eq!(r["supportStatus"], json!("PARTIAL"));
     assert_eq!(r["layout"], json!("DFC_MODAL"));
     assert_eq!(r["colorIdentity"], json!(19));
@@ -652,9 +652,9 @@ fn req_dsl_001_json_member_names_and_omitted_optionals() {
         r["source"]["verifiedBy"],
         json!(["test.suite_a", "test.suite_b"])
     );
-    assert_eq!(r["commanderEligibility"]["eligible"], json!(true));
+    assert_eq!(r["leaderEligibility"]["eligible"], json!(true));
     assert_eq!(
-        r["commanderEligibility"]["partnerAbilities"],
+        r["leaderEligibility"]["partnerAbilities"],
         json!([rich_partner()])
     );
     let f = &r["faces"][0];
@@ -685,7 +685,7 @@ fn req_dsl_001_plain_serde_rejects_unknown_and_missing_members() {
         &["source"],
         &["faces", "0"],
         &["faces", "1"],
-        &["commanderEligibility"],
+        &["leaderEligibility"],
     ];
     for path in paths {
         let mut v = base.clone();
@@ -828,9 +828,9 @@ fn req_nfr_006_every_field_family_affects_hash() {
     type Tamper = fn(&mut CardDefinitionDSL);
     let tampers: &[(&str, Tamper)] = &[
         ("cardDefId", |d| d.card_def_id.push('x')),
-        ("dslVersion", |d| d.dsl_version = "1.1".into()),
-        ("source.oracleTextHash", |d| {
-            d.source.oracle_text_hash = "cd".repeat(32)
+        ("dslVersion", |d| d.dsl_version = "2.1".into()),
+        ("source.rulesTextHash", |d| {
+            d.source.rules_text_hash = "cd".repeat(32)
         }),
         ("source.origin", |d| {
             d.source.origin = Origin::ClientOverride
@@ -891,19 +891,17 @@ fn req_nfr_006_every_field_family_affects_hash() {
         }),
         ("meldPartner", |d| d.meld_partner = None),
         ("colorIdentity", |d| d.color_identity = ColorBitmask::NONE),
-        ("commanderEligibility.eligible", |d| {
-            d.commander_eligibility.as_mut().unwrap().eligible = false
+        ("leaderEligibility.eligible", |d| {
+            d.leader_eligibility.as_mut().unwrap().eligible = false
         }),
         ("partnerAbilities", |d| {
-            d.commander_eligibility
+            d.leader_eligibility
                 .as_mut()
                 .unwrap()
                 .partner_abilities
                 .clear()
         }),
-        ("commanderEligibility removed", |d| {
-            d.commander_eligibility = None
-        }),
+        ("leaderEligibility removed", |d| d.leader_eligibility = None),
         ("legalities value", |d| {
             d.legalities.insert("alpha".into(), Legality::Banned);
         }),
@@ -992,7 +990,7 @@ fn req_dsl_001_from_json_ignores_member_order_and_whitespace() {
 /// REQ-DSL-002: a minor version bump with the same shape loads (hash over the document as given).
 #[test]
 fn req_dsl_002_minor_version_bump_loads() {
-    for ver in ["1.5", "1.0.0", "1.7.3", "1.99"] {
+    for ver in ["2.5", "2.0.0", "2.7.3", "2.99"] {
         let mut d = rich();
         d.dsl_version = ver.to_string();
         let s = sealed(d);
@@ -1110,7 +1108,7 @@ fn req_dsl_001_from_json_unknown_members() {
         insert_after(&c, "{", r#""zzzUnknown":1,"#),
         insert_after(&c, r#""source":{"#, r#""extra":true,"#),
         insert_after(&c, r#""faces":[{"#, r#""extra":"x","#),
-        insert_after(&c, r#""commanderEligibility":{"#, r#""extra":null,"#),
+        insert_after(&c, r#""leaderEligibility":{"#, r#""extra":null,"#),
     ];
     for (i, doc) in cases.iter().enumerate() {
         assert_schema(load(doc), &format!("unknown member case {i}"));
@@ -1140,8 +1138,8 @@ fn req_dsl_001_from_json_missing_required_members() {
     }
     for k in ["eligible", "partnerAbilities"] {
         let mut v = base.clone();
-        v["commanderEligibility"].as_object_mut().unwrap().remove(k);
-        assert_schema(load_value(&v), &format!("missing commanderEligibility.{k}"));
+        v["leaderEligibility"].as_object_mut().unwrap().remove(k);
+        assert_schema(load_value(&v), &format!("missing leaderEligibility.{k}"));
     }
 }
 
@@ -1175,8 +1173,8 @@ fn req_dsl_001_from_json_wrong_types() {
         (&["faces", "0", "supertypes"], json!("Legendary")),
         (&["faces", "0", "text"], json!({"t": 1})),
         (&["faces", "0", "abilities"], json!({})),
-        (&["commanderEligibility", "eligible"], json!(1)),
-        (&["commanderEligibility", "partnerAbilities"], json!(null)),
+        (&["leaderEligibility", "eligible"], json!(1)),
+        (&["leaderEligibility", "partnerAbilities"], json!(null)),
     ];
     for (path, bad) in cases {
         let mut v = base.clone();
@@ -1196,7 +1194,7 @@ fn req_dsl_001_from_json_wrong_types() {
 /// SRS §14.1.5, the engine rejects definitions whose major version doesn't match its own.
 #[test]
 fn req_dsl_002_different_major_dsl_version_rejected_with_clear_error() {
-    for (ver, found) in [("2.0", 2u64), ("0.9", 0), ("10.0.0", 10), ("2.0.1", 2)] {
+    for (ver, found) in [("1.0", 1u64), ("0.9", 0), ("10.0.0", 10), ("1.0.1", 1)] {
         // Round-2 contract (REQ-DSL-001): `seal` rejects a version `from_json` would reject.
         let mut d = rich();
         d.dsl_version = ver.to_string();
@@ -1204,7 +1202,7 @@ fn req_dsl_002_different_major_dsl_version_rejected_with_clear_error() {
             matches!(d.seal(), Err(CanonicalError::Serialize(_))),
             "{ver}: seal must reject"
         );
-        // Build the document at the value level: patch a sealed 1.x document and recompute the
+        // Build the document at the value level: patch a sealed 2.x document and recompute the
         // digest with the independent oracle, so the version check alone must reject it.
         let mut v = to_value(&sealed(rich()));
         v["dslVersion"] = json!(ver);
@@ -1230,7 +1228,7 @@ fn req_dsl_002_different_major_dsl_version_rejected_with_clear_error() {
                         e,
                         DslVersionError::MajorMismatch {
                             found,
-                            supported: 1
+                            supported: 2
                         },
                         "{ver} doc {i}"
                     );
@@ -1239,7 +1237,7 @@ fn req_dsl_002_different_major_dsl_version_rejected_with_clear_error() {
                     for text in [inner.as_str(), outer.as_str()] {
                         assert!(text.contains("dslVersion"), "{text}");
                         assert!(text.contains(&found.to_string()), "{text}");
-                        assert!(text.contains('1'), "{text}");
+                        assert!(text.contains('2'), "{text}");
                     }
                 }
                 other => panic!("{ver} doc {i}: expected Version(MajorMismatch), got {other:?}"),
@@ -1501,7 +1499,7 @@ fn random_cost(rng: &mut Pcg64Dxsm) -> ManaCostDSL {
             0 => ManaSymbol::Generic(below(rng, 20) as u32),
             1 => ManaSymbol::Colored(a),
             2 => ManaSymbol::Hybrid(a, b),
-            3 => ManaSymbol::Phyrexian(a),
+            3 => ManaSymbol::LifePaid(a),
             4 => ManaSymbol::GenericHybrid(1 + below(rng, 5) as u32, a),
             _ => ManaSymbol::Colorless,
         });
@@ -1545,7 +1543,7 @@ fn random_definition(rng: &mut Pcg64Dxsm) -> CardDefinitionDSL {
         dsl_version: versions[below(rng, versions.len() as u64) as usize].to_string(),
         definition_hash: random_string(rng, 4),
         source: ProvenanceDSL {
-            oracle_text_hash: random_string(rng, 8),
+            rules_text_hash: random_string(rng, 8),
             origin: Origin::ALL[below(rng, 3) as usize],
             parser_version: maybe(rng, |r| random_string(r, 5)),
             override_source: maybe(rng, |r| random_string(r, 5)),
@@ -1558,7 +1556,7 @@ fn random_definition(rng: &mut Pcg64Dxsm) -> CardDefinitionDSL {
         faces: (0..below(rng, 4)).map(|_| random_face(rng)).collect(),
         meld_partner: maybe(rng, |r| format!("test.{}", random_string(r, 5))),
         color_identity: bitmask(below(rng, 32) as u8),
-        commander_eligibility: maybe(rng, |r| CommanderEligibilityDSL {
+        leader_eligibility: maybe(rng, |r| LeaderEligibilityDSL {
             eligible: below(r, 2) == 0,
             partner_abilities: (0..below(r, 3))
                 .map(|i| pa(random_keyword(r, &format!("p{i}"), "PARTNER")))

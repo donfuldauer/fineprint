@@ -47,8 +47,8 @@ fn placement(d: &CardDefinitionDSL) -> Option<ZoneKind> {
         {
             Some(ZoneKind::Command)
         }
-        L::Token | L::DfcToken | L::Attraction => Some(ZoneKind::Battlefield),
-        L::Planar | L::Scheme | L::Vanguard | L::Conspiracy | L::Dungeon => Some(ZoneKind::Command),
+        L::Token | L::DfcToken | L::Venue => Some(ZoneKind::Battlefield),
+        L::Planar | L::Scheme | L::Persona | L::Intrigue | L::Dungeon => Some(ZoneKind::Command),
         _ => None,
     }
 }
@@ -171,7 +171,7 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
             if matches!(
                 k.keyword.as_str(),
                 "BEGIN_ON_BATTLEFIELD" | "REVEAL_FROM_OPENING_HAND" | "ANTE_ONLY"
-            ) || (d.layout == LayoutBehavior::Conspiracy
+            ) || (d.layout == LayoutBehavior::Intrigue
                 && matches!(k.keyword.as_str(), "HIDDEN_AGENDA" | "DOUBLE_AGENDA"))
             {
                 if k.params.as_ref().is_some_and(|p| !p.is_empty()) {
@@ -244,15 +244,9 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
     let destination = if c.card_types.contains("Instant") || c.card_types.contains("Sorcery") {
         ZoneKind::Graveyard
     } else if land
-        || [
-            "Artifact",
-            "Battle",
-            "Creature",
-            "Enchantment",
-            "Planeswalker",
-        ]
-        .iter()
-        .any(|t| c.card_types.contains(*t))
+        || ["Artifact", "Battle", "Creature", "Enchantment", "Luminary"]
+            .iter()
+            .any(|t| c.card_types.contains(*t))
     {
         ZoneKind::Battlefield
     } else {

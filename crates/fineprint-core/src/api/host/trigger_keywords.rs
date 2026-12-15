@@ -652,12 +652,12 @@ mod tests {
     }
     #[test]
     // CR 702.150a.
-    fn req_dsl_014_compleated_life_choice() {
+    fn req_dsl_014_remade_life_choice() {
         let (mut w, id) = world(0, 0);
-        grant(&mut w, id, "COMPLEATED", json!(null));
+        grant(&mut w, id, "REMADE", json!(null));
         w.memories
             .get_mut_or_default(id)
-            .set_choice("phyrexianLifePaid", crate::memory::ChoiceValue::Number(2));
+            .set_choice("lifePayment", crate::memory::ChoiceValue::Number(2));
         with_choices(w, |w, c| {
             assert_eq!(w.plan_entry(c, id, P1).expect("plan").loyalty_reduction, 4)
         });
@@ -855,7 +855,7 @@ mod tests {
     }
     #[test]
     // CR 702.173a.
-    fn req_dsl_014_commander_enables_freerunning_without_assassin() {
+    fn req_dsl_014_leader_enables_freerunning_without_assassin() {
         let (mut w, id) = world(0, 0);
         let card = w.zones.object(id).unwrap().card;
         let face = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
@@ -925,7 +925,7 @@ mod tests {
             .expect("bounce");
         for o in [w.lki(id), w.object(hand)] {
             let c = o.expect("view").characteristics;
-            assert!(c.subtypes.contains("Time Lord") && c.subtypes.contains("Elf"));
+            assert!(c.subtypes.contains("Time Keeper") && c.subtypes.contains("Elf"));
             assert_eq!(c.colors, fineprint_dsl::card::ColorBitmask::NONE);
         }
     }

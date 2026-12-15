@@ -32,8 +32,8 @@ fn engine(d: &CardDefinitionDSL) -> RulesEngine {
 
 fn submission(d: &CardDefinitionDSL) -> CardOverride {
     CardOverride {
-        oracle_id: d.card_def_id.clone(),
-        oracle_text_hash: d.source.oracle_text_hash.clone(),
+        source_id: d.card_def_id.clone(),
+        rules_text_hash: d.source.rules_text_hash.clone(),
         override_source: Some("client".into()),
         change: Change::TestsOnly,
         tests: vec![],
@@ -58,7 +58,7 @@ fn scenario(d: &CardDefinitionDSL, power: i64) -> Vec<u8> {
 fn passing_tests_control_tournament_admission() {
     let d = card();
     let mut e = engine(&d);
-    let mut f = preset("modern").unwrap();
+    let mut f = preset("open-duel").unwrap();
     f.banlist_ref = None;
     f.deck.min_main = 1;
     f.card_policy = CardPolicy::tournament();
@@ -174,7 +174,7 @@ fn stale_and_current_overrides() {
     for stale in [true, true, false] {
         let mut def = d.clone();
         if stale {
-            def.source.oracle_text_hash = "1".repeat(64);
+            def.source.rules_text_hash = "1".repeat(64);
         }
         let mut change = submission(&def);
         change.change = Change::Definition(Box::new(def.seal().unwrap()));
@@ -271,7 +271,7 @@ fn database_refresh_revokes_stale_override() {
             .verified,
         1
     );
-    d.source.oracle_text_hash = "2".repeat(64);
+    d.source.rules_text_hash = "2".repeat(64);
     let report = e.register_card_database(crate::api::CardDatabaseArtifact::InMemory {
         database_version: "next".into(),
         cards: vec![d.seal().unwrap()],
@@ -289,7 +289,7 @@ fn restored_session_needs_evidence() {
     let mut c = submission(&d);
     c.tests.push(scenario(&d, 2));
     assert_eq!(e.register_card_overrides(vec![c]).coverage.verified, 1);
-    let mut format = preset("modern").unwrap();
+    let mut format = preset("open-duel").unwrap();
     format.banlist_ref = None;
     format.deck.min_main = 4;
     format.starting_hand_size = 2;
@@ -387,14 +387,14 @@ fn invalid_keys_and_untrusted_suites() {
     let d = card();
     let mut e = engine(&d);
     let mut c = submission(&d);
-    c.oracle_text_hash = "broken".into();
+    c.rules_text_hash = "broken".into();
     let mut stale = submission(&d);
-    stale.oracle_text_hash = "b".repeat(64);
+    stale.rules_text_hash = "b".repeat(64);
     let mut mismatch = stale.clone();
     mismatch.change = Change::Definition(Box::new(d.clone()));
     let r = e.register_card_overrides(vec![c, stale, mismatch]);
     assert_eq!(r.rejected.len(), 3);
-    assert!(r.rejected[0].reason.contains("oracleTextHash"));
+    assert!(r.rejected[0].reason.contains("rulesTextHash"));
     assert!(r.rejected[1].reason.contains("current"));
     assert!(r.rejected[2].reason.contains("mismatch"));
     let mut wrong: serde_json::Value = serde_json::from_slice(&scenario(&d, 2)).unwrap();

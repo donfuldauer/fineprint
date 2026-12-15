@@ -11,7 +11,7 @@ use fineprint_dsl::card::{CardDefinitionDSL, LayoutBehavior};
 pub(crate) fn preset(id: &str) -> FormatConfig {
     let mut f = super::multiplayer();
     f.format_id = id.into();
-    if id == "conspiracy" {
+    if id == "intrigue" {
         f.deck.min_main = 40;
         f.deck.max_sideboard = 512;
         f.deck.max_copies = u32::MAX;
@@ -24,14 +24,14 @@ pub(crate) fn preset(id: &str) -> FormatConfig {
 pub(crate) fn supplementary(def: &CardDefinitionDSL) -> bool {
     matches!(
         def.layout,
-        LayoutBehavior::Vanguard | LayoutBehavior::Conspiracy
+        LayoutBehavior::Persona | LayoutBehavior::Intrigue
     )
 }
 
 // CR 902.3, 905.4. A bad hand modifier must not cause an unbounded opening deal.
 pub(crate) fn valid(d: &DeckSubmission, f: &FormatConfig, c: &dyn CardCatalog) -> bool {
-    let mut vanguards = 0u64;
-    let mut conspiracies = 0u64;
+    let mut personas = 0u64;
+    let mut intrigues = 0u64;
     for (entries, side) in [(&d.main, false), (&d.sideboard, true)] {
         for e in entries {
             let Some(def) = c.definition(&e.card_def_id) else {
@@ -50,11 +50,11 @@ pub(crate) fn valid(d: &DeckSubmission, f: &FormatConfig, c: &dyn CardCatalog) -
                 return false;
             }
             match def.layout {
-                LayoutBehavior::Vanguard
-                    if f.format_id == "vanguard"
-                        && face.card_types.iter().any(|t| t == "Vanguard") =>
+                LayoutBehavior::Persona
+                    if f.format_id == "persona"
+                        && face.card_types.iter().any(|t| t == "Persona") =>
                 {
-                    vanguards = vanguards.saturating_add(e.count.into());
+                    personas = personas.saturating_add(e.count.into());
                     if !(-7..=505).contains(&face.hand_modifier.unwrap_or_default())
                         || f.starting_life
                             .checked_add(face.life_modifier.unwrap_or_default())
@@ -63,15 +63,15 @@ pub(crate) fn valid(d: &DeckSubmission, f: &FormatConfig, c: &dyn CardCatalog) -
                         return false;
                     }
                 }
-                LayoutBehavior::Conspiracy
-                    if f.format_id == "conspiracy"
-                        && face.card_types.iter().any(|t| t == "Conspiracy") =>
+                LayoutBehavior::Intrigue
+                    if f.format_id == "intrigue"
+                        && face.card_types.iter().any(|t| t == "Intrigue") =>
                 {
-                    conspiracies = conspiracies.saturating_add(e.count.into());
+                    intrigues = intrigues.saturating_add(e.count.into());
                 }
                 _ => return false,
             }
         }
     }
-    vanguards == u64::from(f.format_id == "vanguard") && conspiracies <= 512
+    personas == u64::from(f.format_id == "persona") && intrigues <= 512
 }

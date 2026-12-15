@@ -88,7 +88,7 @@ fn c1_non_state_instruction_is_wrong_family_req_dsl_010() {
     r.assert_nothing_done();
 }
 
-/// C1 (REQ-DSL-010): SET_DESIGNATION, VENTURE, RING_TEMPTS, INCREASE_SPEED and EMPOWER_JACE
+/// C1 (REQ-DSL-010): SET_DESIGNATION, VENTURE, RING_TEMPTS, INCREASE_SPEED and EMPOWER_ALLY
 /// are not in this unit: they do not panic and return an error.
 #[test]
 fn c1_out_of_unit_state_ops_return_an_error_req_dsl_010() {
@@ -105,7 +105,7 @@ fn c1_out_of_unit_state_ops_return_an_error_req_dsl_010() {
             player: you(),
             amount: None,
         },
-        Instruction::EmpowerJace { n: lit(1) },
+        Instruction::EmpowerAlly { n: lit(1) },
     ];
     for i in ops {
         let r = srun(SHost::new(), &ctx(P1), &i);

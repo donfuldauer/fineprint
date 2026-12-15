@@ -248,9 +248,9 @@ fn req_cast_001_cr_118_7e_hybrid_halves() {
     assert_eq!(payable(&l), comp("{W}{U}"), "B and G absent: two generic");
 }
 
-// REQ-CAST-001, CR 118.7f: a Phyrexian reduction reduces one mana of its colour (no half).
+// REQ-CAST-001, CR 118.7f: a LifePaid reduction reduces one mana of its colour (no half).
 #[test]
-fn req_cast_001_cr_118_7f_phyrexian_reduction() {
+fn req_cast_001_cr_118_7f_life_paid_reduction() {
     let l = one_reduction("{2}{R}{R}", "{R/P}", &[]).expect("ok");
     assert_eq!(payable(&l), comp("{2}{R}"));
     let l = one_reduction("{2}", "{R/P}", &[]).expect("ok");
@@ -352,7 +352,7 @@ fn req_cast_001_cr_601_2f_set_keeps_other_and_life() {
     );
     let l = total(&b, &[], &st, &[]);
     assert_eq!(payable(&l), comp("{1}{G}"));
-    assert_eq!(l.phyrexian_life(), 2);
+    assert_eq!(l.life_payment(), 2);
     assert_eq!(l.other(), &[CostAST::TapSource, energy(2)]);
 }
 
@@ -381,7 +381,7 @@ fn req_cast_001_cr_601_2f_minimum_and_set_list_order() {
 // T7: increases and additional costs (CR 601.2f, 118.8d)
 // ---------------------------------------------------------------------------------------------
 
-// REQ-CAST-001, CR 601.2f, 118.8d: component-wise sums, `other` order, Phyrexian life.
+// REQ-CAST-001, CR 601.2f, 118.8d: component-wise sums, `other` order, LifePaid life.
 #[test]
 fn req_cast_001_cr_601_2f_increases_and_additional() {
     let b = CostBasis::from_mana_cost(Some(&mc("{1}{W}")), None, &[], vec![CostAST::TapSource])
@@ -405,7 +405,7 @@ fn req_cast_001_cr_601_2f_increases_and_additional() {
     );
     let l = total(&b, &[add1, add2], &st, &[]);
     assert_eq!(payable(&l), comp("{4}{W}{B}{C}{S}"));
-    assert_eq!(l.phyrexian_life(), 4);
+    assert_eq!(l.life_payment(), 4);
     assert_eq!(
         l.other(),
         &[
@@ -465,7 +465,7 @@ fn req_cast_001_cr_601_2f_mismatched_kinds_ignored() {
 fn req_cast_001_cr_118_6a_unpayable_stays_unpayable() {
     let b = CostBasis::from_mana_cost(None, None, &[], vec![CostAST::TapSource]).expect("basis");
     assert_eq!(b.mana, ManaPart::Unpayable);
-    assert_eq!(b.phyrexian_life, 0);
+    assert_eq!(b.life_payment, 0);
     let add = CostBasis::from_mana_cost(Some(&mc("{2}{W/P}")), None, &[Life], vec![energy(3)])
         .expect("add");
     let st = stages(
@@ -475,7 +475,7 @@ fn req_cast_001_cr_118_6a_unpayable_stays_unpayable() {
     );
     let l = total(&b, &[add], &st, &[step(2)]);
     assert_eq!(*l.mana(), ManaPart::Unpayable);
-    assert_eq!(l.phyrexian_life(), 2);
+    assert_eq!(l.life_payment(), 2);
     assert_eq!(l.other(), &[CostAST::TapSource, energy(3), CostAST::Forage]);
 }
 
@@ -484,7 +484,7 @@ fn req_cast_001_cr_118_6a_unpayable_stays_unpayable() {
 fn req_cast_001_cr_118_9d_free_basis_is_zero_base() {
     let free = CostBasis::free(vec![energy(1)]);
     assert_eq!(free.mana, ManaPart::Payable(ManaComponent::default()));
-    assert_eq!(free.phyrexian_life, 0);
+    assert_eq!(free.life_payment, 0);
     let st = stages(
         vec![inc(1, vec![pay("{2}{R}")])],
         vec![red(2, "{1}")],
@@ -575,7 +575,7 @@ fn req_cast_001_cr_601_2b_from_mana_cost_symbols() {
                 m.colorless = 1;
                 m.snow = 1;
             })),
-            phyrexian_life: 0,
+            life_payment: 0,
             other: vec![energy(1)],
         }
     );
@@ -597,7 +597,7 @@ fn req_cast_001_cr_601_2b_from_mana_cost_symbols() {
     for (t, ch, want, life) in cases {
         let b = CostBasis::from_mana_cost(Some(&mc(t)), None, &ch, vec![]).expect(t);
         assert_eq!(b.mana, ManaPart::Payable(comp(want)), "{t} {ch:?}");
-        assert_eq!(b.phyrexian_life, life, "{t} {ch:?}");
+        assert_eq!(b.life_payment, life, "{t} {ch:?}");
     }
     for (t, ch) in [
         ("{W/U}", vec![Life]),
@@ -802,7 +802,7 @@ fn req_cast_001_cr_601_2f_seeded_sweep_no_panic() {
                 && let ManaPart::Payable(m) = l.mana()
             {
                 let printed = m.to_mana_cost().expect("small values print");
-                assert_eq!(Some(printed.to_string()), oracle_text(m), "{ctx}");
+                assert_eq!(Some(printed.to_string()), rules_text(m), "{ctx}");
                 let reparsed = ManaCostDSL::parse(&printed.to_string()).expect("parses");
                 assert_eq!(reparsed, printed, "{ctx}");
                 let back =
@@ -981,7 +981,7 @@ fn req_cast_001_cr_601_2f_order_validation() {
     // Empty stages and empty order: Ok, cost unchanged.
     let l = total(&b, &[], &CostStages::default(), &[]);
     assert_eq!(payable(&l), comp("{4}{G}"));
-    assert_eq!(l.phyrexian_life(), 0);
+    assert_eq!(l.life_payment(), 0);
     assert!(l.other().is_empty());
     // Every valid permutation is accepted.
     for order in permutations(&steps_in_order(&st)) {
@@ -1033,12 +1033,12 @@ fn req_cast_001_cr_601_2f_determinism_and_additional_order() {
     for perm in permutations(&adds) {
         let l = total(&b, &perm, &st, &[step(2)]);
         assert_eq!(l.mana(), reference.mana());
-        assert_eq!(l.phyrexian_life(), reference.phyrexian_life());
+        assert_eq!(l.life_payment(), reference.life_payment());
         let want: Vec<CostAST> = perm.iter().flat_map(|a| a.other.clone()).collect();
         assert_eq!(l.other(), want.as_slice());
     }
     assert_eq!(payable(&reference), comp("{4}{C}{S}"));
-    assert_eq!(reference.phyrexian_life(), 2);
+    assert_eq!(reference.life_payment(), 2);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1076,7 +1076,7 @@ fn req_cast_001_cr_601_2f_to_mana_cost_canonical() {
     for (m, want) in cases {
         let printed = m.to_mana_cost().expect("prints");
         assert_eq!(printed.to_string(), want);
-        assert_eq!(Some(want.to_owned()), oracle_text(&m));
+        assert_eq!(Some(want.to_owned()), rules_text(&m));
         assert_eq!(printed, ManaCostDSL::parse(want).expect("parses"));
     }
     assert_eq!(

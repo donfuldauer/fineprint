@@ -245,7 +245,7 @@ fn want(id: &str) -> Want {
             "Ninjutsu",
             "702.49",
             &["702.49a", "702.49b", "702.49c", "702.49d"],
-            &[C, ("commander", ParamKind::Flag, false)],
+            &[C, ("leader", ParamKind::Flag, false)],
             IND,
             &["ACTIVATED"],
         ),
@@ -1045,7 +1045,7 @@ fn req_dsl_014_offering_expansion_shape() {
 #[test]
 fn req_dsl_014_ninjutsu_expansion_shape() {
     // CR 702.49d. Only this variant functions in the command zone.
-    let variant = ok("NINJUTSU", json!({"cost": mana("{1}"),"commander":true}));
+    let variant = ok("NINJUTSU", json!({"cost": mana("{1}"),"leader":true}));
     assert_eq!(at(&variant, "/0/functionsIn"), json!(["HAND", "COMMAND"]));
     let e = ok("NINJUTSU", json!({"cost": mana("{1}")}));
     assert_eq!(at(&e, "/0/functionsIn"), json!(["HAND"]));

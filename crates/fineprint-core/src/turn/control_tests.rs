@@ -1340,7 +1340,7 @@ fn req_turn_003_cr_725_1_end_the_turn_steps_in_order() {
 #[test]
 fn req_turn_003_cr_725_1d_end_the_turn_in_combat_removes_from_combat() {
     // REQ-TURN-003, CR 725.1d: "If this happens during combat, remove all creatures and
-    // planeswalkers from combat."
+    // luminaries from combat."
     let (w, report, _) = run(world(2), |w, c| {
         let mut reports = Vec::new();
         run_until(w, seg(Step::DeclareAttackers), c, &mut reports)?;

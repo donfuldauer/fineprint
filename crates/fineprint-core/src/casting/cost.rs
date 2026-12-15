@@ -24,7 +24,7 @@
 //!
 //! An unpayable mana cost (no mana cost, CR 118.6) stays unpayable through additional costs,
 //! increases, reductions and total-cost effects (CR 118.6a); the non-mana parts and the
-//! Phyrexian life payment still accumulate. An alternative cost such as "without paying its
+//! LifePaid life payment still accumulate. An alternative cost such as "without paying its
 //! mana cost" is a [`CostBasis::free`] basis, which is payable (CR 118.6a, 118.9d).
 //!
 //! # Rule-effect parameter conventions
@@ -40,15 +40,15 @@
 //!   other cost item is appended to the non-mana part.
 //! - `COST_REDUCTION`: every `PAY_MANA` in `cost` reduces; other cost items are ignored. Allowed
 //!   symbols: generic, colored, colorless, snow, hybrid, monocolored hybrid, colorless hybrid,
-//!   Phyrexian and hybrid Phyrexian; a variable symbol makes the whole entry ignored. Each
-//!   hybrid-type symbol (hybrid, monocolored hybrid, colorless hybrid, hybrid Phyrexian) takes
+//!   LifePaid and hybrid LifePaid; a variable symbol makes the whole entry ignored. Each
+//!   hybrid-type symbol (hybrid, monocolored hybrid, colorless hybrid, hybrid LifePaid) takes
 //!   the next element of the step's `hybrid_halves` (CR 118.7e).
 //! - `COST_MINIMUM`: `params["minimum"]` must be a non-negative JSON integer `N`. If the mana
-//!   component is payable and its total (every mana amount, the Phyrexian life excluded) is below
+//!   component is payable and its total (every mana amount, the LifePaid life excluded) is below
 //!   `N`, generic mana is added to reach `N`.
 //! - `COST_SET`: the sum of every `PAY_MANA` in `cost` (generic, colored, colorless or snow
 //!   symbols only; at least one `PAY_MANA`) becomes the mana component; the non-mana part and
-//!   the Phyrexian life are unchanged.
+//!   the LifePaid life are unchanged.
 //!
 //! # Determinism
 //!
@@ -62,8 +62,8 @@ use fineprint_dsl::mana::{Color, MAX_GENERIC, ManaCostDSL, ManaSymbol, Variable}
 
 use crate::layers::{CostStages, RuleEntry};
 
-/// The life paid for one Phyrexian mana symbol paid with life (CR 601.2b).
-const PHYREXIAN_LIFE: u64 = 2;
+/// The life paid for one LifePaid mana symbol paid with life (CR 601.2b).
+const LIFE_PAYMENT: u64 = 2;
 
 /// The `params` member naming a `COST_MINIMUM` amount.
 const MINIMUM: &str = "minimum";
@@ -255,8 +255,8 @@ fn fixed_amount(symbol: ManaSymbol) -> Option<Amount> {
         ManaSymbol::Variable(_)
         | ManaSymbol::Hybrid(..)
         | ManaSymbol::GenericHybrid(..)
-        | ManaSymbol::Phyrexian(_)
-        | ManaSymbol::HybridPhyrexian(..)
+        | ManaSymbol::LifePaid(_)
+        | ManaSymbol::HybridLifePaid(..)
         | ManaSymbol::ColorlessHybrid(_) => None,
     }
 }
@@ -264,7 +264,7 @@ fn fixed_amount(symbol: ManaSymbol) -> Option<Amount> {
 /// The two halves of a hybrid-type symbol, in written order (CR 107.4e, 118.7e).
 fn hybrid_halves(symbol: ManaSymbol) -> Option<(Amount, Amount)> {
     match symbol {
-        ManaSymbol::Hybrid(a, b) | ManaSymbol::HybridPhyrexian(a, b) => {
+        ManaSymbol::Hybrid(a, b) | ManaSymbol::HybridLifePaid(a, b) => {
             Some((Amount::Colored(a), Amount::Colored(b)))
         }
         ManaSymbol::GenericHybrid(n, c) => {
@@ -276,11 +276,11 @@ fn hybrid_halves(symbol: ManaSymbol) -> Option<(Amount, Amount)> {
         | ManaSymbol::Colorless
         | ManaSymbol::Snow
         | ManaSymbol::Variable(_)
-        | ManaSymbol::Phyrexian(_) => None,
+        | ManaSymbol::LifePaid(_) => None,
     }
 }
 
-/// How one hybrid or Phyrexian symbol of a cost is paid (CR 601.2b) or, for a reduction, which
+/// How one hybrid or LifePaid symbol of a cost is paid (CR 601.2b) or, for a reduction, which
 /// half of a hybrid symbol is applied (CR 118.7e).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SymbolChoice {
@@ -290,8 +290,8 @@ pub enum SymbolChoice {
     /// The second half as written (`{a/b}`: `b`; `{n/c}`: `c`; `{C/c}`: `c`). Not valid for
     /// `{c/P}`.
     Second,
-    /// Pay 2 life instead of the mana of a Phyrexian symbol (CR 601.2b). Not valid for a
-    /// non-Phyrexian symbol, nor in a reduction.
+    /// Pay 2 life instead of the mana of a LifePaid symbol (CR 601.2b). Not valid for a
+    /// non-LifePaid symbol, nor in a reduction.
     Life,
 }
 
@@ -309,8 +309,8 @@ pub enum ManaPart {
 pub struct CostBasis {
     /// The mana part.
     pub mana: ManaPart,
-    /// Life paid for Phyrexian symbols paid with life (2 per symbol, CR 601.2b).
-    pub phyrexian_life: u64,
+    /// Life paid for LifePaid symbols paid with life (2 per symbol, CR 601.2b).
+    pub life_payment: u64,
     /// The non-mana cost items, in order.
     pub other: Vec<CostAST>,
 }
@@ -320,8 +320,8 @@ impl CostBasis {
     ///
     /// `cost == None` gives an unpayable mana part (no mana cost, CR 118.6). `x` is the value
     /// announced for `{X}`: each `{X}` stands for `x` generic mana (CR 107.3a). `choices` holds
-    /// one [`SymbolChoice`] per hybrid or Phyrexian symbol of `cost` (hybrid, monocolored hybrid,
-    /// colorless hybrid, Phyrexian, hybrid Phyrexian), in written order (CR 601.2b, 107.4e-f).
+    /// one [`SymbolChoice`] per hybrid or LifePaid symbol of `cost` (hybrid, monocolored hybrid,
+    /// colorless hybrid, LifePaid, hybrid LifePaid), in written order (CR 601.2b, 107.4e-f).
     /// Amounts saturate at `u64::MAX`.
     ///
     /// # Errors
@@ -341,7 +341,7 @@ impl CostBasis {
             }
             return Ok(CostBasis {
                 mana: ManaPart::Unpayable,
-                phyrexian_life: 0,
+                life_payment: 0,
                 other,
             });
         };
@@ -358,24 +358,24 @@ impl CostBasis {
                 ManaSymbol::Variable(Variable::Y | Variable::Z) => {
                     return Err(CostError::UnsupportedVariable);
                 }
-                // CR 601.2b, 107.4f: a Phyrexian symbol is paid with its color or 2 life.
-                ManaSymbol::Phyrexian(c) => match next.next() {
+                // CR 601.2b, 107.4f: a LifePaid symbol is paid with its color or 2 life.
+                ManaSymbol::LifePaid(c) => match next.next() {
                     Some(SymbolChoice::First) => mana.add_amount(Amount::Colored(c)),
-                    Some(SymbolChoice::Life) => life = life.saturating_add(PHYREXIAN_LIFE),
+                    Some(SymbolChoice::Life) => life = life.saturating_add(LIFE_PAYMENT),
                     Some(SymbolChoice::Second) | None => return Err(CostError::BadChoice),
                 },
                 // CR 601.2b, 107.4e: the nonhybrid equivalent of a hybrid symbol; a hybrid
-                // Phyrexian symbol may also be paid with 2 life.
+                // LifePaid symbol may also be paid with 2 life.
                 other_symbol => {
                     if let Some(amount) = fixed_amount(other_symbol) {
                         mana.add_amount(amount);
                     } else if let Some((first, second)) = hybrid_halves(other_symbol) {
-                        let phyrexian = matches!(other_symbol, ManaSymbol::HybridPhyrexian(..));
+                        let life_paid = matches!(other_symbol, ManaSymbol::HybridLifePaid(..));
                         match next.next() {
                             Some(SymbolChoice::First) => mana.add_amount(first),
                             Some(SymbolChoice::Second) => mana.add_amount(second),
-                            Some(SymbolChoice::Life) if phyrexian => {
-                                life = life.saturating_add(PHYREXIAN_LIFE);
+                            Some(SymbolChoice::Life) if life_paid => {
+                                life = life.saturating_add(LIFE_PAYMENT);
                             }
                             Some(SymbolChoice::Life) | None => return Err(CostError::BadChoice),
                         }
@@ -388,7 +388,7 @@ impl CostBasis {
         }
         Ok(CostBasis {
             mana: ManaPart::Payable(mana),
-            phyrexian_life: life,
+            life_payment: life,
             other,
         })
     }
@@ -399,7 +399,7 @@ impl CostBasis {
     pub fn free(other: Vec<CostAST>) -> CostBasis {
         CostBasis {
             mana: ManaPart::Payable(ManaComponent::default()),
-            phyrexian_life: 0,
+            life_payment: 0,
             other,
         }
     }
@@ -412,7 +412,7 @@ pub struct ReductionStep {
     /// The id of a `COST_REDUCTION` entry of [`CostStages::reductions`].
     pub id: EffectId,
     /// One [`SymbolChoice::First`] or [`SymbolChoice::Second`] per hybrid-type symbol of the
-    /// entry (hybrid, monocolored hybrid, colorless hybrid, hybrid Phyrexian), in written order.
+    /// entry (hybrid, monocolored hybrid, colorless hybrid, hybrid LifePaid), in written order.
     pub hybrid_halves: Vec<SymbolChoice>,
 }
 
@@ -422,8 +422,8 @@ pub struct ReductionStep {
 pub struct LockedCost {
     /// The mana part.
     mana: ManaPart,
-    /// Life paid for Phyrexian symbols.
-    phyrexian_life: u64,
+    /// Life paid for LifePaid symbols.
+    life_payment: u64,
     /// The non-mana cost items, in order.
     other: Vec<CostAST>,
 }
@@ -435,10 +435,10 @@ impl LockedCost {
         &self.mana
     }
 
-    /// The life paid for Phyrexian symbols paid with life.
+    /// The life paid for LifePaid symbols paid with life.
     #[must_use]
-    pub fn phyrexian_life(&self) -> u64 {
-        self.phyrexian_life
+    pub fn life_payment(&self) -> u64 {
+        self.life_payment
     }
 
     /// The non-mana cost items, in order (base, then additional costs, then increases).
@@ -454,7 +454,7 @@ pub enum CostError {
     /// The reduction order is not a permutation of the ids of [`CostStages::reductions`]
     /// (missing, extra, repeated or unknown id).
     BadReductionOrder,
-    /// A hybrid or Phyrexian choice is missing, extra, or not valid for its symbol.
+    /// A hybrid or LifePaid choice is missing, extra, or not valid for its symbol.
     BadChoice,
     /// The cost has `{X}` and no value was announced (CR 601.2b, 107.3a).
     MissingX,
@@ -487,7 +487,7 @@ pub fn determine_total_cost(
 ) -> Result<LockedCost, CostError> {
     // CR 601.2f (a): the mana cost or the alternative cost (CR 118.9a, 118.9d).
     let mut mana = basis.mana;
-    let mut life = basis.phyrexian_life;
+    let mut life = basis.life_payment;
     let mut other = basis.other.clone();
 
     // CR 601.2f (b), 118.8, 118.8d: additional costs. CR 118.6a: an unpayable cost stays
@@ -499,7 +499,7 @@ pub fn determine_total_cost(
         if let ManaPart::Payable(total) = &mut mana {
             total.add(&add);
         }
-        life = life.saturating_add(extra.phyrexian_life);
+        life = life.saturating_add(extra.life_payment);
         other.extend(extra.other.iter().cloned());
     }
 
@@ -537,7 +537,7 @@ pub fn determine_total_cost(
     // CR 601.2f (e): locked in.
     Ok(LockedCost {
         mana,
-        phyrexian_life: life,
+        life_payment: life,
         other,
     })
 }
@@ -612,8 +612,8 @@ fn reduction_symbols(entry: &RuleEntry) -> Option<Vec<ReductionSymbol>> {
         };
         for symbol in mana.symbols() {
             let resolved = match *symbol {
-                // CR 118.7f: a Phyrexian symbol reduces by one mana of its color.
-                ManaSymbol::Phyrexian(c) => ReductionSymbol::Fixed(Amount::Colored(c)),
+                // CR 118.7f: a LifePaid symbol reduces by one mana of its color.
+                ManaSymbol::LifePaid(c) => ReductionSymbol::Fixed(Amount::Colored(c)),
                 ManaSymbol::Variable(_) => return None,
                 other_symbol => {
                     if let Some(amount) = fixed_amount(other_symbol) {
@@ -818,7 +818,7 @@ mod tests {
                 snow: 1,
             }
         );
-        assert_eq!(b.phyrexian_life, 0);
+        assert_eq!(b.life_payment, 0);
         assert_eq!(m.total(), 10);
     }
 
@@ -886,7 +886,7 @@ mod tests {
                 ..Default::default()
             })
         );
-        // Life is valid only for a Phyrexian symbol (CR 601.2b).
+        // Life is valid only for a LifePaid symbol (CR 601.2b).
         for text in ["{W/U}", "{2/B}", "{C/G}"] {
             assert_eq!(
                 CostBasis::from_mana_cost(Some(&mana(text)), None, &[Life], Vec::new()),
@@ -897,14 +897,14 @@ mod tests {
     }
 
     #[test]
-    fn req_cast_001_from_mana_cost_phyrexian_choices_cr_601_2b_107_4f() {
+    fn req_cast_001_from_mana_cost_life_paid_choices_cr_601_2b_107_4f() {
         let b = CostBasis::from_mana_cost(
             Some(&mana("{1}{B/P}{B/P}")),
             None,
             &[First, Life],
             Vec::new(),
         )
-        .expect("phyrexian");
+        .expect("life_paid");
         assert_eq!(
             b.mana,
             ManaPart::Payable(ManaComponent {
@@ -913,7 +913,7 @@ mod tests {
                 ..Default::default()
             })
         );
-        assert_eq!(b.phyrexian_life, 2);
+        assert_eq!(b.life_payment, 2);
         assert_eq!(
             CostBasis::from_mana_cost(Some(&mana("{B/P}")), None, &[Second], Vec::new()),
             Err(CostError::BadChoice)
@@ -938,7 +938,7 @@ mod tests {
             })
         );
         assert_eq!(life.mana, ManaPart::Payable(ManaComponent::default()));
-        assert_eq!(life.phyrexian_life, 2);
+        assert_eq!(life.life_payment, 2);
     }
 
     #[test]
@@ -1058,7 +1058,7 @@ mod tests {
         };
         let locked = determine_total_cost(&base, &[kicker], &stages, &[]).expect("total");
         assert_eq!(text(&locked), "{3}{W}{C}{S}");
-        assert_eq!(locked.phyrexian_life(), 2);
+        assert_eq!(locked.life_payment(), 2);
         assert_eq!(
             locked.other(),
             &[CostAST::TapSource, CostAST::Forage, CostAST::UntapSource]
@@ -1104,7 +1104,7 @@ mod tests {
         }];
         let locked = determine_total_cost(&base, &[extra], &stages, &order).expect("total");
         assert_eq!(locked.mana(), &ManaPart::Unpayable);
-        assert_eq!(locked.phyrexian_life(), 2);
+        assert_eq!(locked.life_payment(), 2);
         assert_eq!(
             locked.other(),
             &[CostAST::TapSource, CostAST::Forage, CostAST::UntapSource]
@@ -1239,7 +1239,7 @@ mod tests {
         };
         let locked = determine_total_cost(&base, &[], &stages, &[]).expect("total");
         assert_eq!(text(&locked), "{1}{R}");
-        assert_eq!(locked.phyrexian_life(), 2);
+        assert_eq!(locked.life_payment(), 2);
         assert_eq!(locked.other(), &[CostAST::TapSource]);
     }
 
@@ -1284,7 +1284,7 @@ mod tests {
     }
 
     #[test]
-    fn req_cast_001_phyrexian_reduction_cr_118_7f() {
+    fn req_cast_001_life_paid_reduction_cr_118_7f() {
         let stages = reductions_stage(vec![entry(
             1,
             RuleKind::CostReduction,
@@ -1559,7 +1559,7 @@ mod tests {
             let backward =
                 determine_total_cost(&base, &reversed, &stages, &order).expect("backward");
             assert_eq!(forward.mana(), backward.mana());
-            assert_eq!(forward.phyrexian_life(), backward.phyrexian_life());
+            assert_eq!(forward.life_payment(), backward.life_payment());
             let rev_other: Vec<CostAST> = forward.other().iter().rev().cloned().collect();
             assert_eq!(backward.other(), rev_other.as_slice());
         }

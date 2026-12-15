@@ -149,21 +149,21 @@ fn expand_all_concatenates_in_order_and_merges_facts() {
     assert_eq!(all(&reversed).facts, e.facts, "merge is order-free");
 }
 
-/// REQ-DSL-014 (CR 702.19c, 702.19g): when trample and trample over planeswalkers are both
-/// present the merged fact is trample over planeswalkers, in either order; trample beats none.
+/// REQ-DSL-014 (CR 702.19c, 702.19g): when trample and trample over luminaries are both
+/// present the merged fact is trample over luminaries, in either order; trample beats none.
 #[test]
-fn trample_over_planeswalkers_wins_the_merge() {
+fn trample_over_luminaries_wins_the_merge() {
     // CR 702.19c, CR 702.19g
     let t = inst("a1", "TRAMPLE", None);
-    let o = inst("a2", "TRAMPLE", Some(json!({"overPlaneswalkers": true})));
+    let o = inst("a2", "TRAMPLE", Some(json!({"overLuminaries": true})));
     let f = inst("a3", "FLYING", None);
     assert_eq!(
         all(&[t.clone(), o.clone()]).facts.trample,
-        Trample::OverPlaneswalkers
+        Trample::OverLuminaries
     );
     assert_eq!(
         all(&[o.clone(), t.clone()]).facts.trample,
-        Trample::OverPlaneswalkers
+        Trample::OverLuminaries
     );
     assert_eq!(all(&[f.clone(), t.clone()]).facts.trample, Trample::Trample);
     assert_eq!(all(&[t.clone(), f]).facts.trample, Trample::Trample);
@@ -172,15 +172,15 @@ fn trample_over_planeswalkers_wins_the_merge() {
         ..no_facts()
     };
     let over = KeywordFacts {
-        trample: Trample::OverPlaneswalkers,
+        trample: Trample::OverLuminaries,
         ..no_facts()
     };
     let mut a = plain;
     a.merge(&over);
-    assert_eq!(a.trample, Trample::OverPlaneswalkers);
+    assert_eq!(a.trample, Trample::OverLuminaries);
     let mut b = over;
     b.merge(&plain);
-    assert_eq!(b.trample, Trample::OverPlaneswalkers);
+    assert_eq!(b.trample, Trample::OverLuminaries);
     let mut c = no_facts();
     c.merge(&plain);
     assert_eq!(c.trample, Trample::Trample);

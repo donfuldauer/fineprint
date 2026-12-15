@@ -1724,7 +1724,8 @@ fn wire_rejects_inconsistent_layer_data() {
     let index = |w: &StateWire, id: u64| w.effects.effects.iter().position(|x| x.id == id).unwrap();
     // Versions.
     corrupt(&|w| w.format_version = 1);
-    corrupt(&|w| w.format_version = 3);
+    corrupt(&|w| w.format_version = 2);
+    corrupt(&|w| w.format_version = 4);
     // Effect ids: duplicate, unordered, 0, beyond the generator.
     corrupt(&|w| {
         let first = w.effects.effects[0].clone();

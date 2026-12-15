@@ -285,7 +285,7 @@ impl World {
                                 | "RIOT"
                                 | "RAVENOUS"
                                 | "READ_AHEAD"
-                                | "COMPLEATED"
+                                | "REMADE"
                         )
                         && let Ok(e) = crate::keywords::KeywordRegistry::with_all().expand(k)
                     {
@@ -345,7 +345,7 @@ impl World {
             return Ok(Some(request));
         };
         let signature = self.play.command.signatures.contains_key(&object.card);
-        let leader = self.is_commander(id) && self.parts(id).len() == 1;
+        let leader = self.is_leader(id) && self.parts(id).len() == 1;
         let rules = self.rules_for(EventKind::ZoneChange);
         let mut used = BTreeSet::new();
         let mut declined = BTreeSet::new();
@@ -393,7 +393,7 @@ impl World {
                                 && self
                                     .permanents
                                     .get(id)
-                                    .is_some_and(|p| p.designation("commander").is_some())
+                                    .is_some_and(|p| p.designation("leader").is_some())
                         }
                         None | Some(Field::Any) => true,
                         _ => false,
@@ -1111,7 +1111,7 @@ impl World {
         let mut counters = plan.counters;
         if let Some(view) = crate::interp::InterpEnv::object(self, id) {
             let face = view.characteristics;
-            if face.card_types.contains("Planeswalker")
+            if face.card_types.contains("Luminary")
                 && let Some(n) = face.loyalty
                 && n > plan.loyalty_reduction
             {
@@ -1260,8 +1260,8 @@ mod entry_tests {
         let (mut w, battle) = world(0, 0);
         w.game.add_player(30).unwrap();
         w.game.add_player(30).unwrap();
-        w.format = Arc::new(crate::format::thg::preset());
-        crate::format::thg::install(&mut w.game);
+        w.format = Arc::new(crate::format::paired::preset());
+        crate::format::paired::install(&mut w.game);
         let third = PlayerId::new(3);
         let fourth = PlayerId::new(4);
         let mut session = ChoiceSession::start(w.clone(), move |w, c| {
@@ -1299,7 +1299,7 @@ mod entry_tests {
         let (mut w, _) = world(2, 1);
         let id = GameStartHost::hand(&w, P1)[0];
         let f = face(&mut w, id);
-        f.card_types = vec!["Planeswalker".into()];
+        f.card_types = vec!["Luminary".into()];
         f.loyalty = Some(3);
         f.abilities = vec![watcher("loyalty")];
         let spell = announce(&mut w, id);
@@ -1353,7 +1353,7 @@ mod entry_tests {
         let card = w.zones.object(id).unwrap().card;
         face(&mut w, id).abilities.clear();
         let f = face(&mut w, source);
-        f.card_types = vec!["Planeswalker".into()];
+        f.card_types = vec!["Luminary".into()];
         f.loyalty = Some(3);
         f.abilities = vec![
             watcher("loyalty"),
