@@ -10,13 +10,18 @@ async function ready(page, seed = 42, source = "Red Source") {
   await page.getByRole("button", { name: "Start game" }).click();
   const button = (name) => page.locator(".decision").getByRole("button", { name }).first();
   await button("Keep hand").click();
-  await button("Pass priority").click();
-  await button(new RegExp("^Play " + source)).click();
+  // The starting player varies by seed. Stop at our first land play.
+  const option = page.getByRole("checkbox", { name: "Auto-pass when I have no actions", exact: true });
+  const play = button(new RegExp("^Play " + source));
+  await option.check();
+  await expect(play).toBeVisible();
+  await option.uncheck();
+  await play.click();
   const field = page.locator(".side.mine > .battlefield");
   const land = field.locator(".card").filter({ hasText: source });
   await expect(land).toBeVisible();
   return {
-    field, land, button,
+    field, land, button, option,
     phase: page.locator(".phase"),
     spell: page.locator(".hand .card").filter({ hasText: "Heat Arc" }).first(),
   };
@@ -69,18 +74,18 @@ test.describe("Drop cancellation on a touch-capable device", () => {
 });
 
 test("REQ-CAST-001 REQ-API-005 · untargeted drops auto-tap one and two sources", async ({ page }) => {
-  const { button, field, land, phase } = await ready(page, 3, "White Source");
+  const { button, field, land, phase, option } = await ready(page, 3, "White Source");
+  await expect(phase).toContainText("Turn 2");
   const first = page.locator(".hand .card.playable").filter({ hasText: "Scout" }).first();
   await first.dragTo(field);
   await expect(button("Pass priority")).toBeVisible();
   await expect(phase).toContainText("Stack · 1");
   await expect(land).toContainText("Tapped");
 
-  const option = page.getByRole("checkbox", { name: "Auto-pass when I have no actions", exact: true });
   await option.check();
   await expect(button(/^Play Red Source/)).toBeVisible();
   await expect(field).toContainText("Scout");
-  await expect(phase).toContainText("Turn 3");
+  await expect(phase).toContainText("Turn 4");
   await option.uncheck();
   await button(/^Play Red Source/).click();
   await page.locator(".hand .card.playable").filter({ hasText: "Sprinter" }).first().dragTo(field);
