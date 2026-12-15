@@ -72,6 +72,16 @@ test("REQ-NFR-003 · every advertised format offers each seat its own private ac
   for (const format of formats) {
     await page.getByLabel("Format").selectOption({ label: format });
     const n = await seats(page).count();
+    if (
+      [
+        "Multiplayer",
+        "Commander",
+        "Brawl",
+        "Oathbreaker",
+        "Two Headed Giant",
+      ].includes(format)
+    )
+      expect(n).toBe(4);
     for (let i = 0; i < n; i++)
       await seats(page).nth(i).getByRole("button", { name: "Human" }).click();
     await start(page);
@@ -87,7 +97,7 @@ test("REQ-NFR-003 · every advertised format offers each seat its own private ac
     // Only click the table's controls, including every private handoff. The same
     // seeded deal gives both seats a land in each of the demo's supported formats.
     const controllers = await page.evaluate((n) => {
-      for (let step = 0; step < 64; step++) {
+      for (let step = 0; step < 64 * n; step++) {
         const next = document.querySelector(".handoff button.primary");
         if (next) {
           if (document.querySelector(".hand,.card,.decision,dialog"))

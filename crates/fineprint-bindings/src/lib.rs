@@ -19,7 +19,7 @@ use fineprint_core::{
     },
     choice::{ChoiceResponse, RequestId},
     events::{DamageTarget, GameEvent},
-    format::{DeckSubmission, FormatConfig, PRESET_IDS, preset},
+    format::{ALL_PRESET_IDS, DeckSubmission, FormatConfig, preset},
     replay::{ReplayLog, ReplayRecorder},
 };
 use fineprint_dsl::card::CardDefinitionDSL;
@@ -335,7 +335,7 @@ impl Engine {
         match (method, a) {
             ("getEngineInfo", []) => Ok(json!(e.engine_info())),
             ("getFormats", []) => Ok(json!(
-                PRESET_IDS
+                ALL_PRESET_IDS
                     .iter()
                     .filter_map(|n| preset(n))
                     .collect::<Vec<_>>()

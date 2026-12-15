@@ -24,6 +24,20 @@ pub use config::{
     FormatConfigError, MulliganRule, MulliganRules, PlayerRules, PolicyAction, RULES_BASELINE,
     TimeoutPolicy,
 };
+/// Public client menu. PRESET_IDS remains the two-player constructed subset.
+pub const ALL_PRESET_IDS: &[&str] = &[
+    "standard",
+    "pioneer",
+    "modern",
+    "legacy",
+    "vintage",
+    "multiplayer",
+    "commander",
+    "brawl",
+    "oathbreaker",
+    "two-headed-giant",
+];
+
 pub use presets::{PRESET_BANLIST_VERSION, PRESET_IDS, multiplayer, preset};
 pub use validate::{
     DeckEntry, DeckIssue, DeckIssueCode, DeckSubmission, DeckValidationResult, IssueSeverity,

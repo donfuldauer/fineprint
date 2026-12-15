@@ -177,6 +177,7 @@ export interface PlayerView extends Data {
   manaPool: { color: string; amount: number; restrictions: string[] }[];
   handCount: number;
   libraryCount: number;
+  commanderDamageTaken?: Record<string, number>;
   landsPlayedThisTurn: number | null;
   landPlaysAllowed: Integer;
 }
@@ -210,6 +211,7 @@ export interface View {
   };
 }
 export interface Deck {
+  commandZone?: string[];
   main: { cardDefId: string; count: number }[];
   sideboard: { cardDefId: string; count: number }[];
 }

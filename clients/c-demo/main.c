@@ -1,6 +1,6 @@
-/* This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
- * If a copy of the MPL was not distributed with this file, You can obtain one at
- * https://mozilla.org/MPL/2.0/. */
+/* This Source Code Form is subject to the terms of the Mozilla Public License,
+ * v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ * obtain one at https://mozilla.org/MPL/2.0/. */
 
 #include "fineprint.h"
 #include "yyjson.h"
@@ -85,7 +85,7 @@ static void database(FpEngine *engine, const char *path) {
 }
 
 static uint64_t start(FpEngine *engine, const char *pack, const char *mode,
-                      uint64_t seed, size_t *count) {
+                      uint64_t seed, size_t requested, size_t *count) {
   Doc *input = yyjson_read_file(pack, 0, NULL, NULL);
   if (!input)
     fail("Invalid deck file");
@@ -96,9 +96,13 @@ static uint64_t start(FpEngine *engine, const char *pack, const char *mode,
   Value *v;
   yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
   yyjson_mut_val *format = NULL;
+  uint64_t min_players = 0, max_players = 0;
   yyjson_arr_foreach(root(formats), i, n, v) {
-    if (mode && !strcmp(mode, string(get(v, "formatId"))))
+    if (mode && !strcmp(mode, string(get(v, "formatId")))) {
       format = yyjson_val_mut_copy(d, v);
+      min_players = number(get(get(v, "players"), "min"));
+      max_players = number(get(get(v, "players"), "max"));
+    }
   }
   if (!format)
     fail("Unknown format (see --list)");
@@ -106,11 +110,15 @@ static uint64_t start(FpEngine *engine, const char *pack, const char *mode,
   yyjson_mut_obj_remove_key(format, "banlistRef");
   yyjson_mut_obj_add_null(d, format, "banlistRef");
   yyjson_mut_val *decks = yyjson_mut_arr(d);
-  Value *seats = get(root(input), "decks");
-  *count = yyjson_arr_size(seats);
-  if (!*count || *count > 64)
-    fail("Expected 1-64 seats");
-  yyjson_arr_foreach(seats, i, n, v) {
+  Value *seats = get(get(root(input), "byFormat"), mode);
+  if (!seats)
+    seats = get(root(input), "decks");
+  size_t available = yyjson_arr_size(seats);
+  *count = requested ? requested : available;
+  if (!available || *count < min_players || *count > max_players || *count > 64)
+    fail("Invalid player count for this format");
+  for (i = 0; i < *count; i++) {
+    v = yyjson_arr_get(seats, i % available);
     Value *deck = get(v, "deck");
     if (!yyjson_is_obj(deck))
       fail("Missing deck");
@@ -226,6 +234,7 @@ int main(int argc, char **argv) {
              *mode = NULL;
   char *selected = NULL;
   int random_policy = 0;
+  size_t requested = 0;
   uint64_t seed = 42;
   FpEngine *engine = fp_engine_new();
   if (!engine)
@@ -254,7 +263,12 @@ int main(int argc, char **argv) {
       pack = argv[i];
     else if (!strcmp(key, "--format"))
       mode = argv[i];
-    else if (!strcmp(key, "--seed"))
+    else if (!strcmp(key, "--players")) {
+      uint64_t value = parse(argv[i]);
+      if (!value || value > 64)
+        fail("Invalid player count");
+      requested = (size_t)value;
+    } else if (!strcmp(key, "--seed"))
       seed = parse(argv[i]);
     else if (!strcmp(key, "--human"))
       selected = argv[i];
@@ -263,7 +277,8 @@ int main(int argc, char **argv) {
   }
   database(engine, db);
   size_t count;
-  uint64_t session = start(engine, pack, mode, seed, &count), rng = ~seed;
+  uint64_t session = start(engine, pack, mode, seed, requested, &count),
+           rng = ~seed;
   char args[128];
   snprintf(args, sizeof args, "[%" PRIu64 "]", session);
   Doc *players = call(engine, "getPlayers", args);

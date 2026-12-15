@@ -57,6 +57,68 @@ struct Demo {
     config: MatchConfig,
 }
 
+// REQ-NFR-003. Derive a singleton roster from the same synthetic fixtures.
+// Each printed recruit is independently sealed, registered and smoke-tested.
+fn mode_decks(
+    build: &mut Build,
+    cards: &mut BTreeMap<String, serde_json::Value>,
+    duel: &[Deck; 2],
+) -> Result<serde_json::Value, String> {
+    let template = build
+        .definitions
+        .get("test.vanilla_red_3_1")
+        .ok_or("missing recruit template")?
+        .clone();
+    let mut recruits = Vec::new();
+    for n in 0..50 {
+        let mut def = template.clone();
+        let id = format!("test.expedition_{n:02}");
+        let face = &mut def.faces[0];
+        let label = match n {
+            0 => "Expedition captain".to_owned(),
+            1 => "Expedition navigator".to_owned(),
+            _ => format!("Expedition scout {n:02}"),
+        };
+        def.card_def_id = id.clone();
+        face.name = id.clone();
+        if n < 2 {
+            face.supertypes = vec!["Legendary".to_string()];
+        }
+        if n == 1 {
+            face.card_types = vec!["Planeswalker".into()];
+            face.power = None;
+            face.toughness = None;
+            face.loyalty = Some(4);
+        } else if n >= 2 {
+            recruits.push(id.clone());
+        }
+        let data = serde_json::to_value(&*face).map_err(|e| e.to_string())?;
+        cards.insert(id.clone(),json!({"name":label,"description":if n==1 {"Starts with four loyalty."}else{"A red 3/1 creature."},"cost":data["manaCost"],"types":face.card_types,"power":data["power"]["LITERAL"],"toughness":data["toughness"]["LITERAL"],"keywords":[]}));
+        let def = def.seal().map_err(|e| e.to_string())?;
+        run_smoke(&def).map_err(|e| format!("{id}: {e}"))?;
+        build.definitions.insert(id, def);
+    }
+    let singleton = |size: usize, oath: bool| {
+        let command = if oath {
+            vec!["test.expedition_01", "test.burn_3_any_target"]
+        } else {
+            vec!["test.expedition_00"]
+        };
+        let mut pool = command.clone();
+        if !oath {
+            pool.push("test.burn_3_any_target");
+        }
+        pool.extend(["test.haste_2_1", "test.first_strike_2_1"]);
+        pool.extend(recruits.iter().take(size / 2 - 4).map(String::as_str));
+        let mut main = vec![json!({"cardDefId":"test.basic_mountain","count":size-pool.len()})];
+        main.extend(pool.into_iter().map(|id| json!({"cardDefId":id,"count":1})));
+        json!({"name":if oath{"Navigator's watch"}else{"Captain's expedition"},"description":format!("{size} cards · {}",if oath{"Navigator and Heat Arc in command"}else{"Captain in command"}),"deck":{"main":main,"sideboard":[],"commandZone":command}})
+    };
+    let group = [&duel[0], &duel[1], &duel[0], &duel[1]];
+    Ok(json!({"multiplayer":group,"two-headed-giant":group,
+ "commander":vec![singleton(100,false);4],"brawl":vec![singleton(60,false);4],"oathbreaker":vec![singleton(60,true);4]}))
+}
+
 fn build(decks: &str, labels: &str) -> Result<Demo, String> {
     let decks: [Deck; 2] = serde_json::from_str(decks).map_err(|e| e.to_string())?;
     let labels: BTreeMap<String, Label> =
@@ -124,9 +186,12 @@ fn build(decks: &str, labels: &str) -> Result<Demo, String> {
     {
         return Err(format!("unknown synthetic card {unknown}"));
     }
+    let by_format = mode_decks(&mut build, &mut cards, &decks)?;
     let db = artifact::encode(&build, &BTreeMap::new())?;
-    let json = to_canonical_vec(&json!({"formatId":"standard","decks":decks,"cards":cards}))
-        .map_err(|e| e.to_string())?;
+    let json = to_canonical_vec(
+        &json!({"formatId":"standard","decks":decks,"byFormat":by_format,"cards":cards}),
+    )
+    .map_err(|e| e.to_string())?;
     let mut format = preset("standard").ok_or("missing constructed preset")?;
     // External ban lists do not apply to the synthetic library.
     format.banlist_ref = None;

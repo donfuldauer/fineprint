@@ -18,6 +18,7 @@ import { play } from "./table";
 type Listing = { name: string; description: string; deck: Deck };
 export type Pack = {
   decks: Listing[];
+  byFormat?: Record<string, Listing[]>;
   formatId?: string;
   cards?: Record<string, { name?: string; description?: string }>;
 };
@@ -44,13 +45,19 @@ function validatePack(value: unknown): Pack {
     data.decks.length > 100
   )
     throw new Error("Choose a deck file with a decks array.");
-  for (const listing of data.decks) {
-    if (
-      typeof listing?.name !== "string" ||
-      !Array.isArray(listing.deck?.main) ||
-      !Array.isArray(listing.deck?.sideboard)
-    )
-      throw new Error("Each named deck must include main and sideboard lists.");
+  for (const group of [data.decks, ...Object.values(data.byFormat ?? {})]) {
+    if (!Array.isArray(group) || !group.length || group.length > 100)
+      throw new Error("Invalid format deck list.");
+    for (const listing of group) {
+      if (
+        typeof listing?.name !== "string" ||
+        !Array.isArray(listing.deck?.main) ||
+        !Array.isArray(listing.deck?.sideboard)
+      )
+        throw new Error(
+          "Each named deck must include main and sideboard lists.",
+        );
+    }
   }
   return data;
 }
@@ -153,10 +160,11 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
       "Play a friend on this device, take on a bot or watch a match unfold.",
     ),
   );
+  let pool = pack.decks;
   function showDecks() {
     art.replaceChildren();
-    for (const [i, choice] of choices.slice(0, 2).entries()) {
-      const deck = pack.decks[choice.deck];
+    for (const [i, choice] of choices.slice(0, 4).entries()) {
+      const deck = pool[choice.deck];
       const card = el(
         "div",
         "cover",
@@ -170,7 +178,15 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
       );
       art.append(card);
     }
-    if (choices.length > 1) art.append(el("span", "versus", "vs"));
+    art.classList.toggle("party", choices.length > 2);
+    if (choices.length > 1)
+      art.append(
+        el(
+          "span",
+          "versus",
+          choices.length === 2 ? "vs" : String(choices.length),
+        ),
+      );
   }
   function showSeats() {
     const n = Number(count.value) + formats[mode.selectedIndex].players.min;
@@ -179,7 +195,7 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
     for (let i = 0; i < n; i++) {
       const current = (choices[i] ??= {
         human: i === 0,
-        deck: i % pack.decks.length,
+        deck: i % pool.length,
       });
       const who = el("div", "segmented");
       who.setAttribute("aria-label", "Player " + (i + 1) + " control");
@@ -195,20 +211,18 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
       );
       update(current.human);
       const decks = select(
-        pack.decks.map((x) => x.name),
+        pool.map((x) => x.name),
         current.deck,
       );
       decks.setAttribute("aria-label", "Player " + (i + 1) + " deck");
       const caption = el(
         "small",
         "",
-        String(pack.decks[current.deck].description ?? ""),
+        String(pool[current.deck].description ?? ""),
       );
       decks.onchange = () => {
         current.deck = decks.selectedIndex;
-        caption.textContent = String(
-          pack.decks[current.deck].description ?? "",
-        );
+        caption.textContent = String(pool[current.deck].description ?? "");
         showDecks();
       };
       seats.append(
@@ -222,7 +236,11 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
               "strong",
               "",
               el("b", "medal", String(i + 1)),
-              "Player " + (i + 1),
+              "Player " +
+                (i + 1) +
+                (formats[mode.selectedIndex].formatId === "two-headed-giant"
+                  ? " · Team " + (Math.floor(i / 2) + 1)
+                  : ""),
             ),
             who,
           ),
@@ -234,11 +252,25 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
     showDecks();
   }
   function formatChanged() {
-    const { min, max } = formats[mode.selectedIndex].players;
+    const currentFormat = formats[mode.selectedIndex];
+    const { min, max } = currentFormat.players;
+    const listings = pack.byFormat?.[currentFormat.formatId] ?? pack.decks;
+    pool = listings.filter(
+      (listing, i) =>
+        listings.findIndex(
+          (x) =>
+            x.name === listing.name &&
+            JSON.stringify(x.deck) === JSON.stringify(listing.deck),
+        ) === i,
+    );
+    choices.forEach((choice, i) => {
+      choice.deck = i % pool.length;
+    });
     count.replaceChildren();
     for (let i = min; i <= max; i++)
       count.add(new Option(String(i), String(i - min)));
     count.disabled = min === max;
+    count.selectedIndex = Math.max(min, Math.min(max, listings.length)) - min;
     showSeats();
   }
   mode.onchange = formatChanged;
@@ -255,7 +287,7 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
           throw new Error("Enter an unsigned 64-bit seed.");
         // The packaged synthetic decks have no accompanying external ban list.
         const format = { ...formats[mode.selectedIndex], banlistRef: null };
-        const decks = choices.map(({ deck }) => pack.decks[deck].deck);
+        const decks = choices.map(({ deck }) => pool[deck].deck);
         decks.forEach((deck, i) => {
           const result = engine.validateDeck(deck, format);
           if (!result.valid)

@@ -37,7 +37,8 @@ public sealed record SupportEntry(string CardDefId, string Status, string[] Know
 public sealed record DeckEntry(string CardDefId, uint Count);
 
 /// <summary>A submitted main deck and sideboard.</summary>
-public sealed record Deck(DeckEntry[] Main, DeckEntry[] Sideboard);
+public sealed record Deck(DeckEntry[] Main, DeckEntry[] Sideboard,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? CommandZone = null);
 
 /// <summary>A validation result including diagnostics from the format.</summary>
 public sealed record DeckValidation(bool Valid, JsonElement[] Errors, JsonElement[] Warnings);

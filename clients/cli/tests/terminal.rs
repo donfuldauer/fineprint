@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! REQ-API-002, REQ-NET-002/003, REQ-NFR-008. Exercise the instrumented CLI binary.
-use fineprint_core::format::{PRESET_IDS, RULES_BASELINE};
+use fineprint_core::format::{ALL_PRESET_IDS, PRESET_IDS, RULES_BASELINE};
 use fineprint_ingest::{artifact, status::Build};
 use serde_json::json;
 use std::{
@@ -86,8 +86,9 @@ impl Game {
 fn req_api_002_net_002_003_private_terminal_and_replay() {
     let game = Game::setup();
     let modes = game.success(&["--list"], "");
-    assert_eq!(modes.lines().collect::<Vec<_>>(), PRESET_IDS);
-    for mode in modes.lines() {
+    assert_eq!(modes.lines().collect::<Vec<_>>(), ALL_PRESET_IDS);
+    // This fixture contains no commanders, and uses the fixed two-seat object IDs.
+    for mode in PRESET_IDS {
         for (seat, other, own_id, hidden_id) in [("1", "2", 121, 128), ("2", "1", 128, 121)] {
             let output = game.success(&["--human",seat,"--format",mode,"--seed","42","--save","game.replay"],
                 &format!("inspect x\ninspect {hidden_id}\ninspect OBJ_{own_id}\nexplain-legality 0\nview\n999\n0\nconcede\n"));
@@ -110,6 +111,7 @@ fn req_api_002_net_002_003_private_terminal_and_replay() {
         }
     }
     for (args, message) in [
+        (&["--players", "3"][..], "invalid player count"),
         (&["--human", "3"][..], "seat out of range"),
         (&["--human", "all"], "interactive terminal"),
         (&["--format", "invalid"], "unknown format"),

@@ -107,6 +107,7 @@ function board(view: View, pack: Pack, humans: Set<Integer>) {
       Number(a.playerId === view.viewerId) -
       Number(b.playerId === view.viewerId),
   );
+  if (players.length > 2) board.classList.add("multi");
   for (const p of players) {
     const id = p.playerId,
       mine = id === view.viewerId;
@@ -129,6 +130,24 @@ function board(view: View, pack: Pack, humans: Set<Integer>) {
       id === t.activePlayerId && el("span", "active", "Active"),
       !p.inGame && el("span", "active", "Out"),
     );
+    if (id === t.priorityPlayerId) hud.append(el("span", "active", "Priority"));
+    for (const [source, amount] of Object.entries(
+      p.commanderDamageTaken ?? {},
+    )) {
+      if (amount > 0)
+        hud.append(
+          el("div", "pile", "Commander · " + title(source) + " · " + amount),
+        );
+    }
+    const commanders = z.command.filter((c) => c.ownerId === id);
+    if (commanders.length)
+      hud.append(
+        el(
+          "small",
+          "commanders",
+          "Command · " + commanders.map(name).join(", "),
+        ),
+      );
     const permanents = z.battlefield.filter((c) => c.controllerId === id);
     const area = el(
       "section",
@@ -172,7 +191,7 @@ function board(view: View, pack: Pack, humans: Set<Integer>) {
     if (z.graveyards[id].length)
       area.append(shelf("Graveyard", z.graveyards[id]));
     board.append(area);
-    if (p === players[0]) {
+    if (p === players[players.length - 2]) {
       board.append(
         el(
           "div",

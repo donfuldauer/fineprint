@@ -15,7 +15,7 @@ use fineprint_core::{
         PlayerId, RedactedGameStateView, RulesEngine, UNSUPPORTED, Viewer,
     },
     choice::{ChoicePayload, ChoiceResponse, PendingChoiceRequest},
-    format::{PRESET_IDS, preset},
+    format::{ALL_PRESET_IDS, preset},
     replay::ReplayLog,
     view::{HandEntryView, ObjectEntryView},
 };
@@ -29,7 +29,7 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const USAGE: &str = "fineprint-cli [--db FILE] [--decks FILE] [--seed UINT64] [--format ID] [--human 1,2|all] [--save FILE] [--load FILE] [--list]";
+const USAGE: &str = "fineprint-cli [--db FILE] [--decks FILE] [--seed UINT64] [--format ID] [--players N] [--human 1,2|all] [--save FILE] [--load FILE] [--list]";
 const CLEAR: &str = "\x1b[2J\x1b[3J\x1b[H";
 
 fn card(c: &ObjectEntryView) {
@@ -72,6 +72,7 @@ fn board(v: &RedactedGameStateView) {
     for (label, zone) in [
         ("Battlefield", &v.zones.battlefield),
         ("Stack", &v.zones.stack),
+        ("Command", &v.zones.command),
     ] {
         println!("{label} ({})", zone.len());
         zone.iter().for_each(card);
@@ -234,6 +235,11 @@ fn play(engine: &mut RulesEngine, s: MatchSessionId, seed: u64, selected: &str) 
             return Ok(());
         }
         let q = engine.get_pending_choice(s)?.ok_or("match stalled")?;
+        if shared && viewer.is_some() && viewer != Some(q.chooser) {
+            print!("{CLEAR}");
+            io::stdout().flush()?;
+            viewer = None;
+        }
         if humans.contains(&q.chooser) {
             if shared && viewer != Some(q.chooser) {
                 let seat = players
@@ -281,10 +287,11 @@ fn main() -> Result<()> {
                 return Ok(());
             }
             "--list" => {
-                println!("{}", PRESET_IDS.join("\n"));
+                println!("{}", ALL_PRESET_IDS.join("\n"));
                 return Ok(());
             }
-            "--db" | "--decks" | "--seed" | "--format" | "--human" | "--save" | "--load" => {
+            "--db" | "--decks" | "--seed" | "--format" | "--players" | "--human" | "--save"
+            | "--load" => {
                 if values.insert(key, args.next().ok_or(USAGE)?).is_some() {
                     return Err(USAGE.into());
                 }
@@ -322,10 +329,23 @@ fn main() -> Result<()> {
         let mut format = preset(mode).ok_or("unknown format (see --list)")?;
         // The local demo uses no external tournament ban list.
         format.banlist_ref = None;
-        let decks = pack["decks"]
+        let lists = pack["byFormat"]
+            .get(mode)
+            .unwrap_or(&pack["decks"])
             .as_array()
-            .ok_or("missing decks")?
+            .filter(|v| !v.is_empty())
+            .ok_or("missing decks")?;
+        let count = arg("--players")
+            .map(str::parse::<usize>)
+            .transpose()?
+            .unwrap_or(lists.len());
+        if !(format.players.min as usize..=format.players.max as usize).contains(&count) {
+            return Err("invalid player count for format".into());
+        }
+        let decks = lists
             .iter()
+            .cycle()
+            .take(count)
             .map(|d| serde_json::from_value(d["deck"].clone()))
             .collect::<serde_json::Result<_>>()?;
         (

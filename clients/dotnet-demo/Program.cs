@@ -11,7 +11,7 @@ try
 {
     if (args.Contains("--help"))
     {
-        Console.WriteLine("FinePrint.Demo [--db FILE] [--decks FILE] [--seed UINT64] [--format ID] [--human 1,2|all] [--list]");
+        Console.WriteLine("FinePrint.Demo [--db FILE] [--decks FILE] [--seed UINT64] [--format ID] [--players N] [--human 1,2|all] [--list]");
         return 0;
     }
     var options = new Dictionary<string, string>();
@@ -20,7 +20,7 @@ try
     {
         string name = args[i];
         if (name == "--list") { list = true; continue; }
-        if (name is not ("--db" or "--decks" or "--seed" or "--format" or "--human") || ++i >= args.Length)
+        if (name is not ("--db" or "--decks" or "--seed" or "--format" or "--players" or "--human") || ++i >= args.Length)
             throw new ArgumentException($"Unknown option or missing argument for {name}. Try --help.");
         options.Add(name, args[i]);
     }
@@ -44,7 +44,11 @@ try
         ?? throw new InvalidDataException("Unknown format. Use --list for available presets.");
     // Same local, unranked policy as the web demo. No external ban list is supplied.
     format["banlistRef"] = null;
-    var seats = (pack["decks"]?.AsArray() ?? throw new InvalidDataException("Missing decks."))
+    var pool = (pack["byFormat"]?[mode!] ?? pack["decks"])?.AsArray() ?? throw new InvalidDataException("Missing decks.");
+    var count = options.TryGetValue("--players", out var requested) ? int.Parse(requested) : pool.Count;
+    if (pool.Count == 0 || count < format["players"]!["min"]!.GetValue<int>() || count > format["players"]!["max"]!.GetValue<int>())
+        throw new ArgumentException("Invalid player count for this format.");
+    var seats = Enumerable.Range(0, count).Select(i => pool[i % pool.Count])
         .Select(d => d?["deck"].Deserialize<Deck>(JsonSerializerOptions.Web) ?? throw new InvalidDataException("Missing deck."))
         .ToArray();
     foreach (var deck in seats)
@@ -122,6 +126,7 @@ static StepResult Ask(IRulesEngine engine, ulong session, PendingChoice choice, 
     }
     Show("Battlefield", view.Zones.Battlefield);
     Show("Stack", view.Zones.Stack);
+    if (view.Zones.Command.Length > 0) Show("Command", view.Zones.Command);
     Show("Your hand", view.Zones.Hands[view.ViewerId!]);
     Console.WriteLine($"{view.ViewerId}  {choice.ChoiceType}  {choice.Min}–{choice.Max}");
     Console.WriteLine(choice.Payload);

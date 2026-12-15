@@ -770,3 +770,49 @@ summary:hover {
     transition: none !important;
   }
 }
+
+.duel.party {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem;
+  height: auto;
+}
+.party .cover {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  height: 170px;
+  transform: none;
+}
+.party .coverText strong {
+  font-size: 1.1rem;
+}
+.seats:has(.seat:nth-child(4)) {
+  max-height: 46dvh;
+  overflow-y: auto;
+  padding-right: 0.45rem;
+}
+.multi .side:not(.mine) {
+  min-height: 0;
+  padding-block: 0.55rem;
+}
+.multi .empty {
+  min-height: 1.4rem;
+}
+.multi .hud {
+  flex-wrap: wrap;
+}
+.commanders {
+  color: var(--gold);
+}
+@media (max-width: 720px) {
+  .party .cover {
+    height: 86px;
+  }
+  .party .coverText strong {
+    font-size: 0.88rem;
+  }
+  .party .coverText {
+    padding: 0.5rem;
+  }
+}
