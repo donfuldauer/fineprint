@@ -637,7 +637,7 @@ mod tests {
             face(&mut w, source).card_types = vec!["Artifact".into()];
             let action = grant(&mut w, source, key, json!({"n":3}));
             let mut ids = vec![];
-            for (id, n) in w.hand(P1).into_iter().zip([2, 1, -1]) {
+            for (id, n) in GameStartHost::hand(&w, P1).into_iter().zip([2, 1, -1]) {
                 creature(&mut w, id, n);
                 ids.push(
                     w.move_card(id, ZoneKind::Battlefield, Some(P1), ZoneChangeCause::Other)
@@ -717,7 +717,7 @@ mod tests {
         for command in [false, true] {
             let (mut w, attacker) = world(0, 1);
             begin(&mut w, Phase::Combat);
-            let mut source = w.hand(P1)[0];
+            let mut source = GameStartHost::hand(&w, P1)[0];
             if command {
                 source = w
                     .move_card(source, ZoneKind::Command, None, ZoneChangeCause::Other)
