@@ -498,6 +498,14 @@ pub fn settle_before_priority<H: HeartbeatHost + ?Sized>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
 ) -> Result<SettleReport, Interrupt> {
+    settle_for(host, choices, None)
+}
+
+fn settle_for<H: HeartbeatHost + ?Sized>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    intended: Option<PlayerId>,
+) -> Result<SettleReport, Interrupt> {
     let mut report = SettleReport::default();
     let mut iterations = 0usize;
     loop {
@@ -514,8 +522,21 @@ pub fn settle_before_priority<H: HeartbeatHost + ?Sized>(
                     .get_or_insert_with(|| LoopDetector::new(config));
                 detector.set_objects(host.loop_objects());
                 let components = host.loop_components();
+                // The previous passer is not the next holder. Normalize on
+                // a snapshot so nobody gains priority during settlement.
+                let projection;
+                let game = if intended.is_some() && host.game().turn().priority_player() != intended
+                {
+                    let mut g = host.game().clone();
+                    g.set_priority_player(intended)
+                        .map_err(|e| procedure_error(e.to_string()))?;
+                    projection = g;
+                    &projection
+                } else {
+                    host.game()
+                };
                 let verdict = detector
-                    .observe(host.game(), &components)
+                    .observe(game, &components)
                     .map_err(|e| procedure_error(e.to_string()))?;
                 if verdict != LoopVerdict::Continue {
                     choices.loop_halted = true;
@@ -699,11 +720,7 @@ pub(super) fn continue_heartbeat<H: HeartbeatHost + ?Sized>(
         }
         // Steps 1 and 2 (CR 117.5).
         if settle {
-            // The previous passer is not the next intended priority holder.
-            if host.loop_config().is_some() {
-                set_priority(host, Some(intended))?;
-            }
-            settle_before_priority(host, choices)?;
+            settle_for(host, choices, Some(intended))?;
         }
         if choices.loop_halted {
             set_priority(host, None)?;

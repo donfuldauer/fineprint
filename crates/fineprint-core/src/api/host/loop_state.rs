@@ -135,6 +135,13 @@ impl World {
                         bytes.push(0);
                         rank(id).encode_canonical(bytes);
                     }
+                    EventField::Objects(ids) => {
+                        bytes.push(3);
+                        ids.iter()
+                            .map(rank)
+                            .collect::<Vec<_>>()
+                            .encode_canonical(bytes);
+                    }
                     EventField::Player(id) => {
                         bytes.push(1);
                         id.encode_canonical(bytes);
@@ -162,7 +169,10 @@ impl World {
                     trigger(p, &mut data);
                 }
                 crate::resolve::EntryKind::Activated => data.push(1),
-                crate::resolve::EntryKind::Spell(_) => data.push(2),
+                crate::resolve::EntryKind::Spell(facts) => {
+                    data.push(2);
+                    format!("{facts:?}").encode_canonical(&mut data);
+                }
             }
             format!("{:?}", entry.instructions).encode_canonical(&mut data);
             (entry.targets.len() as u64).encode_canonical(&mut data);
