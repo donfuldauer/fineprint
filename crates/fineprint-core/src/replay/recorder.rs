@@ -258,6 +258,18 @@ impl<E: IRulesEngine> IRulesEngine for ReplayRecorder<E> {
         Ok(result)
     }
 
+    fn execute_sandbox_command(
+        &mut self,
+        session: MatchSessionId,
+        request: &crate::sandbox::SandboxRequest,
+    ) -> Result<StepResult, ApiError> {
+        let json =
+            serde_json::to_string(request).map_err(|e| ApiError::IllegalResponse(e.to_string()))?;
+        let result = self.inner.execute_sandbox_command(session, request)?;
+        self.record(session, ReplayAction::Sandbox { request: json });
+        Ok(result)
+    }
+
     fn concede(
         &mut self,
         session: MatchSessionId,

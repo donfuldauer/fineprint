@@ -64,6 +64,10 @@ pub(super) struct SessionWire {
     pub(super) decks: Vec<DeckSubmission>,
     pub(super) starting_player: Option<u64>,
     pub(super) cards: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) sandboxed: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) edits: Vec<(usize, String)>,
     pub(super) answers: Vec<AnswerWire>,
     pub(super) terminal: Option<TerminalWire>,
     pub(super) state: Vec<u8>,

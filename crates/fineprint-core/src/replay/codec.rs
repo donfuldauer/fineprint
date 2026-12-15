@@ -69,6 +69,9 @@ struct HeaderWire {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 enum ActionWire {
+    Sandbox {
+        request: String,
+    },
     #[serde(rename_all = "camelCase")]
     Respond {
         player: u64,
@@ -96,6 +99,9 @@ struct Probe {
 impl From<&ReplayAction> for ActionWire {
     fn from(a: &ReplayAction) -> ActionWire {
         match a {
+            ReplayAction::Sandbox { request } => ActionWire::Sandbox {
+                request: request.clone(),
+            },
             ReplayAction::Respond {
                 player,
                 request_id,
@@ -118,6 +124,7 @@ impl From<&ReplayAction> for ActionWire {
 impl From<ActionWire> for ReplayAction {
     fn from(a: ActionWire) -> ReplayAction {
         match a {
+            ActionWire::Sandbox { request } => ReplayAction::Sandbox { request },
             ActionWire::Respond {
                 player,
                 request_id,

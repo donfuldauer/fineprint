@@ -302,7 +302,9 @@ impl World {
                     self.play.died.push(o);
                 }
             }
-            self.observe(before, &events)?;
+            if !self.play.suppress_triggers {
+                self.observe(before, &events)?;
+            }
             self.play.cursor = i + 1;
             for id in left {
                 self.fire_hooks(crate::effects::TurnEvent::LeftBattlefield(id))?;

@@ -33,6 +33,7 @@ mod instructions;
 mod payments;
 mod play;
 mod resolve;
+mod sandbox;
 pub(crate) mod smoke;
 mod triggers;
 use super::types::{GameOver, GameOverReason};
@@ -336,6 +337,10 @@ impl Transactional for World {
 }
 
 impl GameStartHost for World {
+    fn before_decision(&mut self, request: u64) {
+        self.restore_edit(request);
+    }
+
     fn game(&self) -> &GameState {
         &self.game
     }
@@ -469,6 +474,10 @@ fn idle_sba() -> SbaOutcome {
 }
 
 impl HeartbeatHost for World {
+    fn before_decision(&mut self, request: u64) {
+        self.restore_edit(request);
+    }
+
     fn game(&self) -> &GameState {
         &self.game
     }

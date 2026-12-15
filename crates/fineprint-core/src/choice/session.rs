@@ -58,7 +58,6 @@ pub struct ChoiceContext<'a> {
     misuse: Option<ChoiceError>,
     /// Test hook (F95): answer every unrecorded ask with its `default_on_timeout` instead of
     /// suspending, so a unit test can drive a long procedure in one run.
-    #[cfg(test)]
     auto_default: bool,
 }
 
@@ -70,7 +69,6 @@ impl<'a> ChoiceContext<'a> {
             position: 0,
             suspended: None,
             misuse: None,
-            #[cfg(test)]
             auto_default: false,
         }
     }
@@ -79,7 +77,6 @@ impl<'a> ChoiceContext<'a> {
     /// request's `default_on_timeout` instead of suspending. Asks are checked exactly as on the
     /// live path (id, well-formedness, valid default); nothing is recorded. Not part of any
     /// session: [`ChoiceSession`] never builds one.
-    #[cfg(test)]
     pub(crate) fn auto_default() -> ChoiceContext<'static> {
         ChoiceContext {
             auto_default: true,
@@ -143,7 +140,6 @@ impl ChoiceContext<'_> {
                 self.position += 1;
                 Ok(answer.clone())
             }
-            #[cfg(test)]
             _ if self.auto_default => {
                 self.position += 1;
                 Ok(request.default_on_timeout)

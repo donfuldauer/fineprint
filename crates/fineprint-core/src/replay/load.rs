@@ -87,6 +87,9 @@ pub fn load_replay_log<E: IRulesEngine + ?Sized>(
                     response: response.clone(),
                 },
             ),
+            ReplayAction::Sandbox { request } => serde_json::from_str(request)
+                .map_err(|e| crate::api::ApiError::IllegalResponse(e.to_string()))
+                .and_then(|req| engine.execute_sandbox_command(session, &req)),
             ReplayAction::Concede { player } => engine.concede(session, *player),
             ReplayAction::Timeout { player } => engine.submit_timeout(session, *player),
         };

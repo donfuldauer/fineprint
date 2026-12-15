@@ -28,6 +28,10 @@ use fineprint_dsl::mana::ManaCostDSL;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
+    pub(super) suppress_triggers: bool,
+    pub(crate) checkpoints: BTreeMap<u64, Arc<World>>,
+    pub(crate) resume: Option<Arc<(World, Vec<ChoiceResponse>)>>,
+    pub(crate) spawn: Option<fineprint_dsl::card::CardDefinitionDSL>,
     // Ephemeral markers within one resumable chunk. Never included in canonical state.
     pub(crate) domain: Vec<crate::api::domain::Marker>,
     pub(super) combat: combat::Combat,
