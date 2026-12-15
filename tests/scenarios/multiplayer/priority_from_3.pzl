@@ -1,0 +1,87 @@
+{
+  "pzlVersion": 1,
+  "title": "Priority begins at the active seat and wraps without skipping a player",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-TURN-001"
+  ],
+  "cr": [
+    "117.3"
+  ],
+  "format": "LIVE:multiplayer",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {}
+  },
+  "prngSeed": 130,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    },
+    {
+      "id": "p3",
+      "life": 20
+    },
+    {
+      "id": "p4",
+      "life": 20
+    }
+  ],
+  "battlefield": [],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p3",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p3",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p3"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p4"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "pendingChoice",
+      "chooser": "p2",
+      "choiceType": "PRIORITY_ACTION"
+    },
+    {
+      "kind": "result",
+      "status": "IN_PROGRESS",
+      "losers": [],
+      "winners": []
+    }
+  ]
+}

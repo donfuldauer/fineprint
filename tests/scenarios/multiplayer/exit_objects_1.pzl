@@ -1,0 +1,103 @@
+{
+  "pzlVersion": 1,
+  "title": "Owned objects leave even under a surviving controller",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-FMT-003"
+  ],
+  "cr": [
+    "800.4a",
+    "800.4j"
+  ],
+  "format": "LIVE:multiplayer",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 130,
+  "players": [
+    {
+      "id": "p1",
+      "life": 0,
+      "zones": {
+        "hand": [
+          "test.vanilla_colorless_2_2"
+        ],
+        "graveyard": [
+          "test.vanilla_colorless_2_2"
+        ]
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20
+    },
+    {
+      "id": "p3",
+      "life": 20
+    },
+    {
+      "id": "p4",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "borrowed",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p1",
+      "controller": "p4"
+    },
+    {
+      "id": "kept",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p3"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "kept"
+      ]
+    },
+    {
+      "kind": "zone",
+      "zone": "hand",
+      "contents": [],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [],
+      "owner": "p1"
+    },
+    {
+      "kind": "result",
+      "status": "IN_PROGRESS",
+      "losers": [
+        "p1"
+      ],
+      "winners": []
+    },
+    {
+      "kind": "pendingChoice",
+      "chooser": "p2",
+      "choiceType": "PRIORITY_ACTION"
+    }
+  ]
+}

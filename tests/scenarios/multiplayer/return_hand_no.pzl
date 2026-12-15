@@ -1,0 +1,149 @@
+{
+  "pzlVersion": 1,
+  "title": "Owner declines command return from hand",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-FMT-002"
+  ],
+  "cr": [
+    "903.9b"
+  ],
+  "format": "LIVE:commander",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.return_units": "b6905fcd0a303408a7af78a2d5e3474d09b52cf4bcf2d3a6a5529fcfdc8376a4",
+      "test.leader_2_2": "b3f9d63ec53716959efb61702136767bf1bf51cff8cad2e19c7c0cf149fb04f3"
+    }
+  },
+  "prngSeed": 130,
+  "players": [
+    {
+      "id": "p1",
+      "life": 40
+    },
+    {
+      "id": "p2",
+      "life": 40
+    },
+    {
+      "id": "p3",
+      "life": 40
+    },
+    {
+      "id": "p4",
+      "life": 40
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "source",
+      "card": "test.return_units",
+      "owner": "p1"
+    },
+    {
+      "id": "leader",
+      "card": "test.leader_2_2",
+      "owner": "p3",
+      "controller": "p2",
+      "designations": {
+        "commander": true
+      }
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "ACTIVATE",
+        "object": "source",
+        "ability_id": "a0"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p3"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p4"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "CHOOSE_OPTIONAL_TRIGGER",
+        "chooser": "p3"
+      },
+      "answer": {
+        "type": "NO"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "source"
+      ]
+    },
+    {
+      "kind": "zone",
+      "zone": "command",
+      "contents": [],
+      "owner": "p3"
+    },
+    {
+      "kind": "zone",
+      "zone": "hand",
+      "contents": [
+        "leader"
+      ],
+      "owner": "p3"
+    },
+    {
+      "kind": "pendingChoice",
+      "chooser": "p1",
+      "choiceType": "PRIORITY_ACTION"
+    }
+  ]
+}
