@@ -10,7 +10,7 @@ dotnet run --project clients/dotnet-demo --no-restore -- --seed 42
 dotnet run --project clients/dotnet-demo --no-restore -- --human 2
 ```
 
-The default match plays both seats automatically and prints the public event stream followed by the outcome, decision count, seed and final spectator hash. The CI check uses the same Rust reference as the browser client.
+The default match plays both seats automatically and prints the public event stream followed by the outcome, decision count, seed and final spectator hash. Every automated decision uses the shared demo bot and the original match seed. CI compares the result to the browser client’s native Rust reference and checks private decisions in both seats of all five two-player presets.
 
 Use `--list` for presets. Supply `--format ID`, `--db FILE.fpdb` and `--decks FILE.json` for a local collection. The deck file uses the generated manifest shape with a formatId and one entry containing a deck per seat. The local demo clears the external ban list reference. It does not validate tournament eligibility.
 

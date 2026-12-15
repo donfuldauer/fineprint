@@ -73,6 +73,8 @@ public interface IRulesEngine : IDisposable
     StepResult ExecuteSandboxCommand(ulong session, JsonObject command);
     /// <summary>Ask the native seeded agent to answer the next request.</summary>
     StepResult BotStep(ulong session, ulong seed);
+    /// <summary>Use the shared demo policy to answer the next request. Supply the original match seed.</summary>
+    StepResult DemoBotStep(ulong session, ulong matchSeed);
 }
 
 /// <summary>One isolated, disposable native engine. Calls on the same engine are serialized.</summary>
@@ -195,4 +197,6 @@ public sealed class RulesEngine : IRulesEngine
     public StepResult ExecuteSandboxCommand(ulong session, JsonObject command) => Call<StepResult>("executeSandboxCommand", session, command);
     /// <inheritdoc/>
     public StepResult BotStep(ulong session, ulong seed) => Call<StepResult>("botStep", session, seed);
+    /// <inheritdoc/>
+    public StepResult DemoBotStep(ulong session, ulong matchSeed) => Call<StepResult>("demoBotStep", session, matchSeed);
 }

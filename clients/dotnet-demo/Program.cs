@@ -87,7 +87,7 @@ try
                 viewer = choice.Chooser;
             }
         }
-        var step = human ? Ask(engine, session, choice) : engine.BotStep(session, seed);
+        var step = human ? Ask(engine, session, choice, seed) : engine.DemoBotStep(session, seed);
         foreach (var e in step.Events)
             Console.WriteLine(JsonSerializer.Serialize(e, JsonSerializerOptions.Web));
         if (step.GameOver is not null)
@@ -108,7 +108,7 @@ catch (Exception error) when (error is EngineException or IOException or Argumen
     return 1;
 }
 
-static StepResult Ask(IRulesEngine engine, ulong session, PendingChoice choice)
+static StepResult Ask(IRulesEngine engine, ulong session, PendingChoice choice, ulong seed)
 {
     var view = engine.GetPlayerView(session, choice.Chooser);
     Console.WriteLine($"Turn {view.TurnInfo.TurnNumber}  {view.TurnInfo.Phase}  {view.TurnInfo.Step}");
@@ -141,7 +141,7 @@ static StepResult Ask(IRulesEngine engine, ulong session, PendingChoice choice)
         var input = Console.ReadLine()?.Trim() ?? throw new EndOfStreamException();
         if (input == "view") { Console.WriteLine(JsonSerializer.Serialize(view, JsonSerializerOptions.Web)); continue; }
         if (input == "concede") return engine.Concede(session, choice.Chooser);
-        if (input == "bot") return engine.BotStep(session, choice.RequestId);
+        if (input == "bot") return engine.DemoBotStep(session, seed);
         try
         {
             var response = input == "" ? answers[0]

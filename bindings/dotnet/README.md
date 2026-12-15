@@ -11,6 +11,10 @@ Console.WriteLine(engine.GetEngineInfo().RulesBaseline);
 
 Use `RegisterCardDatabase` with bytes from a compiled database. Choose a format from `GetFormats`, supply the matching ban list where required, and validate each deck before `CreateMatch`. Pass only the corresponding `GetPlayerView` to a player. Omniscient snapshots, serialized state, logs and the engine instance belong to the trusted host. Give the pending choice only to its chooser. For responses use `choice.Answer(response)` with the exact discriminated response object in the portable binding schema. A failed call throws `EngineException` with the numeric ABI code and a UTF-8 message.
 
+Use `DemoBotStep(session, matchSeed)` for the same seeded decisions as the demo clients. Pass the original match seed unchanged on each call. Use `BotStep` to choose random legal actions. Switching policies resets the bot stream.
+
+`ProposeShortcut`, `ExecuteSandboxCommand` and `ForkMatch` take JSON objects using the shared wire schema. Check `canProposeShortcut` before proposing a sequence. The responder receives a new request, which can be answered with `choice.Answer("accept")`. A sandbox command includes both `command` and `runSbaAndTriggersAfter`. For a closed-list determinized fork supply the opponent deck estimate in `unknownCardPrior.lists`, keyed by player ID. Determinized snapshots can only be restored in the engine that created them.
+
 ## Build and test
 
 Run `cargo build --locked --release -p fineprint-ffi` at the repository root. Stage the native library in the directory matching the installed SDK.
