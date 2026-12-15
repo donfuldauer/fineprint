@@ -10,7 +10,12 @@ import assert from "node:assert/strict";
 
 const root = process.argv[2];
 const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
-assert.deepEqual(manifest.cases.map((c) => c.name),
+if (manifest.modes) {
+  assert.ok(manifest.modes.includes("multiplayer"));
+  assert.equal(new Set(manifest.modes).size, manifest.modes.length);
+  assert.deepEqual(manifest.cases.map(c => c.name).sort(),
+    [...manifest.modes.map(id => "play-" + id), "leave-1", "leave-2", "leave-3", "leave-4"].sort());
+} else assert.deepEqual(manifest.cases.map((c) => c.name),
   ["bot", "bot-max", "timeout-concede", "timeout-deckout"]);
 for (const entry of manifest.cases) {
   entry.bytes = Array.from(readFileSync(join(root, entry.name + ".fpreplay")));
@@ -31,6 +36,13 @@ async function replay({ cards, cases }) {
       if (result.session == null || result.drift.length ||
           result.appliedActions !== entry.actions || result.stateHash !== entry.hash)
         throw new Error(entry.name + ": replay mismatch " + result.stateHash);
+      if (entry.seats) {
+        const end = engine.getGameOver(result.session);
+        if (!end || end.reason !== entry.reason ||
+            JSON.stringify(end.winners.map(Number)) !== JSON.stringify(entry.winners) ||
+            JSON.stringify(end.losers.map(Number)) !== JSON.stringify(entry.losers))
+          throw new Error(entry.name + ": terminal result mismatch");
+      }
       results.push([entry.name, result.stateHash]);
     } finally {
       engine.free();

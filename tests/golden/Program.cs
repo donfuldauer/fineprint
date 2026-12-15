@@ -9,4 +9,6 @@ using System.Text.Json;
 using var engine = new RulesEngine();
 var cards = JsonSerializer.Deserialize<JsonElement[][]>(File.ReadAllBytes(args[0])).Single();
 Console.WriteLine(JsonSerializer.Serialize(engine.RegisterCardDefinitions(cards), JsonSerializerOptions.Web));
-Console.WriteLine(JsonSerializer.Serialize(engine.LoadReplayLog(File.ReadAllBytes(args[1])), JsonSerializerOptions.Web));
+var result = engine.LoadReplayLog(File.ReadAllBytes(args[1]));
+Console.WriteLine(JsonSerializer.Serialize(result, JsonSerializerOptions.Web));
+Console.WriteLine(JsonSerializer.Serialize(engine.GetGameOver(result.Session!.Value), JsonSerializerOptions.Web));

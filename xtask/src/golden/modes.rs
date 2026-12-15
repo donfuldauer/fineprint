@@ -7,7 +7,7 @@
 use fineprint_bot::DemoBot;
 use fineprint_core::{
     api::{GameOverReason, IRulesEngine, MatchConfig, PlayerAction, PlayerId, RulesEngine},
-    choice::ChoiceResponse as R,
+    choice::{ChoicePayload, ChoiceResponse as R},
     format::{ALL_PRESET_IDS, PRESET_IDS, preset},
 };
 use fineprint_dsl::card::CardDefinitionDSL;
@@ -85,6 +85,7 @@ fn play(
     let session = checked(engine.create_match(config, seed))?;
     let mut answered = BTreeSet::new();
     let mut departed = false;
+    let mut rolled = BTreeSet::new();
     let mut survivors = BTreeSet::new();
     for turn in 0..16384 {
         let q = checked(engine.get_pending_choice(session))?.ok_or("missing choice")?;
@@ -104,9 +105,26 @@ fn play(
             departed = true;
             continue;
         }
-        let response = (0..32)
-            .filter_map(|_| bot.answer(&q))
-            .find(|a| q.validate(a).is_ok())
+        // A planar roll is a special action. Exercise the first available
+        // roll for each seat before resuming the ordinary client policy.
+        let roll = match &q.payload {
+            ChoicePayload::PriorityAction { actions, .. } if !rolled.contains(&q.chooser) => {
+                actions
+                    .iter()
+                    .find(|a| matches!(a,R::SpecialAction{kind,..} if kind=="ROLL_PLANAR_DIE"))
+                    .cloned()
+            }
+            _ => None,
+        };
+        if roll.is_some() {
+            rolled.insert(q.chooser);
+        }
+        let response = roll
+            .or_else(|| {
+                (0..32)
+                    .filter_map(|_| bot.answer(&q))
+                    .find(|a| q.validate(a).is_ok())
+            })
             .ok_or_else(|| format!("no response at decision {turn} for {:?}", q.choice_type))?;
         coverage.observe(&response);
         answered.insert(q.chooser);
@@ -140,7 +158,7 @@ fn play(
             checked(fs::write(out.join(format!("{name}.fpreplay")), bytes))?;
             return Ok(
                 json!({"name":name,"actions":log.actions.len(),"hash":log.final_state_hash(),"seats":seats,
-            "winners":end.winners.iter().map(|p|p.get()).collect::<Vec<_>>(),"reason":format!("{:?}",end.reason)}),
+            "losers":end.losers.iter().map(|p|p.get()).collect::<Vec<_>>(),"winners":end.winners.iter().map(|p|p.get()).collect::<Vec<_>>(),"reason":format!("{:?}",end.reason)}),
             );
         }
     }

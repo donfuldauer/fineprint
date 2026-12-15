@@ -666,7 +666,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4.2.2
       - name: Record shared synthetic games and regression scripts once
-        run: cargo run --locked -p xtask -- golden corpus --out target/golden
+        run: |
+          cargo run --release --locked -p xtask -- golden corpus --out target/golden
+          cargo run --release --locked -p xtask -- golden matrix --out target/golden/matrix
       - uses: actions/upload-artifact@v4.6.2
         with:
           name: golden-corpus
@@ -695,9 +697,10 @@ jobs:
       - name: Check every checkpoint in Rust, C and .NET
         shell: bash
         run: |
-          cargo run --locked -p xtask -- golden check --cards target/golden/cards target/golden
-          cargo build --locked -p fineprint-ffi
-          cmake -S tests/golden -B target/golden-driver
+          cargo run --release --locked -p xtask -- golden check --cards target/golden/cards target/golden/*.fpreplay
+          cargo run --release --locked -p xtask -- golden check --cards target/golden/matrix/cards target/golden/matrix
+          cargo build --release --locked -p fineprint-ffi
+          cmake -S tests/golden -B target/golden-driver -DFP_LIB_DIR:PATH=target/release
           cmake --build target/golden-driver --config Release
           dotnet build tests/golden/Golden.csproj -c Release -o target/golden-dotnet
           caller=target/golden-driver/check-golden
@@ -706,13 +709,16 @@ jobs:
             Linux) lib=libfineprint_ffi.so ;;
             macOS) lib=libfineprint_ffi.dylib ;;
           esac
-          cp "target/debug/$lib" target/golden-dotnet/
+          cp "target/release/$lib" target/golden-dotnet/
           python tests/golden/check.py target/golden "$caller" target/golden-dotnet/Golden.dll
+          python tests/golden/check.py target/golden/matrix "$caller" target/golden-dotnet/Golden.dll
 
       - uses: actions/upload-artifact@v4.6.2
         with:
           name: golden-proof-${{ matrix.os }}
-          path: target/golden/manifest.json
+          path: |
+            target/golden/manifest.json
+            target/golden/matrix/manifest.json
           if-no-files-found: error
           retention-days: 1
           overwrite: true
@@ -737,6 +743,7 @@ jobs:
         run: |
           for runner in ubuntu-latest windows-latest macos-latest; do
             cmp results/golden-proof-wasm/manifest.json "results/golden-proof-$runner/manifest.json"
+            cmp results/golden-proof-wasm/matrix/manifest.json "results/golden-proof-$runner/matrix/manifest.json"
           done
 
   wasm:
@@ -768,6 +775,7 @@ jobs:
           npm run build
           cp ../../tests/golden/check.mjs check-golden.mjs
           node check-golden.mjs ../../target/golden
+          node check-golden.mjs ../../target/golden/matrix
           npm run golden
           npm test
           npm run test:browser
@@ -776,7 +784,9 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         with:
           name: golden-proof-wasm
-          path: target/golden/manifest.json
+          path: |
+            target/golden/manifest.json
+            target/golden/matrix/manifest.json
           if-no-files-found: error
           retention-days: 1
           overwrite: true

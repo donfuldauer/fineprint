@@ -25,3 +25,23 @@ with the native library beside the assembly. For Node and all browsers copy
 The golden job requires successful replay jobs and matching manifests for
 all three native platforms and WASM. The corpus tests determinism within
 a revision. Expected hashes are regenerated when the engine changes.
+
+## Full games by format
+
+Generate this second corpus in a separate directory named `matrix`. The two
+corpora have separate definition hashes, so check each with its own cards.
+
+```sh
+cargo run --release --locked -p xtask -- golden matrix --out target/matrix
+cargo run --release --locked -p xtask -- golden check --cards target/matrix/cards target/matrix
+```
+
+The matrix uses every registered client preset, full deck sizes, starting life,
+command cards, sideboards and team setup. To keep ten replays tractable, vanilla
+creatures in this synthetic library are resealed with power 50. The demo packs
+and original four replay fixtures remain unchanged. The chooser's public
+decision request drives each answer. Every seat must act before the match
+finishes. Four additional multiplayer runs remove different seats, restore the
+resulting checkpoint and require responses by all survivors. The matrix checks
+terminal reasons, winners and losers through C, .NET, Node and all browsers.
+Run both binding drivers again with the matrix directory as their corpus path.

@@ -20,7 +20,14 @@ def main(root, c_program, assembly):
     manifest = json.loads((root / "manifest.json").read_bytes())
     cases = manifest["cases"]
     names = ["bot", "bot-max", "timeout-concede", "timeout-deckout"]
-    if [case["name"] for case in cases] != names:
+    if root.name == "matrix":
+        modes = manifest["modes"]
+        if not modes or len(set(modes)) != len(modes) or "multiplayer" not in modes:
+            raise ValueError("invalid mode registry")
+        names = ["play-" + mode for mode in modes] + ["leave-" + str(i) for i in range(1, 5)]
+        if sorted(case["name"] for case in cases) != sorted(names):
+            raise ValueError("incomplete mode corpus")
+    elif [case["name"] for case in cases] != names:
         raise ValueError("unexpected corpus or missing case")
     cards = root / "register.json"
     cards.write_text(json.dumps([manifest["cards"]]), encoding="utf-8")
@@ -28,10 +35,12 @@ def main(root, c_program, assembly):
         for case in cases:
             replay = root / (case["name"] + ".fpreplay")
             lines = subprocess.check_output([*cmd, cards, replay]).splitlines()
-            registration, result = map(json.loads, lines)
+            registration, result, end = map(json.loads, lines)
             if registration["rejected"] or len(registration["accepted"]) != len(manifest["cards"]):
                 raise ValueError(registration)
             verify(case, result)
+            if root.name == "matrix" and end != {k: case[k] for k in ("winners", "losers", "reason")}:
+                raise ValueError(f"{case['name']} terminal result mismatch: {end}")
             print(cmd[0], case["name"], result["stateHash"])
 
 
