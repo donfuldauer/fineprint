@@ -167,7 +167,9 @@ impl ObjectWorld for Board<'_> {
         };
         let kind = record.zone.kind();
         let query = LayoutQuery::new(kind).with_status(status);
-        let characteristics = if let Some(p) = permanent.filter(|p| !p.components.is_empty()) {
+        let characteristics = if self.events.markers().is_prepare_spell(record.card) {
+            crate::layouts::prepare_spell_characteristics(def, self.vocab?).ok()?
+        } else if let Some(p) = permanent.filter(|p| !p.components.is_empty()) {
             crate::sandbox::combined(p, self.defs, query, self.vocab?)?
         } else if self.smoke_layout {
             smoke::characteristics(def, kind).ok()?
@@ -1169,7 +1171,7 @@ impl StateHost {
         };
         let mut world = World {
             smoke_action,
-            smoke_layout: setup.format == smoke::FORMAT,
+            smoke_layout: setup.format == smoke::FORMAT || setup.format == "LIVE",
             trial_control: self
                 .trial_control
                 .or_else(|| trial.is_some().then_some(false)),
@@ -1406,10 +1408,7 @@ impl StateHost {
                     .insert("protector".into(), json!(w.player_name(p)));
             }
             if let Ok(e) = evaluate(w.game.effects(), &env, id) {
-                o.characteristics.insert(
-                    name,
-                    characteristics(w, &e, w.zones.object(id).map(|r| r.zone.kind())),
-                );
+                o.characteristics.insert(name, characteristics(w, &e, id));
             }
         }
         // Events: the journal, the passes, the step end.
@@ -1502,8 +1501,18 @@ fn designation_json(value: &DesignationValue) -> Value {
 fn characteristics(
     w: &World,
     e: &crate::layers::Evaluated,
-    zone: Option<ZoneKind>,
+    id: ObjectId,
 ) -> ObservedCharacteristics {
+    let zone = w.zones.object(id).map(|r| r.zone.kind());
+    let melded = w.permanents.get(id).filter(|p| p.melded).and_then(|p| {
+        crate::layouts::MeldedPair::new(
+            w.defs.get(p.components.first()?)?,
+            w.defs.get(p.components.get(1)?)?,
+        )
+        .ok()?
+        .mana_value(false, RulesVocabulary::bundled().ok()?)
+        .ok()
+    });
     let c = &e.characteristics;
     let on_battlefield = zone == Some(ZoneKind::Battlefield);
     let pt = c.pt_applies(on_battlefield);
@@ -1543,7 +1552,7 @@ fn characteristics(
         colors,
         abilities,
         controller: e.controller.map(|p| w.player_name(p)),
-        mana_value: Some(e.mana_value(ctx)),
+        mana_value: Some(melded.unwrap_or_else(|| e.mana_value(ctx))),
     }
 }
 

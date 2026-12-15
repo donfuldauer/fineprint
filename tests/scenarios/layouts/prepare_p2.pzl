@@ -1,0 +1,138 @@
+{
+  "pzlVersion": 1,
+  "title": "The current controller casts the prepared spell and loses prepared",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-OBJ-002"
+  ],
+  "cr": [
+    "723.3c",
+    "704.5e"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.prepared_unit": "403109056aaa90676f284dd1713377bec2ebd56cd35d0aa1fc287a825fb409ff",
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 116,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20,
+      "zones": {
+        "library": [
+          {
+            "id": "drawn",
+            "card": "test.vanilla_colorless_2_2"
+          }
+        ]
+      }
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "source",
+      "card": "test.prepared_unit",
+      "owner": "p1",
+      "controller": "p2",
+      "designations": {
+        "prepared": true
+      }
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p2",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p2",
+  "script": [
+    {
+      "answer": {
+        "type": "SETUP",
+        "prepared": {
+          "copy": "source"
+        }
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "INITIATE_CAST",
+        "object": "copy",
+        "face_index": 1,
+        "cast_mode": "NORMAL"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "hand",
+      "contents": [
+        "drawn"
+      ],
+      "owner": "p2"
+    },
+    {
+      "kind": "zone",
+      "zone": "hand",
+      "contents": [],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "sharedExile",
+      "contents": []
+    },
+    {
+      "kind": "designation",
+      "target": "source",
+      "key": "prepared",
+      "equals": null
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    }
+  ],
+  "sharedExile": [
+    {
+      "id": "copy",
+      "card": "test.prepared_unit",
+      "owner": "p1"
+    }
+  ]
+}

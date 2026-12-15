@@ -39,7 +39,9 @@ impl EndTurnHost for World {
             })
             .collect();
         self.execute(events)?;
-        self.play.stack.clear();
+        while let Some(entry) = self.play.stack.last() {
+            self.pop_entry(entry.id);
+        }
         self.play.slots.clear();
         Ok(())
     }
@@ -201,6 +203,11 @@ mod tests {
                 .iter()
                 .any(|s| s.segment == Segment::Step(Step::Draw))
         );
+        let (w, _) = resolve(
+            "skip",
+            json!({"player":1,"step":"Draw","then":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":2}}]}),
+        );
+        assert_eq!(w.game.player(p).unwrap().life(), 22);
         let (mut w, _) = resolve("control_player", json!({"player":2}));
         let other = PlayerId::new(2);
         w.begin_turn(other).unwrap();

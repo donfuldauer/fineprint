@@ -17,11 +17,43 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
     for (k, v) in fields {
         let item = match v {
             EventField::Object(o) => Referent::Object(*o),
+            EventField::Objects(ids) => {
+                ctx.bindings.insert(
+                    k.clone(),
+                    ids.iter().copied().map(Referent::Object).collect(),
+                );
+                continue;
+            }
             EventField::Player(p) => Referent::Player(*p),
             EventField::Value(_) => continue,
         };
         ctx.bindings.insert(k.clone(), vec![item]);
     }
+}
+
+// CR 603.2: discover printed and keyword-generated abilities together.
+fn combat_triggers(world: &World, id: ObjectId) -> Vec<TriggeredAbilityAST> {
+    let mut registry = None;
+    let mut out = Vec::new();
+    for ability in world
+        .active_faces(id)
+        .into_iter()
+        .flat_map(|face| &face.abilities)
+    {
+        match ability {
+            AbilityAST::Triggered(t) => out.push(t.clone()),
+            AbilityAST::Keyword(k) if k.keyword != "WARD" => {
+                if let Ok(exp) = registry
+                    .get_or_insert_with(crate::keywords::KeywordRegistry::with_all)
+                    .expand(k)
+                {
+                    out.extend(exp.triggered().into_iter().cloned());
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 struct Views<'a> {
@@ -48,15 +80,12 @@ impl TriggerEnv for Views<'_> {
             if perm.status().phased_out {
                 continue;
             }
-            let Some(f) = w.face(source) else { continue };
-            for a in &f.abilities {
-                if let AbilityAST::Triggered(a) = a
-                    && a.effect.iter().all(super::instructions::supported)
-                {
+            for a in combat_triggers(w, source) {
+                if a.effect.iter().all(super::instructions::supported) {
                     regs.push(TriggerRegistration {
                         source,
                         controller: perm.controller(),
-                        ability: a.clone(),
+                        ability: a,
                     });
                 }
             }
@@ -185,10 +214,18 @@ impl World {
         {
             return Some(r.ability.clone());
         }
-        self.face(id)?.abilities.iter().find_map(|a| match a {
-            AbilityAST::Triggered(a) if a.base.ability_id == name => Some(a.clone()),
-            _ => None,
-        })
+        combat_triggers(self, id)
+            .into_iter()
+            .find(|a| a.base.ability_id == name)
+            .or_else(|| {
+                self.active_faces(id)
+                    .into_iter()
+                    .flat_map(|f| &f.abilities)
+                    .find_map(|a| match a {
+                        AbilityAST::Triggered(t) if t.base.ability_id == name => Some(t.clone()),
+                        _ => None,
+                    })
+            })
     }
     fn enqueue(&mut self, waiting: Vec<WaitingTrigger>, origin: TriggerOrigin) {
         for t in waiting {
@@ -263,7 +300,18 @@ impl World {
             events,
         );
         self.memories = memory;
-        self.enqueue(waiting, TriggerOrigin::Event);
+        // CR 603.10a. Snapshot a departing source's ability before the
+        // simultaneous zone changes remove its registration.
+        for t in waiting {
+            if let Some(a) = before
+                .triggered(t.source, &t.ability_id)
+                .or_else(|| self.triggered(t.source, &t.ability_id))
+            {
+                self.play
+                    .waiting
+                    .push((PendingTrigger::from_waiting(t, &a, TriggerOrigin::Event), a));
+            }
+        }
         if self.play.waiting.len() > 4096 {
             return Err(failure("trigger limit exceeded".into()));
         }
@@ -279,21 +327,15 @@ impl World {
                 // CR 712.6e. Only the chosen play and its resolving
                 // permanent inherit the back face. Every later move resets it.
                 if let crate::events::Outcome::ZoneChange(m) = event.outcome {
-                    // A composite leaves as one permanent but its component
-                    // cards have separate residencies in the destination.
+                    // Component residencies were allocated by the event layer.
                     if m.from == ZoneId::Battlefield
-                        && m.to != m.from
+                        && m.from != m.to
                         && let Some(perm) = before.permanents.get(m.old)
-                        && !perm.components.is_empty()
-                        && let Some(record) = before.zones.object(m.old)
                     {
                         for &card in &perm.components {
-                            if card != record.card {
-                                let request = MoveRequest::new(m.to.kind());
-                                let id = self
-                                    .zones
-                                    .create_object(&mut self.ids, card, record.owner, request)
-                                    .map_err(|e| failure(e.to_string()))?;
+                            if let Some(id) = self.zones.object_of_card(card)
+                                && id != m.new
+                            {
                                 self.game
                                     .stamp_object(id, crate::layers::StampReason::EntersZone)
                                     .map_err(|e| failure(e.to_string()))?;

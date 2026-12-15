@@ -28,9 +28,11 @@ use fineprint_dsl::mana::ManaCostDSL;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
+    pub(super) entry: super::replacement::Entry,
     pub(crate) control: crate::turn::PlayerControl,
     pub(crate) opening: Option<crate::turn::start::StartCursor>,
     pub(crate) suspended: Option<crate::choice::ChoiceType>,
+    pub(super) equip_walkers: BTreeSet<ObjectId>,
     pub(super) injected_layers: crate::layers::PostLayerEffects,
     pub(super) injected: Vec<crate::triggers::TriggerRegistration>,
     pub(super) suppress_triggers: bool,
@@ -72,6 +74,10 @@ impl Play {
         self.knowledge.encode_canonical(out);
         self.back_faces.encode_canonical(out);
         self.turns.encode_canonical(out);
+        if !self.equip_walkers.is_empty() {
+            out.extend_from_slice(b"EQUIP_WALKER");
+            self.equip_walkers.encode_canonical(out);
+        }
         self.lands.encode_canonical(out);
         self.pools.encode_canonical(out);
         self.used_turn.encode_canonical(out);
@@ -139,7 +145,15 @@ impl World {
         if index == 0 && p.is_some_and(|p| p.transformed || p.melded) {
             return def.faces.get(1).or_else(|| def.faces.first());
         }
-        if index > 0 && (index != 1 || def.layout != fineprint_dsl::card::LayoutBehavior::DfcModal)
+        if index > 0
+            && (index != 1
+                || !matches!(
+                    def.layout,
+                    fineprint_dsl::card::LayoutBehavior::DfcModal
+                        | fineprint_dsl::card::LayoutBehavior::Room
+                        | fineprint_dsl::card::LayoutBehavior::Omen
+                        | fineprint_dsl::card::LayoutBehavior::Adventurer
+                ))
         {
             return None;
         }
@@ -150,11 +164,26 @@ impl World {
         self.play.error.take().map_or(Ok(()), Err)
     }
 
-    pub(super) fn activation(&self, object: ObjectId, id: &str) -> Option<&ActivatedAbilityAST> {
-        self.face(object)?.abilities.iter().find_map(|a| match a {
-            AbilityAST::Activated(a) if a.base.ability_id == id => Some(a),
-            _ => None,
-        })
+    fn activations(face: &CardFaceDSL) -> Vec<ActivatedAbilityAST> {
+        let mut abilities = Vec::new();
+        for ability in &face.abilities {
+            match ability {
+                AbilityAST::Activated(a) => abilities.push(a.clone()),
+                AbilityAST::Keyword(k) if k.keyword == "EQUIP" => {
+                    if let Ok(exp) = crate::keywords::KeywordRegistry::with_all().expand(k) {
+                        abilities.extend(exp.activated().into_iter().cloned());
+                    }
+                }
+                _ => {}
+            }
+        }
+        abilities
+    }
+
+    pub(super) fn activation(&self, object: ObjectId, id: &str) -> Option<ActivatedAbilityAST> {
+        Self::activations(self.face(object)?)
+            .into_iter()
+            .find(|a| a.base.ability_id == id)
     }
 
     // Intrinsic land abilities and fixed-output mana instructions resolve immediately.
@@ -727,6 +756,17 @@ impl ActionHost for World {
             }
         }
         for (&object, (player, turn, kind)) in &self.play.exiled {
+            if kind == "ADVENTURE" {
+                if *player == p
+                    && self
+                        .zones
+                        .object(object)
+                        .is_some_and(|o| o.zone == ZoneId::Exile)
+                {
+                    origins.push((object, Zone::Exile, "NORMAL", Some(kind.clone())));
+                }
+                continue;
+            }
             if *player == p
                 && self.game.turn().turn_number() > *turn
                 && self.zones.object(object).is_some()
@@ -752,6 +792,9 @@ impl ActionHost for World {
                 (0..=1).map(move |index| (object, zone, mode, permission.clone(), index))
             })
             .filter_map(|(object, zone, mode, own_permission, face_index)| {
+                if face_index != 0 && own_permission.as_deref() == Some("ADVENTURE") {
+                    return None;
+                }
                 let f = self.face_at(object, face_index)?;
                 if f.face_kind == fineprint_dsl::card::FaceKind::PrepareSpell
                     && own_permission.as_deref() != Some("PREPARED")
@@ -820,10 +863,7 @@ impl ActionHost for World {
             let Some(face) = self.face(object) else {
                 continue;
             };
-            for a in &face.abilities {
-                let AbilityAST::Activated(a) = a else {
-                    continue;
-                };
+            for a in &Self::activations(face) {
                 let facts = self.facts(p, object, a);
                 let req = CastRequest {
                     caster: p,
@@ -875,6 +915,12 @@ impl ActionHost for World {
 impl World {
     // Alternative-cost actions take no stack slot. A player can float mana with priority first.
     fn special_cost(&self, id: ObjectId, action_kind: &str) -> Option<ManaCostDSL> {
+        if let Some(half) = crate::layouts::actions::parse_unlock_kind(action_kind) {
+            let def = self.defs.get(&self.zones.object(id)?.card)?;
+            return crate::layouts::actions::unlock_cost(def, half)
+                .ok()
+                .flatten();
+        }
         let a = self.face(id)?.abilities.iter().find_map(|a| match a {
             AbilityAST::Keyword(k) if k.keyword.eq_ignore_ascii_case(action_kind) => Some(k),
             _ => None,
@@ -898,7 +944,7 @@ impl World {
         let alt = self.special_cost(id, action_kind)?;
         let cost = match action_kind {
             "FORETELL" => ManaCostDSL::parse("{2}").ok()?,
-            "PLOT" => alt,
+            "PLOT" | "UNLOCK_LEFT" | "UNLOCK_RIGHT" => alt,
             _ => return None,
         };
         let ManaPart::Payable(component) =
@@ -928,6 +974,22 @@ impl World {
                 }
             }
         }
+        for object in self.permanents.ids() {
+            use crate::objects::SplitHalf;
+            for half in [SplitHalf::Left, SplitHalf::Right] {
+                let kind = crate::layouts::actions::unlock_kind(half);
+                if self.may_unlock(object, p, half)
+                    && self.special_payment(p, object, kind).is_some()
+                {
+                    out.push(SpecialCandidate {
+                        kind: kind.into(),
+                        object,
+                        could_begin_to_cast: false,
+                        available: true,
+                    });
+                }
+            }
+        }
         out
     }
     fn special(
@@ -941,6 +1003,9 @@ impl World {
             .special_payment(p, id, action_kind)
             .ok_or_else(|| failure("special action cost".into()))?;
         crate::mana::spend(self.mana_pool_mut(p), &plan);
+        if let Some(half) = crate::layouts::actions::parse_unlock_kind(action_kind) {
+            return self.unlock_door(id, half);
+        }
         let card = self
             .zones
             .object(id)

@@ -63,8 +63,11 @@
       "kind": "events",
       "events": [
         {
-          "type": "UNATTACH",
-          "fields": {}
+          "type": "UNATTACHED",
+          "fields": {
+            "attachment": "loose",
+            "host": "p2"
+          }
         }
       ]
     }

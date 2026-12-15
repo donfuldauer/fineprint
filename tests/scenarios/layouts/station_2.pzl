@@ -1,0 +1,66 @@
+{
+  "pzlVersion": 1,
+  "title": "Station adds the creature type and base stats at three charges",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-OBJ-002"
+  ],
+  "cr": [
+    "722.2b"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.vessel": "bee7709f35a89d6203f2a7203d791b8cbaa8c79bf43b1e17ffcdf5333440d824"
+    }
+  },
+  "prngSeed": 116,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "ship",
+      "card": "test.vessel",
+      "owner": "p1",
+      "counters": {
+        "charge": 2
+      }
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [],
+  "assertions": [
+    {
+      "kind": "characteristics",
+      "object": "ship",
+      "expect": {
+        "types": [
+          "Artifact"
+        ]
+      }
+    },
+    {
+      "kind": "counters",
+      "target": "ship",
+      "counter": "charge",
+      "equals": 2
+    }
+  ]
+}

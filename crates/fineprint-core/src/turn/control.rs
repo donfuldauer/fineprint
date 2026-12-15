@@ -210,6 +210,13 @@ pub struct TurnScheduler {
     /// [`run_planned_turn`] takes them (R4).
     follow_ups: Vec<FollowUpId>,
     deferred: Vec<FollowUpId>,
+    effects: BTreeMap<
+        FollowUpId,
+        (
+            crate::interp::EvalContext,
+            Vec<fineprint_dsl::effect::Instruction>,
+        ),
+    >,
     /// The current turn's phases not yet ended; the first one may be in progress.
     plan: Vec<PlanPhase>,
     /// The item last yielded by [`TurnScheduler::next_item`] in the current turn.
@@ -268,6 +275,28 @@ fn select_skip<'a>(
 }
 
 impl TurnScheduler {
+    // CR 614.10b. Bind a follow-up to its generating skip, not to the
+    // eventual active seat. The caller registers that skip immediately.
+    pub(crate) fn bind_follow_up(
+        &mut self,
+        context: crate::interp::EvalContext,
+        effect: Vec<fineprint_dsl::effect::Instruction>,
+    ) -> FollowUpId {
+        let id = FollowUpId(self.next_skip);
+        self.effects.insert(id, (context, effect));
+        id
+    }
+
+    pub(crate) fn take_follow_up(
+        &mut self,
+        id: FollowUpId,
+    ) -> Option<(
+        crate::interp::EvalContext,
+        Vec<fineprint_dsl::effect::Instruction>,
+    )> {
+        self.effects.remove(&id)
+    }
+
     /// Install a resolved DSL SKIP with its affected player and bound event
     /// (REQ-DSL-009, CR 614.10). Other operations belong to the ordinary bus.
     ///
@@ -305,6 +334,7 @@ impl TurnScheduler {
             attack_steps_begun: false,
             follow_ups: Vec::new(),
             deferred: Vec::new(),
+            effects: BTreeMap::new(),
             plan: Vec::new(),
             last_item: None,
             turn_over: false,
@@ -1547,7 +1577,7 @@ pub fn run_planned_turn<H: TurnHost + ?Sized>(
     // next step, phase, or turn to actually occur." The scheduler's own follow-ups of its
     // installed plan, taken so they run once per plan (R4).
     for follow_up in std::mem::take(&mut scheduler.follow_ups) {
-        host.perform_follow_up(follow_up, choices)?;
+        choices.in_plan(scheduler, |c| host.perform_follow_up(follow_up, c))?;
     }
     finish_plan(host, state, registry, scheduler, turn.player, choices)
 }
@@ -1599,7 +1629,7 @@ fn finish_plan<H: TurnHost + ?Sized>(
         // CR 614.10b. EndPhase is a boundary, not a new occurrence.
         if !matches!(item, PlanItem::EndPhase(_)) {
             for follow in std::mem::take(&mut scheduler.deferred) {
-                host.perform_follow_up(follow, choices)?;
+                choices.in_plan(scheduler, |c| host.perform_follow_up(follow, c))?;
             }
         }
         match item {

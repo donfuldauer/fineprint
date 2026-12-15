@@ -934,3 +934,19 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | 12-api | #355 | Orchestrator | Codex | 1 | merged | Green CI, review skipped, no findings | a9efa49 |
 | 14-bindings | #350 CI | issue-investigator | Codex | 1 | valid-defect | Reproduced seed 1 with token in library. Also isolated missing sideboard registration and incomplete event cases | T2 fixes routed |
 | 15-clients | #108 FP-106 | task-executor | Codex | 1 | testing | Both seats in five formats, three unit tests and a concession replay passed. 82.26% lines | Seed 42 pending |
+| 12-api | #335 | task-executor | Codex | 2 | testing | 39 shortcut tests passed. Three exhaustive event test helpers updated in 1409f2b | Proposals limited to 256 choices |
+| 12-api | #212, #345 | task-executor | Codex | 2 | testing | 157 integrated tests passed including flag independence, rewind and settlement | Supported decision boundaries only |
+| 12-api | #347 | task-executor | Codex | 1 | testing | 293 focused core and seven binding tests passed | Engine-local snapshot store, nested instruction restriction |
+| 14-bindings | #106 | task-executor | Codex | 1 | testing | Four games matched Linux C, .NET, Node and three browsers. Corrupt checkpoint rejected | Cross-platform pending |
+| 15-clients | #109 | task-executor | Codex | 1 | testing | Linux C11, ten seat cases, four negative checks, private handoff, 86.40% lines | Full comparison pending |
+| 15-clients | #110 | task-executor | Codex | 2 | testing | 10 human interactions, 3 xUnit tests, 94.95% lines. Mismatch in CI at e9b1ca2 due to old policy | Aligned with native policy in 3b6f43f |
+| 15-clients | #108 | Orchestrator | Codex | 2 | fail | Linux workspace coverage 21.28%. External seat harness not counted | T1 Cargo tests routed |
+| 15-clients | #107, #108 | issue-investigator | Codex | 1 | testing | Older CLI lacked Saga handling at decision 199. Same-build drivers agreed at that decision | Full parity pending |
+| 05-sba | #210, #239, #264 | task-executor | Codex | 1 | testing | 64 departure and attachment checks passed | Controller and copy lifetime integration |
+| 06-turn | #275, #276, #277, #278 | task-executor | Codex | 1 | testing | Controlled viewer matrix passed | Turn scheduler, skips and native hosts |
+| 16-regression | #356 CR-032–034 | work-verifier | Codex | 1 | pass | Three documentation requirements and guards on 1,062 files passed | 2ea7223 |
+| 16-regression | #356 | Orchestrator | Codex | 1 | merged | CI green, review skipped | 5b2f8cd |
+| 16-regression | #113–117, #281 | fixture-author | Codex | 1 | testing | 102 scenarios, 6 library tests passed. 55 of 102 scenarios passed on initial adapter | Live host failures routed to T2 |
+| 16-regression | #117, #281 | task-executor | Codex | 1 | testing | 35 of 35 passed, deliberately incorrect attachment expectation failed | Live setup adapter |
+| 16-regression | #357 CR-035–038 | work-verifier | Codex | 1 | pass | Four documentation requirements, guards and diff passed | 881e33f |
+| 16-regression | #357 | Orchestrator | Codex | 1 | merged | CI green, review skipped | 8e98570 |

@@ -1,0 +1,58 @@
+{
+  "cardDefId": "test.reduce_two",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.reduce_two",
+      "cardTypes": [
+        "Artifact"
+      ],
+      "subtypes": [],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "manaCost": "{2}",
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "textSpan": [
+            0,
+            0
+          ],
+          "kind": "STATIC",
+          "effects": [
+            {
+              "type": "RULE",
+              "kind": "COST_REDUCTION",
+              "cost": [
+                {
+                  "cost": "PAY_MANA",
+                  "mana": "{2}"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "83fbbac2fa1a0c22d7abdd387080d10d50b81888aff55977c3e0bcbebf4807fb"
+}

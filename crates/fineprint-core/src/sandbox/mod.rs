@@ -475,12 +475,12 @@ pub(crate) fn combined(
                 def: defs.get(card)?,
                 query,
                 is_token: false,
-                face_up: !permanent.status().face_down,
+                face_up: !permanent.hidden_parts.contains(card),
             })
         })
         .collect::<Option<Vec<_>>>()?;
     MergedPermanent::new(components, true)
         .ok()?
-        .base_characteristics(vocab)
+        .live_characteristics(vocab)
         .ok()
 }

@@ -1,0 +1,91 @@
+{
+  "pzlVersion": 1,
+  "title": "The top component determines face-down status",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-OBJ-002"
+  ],
+  "cr": [
+    "702.140c",
+    "702.140e",
+    "731.2e"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.flier_2_2": "fd2d5eeeeb17df2cfc75df291119a8c5aeeabc8fc565a711c8f8d7dbf1b1c24e",
+      "test.trample_3_3": "59779917294e6e4a5afc41902c7582900299e21241fd704d60a59965d5cf207a"
+    }
+  },
+  "prngSeed": 116,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "base",
+      "card": "test.flier_2_2",
+      "owner": "p1",
+      "faceDown": true
+    },
+    {
+      "id": "component",
+      "card": "test.trample_3_3",
+      "owner": "p1"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "answer": {
+        "type": "SETUP",
+        "events": [
+          {
+            "merge": {
+              "component": "component",
+              "onto": "base",
+              "under": false
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "base"
+      ],
+      "order": "any"
+    },
+    {
+      "kind": "characteristics",
+      "object": "base",
+      "expect": {
+        "power": 3,
+        "toughness": 3,
+        "abilities": [
+          "TRAMPLE"
+        ]
+      }
+    }
+  ]
+}

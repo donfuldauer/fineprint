@@ -424,6 +424,13 @@ impl Zones {
         Ok(record.card)
     }
 
+    /// CR 731.2b: absorb a component without retiring the underlying card.
+    pub(crate) fn fold_component(&mut self, id: ObjectId) -> Result<(), ZoneError> {
+        let record = self.record(id)?;
+        self.remove_object(record);
+        Ok(())
+    }
+
     /// The object `id` ceases to exist (REQ-SBA-001, CR 704.5d, CR 704.5e, CR 111.7,
     /// CR 707.10a): it and its record are removed entirely and its card is returned. Unlike
     /// [`Zones::send_outside`], the card is put into no outside-the-game pool. This is not a

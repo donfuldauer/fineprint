@@ -1,0 +1,119 @@
+{
+  "pzlVersion": 1,
+  "title": "In a duel the goading player is the only legal opponent",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-TURN-002"
+  ],
+  "cr": [
+    "701.15",
+    "508.1d"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 115,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "a",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p1",
+      "designations": {
+        "goadedBy": "p2"
+      }
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "COMBAT",
+    "step": "DECLARE_ATTACKERS"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "DECLARE_ATTACKERS",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "SUBMIT_ATTACKERS",
+        "attacks": [
+          [
+            "a",
+            {
+              "player": "p2"
+            }
+          ]
+        ]
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "life",
+      "player": "p2",
+      "equals": 18
+    },
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "a"
+      ],
+      "order": "any"
+    }
+  ]
+}

@@ -690,3 +690,31 @@ fn req_test_001_live_answers_validate_aliases_and_advance() {
     input["script"][0]["answer"]["attacks"][0][0] = json!("missing");
     assert!(run_text(&input.to_string()).script_error.is_some());
 }
+
+#[test]
+fn req_layer_001_static_charge_threshold_uses_candidate_counters() {
+    use fineprint_dsl::card::CardDefinitionDSL;
+    let mut def: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../../tests/fixtures/cards/layers/creature_bonus.json"
+    ))
+    .unwrap();
+    def["faces"][0]["abilities"][0]["effects"][0]["affected"] = serde_json::json!({
+        "zones":["BATTLEFIELD"],"pred":"HAS_COUNTER","kind":"charge","cmp":"GE","value":{"LITERAL":3}
+    });
+    let card = serde_json::from_value::<CardDefinitionDSL>(def)
+        .unwrap()
+        .seal()
+        .unwrap();
+    let mut s = sample_setup();
+    s.battlefield[1].card.clone_from(&card.card_def_id);
+    s.card_database
+        .definition_hashes
+        .insert(card.card_def_id.clone(), card.definition_hash.clone());
+    let mut h = host();
+    h.add_card(card).unwrap();
+    for (amount, expected) in [(2, 3), (3, 4), (4, 4)] {
+        s.battlefield[0].counters.insert("charge".into(), amount);
+        h.build(&s).unwrap();
+        assert_eq!(h.observe().characteristics["o1"].power, Some(expected));
+    }
+}

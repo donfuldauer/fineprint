@@ -713,9 +713,6 @@ fn expand_landwalk(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// Redundant (CR 702.22m): an equal instance adds nothing; a different quality is a different
 /// kind.
 ///
-/// GAP: CR 508.1e band declaration (and CR 702.22c, 702.22d, 702.22e, 702.22f) is not modelled:
-/// no seam declares bands. GAP: CR 702.22h (and 702.22i), each band member becoming blocked with
-/// the blocked member, is not modelled.
 const BANDING: KeywordMacro = KeywordMacro {
     id: "BANDING",
     name: "Banding",
@@ -732,8 +729,6 @@ const BANDING: KeywordMacro = KeywordMacro {
 
 /// CR 702.22a, 702.22b, 702.22j, 702.22k.
 fn expand_banding(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
-    // GAP: CR 508.1e band declaration and CR 702.22h band-mates becoming blocked are not
-    // modelled (decision D-B); the host derives the choosers of CR 702.22j-k from this node.
     let mut params = vec![(OBJECTS, json(a, OBJECTS, &self_ref())?)];
     match a.selector(BANDS_WITH_OTHER)? {
         None => params.push((ASSIGNMENT, Value::String("BANDING".to_owned()))),
@@ -765,8 +760,6 @@ fn expand_banding(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// first. X is read once, when the effect is created on resolution (CR 702.23b). Each instance
 /// triggers separately (CR 702.23c).
 ///
-/// GAP: trigger detection binds a field from the first matching event of a `ONE_OR_MORE`
-/// batch only; `$rampageBlockers` must hold the `"by"` blocker of every matching event.
 const RAMPAGE: KeywordMacro = KeywordMacro {
     id: "RAMPAGE",
     name: "Rampage",
@@ -780,8 +773,6 @@ const RAMPAGE: KeywordMacro = KeywordMacro {
 /// CR 702.23a, 702.23b.
 fn expand_rampage(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let n = count_n(a)?;
-    // GAP: `$rampageBlockers` needs every matching event's "by" field of the ONE_OR_MORE batch
-    // (trigger detection binds the first event's only); docs/DECISIONS.md, #71 seam gaps.
     let blockers = on_battlefield(PredicateAST::And(vec![
         PredicateAST::IsCreature,
         PredicateAST::Blocking,
@@ -974,8 +965,6 @@ fn expand_afflict(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// `TAP_OR_UNTAP{objects:{"ref":"TARGET","slot":0}, action: UNTAP}`. Each instance triggers
 /// separately (CR 702.39b).
 ///
-/// GAP: the RULE part of a resolving ability's continuous effect keeps `{"ref":"TARGET"}`; the
-/// step that registers it as a rule effect must bind the target (as #70 seam gap 1).
 const PROVOKE: KeywordMacro = KeywordMacro {
     id: "PROVOKE",
     name: "Provoke",
@@ -1001,7 +990,6 @@ fn expand_provoke(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             (ATTACKERS, json(a, ATTACKERS, &self_ref())?),
         ],
     );
-    // GAP: the TARGET reference of this RULE part must be bound when the effect is registered.
     let must_block = Instruction::CreateContinuousEffect {
         effects: vec![StaticEffect::Rule(requirement)],
         duration: DurationAST::UntilEndOfCombat,

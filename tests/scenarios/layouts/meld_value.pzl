@@ -1,0 +1,86 @@
+{
+  "pzlVersion": 1,
+  "title": "Meld uses both front mana costs",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-OBJ-002"
+  ],
+  "cr": [
+    "713.8",
+    "701.42"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.pair_one": "d31b562ba01d3ccece6dc2bfec58360e548fc1a0bd3c3e676920b02cc5e08574",
+      "test.pair_two": "55e504f87648dffe70a818879783d461ede617c77356a80366b90c671a4af5ab"
+    }
+  },
+  "prngSeed": 116,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "one",
+      "card": "test.pair_one",
+      "owner": "p1"
+    },
+    {
+      "id": "two",
+      "card": "test.pair_two",
+      "owner": "p1"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "answer": {
+        "type": "SETUP",
+        "events": [
+          {
+            "meld": {
+              "object": "one",
+              "partner": "two"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "one"
+      ],
+      "order": "any"
+    },
+    {
+      "kind": "characteristics",
+      "object": "one",
+      "expect": {
+        "manaValue": 4,
+        "power": 6,
+        "toughness": 6
+      }
+    }
+  ]
+}

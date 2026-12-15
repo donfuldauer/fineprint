@@ -28,6 +28,8 @@ use fineprint_dsl::expr::ObjectSelectorAST;
 use fineprint_dsl::vocab::RulesVocabulary;
 
 mod combat;
+mod layouts;
+pub(crate) use layouts::room_base;
 #[path = "../turn/control_host.rs"]
 mod control_host;
 mod environment;
@@ -35,6 +37,7 @@ mod instructions;
 mod payments;
 mod play;
 mod puzzle;
+mod replacement;
 mod resolve;
 mod sagas;
 mod sandbox;
@@ -152,6 +155,14 @@ pub(crate) fn modal_query(
     back: bool,
 ) -> LayoutQuery {
     use crate::layouts::{CastChoice, FaceUp};
+    if back && query.zone == ZoneKind::Stack {
+        use fineprint_dsl::card::LayoutBehavior;
+        match def.layout {
+            LayoutBehavior::Adventurer => query.cast = CastChoice::Adventure,
+            LayoutBehavior::Omen => query.cast = CastChoice::Omen,
+            _ => (),
+        }
+    }
     if def.layout == fineprint_dsl::card::LayoutBehavior::DfcModal {
         let face = if back { FaceUp::Back } else { FaceUp::Front };
         match query.zone {
@@ -189,6 +200,14 @@ impl ObjectWorld for Board<'_> {
         );
         let characteristics = if self.events.markers().is_prepare_spell(record.card) {
             crate::layouts::prepare_spell_characteristics(def, self.vocab?).ok()?
+        } else if def.layout == fineprint_dsl::card::LayoutBehavior::Room {
+            crate::api::room_base(
+                def,
+                kind,
+                self.back_faces.contains(&id),
+                permanent,
+                self.vocab?,
+            )?
         } else if let Some(p) = permanent.filter(|p| !p.components.is_empty()) {
             crate::sandbox::combined(p, self.defs, query, self.vocab?)?
         } else {
@@ -571,6 +590,16 @@ impl HeartbeatHost for World {
         let registry = SbaRegistry::standard();
         let effects = snap.game.effects().clone();
         let defs = Arc::clone(&self.defs);
+        let old_aura = self.sba_env.illegal_aura_targets.clone();
+        let old_equip = self.sba_env.illegal_equipment_targets.clone();
+        for id in self.permanents.ids() {
+            if let Some(target) = self.permanents.attached_to(id)
+                && !self.attachment_rules_allow(id, target)
+            {
+                self.sba_env.illegal_aura_targets.insert((id, target));
+                self.sba_env.illegal_equipment_targets.insert((id, target));
+            }
+        }
         let view_env = self.sba_env.clone();
         let mut post = |ctx: &EventContext<'_>,
                         view: &mut dyn FnMut(
@@ -614,6 +643,8 @@ impl HeartbeatHost for World {
                 choices,
             )
         };
+        self.sba_env.illegal_aura_targets = old_aura;
+        self.sba_env.illegal_equipment_targets = old_equip;
         if out.is_ok()
             && let Err(e) = self.observe_batches(&snap)
         {
@@ -652,7 +683,28 @@ impl HeartbeatHost for World {
             }
             _ => None,
         };
-        match crate::resolve::resolve_top(self, choices)? {
+        let entrant = match &top.kind {
+            crate::resolve::EntryKind::Spell(facts)
+                if facts.permanent.is_some()
+                    && !crate::resolve::recheck_targets(self, top).all_illegal() =>
+            {
+                self.zones.object(top.id).map(|r| (top.id, r.card))
+            }
+            _ => None,
+        };
+        if let Some((id, _)) = entrant {
+            self.play.entry = self.plan_entry(choices, id, controller)?;
+        }
+        let outcome = crate::resolve::resolve_top(self, choices)?;
+        if let Some((_, card)) = entrant {
+            let plan = std::mem::take(&mut self.play.entry);
+            if let Some(id) = self.zones.object_of_card(card)
+                && self.permanents.get(id).is_some()
+            {
+                self.complete_entry(choices, id, plan)?;
+            }
+        }
+        match outcome {
             crate::resolve::ResolveOutcome::Resolved { object, .. } => {
                 self.publish(Domain::StackResolved { controller, object })
             }
@@ -811,12 +863,17 @@ impl TurnHost for World {
     fn draw_card(
         &mut self,
         player: PlayerId,
-        _choices: &mut ChoiceContext<'_>,
+        choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
         if self.game_over.is_some() {
             return Ok(());
         }
-        self.execute_one(GameEvent::Draw { player })
+        crate::effects::EffectHost::emit(
+            self,
+            choices,
+            EventBatch::from_events(vec![GameEvent::Draw { player }]),
+        )
+        .map(|_| ())
     }
 
     fn hand(&self, player: PlayerId) -> Vec<ObjectId> {
@@ -908,10 +965,21 @@ impl TurnHost for World {
 
     fn perform_follow_up(
         &mut self,
-        _follow_up: FollowUpId,
-        _choices: &mut ChoiceContext<'_>,
+        follow_up: FollowUpId,
+        choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
-        Err(unsupported("turn-skip follow-up actions"))
+        // CR 614.10b. Exactly once on the first boundary that actually occurs.
+        if choices.plan.is_none() {
+            return Err(unsupported("turn-skip follow-up outside a scheduled turn"));
+        }
+        let (ctx, effect) = choices.edit_turn(|plan, _| {
+            plan.take_follow_up(follow_up)
+                .ok_or_else(|| failure("unbound skip follow-up".into()))
+        })?;
+        for instruction in &effect {
+            self.instruction(choices, &ctx, instruction)?;
+        }
+        Ok(())
     }
 }
 

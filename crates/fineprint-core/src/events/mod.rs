@@ -67,6 +67,7 @@ mod error;
 mod exec;
 mod history;
 mod order;
+pub(crate) use order::order_arrivals;
 mod state;
 mod types;
 

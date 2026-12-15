@@ -1,0 +1,73 @@
+{
+  "cardDefId": "test.copy_entry",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.copy_entry",
+      "cardTypes": [
+        "Creature"
+      ],
+      "subtypes": [],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "manaCost": "{2}",
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "textSpan": [
+            0,
+            0
+          ],
+          "kind": "REPLACEMENT",
+          "functionsIn": [
+            "BATTLEFIELD"
+          ],
+          "replaceWith": [
+            {
+              "op": "MODIFY_EVENT",
+              "set": {
+                "copyFrom": "SOURCE"
+              }
+            }
+          ],
+          "match": {
+            "event": "ENTERS",
+            "affected": {
+              "pred": "IS_CREATURE"
+            },
+            "filters": {
+              "controller": "OPPONENT"
+            }
+          },
+          "tierHint": "COPY_ETB"
+        }
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        }
+      ],
+      "power": {
+        "LITERAL": 4
+      },
+      "toughness": {
+        "LITERAL": 3
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "bb159f7a6a997c5125fa9b28e6ad649304597b3c14037ff93d6503ee1044261c"
+}

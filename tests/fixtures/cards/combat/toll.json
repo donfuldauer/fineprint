@@ -1,0 +1,62 @@
+{
+  "cardDefId": "test.toll",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.toll",
+      "cardTypes": [
+        "Enchantment"
+      ],
+      "subtypes": [],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "manaCost": "{2}",
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "textSpan": [
+            0,
+            0
+          ],
+          "kind": "STATIC",
+          "effects": [
+            {
+              "type": "RULE",
+              "kind": "ATTACK_COST",
+              "attackers": {
+                "pred": "IS_CREATURE"
+              },
+              "cost": [
+                {
+                  "cost": "PAY_MANA",
+                  "mana": "{1}"
+                }
+              ],
+              "per": "EACH_ATTACKER"
+            }
+          ]
+        }
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "a006abcd88d69e51b05c72d5f076d44314ff0a42eed55bf274d413b1c2817c3d"
+}

@@ -859,10 +859,15 @@ impl StateSandboxHost {
             } else {
                 p.components.clone()
             };
-            Ok((obj.owner, ids))
+            let mut hidden = p.hidden_parts.clone();
+            if p.components.is_empty() && p.status().face_down {
+                hidden.insert(obj.card);
+            }
+            Ok((obj.owner, ids, hidden))
         };
-        let (owner, mut first) = cards(host)?;
-        let (other, mut second) = cards(part)?;
+        let (owner, mut first, mut hidden) = cards(host)?;
+        let (other, mut second, extra) = cards(part)?;
+        hidden.extend(extra);
         if host == part || owner != other {
             return Err(rejected("components must be distinct and share an owner"));
         }
@@ -871,10 +876,12 @@ impl StateSandboxHost {
         }
         first.extend(second);
         c.permanents.leave(part).map_err(rejected)?;
-        c.zones.cease_to_exist(part).map_err(rejected)?;
+        c.zones.fold_component(part).map_err(rejected)?;
         let p = c.permanents.get_mut(host).map_err(rejected)?;
         p.melded = meld;
         p.components = first;
+        p.hidden_parts = hidden;
+        p.sync_top_face();
         Ok(())
     }
 

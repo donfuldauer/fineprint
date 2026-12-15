@@ -855,6 +855,30 @@ These inputs let the regression suite exercise real procedures with no scripted
 timeouts or post-setup state mutations. Existing formats retain single-heartbeat
 execution. Consumers are the scenario decoder, StateHost and xtask pzl.
 
+## CR-037 — Live replacement field bindings (#113)
+
+FP-111. REQ-EVENT-001, REQ-EVENT-002, REQ-DSL-009. Additive interpretation of
+the existing filter and MODIFY_EVENT fields. No event discriminants change.
+
+* A zone destination filter HAND_OR_LIBRARY accepts either. The affected player's
+  optional command-zone redirect uses overrides614_5. Declining it suppresses it
+  for the current event shape. A destination change permits a new decision.
+* For ENTERS, controller CONTROLLER installs the source controller, copyFrom
+  SOURCE copies the replacement source, and counterKind plus amount stages
+  counters. The controller filter OPPONENT reads the projected controller.
+  COUNTERS_PUT multiply scales the resulting counter event.
+* DRAWN filters.player CONTROLLER scopes a replacement to its controller.
+  drawSelection LAND_OR_NONLAND chooses the category before revealing to a
+  matching card. dredge takes the positive mill count and requires that many
+  cards in the library. Replaced draws do not generate DRAWN events.
+* Competing replacements use SELECT_REPLACEMENT in stable source and ability
+  order. A selected optional effect requests YES or NO before it is consumed.
+  Text choices use SUBMIT_CHOICE_VALUE.
+
+These bindings allow a single synthetic ability definition to drive live play,
+replay and scenario tests. Consumers include the match host and the replacement
+and trigger adapters.
+
 ## CR-035 — Search-window casting and reveal mana (REQ-CAST-001, REQ-DSL-014)
 
 Requested by #114 and #321. Additive, preserves existing choice tags and serialization.
@@ -871,3 +895,31 @@ that much life per nonland revealed. Each player draws their revealed card. Thes
 library actions require the durable mana subtransaction on a failed cast.
 
 Consumers are the live casting host, scripted scenario runner and choice clients.
+
+## CR-036 — Face status of merged components (FP-114, REQ-OBJ-002)
+
+Requested by #116. Extend the private Permanent composite representation with
+an ordered set of face-down component CardIds. Encode component orientations
+for merged permanents with hidden components by prefixing the ordered card-id
+list with the impossible collection count u64::MAX, followed by the card-id
+list and the ordered set. All other states keep their existing bytes.
+Only the top card determines the permanent's face status. Expose no hidden
+component identities to clients.
+
+Why: merging two objects currently loses the lower component's orientation.
+Consumers: merge, layer evaluation, state hashing, player view, scenario host.
+
+## CR-038 — Combat declarations and grouped trigger bindings (#115, #317, #318)
+
+Requested by FP-113 and FP-185/186. Additive for callers except exhaustive event-field matches.
+
+* After attack selection, use SELECT_OBJECTS_FROM_ZONE for each optional band before
+  paying attack costs. Empty selection finishes. Add a default BlockState hook returning
+  the attacked band for a blocked attacker (by default just that attacker). Expand only
+  after legal declaration and costs. Encode announced bands in combat state when present.
+* Add EventField::Objects for ONE_OR_MORE object bindings. A single-object match in
+  ordinary mode retains EventField::Object. Track the first transition to blocked in
+  each combat separately from subsequent blocker pairs.
+
+Consumers are the live host, combat solver, trigger interpreter, scenario runner and replay.
+Existing client answer schemas and no-band match formats are unchanged.
