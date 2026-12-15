@@ -590,23 +590,17 @@ fn blocked_by(attacker: u64, blocker: u64) -> TriggerEvent {
     ev(EventKind::BecomesBlocked, attacker).with_field("by", EventField::Object(o(blocker)))
 }
 
-/// The evaluation context of a waiting trigger with its bindings; `extra` sets a binding to a
-/// list (what the ONE_OR_MORE seam gap fix provides).
-fn trigger_ctx(w: &WaitingTrigger, controller: u64, extra: &[(&str, &[u64])]) -> EvalContext {
+/// The evaluation context of a waiting trigger with its actual event bindings.
+fn trigger_ctx(w: &WaitingTrigger, controller: u64) -> EvalContext {
     let mut c = ctx(Some(w.source), p(controller));
     for (var, f) in &w.bindings {
-        let r = match f {
-            EventField::Object(x) => Referent::Object(*x),
-            EventField::Player(x) => Referent::Player(*x),
+        let refs = match f {
+            EventField::Object(x) => vec![Referent::Object(*x)],
+            EventField::Objects(xs) => xs.iter().copied().map(Referent::Object).collect(),
+            EventField::Player(x) => vec![Referent::Player(*x)],
             EventField::Value(_) => continue,
         };
-        c.bindings.insert(var.clone(), vec![r]);
-    }
-    for (var, ids) in extra {
-        c.bindings.insert(
-            (*var).to_owned(),
-            ids.iter().map(|&n| Referent::Object(o(n))).collect(),
-        );
+        c.bindings.insert(var.clone(), refs);
     }
     c
 }
@@ -1238,21 +1232,18 @@ fn req_dsl_014_rampage_through_trigger_detection() {
     let fired = fire(&game, regs(11, 1, &e), &events);
     assert_eq!(fired.len(), 1);
     assert_eq!(fired[0].event_indices, vec![0, 1, 2]);
-    let all: &[u64] = &[1, 2, 3];
-    let c = trigger_ctx(&fired[0], 1, &[("$rampageBlockers", all)]);
+    assert_eq!(
+        fired[0].bindings.get("$rampageBlockers"),
+        Some(&EventField::Objects(vec![o(1), o(2), o(3)]))
+    );
+    let c = trigger_ctx(&fired[0], 1);
     assert_eq!(selected(&game, &c, &affected), objs(&[11]));
     assert_eq!(pt(&game, &c, &power), 4);
     // One blocker: no bonus. A blocker removed from combat before resolution is not counted
     // (CR 702.23b); the unrelated blocker 4 never is.
-    let one: &[u64] = &[1];
-    assert_eq!(
-        pt(
-            &game,
-            &trigger_ctx(&fired[0], 1, &[("$rampageBlockers", one)]),
-            &power
-        ),
-        0
-    );
+    let one = fire(&game, regs(11, 1, &e), &events[..1]);
+    assert_eq!(one.len(), 1);
+    assert_eq!(pt(&game, &trigger_ctx(&one[0], 1), &power), 0);
     let mut later = game.clone();
     if let Some(v) = later.objects.get_mut(&o(3)) {
         v.blocking = false;
@@ -1309,7 +1300,7 @@ fn req_dsl_014_flanking_through_trigger_detection() {
     assert_eq!(fired.len(), 2);
     let shrunk: Vec<Vec<ObjectId>> = fired
         .iter()
-        .map(|w| selected(&game, &trigger_ctx(w, 1, &[]), &affected))
+        .map(|w| selected(&game, &trigger_ctx(w, 1), &affected))
         .collect();
     assert_eq!(shrunk, vec![objs(&[1]), objs(&[3])]);
     // Blocked by an effect (no blocking creature): no trigger.
@@ -1406,10 +1397,7 @@ fn req_dsl_014_exalted_through_trigger_detection() {
     let fired = fire(&game, all.clone(), &[ev(EventKind::AttacksAlone, 31)]);
     assert_eq!(fired.len(), 2);
     for w in &fired {
-        assert_eq!(
-            selected(&game, &trigger_ctx(w, 1, &[]), &affected),
-            objs(&[31])
-        );
+        assert_eq!(selected(&game, &trigger_ctx(w, 1), &affected), objs(&[31]));
     }
     assert!(fire(&game, all.clone(), &[ev(EventKind::AttacksAlone, 40)]).is_empty());
     assert!(fire(&game, all, &[ev(EventKind::Attacks, 31)]).is_empty());
@@ -1445,7 +1433,7 @@ fn req_dsl_014_afflict_through_trigger_detection() {
         &[blocked_by(11, 1), blocked_by(11, 2)],
     );
     assert_eq!(fired.len(), 1);
-    let c = trigger_ctx(&fired[0], 1, &[]);
+    let c = trigger_ctx(&fired[0], 1);
     assert_eq!(
         resolve_players(&game, &c, player).expect("players").items,
         vec![p(2)]
@@ -1513,7 +1501,7 @@ fn req_dsl_014_provoke_through_trigger_detection() {
     );
     assert_eq!(fired.len(), 1);
     assert_eq!(
-        selected(&game, &trigger_ctx(&fired[0], 1, &[]), &slots[0].selector),
+        selected(&game, &trigger_ctx(&fired[0], 1), &slots[0].selector),
         objs(&[1, 2])
     );
     // Resolved with target 2 (untapped by the effect): 2 must block 11 if able.
@@ -1576,7 +1564,7 @@ fn req_dsl_014_mentor_through_trigger_detection() {
     );
     assert_eq!(fired.len(), 1);
     assert_eq!(
-        selected(&game, &trigger_ctx(&fired[0], 1, &[]), &slots[0].selector),
+        selected(&game, &trigger_ctx(&fired[0], 1), &slots[0].selector),
         objs(&[12])
     );
 }
