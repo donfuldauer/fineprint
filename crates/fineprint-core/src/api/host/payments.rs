@@ -30,7 +30,23 @@ impl World {
         for a in &face.abilities {
             match a {
                 AbilityAST::Keyword(k) if keywords::cost_kind(&k.keyword).is_some() => {
-                    if let Ok(e) = keywords::KeywordRegistry::with_costs().expand(k) {
+                    if let Ok(mut e) = keywords::KeywordRegistry::with_all().expand(k) {
+                        // CR 601.2b. Conditions on the generated ability (such
+                        // as surge or spectacle) gate the cost itself.
+                        e.abilities.retain(|a| {
+                            a.base().condition.as_ref().is_none_or(|pred| {
+                                self.object(id)
+                                    .or_else(|| self.lki(id))
+                                    .is_some_and(|subject| {
+                                        let ctx = context(
+                                            subject.controller.unwrap_or(subject.owner),
+                                            id,
+                                        );
+                                        eval_predicate_object(self, &ctx, pred, &subject)
+                                            .unwrap_or(false)
+                                    })
+                            })
+                        });
                         out.extend(e.rules().into_iter().cloned());
                     }
                 }

@@ -714,6 +714,7 @@ impl ActionHost for World {
             .into_iter()
             .map(|o| (o, Zone::Hand, "NORMAL", None))
             .collect();
+        let registry = crate::keywords::KeywordRegistry::with_all();
         // CR 601.2b, 702.180a. An alternative with a zone restriction grants
         // permission only from that zone.
         for object in self.zones.contents(ZoneId::Hand(p)) {
@@ -724,10 +725,9 @@ impl ActionHost for World {
                             .is_some_and(|zs| zs.iter().any(|z| z == "HAND"))
                     })
                     && let Some(name) = rule.params.get("keyword").and_then(|v| v.as_str())
-                    && let Some(mode) = crate::keywords::COST_IDS
-                        .iter()
-                        .copied()
-                        .find(|&s| s == name)
+                    && crate::keywords::cost_kind(name)
+                        == Some(crate::keywords::CostKind::Alternative)
+                    && let Some(mode) = registry.get(name).map(|m| m.id)
                 {
                     origins.push((object, Zone::Hand, mode, None));
                 }
@@ -742,10 +742,9 @@ impl ActionHost for World {
                         .and_then(|v| v.as_array())
                         .is_some_and(|a| a.iter().any(|z| z == "GRAVEYARD"))
                     && let Some(name) = rule.params.get("keyword").and_then(|v| v.as_str())
-                    && let Some(mode) = crate::keywords::COST_IDS
-                        .iter()
-                        .copied()
-                        .find(|&s| s == name)
+                    && crate::keywords::cost_kind(name)
+                        == Some(crate::keywords::CostKind::Alternative)
+                    && let Some(mode) = registry.get(name).map(|m| m.id)
                 {
                     origins.push((object, Zone::Graveyard, mode, Some(mode.into())));
                 }
