@@ -40,6 +40,20 @@ pub struct NativeOutput {
 /// [`EffectHost::emit`] runs the replacement bus) plus optional procedure seams. Every seam
 /// defaults to `None`, so a host that offers none needs only `impl NativeHost for X {}`.
 pub trait NativeHost: EffectHost {
+    /// Execute a version-one keyword action through the host's game procedures.
+    ///
+    /// # Errors
+    /// A missing host or invalid arguments are procedure errors. Pending decisions propagate.
+    fn keyword_action(
+        &mut self,
+        call: &NativeCall<'_>,
+        _choices: &mut ChoiceContext<'_>,
+    ) -> Result<NativeOutput, Interrupt> {
+        Err(Interrupt::Error(crate::choice::ChoiceError::Procedure(
+            format!("no action host for {}", call.key),
+        )))
+    }
+
     /// The player-controlling effects (REQ-TURN-003), if this host has them.
     fn player_control_mut(&mut self) -> Option<&mut PlayerControl> {
         None

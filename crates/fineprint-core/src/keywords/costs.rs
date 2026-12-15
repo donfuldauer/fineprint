@@ -139,17 +139,42 @@ pub enum CostKind {
     ModeCost,
 }
 
-/// The [`CostKind`] of a cost keyword id (REQ-DSL-014), `None` for an id outside [`COST_IDS`].
+/// The [`CostKind`] of a cost keyword id (REQ-DSL-014), including the extended families.
 #[must_use]
 pub fn cost_kind(keyword: &str) -> Option<CostKind> {
     match keyword {
-        "BESTOW" | "BLITZ" | "DASH" | "DISTURB" | "ESCAPE" | "EVOKE" | "FLASHBACK" | "FORETELL"
-        | "FREERUNNING" | "HARMONIZE" | "IMPENDING" | "MADNESS" | "OVERLOAD" | "PLOT" | "WARP" => {
-            Some(CostKind::Alternative)
-        }
+        "BESTOW"
+        | "BLITZ"
+        | "DASH"
+        | "DISTURB"
+        | "ESCAPE"
+        | "EVOKE"
+        | "FLASHBACK"
+        | "FORETELL"
+        | "FREERUNNING"
+        | "HARMONIZE"
+        | "IMPENDING"
+        | "MADNESS"
+        | "OVERLOAD"
+        | "PLOT"
+        | "WARP"
+        | "AWAKEN"
+        | "SURGE"
+        | "EMERGE"
+        | "PROWL"
+        | "SPECTACLE"
+        | "MUTATE"
+        | "CLEAVE"
+        | "MORE_THAN_MEETS_THE_EYE"
+        | "DISGUISE"
+        | "WEB_SLINGING"
+        | "SNEAK"
+        | "BEAM_ME_UP"
+        | "MAYHEM" => Some(CostKind::Alternative),
         "BARGAIN" | "BUYBACK" | "CASUALTY" | "ENTWINE" | "GIFT" | "KICKER" | "OFFSPRING"
-        | "SQUAD" => Some(CostKind::Additional),
-        "ESCALATE" | "SPREE" => Some(CostKind::ModeCost),
+        | "SQUAD" | "OFFERING" | "JUMP_START" | "CONSPIRE" | "SPLICE" | "REPLICATE"
+        | "TEAMWORK" => Some(CostKind::Additional),
+        "ESCALATE" | "SPREE" | "TIERED" => Some(CostKind::ModeCost),
         _ => None,
     }
 }
@@ -159,13 +184,16 @@ pub fn cost_kind(keyword: &str) -> Option<CostKind> {
 /// (once per chosen mode, CR 702.172a). Casualty and offspring instances are each paid
 /// separately (CR 702.153b, 702.175b): one entry per instance, so not repeatable.
 fn repeatable(keyword: &str) -> bool {
-    matches!(keyword, "KICKER" | "SQUAD" | "ESCALATE" | "SPREE")
+    matches!(
+        keyword,
+        "KICKER" | "SQUAD" | "ESCALATE" | "SPREE" | "REPLICATE"
+    )
 }
 
 /// Why a set of announced cost keywords is not a legal choice (REQ-DSL-014; CR 118.9a, 601.2b).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CostChoiceError {
-    /// The id is not one of [`COST_IDS`].
+    /// The id is not a recognized cost keyword.
     UnknownKeyword(String),
     /// Listed as the alternative cost, but its [`cost_kind`] is not [`CostKind::Alternative`].
     NotAlternative(String),

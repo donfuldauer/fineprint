@@ -242,9 +242,26 @@ impl World {
                 self.play.hooks.token_id = None;
                 result?;
             }
-            CreateContinuousEffect { .. }
-            | CreateDelayedTrigger { .. }
-            | ReflexiveTrigger { .. } => {
+            CreateContinuousEffect {
+                effects: parts,
+                duration,
+                lock_affected_set,
+            } => {
+                let effects = self.action_parts(ctx, parts, duration)?;
+                if !effects.is_empty() {
+                    effects::execute_continuous_instruction(
+                        self,
+                        choices,
+                        ctx,
+                        &CreateContinuousEffect {
+                            effects,
+                            duration: duration.clone(),
+                            lock_affected_set: *lock_affected_set,
+                        },
+                    )?;
+                }
+            }
+            CreateDelayedTrigger { .. } | ReflexiveTrigger { .. } => {
                 effects::execute_continuous_instruction(self, choices, ctx, i)?;
             }
             If { .. }

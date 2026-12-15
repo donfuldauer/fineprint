@@ -32,5 +32,24 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             super::turn::drive_native,
         )
     }));
+    entries.extend(
+        [
+            "native.action.behold",
+            "native.action.clash",
+            "native.action.heal",
+            "native.action.learn",
+            "native.action.time_travel",
+            "native.damage.remove_all",
+            "native.mana.add",
+            "native.permanent.unattach",
+        ]
+        .map(|id| {
+            NativeSpec::new(
+                NativeKey::new(id, 1),
+                NativeDeclaration::default(),
+                |host, call, choices| host.keyword_action(call, choices),
+            )
+        }),
+    );
     entries
 }

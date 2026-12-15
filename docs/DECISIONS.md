@@ -17066,6 +17066,33 @@ Alternatives. Selecting the first event unconditionally loses the controller's
 choice. A separately keyed registry needs additional keys and cleanup on every
 stack exit. Independent slot defaults can violate a joint requirement.
 
+## #327 FP-190 and #329 FP-191 — Live keyword action boundaries
+
+REQ-DSL-014, REQ-DSL-015, CR-045. The v1 action registry runs behold, clash,
+heal, learn and time travel through the same choice session as the enclosing
+instruction. Healing clears marked damage without changing combat status.
+An exertion is tied to the player and permanent until that player's next
+actual untap step (CR 701.43a–c). An upkeep or a skipped untap does not
+expire it. Repeated exertions expire together. Endure uses the current
+permanent controller for the choice and Spirit (CR 701.63a).
+
+The following v1 IDs remain unavailable in ordinary two-player play. These
+IDs fail registry lookup, so a card cannot silently resolve a no-op.
+
+| ID | Reason |
+| --- | --- |
+| native.action.activate | The action macro has no ability identifier or payment proposal. Use the priority activation procedure to announce an ability and pay its costs. |
+| native.action.abandon | Requires the active scheme and Archenemy scheme deck. |
+| native.action.assemble | Requires Un-set Contraptions and sprockets. |
+| native.action.open_an_attraction | Requires an Attraction deck and the visit procedure. |
+| native.action.planeswalk | Requires Planechase planar deck state. |
+| native.action.roll_to_visit_your_attractions | Requires Attraction visit lights and visit triggers. |
+| native.action.set_in_motion | Requires Archenemy scheme deck state. |
+
+CR-045 tracks additional DSL forms. The registry does not infer a named
+discard, multi-vote ballot, object pile, exchange of arbitrary values or
+text box, or a search of a different zone from a less specific instruction.
+
 ## #334 — Live player effects with an unlocked affected set
 
 Decision. For an explicit `lockAffectedSet: false` on a PLAYER part, the

@@ -572,7 +572,10 @@ fn put_on_top_or_bottom<H: EffectHost>(
         return Ok(());
     }
     let decider = first_player(host, ctx, player)?.unwrap_or(ctx.controller);
-    let n = ids.len();
+    let (min, max) = match spec {
+        Some(s) => spec_bounds(host, ctx, s, ids.len())?,
+        None => (0, ids.len()),
+    };
     let bottom = choose_objects(
         host,
         choices,
@@ -581,8 +584,8 @@ fn put_on_top_or_bottom<H: EffectHost>(
             spec,
             default_chooser: decider,
             candidates: ids.clone(),
-            min: 0,
-            max: n,
+            min,
+            max,
             cr: "CR 401.4",
         },
     )?;

@@ -1091,12 +1091,11 @@ fn expand_surveil(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
             transformed: None,
             choice: Some(choose_objects(p.clone(), looked(), literal(0), literal(n))),
         },
-        // GAP: PUT_ON_TOP_OR_BOTTOM also offers the bottom; CR 701.25a puts the rest on top
-        // in any order.
+        // CR 701.25a. No cards may be put on the bottom.
         Instruction::PutOnTopOrBottom {
             objects: looked(),
-            player: p,
-            choice: None,
+            player: p.clone(),
+            choice: Some(choose_objects(p, looked(), literal(0), literal(0))),
         },
     ])
 }
@@ -1586,15 +1585,61 @@ fn expand_endure(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> 
     let n = count_n(a)?;
     let objects = objects_or_self(a)?;
     let spirit = inline_creature(&["white"], &["Spirit"], literal(n), literal(n), a)?;
-    Ok(vec![choose_one(
-        controller(),
+    // CR 701.63a. Resolve control per permanent, not from the spell or
+    // trigger. Use the same bound player for the choice and the token.
+    let id = "$endureObject";
+    let player = "$endurePlayer";
+    let chooser = PlayerSelectorAST::Ref(bound(player));
+    let controlled = filter(
+        &[Zone::Battlefield],
+        PredicateAST::And(vec![
+            PredicateAST::SameAs {
+                reference: bound(id),
+            },
+            PredicateAST::ControlledBy {
+                player: chooser.clone(),
+            },
+        ]),
+    );
+    let choice = choose_one(
+        chooser.clone(),
         vec![
             (
                 "counters",
-                vec![put_counters(objects, PLUS_ONE, literal(n))],
+                vec![put_counters(
+                    ObjectSelectorAST::Ref(bound(id)),
+                    PLUS_ONE,
+                    literal(n),
+                )],
             ),
-            ("spirit", vec![create_one(spirit)]),
+            (
+                "spirit",
+                vec![Instruction::CreateToken {
+                    token: spirit,
+                    count: literal(1),
+                    modifiers: None,
+                    controller: Some(chooser),
+                }],
+            ),
         ],
+    );
+    let test = Instruction::If {
+        cond: compare(
+            Cmp::Gt,
+            ValueExpressionAST::Count(Box::new(controlled)),
+            literal(0),
+        ),
+        then: vec![choice],
+        otherwise: None,
+    };
+    Ok(vec![for_each(
+        objects,
+        id,
+        vec![Instruction::ForEach {
+            iterator: EventSubject::Players(fineprint_dsl::expr::PlayerGroup::AllPlayers),
+            bind: Some(player.into()),
+            body: vec![test],
+        }],
     )])
 }
 
@@ -2022,42 +2067,60 @@ fn expand_forage(_a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
     );
     let food = filter(
         &[Zone::Battlefield],
-        PredicateAST::HasSubtype {
-            value: WordRef::Name("Food".to_owned()),
-        },
+        PredicateAST::And(vec![
+            PredicateAST::HasSubtype {
+                value: WordRef::Name("Food".to_owned()),
+            },
+            PredicateAST::ControlledBy {
+                player: controller(),
+            },
+        ]),
     );
-    Ok(vec![choose_one(
+    let count = |objects: ObjectSelectorAST| ValueExpressionAST::Count(Box::new(objects));
+    let can_exile = compare(Cmp::Ge, count(graveyard.clone()), literal(3));
+    let can_sacrifice = compare(Cmp::Gt, count(food.clone()), literal(0));
+    let exile = Instruction::Move {
+        objects: graveyard.clone(),
+        to_zone: Zone::Exile,
+        position: None,
+        face_down: None,
+        tapped: None,
+        under_control_of: None,
+        transformed: None,
+        choice: Some(choose_objects(
+            controller(),
+            graveyard,
+            literal(3),
+            literal(3),
+        )),
+    };
+    let sacrifice = Instruction::Sacrifice {
+        player: controller(),
+        selector: food,
+        count: literal(1),
+        choice: None,
+    };
+    // CR 701.61a. Never clamp a three-card payment down to one or two.
+    let both = choose_one(
         controller(),
         vec![
-            (
-                "exile",
-                vec![Instruction::Move {
-                    objects: graveyard.clone(),
-                    to_zone: Zone::Exile,
-                    position: None,
-                    face_down: None,
-                    tapped: None,
-                    under_control_of: None,
-                    transformed: None,
-                    choice: Some(choose_objects(
-                        controller(),
-                        graveyard,
-                        literal(3),
-                        literal(3),
-                    )),
-                }],
-            ),
-            (
-                "food",
-                vec![Instruction::Sacrifice {
-                    player: controller(),
-                    selector: food,
-                    count: literal(1),
-                    choice: None,
-                }],
-            ),
+            ("exile", vec![exile.clone()]),
+            ("food", vec![sacrifice.clone()]),
         ],
-    )])
+    );
+    Ok(vec![Instruction::If {
+        cond: can_exile,
+        then: vec![Instruction::If {
+            cond: can_sacrifice.clone(),
+            then: vec![both],
+            otherwise: Some(vec![exile]),
+        }],
+        otherwise: Some(vec![Instruction::If {
+            cond: can_sacrifice,
+            then: vec![sacrifice],
+            otherwise: None,
+        }]),
+    }])
 }
 
 // CR 701.55

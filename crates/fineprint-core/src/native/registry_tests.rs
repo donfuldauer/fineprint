@@ -85,6 +85,14 @@ fn req_dsl_015_builtin_holds_exactly_the_frozen_natives() {
     assert_eq!(
         r.keys().cloned().collect::<Vec<_>>(),
         vec![
+            NativeKey::new("native.action.behold", 1),
+            NativeKey::new("native.action.clash", 1),
+            NativeKey::new("native.action.heal", 1),
+            NativeKey::new("native.action.learn", 1),
+            NativeKey::new("native.action.time_travel", 1),
+            NativeKey::new("native.damage.remove_all", 1),
+            NativeKey::new("native.mana.add", 1),
+            NativeKey::new("native.permanent.unattach", 1),
             NativeKey::new(CONTROL_PLAYER_ID, 1),
             NativeKey::new("native.turn.end_combat", 1),
             NativeKey::new("native.turn.end_turn", 1),
