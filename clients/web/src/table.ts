@@ -28,6 +28,7 @@ interface Game {
   session: Integer;
   players: Integer[];
   humans: Set<Integer>;
+  streamlined?: boolean;
   seed: Integer;
   format: string;
   info: (msg: string) => void;
@@ -157,7 +158,7 @@ function board(view: View, pack: Pack, humans: Set<Integer>, format: string) {
       area.append(shelf("Graveyard", z.graveyards[id]));
     board.append(area);
     if (p === players[players.length - 2]) {
-      board.append(phaseDisplay(view));
+      board.append(phaseDisplay(view, pack));
       if (z.stack.length) board.append(row(z.stack));
     }
   }
@@ -216,6 +217,12 @@ export function play(game: Game) {
   let submissions = 0;
   const history: string[] = [];
   const autoPass = { empty: new Set<Integer>(), abilities: new Set<Integer>() };
+  const solo = game.streamlined && players.length > 1 ? viewer : null;
+  const clickTap = new Set<Integer>();
+  if (solo !== null) {
+    autoPass.empty.add(solo);
+    clickTap.add(solo);
+  }
   function passing(q: PendingChoice) {
     const kind = passWindow(q);
     if (kind === "mana") return autoPass.empty.has(q.chooser) || autoPass.abilities.has(q.chooser);
@@ -249,11 +256,20 @@ export function play(game: Game) {
       toggle.setAttribute("aria-describedby", kind + "-note");
       return el("label", "autopass", toggle, label);
     };
+    const tap = el("input");
+    tap.type = "checkbox";
+    tap.checked = clickTap.has(q.chooser);
+    tap.onchange = () => {
+      if (!tap.isConnected || stopped) return;
+      if (tap.checked) clickTap.add(q.chooser);
+      else clickTap.delete(q.chooser);
+    };
     const note = el("small", "hint", "Includes all activated abilities, even nonmana abilities.");
     note.id = "abilities-note";
     const taps = el("small", "hint", "Also passes when you can only tap for mana with basic land abilities.");
     taps.id = "empty-note";
     return el("div", "",
+      el("label", "autopass", tap, "Auto-tap on click"),
       setting("empty", "Auto-pass when I have no actions"),
       taps,
       setting("abilities", "Auto-pass when only abilities are available"),
@@ -316,7 +332,7 @@ export function play(game: Game) {
     if (mirror!.draft) return;
     const cast = proposal;
     proposal = undefined;
-    if (cast?.autoTap && cast.chooser === q.chooser)
+    if (cast?.chooser === q.chooser && (cast.autoTap || clickTap.has(q.chooser)))
       payDroppedSpell(engine, session, cast.chooser, (payment, action) =>
         mirror!.answer(payment, action, record));
   }
@@ -339,7 +355,12 @@ export function play(game: Game) {
       button("New match", leave, "primary"),
     );
   }
-  function draw(q: PendingChoice | null, over: GameOver | null, hold?: HTMLButtonElement) {
+  function draw(
+    q: PendingChoice | null,
+    over: GameOver | null,
+    hold?: HTMLButtonElement,
+    flow?: HTMLElement,
+  ) {
     const match = mirror?.draft ?? game;
     const view = match.engine.getPlayerView(match.session, viewer ?? "SPECTATOR");
     clearView();
@@ -347,6 +368,7 @@ export function play(game: Game) {
     const rail = el("aside", "rail");
     const mat = board(view, pack, humans, format);
     if (over) rail.append(finish(over, view.stateHash));
+    else if (flow) rail.append(flow);
     else if (q && bot) {
       // A lone human can interrupt a run of passes even between their prompts.
       if (viewer != null && (autoPass.empty.has(viewer) || autoPass.abilities.has(viewer)))
@@ -440,6 +462,7 @@ export function play(game: Game) {
           button(
             "Concede",
             () => {
+              if (!rail.isConnected || stopped) return;
               if (window.confirm(seat(you) + ", concede this game?")) {
                 try {
                   mirror!.concede(you);
@@ -464,7 +487,7 @@ export function play(game: Game) {
         button(
           "End match",
           () => {
-            if (window.confirm("Leave this table?")) leave();
+            if (rail.isConnected && !stopped && window.confirm("Leave this table?")) leave();
           },
           "quiet",
         ),
@@ -474,6 +497,70 @@ export function play(game: Game) {
     app.append(mat, rail);
   }
   let timer = 0;
+
+  // REQ-API-005. Keep one interruptible panel while alternating real bot
+  // decisions and ordinary recorded passes for the single human seat.
+  function advance(first: PendingChoice, you: Integer) {
+    const hold = holdButton(you);
+    const progress = el("p", "hint", "Advancing to your next decision…");
+    const startedAt = submissions;
+    let request: PendingChoice | null = first;
+    let waiting = false;
+    const pause = button("Pause", () => {
+      if (stopped || !pause.isConnected) return;
+      window.clearTimeout(timer);
+      waiting = !waiting;
+      pause.textContent = waiting ? "Resume" : "Pause";
+      if (waiting) {
+        progress.textContent = "Play paused";
+        clearCardPreview();
+        app.querySelector(".mat")?.replaceWith(
+          board(engine.getPlayerView(session, you), pack, humans, format),
+        );
+      } else schedule();
+    });
+    const panel = el("section", "flow-status",
+      el("div", "eyebrow", "Streamlined play"),
+      progress,
+      el("div", "row", hold, pause),
+    );
+    draw(first, null, hold, panel);
+
+    function accepted(step: StepResult, choice: PendingChoice) {
+      record(step, choice);
+      request = step.gameOver ? null : step.pending;
+    }
+    function schedule() {
+      progress.textContent = "Advancing play · " + (submissions - startedAt) + " decisions";
+      timer = window.setTimeout(batch, 40);
+    }
+    function batch() {
+      if (stopped || waiting || !panel.isConnected) return;
+      try {
+        const start = performance.now();
+        for (let i = 0; i < 4; i++) {
+          if (!request || mirror!.draft ||
+              (humans.has(request.chooser) && !passing(request))) break;
+          if (submissions >= 100_000)
+            throw new Error("The 100,000 decision safety limit was reached.");
+          if (request.chooser === you) mirror!.answer(request, "passPriority", accepted);
+          else accepted(mirror!.botStep(), request);
+          if (performance.now() - start >= 40) break;
+        }
+        if (request && !mirror!.draft && (!humans.has(request.chooser) || passing(request)))
+          schedule();
+        else render();
+      } catch (err) {
+        holdPriority(you);
+        paused = !!request && !humans.has(request.chooser);
+        render();
+        error.textContent = String(err);
+      }
+    }
+    // Give the player a chance to hold before the first automatic pass.
+    timer = window.setTimeout(batch, 350);
+  }
+
   function render() {
     window.clearTimeout(timer);
     if (stopped) return;
@@ -486,6 +573,12 @@ export function play(game: Game) {
         proposal = undefined;
       if (!over && !q)
         throw new Error("The engine returned no decision or outcome.");
+      if (!over && q && !mirror?.draft && !paused && solo !== null && viewer === solo &&
+          (autoPass.empty.has(solo) || autoPass.abilities.has(solo)) &&
+          (!humans.has(q.chooser) || passing(q))) {
+        advance(q, solo);
+        return;
+      }
       // REQ-API-005. Submit an ordinary recorded pass without revealing
       // another hand or asking for a private handoff just to pass.
       if (!over && !mirror?.draft && q && humans.has(q.chooser) && passing(q)) {

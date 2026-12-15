@@ -17,24 +17,28 @@ npm run preview
 
 Choose a format and assign each seat to a human or bot. The engine supplies the format names and player counts. The synthetic decks do not use an external ban list. A single human sees their own hand. Games with multiple humans pause behind a handoff screen whenever the chooser changes. Pass the device before pressing **Show my hand**. Bot-only matches show a spectator view and run at high speed by default. Use **Watch turns** to slow playback. All bot seats share one seeded decision stream. The engine’s demo policy prioritizes playing lands, casting spells and attacking. It receives the match seed and uses its bitwise complement for choices, matching the demo deck sweep.
 
+With one human against bots, **Streamlined play** starts enabled. It passes priority when your only options are passing or basic mana taps, and handles ordinary spell payments after you make your choices. Turn it off at setup to start with manual priority and payment. Shared-device matches start with both preferences off for everyone.
+
 ### Playing at the table
 
 - Hover over a card or focus it with Tab for a preview. Click its **ⓘ**, right-click or press **I** while focused for full details.
 - At priority, tap a highlighted card to take its action. Play a land by tapping it in hand or dragging it onto your own battlefield. Tap a land on the battlefield to activate its offered ability. When several actions are available, choose one in the picker.
-- Drag a highlighted spell onto your own battlefield to request automatic mana payment. Choose any required modes and targets as usual. Once you finish those choices, the game can use your mana pool and tap sources to pay immediately. If there is no safe automatic payment, the payment panel stays open. Click or tap the spell instead to choose mana sources yourself.
+- Drag a highlighted spell onto your own battlefield to request automatic mana payment. Choose any required modes and targets as usual. Once you finish those choices, the game can use your mana pool and tap sources to pay immediately. If there is no safe automatic payment, the payment panel stays open. To select sources yourself, uncheck **Auto-tap on click** and click or tap the spell instead.
 - Tap a highlighted player or card to select it as a target, then use **Confirm targets**. During payment, tap highlighted mana sources in order and choose **Pay selected**, or use **Auto-pay** when offered. The decision panel shows the same selections.
+- During combat, click an eligible attacker or blocker to select its assignment. If several assignments are possible, choose from the picker or use the panel. Check your selections and press **Declare attackers** or **Declare blockers** to commit.
 - Press **Space** to pass priority with the page focused. Press **Escape** to dismiss a preview or dialog, or to cancel a pending cast announcement. All decisions remain available in the panel.
 
 When casting from priority, use **Cancel cast** while choosing modes, costs, targets or how to divide an effect. This returns you to the same priority decision. At payment, **Cancel** is available only when the engine allows it. Spells already cast cannot be taken back.
 
-### Priority preferences
+### Match preferences
 
-Each human starts with manual priority. The two independent settings in the decision panel apply only to your seat for this match.
+These settings apply to your seat for this match.
 
+- **Auto-tap on click** requests automatic mana payment for spells you start by click, tap, keyboard or the decision panel. You can change this setting while choosing targets without losing your selections. Dropping a spell always requests automatic payment.
 - **Auto-pass when I have no actions** skips pauses when you can only pass or tap for basic mana. Other activated abilities still pause the game unless you also enable the next setting.
 - **Auto-pass when only abilities are available** skips windows with at least one activated ability and no other action besides passing. This includes **all activated abilities**, even nonmana abilities.
 
-Enable both to cover both situations. The game still stops for lands you can play, spells you can cast, special actions and all other decisions. Uncheck either setting individually, or press **Hold priority** during automatic play to turn both off for the indicated seat. On a private passing screen, this returns to handoff before the player sees their cards.
+The game still stops for lands you can play, spells you can cast, special actions and other decisions. During streamlined play, **Pause** stops automatic passes and bots until you press **Resume**. Press **Hold priority** to clear both auto-pass settings for the indicated seat. This leaves your payment preference unchanged. On a private passing screen, holding priority returns to handoff before the player sees their cards.
 
 This is a trusted local table. Redaction protects what appears on screen. Anyone with developer access to the host device can inspect the engine's memory. The match log keeps the most recent 80 entries on screen and uses generic labels for private decisions. The final result includes the state hash.
 
