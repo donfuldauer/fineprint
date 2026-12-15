@@ -2779,3 +2779,97 @@ fn basic_land_type_adds_once_and_ability_loss_is_limited_to_basic_type_sets() {
         );
     }
 }
+
+/// REQ-LAYER-001, REQ-LAYER-005: isolated reads retain counters, order,
+/// keyword CDAs and error behavior. A nonliteral P/T sees every known base.
+#[test]
+fn req_layer_005_local_reads_match_the_board_and_preserve_cda_views() {
+    struct ViewEnv(Env);
+    impl LayerEnvironment for ViewEnv {
+        fn objects(&self) -> Vec<ObjectId> {
+            // Duplicate entry, unknown id and an unlisted but addressable id.
+            vec![o(3), o(2), o(2)]
+        }
+        fn base(&self, id: ObjectId) -> Option<ObjectBase> {
+            self.0.base(id)
+        }
+        fn counters(&self, id: ObjectId) -> BTreeMap<String, i64> {
+            self.0.counters(id)
+        }
+        fn counter_timestamp(&self, id: ObjectId, kind: &str) -> Option<Timestamp> {
+            self.0.counter_timestamp(id, kind)
+        }
+        fn matches(&self, s: &ObjectSelectorAST, ctx: &MatchContext<'_>) -> bool {
+            self.0.matches(s, ctx)
+        }
+        fn eval_value_with_view(
+            &self,
+            _: &ValueExpressionAST,
+            id: ObjectId,
+            view: &EvaluatedView<'_>,
+        ) -> Option<i64> {
+            assert_eq!(id, o(1));
+            assert_eq!(view.objects(), vec![o(1), o(2)]);
+            Some(view.get(o(2))?.characteristics.abilities.len() as i64)
+        }
+    }
+
+    let mut first = creature("test.isolated", 2, 3);
+    first.abilities.push(keyword("DEVOID", "color"));
+    let mut env = ViewEnv(
+        Env::default()
+            .with(o(1), first)
+            .with(o(2), creature("test.other", 1, 1))
+            .counter(o(2), "flying", 1, 1)
+            .counter(o(1), "reach", 1, 2)
+            .counter(o(1), "+1/+1", 2, 3),
+    );
+    let empty = ContinuousEffects::new();
+    assert_eq!(
+        evaluate_all(&empty, &env),
+        Err(LayerError::UnknownObject(o(3)))
+    );
+    assert_eq!(
+        evaluate_with_order(&empty, &env, o(3)),
+        Err(LayerError::UnknownObject(o(3)))
+    );
+    let compare = |env: &ViewEnv, effects: &ContinuousEffects| {
+        let id = o(1);
+        let universe = super::board::universe_for(env, id).unwrap();
+        let (expected, steps) = super::board::run_board(effects, env, universe, Layer::ALL)
+            .remove(&id)
+            .unwrap();
+        let (actual, order) = evaluate_with_order(effects, env, id).unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(order.steps, steps);
+    };
+    compare(&env, &empty);
+    let base = env.0.bases.get_mut(&o(1)).unwrap();
+    base.on_battlefield = false;
+    compare(&env, &empty);
+    env.0
+        .bases
+        .get_mut(&o(1))
+        .unwrap()
+        .characteristics
+        .toughness = Some(ValueExpressionAST::Memory("test.other_abilities".into()));
+    compare(&env, &empty);
+    assert_eq!(
+        pt(&evaluate(&empty, &env, o(1)).unwrap().characteristics),
+        Some((4, 3))
+    );
+    let effects = registry(vec![(
+        1,
+        eff(
+            Layer::L6,
+            4,
+            objects([o(2)]),
+            LayerModification::RemoveAllAbilities,
+        ),
+    )]);
+    compare(&env, &effects);
+    assert_eq!(
+        pt(&evaluate(&effects, &env, o(1)).unwrap().characteristics),
+        Some((4, 2))
+    );
+}

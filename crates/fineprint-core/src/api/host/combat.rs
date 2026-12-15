@@ -30,7 +30,7 @@ use crate::interp::{EvalContext, resolve_players, select_objects};
 use crate::keywords::{KeywordFacts, KeywordRegistry};
 use crate::layers::{
     EffectOrigin, Evaluated, PlayerAffected, PostLayerEnvironment, RuleEffect, RuleEntry, RuleSet,
-    build_rule_set, evaluate, literal_of,
+    build_rule_set, evaluate, evaluate_all, literal_of,
 };
 use crate::permanent::{AttackState as Attacking, AttackTarget};
 use crate::sba::SbaEnvironment;
@@ -137,8 +137,29 @@ impl World {
                 .map_err(|e| failure(format!("resolved rule: {e:?}")))?;
         }
         let mut registry = None;
+        let board = Board::of(self);
+        let env = GameEnvironment::new(&self.game, &board);
+        let layers = self.game.effects();
+        // REQ-LAYER-005: share a single pass for effects across permanents.
+        // With no effects the single-object path avoids walking every library.
+        // A missing base can fail a whole pass, but only that object should
+        // be skipped. An unlisted permanent may still have a valid base.
+        let mut evaluated = (!layers.is_empty())
+            .then(|| evaluate_all(layers, &env).ok())
+            .flatten();
         for id in self.permanents.ids() {
-            let Some(card) = self.combat_object(id) else {
+            if self
+                .permanents
+                .get(id)
+                .is_none_or(|p| p.status().phased_out)
+            {
+                continue;
+            }
+            let Some(card) = evaluated
+                .as_mut()
+                .and_then(|m| m.remove(&id))
+                .or_else(|| evaluate(layers, &env, id).ok())
+            else {
                 continue;
             };
             let Some(controller) = card.controller else {
@@ -1885,6 +1906,31 @@ mod tests {
         let rules = w.live_rules().expect("pass B");
         assert_eq!(rules.land_plays_allowed(P1), 3);
         assert_eq!(rules.land_plays_allowed(P2), 2);
+        // REQ-LAYER-005: with a live layer-2 controller change, read the
+        // shared board and rebuild from scratch when the source phases out.
+        let timestamp = w.game.stamp_resolved_effect().unwrap();
+        w.game
+            .register_effect(
+                crate::layers::ContinuousEffect {
+                    source: None,
+                    controller: P2,
+                    timestamp,
+                    layer: fineprint_dsl::ability::Layer::L2,
+                    is_cda: false,
+                    origin: EffectOrigin::Resolved,
+                    affected: crate::layers::Affected::Objects(BTreeSet::from([a])),
+                    modification: crate::layers::LayerModification::SetController(P2),
+                },
+                None,
+            )
+            .unwrap();
+        let rules = w.live_rules().expect("changed controller");
+        assert_eq!(rules.land_plays_allowed(P1), 2);
+        assert_eq!(rules.land_plays_allowed(P2), 3);
+        w.permanents.set_phased_out(a, true).unwrap();
+        let rules = w.live_rules().expect("phase out");
+        assert_eq!(rules.land_plays_allowed(P1), 1);
+        assert_eq!(rules.land_plays_allowed(P2), 1);
     }
 
     #[test]

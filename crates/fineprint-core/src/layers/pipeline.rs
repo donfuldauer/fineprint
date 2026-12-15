@@ -511,8 +511,24 @@ pub fn evaluate_with_order(
     env: &dyn LayerEnvironment,
     id: ObjectId,
 ) -> Result<(Evaluated, OrderRecord), LayerError> {
-    // REQ-LAYER-001: one layer-major board pass over the universe of `id`.
-    let universe = universe_for(env, id)?;
+    // REQ-LAYER-005: counters, intrinsic mana and built-in keyword CDAs are
+    // local. A nonliteral P/T can read the whole post-layer-6 view, even
+    // without registered effects. Keep the same layer and order machinery.
+    let universe = if effects.is_empty() {
+        let base = env.base(id).ok_or(LayerError::UnknownObject(id))?;
+        let c = &base.characteristics;
+        if c.power
+            .iter()
+            .chain(&c.toughness)
+            .all(|v| literal_of(v).is_some())
+        {
+            vec![(id, base)]
+        } else {
+            universe_for(env, id)?
+        }
+    } else {
+        universe_for(env, id)?
+    };
     let mut board = run_board(effects, env, universe, Layer::ALL);
     let (evaluated, steps) = board.remove(&id).ok_or(LayerError::UnknownObject(id))?;
     Ok((evaluated, OrderRecord { object: id, steps }))
