@@ -224,3 +224,114 @@ impl World {
         Ok(changed)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::host::host_tests::{with_choices, world};
+    use crate::api::test_support::{P1, P2, defs};
+    use crate::choice::{ChoiceSession, Status};
+    use crate::format::{CardCatalog, CardFacts, DeckSubmission, ext_unset};
+    use fineprint_dsl::card::LayoutBehavior;
+    use serde_json::json;
+
+    fn ride(n: usize) -> CardDefinitionDSL {
+        let mut d = defs().remove(0);
+        d.layout = LayoutBehavior::Attraction;
+        let f = &mut d.faces[0];
+        f.name = format!("Synthetic wheel {n}");
+        f.card_types = vec!["Artifact".into()];
+        f.subtypes = vec!["Attraction".into()];
+        f.abilities=(1..=6).map(|n|serde_json::from_value(json!({"kind":"TRIGGERED","abilityId":format!("light{n}"),"trigger":{"mode":"EVENT","event":{"kind":"ROLLED_DIE","subject":{"ref":"SELF"},"filters":{"variant":format!("VISIT_{n}")}}},"effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]})).unwrap()).collect();
+        d
+    }
+    struct Cards;
+    impl CardCatalog for Cards {
+        fn card_facts(&self, _: &str) -> Option<CardFacts> {
+            None
+        }
+    }
+    #[test]
+    fn req_obj_002_deck_policy() {
+        struct Catalog(BTreeMap<String, CardDefinitionDSL>);
+        impl CardCatalog for Catalog {
+            fn card_facts(&self, id: &str) -> Option<CardFacts> {
+                Cards.card_facts(id)
+            }
+            fn definition(&self, id: &str) -> Option<&CardDefinitionDSL> {
+                self.0.get(id)
+            }
+        }
+        let catalog = Catalog((0..10).map(|i| (i.to_string(), ride(i))).collect());
+        let mut deck = DeckSubmission {
+            main: vec![],
+            sideboard: vec![],
+            command_zone: catalog.0.keys().cloned().collect(),
+        };
+        assert!(ext_unset::validate(&deck, &catalog).is_ok());
+        deck.command_zone.pop();
+        assert!(ext_unset::validate(&deck, &catalog).is_err());
+        deck.command_zone.push("1".into());
+        assert!(ext_unset::validate(&deck, &catalog).is_err());
+        assert!(!enabled(&crate::format::multiplayer()));
+    }
+    #[test]
+    fn req_obj_002_visit_and_junkyard() {
+        let (mut w, _) = world(1, 0);
+        w.format = Arc::new(ext_unset::preset());
+        let card = w.game.issue_card_id().unwrap();
+        Arc::make_mut(&mut w.defs).insert(card, ride(1));
+        w.play.variants.decks.insert(P1, vec![card]);
+        with_choices(w, |w, c| {
+            w.open_supplement(c, P1, false).unwrap();
+            let id = w.zones.object_of_card(card).unwrap();
+            assert!(w.permanents.get(id).is_some());
+            w.visit_roll(P2).unwrap();
+            assert!(w.play.waiting.is_empty());
+            w.visit_roll(P1).unwrap();
+            assert_eq!(w.play.waiting.len(), 1);
+            w.move_card(id, ZoneKind::Graveyard, None, ZoneChangeCause::Other)
+                .unwrap();
+            assert!(
+                w.zones
+                    .contents(ZoneId::Command)
+                    .contains(&w.zones.object_of_card(card).unwrap())
+            );
+            w.open_supplement(c, P1, false).unwrap();
+            assert!(w.artifacts(P1, "Attraction").is_empty());
+        });
+    }
+    #[test]
+    fn req_sba_001_sector_order() {
+        let (mut w, id) = world(1, 0);
+        w.format = Arc::new(ext_unset::preset());
+        let p2 = w.zones.contents(ZoneId::Library(P2))[0];
+        let mut d = ride(0);
+        d.layout = LayoutBehavior::Normal;
+        let f = &mut d.faces[0];
+        f.card_types = vec!["Creature".into()];
+        f.subtypes.clear();
+        f.abilities.clear();
+        Arc::make_mut(&mut w.defs).insert(w.zones.object(p2).unwrap().card, d.clone());
+        d.faces[0].abilities.push(serde_json::from_value(json!({"kind":"KEYWORD","keyword":"SPACE_SCULPTOR","abilityId":"sector","params":{}})).unwrap());
+        Arc::make_mut(&mut w.defs).insert(w.zones.object(id).unwrap().card, d);
+        let p2 = w
+            .move_card(p2, ZoneKind::Battlefield, Some(P2), ZoneChangeCause::Other)
+            .unwrap();
+        let mut session =
+            ChoiceSession::start(w, |w: &mut World, c: &mut ChoiceContext<'_>| w.unset_sba(c))
+                .unwrap();
+        for p in [P2, P1] {
+            let request = session.pending().unwrap();
+            assert_eq!(request.chooser, p);
+            session.submit_default(request.request_id).unwrap();
+        }
+        let Status::Done { state, .. } = session.status() else {
+            panic!("extra choice")
+        };
+        assert_eq!(
+            state.permanents.get(p2).unwrap().designation("sector"),
+            Some(&DesignationValue::Text("alpha".into()))
+        );
+    }
+}

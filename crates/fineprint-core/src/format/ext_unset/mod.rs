@@ -59,7 +59,7 @@ fn uses_extension(v: &serde_json::Value) -> bool {
 }
 
 // CR 718.2a. Count supplementary cards separately from the main deck.
-pub(super) fn validate(d: &DeckSubmission, cat: &dyn CardCatalog) -> Result<(), DeckIssueCode> {
+pub(crate) fn validate(d: &DeckSubmission, cat: &dyn CardCatalog) -> Result<(), DeckIssueCode> {
     let invalid = DeckIssueCode::InvalidFormatConfig;
     if d.command_zone.len() > 4096 {
         return Err(invalid);
