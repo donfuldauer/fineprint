@@ -554,6 +554,44 @@ fn req_cast_003_may_choose_answer_order_kept_without_division() {
 // Division (CR 115.7f, 601.2d)
 // ---------------------------------------------------------------------------------------------
 
+/// REQ-CAST-003: even without division, optional slots retain the announced counts.
+#[test]
+fn req_cast_003_copy_keeps_variable_target_counts() {
+    let host = Host::new(
+        view(StackObjectKind::Spell, vec![vec![to(10)], vec![]]),
+        vec![spec(0, 2, vec![to(11), to(12)]), spec(0, 2, vec![to(13)])],
+    );
+    let mut s = copy_session(&host, copy_req(NewTargets::MayChoose));
+    let r = s.pending().expect("pending");
+    let id = r.request_id;
+    let (slots, _) = targets_of(r);
+    assert_eq!((slots[0].min, slots[0].max), (1, 1));
+    assert_eq!((slots[1].min, slots[1].max), (0, 0));
+    for bad in [
+        vec![vec![], vec![]],
+        vec![vec![to(11), to(12)], vec![]],
+        vec![vec![], vec![to(13)]],
+        vec![vec![to(99)], vec![]],
+    ] {
+        s.submit(id, select(bad)).expect_err("invalid replacement");
+        assert_eq!(s.state_hash(), host.state_hash());
+        assert_eq!(s.pending().unwrap().request_id, id);
+    }
+    for target in [to(10), to(11)] {
+        let answer = vec![vec![target], vec![]];
+        let run = || {
+            copy_done(
+                &host,
+                copy_req(NewTargets::MayChoose),
+                &[select(answer.clone())],
+            )
+        };
+        let (first, out) = run();
+        assert_eq!(copied(&out).1.targets, answer);
+        assert_eq!(first.state_hash(), run().0.state_hash());
+    }
+}
+
 fn division_host() -> Host {
     Host::new(
         with_division(
