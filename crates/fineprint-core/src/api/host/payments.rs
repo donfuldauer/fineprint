@@ -972,19 +972,19 @@ mod keyword_tests {
     use crate::resolve::ResolveState;
     use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
     use fineprint_dsl::effect::Instruction;
-    fn setup(name: &str) -> (World, ObjectId) {
+    fn setup(keyword_id: &str) -> (World, ObjectId) {
         let (mut w, id) = super::super::host_tests::world(2, 0);
         let card = w.zones.object(id).unwrap().card;
         let f = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
-        let mut keyword = KeywordInstanceAST::new(AbilityBase::new("a0"), name);
+        let mut keyword = KeywordInstanceAST::new(AbilityBase::new("a0"), keyword_id);
         let mut params = BTreeMap::from([(
             "cost".into(),
             serde_json::json!([{"cost":"PAY_MANA","mana":"{1}"}]),
         )]);
-        if name == "IMPENDING" {
+        if keyword_id == "IMPENDING" {
             params.insert("n".into(), serde_json::json!(2));
         }
-        if name == "GIFT" {
+        if keyword_id == "GIFT" {
             params = BTreeMap::from([("kind".into(), serde_json::json!("CARD"))]);
             f.card_types = vec!["Instant".into()];
         }

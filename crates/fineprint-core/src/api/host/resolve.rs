@@ -488,14 +488,14 @@ impl World {
     }
     pub(super) fn expire_cost_layers(&mut self) {
         let mut expired = vec![];
-        for (&id, (name, effect)) in &self.play.cost_layers {
+        for (&id, (cast_mode, effect)) in &self.play.cost_layers {
             if self.zones.object(id).is_none()
-                || name == "BESTOW"
+                || cast_mode == "BESTOW"
                     && self
                         .permanents
                         .get(id)
                         .is_some_and(|p| p.attached_to().is_none())
-                || name == "IMPENDING" && self.events.markers().counter(id, "time") == 0
+                || cast_mode == "IMPENDING" && self.events.markers().counter(id, "time") == 0
             {
                 self.game.remove_effect(*effect);
                 expired.push(id);
