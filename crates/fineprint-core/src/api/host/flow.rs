@@ -102,6 +102,7 @@ impl World {
     pub(super) fn install_links(&self, ctx: &mut EvalContext) {
         let Some(source) = ctx.source else { return };
         // CR 702.95b. LINKED PAIRED follows the current partner, never LKI.
+        ctx.linked.remove(super::designation::PAIRED);
         if let Some(other) = self.paired_with(source) {
             ctx.linked.insert(
                 super::designation::PAIRED.into(),

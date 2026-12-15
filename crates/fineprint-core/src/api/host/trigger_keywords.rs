@@ -1267,6 +1267,9 @@ mod tests {
         for def in Arc::make_mut(&mut w.defs).values_mut() {
             let f = &mut def.faces[0];
             f.card_types = vec!["Creature".into()];
+            f.subtypes.clear();
+            f.power = Some(fineprint_dsl::expr::ValueExpressionAST::Literal(2));
+            f.toughness = Some(fineprint_dsl::expr::ValueExpressionAST::Literal(2));
             f.abilities.clear();
         }
         w
@@ -1375,6 +1378,49 @@ mod tests {
         assert_ne!(other, back);
         let w = resolve_pair(w, P2, vec![ChoiceResponse::Yes]);
         assert_eq!(w.paired_with(source), Some(back));
+    }
+
+    // REQ-DSL-014, CR 603.4, 603.6a, 702.95a. Both triggers are placed,
+    // but only the first to resolve may make a pair.
+    #[test]
+    fn req_dsl_014_soulbond_simultaneous_entrants() {
+        let mut w = creatures();
+        let ids = w.zones.contents(ZoneId::Library(P2))[..2].to_vec();
+        grant(&mut w, ids[0], "SOULBOND", json!(null));
+        w.execute(
+            ids.into_iter()
+                .map(|object| GameEvent::ZoneChange {
+                    object,
+                    request: MoveRequest {
+                        controller: Some(P2),
+                        ..MoveRequest::new(ZoneKind::Battlefield)
+                    },
+                    cause: ZoneChangeCause::Other,
+                })
+                .collect(),
+        )
+        .unwrap();
+        assert_eq!(w.play.waiting.len(), 2);
+        let source = w.play.waiting[0].0.source.unwrap();
+        let mut session = ChoiceSession::start(w, |w, c| {
+            w.stack_waiting(&[P1, P2], c)?;
+            assert_eq!(w.play.stack.len(), 2);
+            w.resolve_top(c)?;
+            w.resolve_top(c)
+        })
+        .unwrap();
+        let q = session.pending().unwrap();
+        assert_eq!(q.choice_type, ChoiceType::OrderSimultaneousTriggers);
+        session
+            .submit(q.request_id, q.default_on_timeout.clone())
+            .unwrap();
+        let q = session.pending().unwrap();
+        assert_eq!(q.choice_type, ChoiceType::ChooseOptionalTrigger);
+        session.submit(q.request_id, ChoiceResponse::Yes).unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("the second condition should have failed");
+        };
+        assert!(state.paired_with(source).is_some());
     }
 
     // REQ-DSL-014, CR 113.7a, 702.95e, 702.26f. Losing the keyword
