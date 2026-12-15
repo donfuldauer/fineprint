@@ -20,19 +20,23 @@ const SEATS: [PlayerId; 2] = [PlayerId::new(1), PlayerId::new(2)];
 
 fn play(
     active: PlayerId,
-    name: &str,
+    keyword_action: &str,
     params: Value,
     creatures: usize,
     mut answer: impl FnMut(&PendingChoiceRequest) -> R,
 ) -> OmniscientGameState {
-    let mut kw = KeywordInstanceAST::new(AbilityBase::new("probe"), name);
+    let mut kw = KeywordInstanceAST::new(AbilityBase::new("probe"), keyword_action);
     kw.params = serde_json::from_value(params).unwrap();
     let effect = fineprint_core::keywords::expand_action(&kw).unwrap();
     let mut card = def(GREEN_2_2);
     card.card_def_id = "test.action_probe".into();
     let face = &mut card.faces[0];
     face.mana_cost = Some(ManaCostDSL::parse("{0}").unwrap());
-    let cost = if name == "MONSTROSITY" { "{X}" } else { "{0}" };
+    let cost = if keyword_action == "MONSTROSITY" {
+        "{X}"
+    } else {
+        "{0}"
+    };
     face.abilities = vec![
         serde_json::from_value(json!({
             "kind":"ACTIVATED","abilityId":"probe",
@@ -41,7 +45,7 @@ fn play(
         .unwrap(),
     ];
 
-    if name == "MONSTROSITY" {
+    if keyword_action == "MONSTROSITY" {
         face.abilities.push(serde_json::from_value(json!({
             "kind":"TRIGGERED","abilityId":"remember_x",
             "trigger":{"mode":"EVENT","event":{"kind":"DESIGNATION_GAINED","subject":{"ref":"SELF"},"filters":{"kind":"Monstrous"}}},
@@ -57,7 +61,7 @@ fn play(
             "effect":[{"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,"params":{"mana":"{G}{G}"}}]
         })).unwrap());
     }
-    if name == "SURVEIL" {
+    if keyword_action == "SURVEIL" {
         face.abilities.push(
             serde_json::from_value(json!({
                 "kind":"TRIGGERED","abilityId":"completion",
@@ -108,7 +112,7 @@ fn play(
             | P::ChooseModes { .. }
                 if activated =>
             {
-                if name == "SURVEIL" {
+                if keyword_action == "SURVEIL" {
                     // CR 701.25d, CR 603.3. Neither the trigger nor its effect
                     // can be visible while the ordering is still pending.
                     assert_eq!(view.zones.stack.len(), 1);
@@ -161,7 +165,7 @@ fn play(
             }
         }
     }
-    panic!("activation never resolved: {name}")
+    panic!("activation never resolved: {keyword_action}")
 }
 
 /// REQ-DSL-015, CR 701.48a
