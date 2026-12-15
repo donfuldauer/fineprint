@@ -762,3 +762,21 @@ Why: trusted executed batches expose private identities and omit actions outside
 event bus. A single acting-seat stream cannot safely serve every recipient. Two
 separately maintained answer schemas can drift when the choice protocol grows.
 Consumers: RulesEngine, ReplayRecorder, native and browser bindings, player clients.
+
+## CR-031 — Negotiated shortcuts through the facade (FP-194, REQ-API-002, REQ-LOOP-001)
+
+Add `IRulesEngine::propose_shortcut(session, player, sequence: Vec<(PlayerId,
+ChoiceResponse)>) -> Result<StepResult, ApiError>`. The priority holder proposes
+a bounded sequence of concrete choices. Other seats answer the resulting
+`ShortcutResponse` through submitAction. Each proposal advances the request
+counter. Fast-forwarded answers use the ordinary validation and event path.
+
+Add a `ReplayAction::ProposeShortcut { player, sequence }` variant and an optional
+`shortcuts` list of proposals indexed by answer count to session saves. Omit the
+list for ordinary games to preserve existing bytes. The shared binding takes
+`proposeShortcut(session, player, [{player, response}, ...])` with the existing
+submitAction response schema.
+
+The loops protocol lacked a match entry point. Consumers include facade
+implementors, the replay recorder, replay codec and loaders, native and browser
+bindings, and clients matching all replay actions.
