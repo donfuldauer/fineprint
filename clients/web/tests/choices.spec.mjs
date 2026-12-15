@@ -323,3 +323,37 @@ test("Teamwork checks signed combined power before sending", async ({ page }) =>
   await expect(page.getByRole("alert")).toContainText("Invalid power");
   await expect(select).toHaveCount(0);
 });
+
+test("REQ-API-002 REQ-NFR-003 · Table controls require confirmation after combat shortcuts", async ({ page }) => {
+  await page.addScriptTag({ path: "target/control/choices.js" });
+  for (const holdBack of [true, false]) {
+    await page.evaluate(() => {
+      const target = { player: 2 };
+      const request = {
+        choiceType: "DECLARE_ATTACKERS",
+        payload: { attackers: [[1, [target]], [3, [target]]] },
+        chooser: 1, min: 0, max: 2, reason: { source: null },
+      };
+      const view = {
+        zones: { battlefield: [], stack: [], command: [], exile: [], hands: {}, graveyards: {} },
+      };
+      window.answer = null;
+      document.body.replaceChildren(Controls.decision(request, view, (a) => {
+        window.answer = a;
+      }));
+    });
+    await page.getByRole("button", { name: "Attack all" }).click();
+    expect(await page.evaluate(() => window.answer)).toBeNull();
+    if (holdBack) {
+      await page.getByRole("button", { name: "Hold back all" }).click();
+      expect(await page.evaluate(() => window.answer)).toBeNull();
+    }
+    await page.getByRole("button", { name: "Declare attackers" }).click();
+    const answer = await page.evaluate(() =>
+      JSON.stringify(window.answer, (_, v) => typeof v === "bigint" ? Number(v) : v),
+    );
+    expect(JSON.parse(answer)).toEqual({
+      submitAttackers: { attacks: holdBack ? [] : [[1, { player: 2 }], [3, { player: 2 }]] },
+    });
+  }
+});

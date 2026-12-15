@@ -518,3 +518,125 @@ test("REQ-NET-003 REQ-API-002 · auto-pass belongs to one private seat", async (
   await expect(option).toBeChecked();
   await expect(page.getByRole("button", { name: /^Play Red Source/ }).first()).toBeVisible();
 });
+
+const inHand = (page, name) => page.locator(".hand .card").filter({ hasText: name });
+const myLands = (page) => page.locator(".side.mine > .battlefield .card").filter({ hasText: "Red Source" });
+
+async function firstMain(page) {
+  await lobby(page);
+  await start(page);
+  await page.getByRole("button", { name: "Keep hand" }).click();
+  await page.getByRole("button", { name: "Pass priority" }).click();
+  await expect(page.locator(".decision [data-direct=play]").first()).toBeVisible();
+}
+
+test("REQ-API-002 REQ-NFR-003 · Table controls drop a land only on its owner's battlefield", async ({ page }) => {
+  await firstMain(page);
+  const lands = inHand(page, "Red Source");
+  const land = lands.first();
+  const field = page.locator(".side.mine > .battlefield");
+  const id = await land.getAttribute("data-object");
+  expect(id).toMatch(/^OBJ_\d+$/);
+  const count = await lands.count();
+  await land.dragTo(page.locator('.side[data-seat="PLAYER_2"]'));
+  await expect(lands).toHaveCount(count);
+  await expect(myLands(page)).toHaveCount(0);
+  await expect(page.locator(".drag-over, .dragging")).toHaveCount(0);
+
+  await land.dragTo(field);
+  await expect(myLands(page)).toHaveAttribute("data-object", id);
+  await expect(lands).toHaveCount(count - 1);
+  await expect(page.locator(".drag-over, .dragging")).toHaveCount(0);
+  // After using the land play, the other land is inspectable only.
+  await expect(land).not.toHaveClass(/\bplayable\b/);
+  await land.click();
+  await expect(page.locator("dialog.inspect")).toContainText("Red Source");
+  await page.keyboard.press("Escape");
+  await expect(myLands(page)).toHaveCount(1);
+  await expect(lands).toHaveCount(count - 1);
+});
+
+test("REQ-CAST-001 REQ-API-002 · Table controls synchronize targeting, cancellation and mana", async ({ page }) => {
+  await firstMain(page);
+  await inHand(page, "Red Source").first().click();
+  const spell = inHand(page, "Heat Arc");
+  const opponent = page.locator('.hud[data-player="PLAYER_2"]');
+  const form = page.locator(".decision");
+  const button = (name) => form.getByRole("button", { name });
+  const target = form.locator('[data-direct="target"][data-player="PLAYER_2"]');
+  await expect(spell).toHaveClass(/\bplayable\b/);
+  await spell.hover();
+  await expect(page.locator(".card-preview")).toContainText("Heat Arc");
+  await spell.click();
+  await opponent.click();
+  await expect(target).toHaveAttribute("aria-pressed", "true");
+  await expect(opponent).toHaveClass(/\bselected\b/);
+  await target.click();
+  await expect(opponent).not.toHaveClass(/\bselected\b/);
+  await expect(target).toHaveAttribute("aria-pressed", "false");
+  await opponent.click();
+  const staleOpponent = await opponent.elementHandle();
+  await button("Cancel cast").click();
+  await expect(page.locator(".phase")).toContainText("Stack · 0");
+  await expect(spell).toHaveClass(/\bplayable\b/);
+  await spell.focus();
+  await expect(page.locator(".card-preview")).toContainText("Heat Arc");
+  await spell.press("Enter");
+  await expect(target).toHaveAttribute("aria-pressed", "false");
+  // A late click from the old decision must not select a target on the new cast.
+  await staleOpponent.evaluate((node) => node.click());
+  await expect(target).toHaveAttribute("aria-pressed", "false");
+  await opponent.click();
+  await button("Confirm targets").click();
+  const source = form.locator("[data-direct=mana]");
+  const land = myLands(page);
+  await expect(source).toHaveAttribute("aria-pressed", "false");
+  await land.click();
+  await expect(source).toHaveAttribute("aria-pressed", "true");
+  await expect(land).toHaveClass(/\bselected\b/);
+  await button("Clear sources").click();
+  await expect(land).not.toHaveClass(/\bselected\b/);
+  await expect(source).toHaveAttribute("aria-pressed", "false");
+  await land.click();
+  await button("Pay selected").click();
+  await button("Auto-pay").click();
+  await expect(page.locator(".phase")).toContainText("Stack · 1");
+  await expect(spell).toHaveCount(0);
+  await expect(land).toContainText("Tapped");
+});
+
+test("REQ-NET-003 · Table controls discard private previews before handoff", async ({ page }) => {
+  await lobby(page);
+  await seats(page).nth(1).getByRole("button", { name: "Human" }).click();
+  await start(page);
+  expect(await openSeat(page)).toBe("PLAYER_1");
+  await inHand(page, "Heat Arc").hover();
+  await expect(page.locator(".card-preview")).toContainText("Heat Arc");
+  // Submit without moving the pointer, so cleanup cannot rely on mouseleave.
+  await page.getByRole("button", { name: "Keep hand" }).evaluate((node) => node.click());
+  await expect(page.locator(".handoff")).toBeVisible();
+  await expect(page.locator(".card-preview, dialog.inspect")).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText("Heat Arc");
+  expect(await openSeat(page)).toBe("PLAYER_2");
+  await expect(page.locator(".card-preview")).toHaveCount(0);
+});
+
+test.describe("Table controls on touch screens", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("REQ-NFR-003 REQ-API-002 · tap to inspect, play and activate a land", async ({ page }) => {
+    await firstMain(page);
+    const land = inHand(page, "Red Source").first();
+    await land.locator(".inspect-icon").tap();
+    await expect(page.locator("dialog.inspect")).toContainText("Red Source");
+    await expect(myLands(page)).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await land.tap();
+    await expect(myLands(page)).toHaveCount(1);
+    await expect(page.locator(".decision [data-direct=activate]")).toBeVisible();
+    await myLands(page).tap();
+    await expect(myLands(page)).toContainText("Tapped");
+    await expect(page.locator(".decision [data-direct=activate]")).toHaveCount(0);
+    await expect(page.locator(".card-preview, dialog.inspect")).toHaveCount(0);
+  });
+});
