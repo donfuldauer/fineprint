@@ -220,3 +220,56 @@ test("REQ-NET-002 REQ-NET-003 REQ-CAST-002 · ability links respect ordered publ
   await page.setViewportSize({ width: 900, height: 720 });
   await expect(page.locator(".stack-arrow,.stack-target")).toHaveCount(0);
 });
+
+test("REQ-API-002 REQ-NET-003 · projected types occupy distinct rows without duplicating mixed cards", async ({ page }) => {
+  await loadRenderer(page, "src/board.ts", "Board");
+  await page.evaluate(() => {
+    const playerId = "PLAYER_1";
+    const players = [playerId, "PLAYER_2"].map((id) => ({
+      playerId: id, life: 20, inGame: true, handCount: 0, libraryCount: 45,
+      manaPool: [], landsPlayedThisTurn: 0, landPlaysAllowed: 1,
+    }));
+    function tile(id, name, ...cardTypes) {
+      return {
+        objectId: "OBJ_" + id, controllerId: playerId, ownerId: playerId,
+        status: { tapped: false }, counters: {},
+        evaluatedCharacteristics: { name, cardTypes, colors: [], abilities: [] },
+      };
+    }
+    const battlefield = [
+      tile(1, "Automaton", "ARTIFACT", "CREATURE"),
+      tile(2, "Mist", "ENCHANTMENT"),
+      tile(3, "Gear", "ARTIFACT"),
+      tile(4, "Spark", "PLANESWALKER"),
+      tile(5, "Contest", "BATTLE"),
+      tile(6, "White Source", "LAND"),
+      { ...tile(7, "Steel Harness", "ARTIFACT"), attachedTo: "OBJ_1" },
+      { ...tile(8, "Sun Mantle", "ENCHANTMENT"), attachedTo: "OBJ_1" },
+    ];
+    const view = {
+      players, viewerId: playerId,
+      turnInfo: { turnNumber: 3, step: "UPKEEP", activePlayerId: playerId, priorityPlayerId: playerId },
+      zones: {
+        battlefield, command: [], hands: { PLAYER_1: [], PLAYER_2: [] },
+        graveyards: { PLAYER_1: [], PLAYER_2: [] }, libraries: { PLAYER_1: {}, PLAYER_2: {} }, exile: [], stack: [],
+      },
+    };
+    document.body.append(Board.board(view, { decks: [] }, new Set([1]), "standard", []));
+  });
+  const field = page.locator(".side.mine > .battlefield");
+  await expect(field.locator(".card")).toHaveCount(8);
+  const zones = ["creatures", "enchantments", "artifacts", "planeswalkers", "battles", "lands"];
+  for (const [i, zone] of zones.entries()) {
+    const row = field.locator(`.field-zone[data-zone="${zone}"]`);
+    await expect(row.locator(`.card[data-object="OBJ_${i + 1}"]`)).toBeVisible();
+  }
+  const group = field.locator(".attachment-group");
+  await expect(group.locator('.card.attached[data-host="OBJ_1"]')).toHaveCount(2);
+  await group.locator('.card[data-object="OBJ_7"]').focus();
+  await expect(page.locator(".card-preview")).toContainText("Automaton");
+  await expect(group.locator('.card[data-object="OBJ_1"]')).toHaveClass(/\blinked\b/);
+  await group.locator('.card[data-object="OBJ_1"]').focus();
+  await expect(page.locator(".card-preview")).toContainText("Steel Harness");
+  await expect(page.locator(".card-preview")).toContainText("Sun Mantle");
+  await expect(group.locator(".card.linked")).toHaveCount(3);
+});
