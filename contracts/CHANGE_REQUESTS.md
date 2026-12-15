@@ -826,3 +826,16 @@ The scheduler lives outside the host during a turn. Resolvers need access to the
 mutable plan, and a controlled player must remain the subject of their controller's decisions.
 Consumers include the priority heartbeat, replacement bus, match facade, native registry,
 view builders and interactive clients. No new response variant or event tag is required.
+
+## CR-033 — Persistent copy status (FP-156, REQ-SBA-001, REQ-CORE-002)
+
+Requested by #210. Add ObjectMarkers lifecycle methods for spell copies, card copies,
+prepared card copies and permanent spell copy resolution. Store status by CardId, with
+prepared exemption scoped to the exile ObjectId and prepared source ObjectId. Retire on
+ceasing. Encode the extended marker block with a reserved impossible copy-link count
+(u64::MAX) before the ordinary links and ordered status collections. Preserve the old
+encoding when no status exists. Keep SbaEnvironment copy answers for legacy fixtures
+only, subordinate to authoritative engine status.
+
+Why: residency-scoped flags lose the copy on an unrelated zone change.
+Consumers: event state, copy hosts, SBA registry, deterministic hashes.
