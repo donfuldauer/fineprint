@@ -87,7 +87,8 @@ pub trait IRulesEngine {
     /// is checked on its own (R11, R12): a definition is refused if its DSL version is not
     /// supported, its `definitionHash` does not verify, or its `cardDefId` is already registered
     /// with a different hash; a refused definition changes nothing. Claims of verification or client
-    /// override origin must go through [`RulesEngine::register_card_overrides`].
+    /// override origin must go through [`RulesEngine::register_card_overrides`]. An exact
+    /// copy of an already trusted definition (including evidence) is an idempotent no-op.
     fn register_card_definitions(&mut self, defs: Vec<CardDefinitionDSL>) -> RegistrationReport;
 
     /// `validateDeck`: size, copies, sideboard, ban list, digital-only cards and the card
@@ -1005,6 +1006,13 @@ impl IRulesEngine for RulesEngine {
                 || def.source.verified_by.is_some()
                 || def.source.origin == fineprint_dsl::card::Origin::ClientOverride
             {
+                // Strict replay may resubmit a definition from this engine's registry.
+                // Compare the full definition, including provenance, and never install
+                // evidence or change the effective card through this path.
+                if self.cards.get(&id) == Some(&def) {
+                    accepted.push(id);
+                    continue;
+                }
                 rejected.push(refuse(
                     "submit client overrides and tests via registerCardOverrides".into(),
                 ));
