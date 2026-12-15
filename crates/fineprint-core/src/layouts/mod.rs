@@ -38,9 +38,12 @@
 //! [`RoomLayout`] with [`RoomQuery`] and [`RoomDoors`] (CR 709.5); [`MeldLayout`] and
 //! [`MeldedPair`] (CR 713); [`StationLayout`] and [`active_station_symbols`] (CR 722);
 //! [`PreparationLayout`], [`prepare_spell_characteristics`] and [`become_prepared`] (CR 723);
-//! [`MutateLayout`] and [`MergedPermanent`] (CR 702.140, 731). Their actions (unlocking,
-//! melding, the station ability, creating and casting a prepare copy, mutating) are not
-//! implemented.
+//! [`MutateLayout`] and [`MergedPermanent`] (CR 702.140, 731). Their actions are in
+//! [`actions`] (re-exported here): the Room unlock special action, lock and unlock effects and
+//! their triggers (CR 116.2m, 709.5c-709.5j); melding and a melded permanent leaving the
+//! battlefield (CR 701.42, 713.8); the station ability (CR 702.184); creating and casting a
+//! prepare copy (CR 723.3); mutating and a merged permanent leaving the battlefield
+//! (CR 702.140, 731.3); and the Adventure and Omen cast modes (CR 716.3, 721.3).
 //!
 //! **Out of scope here** (later work): the ATTRACTION layout, tokens (TOKEN, DFC_TOKEN),
 //! variant layouts (PLANAR, SCHEME, VANGUARD, CONSPIRACY, DUNGEON), applying face-down status
@@ -49,6 +52,7 @@
 //! effects (only the `copying_back_face` mana-value flag is modelled), level/lore counters and
 //! designations, and the layer system.
 
+pub mod actions;
 mod alternative;
 mod dfc;
 mod facedown;
@@ -71,6 +75,18 @@ mod tests_composite;
 use fineprint_dsl::card::{CardDefinitionDSL, LayoutBehavior};
 use fineprint_dsl::vocab::RulesVocabulary;
 
+pub use actions::{
+    CastMode, CastPermission, DoorChange, LeaveZone, LeavingCard, MeldCard, MeldLeave, MeldRefusal,
+    MergedLeave, MutateError, MutateResolution, MutateTarget, OrderRule, PrepareCastError,
+    PrepareCopyState, SpellDestination, StackExit, StationActivation, StationCreature,
+    StationError, StationView, UNLOCK_LEFT, UNLOCK_RIGHT, UnlockError, UnlockTiming, UnlockTrigger,
+    can_cast_prepare_copy, can_meld, can_target_for_mutate, can_unlock, cast_choice,
+    cast_from_card_allowed, cast_modes, copy_survives, create_prepare_copy, entry_unlock_triggers,
+    first_mutation, leaves_as_components, lock_half, meld, melded_leaves, mutate_merge,
+    mutate_resolution, mutates_trigger, parse_unlock_kind, prepared_after_cast,
+    prepared_after_unprepare, spell_destination, station_activate, station_view, unlock_cost,
+    unlock_half, unlock_kind, unlock_triggers, unlockable_halves,
+};
 pub use alternative::{AdventurerLayout, OmenLayout, PrototypeLayout};
 pub use dfc::{DfcModalLayout, DfcNonmodalLayout};
 pub use facedown::{FaceDownCause, FaceDownProfile, must_reveal_on_leave};

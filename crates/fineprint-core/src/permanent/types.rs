@@ -39,7 +39,10 @@ impl CanonicalEncode for Status {
 }
 
 /// What a permanent is attached to: a permanent or a player (REQ-ZONE-001 item 3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(deny_unknown_fields)]
 pub enum AttachTarget {
     /// Attached to the permanent with this id.
     Permanent(ObjectId),
@@ -143,6 +146,12 @@ impl CanonicalEncode for CombatState {
 /// The non-characteristic state of one permanent (REQ-ZONE-001 item 3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Permanent {
+    pub(crate) transformed: bool,
+    pub(crate) melded: bool,
+    pub(crate) hidden_parts: BTreeSet<fineprint_base::ids::CardId>,
+    // Chosen physical cards in a pending component departure. Cleared at the event boundary.
+    pub(crate) command_returns: BTreeSet<fineprint_base::ids::CardId>,
+    pub(crate) components: Vec<fineprint_base::ids::CardId>,
     pub(super) id: ObjectId,
     pub(super) controller: PlayerId,
     pub(super) status: Status,
@@ -153,10 +162,23 @@ pub struct Permanent {
 }
 
 impl Permanent {
+    // CR 731.2e: topmost component determines the merged status without a turn event.
+    pub(crate) fn sync_top_face(&mut self) {
+        self.status.face_down = self
+            .components
+            .first()
+            .is_some_and(|c| self.hidden_parts.contains(c));
+    }
+
     /// A permanent with default status and combat state, no designations and no attachment,
     /// controlled by `controller` since `turn` (CR 110.2, CR 110.5b).
     pub(super) fn new(id: ObjectId, controller: PlayerId, turn: u64) -> Permanent {
         Permanent {
+            transformed: false,
+            melded: false,
+            hidden_parts: BTreeSet::new(),
+            command_returns: BTreeSet::new(),
+            components: Vec::new(),
             id,
             controller,
             status: Status::default(),
@@ -238,5 +260,17 @@ impl CanonicalEncode for Permanent {
         self.controlled_since.encode_canonical(out);
         self.attached_to.encode_canonical(out);
         self.combat.encode_canonical(out);
+        if self.transformed || !self.components.is_empty() {
+            self.transformed.encode_canonical(out);
+            self.melded.encode_canonical(out);
+            if !self.hidden_parts.is_empty() {
+                out.extend_from_slice(&u32::MAX.to_le_bytes());
+                out.extend_from_slice(&u64::MAX.to_le_bytes());
+            }
+            self.components.encode_canonical(out);
+            if !self.hidden_parts.is_empty() {
+                self.hidden_parts.encode_canonical(out);
+            }
+        }
     }
 }

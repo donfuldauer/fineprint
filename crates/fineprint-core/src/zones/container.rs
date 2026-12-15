@@ -43,7 +43,7 @@ struct PlayerZones {
 /// **Omniscient state.** `Zones` is the omniscient engine state. [`Zones::contents`],
 /// [`Zones::object`], [`Zones::object_of_card`], [`Zones::all_object_ids`] and the canonical
 /// encoding expose hidden information: library order, hand membership and the `CardId` of
-/// face-down objects. It must stay behind the redacted per-player view and the determinized-fork
+/// face-down objects, and the retired-card set. It must stay behind the redacted per-player view and the determinized-fork
 /// boundary (REQ-CORE-004, REQ-API-004) and is never handed to a client directly.
 ///
 /// **Stack scope.** In this unit the stack holds only card-backed objects (spells, and copies
@@ -55,6 +55,8 @@ struct PlayerZones {
 /// abilities in a later stack/ability unit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Zones {
+    pub(crate) layer_change: crate::layers::LayerChange,
+    pub(crate) special_backs: BTreeMap<CardId, bool>,
     config: ZonesConfig,
     players: Arc<BTreeMap<PlayerId, PlayerZones>>,
     /// Unordered; ascending ObjectId.
@@ -71,6 +73,9 @@ pub struct Zones {
     cards: Arc<BTreeMap<CardId, ObjectId>>,
     /// Where every outside-the-game card is.
     outside_index: Arc<BTreeMap<CardId, (PlayerId, OutsidePool)>>,
+    /// Every card that ceased to exist ([`Zones::cease_to_exist`]); such a `CardId` is never
+    /// accepted again (REQ-CORE-002). Part of equality and of the canonical encoding.
+    retired: Arc<BTreeSet<CardId>>,
     /// The highest `ObjectId` raw value this container has ever issued or accepted (0 when none):
     /// the high-water mark that keeps retired ids from being issued again (REQ-CORE-002). Part
     /// of equality and of the canonical encoding.
@@ -104,6 +109,8 @@ impl Zones {
             .map(|&p| (p, PlayerZones::default()))
             .collect();
         Zones {
+            layer_change: Default::default(),
+            special_backs: BTreeMap::new(),
             config,
             players: Arc::new(players),
             battlefield: Arc::default(),
@@ -113,6 +120,7 @@ impl Zones {
             objects: Arc::default(),
             cards: Arc::default(),
             outside_index: Arc::default(),
+            retired: Arc::default(),
             max_issued: 0,
         }
     }
@@ -165,6 +173,8 @@ impl Zones {
 
     /// Removes `id` from the container of `zone` (not from the record index).
     fn detach(&mut self, id: ObjectId, zone: ZoneId) {
+        self.layer_change
+            .mark(crate::layers::Invalidation::ZoneChange);
         match zone {
             ZoneId::Library(p) | ZoneId::Hand(p) | ZoneId::Graveyard(p) => {
                 let players = Arc::make_mut(&mut self.players);
@@ -195,6 +205,8 @@ impl Zones {
 
     /// Puts `id` into the container of `zone` at `position` (ordered zones only).
     fn attach(&mut self, id: ObjectId, zone: ZoneId, position: Position) {
+        self.layer_change
+            .mark(crate::layers::Invalidation::ZoneChange);
         match zone {
             ZoneId::Library(p) | ZoneId::Hand(p) | ZoneId::Graveyard(p) => {
                 let players = Arc::make_mut(&mut self.players);
@@ -264,6 +276,7 @@ impl Zones {
     ///
     /// # Errors
     /// [`ZoneError::UnknownPlayer`] if `owner` (or the requested controller) is unknown,
+    /// [`ZoneError::CardCeased`] if `card` ceased to exist earlier in the match (REQ-CORE-002),
     /// [`ZoneError::CardAlreadyPresent`] if `card` is in a zone or pool,
     /// [`ZoneError::ControllerNotApplicable`] if a controller is requested outside the
     /// battlefield and the stack, [`ZoneError::IdExhausted`] if `ids` is exhausted,
@@ -278,6 +291,9 @@ impl Zones {
         req: MoveRequest,
     ) -> Result<ObjectId, ZoneError> {
         self.require_player(owner)?;
+        if self.retired.contains(&card) {
+            return Err(ZoneError::CardCeased(card));
+        }
         if self.card_present(card) {
             return Err(ZoneError::CardAlreadyPresent(card));
         }
@@ -318,6 +334,18 @@ impl Zones {
         self.detach(record.id, record.zone);
         Arc::make_mut(&mut self.objects).remove(&record.id);
         Arc::make_mut(&mut self.cards).remove(&record.card);
+    }
+
+    // CR 905.4a. An agenda reveal is not a zone change.
+    pub(crate) fn reveal_command(&mut self, id: ObjectId) {
+        if let Some(record) = Arc::make_mut(&mut self.objects).get_mut(&id)
+            && record.zone == ZoneId::Command
+            && record.face_down
+        {
+            record.face_down = false;
+            self.layer_change
+                .mark(crate::layers::Invalidation::ZoneChange);
+        }
     }
 
     fn record(&self, id: ObjectId) -> Result<ObjectRecord, ZoneError> {
@@ -372,6 +400,19 @@ impl Zones {
         req: MoveRequest,
     ) -> Result<Moved, ZoneError> {
         let record = self.record(id)?;
+        // CR 718.6. Enforce physical card backs even on state-based moves.
+        let req = match self.special_backs.get(&record.card) {
+            Some(false)
+                if !matches!(
+                    req.to,
+                    ZoneKind::Battlefield | ZoneKind::Exile | ZoneKind::Command
+                ) =>
+            {
+                MoveRequest::new(ZoneKind::Command)
+            }
+            Some(true) if req.to == ZoneKind::Graveyard => MoveRequest::new(ZoneKind::Command),
+            _ => req,
+        };
         let controller = self.resolve_controller(&req, record.owner)?;
         // CR 400.3: a per-player destination is the owner's zone.
         let dest = ZoneId::of(req.to, record.owner);
@@ -416,6 +457,13 @@ impl Zones {
         Ok(record.card)
     }
 
+    /// CR 731.2b: absorb a component without retiring the underlying card.
+    pub(crate) fn fold_component(&mut self, id: ObjectId) -> Result<(), ZoneError> {
+        let record = self.record(id)?;
+        self.remove_object(record);
+        Ok(())
+    }
+
     /// The object `id` ceases to exist (REQ-SBA-001, CR 704.5d, CR 704.5e, CR 111.7,
     /// CR 707.10a): it and its record are removed entirely and its card is returned. Unlike
     /// [`Zones::send_outside`], the card is put into no outside-the-game pool. This is not a
@@ -423,18 +471,22 @@ impl Zones {
     /// does that before calling).
     ///
     /// The returned `CardId` is RETIRED: card ids are never reused within a match
-    /// (REQ-CORE-002), so a caller must not create another object for it. `Zones` does not yet
-    /// enforce this (it would accept such an object); enforcement is a known follow-up.
+    /// (REQ-CORE-002). The container records it, and [`Zones::create_object`],
+    /// [`Zones::enter_from_outside`] and [`Zones::add_outside_card`] reject it with
+    /// [`ZoneError::CardCeased`].
     ///
     /// # Errors
-    /// [`ZoneError::UnknownObject`]; the container is then unchanged.
+    /// [`ZoneError::UnknownObject`]; the container is then unchanged (nothing is retired).
     pub fn cease_to_exist(&mut self, id: ObjectId) -> Result<CardId, ZoneError> {
         let record = self.record(id)?;
         self.remove_object(record);
+        Arc::make_mut(&mut self.retired).insert(record.card);
         Ok(record.card)
     }
 
     fn insert_outside(&mut self, owner: PlayerId, pool: OutsidePool, card: CardId) {
+        self.layer_change
+            .mark(crate::layers::Invalidation::ZoneChange);
         let players = Arc::make_mut(&mut self.players);
         if let Some(pz) = players.get_mut(&owner) {
             Arc::make_mut(&mut pz.outside)
@@ -452,8 +504,9 @@ impl Zones {
     /// that is behind it (stale, saved or fresh) is rejected.
     ///
     /// # Errors
-    /// [`ZoneError::UnknownPlayer`], [`ZoneError::NoSuchOutsideCard`] if the card is not in that
-    /// pool, [`ZoneError::ControllerNotApplicable`], [`ZoneError::IdExhausted`],
+    /// [`ZoneError::UnknownPlayer`], [`ZoneError::CardCeased`] if the card ceased to exist
+    /// earlier in the match (REQ-CORE-002), [`ZoneError::NoSuchOutsideCard`] if the card is not
+    /// in that pool, [`ZoneError::ControllerNotApplicable`], [`ZoneError::IdExhausted`],
     /// [`ZoneError::IdCollision`] if `ids` issues an id that is not above the highest id this
     /// container has issued or accepted (a high-water rejection: it can reject an id the
     /// container never held). The container and `ids` are then unchanged.
@@ -466,6 +519,10 @@ impl Zones {
         req: MoveRequest,
     ) -> Result<ObjectId, ZoneError> {
         self.require_player(owner)?;
+        // A retired card is in no pool; check first so the caller learns why (REQ-CORE-002).
+        if self.retired.contains(&card) {
+            return Err(ZoneError::CardCeased(card));
+        }
         if self.outside_index.get(&card) != Some(&(owner, pool)) {
             return Err(ZoneError::NoSuchOutsideCard(card));
         }
@@ -491,8 +548,9 @@ impl Zones {
     /// CR 400.11a).
     ///
     /// # Errors
-    /// [`ZoneError::UnknownPlayer`], [`ZoneError::CardAlreadyPresent`] if the card is in any
-    /// zone or pool. The container is then unchanged.
+    /// [`ZoneError::UnknownPlayer`], [`ZoneError::CardCeased`] if the card ceased to exist
+    /// earlier in the match (REQ-CORE-002), [`ZoneError::CardAlreadyPresent`] if the card is in
+    /// any zone or pool. The container is then unchanged.
     pub fn add_outside_card(
         &mut self,
         owner: PlayerId,
@@ -500,6 +558,9 @@ impl Zones {
         card: CardId,
     ) -> Result<(), ZoneError> {
         self.require_player(owner)?;
+        if self.retired.contains(&card) {
+            return Err(ZoneError::CardCeased(card));
+        }
         if self.card_present(card) {
             return Err(ZoneError::CardAlreadyPresent(card));
         }
@@ -533,6 +594,8 @@ impl Zones {
         self.require_player(controller)?;
         if let Some(r) = Arc::make_mut(&mut self.objects).get_mut(&id) {
             r.controller = controller;
+            self.layer_change
+                .mark(crate::layers::Invalidation::ControlChange);
         }
         Ok(())
     }
@@ -569,6 +632,8 @@ impl Zones {
         let players = Arc::make_mut(&mut self.players);
         if let Some(pz) = players.get_mut(&player) {
             pz.graveyard = Arc::new(new_top_first);
+            self.layer_change
+                .mark(crate::layers::Invalidation::ZoneChange);
         }
         Ok(())
     }
@@ -686,8 +751,9 @@ impl CanonicalEncode for Zones {
     /// graveyard, outside pools); then the battlefield, stack, exile and command zones. Each
     /// zone is a kind tag, a length and, in contents order, each object's id, card, owner,
     /// controller and face-down flag. Each player's pools are a count and, in ascending pool
-    /// order, a pool tag and the ascending card set; last the id high-water mark as 8 bytes
-    /// little-endian (REQ-NFR-006, REQ-CORE-002).
+    /// order, a pool tag and the ascending card set; then the retired-card set (a length prefix and
+    /// the ascending `CardId`s of every card that ceased to exist); last the id high-water mark
+    /// as 8 bytes little-endian (REQ-NFR-006, REQ-CORE-002).
     fn encode_canonical(&self, out: &mut Vec<u8>) {
         self.config.free_graveyard_reorder.encode_canonical(out);
         put_len(out, self.players.len());
@@ -706,6 +772,11 @@ impl CanonicalEncode for Zones {
         self.encode_zone(ZoneKind::Stack, self.stack.iter(), out);
         self.encode_zone(ZoneKind::Exile, self.exile.iter(), out);
         self.encode_zone(ZoneKind::Command, self.command.iter(), out);
+        self.retired.encode_canonical(out);
         self.max_issued.encode_canonical(out);
+        if !self.special_backs.is_empty() {
+            out.extend_from_slice(b"special-backs");
+            self.special_backs.encode_canonical(out);
+        }
     }
 }

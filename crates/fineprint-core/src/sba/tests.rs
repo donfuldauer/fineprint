@@ -36,7 +36,7 @@ use crate::replacement::{
 };
 use crate::state::{DesignationValue, GameState};
 use crate::txn::Transactional;
-use crate::zones::{MoveRequest, ZoneId, ZoneKind, Zones, ZonesConfig};
+use crate::zones::{MoveRequest, OutsidePool, ZoneId, ZoneKind, Zones, ZonesConfig};
 
 // ---------------------------------------------------------------------------------------------
 // Harness
@@ -64,7 +64,7 @@ fn creature(name: &str, toughness: i64) -> Characteristics {
         supertypes: BTreeSet::new(),
         card_types: set(&["Creature"]),
         subtypes: BTreeSet::new(),
-        rules_text: TextTokenStream(Vec::new()),
+        rules_text: TextTokenStream::default(),
         abilities: Vec::new(),
         power: Some(literal(1)),
         toughness: Some(literal(toughness)),
@@ -84,16 +84,12 @@ fn noncreature(name: &str, card_type: &str) -> Characteristics {
     c
 }
 
+/// A synthetic `KEYWORD` ability with keyword name `word` (for example `INDESTRUCTIBLE`).
 fn keyword(word: &str) -> AbilityAST {
-    AbilityAST(
-        [
-            ("kind", "KEYWORD".to_owned()),
-            ("abilityId", format!("test.kw.{word}")),
-            ("keyword", word.to_owned()),
-        ]
-        .into_iter()
-        .collect(),
-    )
+    AbilityAST::Keyword(fineprint_dsl::ability::KeywordInstanceAST::new(
+        fineprint_dsl::ability::AbilityBase::new(format!("test.kw.{word}")),
+        word,
+    ))
 }
 
 /// The world: every component of an event context, the replacement registry, the continuous
@@ -112,17 +108,23 @@ struct World {
     chars: BTreeMap<CardId, Characteristics>,
     env: StoredSbaEnvironment,
     next_card: u64,
+    /// Objects the snapshot lists in `objects()` while `base()` is `None` (gate 06-turn R2).
+    unlisted_base: BTreeSet<ObjectId>,
 }
 
 /// The layer environment and LKI provider over one snapshot of a world.
 struct Snapshot {
     bases: BTreeMap<ObjectId, ObjectBase>,
     counters: BTreeMap<ObjectId, BTreeMap<String, i64>>,
+    /// Listed by `objects()` but with no base (an object of unknown base).
+    unlisted_base: BTreeSet<ObjectId>,
 }
 
 impl LayerEnvironment for Snapshot {
     fn objects(&self) -> Vec<ObjectId> {
-        self.bases.keys().copied().collect()
+        let mut ids: Vec<ObjectId> = self.bases.keys().copied().collect();
+        ids.extend(self.unlisted_base.iter().copied());
+        ids
     }
 
     fn base(&self, id: ObjectId) -> Option<ObjectBase> {
@@ -168,7 +170,11 @@ fn snapshot_of(
         );
         counters.insert(id, events.markers().counters(id));
     }
-    Snapshot { bases, counters }
+    Snapshot {
+        bases,
+        counters,
+        unlisted_base: BTreeSet::new(),
+    }
 }
 
 impl World {
@@ -190,6 +196,7 @@ impl World {
             chars: BTreeMap::new(),
             env: StoredSbaEnvironment::default(),
             next_card: 100,
+            unlisted_base: BTreeSet::new(),
         }
     }
 
@@ -238,7 +245,13 @@ impl World {
     }
 
     fn snapshot(&self) -> Snapshot {
-        snapshot_of(&self.zones, &self.events, &self.chars)
+        let mut snap = snapshot_of(&self.zones, &self.events, &self.chars);
+        // Gate 06-turn R2: listed, but its base is unavailable.
+        for &id in &self.unlisted_base {
+            snap.bases.remove(&id);
+        }
+        snap.unlisted_base = self.unlisted_base.clone();
+        snap
     }
 
     /// Executes `event` directly (no bus), for setup.
@@ -440,6 +453,21 @@ struct Run {
     hash: Digest,
 }
 
+// CR 404.3: even tests focused on a different SBA choice must check the
+// owner of every card before submitting an arrival-order timeout.
+fn assert_graveyard_order(w: &World, req: &PendingChoiceRequest) {
+    assert_eq!(req.choice_type, ChoiceType::OrderCards);
+    assert_eq!(req.reason.cr, "CR 404.3");
+    assert!(!req.hidden);
+    let ChoicePayload::OrderCards { cards, .. } = &req.payload else {
+        panic!("missing graveyard group");
+    };
+    assert!(cards.len() >= 2);
+    for card in cards {
+        assert_eq!(w.zones.object(*card).unwrap().owner, req.chooser);
+    }
+}
+
 /// Runs one pass on a clone of `w` in a choice session, answering `answers` in order.
 fn drive(w: &World, answers: &[u32]) -> Run {
     let mut session = ChoiceSession::start(w.clone(), run_pass).unwrap();
@@ -458,6 +486,11 @@ fn drive(w: &World, answers: &[u32]) -> Run {
             }
             Status::Pending(r) => r.clone(),
         };
+        if pending.reason.cr == "CR 404.3" {
+            assert_graveyard_order(w, &pending);
+            session.submit_default(pending.request_id).unwrap();
+            continue;
+        }
         let index = *answers.next().expect("more requests than answers");
         session
             .submit(
@@ -906,7 +939,7 @@ fn sba_704_5i_loyalty() {
 fn indestructible_survives_5g_and_5h_not_5f() {
     let mut w = World::new();
     let mut tough = creature("test.indestructible_2_2", 2);
-    tough.abilities.push(keyword("indestructible"));
+    tough.abilities.push(keyword("INDESTRUCTIBLE"));
     let mut frail = tough.clone();
     frail.toughness = Some(literal(0));
     let a = w.create(1, ZoneKind::Battlefield, tough);
@@ -930,6 +963,50 @@ fn unknown_layer_object_is_skipped() {
     assert!(w.check().is_empty());
     let out = pass(&mut w);
     assert!(!out.performed);
+}
+
+// REQ-SBA-001, REQ-LAYER-001, CR 613.1, CR 613.4: the snapshot takes one layer pass; with an
+// object of unknown base on the battlefield the whole-pass evaluation fails, so the snapshot
+// falls back to per-object evaluation: the unknown object is skipped, the others are evaluated.
+#[test]
+fn unknown_layer_object_skipped_others_evaluated() {
+    let mut w = World::new();
+    let ghost = w.creature(1, 0);
+    let dead = w.creature(1, 0);
+    let fine = w.creature(1, 2);
+    // Gate 06-turn R2: the environment lists all three objects but has no base for `ghost`
+    // (removing the card from `chars` would drop it from `objects()` and never fail).
+    w.unlisted_base.insert(ghost);
+    let snap = w.snapshot();
+    assert!(snap.objects().contains(&ghost) && snap.base(ghost).is_none());
+    assert!(
+        crate::layers::evaluate_all(&w.effects, &snap).is_err(),
+        "the premise: the whole-board evaluation fails"
+    );
+    assert_eq!(w.found(obj(dead)), ["704.5f"]);
+    assert!(w.found(obj(ghost)).is_empty());
+    assert!(w.found(obj(fine)).is_empty());
+    pass(&mut w);
+    assert!(w.zones.object(ghost).is_some());
+    assert!(w.zones.object(dead).is_none());
+    assert!(w.zones.object(fine).is_some());
+}
+
+// REQ-SBA-001, REQ-LAYER-001, CR 613.1, CR 613.4: a normal multi-permanent board (all known)
+// is evaluated in one pass and every permanent is read.
+#[test]
+fn multi_permanent_board_each_evaluated() {
+    let mut w = World::new();
+    let a = w.creature(1, 0);
+    let b = w.creature(2, 3);
+    let c = w.creature(1, 1);
+    assert_eq!(w.found(obj(a)), ["704.5f"]);
+    assert!(w.found(obj(b)).is_empty());
+    assert!(w.found(obj(c)).is_empty());
+    pass(&mut w);
+    assert!(w.zones.object(a).is_none());
+    assert!(w.zones.object(b).is_some());
+    assert!(w.zones.object(c).is_some());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -997,11 +1074,18 @@ fn several_sbas_are_one_event() {
     assert_eq!(batch.events.len(), 5);
     let (moves, removals) = batch_shape(&out);
     assert_eq!(moves.len(), 3);
-    assert!(
-        moves
-            .iter()
-            .all(|&(_, cause)| cause == ZoneChangeCause::StateBasedAction)
-    );
+    // CR 701.8b (#209 FP-155): the lethal-damage creature (CR 704.5g) is destroyed, cause
+    // `StateBasedDestroy`; the 0-toughness creature (CR 704.5f) and the 0-loyalty planeswalker
+    // (CR 704.5i) are put into the graveyard, cause `StateBasedAction`.
+    for &(o, cause) in &moves {
+        let card = w.lki.get(o).expect("LKI of a moved permanent").card();
+        let want = if card == cards[1] {
+            ZoneChangeCause::StateBasedDestroy
+        } else {
+            ZoneChangeCause::StateBasedAction
+        };
+        assert_eq!(cause, want, "{o:?}");
+    }
     let zero = moves
         .iter()
         .map(|&(o, _)| o)
@@ -1132,7 +1216,7 @@ fn one_use_replacement_applies_once_to_merged_object() {
 }
 
 // REQ-SBA-001, CR 122.1c, CR 701.8b: the shield counter's destroy replacement does not apply to
-// SBA destruction (cause StateBasedAction).
+// SBA destruction (cause StateBasedDestroy).
 #[test]
 fn shield_counter_does_not_stop_sba_destruction() {
     let mut w = World::new();
@@ -1711,7 +1795,7 @@ fn toughness_read_without_eval_value() {
 fn deathtouch_window_closes_for_indestructible() {
     let mut w = World::new();
     let mut c = creature("test.indestructible_x_2", 2);
-    c.abilities.push(keyword("indestructible"));
+    c.abilities.push(keyword("INDESTRUCTIBLE"));
     let id = w.create(1, ZoneKind::Battlefield, c);
     w.env.deathtouch = BTreeSet::from([id]);
     let out = pass(&mut w);
@@ -1855,7 +1939,23 @@ fn ceasing_copies_capture_all_lki_before_any_removal() {
     w.env.spell_copies = BTreeSet::from([a, b]);
     let out = pass(&mut w);
     assert_eq!(out.ceased, [a, b]);
-    assert!(out.executed.is_empty());
+    // REQ-EVENT-001, REQ-EVENT-002: a single link ends exactly once.
+    assert_eq!(out.executed.len(), 1);
+    assert_eq!(out.executed[0].events.len(), 1);
+    assert_eq!(
+        out.executed[0].events[0].unattached,
+        [crate::events::UnattachRecord {
+            attachment: b,
+            host: AttachTarget::Permanent(a)
+        }]
+    );
+    assert_eq!(w.events.log().batches().last(), out.executed.last());
+    let occurrences = crate::triggers::events_from_batch(&out.executed[0]);
+    assert_eq!(occurrences.len(), 1);
+    assert_eq!(
+        occurrences[0].kinds,
+        [fineprint_dsl::ability::EventKind::Unattached]
+    );
     assert_eq!(w.lki.get(a).unwrap().attached_here(), [b]);
     assert_eq!(
         w.lki.get(b).unwrap().permanent().unwrap().attached_to(),
@@ -1997,6 +2097,11 @@ fn drive_answers(w: &World, answers: &[ChoiceResponse]) -> (Run, Vec<PendingChoi
             }
             Status::Pending(r) => r.clone(),
         };
+        if pending.reason.cr == "CR 404.3" {
+            assert_graveyard_order(w, &pending);
+            session.submit_default(pending.request_id).unwrap();
+            continue;
+        }
         let answer = answers.next().expect("more requests than answers").clone();
         session.submit(pending.request_id, answer).unwrap();
         asked.push(pending);
@@ -2029,7 +2134,7 @@ fn batch_shape(out: &SbaOutcome) -> BatchShape {
                     kind,
                     amount,
                 } => removals.push((*o, kind.clone(), *amount)),
-                GameEvent::Unattach { .. } => {}
+                GameEvent::Unattach { .. } | GameEvent::UnattachFrom { .. } => {}
                 other => panic!("unexpected event {other:?}"),
             }
         }
@@ -2043,7 +2148,9 @@ fn unattach_events(out: &SbaOutcome) -> Vec<ObjectId> {
         .iter()
         .flat_map(|b| &b.events)
         .filter_map(|ev| match ev.instance.event() {
-            GameEvent::Unattach { attachment } => Some(*attachment),
+            GameEvent::Unattach { attachment } | GameEvent::UnattachFrom { attachment, .. } => {
+                Some(*attachment)
+            }
             _ => None,
         })
         .collect()
@@ -2276,6 +2383,11 @@ fn sba_704_5j_overlapping_names_keep_a_maximal_set() {
     let mut session = ChoiceSession::start(w.clone(), run_pass).unwrap();
     let id = session.pending().unwrap().request_id;
     session.submit_default(id).unwrap();
+    // CR 404.3: both losers enter the same graveyard.
+    let order = session.pending().unwrap();
+    assert_eq!(order.chooser, p(1));
+    assert_graveyard_order(&w, order);
+    session.submit_default(order.request_id).unwrap();
     let Status::Done { state, .. } = session.status() else {
         panic!("not done");
     };
@@ -2995,6 +3107,118 @@ fn sba_704_5t_dungeon() {
     assert_eq!(w.lki.get(done).unwrap().zone(), ZoneId::Command);
     assert!(w.zones.object(pending).is_some());
     assert!(w.zones.object(elsewhere).is_some());
+
+    // REQ-SUB-003, CR 701.49c: the same card is available to the owner on the next venture.
+    let pool = OutsidePool::Dungeon;
+    assert_eq!(w.zones.outside_cards(p(1), pool), [card]);
+    assert!(w.zones.outside_cards(p(2), pool).is_empty());
+    let other = w.card(noncreature("test.dungeon_d", "Dungeon"));
+    w.zones.add_outside_card(p(1), pool, other).unwrap();
+    let layout = |id: &str| crate::designations::DungeonLayout {
+        dungeon: id.to_owned(),
+        rooms: vec![crate::designations::DungeonRoom {
+            id: "start".to_owned(),
+            exits: vec![],
+        }],
+    };
+    let first = layout("test.dungeon_a");
+    let second = layout("test.dungeon_d");
+    let mut session = ChoiceSession::start(w, |w: &mut World, ch: &mut ChoiceContext<'_>| {
+        crate::designations::venture_from_outside(
+            &mut w.zones,
+            &mut w.ids,
+            ch,
+            &crate::interp::EvalContext::new(p(1)),
+            p(1),
+            |id| {
+                if id == card {
+                    Some(&first)
+                } else if id == other {
+                    Some(&second)
+                } else {
+                    None
+                }
+            },
+        )
+    })
+    .unwrap();
+    let request = session.pending().unwrap();
+    assert_eq!(request.chooser, p(1));
+    session
+        .submit(
+            request.request_id,
+            ChoiceResponse::SubmitChoiceValue {
+                value: crate::choice::ChoiceValue::Text(first.dungeon.clone()),
+            },
+        )
+        .unwrap();
+    let Status::Done {
+        state: w,
+        output: Some((next, progress)),
+    } = session.status()
+    else {
+        panic!("expected a dungeon entry");
+    };
+    assert_eq!(progress.dungeon, first.dungeon);
+    assert_eq!(progress.room, "start");
+    assert_ne!(*next, done);
+    assert_eq!(w.card_of(*next), card);
+    assert_eq!(w.zone_of_card(card), Some(ZoneId::Command));
+    assert_eq!(w.zones.outside_cards(p(1), pool), [other]);
+    assert!(w.clone().found_by("704.5t").is_empty());
+}
+
+// REQ-SUB-003, CR 701.49a: filter ineligible layouts before choosing. A malformed
+// layout must not consume a card. Copies of a single eligible dungeon do not prompt.
+#[test]
+fn sba_704_5t_dungeon_pool_filter_and_validate_before_entry() {
+    use crate::designations::{DungeonLayout, DungeonRoom, venture_from_outside};
+    let mut w = World::new();
+    let pool = OutsidePool::Dungeon;
+    for n in [3, 2, 1] {
+        w.zones
+            .add_outside_card(p(1), pool, CardId::new(n))
+            .unwrap();
+    }
+    let ctx = crate::interp::EvalContext::new(p(1));
+    let layout = DungeonLayout {
+        dungeon: "test.synthetic".to_owned(),
+        rooms: vec![DungeonRoom {
+            id: "top".to_owned(),
+            exits: vec![],
+        }],
+    };
+    let invalid = DungeonLayout {
+        rooms: Vec::new(),
+        ..layout.clone()
+    };
+    let session = ChoiceSession::start(w, |w: &mut World, ch: &mut ChoiceContext<'_>| {
+        let before = w.zones.clone();
+        assert!(
+            venture_from_outside(&mut w.zones, &mut w.ids, ch, &ctx, p(1), |_| None)?.is_none()
+        );
+        assert!(matches!(
+            venture_from_outside(&mut w.zones, &mut w.ids, ch, &ctx, p(1), |_| Some(&invalid)),
+            Err(Interrupt::Error(_))
+        ));
+        assert_eq!(w.zones, before);
+        venture_from_outside(&mut w.zones, &mut w.ids, ch, &ctx, p(1), |card| {
+            (card != CardId::new(1)).then_some(&layout)
+        })
+    })
+    .unwrap();
+    let Status::Done {
+        state,
+        output: Some((object, _)),
+    } = session.status()
+    else {
+        panic!("expected automatic dungeon entry");
+    };
+    assert_eq!(state.zones.object_of_card(CardId::new(2)), Some(*object));
+    assert_eq!(
+        state.zones.outside_cards(p(1), pool),
+        [CardId::new(1), CardId::new(3)]
+    );
 }
 
 // REQ-SBA-001, CR 704.5t, CR 704.3: a completed dungeon removed in the same pass as a move:
@@ -3268,6 +3492,11 @@ fn property_legend_rule() {
         let mut asked: BTreeSet<Vec<ObjectId>> = BTreeSet::new();
         let mut losers: BTreeSet<ObjectId> = BTreeSet::new();
         while let Some(r) = session.pending().cloned() {
+            if r.reason.cr == "CR 404.3" {
+                assert_graveyard_order(&w, &r);
+                session.submit_default(r.request_id).unwrap();
+                continue;
+            }
             let ChoicePayload::SelectObjectsFromZone { candidates } = &r.payload else {
                 panic!("payload");
             };
@@ -3380,7 +3609,9 @@ fn prevented_move_still_removes_counters_and_unattaches() {
         .map(|ev| ev.instance.event())
         .collect();
     assert_eq!(events.len(), 3);
-    assert!(matches!(events.first(), Some(GameEvent::Unattach { attachment }) if *attachment == c));
+    assert!(
+        matches!(events.first(), Some(GameEvent::UnattachFrom { attachment,.. }) if *attachment == c)
+    );
 
     // Control: without the Skip the creature leaves; same single batch.
     let (mut w, host, c) = build();
@@ -3528,7 +3759,9 @@ fn unattach_events_in_the_batch_reach_triggers_with_look_back() {
                 target: CounterTarget::Object(o),
                 ..
             } => ("counters", *o),
-            GameEvent::Unattach { attachment } => ("unattach", *attachment),
+            GameEvent::Unattach { attachment } | GameEvent::UnattachFrom { attachment, .. } => {
+                ("unattach", *attachment)
+            }
             other => panic!("unexpected {other:?}"),
         })
         .collect();
@@ -4002,7 +4235,21 @@ fn design_same_object_side_events_in_one_batch() {
             Err(BusInterrupt::Pending(r)) => Err(Interrupt::Pending(r)),
         }
     };
-    let session = ChoiceSession::start(w.clone(), procedure).unwrap();
+    let mut session = ChoiceSession::start(w.clone(), procedure).unwrap();
+    // CR 404.3: X and Y enter the same owner's graveyard together.
+    let request = session.pending().expect("expected graveyard order");
+    assert_graveyard_order(&w, request);
+    assert_eq!(request.chooser, p(1));
+    session
+        .submit(
+            request.request_id,
+            ChoiceResponse::SubmitOrdering {
+                top: vec![],
+                bottom: vec![],
+                graveyard: vec![y, x],
+            },
+        )
+        .unwrap();
     let Status::Done { state, output } = session.status() else {
         panic!("pending");
     };
@@ -4358,6 +4605,73 @@ fn unattached_omits_a_replacement_unattach_whose_attachment_left() {
     assert!(out.unattached.is_empty());
 }
 
+/// Gate 06-turn R18: Equipment `eq` attached to a legal host `b`, optionally `other_host`
+/// (`c`) instead, and a creature D (toughness 0) whose SBA move a replacement turns into
+/// `Instead([ZoneChange D, UnattachFrom eq from b])`, plus `ZoneChange eq` to exile with
+/// `eq_leaves`. Returns (world, eq).
+fn replacement_unattach_from_world(wrong_host: bool, eq_leaves: bool) -> (World, ObjectId) {
+    let mut w = World::new();
+    let b = w.creature(1, 3);
+    let c = w.creature(1, 3);
+    let eq = w.create(1, ZoneKind::Battlefield, equipment());
+    w.attach(eq, AttachTarget::Permanent(if wrong_host { c } else { b }));
+    let d = w.creature(1, 0);
+    let mut instead = vec![
+        zone_change(d, ZoneKind::Graveyard, ZoneChangeCause::StateBasedAction),
+        GameEvent::UnattachFrom {
+            attachment: eq,
+            host: AttachTarget::Permanent(b),
+        },
+    ];
+    if eq_leaves {
+        instead.push(zone_change(eq, ZoneKind::Exile, ZoneChangeCause::Other));
+    }
+    w.registry
+        .add(ReplacementEffect::new(
+            e(1),
+            sba_move_of(d),
+            Action::Instead(instead),
+        ))
+        .unwrap();
+    (w, eq)
+}
+
+// REQ-SBA-001, CR 704.5n, CR 704.5p, CR 701.3d (gate 06-turn R18): a replacement turns the SBA
+// move of D into `UnattachFrom(eq, B)` with eq attached to B: eq is unattached, remains on the
+// battlefield and is listed in `unattached`.
+#[test]
+fn unattached_lists_an_unattach_from_produced_by_a_replacement() {
+    let (mut w, eq) = replacement_unattach_from_world(false, false);
+    let out = pass(&mut w);
+    assert!(out.performed);
+    assert_eq!(w.permanents.attached_to(eq), None);
+    assert_eq!(w.zones.object(eq).unwrap().zone, ZoneId::Battlefield);
+    assert_eq!(out.unattached, [eq]);
+}
+
+// REQ-SBA-001, CR 704.5n, CR 701.3d (gate 06-turn R18 control): eq is attached to another host
+// than the `UnattachFrom` names: nothing is unattached and eq is not listed.
+#[test]
+fn unattached_omits_an_unattach_from_of_the_wrong_host() {
+    let (mut w, eq) = replacement_unattach_from_world(true, false);
+    let out = pass(&mut w);
+    assert!(out.performed);
+    assert!(w.permanents.attached_to(eq).is_some());
+    assert!(out.unattached.is_empty());
+}
+
+// REQ-SBA-001, CR 704.5n, CR 701.3d (gate 06-turn R18 control): the attachment is unattached
+// and then leaves the battlefield in the same pass: not listed.
+#[test]
+fn unattached_omits_an_unattach_from_whose_attachment_left() {
+    let (mut w, eq) = replacement_unattach_from_world(false, true);
+    let card = w.card_of(eq);
+    let out = pass(&mut w);
+    assert!(out.performed);
+    assert_eq!(w.zone_of_card(card), Some(ZoneId::Exile));
+    assert!(out.unattached.is_empty());
+}
+
 /// Equipment `eq` attached to player 2 (illegal, CR 704.5n), a creature H2 it may legally equip,
 /// and a creature Q (toughness 3) with one +1/+1 and one -1/-1 counter (CR 704.5q). With
 /// `via_counters`, a replacement turns Q's +1/+1 removal into `Attach eq -> H2`; otherwise a
@@ -4585,6 +4899,11 @@ fn drive_defaults(w: &World) -> (Run, Vec<PendingChoiceRequest>) {
             }
             Status::Pending(r) => r.clone(),
         };
+        if pending.reason.cr == "CR 404.3" {
+            assert_graveyard_order(w, &pending);
+            session.submit_default(pending.request_id).unwrap();
+            continue;
+        }
         session.submit_default(pending.request_id).unwrap();
         asked.push(pending);
     }
@@ -6382,4 +6701,599 @@ fn fp042_environment_defaults() {
     assert!(stored.battle_ability_pending(o));
     assert_eq!(stored.attachment_timestamp(o), 8);
     assert_eq!(SPEED, "speed");
+}
+
+// ---------------------------------------------------------------------------------------------
+// The state-based destruction cause (#209 FP-155, CR 701.8b)
+// ---------------------------------------------------------------------------------------------
+
+/// The `Destroyed` trigger kind of each executed zone change of `out`, by pre-event object id.
+fn destroyed_kinds(out: &SbaOutcome) -> BTreeMap<ObjectId, bool> {
+    out.executed
+        .iter()
+        .flat_map(crate::triggers::events_from_batch)
+        .filter_map(|e| {
+            e.subject_pre.map(|o| {
+                (
+                    o,
+                    e.kinds
+                        .contains(&fineprint_dsl::ability::EventKind::Destroyed),
+                )
+            })
+        })
+        .collect()
+}
+
+// REQ-SBA-001, REQ-EVENT-001, CR 701.8b, CR 704.5g, CR 704.5h, CR 704.5f, CR 704.5i: a
+// creature with lethal damage (704.5g) and one with deathtouch damage (704.5h) move with cause
+// `StateBasedDestroy` and their trigger events carry `Destroyed`; a 0-toughness creature
+// (704.5f) and a 0-loyalty planeswalker (704.5i) move with `StateBasedAction` and carry no
+// `Destroyed`. All four moves are in the one SBA batch.
+#[test]
+fn req_sba_001_cr_701_8b_destroy_findings_move_as_state_based_destroy() {
+    let mut w = World::new();
+    let lethal = w.creature(1, 2);
+    w.damage(lethal, 2);
+    let touched = w.creature(1, 4);
+    w.damage(touched, 1);
+    w.env.deathtouch = BTreeSet::from([touched]);
+    let zero = w.creature(2, 0);
+    let walker = w.create(
+        2,
+        ZoneKind::Battlefield,
+        noncreature("test.walker_0", "Planeswalker"),
+    );
+    assert_eq!(w.found(obj(lethal)), ["704.5g"]);
+    assert_eq!(w.found(obj(touched)), ["704.5h"]);
+    assert_eq!(w.found(obj(zero)), ["704.5f"]);
+    assert_eq!(w.found(obj(walker)), ["704.5i"]);
+    let out = pass(&mut w);
+    assert_eq!(out.executed.len(), 1);
+    assert_eq!(
+        batch_shape(&out).0,
+        [
+            (lethal, ZoneChangeCause::StateBasedDestroy),
+            (touched, ZoneChangeCause::StateBasedDestroy),
+            (zero, ZoneChangeCause::StateBasedAction),
+            (walker, ZoneChangeCause::StateBasedAction),
+        ]
+    );
+    assert_eq!(
+        destroyed_kinds(&out),
+        BTreeMap::from([
+            (lethal, true),
+            (touched, true),
+            (zero, false),
+            (walker, false)
+        ])
+    );
+    for o in [lethal, touched, zero, walker] {
+        assert!(w.zones.object(o).is_none());
+    }
+}
+
+// REQ-SBA-001, CR 704.7, CR 701.8b, CR 704.5g, CR 704.5h: a creature with both a lethal-damage
+// and a deathtouch finding moves once, cause `StateBasedDestroy`; both findings are reported.
+#[test]
+fn req_sba_001_cr_704_7_two_destroy_findings_one_state_based_destroy_move() {
+    let mut w = World::new();
+    let c = w.creature(1, 2);
+    w.damage(c, 2);
+    w.env.deathtouch = BTreeSet::from([c]);
+    let out = pass(&mut w);
+    assert_eq!(
+        out.findings,
+        [
+            SbaFinding {
+                entry_id: "704.5g",
+                subject: obj(c)
+            },
+            SbaFinding {
+                entry_id: "704.5h",
+                subject: obj(c)
+            }
+        ]
+    );
+    assert_eq!(
+        batch_shape(&out).0,
+        [(c, ZoneChangeCause::StateBasedDestroy)]
+    );
+}
+
+// REQ-SBA-001, CR 704.7, CR 704.5j, CR 704.5g, CR 701.8b: a legendary creature that loses the
+// legend rule (the legend-rule pre-insert, cause `StateBasedAction`) and also has lethal damage
+// moves once, cause `StateBasedDestroy`, whichever legend is kept; the kept one (undamaged)
+// stays.
+#[test]
+fn req_sba_001_cr_704_7_legend_loser_with_lethal_damage_is_destroyed() {
+    let mut legend = legendary(&["test.legend_a"]);
+    legend.card_types = set(&["Artifact", "Creature"]);
+    legend.power = Some(literal(1));
+    legend.toughness = Some(literal(2));
+    let mut w = World::new();
+    let a = w.create_controlled(1, 1, legend.clone());
+    let b = w.create_controlled(1, 1, legend);
+    w.damage(a, 2);
+    let mut found = w.found(obj(a));
+    found.sort_unstable();
+    assert_eq!(found, ["704.5g", "704.5j"]);
+    // Keep b: a is both a legend-rule loser and destroyed.
+    let (run, asked) = drive_answers(&w, &[select(&[b])]);
+    assert_eq!(asked.len(), 1);
+    let out = run.out.unwrap();
+    assert_eq!(
+        batch_shape(&out).0,
+        [(a, ZoneChangeCause::StateBasedDestroy)]
+    );
+    assert_eq!(destroyed_kinds(&out), BTreeMap::from([(a, true)]));
+    // Keep a: a is destroyed (704.5g), b is a plain legend-rule loser.
+    let (run, _) = drive_answers(&w, &[select(&[a])]);
+    let out = run.out.unwrap();
+    assert_eq!(
+        batch_shape(&out).0,
+        [
+            (a, ZoneChangeCause::StateBasedDestroy),
+            (b, ZoneChangeCause::StateBasedAction)
+        ]
+    );
+}
+
+// REQ-SBA-001, CR 704.7, CR 704.5x, CR 704.5g, CR 701.8b: a battle creature no player can
+// protect (the unprotectable pre-insert, cause `StateBasedAction`) that also has lethal damage
+// moves once, cause `StateBasedDestroy`.
+#[test]
+fn req_sba_001_cr_704_7_unprotectable_battle_with_lethal_damage_is_destroyed() {
+    let mut c = battle(false);
+    c.card_types = set(&["Battle", "Creature"]);
+    c.power = Some(literal(1));
+    c.toughness = Some(literal(2));
+    let mut w = World::new();
+    let b = w.create_controlled(2, 1, c);
+    w.counters(b, "defense", 3);
+    w.env.illegal_protectors.insert((b, p(1)));
+    w.damage(b, 2);
+    let mut found = w.found(obj(b));
+    found.sort_unstable();
+    assert_eq!(found, ["704.5g", "704.5x"]);
+    let card = w.card_of(b);
+    let out = pass(&mut w);
+    assert_eq!(
+        batch_shape(&out).0,
+        [(b, ZoneChangeCause::StateBasedDestroy)]
+    );
+    assert_eq!(w.zone_of_card(card), Some(ZoneId::Graveyard(p(2))));
+}
+
+// REQ-SBA-001, CR 704.7, CR 704.5s, CR 704.5g: a Saga creature that is sacrificed (704.5s) and
+// also has lethal damage (704.5g) moves once with the Sacrifice cause (decision #42 FP-041;
+// decision "#209 FP-155 - SBA destruction cause").
+#[test]
+fn req_sba_001_cr_704_7_sacrifice_wins_over_state_based_destroy() {
+    let mut w = World::new();
+    let mut c = with_subtypes(creature("test.saga_creature", 2), &["Saga"]);
+    c.card_types = set(&["Creature", "Enchantment"]);
+    let s = w.create(1, ZoneKind::Battlefield, c);
+    w.counters(s, "lore", 1);
+    w.env.saga_final_chapter = BTreeMap::from([(s, 1)]);
+    w.damage(s, 2);
+    w.env.deathtouch = BTreeSet::from([s]);
+    assert_eq!(w.found(obj(s)), ["704.5g", "704.5h", "704.5s"]);
+    let out = pass(&mut w);
+    assert_eq!(out.findings.len(), 3);
+    assert_eq!(batch_shape(&out).0, [(s, ZoneChangeCause::Sacrifice)]);
+}
+
+// REQ-SBA-001, REQ-EVENT-001, CR 122.1c, CR 701.8b, CR 704.5g, CR 704.5h: a shield counter does
+// not stop a lethal-damage or a deathtouch death: the shield counter's destroy replacement
+// matches the effect cause `Destroy` only; it is never applied and no counter is removed.
+#[test]
+fn req_sba_001_cr_122_1c_shield_counter_does_not_stop_5g_or_5h() {
+    for deathtouch in [false, true] {
+        let mut w = World::new();
+        let c = w.creature(1, 4);
+        w.counters(c, "shield", 1);
+        if deathtouch {
+            w.damage(c, 1);
+            w.env.deathtouch = BTreeSet::from([c]);
+        } else {
+            w.damage(c, 4);
+        }
+        w.registry
+            .add(ReplacementEffect::shield_counter_destroy(e(1), c))
+            .unwrap();
+        let registry = w.registry.clone();
+        let card = w.card_of(c);
+        let out = pass(&mut w);
+        assert_eq!(
+            out.findings[0].entry_id,
+            if deathtouch { "704.5h" } else { "704.5g" }
+        );
+        assert_eq!(
+            batch_shape(&out),
+            (vec![(c, ZoneChangeCause::StateBasedDestroy)], vec![])
+        );
+        assert_eq!(w.zone_of_card(card), Some(ZoneId::Graveyard(p(1))));
+        // The replacement was never applied: still registered, unchanged.
+        assert_eq!(w.registry, registry);
+        // The LKI shows the shield counter still on it as it died.
+        assert_eq!(w.lki.get(c).unwrap().counters().get("shield"), Some(&1));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Gate 06-turn F6/F13: the `Prevent` follow-up batches of the SBA batch
+// ---------------------------------------------------------------------------------------------
+
+/// `base` plus a static layer-2 effect of `source` giving `target` to player 2 (CR 613.1b),
+/// registered only while `source` is on the battlefield of `zones` (the effect exists only
+/// while its source does).
+fn control_while_on_battlefield(
+    base: &ContinuousEffects,
+    zones: &Zones,
+    source: ObjectId,
+    target: ObjectId,
+) -> ContinuousEffects {
+    let mut effects = base.clone();
+    if zones
+        .object(source)
+        .is_some_and(|r| r.zone == ZoneId::Battlefield)
+    {
+        effects
+            .register(
+                e(91),
+                ContinuousEffect {
+                    source: Some(source),
+                    controller: p(2),
+                    timestamp: Timestamp::new(91),
+                    layer: Layer::L2,
+                    is_cda: false,
+                    origin: EffectOrigin::Static { granted_at: None },
+                    affected: Affected::Objects(BTreeSet::from([target])),
+                    modification: LayerModification::SetController(p(2)),
+                },
+            )
+            .unwrap();
+    }
+    effects
+}
+
+/// The F13 world of the SBA pass: player 1's 1/1 `t` and player 2's 0-toughness creature `s`
+/// (CR 704.5f), the source of a static effect giving `t` to player 2. The SBA move of `s` is
+/// replaced by `Instead([s to graveyard, 1 damage to player 1])` (CR 614.6); that damage is
+/// prevented and queues `Tap(t)` as a follow-up batch; two `Skip` effects compete for the tap
+/// (CR 616.1). Returns (world, t, s).
+fn f13_sba_world() -> (World, ObjectId, ObjectId) {
+    let mut w = World::new();
+    let t = w.creature(1, 1);
+    let s = w.creature(2, 0);
+    let damage = GameEvent::Damage {
+        source: None,
+        source_controller: None,
+        target: DamageTarget::Player(p(1)),
+        amount: 1,
+        combat: false,
+    };
+    w.registry
+        .add(ReplacementEffect::new(
+            e(10),
+            sba_move_of(s),
+            Action::Instead(vec![
+                zone_change(s, ZoneKind::Graveyard, ZoneChangeCause::Other),
+                damage,
+            ]),
+        ))
+        .unwrap();
+    w.registry
+        .add(ReplacementEffect::new(
+            e(11),
+            EventMatcher::new(BusEventKind::Damage),
+            Action::Prevent {
+                then: vec![GameEvent::Tap { object: t }],
+            },
+        ))
+        .unwrap();
+    for id in [12, 13] {
+        w.registry
+            .add(ReplacementEffect::new(
+                e(id),
+                EventMatcher::new(BusEventKind::Tap),
+                Action::Skip,
+            ))
+            .unwrap();
+    }
+    (w, t, s)
+}
+
+/// One pass over the F13 world: the context's provider is a `LayeredProvider` over the state
+/// before the pass; through `perform_all_relayered` (whose post-batch provider describes the
+/// live state it is given, counting its calls in `calls`) when `relayered`, else through
+/// `perform_all`. Pending and error handling as [`run_pass`].
+fn run_f13_pass(
+    w: &mut World,
+    ch: &mut ChoiceContext<'_>,
+    (t, s): (ObjectId, ObjectId),
+    relayered: bool,
+    calls: &std::cell::Cell<usize>,
+) -> Result<Out, Interrupt> {
+    let before = w.state_hash();
+    let snap = w.snapshot();
+    let pre_effects = control_while_on_battlefield(&w.effects, &w.zones, s, t);
+    let root = crate::layers::LayeredProvider::new(&pre_effects, &snap);
+    let registry = SbaRegistry::standard();
+    let World {
+        game,
+        zones,
+        ids,
+        permanents,
+        memories,
+        lki,
+        events,
+        registry: replacements,
+        effects,
+        chars,
+        env,
+        ..
+    } = w;
+    let mut ctx = EventContext {
+        game,
+        zones,
+        ids,
+        permanents,
+        memories,
+        lki,
+        events,
+        provider: &root,
+    };
+    let result = if relayered {
+        let mut provider =
+            |after: &EventContext<'_>,
+             view: &mut dyn FnMut(&ContinuousEffects, &dyn LayerEnvironment)| {
+                calls.set(calls.get() + 1);
+                let fresh = snapshot_of(after.zones, after.events, chars);
+                let fresh_effects = control_while_on_battlefield(effects, after.zones, s, t);
+                view(&fresh_effects, &fresh);
+            };
+        perform_all_relayered(
+            &registry,
+            &mut ctx,
+            replacements,
+            &pre_effects,
+            &snap,
+            env,
+            ch,
+            &mut provider,
+        )
+    } else {
+        perform_all(
+            &registry,
+            &mut ctx,
+            replacements,
+            &pre_effects,
+            &snap,
+            env,
+            ch,
+        )
+    };
+    settle(w, before, result)
+}
+
+/// Runs one F13 pass on a clone of `w` in a choice session, answering every request with
+/// replacement index 0; returns the run, every request asked and the post-batch provider calls
+/// of each run of the procedure (the start, then one per answer).
+fn drive_f13(
+    w: &World,
+    objects: (ObjectId, ObjectId),
+    relayered: bool,
+) -> (Run, Vec<PendingChoiceRequest>, Vec<usize>) {
+    let calls = std::cell::Cell::new(0);
+    let mut session =
+        ChoiceSession::start(w.clone(), |w: &mut World, ch: &mut ChoiceContext<'_>| {
+            run_f13_pass(w, ch, objects, relayered, &calls)
+        })
+        .unwrap();
+    let mut per_run = vec![calls.replace(0)];
+    let mut asked = Vec::new();
+    loop {
+        let pending = match session.status() {
+            Status::Done { state, output } => {
+                let run = Run {
+                    asked: asked.len(),
+                    state: state.clone(),
+                    out: output.clone(),
+                    hash: session.state_hash(),
+                };
+                return (run, asked, per_run);
+            }
+            Status::Pending(r) => r.clone(),
+        };
+        assert!(asked.len() < 4, "too many requests");
+        session
+            .submit(
+                pending.request_id,
+                ChoiceResponse::SelectReplacement { index: 0 },
+            )
+            .unwrap();
+        per_run.push(calls.replace(0));
+        asked.push(pending);
+    }
+}
+
+// REQ-SBA-001, REQ-EVENT-001, REQ-LAYER-001, REQ-CORE-001; CR 704.3, CR 704.5f, CR 614.6,
+// CR 613.1b, CR 616.1 (gate 06-turn F6/F13): the replacement choice of a `Prevent` follow-up
+// batch of the SBA batch goes to the controller of the tapped creature as evaluated AFTER the
+// SBA batch (player 1: the batch moved the source of the control effect) through
+// `perform_all_relayered`, whose post-batch provider is called once per run for that follow-up
+// batch; `perform_all`, which has no post-batch inputs, keeps the pre-pass provider and asks
+// player 2. Both are deterministic (a second run asks the same request and ends in the same
+// state).
+#[test]
+fn sba_f13_follow_up_chooser_is_controller_after_sba_batch() {
+    let (w, t, s) = f13_sba_world();
+    let card_s = w.card_of(s);
+    // Sanity: before the pass the evaluated controller of `t` is player 2.
+    let snap = w.snapshot();
+    let pre = control_while_on_battlefield(&w.effects, &w.zones, s, t);
+    assert_eq!(
+        crate::layers::LayeredProvider::new(&pre, &snap).controller(t),
+        Some(p(2))
+    );
+
+    let (run, asked, calls) = drive_f13(&w, (t, s), true);
+    assert_eq!(asked.len(), 1);
+    assert!(matches!(
+        asked[0].payload,
+        ChoicePayload::ChooseReplacementEffect { .. }
+    ));
+    assert_eq!(asked[0].reason.cr, "CR 616.1");
+    assert_eq!(asked[0].chooser, p(1));
+    assert_eq!(calls, [1, 1]);
+    let out = run.out.as_ref().expect("the pass failed");
+    assert!(out.performed);
+    assert_eq!(
+        run.state.zone_of_card(card_s),
+        Some(ZoneId::Graveyard(p(2)))
+    );
+    assert!(!run.state.permanents.get(t).unwrap().status().tapped);
+
+    let (again, asked_again, _) = drive_f13(&w, (t, s), true);
+    assert_eq!(asked_again, asked);
+    assert_eq!(again.hash, run.hash);
+    assert_eq!(again.out, run.out);
+
+    let (stale, asked_stale, calls) = drive_f13(&w, (t, s), false);
+    assert_eq!(asked_stale.len(), 1);
+    assert_eq!(asked_stale[0].chooser, p(2));
+    assert_eq!(calls, [0, 0]);
+    stale.out.expect("the pass failed");
+}
+
+// REQ-SBA-001, REQ-EVENT-001. CR 704.5n, CR 701.3d.
+#[test]
+fn earlier_replacement_attachment_survives_planned_unattach() {
+    let mut w = World::new();
+    let d = w.create(1, ZoneKind::Battlefield, equipment());
+    let gear = w.create(1, ZoneKind::Battlefield, equipment());
+    let old = AttachTarget::Player(p(2));
+    let new = AttachTarget::Permanent(w.creature(1, 3));
+    w.attach(d, old);
+    w.attach(gear, old);
+    let mut matcher = EventMatcher::new(BusEventKind::Unattach);
+    matcher.affected_object = Some(d);
+    w.registry
+        .add(ReplacementEffect::new(
+            e(1),
+            matcher,
+            Action::Instead(vec![GameEvent::Attach {
+                attachment: gear,
+                target: new,
+            }]),
+        ))
+        .unwrap();
+    let out = pass(&mut w);
+    assert_eq!(w.permanents.attached_to(gear), Some(new));
+    assert_eq!(out.executed[0].events.len(), 1);
+    assert_eq!(
+        out.executed[0].events[0].unattached,
+        [crate::events::UnattachRecord {
+            attachment: gear,
+            host: old
+        }]
+    );
+}
+
+fn copy_context<'a>(w: &'a mut World, snapshot: &'a Snapshot) -> EventContext<'a> {
+    EventContext {
+        game: &mut w.game,
+        zones: &mut w.zones,
+        ids: &mut w.ids,
+        permanents: &mut w.permanents,
+        memories: &mut w.memories,
+        lki: &mut w.lki,
+        events: &mut w.events,
+        provider: snapshot,
+    }
+}
+
+#[test]
+fn req_sba_001_req_core_002_copy_status_survives_external_moves() {
+    for spell in [false, true] {
+        let mut w = World::new();
+        let card = w.card(creature("test.persistent", 2));
+        let snapshot = w.snapshot();
+        let mut ctx = copy_context(&mut w, &snapshot);
+        let id = if spell {
+            ctx.create_spell_copy(card, p(1)).unwrap()
+        } else {
+            ctx.create_card_copy(card, p(1), ZoneKind::Exile, None)
+                .unwrap()
+        };
+        let marked = encode_to_vec(w.events.markers());
+        let mut alternate = w.events.markers().clone();
+        alternate.retire_copy(card);
+        assert_ne!(marked, encode_to_vec(&alternate));
+        if spell {
+            assert!(w.check().is_empty());
+        }
+        let hand = w.move_to(id, ZoneKind::Hand);
+        assert_ne!(id, hand);
+        assert_eq!(marked, encode_to_vec(w.events.markers()));
+        assert_eq!(pass(&mut w).ceased, [hand]);
+        assert_eq!(encode_to_vec(&alternate), encode_to_vec(w.events.markers()));
+        assert!(w.check().is_empty());
+    }
+}
+
+#[test]
+fn req_sba_001_req_core_002_prepared_exemption_is_bound_to_both_residencies() {
+    use crate::layouts::PREPARED_DESIGNATION;
+    for end in 0..4 {
+        let mut w = World::new();
+        let source = w.creature(1, 2);
+        w.permanents
+            .set_designation(
+                source,
+                PREPARED_DESIGNATION,
+                crate::state::DesignationValue::Flag,
+            )
+            .unwrap();
+        let card = w.card(creature("test.prepared", 1));
+        let snap = w.snapshot();
+        let id = copy_context(&mut w, &snap)
+            .create_card_copy(card, p(1), ZoneKind::Exile, Some(source))
+            .unwrap();
+        assert!(pass(&mut w).ceased.is_empty());
+        let expected = match end {
+            0 => {
+                w.permanents
+                    .clear_designation(source, PREPARED_DESIGNATION)
+                    .unwrap();
+                id
+            }
+            1 => {
+                w.move_to(source, ZoneKind::Graveyard);
+                id
+            }
+            2 => w.move_to(id, ZoneKind::Hand),
+            _ => w.move_to(id, ZoneKind::Exile),
+        };
+        assert_eq!(pass(&mut w).ceased, [expected]);
+        assert!(!w.events.markers().is_card_copy(card));
+    }
+}
+
+#[test]
+fn req_sba_001_req_core_002_permanent_spell_copy_resolves_to_token() {
+    let mut w = World::new();
+    let card = w.card(creature("test.permanent_copy", 2));
+    let snap = w.snapshot();
+    let id = copy_context(&mut w, &snap)
+        .create_spell_copy(card, p(1))
+        .unwrap();
+    let body = w.move_to(id, ZoneKind::Battlefield);
+    w.events.markers_mut().resolve_permanent_copy(card);
+    assert!(w.events.markers().is_token(card));
+    assert!(!w.events.markers().is_spell_copy(card));
+    assert!(pass(&mut w).ceased.is_empty());
+    let gy = w.move_to(body, ZoneKind::Graveyard);
+    assert_eq!(pass(&mut w).ceased, [gy]);
 }

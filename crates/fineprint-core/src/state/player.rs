@@ -16,6 +16,8 @@ use fineprint_base::ids::PlayerId;
 /// designations without engine changes); this type only carries the value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum DesignationValue {
     /// The designation is present and carries no value.
     Flag,
@@ -156,23 +158,38 @@ impl PlayerState {
 #[derive(Debug)]
 pub struct PlayerMut<'a> {
     player: &'a mut PlayerState,
+    mate: Option<&'a mut PlayerState>,
 }
 
 impl<'a> PlayerMut<'a> {
     /// Wraps the (already un-shared) stored player.
     pub(super) fn new(player: &'a mut PlayerState) -> PlayerMut<'a> {
-        PlayerMut { player }
+        PlayerMut { player, mate: None }
+    }
+    pub(super) fn team(player: &'a mut PlayerState, mate: &'a mut PlayerState) -> PlayerMut<'a> {
+        PlayerMut {
+            player,
+            mate: Some(mate),
+        }
     }
 
     /// Sets the player's life total (see [`PlayerState::set_life`]).
     pub fn set_life(&mut self, life: i64) {
         self.player.set_life(life);
+        if let Some(mate) = self.mate.as_mut() {
+            mate.set_life(life);
+        }
     }
 
     /// Sets the number of counters of `kind`; 0 or below removes the entry (see
     /// [`PlayerState::set_counter`]).
     pub fn set_counter(&mut self, kind: &str, amount: i64) {
         self.player.set_counter(kind, amount);
+        if kind == "poison"
+            && let Some(mate) = self.mate.as_mut()
+        {
+            mate.set_counter(kind, amount);
+        }
     }
 
     /// Gives the player designation `key` with `value` (see [`PlayerState::set_designation`]).

@@ -1,0 +1,456 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Engine-owned evidence for client overrides (REQ-ING-007, 008, 010, 016).
+//! Tests pin the sealed definition *before* promotion. This avoids a cycle between the
+//! definition hash, scenario bytes and the hashes in `verifiedBy`.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fineprint_base::hash::sha256;
+use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL, Origin, SupportStatus};
+use fineprint_dsl::lint::{LintContext, LintId, lint_definition};
+use fineprint_dsl::text::TextToken;
+use serde::{Deserialize, Serialize};
+
+use crate::api::{RegistrationIssue, RegistrationReport, RulesEngine};
+use crate::format::RULES_BASELINE;
+use crate::scenario::{Assertion, CharacteristicsExpect, StateHost, parse_scenario, run_scenario};
+
+pub mod smoke;
+#[cfg(test)]
+mod tests;
+
+/// Which ability of the registered definition to replace.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum Selector {
+    /// Unique ability id.
+    Id(String),
+    /// Face index and inclusive token interval.
+    Span(usize, (u32, u32)),
+}
+
+/// Override payload. Tests can also be submitted without changing the card.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum Change {
+    /// A complete sealed replacement.
+    Definition(Box<CardDefinitionDSL>),
+    /// Replace exactly one existing ability, keeping all others.
+    Ability(Selector, Box<AbilityAST>),
+    /// Replace all prior behavioral evidence for the current definition.
+    TestsOnly,
+}
+
+/// An untrusted client submission keyed by the Oracle id and the source text hash.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CardOverride {
+    /// The registered cardDefId (= oracle_id).
+    pub oracle_id: String,
+    /// The hash the client worked against.
+    pub oracle_text_hash: String,
+    /// Optional client provenance.
+    pub override_source: Option<String>,
+    /// Changes to apply before testing.
+    pub change: Change,
+    /// Complete replacement suite of raw UTF-8 .pzl documents.
+    pub tests: Vec<Vec<u8>>,
+}
+
+/// Uncovered tokens in one face.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Residue {
+    /// Zero-based face.
+    pub face: usize,
+    /// Inclusive token interval.
+    pub text_span: (u32, u32),
+    /// The uncovered text tokens.
+    pub tokens: Vec<TextToken>,
+}
+
+/// A support gap. Join with deck issues on `cardDefId`.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SupportEntry {
+    /// Registered Oracle id.
+    pub card_def_id: String,
+    /// Engine-assigned status.
+    pub status: SupportStatus,
+    /// Missing clauses.
+    pub known_gaps: Vec<String>,
+    /// Uncovered token spans.
+    pub residue: Vec<Residue>,
+    /// Lint ids and locations.
+    pub lints: Vec<String>,
+    /// Smoke-test or behavioral failure messages.
+    pub faults: Vec<String>,
+    /// An override targets an earlier Oracle text hash.
+    pub stale: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Evidence {
+    // The unpromoted definitions used by behavioral scenarios.
+    bases: BTreeMap<String, CardDefinitionDSL>,
+    dependencies: BTreeMap<String, BTreeSet<String>>,
+    faults: BTreeMap<String, Vec<String>>,
+    stale: BTreeMap<String, String>,
+}
+
+fn lint_context(cards: &BTreeMap<String, CardDefinitionDSL>) -> LintContext {
+    LintContext {
+        known_token_ids: Some(cards.keys().cloned().collect()),
+        source: None,
+    }
+}
+
+// Subjects with rules text must have an assertion about their abilities.
+// A vanilla subject can instead be tested via its evaluated printed characteristics.
+fn tests_subject(def: &CardDefinitionDSL, expect: &CharacteristicsExpect) -> bool {
+    if def.faces.iter().any(|f| !f.abilities.is_empty()) {
+        return expect
+            .abilities
+            .as_ref()
+            .is_some_and(|keys| !keys.is_empty());
+    }
+    expect.power.is_some()
+        || expect.toughness.is_some()
+        || expect.types.is_some()
+        || expect.mana_value.is_some()
+        || expect.colors.is_some()
+        || expect.subtypes.is_some()
+        || expect.supertypes.is_some()
+}
+
+impl RulesEngine {
+    /// Preserve a client override across parser imports. A different text hash
+    /// invalidates every old test, including interaction scenarios.
+    pub(crate) fn refresh_override(&mut self, parsed: &CardDefinitionDSL) -> Result<(), String> {
+        let id = &parsed.card_def_id;
+        let old = self.cards.get(id).ok_or("unknown override")?;
+        let hash = &parsed.source.oracle_text_hash;
+        if old.source.oracle_text_hash == *hash && !self.evidence.stale.contains_key(id) {
+            return Ok(());
+        }
+        let mut current = old.clone();
+        current.support_status = SupportStatus::Partial;
+        current.source.verified_by = None;
+        let current = current.seal().map_err(|e| e.to_string())?;
+        self.invalidate_dependents(id);
+        self.evidence.stale.insert(id.clone(), hash.clone());
+        self.evidence.dependencies.remove(id);
+        self.evidence.bases.insert(id.clone(), current.clone());
+        self.cards.insert(id.clone(), current);
+        Ok(())
+    }
+
+    /// A parser definition with a failed smoke test stays visible to the client,
+    /// but cannot enter a normal deck.
+    pub(crate) fn register_parsed(&mut self, mut d: CardDefinitionDSL) -> Result<(), String> {
+        if let Err(reason) = smoke::run(&d) {
+            d.support_status = SupportStatus::Unsupported;
+            d = d.seal().map_err(|e| e.to_string())?;
+            self.evidence
+                .faults
+                .insert(d.card_def_id.clone(), vec![reason]);
+        }
+        self.cards.insert(d.card_def_id.clone(), d);
+        Ok(())
+    }
+
+    /// The current effective definition, including the engine's evidence.
+    #[must_use]
+    pub fn card_definition(&self, id: &str) -> Option<&CardDefinitionDSL> {
+        self.cards.get(id)
+    }
+
+    /// `getCardSupportReport`: all non-VERIFIED cards in cardDefId order.
+    #[must_use]
+    pub fn get_card_support_report(&self) -> Vec<SupportEntry> {
+        let ctx = lint_context(&self.cards);
+        self.cards
+            .values()
+            .filter(|d| d.support_status != SupportStatus::Verified)
+            .map(|d| {
+                let id = &d.card_def_id;
+                let mut check = d.clone();
+                if check.support_status == SupportStatus::Unsupported {
+                    check.support_status = SupportStatus::Partial;
+                }
+                let report = lint_definition(&check, &ctx);
+                let residue = report
+                    .with_id(LintId::TEXT_COVERAGE)
+                    .filter_map(|l| {
+                        let face = l.location.face_index?;
+                        let text_span = l.location.text_span?;
+                        let tokens = d
+                            .faces
+                            .get(face)?
+                            .text
+                            .tokens()
+                            .get(text_span.0 as usize..=text_span.1 as usize)?
+                            .to_vec();
+                        Some(Residue {
+                            face,
+                            text_span,
+                            tokens,
+                        })
+                    })
+                    .collect();
+                SupportEntry {
+                    card_def_id: id.clone(),
+                    status: d.support_status,
+                    known_gaps: d.known_gaps.clone().unwrap_or_default(),
+                    residue,
+                    lints: report
+                        .errors()
+                        .map(|l| format!("{} {}", l.id, l.location.path))
+                        .collect(),
+                    faults: self.evidence.faults.get(id).cloned().unwrap_or_default(),
+                    stale: self.evidence.stale.contains_key(id),
+                }
+            })
+            .collect()
+    }
+
+    /// `registerCardOverrides`. Submissions are applied in order. A rejected change
+    /// preserves the old definition. Failing behavioral tests revoke promotion but do
+    /// not discard an otherwise valid override.
+    pub fn register_card_overrides(&mut self, changes: Vec<CardOverride>) -> RegistrationReport {
+        let mut accepted = Vec::new();
+        let mut rejected = Vec::new();
+        let ctx = lint_context(&self.cards);
+        for change in changes {
+            let id = change.oracle_id.clone();
+            match self.submit_override(change, &ctx) {
+                Ok(()) => accepted.push(id),
+                Err(reason) => rejected.push(RegistrationIssue {
+                    card_def_id: id,
+                    reason,
+                }),
+            }
+        }
+        RegistrationReport {
+            accepted,
+            rejected,
+            coverage: self.coverage(),
+        }
+    }
+
+    fn submit_override(&mut self, change: CardOverride, ctx: &LintContext) -> Result<(), String> {
+        let id = change.oracle_id;
+        let current = self.cards.get(&id).ok_or("unknown oracle_id")?;
+        if change.oracle_text_hash.len() != 64
+            || !change
+                .oracle_text_hash
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit())
+        {
+            return Err("invalid oracleTextHash".into());
+        }
+        let current_hash = self
+            .evidence
+            .stale
+            .get(&id)
+            .unwrap_or(&current.source.oracle_text_hash)
+            .clone();
+        let stale = change.oracle_text_hash != current_hash;
+        let tests_only = matches!(change.change, Change::TestsOnly);
+        if tests_only
+            && (stale
+                || self.evidence.stale.contains_key(&id)
+                || current.support_status == SupportStatus::Unsupported)
+        {
+            return Err("tests require a current usable definition".into());
+        }
+        let mut candidate = match change.change {
+            Change::Definition(def) => {
+                def.verify_hash().map_err(|e| format!("FPL-SCHEMA: {e}"))?;
+                if def.card_def_id != id || def.source.oracle_text_hash != change.oracle_text_hash {
+                    return Err("override key mismatch".into());
+                }
+                *def
+            }
+            Change::Ability(selector, replacement) => {
+                let mut d = current.clone();
+                let mut matches = d
+                    .faces
+                    .iter_mut()
+                    .enumerate()
+                    .flat_map(|(i, f)| f.abilities.iter_mut().map(move |a| (i, a)))
+                    .filter(|(i, a)| match &selector {
+                        Selector::Id(key) => a.base().ability_id == *key,
+                        Selector::Span(face, span) => {
+                            i == face && a.base().text_span == Some(*span)
+                        }
+                    });
+                let (_, slot) = matches.next().ok_or("ability not found")?;
+                if matches.next().is_some() {
+                    return Err("ambiguous ability".into());
+                }
+                *slot = *replacement;
+                d
+            }
+            Change::TestsOnly => self.evidence.bases.get(&id).unwrap_or(current).clone(),
+        };
+        if !tests_only {
+            candidate.source.origin = Origin::ClientOverride;
+            candidate.source.override_source = change.override_source;
+            candidate.source.parser_version = None;
+            candidate.source.oracle_text_hash = change.oracle_text_hash;
+            candidate.support_status =
+                if stale || candidate.known_gaps.as_ref().is_some_and(|g| !g.is_empty()) {
+                    SupportStatus::Partial
+                } else {
+                    SupportStatus::AutoParsed
+                };
+        }
+        candidate.source.verified_by = None;
+        candidate.source.rules_baseline = RULES_BASELINE.into();
+        let candidate = candidate.seal().map_err(|e| format!("FPL-SCHEMA: {e}"))?;
+        let report = lint_definition(&candidate, ctx);
+        if report.has_errors() {
+            return Err(report
+                .errors()
+                .map(|l| format!("{} {}: {}", l.id, l.location.path, l.message))
+                .collect::<Vec<_>>()
+                .join(", "));
+        }
+        smoke::run(&candidate)?;
+        let mut effective = candidate.clone();
+        let mut faults = Vec::new();
+        let mut dependencies = BTreeSet::new();
+        if candidate.support_status == SupportStatus::AutoParsed && !change.tests.is_empty() {
+            match self.run_tests(&candidate, &change.tests, &mut dependencies) {
+                Ok(hashes) => {
+                    effective.support_status = SupportStatus::Verified;
+                    effective.source.verified_by = Some(hashes);
+                    effective = effective.seal().map_err(|e| e.to_string())?;
+                }
+                Err(reason) => faults.push(reason),
+            }
+        }
+        if self
+            .evidence
+            .bases
+            .get(&id)
+            .unwrap_or(current)
+            .definition_hash
+            != candidate.definition_hash
+        {
+            self.invalidate_dependents(&id);
+        }
+        if stale {
+            self.evidence.stale.insert(id.clone(), current_hash);
+        } else {
+            self.evidence.stale.remove(&id);
+        }
+        self.evidence.faults.insert(id.clone(), faults);
+        self.evidence.dependencies.insert(id.clone(), dependencies);
+        self.evidence.bases.insert(id.clone(), candidate);
+        self.cards.insert(id, effective);
+        Ok(())
+    }
+
+    fn invalidate_dependents(&mut self, id: &str) {
+        for (other, refs) in &self.evidence.dependencies {
+            if refs.contains(id)
+                && let Some(base) = self.evidence.bases.get(other)
+            {
+                self.cards.insert(other.clone(), base.clone());
+                self.evidence.faults.insert(
+                    other.clone(),
+                    vec!["interaction card changed; resubmit tests".into()],
+                );
+            }
+        }
+    }
+
+    fn run_tests(
+        &self,
+        d: &CardDefinitionDSL,
+        tests: &[Vec<u8>],
+        dependencies: &mut BTreeSet<String>,
+    ) -> Result<Vec<String>, String> {
+        if tests.len() > 256 {
+            return Err("too many behavioral tests".into());
+        }
+        let mut hashes = BTreeSet::new();
+        for bytes in tests {
+            let s = parse_scenario(bytes).map_err(|e| e.to_string())?;
+            if s.setup.format == smoke::FORMAT {
+                return Err(
+                    "generated smoke scenarios cannot establish behavioral evidence".into(),
+                );
+            }
+            if s.setup.rules_baseline != RULES_BASELINE {
+                return Err("wrong rules baseline".into());
+            }
+            // A spell must change an observed result. Run the script again with
+            // identical setup, targets and routing, suppressing only the subject's
+            // instructions. A passing control exposes vacuous assertions.
+            let spell = d
+                .faces
+                .iter()
+                .flat_map(|f| &f.abilities)
+                .any(|a| matches!(a, AbilityAST::Spell(_)));
+            if spell && !matches!(&s.setup.stack[..],[entry] if entry.card==d.card_def_id) {
+                return Err("put the subject spell alone on the stack".into());
+            }
+            let mut host = if spell {
+                StateHost::for_spell_test(false)
+            } else {
+                StateHost::new()
+            };
+            let mut control = spell.then(|| StateHost::for_spell_test(true));
+            for id in s.setup.card_database.definition_hashes.keys() {
+                let card = if id == &d.card_def_id {
+                    d
+                } else {
+                    dependencies.insert(id.clone());
+                    self.evidence
+                        .bases
+                        .get(id)
+                        .or_else(|| self.cards.get(id))
+                        .ok_or("unknown interaction card")?
+                };
+                host.add_card(card.clone())?;
+                if let Some(other) = &mut control {
+                    other.add_card(card.clone())?;
+                }
+            }
+            let objects = s.setup.objects();
+            // An unrelated assertion, an empty expectation or a setup-only property
+            // (e.g. controller) is not behavioral evidence for the subject.
+            let subjects: BTreeSet<_> = objects
+                .iter()
+                .filter(|o| o.card == d.card_def_id)
+                .map(|o| o.id.as_str())
+                .collect();
+            if !spell
+                && !s.assertions.iter().any(|a| {
+                    matches!(a,Assertion::Characteristics{object,expect,..}
+                if subjects.contains(object.as_str()) && tests_subject(d,expect))
+                })
+            {
+                return Err("missing subject-specific assertion".into());
+            }
+            let report = run_scenario(&s, &mut host);
+            if !report.passed {
+                return Err(report.to_text());
+            }
+            if let Some(mut other) = control {
+                let baseline = run_scenario(&s, &mut other);
+                if baseline.script_error.is_some() || baseline.outcomes.iter().all(|a| a.passed) {
+                    return Err("no assertion distinguishes the spell effect from resolving without instructions".into());
+                }
+            }
+            hashes.insert(sha256(bytes).to_hex());
+        }
+        Ok(hashes.into_iter().collect())
+    }
+}

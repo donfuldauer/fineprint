@@ -8,8 +8,8 @@
 //!
 //! The cache is an optimisation only: a value it returns is always equal to a fresh
 //! [`evaluate`](super::evaluate) of the same registry and environment, provided the caller
-//! declares every environment change with [`LayerCache::invalidate`]. It is not a rules
-//! procedure and changes no rules behaviour.
+//! declares changes outside the effect registry and live layer inputs with
+//! [`LayerCache::invalidate`]. It is not a rules procedure and changes no rules behaviour.
 //!
 //! **What is cached.** Finished [`Evaluated`] values (characteristics and controller after
 //! layer 7d), one per object, keyed by the cache's current [`StateVersion`] and the
@@ -22,22 +22,63 @@
 //! safely be confined to that object's entry. Changes to the [`ContinuousEffects`] registry are
 //! detected by the cache itself: it keeps a snapshot of the registry it last evaluated against
 //! and invalidates with [`Invalidation::EffectRegistration`] when the registry passed in
-//! differs. Everything else the cache cannot observe through the pure
-//! [`LayerEnvironment`] methods, and the caller declares it with [`LayerCache::invalidate`]
+//! differs. Live containers register their last mutation through copy-on-write stamps.
+//! The next evaluation synchronizes each changed container with [`LayerCache::invalidate`]
+//! before any cache lookup. Multiple changes between reads may coalesce. Other changes
+//! (including player values and timestamp writes) still require [`LayerCache::invalidate`]
 //! (see [`Invalidation`] for the SRS 6.5 inputs each cause covers).
 //!
-//! **Expected evaluation cost.** Let `E` be the number of registered effects and `N` the number
-//! of objects.
+//! **Expected evaluation cost.** Let `E` be the number of registered effects, `N` the number
+//! of objects, and `k` the number of steps (effects and individual bearer/kind counters)
+//! in one layer across the board.
+//! - A board pass ([`super::board`]) lists the layer's effects once (`O(E)`) and selects the
+//!   next step lazily. With an independent first candidate, it tries each other step once
+//!   on at most `N` objects, and compares the candidate's behaviour at changed objects and
+//!   any affected source. This costs up to `O(N * k²)` object trials across the layer. A
+//!   dependency loop may require a full `k × k` relation for a selection, with up to
+//!   `O(N * k²)` object trials for that selection. Counter steps have a single bearer and
+//!   are always independent candidates. Trial states live for one selection. The real
+//!   board advances in place, with no recursive source evaluations (#251 FP-171).
 //! - A hit costs one comparison of the registry with the snapshot (`O(E)`, done once per
 //!   [`LayerCache::evaluate_all`] call and once per [`LayerCache::evaluate`] call), one ordered
 //!   map lookup (`O(log N)`) and one clone of the stored [`Evaluated`].
-//! - A miss costs the same comparison plus one full per-object evaluation: every layer from 1a
-//!   to 7d, each layer's ordering including the trial applications that find dependencies
-//!   (roughly quadratic in the number of steps that apply to the object in one layer), and the
-//!   selector matching of every effect of each layer against the object; plus the insertion.
+//! - A miss of [`LayerCache::evaluate`] costs the same comparison plus one board pass of
+//!   [`evaluate`](super::evaluate) and the insertion; its result is the asked object's.
+//! - [`LayerCache::evaluate_all`] answers all its misses from at most one board pass, run at
+//!   the first miss: a call with `m` misses costs one pass plus `O(m log N)` insertions (no pass
+//!   when every object is a hit).
 //! - An invalidation costs dropping every entry (`O(N)`); a registry change also clones the
 //!   registry once (`O(E)`) into the snapshot.
-//! - A full-board recompute ([`LayerCache::evaluate_all`] after an invalidation) is `N` misses.
+//! - A full-board recompute ([`LayerCache::evaluate_all`] after an invalidation) is therefore
+//!   one board pass and `N` insertions; before #190 FP-147 it was `N` misses of one board pass
+//!   each.
+//!
+//! Where the time goes (callgrind on one [`evaluate_all`](super::evaluate_all) of the
+//! `layers_recompute` board: 200 permanents, 4 players, 21 effects in layers 4-7c with a
+//! layer-4 dependency, locked sets, counters and characteristic-defining P/T). At commit
+//! 1360900 a pass took about 1.24 G instructions: 97% in the ordering within layers, of which
+//! 60% compared ability lists in the dependency trial (counting copies of every ability with
+//! JSON equality, for every pair of steps), 14% copied the object's characteristics for trial
+//! applications and 7% dropped them; copying every object's state and lock-in record at the
+//! start of every layer took about 3%. After #190 FP-147 a pass takes about 166 M instructions
+//! (7.4 times fewer): about 61% in the lazy dependency relation, most of it copying and
+//! dropping the characteristics of trial applications (the `Characteristics` value with its
+//! string sets and JSON abilities), 6% applying steps and 6% in the set and ability-list
+//! comparisons; no per-layer board copy remains. Further gains need a cheaper copy of an
+//! object's characteristics (outside this module).
+//!
+//! Benchmark medians of `cargo bench --locked -p fineprint-core --bench layers_recompute --
+//! --noplot` (criterion `median`, same 4-core development machine and command for both, not the
+//! CI reference runner, with other work running, so figures vary by about 15% between runs;
+//! the CI `bench (ubuntu-latest)` artifacts are the trend of record, REQ-NFR-009). The cold and
+//! after-invalidation figures at 1360900 are 200 board passes each:
+//!
+//! | benchmark | 1360900 | #190 FP-147 |
+//! |---|---|---|
+//! | `full_recompute_200` | 93.0 ms | 13.0 ms |
+//! | `cached_cold_200` | 18.33 s | 16.8 ms |
+//! | `cached_warm_200` | 421 µs | 380 µs |
+//! | `cached_after_invalidation_200` | 18.44 s | 16.0 ms |
 //!
 //! The SRS target is at most 2 ms per full-board recompute for a 4-player board with 200
 //! permanents on the reference runner (GitHub's standard hosted `ubuntu-latest`, REQ-NFR-009).
@@ -53,14 +94,21 @@
 //! **Determinism** (REQ-CORE-001). Only `BTreeMap` and `Option`; no floats, clock, I/O, threads,
 //! global state or environment reads. The mode is chosen at compile time with `cfg!`.
 
+use crate::memory::CharacteristicsProvider;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use fineprint_base::encode::{CanonicalEncode, put_bytes, put_len, put_variant};
 use fineprint_base::hash::{Digest, sha256};
 use fineprint_base::ids::ObjectId;
 use serde::Serialize;
 
+use fineprint_dsl::ability::Layer;
+
+use super::board::{run_board, universe_known};
 use super::error::LayerError;
+use super::ordering::OrderStep;
 use super::pipeline::{self, Evaluated, LayerEnvironment};
 use super::registry::{ContinuousEffects, ManaValueProvenance, ValueSource};
 use crate::objects::Characteristics;
@@ -151,14 +199,99 @@ pub struct CacheStats {
     pub hits: u64,
     /// Evaluations computed afresh, failed ones included.
     pub misses: u64,
-    /// Invalidations, declared or detected registry changes.
+    /// Invalidations, declared or detected by the cache.
     pub invalidations: u64,
+}
+
+/// The live inputs tracked by the cache, independent of the effect registry.
+pub type LayerInputs<'a> = (
+    &'a crate::zones::Zones,
+    &'a crate::permanent::Permanents,
+    &'a crate::events::ObjectMarkers,
+);
+
+/// Derived, never hashed or serialized. A cache holds the observed allocation alive.
+/// Copy-on-write thus separates snapshots even when their mutation counts coincide.
+/// Unobserved writes to a uniquely held stamp need no new allocation.
+#[derive(Clone)]
+pub(crate) struct LayerChange(Arc<Invalidation>);
+
+impl Default for LayerChange {
+    fn default() -> Self {
+        Self(Arc::new(Invalidation::ZoneChange))
+    }
+}
+impl LayerChange {
+    pub(crate) fn mark(&mut self, cause: Invalidation) {
+        *Arc::make_mut(&mut self.0) = cause;
+    }
+}
+// Neither value equality nor diagnostic dumps of game state depend on cache history.
+impl PartialEq for LayerChange {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for LayerChange {}
+impl std::fmt::Debug for LayerChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LayerChange")
+    }
+}
+
+/// Reuse the same layer result when a live event reads both controller and characteristics.
+pub(crate) struct CachedProvider<'a> {
+    life_rule: Option<&'a dyn Fn(fineprint_base::ids::PlayerId, i64) -> bool>,
+    cache: RefCell<LayerCache>,
+    effects: &'a ContinuousEffects,
+    env: &'a dyn LayerEnvironment,
+}
+impl<'a> CachedProvider<'a> {
+    pub(crate) fn new(effects: &'a ContinuousEffects, env: &'a dyn LayerEnvironment) -> Self {
+        Self {
+            effects,
+            env,
+            life_rule: None,
+            cache: RefCell::default(),
+        }
+    }
+    pub(crate) fn with_life_rule(
+        mut self,
+        rule: &'a dyn Fn(fineprint_base::ids::PlayerId, i64) -> bool,
+    ) -> Self {
+        self.life_rule = Some(rule);
+        self
+    }
+    fn evaluated(&self, id: ObjectId) -> Option<Evaluated> {
+        self.cache
+            .borrow_mut()
+            .evaluate(self.effects, self.env, id)
+            .ok()
+    }
+}
+impl CharacteristicsProvider for CachedProvider<'_> {
+    fn prohibits_life_change(&self, p: fineprint_base::ids::PlayerId, delta: i64) -> bool {
+        self.life_rule.is_some_and(|f| f(p, delta))
+    }
+    fn characteristics(&self, id: ObjectId) -> Option<Characteristics> {
+        Some(self.evaluated(id)?.characteristics)
+    }
+    fn controller(&self, id: ObjectId) -> Option<fineprint_base::ids::PlayerId> {
+        self.evaluated(id)?.controller
+    }
+    fn counters(&self, id: ObjectId) -> BTreeMap<String, i64> {
+        super::LayeredProvider::new(self.effects, self.env).counters(id)
+    }
+    fn attached_here(&self, id: ObjectId) -> Vec<ObjectId> {
+        self.env.attached_here(id)
+    }
 }
 
 /// A cache of evaluated characteristics keyed by `(StateVersion, ObjectId)` (REQ-LAYER-005,
 /// SRS 6.5). See the module documentation for the invalidation contract and the costs.
 #[derive(Clone, Debug, Default)]
 pub struct LayerCache {
+    observed: Option<[LayerChange; 3]>,
     version: StateVersion,
     entries: BTreeMap<(StateVersion, ObjectId), Evaluated>,
     /// The registry of the last evaluation; `None` before the first.
@@ -222,27 +355,91 @@ impl LayerCache {
         env: &dyn LayerEnvironment,
         id: ObjectId,
     ) -> Result<Evaluated, LayerError> {
+        self.sync_inputs(env);
         self.sync_registry(effects);
         self.lookup_or_evaluate(effects, env, id)
     }
 
-    /// Every object of `env.objects()` in that order, equal to
-    /// [`evaluate_all`](super::evaluate_all); each object is a hit or a miss as for
-    /// [`LayerCache::evaluate`]. The registry is compared once per call.
+    /// Every object of `env.objects()` by ascending [`ObjectId`] (a listed duplicate is looked up
+    /// again, as before), equal to [`evaluate_all`](super::evaluate_all); each object is a hit or
+    /// a miss as for [`LayerCache::evaluate`]. The registry is compared once per call.
+    ///
+    /// Every miss of the call is answered from at most one layer-major board pass over the
+    /// objects of `env.objects()` that have a base, run at the first miss (REQ-LAYER-005); for
+    /// each of those objects it gives exactly what [`evaluate`](super::evaluate) gives. In
+    /// cached mode each miss stores its object's result as it is visited; in full-recompute mode
+    /// nothing is stored.
     ///
     /// # Errors
-    /// The first error of [`evaluate`](super::evaluate); entries computed before it stay stored.
+    /// The first error of [`evaluate`](super::evaluate) by ascending [`ObjectId`], as
+    /// [`evaluate_all`](super::evaluate_all): [`LayerError::UnknownObject`] for the first object
+    /// without a base; entries computed before it stay stored, and the results of the objects
+    /// after it are not stored.
     pub fn evaluate_all(
         &mut self,
         effects: &ContinuousEffects,
         env: &dyn LayerEnvironment,
     ) -> Result<BTreeMap<ObjectId, Evaluated>, LayerError> {
+        self.sync_inputs(env);
         self.sync_registry(effects);
+        // REQ-CORE-001: ascending ids, never the environment's order, so the first error is the
+        // one of the uncached `evaluate_all`.
+        let mut ids = env.objects();
+        ids.sort_unstable();
+        let mut board: Option<BTreeMap<ObjectId, (Evaluated, Vec<OrderStep>)>> = None;
         let mut out = BTreeMap::new();
-        for id in env.objects() {
-            out.insert(id, self.lookup_or_evaluate(effects, env, id)?);
+        for id in ids {
+            let key = (self.version, id);
+            if !FULL_RECOMPUTE && let Some(hit) = self.entries.get(&key) {
+                self.stats.hits += 1;
+                out.insert(id, hit.clone());
+                continue;
+            }
+            // A failed lookup counts as a miss and is never stored.
+            self.stats.misses += 1;
+            // REQ-LAYER-005: one board pass for every miss of this call, run at the first.
+            let board = board
+                .get_or_insert_with(|| run_board(effects, env, universe_known(env), Layer::ALL));
+            // Each object's result is taken once; a listed duplicate (a miss again only in
+            // full-recompute mode) reuses the result already returned for it.
+            let evaluated = match board.remove(&id) {
+                Some((evaluated, _)) => evaluated,
+                None => out.get(&id).cloned().ok_or(LayerError::UnknownObject(id))?,
+            };
+            if !FULL_RECOMPUTE {
+                self.entries.insert(key, evaluated.clone());
+            }
+            out.insert(id, evaluated);
         }
         Ok(out)
+    }
+
+    // Each changed container reports its last cause. Coalescing writes is safe because
+    // every cause invalidates the whole board. A change of tracking mode also flushes it.
+    fn sync_inputs(&mut self, env: &dyn LayerEnvironment) {
+        let inputs = env
+            .layer_inputs()
+            .map(|(z, p, m)| [&z.layer_change, &p.layer_change, &m.layer_change]);
+        match (&self.observed, inputs) {
+            (Some(old), Some(new)) => {
+                let changed =
+                    std::array::from_fn::<_, 3, _>(|i| !Arc::ptr_eq(&old[i].0, &new[i].0));
+                if !changed.contains(&true) {
+                    return;
+                }
+                for (dirty, stamp) in changed.into_iter().zip(new) {
+                    if dirty {
+                        self.invalidate(*stamp.0);
+                    }
+                }
+            }
+            (None, None) => return,
+            _ if self.snapshot.is_some() => {
+                self.invalidate(Invalidation::ZoneChange);
+            }
+            _ => {}
+        }
+        self.observed = inputs.map(|values| values.map(Clone::clone));
     }
 
     /// Invalidates for a registry that differs from the snapshot and takes a new snapshot.

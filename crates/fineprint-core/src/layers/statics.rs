@@ -1,0 +1,681 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Battlefield STATIC CHAR adapter (REQ-TEST-001, REQ-LAYER-001/002/003).
+//! The host compiles DSL payloads, never the layer ordering or the lock-in rules.
+
+use fineprint_dsl::ability::{
+    Affected as DslAffected, CharacteristicEffect, Layer, Modification, PtValue, StaticEffect,
+};
+use fineprint_dsl::card::{ColorBitmask, TextTokenStream};
+use fineprint_dsl::expr::{
+    PlayerSelectorAST, PredicateAST, ReferenceAST, ValueExpressionAST, Zone,
+};
+
+use crate::events::History;
+use crate::interp::{
+    EvalContext, InterpEnv, ObjectView, PlayerStat, Referent, eval_predicate_object, eval_value,
+};
+use crate::layers::{
+    Affected, ContinuousEffect, EffectOrigin, LayerModification, compile_text_effect,
+    resolve_selector_words,
+};
+use crate::layers::{MatchContext, evaluate};
+use crate::permanent::Permanents;
+use crate::state::GeneratingAbility;
+use crate::state::{GameEnvironment, GameState, ObjectWorld};
+use crate::zones::{ZoneKind, Zones};
+use fineprint_base::ids::{ObjectId, PlayerId};
+use fineprint_dsl::{card::AbilityAST, expr::ObjectSelectorAST};
+use std::collections::BTreeSet;
+
+/// Inputs shared by scenario, match and view boards. Candidate characteristics
+/// always come from the evolving layer pass, never a recursive board evaluation.
+pub(crate) struct Board<'a> {
+    pub(crate) world: &'a dyn ObjectWorld,
+    pub(crate) game: &'a GameState,
+    pub(crate) zones: &'a Zones,
+    pub(crate) permanents: &'a Permanents,
+    pub(crate) history: &'a History,
+}
+
+fn unsupported(what: impl std::fmt::Display) -> String {
+    what.to_string()
+}
+// Restrict the interpreter to data available without recursive layer evaluation.
+// Characteristics for the candidate come from MatchContext, never its base (CR 613.5).
+fn supported(p: &PredicateAST) -> bool {
+    use PredicateAST as P;
+    match p {
+        P::And(ps) | P::Or(ps) => ps.iter().all(supported),
+        P::Not(inner) => supported(inner),
+        P::HasCounter { compare, .. } => compare
+            .as_ref()
+            .is_none_or(|(_, value)| matches!(value.as_ref(), ValueExpressionAST::Literal(_))),
+        P::IsCreature
+        | P::IsLand
+        | P::HasCardType { .. }
+        | P::HasSubtype { .. }
+        | P::HasSupertype { .. }
+        | P::HasColor { .. }
+        | P::SameAs {
+            reference: ReferenceAST::SelfRef,
+        }
+        | P::ControlledBy {
+            player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
+        }
+        | P::OwnedBy {
+            player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
+        } => true,
+        _ => false,
+    }
+}
+
+fn selector(
+    sel: &ObjectSelectorAST,
+    zone: Zone,
+    text: &TextTokenStream,
+) -> Result<ObjectSelectorAST, String> {
+    match sel {
+        ObjectSelectorAST::Ref(
+            ReferenceAST::SelfRef | ReferenceAST::Equipped | ReferenceAST::Enchanted,
+        ) if zone == Zone::Battlefield => {}
+        ObjectSelectorAST::Filter(f)
+            if f.count.is_none()
+                && f.ordering.is_none()
+                && f.zones.as_deref().unwrap_or(&[Zone::Battlefield]) == [zone]
+                && f.predicate.as_deref().is_none_or(supported) => {}
+        _ => return Err(unsupported("STATIC selector")),
+    }
+    resolve_selector_words(sel, text).map_err(|e| unsupported(format!("STATIC selector: {e}")))
+}
+
+/// A conservative candidate set for the live adapter's `matches` below.
+/// These bounds depend only on immutable zone and attachment relationships.
+/// In particular, don't pre-test a filter against *current* characteristics:
+/// another step in the layer can change which objects match it.
+pub(super) fn include_candidates(board: &Board<'_>, needed: &mut BTreeSet<ObjectId>) -> bool {
+    use crate::permanent::AttachTarget;
+    for (_, effect) in board.game.effects().iter() {
+        match &effect.affected {
+            Affected::Objects(ids) => needed.extend(ids),
+            Affected::SameAsLayer(_) => return false,
+            Affected::Selector(ObjectSelectorAST::Ref(ReferenceAST::SelfRef)) => {
+                let Some(source) = effect.source else {
+                    return false;
+                };
+                needed.insert(source);
+            }
+            Affected::Selector(ObjectSelectorAST::Ref(
+                ReferenceAST::Equipped | ReferenceAST::Enchanted,
+            )) => {
+                let Some(source) = effect.source else {
+                    return false;
+                };
+                if let Some(AttachTarget::Permanent(target)) = board.permanents.attached_to(source)
+                {
+                    needed.insert(target);
+                }
+            }
+            Affected::Selector(ObjectSelectorAST::Filter(filter)) => {
+                match filter.zones.as_deref() {
+                    None | Some([Zone::Battlefield]) => needed.extend(board.permanents.ids()),
+                    Some([Zone::Graveyard]) => {
+                        needed.extend(board.zones.all_object_ids().into_iter().filter(|&id| {
+                            board
+                                .zones
+                                .object(id)
+                                .is_some_and(|record| record.zone.kind() == ZoneKind::Graveyard)
+                        }))
+                    }
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+pub(crate) fn matches(
+    board: &Board<'_>,
+    selector: &ObjectSelectorAST,
+    ctx: &MatchContext<'_>,
+) -> bool {
+    let id = ctx.candidate;
+    let graveyard = matches!(selector,ObjectSelectorAST::Filter(f) if f.zones.as_deref()==Some(&[Zone::Graveyard]));
+    if graveyard {
+        if board
+            .zones
+            .object(id)
+            .is_none_or(|o| o.zone.kind() != ZoneKind::Graveyard)
+        {
+            return false;
+        }
+    } else if board
+        .permanents
+        .get(id)
+        .is_none_or(|p| p.status().phased_out)
+    {
+        return false;
+    }
+    match selector {
+        ObjectSelectorAST::Ref(ReferenceAST::SelfRef) => Some(id) == ctx.source,
+        ObjectSelectorAST::Ref(ReferenceAST::Equipped | ReferenceAST::Enchanted) => {
+            ctx.source.and_then(|s| board.permanents.attached_to(s))
+                == Some(crate::permanent::AttachTarget::Permanent(id))
+        }
+        ObjectSelectorAST::Ref(_) => false,
+        ObjectSelectorAST::Filter(f) => {
+            let Some(record) = board.zones.object(id) else {
+                return false;
+            };
+            let Some(p) = &f.predicate else { return true };
+            let mut subject = ObjectView::new(
+                id,
+                if graveyard {
+                    Zone::Graveyard
+                } else {
+                    Zone::Battlefield
+                },
+                record.owner,
+                ctx.candidate_view.characteristics.clone(),
+            );
+            subject.controller = ctx.candidate_view.controller;
+            subject.counters = board.world.counters(id);
+            let mut eval = EvalContext::new(ctx.effect_controller);
+            eval.source = ctx.source;
+            // Only total predicates with all word references resolved are registered.
+            eval_predicate_object(&StaticEnv(board), &eval, p, &subject) == Ok(true)
+        }
+    }
+}
+
+// The only zone enumeration admitted by selector() for COUNT is the graveyard.
+// Battlefield selector matching needs only SELF identity and the controller.
+// No accepted expression can read another statistic, a history query or LKI.
+struct StaticEnv<'a>(&'a Board<'a>);
+
+impl InterpEnv for StaticEnv<'_> {
+    fn opponents(&self, first: PlayerId, second: PlayerId) -> bool {
+        !crate::format::thg::allied(self.0.game, first, second)
+    }
+    fn players(&self) -> Vec<PlayerId> {
+        self.0.game.turn_order().to_vec()
+    }
+    fn active_player(&self) -> Option<PlayerId> {
+        self.0.game.turn().active_player()
+    }
+    fn turn_number(&self) -> u64 {
+        self.0.game.turn().turn_number()
+    }
+    fn objects_in(&self, zone: Zone) -> Vec<ObjectId> {
+        self.0
+            .world
+            .objects()
+            .into_iter()
+            .filter(|&id| {
+                self.0.zones.object(id).is_some_and(|o| {
+                    matches!(
+                        (zone, o.zone.kind()),
+                        (Zone::Graveyard, ZoneKind::Graveyard)
+                            | (Zone::Battlefield, ZoneKind::Battlefield)
+                    )
+                })
+            })
+            .collect()
+    }
+    fn object(&self, id: ObjectId) -> Option<ObjectView> {
+        let record = self.0.zones.object(id)?;
+        let zone = match record.zone.kind() {
+            ZoneKind::Graveyard => Zone::Graveyard,
+            ZoneKind::Battlefield if !self.0.permanents.get(id)?.status().phased_out => {
+                Zone::Battlefield
+            }
+            _ => return None,
+        };
+        let base = self.0.world.base(id)?;
+        let mut result = ObjectView::new(id, zone, record.owner, base.characteristics);
+        result.controller = base.controller;
+        result.counters = self.0.world.counters(id);
+        Some(result)
+    }
+    // CR 604.7: a static ability never reads LKI.
+    fn lki(&self, _: ObjectId) -> Option<ObjectView> {
+        None
+    }
+    fn history(&self) -> &crate::events::History {
+        self.0.history
+    }
+    fn player_stat(&self, _: PlayerId, _: &PlayerStat) -> Option<i64> {
+        None
+    }
+    fn devotion(&self, _: PlayerId, _: &[String]) -> i64 {
+        0
+    }
+    fn has_max_speed(&self, _: PlayerId) -> bool {
+        false
+    }
+    fn attached_to(&self, _: ObjectId) -> Option<Referent> {
+        None
+    }
+    fn defending_player(&self, _: ObjectId) -> Option<PlayerId> {
+        None
+    }
+    fn memory(&self, _: ObjectId) -> Option<&crate::memory::Memory> {
+        None
+    }
+    fn spells_cast_this_turn(&self) -> Vec<(PlayerId, ObjectView)> {
+        Vec::new()
+    }
+    fn creatures_died_this_turn(&self) -> Vec<ObjectView> {
+        Vec::new()
+    }
+    fn mana_spent_to_cast(&self, _: ObjectId, _: Option<&str>) -> i64 {
+        0
+    }
+    fn text_token_value(&self, _: ObjectId, _: &str) -> Option<String> {
+        None
+    }
+}
+
+fn pt(
+    board: &Board<'_>,
+    ctx: &EvalContext,
+    text: &TextTokenStream,
+    v: Option<&PtValue>,
+) -> Result<i64, String> {
+    let expr = match v {
+        Some(PtValue::Int(n)) => return Ok(*n),
+        Some(PtValue::Expr(ValueExpressionAST::Literal(n))) => return Ok(*n),
+        Some(PtValue::Expr(ValueExpressionAST::Count(s))) => {
+            let zone = if matches!(s.as_ref(),ObjectSelectorAST::Filter(f) if f.zones.as_deref()==Some(&[Zone::Battlefield]))
+            {
+                Zone::Battlefield
+            } else {
+                Zone::Graveyard
+            };
+            ValueExpressionAST::Count(Box::new(selector(s, zone, text)?))
+        }
+        _ => return Err(unsupported("STATIC P/T value")),
+    };
+    eval_value(&StaticEnv(board), ctx, &expr).map_err(|e| unsupported(format!("STATIC P/T: {e}")))
+}
+
+fn words(m: &Modification, key: &str) -> Result<Option<BTreeSet<String>>, String> {
+    m.params
+        .get(key)
+        .map(|value| {
+            serde_json::from_value::<BTreeSet<String>>(value.clone())
+                .ok()
+                .filter(|set| !set.iter().any(String::is_empty))
+                .ok_or_else(|| unsupported(format!("STATIC {} {key}", m.op)))
+        })
+        .transpose()
+}
+
+/// CR 702.148a-b, 612. Preserve surviving token identities across
+/// delimiters inside literals, including spans containing rewritable words.
+pub(crate) fn cleaved_text(stream: &TextTokenStream) -> Result<TextTokenStream, String> {
+    use fineprint_dsl::text::TextToken;
+    let mut depth = 0usize;
+    let mut out = Vec::new();
+    for token in stream.tokens() {
+        if let TextToken::Literal { id, text } = token {
+            let mut visible = String::new();
+            for ch in text.chars() {
+                match ch {
+                    '[' => depth += 1,
+                    ']' => {
+                        depth = depth
+                            .checked_sub(1)
+                            .ok_or_else(|| unsupported("unmatched closing bracket"))?
+                    }
+                    _ if depth == 0 => visible.push(ch),
+                    _ => {}
+                }
+            }
+            if !visible.is_empty() {
+                out.push(TextToken::Literal {
+                    id: id.clone(),
+                    text: visible,
+                });
+            }
+        } else if depth == 0 {
+            out.push(token.clone());
+        }
+    }
+    if depth != 0 {
+        return Err(unsupported("unmatched opening bracket"));
+    }
+    TextTokenStream::new(out).map_err(|e| unsupported(format!("cleave: {e:?}")))
+}
+
+/// Split a layer-six list into a single timestamp group of ordinary grants.
+pub(crate) fn compile_parts(
+    board: &Board<'_>,
+    ctx: &EvalContext,
+    text: &TextTokenStream,
+    part: &CharacteristicEffect,
+) -> Result<Vec<LayerModification>, String> {
+    if part.modification.op != "ADD_ABILITIES" {
+        return compile(board, ctx, text, part).map(|one| vec![one]);
+    }
+    let params = &part.modification.params;
+    let items = params
+        .get("abilities")
+        .and_then(|v| v.as_array())
+        .filter(|v| !v.is_empty() && params.len() == 1)
+        .ok_or_else(|| unsupported("STATIC ADD_ABILITIES"))?;
+    items
+        .iter()
+        .map(|v| {
+            serde_json::from_value(v.clone())
+                .map(LayerModification::AddAbility)
+                .map_err(|_| unsupported("STATIC ADD_ABILITIES member"))
+        })
+        .collect()
+}
+
+// CR 613.1c-f, 613.4: the registry also checks that each op belongs to its declared layer.
+pub(crate) fn compile(
+    board: &Board<'_>,
+    ctx: &EvalContext,
+    text: &TextTokenStream,
+    part: &CharacteristicEffect,
+) -> Result<LayerModification, String> {
+    let m = &part.modification;
+    let only = |allowed: &[&str]| m.params.keys().all(|k| allowed.contains(&k.as_str()));
+    let invalid = || unsupported(format!("STATIC modification {}", m.op));
+    match m.op.as_str() {
+        "REMOVE_BRACKETED_TEXT" if m.params.is_empty() => {
+            cleaved_text(text).map(LayerModification::SetText)
+        }
+        Modification::REPLACE_TEXT_WORD => {
+            compile_text_effect(part).map_err(|e| unsupported(format!("STATIC: {e}")))
+        }
+        "ADD_KEYWORD" if only(&["keyword", "params"]) => {
+            use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
+            let keyword = m
+                .params
+                .get("keyword")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .ok_or_else(invalid)?;
+            let mut k =
+                KeywordInstanceAST::new(AbilityBase::new(format!("grant.{keyword}")), keyword);
+            k.params = m
+                .params
+                .get("params")
+                .map(|v| serde_json::from_value(v.clone()))
+                .transpose()
+                .map_err(|_| invalid())?;
+            Ok(LayerModification::AddAbility(
+                fineprint_dsl::card::AbilityAST::Keyword(k),
+            ))
+        }
+        "ADD_ABILITY" if only(&["ability"]) => Ok(LayerModification::AddAbility(
+            serde_json::from_value(m.params.get("ability").ok_or_else(invalid)?.clone())
+                .map_err(|_| invalid())?,
+        )),
+        "REMOVE_ALL_ABILITIES" if m.params.is_empty() => Ok(LayerModification::RemoveAllAbilities),
+        "SET_BASE_PT" | "MODIFY_PT" if m.params.is_empty() => {
+            let power = pt(board, ctx, text, m.power.as_ref())?;
+            let toughness = pt(board, ctx, text, m.toughness.as_ref())?;
+            Ok(if m.op == "SET_BASE_PT" {
+                LayerModification::SetPt {
+                    power: Some(power),
+                    toughness: Some(toughness),
+                }
+            } else {
+                LayerModification::ModifyPt { power, toughness }
+            })
+        }
+        "ADD_TYPES" | "SET_TYPES"
+            if !m.params.is_empty() && only(&["supertypes", "cardTypes", "subtypes"]) =>
+        {
+            let supertypes = words(m, "supertypes")?;
+            let card_types = words(m, "cardTypes")?;
+            let subtypes = words(m, "subtypes")?;
+            Ok(if m.op == "SET_TYPES" {
+                LayerModification::SetTypes {
+                    supertypes,
+                    card_types,
+                    subtypes,
+                }
+            } else {
+                LayerModification::AddTypes {
+                    supertypes: supertypes.unwrap_or_default(),
+                    card_types: card_types.unwrap_or_default(),
+                    subtypes: subtypes.unwrap_or_default(),
+                }
+            })
+        }
+        "SET_COLORS" if only(&["colors"]) => {
+            let mut bits = 0;
+            for color in words(m, "colors")?.ok_or_else(invalid)? {
+                bits |= match color.as_str() {
+                    "W" => ColorBitmask::WHITE,
+                    "U" => ColorBitmask::BLUE,
+                    "B" => ColorBitmask::BLACK,
+                    "R" => ColorBitmask::RED,
+                    "G" => ColorBitmask::GREEN,
+                    _ => return Err(invalid()),
+                }
+                .bits();
+            }
+            Ok(LayerModification::SetColors(
+                ColorBitmask::new(bits).ok_or_else(invalid)?,
+            ))
+        }
+        _ => Err(invalid()),
+    }
+}
+
+// CR 613.1f, 611.3a. Bind the characteristic change to a live zone selector
+// so new graveyard objects and control changes are reflected at evaluation.
+fn graveyard_selector(part: &StaticEffect) -> Option<Affected> {
+    let StaticEffect::Rule(rule) = part else {
+        return None;
+    };
+    if !crate::layers::RuleSet::removes_graveyard_abilities(rule) {
+        return None;
+    }
+    let predicate = match rule.params.get("players") {
+        Some(value) => Some(Box::new(PredicateAST::OwnedBy {
+            player: serde_json::from_value(value.clone()).ok()?,
+        })),
+        None => None,
+    };
+    Some(Affected::Selector(ObjectSelectorAST::Filter(
+        fineprint_dsl::expr::SelectorFilter {
+            zones: Some(vec![Zone::Graveyard]),
+            predicate,
+            count: None,
+            ordering: None,
+        },
+    )))
+}
+
+// CR 611.3, 613.6, 613.7a: install each ability as a group with its source's final stamp.
+// Rebuild after SBA batches so departed sources, text changes and counts never go stale.
+pub(crate) fn rebuild(board: &Board<'_>, strict: bool) -> Result<GameState, String> {
+    let mut game = board.game.clone();
+    for (id, effect) in board.game.effects().iter() {
+        if matches!(effect.origin, EffectOrigin::Static { granted_at: None }) {
+            game.remove_effect(id);
+        }
+    }
+    // CR 612.1: read later selectors from the text after all layer 3 changes. No
+    // earlier-layer operations or text-dependent layer 3 selectors are supported.
+    for text_pass in [true, false] {
+        let before = game.clone();
+        let env = GameEnvironment::new(&before, board.world);
+        // CR 901.7, 904.8. Only public supplementary objects function from command.
+        let commands = board
+            .zones
+            .contents(crate::zones::ZoneId::Command)
+            .into_iter()
+            .filter(|&id| {
+                !strict
+                    && board.zones.object(id).is_some_and(|o| !o.face_down)
+                    && board.world.base(id).is_some_and(|b| {
+                        b.characteristics.card_types.iter().any(|ty| {
+                            matches!(
+                                ty.as_str(),
+                                "Plane" | "Phenomenon" | "Scheme" | "Vanguard" | "Conspiracy"
+                            )
+                        })
+                    })
+            });
+        for source in board.permanents.ids().into_iter().chain(commands) {
+            let permanent = board.permanents.get(source);
+            if permanent.is_some_and(|p| p.status().phased_out) {
+                continue;
+            }
+            let base = board
+                .world
+                .base(source)
+                .ok_or_else(|| unsupported("STATIC source layout"))?;
+            let source_zone = if permanent.is_some() {
+                Zone::Battlefield
+            } else {
+                Zone::Command
+            };
+            let Some(controller) = permanent.map(|p| p.controller()).or(base.controller) else {
+                continue;
+            };
+            let mut ctx = EvalContext::new(controller);
+            ctx.source = Some(source);
+            for ability in &base.characteristics.abilities {
+                let AbilityAST::Static(a) = ability else {
+                    continue;
+                };
+                // Non-characteristic effects are compiled by the match host's other passes.
+                let zone_effect = !strict
+                    && a.base.condition.is_none()
+                    && a.base
+                        .functions_in
+                        .as_deref()
+                        .is_none_or(|z| z == [source_zone])
+                    && a.effects
+                        .iter()
+                        .any(|part| graveyard_selector(part).is_some());
+                if !strict
+                    && !zone_effect
+                    && !a.effects.iter().any(|e| matches!(e, StaticEffect::Char(_)))
+                {
+                    continue;
+                }
+                if a.base.condition.is_some()
+                    || a.base
+                        .functions_in
+                        .as_deref()
+                        .is_some_and(|z| z != [source_zone])
+                    || a.effects.is_empty()
+                {
+                    return Err(unsupported("STATIC condition, zone or empty effects"));
+                }
+                let is_text =
+                    |p: &StaticEffect| matches!(p, StaticEffect::Char(c) if c.layer==Layer::L3);
+                if a.effects.iter().any(is_text) != text_pass {
+                    continue;
+                }
+                let text = if text_pass || before.effects().is_empty() {
+                    base.characteristics.rules_text.clone()
+                } else {
+                    evaluate(before.effects(), &env, source)
+                        .map_err(|e| unsupported(format!("STATIC text: {e}")))?
+                        .characteristics
+                        .rules_text
+                };
+                let timestamp = game
+                    .timestamps()
+                    .object_timestamp(source)
+                    .ok_or_else(|| unsupported("unstamped STATIC source"))?;
+                let mut parts = Vec::new();
+                for p in &a.effects {
+                    if zone_effect && let Some(affected) = graveyard_selector(p) {
+                        parts.push((
+                            ContinuousEffect {
+                                source: Some(source),
+                                controller: ctx.controller,
+                                timestamp,
+                                layer: Layer::L6,
+                                is_cda: false,
+                                origin: EffectOrigin::Static { granted_at: None },
+                                affected,
+                                modification: LayerModification::RemoveAllAbilities,
+                            },
+                            Some(GeneratingAbility::new(source, ability.clone())),
+                        ));
+                        continue;
+                    }
+                    let StaticEffect::Char(c) = p else {
+                        if strict {
+                            return Err(unsupported("non-CHAR STATIC effect"));
+                        }
+                        continue;
+                    };
+                    if is_text(p) != text_pass {
+                        return Err(unsupported("STATIC group mixing text and other effects"));
+                    }
+                    let affected = match &c.affected {
+                        DslAffected::SameAsLayer(l) => Affected::SameAsLayer(*l),
+                        DslAffected::Selector(sel) => {
+                            let resolved = selector(sel, Zone::Battlefield, &text)?;
+                            if text_pass && &resolved != sel {
+                                return Err(unsupported("text-dependent STATIC layer 3 selector"));
+                            }
+                            Affected::Selector(resolved)
+                        }
+                    };
+                    for modification in compile_parts(board, &ctx, &text, c)? {
+                        parts.push((
+                            ContinuousEffect {
+                                source: Some(source),
+                                controller: ctx.controller,
+                                timestamp,
+                                layer: c.layer,
+                                is_cda: c.is_cda.unwrap_or(false),
+                                origin: EffectOrigin::Static { granted_at: None },
+                                affected: affected.clone(),
+                                modification,
+                            },
+                            Some(GeneratingAbility::new(source, ability.clone())),
+                        ));
+                    }
+                }
+                game.register_effect_group(&env, parts)
+                    .map_err(|e| unsupported(format!("STATIC group: {e}")))?;
+            }
+        }
+    }
+    Ok(game)
+}
+
+/// REQ-DSL-014, CR 702.148b. A bracketed span can cross token boundaries.
+#[test]
+fn req_dsl_014_action_cleave_text() {
+    use fineprint_dsl::text::{NameRefKind, TextToken};
+    let literal = |id: &str, text: &str| TextToken::Literal {
+        id: id.into(),
+        text: text.into(),
+    };
+    let stream = TextTokenStream::new(vec![
+        literal("a", "A [B "),
+        TextToken::NameRef {
+            id: "name".into(),
+            kind: NameRefKind::SelfRef,
+            name: None,
+        },
+        literal("b", " C]D[E]F"),
+    ])
+    .unwrap();
+    assert_eq!(
+        cleaved_text(&stream).unwrap().tokens(),
+        &[literal("a", "A "), literal("b", "DF")]
+    );
+    assert!(cleaved_text(&TextTokenStream::new(vec![literal("x", "[")]).unwrap()).is_err());
+}
