@@ -382,7 +382,7 @@ fn req_dsl_014_keyword_id_slug() {
         ("Flying", "FLYING"),
         ("Double Strike", "DOUBLE_STRIKE"),
         ("Tap and Untap", "TAP_AND_UNTAP"),
-        ("For Mirrodin!", "FOR_MIRRODIN"),
+        ("Arm Reinforcements", "ARM_REINFORCEMENTS"),
         ("Start Your Engines!", "START_YOUR_ENGINES"),
         ("\u{221e} (Infinity)", "INFINITY"),
         ("Jump-Start", "JUMP_START"),

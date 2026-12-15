@@ -2,7 +2,7 @@
   "cardDefId": "test.trigger325_first",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.trigger325_first",
@@ -48,10 +48,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "b55814a40c78d40afe376dea9c908a694d520bc90f6fca377168d93910aa153a"
+  "definitionHash": "822f28b6cdc9e2ef0c5a3eaadb6ca83ae3282fe9255175ff49dda65c709341f9"
 }

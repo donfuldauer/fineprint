@@ -1,6 +1,6 @@
 {
   "pzlVersion": 1,
-  "title": "Only the zero loyalty walker leaves",
+  "title": "Only the zero loyalty luminary leaves",
   "requirements": [
     "REQ-TEST-001",
     "REQ-SBA-001"
@@ -13,7 +13,7 @@
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.sba_walker": "d79a4009592586fcc12e2c449c63972ff45ea6fae983888aa9126352c45edc35"
+      "test.sba_luminary": "438470dc43f98350df407f5a0602b0a54990055820d50a578701cae9767583d9"
     }
   },
   "prngSeed": 117,
@@ -30,12 +30,12 @@
   "battlefield": [
     {
       "id": "empty",
-      "card": "test.sba_walker",
+      "card": "test.sba_luminary",
       "owner": "p1"
     },
     {
       "id": "one",
-      "card": "test.sba_walker",
+      "card": "test.sba_luminary",
       "owner": "p1",
       "counters": {
         "loyalty": 1

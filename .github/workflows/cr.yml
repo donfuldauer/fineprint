@@ -7,8 +7,8 @@
 # checks that crates/fineprint-dsl/data/vocab.json equals its regeneration from that text
 # (`fineprint-ingest vocab --check`, #15 FP-014) and runs the real-CR vocabulary test with
 # FINEPRINT_REQUIRE_CR_CACHE=1, so a missing cache fails it instead of skipping it.
-# This job is NOT a required status check: it depends on the network and on Wizards of the
-# Coast's site. See docs/DEVELOPMENT.md "CI".
+# This job is NOT a required status check: it depends on the network and on the upstream
+# rules site. See docs/DEVELOPMENT.md "CI".
 # Third-party actions: actions/checkout and actions/cache only, both first-party,
 # pinned to exact version tags (checkout v4.2.2, cache v4.2.0).
 name: CR citations

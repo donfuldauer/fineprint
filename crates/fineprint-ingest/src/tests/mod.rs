@@ -268,7 +268,7 @@ pub fn triage(rulings: &BTreeMap<String, Vec<Ruling>>) -> Value {
                 }
             }
             if !assertions.is_empty() {
-                rows.push(json!({"oracle_id":id,"source":item.source,"published_at":item.published_at,"comment":item.comment,"assertions":assertions}));
+                rows.push(json!({"sourceId":id,"source":item.source,"published_at":item.published_at,"comment":item.comment,"assertions":assertions}));
             }
         }
     }

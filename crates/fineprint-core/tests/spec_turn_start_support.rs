@@ -39,7 +39,7 @@ pub fn card(p: u64, i: u64) -> ObjectId {
 
 /// A format with the given values (everything else from a preset).
 pub fn format(life: i64, hand: u32, free_first: bool) -> FormatConfig {
-    let mut f = preset("standard").expect("preset");
+    let mut f = preset("core-duel").expect("preset");
     f.starting_life = life;
     f.starting_hand_size = hand;
     f.mulligan.free_first_mulligan_multiplayer = free_first;

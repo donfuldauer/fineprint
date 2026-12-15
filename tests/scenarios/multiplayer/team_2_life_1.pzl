@@ -9,7 +9,7 @@
     "810.8a",
     "704.6a"
   ],
-  "format": "LIVE:two-headed-giant",
+  "format": "LIVE:paired-teams",
   "rulesBaseline": "test-baseline",
   "cardDatabase": {
     "version": "synthetic-library-1",

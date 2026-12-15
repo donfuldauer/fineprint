@@ -68,7 +68,7 @@ impl World {
 
 impl InterpEnv for World {
     fn opponents(&self, first: PlayerId, second: PlayerId) -> bool {
-        !crate::format::thg::allied(&self.game, first, second)
+        !crate::format::paired::allied(&self.game, first, second)
     }
     fn players(&self) -> Vec<PlayerId> {
         self.interp_env()

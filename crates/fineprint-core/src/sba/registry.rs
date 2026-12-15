@@ -70,7 +70,7 @@ pub enum VariantGate {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct PermanentFacts {
     creature: bool,
-    planeswalker: bool,
+    luminary: bool,
     toughness: Option<i64>,
     indestructible: bool,
     loyalty: i64,
@@ -171,7 +171,7 @@ impl<'a> SbaView<'a> {
                 id,
                 PermanentFacts {
                     creature: c.card_types.contains("Creature"),
-                    planeswalker: c.card_types.contains("Planeswalker"),
+                    luminary: c.card_types.contains("Luminary"),
                     toughness,
                     // CR 702.12b
                     indestructible: has_keyword(&c.abilities, INDESTRUCTIBLE),
@@ -360,7 +360,7 @@ impl SbaRegistry {
         SbaRegistry {
             entries: vec![
                 // CR 704.5a: a player with 0 or less life loses the game. Not ignored in
-                // Two-Headed Giant games (the rule has no such clause).
+                // Paired Teams games (the rule has no such clause).
                 SbaEntry {
                     id: "704.5a",
                     cr_ref: "CR 704.5a",
@@ -379,12 +379,12 @@ impl SbaRegistry {
                     world_scope: None,
                     predicate: drew_from_empty_library,
                 },
-                // CR 704.5c: ten or more poison counters; ignored in Two-Headed Giant games.
+                // CR 704.5c: ten or more poison counters; ignored in Paired Teams games.
                 SbaEntry {
                     id: "704.5c",
                     cr_ref: "CR 704.5c",
                     action: SbaAction::LoseGame,
-                    gate: VariantGate::Except(GameVariant::TwoHeadedGiant),
+                    gate: VariantGate::Except(GameVariant::PairedTeams),
                     world_scope: None,
                     predicate: ten_or_more_poison,
                 },
@@ -441,7 +441,7 @@ impl SbaRegistry {
                     world_scope: None,
                     predicate: deathtouch_damage,
                 },
-                // CR 704.5i, CR 306.5c: a planeswalker with loyalty 0 is put into its owner's
+                // CR 704.5i, CR 306.5c: a luminary with loyalty 0 is put into its owner's
                 // graveyard.
                 SbaEntry {
                     id: "704.5i",
@@ -735,7 +735,7 @@ fn deathtouch_damage(view: &SbaView<'_>) -> Vec<SbaSubject> {
 fn zero_loyalty(view: &SbaView<'_>) -> Vec<SbaSubject> {
     view.permanents
         .iter()
-        .filter(|(_, f)| f.planeswalker && f.loyalty == 0)
+        .filter(|(_, f)| f.luminary && f.loyalty == 0)
         .map(|(&id, _)| SbaSubject::Object(id))
         .collect()
 }

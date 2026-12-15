@@ -178,7 +178,7 @@ export interface PlayerView extends Data {
   manaPool: { color: string; amount: number; restrictions: string[] }[];
   handCount: number;
   libraryCount: number;
-  commanderDamageTaken?: Record<string, number>;
+  leaderDamageTaken?: Record<string, number>;
   landsPlayedThisTurn: number | null;
   landPlaysAllowed: Integer;
 }
@@ -261,8 +261,8 @@ export interface RegistrationReport {
   coverage: Coverage;
 }
 export interface CardOverride {
-  oracleId: string;
-  oracleTextHash: string;
+  sourceId: string;
+  rulesTextHash: string;
   overrideSource?: string | null;
   change:
     | "testsOnly"

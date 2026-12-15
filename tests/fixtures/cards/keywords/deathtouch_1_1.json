@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.deathtouch_1_1",
   "colorIdentity": 4,
-  "definitionHash": "705c478f85df22d68efbadd085dcdcd6c603df7be754d38132ecd925de6420d0",
+  "definitionHash": "7ae42c7d6d83c08bc6d0a55c7706bb86ffdd2fd2abb5a973af6e02a9d9890d84",
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [
@@ -45,7 +45,7 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

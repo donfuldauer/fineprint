@@ -133,8 +133,8 @@ wire_enum! {
         FlippedCoin => "FLIPPED_COIN",
         /// `PLAYER_LOST`.
         PlayerLost => "PLAYER_LOST",
-        /// `PLANESWALKED`.
-        Planeswalked => "PLANESWALKED",
+        /// `TRAVELED`.
+        Traveled => "TRAVELED",
         /// `SPECIAL_ACTION_TAKEN` (filter `kind`).
         SpecialActionTaken => "SPECIAL_ACTION_TAKEN",
         /// A mutating creature spell merged into the subject permanent.

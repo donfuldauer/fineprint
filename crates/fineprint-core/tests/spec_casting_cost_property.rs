@@ -26,7 +26,7 @@ fn plain_cost(g: &mut Gen) -> ManaCostDSL {
     g.cost_of(4, Gen::plain_symbol)
 }
 
-/// Random reductions (possibly with hybrid / Phyrexian symbols) and matching valid steps.
+/// Random reductions (possibly with hybrid / LifePaid symbols) and matching valid steps.
 fn random_reductions(
     g: &mut Gen,
     first_id: u64,
@@ -98,14 +98,14 @@ fn req_cast_001_cr_601_2f_prop_sum_and_never_exceeds() {
             let ManaPart::Payable(mut want) = b.mana else {
                 unreachable!("payable basis")
             };
-            let mut life = b.phyrexian_life;
+            let mut life = b.life_payment;
             let mut other = b.other.clone();
             for a in &additional {
                 let ManaPart::Payable(am) = a.mana else {
                     unreachable!("payable")
                 };
                 want = add(&want, &am).expect("small");
-                life += a.phyrexian_life;
+                life += a.life_payment;
                 other.extend(a.other.iter().cloned());
             }
             for e in &increases {
@@ -120,7 +120,7 @@ fn req_cast_001_cr_601_2f_prop_sum_and_never_exceeds() {
                 }
             }
             assert_eq!(payable(&pre), want, "seed {seed:#x} iter {i}");
-            assert_eq!(pre.phyrexian_life(), life);
+            assert_eq!(pre.life_payment(), life);
             assert_eq!(pre.other(), other.as_slice());
             // (i) reductions never exceed the pre-reduction total.
             let (reds, steps) = random_reductions(&mut g, 200);
@@ -136,7 +136,7 @@ fn req_cast_001_cr_601_2f_prop_sum_and_never_exceeds() {
                 assert!(after.colored(c) <= before.colored(c));
             }
             assert!(after.generic <= before.generic);
-            assert_eq!(got.phyrexian_life(), pre.phyrexian_life());
+            assert_eq!(got.life_payment(), pre.life_payment());
             assert_eq!(got.other(), pre.other());
         }
     }
@@ -234,7 +234,7 @@ fn req_cast_001_cr_601_2f_prop_determinism() {
             rev.reverse();
             let r = total(&b, &rev, &st, &steps);
             assert_eq!(r.mana(), a.mana());
-            assert_eq!(r.phyrexian_life(), a.phyrexian_life());
+            assert_eq!(r.life_payment(), a.life_payment());
         }
     }
 }

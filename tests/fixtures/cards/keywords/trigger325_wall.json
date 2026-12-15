@@ -2,7 +2,7 @@
   "cardDefId": "test.trigger325_wall",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.trigger325_wall",
@@ -28,10 +28,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "3fef7d66f524736b5270c9eed79ea4893913ad7283cc5d50892a7420c5c8ca1c"
+  "definitionHash": "f5d90ed647838d74caee2c622c64af9e4ff719c843e29cd5cceeb29f24208581"
 }

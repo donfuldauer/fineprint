@@ -32,7 +32,7 @@ fn table() -> Vec<(&'static str, &'static str, SpecialTiming)> {
         ("COMPANION", "CR 116.2g", SorceryTiming),
         ("FORETELL", "CR 116.2h", OwnTurn),
         ("ROLL_PLANAR_DIE", "CR 116.2i", SorceryTiming),
-        ("TURN_CONSPIRACY_FACE_UP", "CR 116.2j", AnyPriority),
+        ("TURN_INTRIGUE_FACE_UP", "CR 116.2j", AnyPriority),
         ("PLOT", "CR 116.2k", SorceryTiming),
         ("UNLOCK", "CR 116.2m", SorceryTiming),
         ("UNLOCK_LEFT", "CR 116.2m", SorceryTiming),
@@ -157,7 +157,7 @@ fn req_dsl_013_special_timing_edges() {
         "END_EFFECT",
         "IGNORE_STATIC_EFFECT",
         "DISCARD_AS_INSTANT",
-        "TURN_CONSPIRACY_FACE_UP",
+        "TURN_INTRIGUE_FACE_UP",
     ] {
         let mut h = situation(false, false, false).phase(Phase::Ending, Some(Step::End));
         h.specials.push(special(id, 10));

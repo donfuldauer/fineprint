@@ -56,7 +56,7 @@ pub fn encode_signed(
                 && build
                     .definitions
                     .get(*key)
-                    .is_some_and(|d| d.source.oracle_text_hash != c.current_hash)
+                    .is_some_and(|d| d.source.rules_text_hash != c.current_hash)
         })
         .map(|(id, c)| (id.clone(), c.current_hash.clone()))
         .collect();

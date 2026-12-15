@@ -72,10 +72,10 @@ fn req_obj_001_every_mana_symbol_class() {
     for n in [0u32, 1, 9, 10, 15, 16, 100, 999_999, 1_000_000] {
         check_symbol(&format!("{{{n}}}"), ManaSymbol::Generic(n));
     }
-    // Colored and Phyrexian.
+    // Colored and LifePaid.
     for (c, l) in COLORS {
         check_symbol(&format!("{{{l}}}"), ManaSymbol::Colored(c));
-        check_symbol(&format!("{{{l}/P}}"), ManaSymbol::Phyrexian(c));
+        check_symbol(&format!("{{{l}/P}}"), ManaSymbol::LifePaid(c));
     }
     // Colorless, Snow, Variables.
     check_symbol("{C}", ManaSymbol::Colorless);
@@ -83,7 +83,7 @@ fn req_obj_001_every_mana_symbol_class() {
     check_symbol("{X}", ManaSymbol::Variable(Variable::X));
     check_symbol("{Y}", ManaSymbol::Variable(Variable::Y));
     check_symbol("{Z}", ManaSymbol::Variable(Variable::Z));
-    // Hybrid and hybrid Phyrexian: all 20 ordered pairs of distinct colors.
+    // Hybrid and hybrid LifePaid: all 20 ordered pairs of distinct colors.
     let mut hybrids = BTreeSet::new();
     for (a, la) in COLORS {
         for (b, lb) in COLORS {
@@ -93,10 +93,10 @@ fn req_obj_001_every_mana_symbol_class() {
             check_symbol(&format!("{{{la}/{lb}}}"), ManaSymbol::Hybrid(a, b));
             check_symbol(
                 &format!("{{{la}/{lb}/P}}"),
-                ManaSymbol::HybridPhyrexian(a, b),
+                ManaSymbol::HybridLifePaid(a, b),
             );
             hybrids.insert(ManaSymbol::Hybrid(a, b));
-            hybrids.insert(ManaSymbol::HybridPhyrexian(a, b));
+            hybrids.insert(ManaSymbol::HybridLifePaid(a, b));
         }
     }
     assert_eq!(hybrids.len(), 40);
@@ -344,7 +344,7 @@ fn req_obj_001_multi_symbol_costs_preserve_order() {
         &[
             ManaSymbol::Variable(Variable::X),
             ManaSymbol::Variable(Variable::X),
-            ManaSymbol::Phyrexian(Color::Red)
+            ManaSymbol::LifePaid(Color::Red)
         ][..]
     );
     let c = cost("{1}{1}");
@@ -468,10 +468,10 @@ fn random_symbol(rng: &mut Pcg64Dxsm) -> ManaSymbol {
             ManaSymbol::Hybrid(a, b)
         }
         6 => ManaSymbol::GenericHybrid(random_generic(rng, 1), random_color(rng)),
-        7 => ManaSymbol::Phyrexian(random_color(rng)),
+        7 => ManaSymbol::LifePaid(random_color(rng)),
         _ => {
             let (a, b) = random_pair(rng);
-            ManaSymbol::HybridPhyrexian(a, b)
+            ManaSymbol::HybridLifePaid(a, b)
         }
     }
 }

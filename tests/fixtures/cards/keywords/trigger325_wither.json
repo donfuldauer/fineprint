@@ -2,7 +2,7 @@
   "cardDefId": "test.trigger325_wither",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.trigger325_wither",
@@ -44,10 +44,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "9b46cc882c83b79c7125be28ed79858402110c56faaef85da1ada337125537a3"
+  "definitionHash": "fec296df47e46140bee04da35b60d62dfbe349489156f3b0bf4873d39a00b5bf"
 }

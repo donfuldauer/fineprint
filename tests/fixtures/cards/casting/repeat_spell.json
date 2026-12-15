@@ -2,7 +2,7 @@
   "cardDefId": "test.repeat_spell",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.repeat_spell",
@@ -70,10 +70,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "9742944f909f8a45825c46301a9f864d715a1bbadffeac5aad02e97e2c5f400f"
+  "definitionHash": "68a067d3f74b40bc628dd67422788c867bcc8584aa0b02d8705de4cec6ff1ec9"
 }

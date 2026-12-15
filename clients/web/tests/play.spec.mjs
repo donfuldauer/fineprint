@@ -50,10 +50,10 @@ test("REQ-NFR-003 · every advertised format offers each seat its own private ac
     if (
       [
         "Multiplayer",
-        "Commander",
-        "Brawl",
-        "Oathbreaker",
-        "Two Headed Giant",
+        "Leader",
+        "Short Leader",
+        "Spell Leader",
+        "Paired Teams",
       ].includes(format)
     )
       expect(n).toBe(4);
@@ -61,7 +61,7 @@ test("REQ-NFR-003 · every advertised format offers each seat its own private ac
       await seats(page).nth(i).getByRole("button", { name: "Human" }).click();
     await start(page);
     const seen = new Set();
-    // The Planechase deal can leave a seat without a land. Use real
+    // The World Tour deal can leave a seat without a land. Use real
     // mulligans, preserving at least one land after a paid redraw.
     let redrawing;
     for (let i = 0; i < 8 * n && seen.size < n; i++) {
@@ -296,7 +296,7 @@ test("REQ-CORE-006 · each registered table completes at its native outcome", as
   const initial = await page.getByLabel("Format").evaluate((el) => el.selectedIndex);
   expect(initial).toBeGreaterThanOrEqual(0);
   const first = matrix[initial];
-  expect(first.mode).toBe("standard");
+  expect(first.mode).toBe("core-duel");
   expect(first.game).toEqual(golden);
   await expect(page.getByText("Demo collection", { exact: true })).toBeVisible();
   expect(golden.seed).toBe(42);

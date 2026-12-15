@@ -24,17 +24,17 @@ fn collect_variants(value: &serde_json::Value, variants: &mut BTreeSet<&'static 
                 o.get("keyword").and_then(Value::as_str),
                 Some("SPACE_SCULPTOR" | "AUGMENT" | "HOST" | "VISIT")
             ) {
-                variants.insert("unset");
+                variants.insert("carnival");
             }
             if o.get("op").and_then(Value::as_str) == Some("NATIVE_EFFECT")
                 && let Some(id) = o.get("id").and_then(Value::as_str)
             {
                 match id {
-                    "native.action.planeswalk" => variants.insert("planechase"),
+                    "native.action.travel" => variants.insert("world-tour"),
                     "native.action.abandon" | "native.action.set_in_motion" => {
-                        variants.insert("archenemy")
+                        variants.insert("raid-boss")
                     }
-                    _ if super::ext_unset::exclusive_action(id) => variants.insert("unset"),
+                    _ if super::ext_carnival::exclusive_action(id) => variants.insert("carnival"),
                     _ => false,
                 };
                 return;
@@ -103,7 +103,7 @@ pub enum IssueSeverity {
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum DeckIssueCode {
     /// Invalid command-zone selection.
-    InvalidCommander,
+    InvalidLeader,
     /// Outside the permitted color identity.
     ColorIdentity,
     /// `format.check()` failed.
@@ -140,7 +140,7 @@ impl DeckIssueCode {
     /// The wire string of this code.
     pub fn as_str(self) -> &'static str {
         match self {
-            DeckIssueCode::InvalidCommander => "INVALID_COMMANDER",
+            DeckIssueCode::InvalidLeader => "INVALID_LEADER",
             DeckIssueCode::ColorIdentity => "COLOR_IDENTITY",
             DeckIssueCode::InvalidFormatConfig => "INVALID_FORMAT_CONFIG",
             DeckIssueCode::InvalidCount => "INVALID_COUNT",
@@ -248,7 +248,7 @@ pub fn validate_deck(
         ));
         return finish(all);
     }
-    if !super::vanguard_conspiracy::valid(deck, format, catalog) {
+    if !super::persona_intrigue::valid(deck, format, catalog) {
         all.push(issue(
             DeckIssueCode::NotLegal,
             IssueSeverity::Error,
@@ -256,7 +256,7 @@ pub fn validate_deck(
             "invalid supplementary or ante card for this format".into(),
         ));
     }
-    if let Err(code) = super::commander::validate(deck, format, catalog) {
+    if let Err(code) = super::leader::validate(deck, format, catalog) {
         all.push(issue(
             code,
             IssueSeverity::Error,
@@ -292,7 +292,7 @@ pub fn validate_deck(
         ));
     }
     // CR 100.4a (constructed sideboard limit; formats may modify, CR 100.4)
-    let commander_companion = format.commander.as_ref().is_some_and(|f| f.enabled)
+    let leader_companion = format.leader.as_ref().is_some_and(|f| f.enabled)
         && side_total == 1
         && side.keys().all(|key| {
             catalog
@@ -305,7 +305,7 @@ pub fn validate_deck(
                     })
                 })
         });
-    if side_total > u64::from(format.deck.max_sideboard) && !commander_companion {
+    if side_total > u64::from(format.deck.max_sideboard) && !leader_companion {
         all.push(issue(
             DeckIssueCode::SideboardTooLarge,
             IssueSeverity::Error,
@@ -364,7 +364,7 @@ pub fn validate_deck(
         }
         if (main.contains_key(id) || side.contains_key(id))
             && catalog.definition(id).is_some_and(|c| {
-                super::ext_unset::supplementary(c)
+                super::ext_carnival::supplementary(c)
                     || matches!(
                         c.layout,
                         fineprint_dsl::card::LayoutBehavior::Planar
@@ -489,25 +489,25 @@ fn finish(all: Vec<DeckIssue>) -> DeckValidationResult {
 #[test]
 fn req_dsl_015_variant_actions_check_nested_scripts() {
     use serde_json::json;
-    let unset = super::ext_unset::preset();
-    let planar = super::planechase::preset();
-    let schemes = super::archenemy::preset();
+    let carnival = super::ext_carnival::preset();
+    let planar = super::world_tour::preset();
+    let schemes = super::raid_boss::preset();
     let regular = super::multiplayer();
     for (id, enabled) in [
-        ("native.action.assemble", &unset),
-        ("native.action.assemble_a_contraption", &unset),
-        ("native.action.open_an_attraction", &unset),
-        ("native.action.roll_to_visit_your_attractions", &unset),
+        ("native.action.assemble", &carnival),
+        ("native.action.assemble_a_device", &carnival),
+        ("native.action.open_a_venue", &carnival),
+        ("native.action.roll_to_visit_your_venues", &carnival),
         ("native.action.abandon", &schemes),
         ("native.action.set_in_motion", &schemes),
-        ("native.action.planeswalk", &planar),
+        ("native.action.travel", &planar),
     ] {
         let script = json!({"effect":[{"op":"MAY","body":[
             {"op":"NATIVE_EFFECT", "id":id, "version":1, "params":{}}
         ]}]});
         let mut variants = BTreeSet::new();
         collect_variants(&script, &mut variants);
-        for format in [&regular, &planar, &schemes, &unset] {
+        for format in [&regular, &planar, &schemes, &carnival] {
             assert_eq!(
                 variants.iter().any(|&id| id != format.format_id),
                 format.format_id != enabled.format_id

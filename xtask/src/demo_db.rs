@@ -58,7 +58,7 @@ struct Demo {
 }
 
 // REQ-OBJ-002, REQ-SBA-001. Hand out one supplemental pack per seat.
-fn unset_decks(
+fn carnival_decks(
     build: &mut Build,
     cards: &mut BTreeMap<String, serde_json::Value>,
     duel: &[Deck; 2],
@@ -77,14 +77,14 @@ fn unset_decks(
         let mut kinds = Vec::new();
         let description = if n < 25 {
             let ride = n < 10;
-            let subtype = if ride { "Attraction" } else { "Contraption" };
+            let subtype = if ride { "Venue" } else { "Device" };
             f.card_types = vec!["Artifact".into()];
             f.subtypes = vec![subtype.into()];
             f.power = None;
             f.toughness = None;
             f.mana_cost = None;
             if ride {
-                def.layout = fineprint_dsl::card::LayoutBehavior::Attraction;
+                def.layout = fineprint_dsl::card::LayoutBehavior::Venue;
             }
             let kind = if ride {
                 "ROLLED_DIE"
@@ -103,8 +103,8 @@ fn unset_decks(
             format!("{} · Gain 1 life.", variants.join(" or "))
         } else {
             kinds.push(json!({"kind":"KEYWORD","keyword":"SPACE_SCULPTOR","abilityId":"sectors","params":{}}));
-            kinds.push(json!({"kind":"TRIGGERED","abilityId":"enter","trigger":{"mode":"EVENT","event":{"kind":"ENTERS","subject":{"ref":"SELF"}}},"effect":[{"op":"NATIVE_EFFECT","id":"native.action.open_an_attraction","version":1,"params":{}},{"op":"NATIVE_EFFECT","id":"native.action.assemble_a_contraption","version":1,"params":{}}]}));
-            "Space sculptor. On entry, open an Attraction and assemble a Contraption.".to_string()
+            kinds.push(json!({"kind":"TRIGGERED","abilityId":"enter","trigger":{"mode":"EVENT","event":{"kind":"ENTERS","subject":{"ref":"SELF"}}},"effect":[{"op":"NATIVE_EFFECT","id":"native.action.open_a_venue","version":1,"params":{}},{"op":"NATIVE_EFFECT","id":"native.action.assemble_a_device","version":1,"params":{}}]}));
+            "Space sculptor. On entry, open a Venue and assemble a Device.".to_string()
         };
         f.abilities = serde_json::from_value(json!(kinds)).map_err(|e| e.to_string())?;
         let data = serde_json::to_value(&*f).map_err(|e| e.to_string())?;
@@ -116,7 +116,7 @@ fn unset_decks(
     }
     let mut seat = serde_json::to_value(&duel[0]).map_err(|e| e.to_string())?;
     seat["name"] = json!("Midway");
-    seat["description"] = json!("Open Attractions, crank Contraptions and assign sectors.");
+    seat["description"] = json!("Open Venues, crank Devices and assign sectors.");
     seat["deck"]["commandZone"] = json!(command);
     seat["deck"]["main"][2]["cardDefId"] = json!("test.midway_25");
     Ok(json!(vec![seat; 4]))
@@ -150,7 +150,7 @@ fn mode_decks(
             face.supertypes = vec!["Legendary".to_string()];
         }
         if n == 1 {
-            face.card_types = vec!["Planeswalker".into()];
+            face.card_types = vec!["Luminary".into()];
             face.power = None;
             face.toughness = None;
             face.loyalty = Some(4);
@@ -163,21 +163,21 @@ fn mode_decks(
         run_smoke(&def).map_err(|e| format!("{id}: {e}"))?;
         build.definitions.insert(id, def);
     }
-    let singleton = |size: usize, oath: bool| {
-        let command = if oath {
+    let singleton = |size: usize, spell_leader: bool| {
+        let command = if spell_leader {
             vec!["test.expedition_01", "test.burn_3_any_target"]
         } else {
             vec!["test.expedition_00"]
         };
         let mut pool = command.clone();
-        if !oath {
+        if !spell_leader {
             pool.push("test.burn_3_any_target");
         }
         pool.extend(["test.haste_2_1", "test.first_strike_2_1"]);
         pool.extend(recruits.iter().take(size / 2 - 4).map(String::as_str));
         let mut main = vec![json!({"cardDefId":"test.basic_mountain","count":size-pool.len()})];
         main.extend(pool.into_iter().map(|id| json!({"cardDefId":id,"count":1})));
-        json!({"name":if oath{"Navigator's watch"}else{"Captain's expedition"},"description":format!("{size} cards · {}",if oath{"Navigator and Heat Arc in command"}else{"Captain in command"}),"deck":{"main":main,"sideboard":[],"commandZone":command}})
+        json!({"name":if spell_leader{"Navigator's watch"}else{"Captain's expedition"},"description":format!("{size} cards · {}",if spell_leader{"Navigator and Heat Arc in command"}else{"Captain in command"}),"deck":{"main":main,"sideboard":[],"commandZone":command}})
     };
     let mut nested = template.clone();
     let spell_id = "test.inner_journey";
@@ -204,7 +204,7 @@ fn mode_decks(
         journeys[seat]["deck"]["main"][2] = json!({"cardDefId":spell_id,"count":4});
     }
     let group = [&duel[0], &duel[1], &duel[0], &duel[1]];
-    let unset = unset_decks(build, cards, duel)?;
+    let carnival = carnival_decks(build, cards, duel)?;
     let mut planar = Vec::new();
     let mut schemes = Vec::new();
     for n in 0..20 {
@@ -247,8 +247,8 @@ fn mode_decks(
     }
     scheme_tables[0]["deck"]["commandZone"] = json!(schemes);
     Ok(
-        json!({"subgame":journeys,"unset":unset,"planechase":plane_tables,"archenemy":scheme_tables,"multiplayer":group,"two-headed-giant":group,
- "commander":vec![singleton(100,false);4],"brawl":vec![singleton(60,false);4],"oathbreaker":vec![singleton(60,true);4]}),
+        json!({"subgame":journeys,"carnival":carnival,"world-tour":plane_tables,"raid-boss":scheme_tables,"multiplayer":group,"paired-teams":group,
+ "leader":vec![singleton(100,false);4],"short-leader":vec![singleton(60,false);4],"spell-leader":vec![singleton(60,true);4]}),
     )
 }
 
@@ -314,16 +314,16 @@ fn casual_packs(
     modes["ante"] = group.clone();
     for (mode, layout, kind, label, description) in [
         (
-            "vanguard",
-            LayoutBehavior::Vanguard,
-            "Vanguard",
+            "persona",
+            LayoutBehavior::Persona,
+            "Persona",
             "Trail guide",
             "Start with 3 extra life and one extra card. Your maximum hand size increases by one.",
         ),
         (
-            "conspiracy",
-            LayoutBehavior::Conspiracy,
-            "Conspiracy",
+            "intrigue",
+            LayoutBehavior::Intrigue,
+            "Intrigue",
             "Reserve supplies",
             "Pay one mana to gain one life. Activate only once.",
         ),
@@ -343,7 +343,7 @@ fn casual_packs(
         face.power = None;
         face.toughness = None;
         face.mana_cost = None;
-        if mode == "vanguard" {
+        if mode == "persona" {
             face.life_modifier = Some(3);
             face.hand_modifier = Some(1);
         } else {
@@ -453,10 +453,10 @@ fn prepare(decks: &str, labels: &str) -> Result<(Demo, Build), String> {
     casual_packs(&mut build, &mut cards, &decks, &mut by_format)?;
     let db = artifact::encode(&build, &BTreeMap::new())?;
     let json = to_canonical_vec(
-        &json!({"formatId":"standard","decks":decks,"byFormat":by_format,"cards":cards}),
+        &json!({"formatId":"core-duel","decks":decks,"byFormat":by_format,"cards":cards}),
     )
     .map_err(|e| e.to_string())?;
-    let mut format = preset("standard").ok_or("missing constructed preset")?;
+    let mut format = preset("core-duel").ok_or("missing constructed preset")?;
     // External ban lists do not apply to the synthetic library.
     format.banlist_ref = None;
     let config = MatchConfig {

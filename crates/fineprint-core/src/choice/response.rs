@@ -92,7 +92,7 @@ pub enum ChoiceResponse {
         additional: Vec<u32>,
         /// The value of X, if the request has an X range.
         x: Option<u64>,
-        /// One chosen option index per cost-symbol slot (hybrid/Phyrexian), in slot order.
+        /// One chosen option index per cost-symbol slot (hybrid/LifePaid), in slot order.
         symbol_options: Vec<u32>,
         /// The creature chosen for harmonize, if any.
         harmonize: Option<ObjectId>,

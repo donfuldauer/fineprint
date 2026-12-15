@@ -49,7 +49,7 @@ fn synthetic_corpus_snapshots() {
 fn stage_pipeline() {
     let mut input = record("Flying, haste\nWhen Synthetic Probe enters, draw a card. (Reminder)");
     let mut other = input.faces[0].clone();
-    other.oracle_text = Some("Target creature gets +2/−1 until end of turn.".into());
+    other.rules_text = Some("Target creature gets +2/−1 until end of turn.".into());
     input.faces.push(other);
     input.keywords = vec!["Haste".into(), "Flying".into()];
     let config = TokenizerConfig::default();
@@ -57,7 +57,7 @@ fn stage_pipeline() {
     let card = parser.parse(&input);
     assert_eq!(card, parser.parse(&input));
     assert!(card.fully_parsed(), "{card:?}");
-    assert_eq!(card.source.oracle_text_hash, input.oracle_text_hash);
+    assert_eq!(card.source.rules_text_hash, input.rules_text_hash);
     assert_eq!(card.source.origin, Origin::Parser);
     assert_eq!(card.source.verified_by, None);
     assert!(
@@ -143,7 +143,7 @@ fn random_inputs_round_trip_or_retain_residue() {
                 seed as u8
             })
             .collect();
-        input.faces[0].oracle_text =
+        input.faces[0].rules_text =
             Some(format!("Draw a card.{}", String::from_utf8_lossy(&bytes)));
         for a in parser.parse(&input).abilities.into_iter().flatten() {
             assert_eq!(a.ast.is_empty(), !a.residue.is_empty());

@@ -12,12 +12,12 @@ import "./battlefield.css";
 // Multi-type cards occupy one lane. Creatures face the combat line even
 // when they also have a reserve type.
 const lanes = [
-  "creatures", "lands", "enchantments", "artifacts", "planeswalkers", "battles", "supports",
+  "creatures", "lands", "enchantments", "artifacts", "luminaries", "battles", "supports",
 ] as const;
 
 function zone(c: CardView) {
   const types = c.evaluatedCharacteristics?.cardTypes.map((s) => s.toLowerCase());
-  return lanes.find((lane) => types?.includes(lane.slice(0, -1))) ?? "supports";
+  return lanes.find((lane) => types?.includes(lane === "luminaries" ? "luminary" : lane.slice(0, -1))) ?? "supports";
 }
 
 // Every relationship is resolved against this viewer's current battlefield and HUDs.
@@ -190,10 +190,10 @@ export function board(
     hud.dataset.player = id;
     if (id === t.priorityPlayerId) hud.append(el("span", "active", "Priority"));
     const index = view.players.indexOf(p);
-    if (format === "two-headed-giant")
+    if (format === "paired-teams")
       hud.append(el("span", "role", "Team " + (Math.floor(index / 2) + 1)));
-    if (format === "archenemy")
-      hud.append(el("span", "role", index === 0 ? "Archenemy" : "Coalition"));
+    if (format === "raid-boss")
+      hud.append(el("span", "role", index === 0 ? "Raid Boss" : "Coalition"));
     const companion = (p.designations as { companion?: string } | undefined)?.companion;
     if (companion)
       hud.append(el("span", "role", "Companion · " +
@@ -202,20 +202,20 @@ export function board(
       if (value) hud.append(el("span", "pile", title(key) + " × " + value));
     }
     for (const [source, amount] of Object.entries(
-      p.commanderDamageTaken ?? {},
+      p.leaderDamageTaken ?? {},
     )) {
       if (amount > 0)
         hud.append(
-          el("div", "pile", "Commander · " + title(source) + " · " + amount),
+          el("div", "pile", "Leader · " + title(source) + " · " + amount),
         );
     }
-    const commanders = z.command.filter((c) => c.ownerId === id);
-    if (commanders.length)
+    const leaders = z.command.filter((c) => c.ownerId === id);
+    if (leaders.length)
       hud.append(
         el(
           "small",
-          "commanders",
-          "Command · " + commanders.map(name).join(", "),
+          "leaders",
+          "Command · " + leaders.map(name).join(", "),
         ),
       );
     const battlefield = field(id, hud);
@@ -272,7 +272,7 @@ export function board(
     board.append(
       el(
         "div",
-        "commanders",
+        "leaders",
         seat(id) +
           " revealed " +
           reveals.map((key) => pack.cards?.[key]?.name ?? key).join(", "),
@@ -282,7 +282,7 @@ export function board(
     board.append(
       el(
         "div",
-        "commanders",
+        "leaders",
         "Ante · " +
           z.ante
             .map(

@@ -26,15 +26,15 @@ const fn bit(color: Color) -> u8 {
     }
 }
 
-/// The colors of one symbol (CR 202.2, CR 202.2d: hybrid and Phyrexian symbols are all of
+/// The colors of one symbol (CR 202.2, CR 202.2d: hybrid and LifePaid symbols are all of
 /// their colors).
 const fn symbol_colors(symbol: ManaSymbol) -> u8 {
     match symbol {
         ManaSymbol::Colored(c)
         | ManaSymbol::GenericHybrid(_, c)
         | ManaSymbol::ColorlessHybrid(c)
-        | ManaSymbol::Phyrexian(c) => bit(c),
-        ManaSymbol::Hybrid(a, b) | ManaSymbol::HybridPhyrexian(a, b) => bit(a) | bit(b),
+        | ManaSymbol::LifePaid(c) => bit(c),
+        ManaSymbol::Hybrid(a, b) | ManaSymbol::HybridLifePaid(a, b) => bit(a) | bit(b),
         ManaSymbol::Generic(_)
         | ManaSymbol::Colorless
         | ManaSymbol::Snow
@@ -57,14 +57,14 @@ fn symbol_value(symbol: ManaSymbol) -> u64 {
         ManaSymbol::Variable(_) => 0,
         // CR 202.3f: the largest component of a hybrid symbol.
         ManaSymbol::GenericHybrid(n, _) => u64::from(n.max(1)),
-        // CR 202.3g: each Phyrexian symbol contributes 1.
+        // CR 202.3g: each LifePaid symbol contributes 1.
         ManaSymbol::Colored(_)
         | ManaSymbol::Colorless
         | ManaSymbol::Snow
         | ManaSymbol::Hybrid(..)
         | ManaSymbol::ColorlessHybrid(_)
-        | ManaSymbol::Phyrexian(_)
-        | ManaSymbol::HybridPhyrexian(..) => 1,
+        | ManaSymbol::LifePaid(_)
+        | ManaSymbol::HybridLifePaid(..) => 1,
     }
 }
 

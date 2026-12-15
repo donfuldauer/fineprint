@@ -2,7 +2,7 @@
   "cardDefId": "test.trigger325_cascade",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.trigger325_cascade",
@@ -62,10 +62,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "b04b91ab3a5c74955301a030b22db1ccb9b909bf67f5f3130f40ac1c02ac6388"
+  "definitionHash": "31f9b4a491346c69b00dd0be320ad675dfcb2ea3d8cfe47b09b279352a6dfe31"
 }

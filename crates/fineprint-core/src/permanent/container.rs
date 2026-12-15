@@ -386,7 +386,7 @@ impl Permanents {
     }
 
     /// Declares an attack on a permanent, recording the evaluated controller of a
-    /// planeswalker or the protector of a battle before either object can leave combat.
+    /// luminary or the protector of a battle before either object can leave combat.
     ///
     /// # Errors
     ///

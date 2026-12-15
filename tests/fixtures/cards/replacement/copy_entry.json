@@ -2,7 +2,7 @@
   "cardDefId": "test.copy_entry",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.copy_entry",
@@ -64,10 +64,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "bb159f7a6a997c5125fa9b28e6ad649304597b3c14037ff93d6503ee1044261c"
+  "definitionHash": "0beec8b1c55efb5c84c28c3c32aaba7e4a66ef0d0e1e242e0368ccdd2b362149"
 }

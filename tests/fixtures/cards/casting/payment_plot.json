@@ -2,7 +2,7 @@
   "cardDefId": "test.payment_plot",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.payment_plot",
@@ -52,10 +52,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "ca12e3eab808a101cb55f1a979c242477f0a62a4f092c108868a476e9066082e"
+  "definitionHash": "a4a28caa3badf1e2d08b0dabb8bc80a0afa08d43d9c475bf4d8f0c7203539520"
 }

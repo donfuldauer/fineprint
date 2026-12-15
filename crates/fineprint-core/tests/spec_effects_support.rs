@@ -89,8 +89,8 @@ pub enum Card {
     Instant,
     /// `test.artifact`.
     Artifact,
-    /// `test.planeswalker`.
-    Planeswalker,
+    /// `test.luminary`.
+    Luminary,
     /// `test.battle`.
     Battle,
 }
@@ -110,7 +110,7 @@ pub fn chars_of(card: Card) -> Characteristics {
         Card::Land => ("test.land".to_string(), &["Land"], None),
         Card::Instant => ("test.instant_spell".to_string(), &["Instant"], None),
         Card::Artifact => ("test.artifact".to_string(), &["Artifact"], None),
-        Card::Planeswalker => ("test.planeswalker".to_string(), &["Planeswalker"], None),
+        Card::Luminary => ("test.luminary".to_string(), &["Luminary"], None),
         Card::Battle => ("test.battle".to_string(), &["Battle"], None),
     };
     Characteristics {

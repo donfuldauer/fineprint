@@ -33,7 +33,7 @@ const ORIGINAL: [&str; 11] = [
     "COMPANION",
     "FORETELL",
     "ROLL_PLANAR_DIE",
-    "TURN_CONSPIRACY_FACE_UP",
+    "TURN_INTRIGUE_FACE_UP",
     "PLOT",
     "UNLOCK",
 ];

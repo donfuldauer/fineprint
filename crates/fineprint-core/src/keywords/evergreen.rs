@@ -133,10 +133,10 @@ const COST: &str = "cost";
 const FROM: &str = "from";
 /// `"restriction"`: the equip target quality.
 const RESTRICTION: &str = "restriction";
-/// `"planeswalker"`: the equip planeswalker variant.
-const PLANESWALKER: &str = "planeswalker";
-/// `"overPlaneswalkers"`: the trample over planeswalkers variant.
-const OVER_PLANESWALKERS: &str = "overPlaneswalkers";
+/// `"luminary"`: the equip luminary variant.
+const LUMINARY: &str = "luminary";
+/// `"overLuminaries"`: the trample over luminaries variant.
+const OVER_LUMINARIES: &str = "overLuminaries";
 /// `"EVERYTHING"`: protection from everything.
 const EVERYTHING: &str = "EVERYTHING";
 /// The ward trigger's event field naming the targeting spell or ability, and its binding.
@@ -578,9 +578,9 @@ fn expand_haste(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 // CR 702.19e
 // CR 702.19f
 // CR 702.19g
-/// TRAMPLE (CR 702.19), parameter `overPlaneswalkers` (optional flag, CR 702.19c): STATIC
+/// TRAMPLE (CR 702.19), parameter `overLuminaries` (optional flag, CR 702.19c): STATIC
 /// [RULE `DAMAGE_ASSIGNMENT` `{"objects":{"ref":"SELF"},"assignment":"TRAMPLE"}` or
-/// `"TRAMPLE_OVER_PLANESWALKERS"`] and `facts.trample`. The combat damage assigner reads the
+/// `"TRAMPLE_OVER_LUMINARIES"`] and `facts.trample`. The combat damage assigner reads the
 /// fact (`CombatantFacts::trample`, lethal floors CR 702.19b); no rule-set consumer of
 /// `DAMAGE_ASSIGNMENT` exists yet.
 const TRAMPLE: KeywordMacro = KeywordMacro {
@@ -591,7 +591,7 @@ const TRAMPLE: KeywordMacro = KeywordMacro {
         "702.19a", "702.19b", "702.19c", "702.19d", "702.19e", "702.19f", "702.19g",
     ],
     params: &[ParamSpec {
-        name: OVER_PLANESWALKERS,
+        name: OVER_LUMINARIES,
         kind: ParamKind::Flag,
         required: false,
     }],
@@ -599,11 +599,11 @@ const TRAMPLE: KeywordMacro = KeywordMacro {
     expand: expand_trample,
 };
 
-/// CR 702.19b, 702.19c: trample or trample over planeswalkers.
+/// CR 702.19b, 702.19c: trample or trample over luminaries.
 fn expand_trample(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
-    let over = a.flag(OVER_PLANESWALKERS)?.unwrap_or(false);
+    let over = a.flag(OVER_LUMINARIES)?.unwrap_or(false);
     let (variant, fact) = if over {
-        ("TRAMPLE_OVER_PLANESWALKERS", Trample::OverPlaneswalkers)
+        ("TRAMPLE_OVER_LUMINARIES", Trample::OverLuminaries)
     } else {
         ("TRAMPLE", Trample::Trample)
     };
@@ -1041,10 +1041,10 @@ fn expand_enchant(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 // CR 702.6e
 /// EQUIP (CR 702.6), parameters `cost` (required non-empty array of `CostAST`), `restriction`
 /// (optional filter selector whose predicate the target must also satisfy: "Equip [quality]",
-/// CR 702.6c) and `planeswalker` (optional flag, "Equip planeswalker", CR 702.6e). Expands into
+/// CR 702.6c) and `luminary` (optional flag, "Equip luminary", CR 702.6e). Expands into
 /// one ACTIVATED ability: cost `cost`, timing `SORCERY` (CR 602.5d), target slot 0 (min 1,
 /// max 1) `{"zones":["BATTLEFIELD"],"op":"AND","conditions":[IS_CREATURE (or HAS_CARD_TYPE
-/// Planeswalker), CONTROLLED_BY {"ref":"CONTROLLER"}, restriction?]}`, effect
+/// Luminary), CONTROLLED_BY {"ref":"CONTROLLER"}, restriction?]}`, effect
 /// `ATTACH {objects: {"ref":"SELF"}, to: {"ref":"TARGET","slot":0}}` (CR 702.6a). Read by the
 /// activation procedure. Every instance can be activated (CR 702.6d).
 const EQUIP: KeywordMacro = KeywordMacro {
@@ -1059,7 +1059,7 @@ const EQUIP: KeywordMacro = KeywordMacro {
             required: true,
         },
         ParamSpec {
-            name: PLANESWALKER,
+            name: LUMINARY,
             kind: ParamKind::Flag,
             required: false,
         },
@@ -1099,14 +1099,14 @@ fn restriction_predicate(
 /// CR 702.6a, 702.6c, 702.6e, 602.5d.
 fn expand_equip(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let cost = a.cost_list(COST)?.ok_or_else(|| a.missing(COST))?;
-    let planeswalker = a.flag(PLANESWALKER)?.unwrap_or(false);
+    let luminary = a.flag(LUMINARY)?.unwrap_or(false);
     let restriction = a
         .selector(RESTRICTION)?
         .map(|s| restriction_predicate(a, s))
         .transpose()?;
-    let kind = if planeswalker {
+    let kind = if luminary {
         PredicateAST::HasCardType {
-            value: WordRef::Name("Planeswalker".to_owned()),
+            value: WordRef::Name("Luminary".to_owned()),
         }
     } else {
         PredicateAST::IsCreature

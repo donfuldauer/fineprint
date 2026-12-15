@@ -199,7 +199,7 @@ struct StaticEnv<'a>(&'a Board<'a>);
 
 impl InterpEnv for StaticEnv<'_> {
     fn opponents(&self, first: PlayerId, second: PlayerId) -> bool {
-        !crate::format::thg::allied(self.0.game, first, second)
+        !crate::format::paired::allied(self.0.game, first, second)
     }
     fn players(&self) -> Vec<PlayerId> {
         self.0.game.turn_order().to_vec()
@@ -524,7 +524,7 @@ pub(crate) fn rebuild(board: &Board<'_>, strict: bool) -> Result<GameState, Stri
                         b.characteristics.card_types.iter().any(|ty| {
                             matches!(
                                 ty.as_str(),
-                                "Plane" | "Phenomenon" | "Scheme" | "Vanguard" | "Conspiracy"
+                                "Plane" | "Phenomenon" | "Scheme" | "Persona" | "Intrigue"
                             )
                         })
                     })

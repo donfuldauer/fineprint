@@ -2,7 +2,7 @@
   "cardDefId": "test.sba_role",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.sba_role",
@@ -44,10 +44,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "e67463b75e78e7dbfdfa423c8081323d70e8ff3da9132c0c58ddf2617f93361a"
+  "definitionHash": "f5a43121eeaaa3db9e7f6af2bc77a68869fb20d12b186158aab4036a9634b446"
 }

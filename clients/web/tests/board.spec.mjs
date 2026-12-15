@@ -254,7 +254,7 @@ test("REQ-API-002 REQ-NET-003 · projected types occupy distinct rows without du
       tile(1, "Automaton", "ARTIFACT", "CREATURE"),
       tile(2, "Mist", "ENCHANTMENT"),
       tile(3, "Gear", "ARTIFACT"),
-      tile(4, "Spark", "PLANESWALKER"),
+      tile(4, "Spark", "LUMINARY"),
       tile(5, "Contest", "BATTLE"),
       tile(6, "White Source", "LAND"),
       { ...tile(7, "Steel Harness", "ARTIFACT"), attachedTo: "OBJ_1" },
@@ -268,11 +268,11 @@ test("REQ-API-002 REQ-NET-003 · projected types occupy distinct rows without du
         graveyards: { PLAYER_1: [], PLAYER_2: [] }, libraries: { PLAYER_1: {}, PLAYER_2: {} }, exile: [], stack: [],
       },
     };
-    document.body.append(Board.board(view, { decks: [] }, new Set([1]), "standard", []));
+    document.body.append(Board.board(view, { decks: [] }, new Set([1]), "core-duel", []));
   });
   const field = page.locator(".side.mine > .battlefield");
   await expect(field.locator(".card")).toHaveCount(8);
-  const zones = ["creatures", "enchantments", "artifacts", "planeswalkers", "battles", "lands"];
+  const zones = ["creatures", "enchantments", "artifacts", "luminaries", "battles", "lands"];
   for (const [i, zone] of zones.entries()) {
     const row = field.locator(`.field-zone[data-zone="${zone}"]`);
     await expect(row.locator(`.card[data-object="OBJ_${i + 1}"]`)).toBeVisible();

@@ -426,7 +426,7 @@ fn req_api_005_incomplete_pins_are_transactional() {
 fn req_api_005_prefix_pins_name_catalog() {
     use super::test_support::{config, engine};
     let mut cfg = config(crate::format::TimeoutPolicy::AutoPass);
-    cfg.format.format_id = "conspiracy".into();
+    cfg.format.format_id = "intrigue".into();
     cfg.decks[1].sideboard.clear();
     let mut e = engine();
     let id = e.create_match(cfg, 11).unwrap();

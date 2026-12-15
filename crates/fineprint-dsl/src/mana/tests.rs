@@ -32,10 +32,10 @@ fn samples() -> Vec<(ManaSymbol, &'static str)> {
         (ManaSymbol::GenericHybrid(2, White), "{2/W}"),
         (ManaSymbol::GenericHybrid(1, Green), "{1/G}"),
         (ManaSymbol::GenericHybrid(MAX_GENERIC, Black), "{1000000/B}"),
-        (ManaSymbol::Phyrexian(Black), "{B/P}"),
-        (ManaSymbol::Phyrexian(White), "{W/P}"),
-        (ManaSymbol::HybridPhyrexian(Green, Blue), "{G/U/P}"),
-        (ManaSymbol::HybridPhyrexian(Blue, Green), "{U/G/P}"),
+        (ManaSymbol::LifePaid(Black), "{B/P}"),
+        (ManaSymbol::LifePaid(White), "{W/P}"),
+        (ManaSymbol::HybridLifePaid(Green, Blue), "{G/U/P}"),
+        (ManaSymbol::HybridLifePaid(Blue, Green), "{U/G/P}"),
         (ManaSymbol::ColorlessHybrid(White), "{C/W}"),
         (ManaSymbol::ColorlessHybrid(Blue), "{C/U}"),
         (ManaSymbol::ColorlessHybrid(Black), "{C/B}"),
@@ -55,7 +55,7 @@ fn req_obj_001_every_symbol_class_round_trips() {
     assert_ne!(ManaSymbol::parse("{W/U}"), ManaSymbol::parse("{U/W}"));
 }
 
-/// REQ-OBJ-001: all ordered pairs of distinct colors are hybrid and hybrid Phyrexian symbols;
+/// REQ-OBJ-001: all ordered pairs of distinct colors are hybrid and hybrid LifePaid symbols;
 /// equal pairs are rejected.
 #[test]
 fn req_obj_001_all_color_pairs() {
@@ -64,18 +64,18 @@ fn req_obj_001_all_color_pairs() {
         assert_eq!(Color::from_letter(a.letter().to_ascii_lowercase()), None);
         for b in Color::ALL {
             let hybrid = format!("{{{}/{}}}", a.letter(), b.letter());
-            let phyrexian = format!("{{{}/{}/P}}", a.letter(), b.letter());
+            let life_paid = format!("{{{}/{}/P}}", a.letter(), b.letter());
             if a == b {
                 assert!(matches!(
                     ManaSymbol::parse(&hybrid),
                     Err(ManaParseError::UnknownSymbol { offset: 0, .. })
                 ));
-                assert!(ManaSymbol::parse(&phyrexian).is_err());
+                assert!(ManaSymbol::parse(&life_paid).is_err());
             } else {
                 assert_eq!(ManaSymbol::parse(&hybrid), Ok(ManaSymbol::Hybrid(a, b)));
                 assert_eq!(
-                    ManaSymbol::parse(&phyrexian),
-                    Ok(ManaSymbol::HybridPhyrexian(a, b))
+                    ManaSymbol::parse(&life_paid),
+                    Ok(ManaSymbol::HybridLifePaid(a, b))
                 );
             }
         }
@@ -339,7 +339,7 @@ fn req_obj_001_new_validates_symbols() {
         ManaSymbol::Generic(MAX_GENERIC + 1),
         ManaSymbol::GenericHybrid(MAX_GENERIC + 1, Blue),
         ManaSymbol::Hybrid(Red, Red),
-        ManaSymbol::HybridPhyrexian(Green, Green),
+        ManaSymbol::HybridLifePaid(Green, Green),
     ] {
         assert!(!bad.is_valid(), "{bad}");
         assert_eq!(
@@ -409,7 +409,7 @@ fn req_obj_001_new_reports_first_invalid_offset() {
     assert_eq!(
         ManaCostDSL::new(vec![
             ManaSymbol::Hybrid(Red, Red),
-            ManaSymbol::HybridPhyrexian(Green, Green),
+            ManaSymbol::HybridLifePaid(Green, Green),
         ]),
         Err(ManaParseError::UnknownSymbol {
             offset: 0,
@@ -453,11 +453,11 @@ fn req_obj_001_new_agrees_with_parser() {
     }
     for a in Color::ALL {
         symbols.push(ManaSymbol::Colored(a));
-        symbols.push(ManaSymbol::Phyrexian(a));
+        symbols.push(ManaSymbol::LifePaid(a));
         symbols.push(ManaSymbol::ColorlessHybrid(a));
         for b in Color::ALL {
             symbols.push(ManaSymbol::Hybrid(a, b));
-            symbols.push(ManaSymbol::HybridPhyrexian(a, b));
+            symbols.push(ManaSymbol::HybridLifePaid(a, b));
         }
     }
     let mut valid = 0;

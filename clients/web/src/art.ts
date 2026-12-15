@@ -37,7 +37,7 @@ function illustrate(key: string, color: string, type: string) {
   const random = palette(key);
   const variant = random();
   const land = type === "land" || type === "plane";
-  const portrait = ["creature", "planeswalker", "vanguard"].includes(type);
+  const portrait = ["creature", "luminary", "persona"].includes(type);
   const spell = ["instant", "sorcery", "phenomenon"].includes(type);
   const colors = new Map(
     Object.entries({ G: 163, U: 214, B: 273, W: 40, R: 10 }),

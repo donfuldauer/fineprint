@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-//! The wire form (format version 2) of the layer-system components of a game state: the
+//! The wire form (format version 3) of the layer-system components of a game state: the
 //! continuous effects with their `SameAsLayer` links, the timestamp ledger and the
 //! generating-ability links (REQ-CORE-001, REQ-NFR-006, R12; contracts/CHANGE_REQUESTS.md
 //! CR-005).

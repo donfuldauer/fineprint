@@ -45,7 +45,7 @@ use crate::canonical::{self, CanonicalError};
 mod tests;
 
 /// The only `vocabularyVersion` this loader accepts.
-pub const VOCABULARY_VERSION: u32 = 1;
+pub const VOCABULARY_VERSION: u32 = 2;
 
 /// The color words a token face may carry, in canonical (WUBRG) order.
 pub const COLOR_WORDS: [&str; 5] = ["white", "blue", "black", "red", "green"];
@@ -99,7 +99,7 @@ pub struct SubtypeGroup {
     /// The rule that holds the list.
     #[serde(rename = "ruleRef")]
     pub rule_ref: String,
-    /// The subtypes, in CR order and spelling.
+    /// The normalized subtypes in CR order.
     #[serde(rename = "subtypes")]
     pub subtypes: Vec<String>,
 }
@@ -111,7 +111,7 @@ pub struct Keyword {
     /// Upper-case snake identifier (`DOUBLE_STRIKE`), unique across both keyword lists.
     #[serde(rename = "id")]
     pub id: String,
-    /// The heading name as the CR spells it.
+    /// The normalized heading name.
     #[serde(rename = "name")]
     pub name: String,
     /// The heading rule (`702.9`).

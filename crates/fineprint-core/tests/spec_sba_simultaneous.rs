@@ -53,12 +53,12 @@ struct Board {
     sim: Sim,
     zero_toughness: ObjectId,
     lethal: ObjectId,
-    walker: ObjectId,
+    luminary: ObjectId,
     token: ObjectId,
     spell_copy: ObjectId,
 }
 
-/// A board with a 0-toughness creature, a lethal-damage creature, a 0-loyalty planeswalker, a
+/// A board with a 0-toughness creature, a lethal-damage creature, a 0-loyalty luminary, a
 /// token in a graveyard, a spell copy off the stack and a 0-life player, the objects created in
 /// the role order `order` (a permutation of 0..5).
 fn board(order: &[usize]) -> Board {
@@ -72,7 +72,7 @@ fn board(order: &[usize]) -> Board {
                 s.damage(c, 2);
                 c
             }
-            2 => s.walker(P1, 0),
+            2 => s.luminary(P1, 0),
             3 => s.token(P2, ZoneKind::Graveyard),
             4 => s.spell_copy(P1, ZoneKind::Exile),
             _ => unreachable!(),
@@ -83,7 +83,7 @@ fn board(order: &[usize]) -> Board {
         sim: s,
         zero_toughness: ids[0],
         lethal: ids[1],
-        walker: ids[2],
+        luminary: ids[2],
         token: ids[3],
         spell_copy: ids[4],
     }
@@ -133,7 +133,7 @@ fn req_sba_001_all_sbas_performed_simultaneously() {
             finding("704.5e", obj(b.spell_copy)),
             finding("704.5f", obj(b.zero_toughness)),
             finding("704.5g", obj(b.lethal)),
-            finding("704.5i", obj(b.walker)),
+            finding("704.5i", obj(b.luminary)),
         ];
         expected.sort_by_key(|f| {
             (
@@ -166,7 +166,7 @@ fn req_sba_001_all_sbas_performed_simultaneously() {
                 fineprint_core::zones::ZoneId::Graveyard(owner)
             );
         }
-        for o2 in [b.zero_toughness, b.lethal, b.walker] {
+        for o2 in [b.zero_toughness, b.lethal, b.luminary] {
             assert!(r.after.zones.object(o2).is_none(), "{order:?}");
             assert!(r.moved_to(o2).is_some(), "{order:?}");
         }
@@ -582,10 +582,10 @@ fn req_sba_001_old_and_new_entries_in_one_pass() {
 }
 
 // REQ-SBA-001, CR 704.5j, 704.5k, 704.5m, 704.5n, 704.5p, 704.5q, 704.5r, 704.5s, 704.5t:
-// every new entry is active in Two-Headed Giant: `check` and the pass report the same new
+// every new entry is active in Paired Teams: `check` and the pass report the same new
 // findings as in a standard game.
 #[test]
-fn req_sba_001_new_entries_active_in_two_headed_giant() {
+fn req_sba_001_new_entries_active_in_paired_teams() {
     use fineprint_core::sba::GameVariant;
     let new_ids = |f: &[fineprint_core::sba::SbaFinding]| -> Vec<&'static str> {
         f.iter()
@@ -594,17 +594,17 @@ fn req_sba_001_new_entries_active_in_two_headed_giant() {
             .collect()
     };
     let mut standard = full_board(GameVariant::Standard, false).sim;
-    let mut thg = full_board(GameVariant::TwoHeadedGiant, false);
+    let mut paired = full_board(GameVariant::PairedTeams, false);
     let a = standard.check();
-    let b = thg.sim.check();
+    let b = paired.sim.check();
     assert_eq!(a, b);
     let mut seen: Vec<&str> = new_ids(&b);
     seen.dedup();
     assert_eq!(seen, NEW_ENTRY_IDS.to_vec());
-    let kept = thg.legends[0];
-    let r = drive_sba(thg.sim, |_, _| keep(kept));
+    let kept = paired.legends[0];
+    let r = drive_sba(paired.sim, |_, _| keep(kept));
     assert_eq!(new_ids(&r.outcome().findings), new_ids(&b));
-    assert_eq!(r.outcome().removed_from_game, vec![thg.dungeon]);
+    assert_eq!(r.outcome().removed_from_game, vec![paired.dungeon]);
 }
 
 // REQ-SBA-001, CR 704.5n, 704.5p, 701.3d, 704.3 (PR #214 round 1, F2): in the full pass the

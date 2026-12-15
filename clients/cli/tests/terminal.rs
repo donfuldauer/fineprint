@@ -46,7 +46,7 @@ impl Game {
         fs::write(game.0.join("cards.fpdb"), bytes).unwrap();
         fs::write(
             game.0.join("pack.json"),
-            json!({"formatId":"standard","decks":decks}).to_string(),
+            json!({"formatId":"core-duel","decks":decks}).to_string(),
         )
         .unwrap();
         game
@@ -94,7 +94,7 @@ fn req_api_002_net_002_003_private_terminal_and_replay() {
             .filter(|id| preset(id).is_some())
             .collect::<Vec<_>>()
     );
-    // This fixture contains no commanders, and uses the fixed two-seat object IDs.
+    // This fixture contains no leaders, and uses the fixed two-seat object IDs.
     for mode in PRESET_IDS {
         for (seat, other, own_id, hidden_id) in [("1", "2", 121, 128), ("2", "1", 128, 121)] {
             let output = game.success(&["--human",seat,"--format",mode,"--seed","42","--save","game.replay"],

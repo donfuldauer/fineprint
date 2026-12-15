@@ -15,9 +15,9 @@ use fineprint_base::hash::sha256;
 use fineprint_base::prng::Pcg64Dxsm;
 use fineprint_dsl::canonical::{CanonicalError, MAX_DEPTH, MAX_SAFE_INTEGER, canonicalize};
 use fineprint_dsl::card::{
-    AbilityAST, CardDefinitionDSL, CardDefinitionError, CardFaceDSL, ColorBitmask,
-    CommanderEligibilityDSL, FaceKind, LayoutBehavior, Legality, Origin, PartnerAbilityDSL,
-    ProvenanceDSL, SupportStatus, TextTokenStream, ValueExpressionAST,
+    AbilityAST, CardDefinitionDSL, CardDefinitionError, CardFaceDSL, ColorBitmask, FaceKind,
+    LayoutBehavior, LeaderEligibilityDSL, Legality, Origin, PartnerAbilityDSL, ProvenanceDSL,
+    SupportStatus, TextTokenStream, ValueExpressionAST,
 };
 use fineprint_dsl::mana::ManaCostDSL;
 use fineprint_dsl::text::{NameRefKind, RewritableCategory, TextToken};
@@ -116,10 +116,10 @@ fn definition(faces: Vec<CardFaceDSL>) -> CardDefinitionDSL {
     legalities.insert("testformat".to_string(), Legality::Legal);
     CardDefinitionDSL {
         card_def_id: "test.typed_ast".to_string(),
-        dsl_version: "1.0".to_string(),
+        dsl_version: "2.0".to_string(),
         definition_hash: String::new(),
         source: ProvenanceDSL {
-            oracle_text_hash: "0000".to_string(),
+            rules_text_hash: "0000".to_string(),
             origin: Origin::Parser,
             parser_version: None,
             override_source: None,
@@ -132,7 +132,7 @@ fn definition(faces: Vec<CardFaceDSL>) -> CardDefinitionDSL {
         faces,
         meld_partner: None,
         color_identity: ColorBitmask::NONE,
-        commander_eligibility: None,
+        leader_eligibility: None,
         legalities,
         digital_only: false,
         related_tokens: None,
@@ -163,7 +163,7 @@ fn full() -> CardDefinitionDSL {
         .map(|(i, k)| serde_json::from_value(ability_of_kind(k, &format!("a{i}"))).unwrap())
         .collect();
     let mut d = definition(vec![f]);
-    d.commander_eligibility = Some(CommanderEligibilityDSL {
+    d.leader_eligibility = Some(LeaderEligibilityDSL {
         eligible: true,
         partner_abilities: vec![
             serde_json::from_value(kw("p0", "PARTNER")).unwrap(),
@@ -243,7 +243,7 @@ fn invalid_cases() -> Vec<(&'static str, Value, &'static str)> {
         ),
         ("/faces/0/abilities/6", unknown_member, "unknown member"),
         (
-            "/commanderEligibility/partnerAbilities/2",
+            "/leaderEligibility/partnerAbilities/2",
             ability_of_kind("STATIC", "p9"),
             "non-KEYWORD partner",
         ),
@@ -531,7 +531,7 @@ impl Gen {
             d.layout = LayoutBehavior::DfcNonmodal;
         }
         if self.below(2) == 0 {
-            d.commander_eligibility = Some(CommanderEligibilityDSL {
+            d.leader_eligibility = Some(LeaderEligibilityDSL {
                 eligible: self.below(2) == 0,
                 partner_abilities: (0..self.below(3))
                     .map(|i| {
@@ -550,7 +550,7 @@ impl Gen {
 
 /// REQ-DSL-003, REQ-DSL-010, REQ-DSL-012, REQ-NFR-006 (property, C4): for 400 generated valid
 /// definitions (expressions to depth 4, text streams with all three token kinds, abilities of
-/// every kind, commander definitions with partner abilities) `from_json(to_canonical_json(
+/// every kind, leader definitions with partner abilities) `from_json(to_canonical_json(
 /// seal(d))) == seal(d)`, the digest verifies, equals the independent oracle, and re-sealing is
 /// the identity. The generator is checked to cover every ability kind and every token kind.
 #[test]
@@ -574,7 +574,7 @@ fn req_dsl_003_010_012_nfr_006_property_round_trip() {
             }
         }
         partners += d
-            .commander_eligibility
+            .leader_eligibility
             .as_ref()
             .map_or(0, |c| c.partner_abilities.len());
         let s = d
@@ -740,16 +740,16 @@ fn req_nfr_006_non_canonical_spellings_are_refused() {
             other => panic!("{ptr} = {x}: {other:?}"),
         }
     }
-    // A positional spelling of the commander eligibility object.
-    let ce = base["commanderEligibility"].clone();
+    // A positional spelling of the leader eligibility object.
+    let ce = base["leaderEligibility"].clone();
     let positional = json!([ce["eligible"], ce["partnerAbilities"]]);
     let mut v = base.clone();
-    v["commanderEligibility"] = positional;
+    v["leaderEligibility"] = positional;
     let v = redigested(v);
     let r = load(&serde_json::to_vec(&v).unwrap());
     assert!(
         matches!(r, Err(CardDefinitionError::Schema(_))),
-        "positional commanderEligibility: {r:?}"
+        "positional leaderEligibility: {r:?}"
     );
     if let Ok(d) = serde_json::from_value::<CardDefinitionDSL>(v.clone()) {
         // A derived decoder took it: the decode is not lossless, which is why it is refused.
@@ -900,17 +900,17 @@ fn req_nfr_006_over_deep_positions_are_errors() {
 /// Canonical JSON of the pinned minimal definition without `definitionHash` (the same pin as
 /// `spec_dsl_card.rs`).
 const PINNED_WITHOUT_HASH: &str = concat!(
-    r#"{"cardDefId":"test.vanilla_1_1","colorIdentity":16,"digitalOnly":false,"dslVersion":"1.0","#,
+    r#"{"cardDefId":"test.vanilla_1_1","colorIdentity":16,"digitalOnly":false,"dslVersion":"2.0","#,
     r#""faces":[{"abilities":[],"cardTypes":["Creature"],"faceKind":"MAIN","manaCost":"{1}{G}","#,
     r#""name":"Test Vanilla","power":{"LITERAL":1},"subtypes":[],"supertypes":[],"text":[],"#,
     r#""toughness":{"LITERAL":1}}],"#,
     r#""layout":"NORMAL","legalities":{"testformat":"LEGAL"},"#,
-    r#""source":{"oracleTextHash":"0000","origin":"PARSER","rulesBaseline":"test-baseline"},"#,
+    r#""source":{"origin":"PARSER","rulesBaseline":"test-baseline","rulesTextHash":"0000"},"#,
     r#""supportStatus":"AUTO_PARSED"}"#
 );
 
 /// `printf %s "$PINNED_WITHOUT_HASH" | sha256sum` (C7, unchanged by #232).
-const PINNED_HASH: &str = "e930e89d0aec056f27c5a0bac081553c5435af9dbebf4b13f42d65b294d2b770";
+const PINNED_HASH: &str = "5022b5fd38a56475ccedb16edd41086213ba51f786da794f8019852366e21711";
 
 /// REQ-NFR-006 (C7): the pinned definitionHash of valid content is unchanged by the typed
 /// storage: the minimal definition built from typed values seals to it, its canonical JSON is

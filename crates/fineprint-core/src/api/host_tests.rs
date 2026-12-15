@@ -359,13 +359,13 @@ fn req_api_002_multi_chapter() {
 /// REQ-SBA-001. Life and poison are shared, other counters belong to their recipient.
 #[test]
 // CR 704.6a, 704.6b, 810.9.
-fn req_sba_001_thg_shared_thresholds() {
+fn req_sba_001_paired_shared_thresholds() {
     for poison in [true, false] {
         let (mut w, _) = world(0, 0);
         w.game.add_player(30).unwrap();
         w.game.add_player(30).unwrap();
-        w.format = Arc::new(crate::format::thg::preset());
-        crate::format::thg::install(&mut w.game);
+        w.format = Arc::new(crate::format::paired::preset());
+        crate::format::paired::install(&mut w.game);
         assert!(!crate::interp::InterpEnv::opponents(&w, P1, P2));
         assert!(crate::interp::InterpEnv::opponents(
             &w,

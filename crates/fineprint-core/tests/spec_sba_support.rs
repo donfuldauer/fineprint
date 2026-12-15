@@ -184,9 +184,9 @@ pub fn creature_chars(name: &str, p: i64, t: i64) -> Characteristics {
     }
 }
 
-/// A synthetic planeswalker (no power or toughness).
-pub fn walker_chars(name: &str) -> Characteristics {
-    blank(name, &["Planeswalker"])
+/// A synthetic luminary (no power or toughness).
+pub fn luminary_chars(name: &str) -> Characteristics {
+    blank(name, &["Luminary"])
 }
 
 /// `c` with the keyword `kw` as a base ability.
@@ -478,7 +478,7 @@ impl TestSbaEnv {
     fn canonical(&self, out: &mut Vec<u8>) {
         let variant: u8 = match self.variant {
             GameVariant::Standard => 0,
-            GameVariant::TwoHeadedGiant => 1,
+            GameVariant::PairedTeams => 1,
         };
         out.push(variant);
         for s in [
@@ -717,12 +717,12 @@ impl Sim {
         self.create(ZoneKind::Battlefield, owner, creature_chars(name, p, t))
     }
 
-    /// A battlefield planeswalker owned by `owner` with `loyalty` loyalty counters.
-    pub fn walker(&mut self, owner: PlayerId, loyalty: i64) -> ObjectId {
+    /// A battlefield luminary owned by `owner` with `loyalty` loyalty counters.
+    pub fn luminary(&mut self, owner: PlayerId, loyalty: i64) -> ObjectId {
         let id = self.create(
             ZoneKind::Battlefield,
             owner,
-            walker_chars(&format!("test.walker_{loyalty}")),
+            luminary_chars(&format!("test.luminary_{loyalty}")),
         );
         if loyalty > 0 {
             self.counters(id, "loyalty", loyalty);

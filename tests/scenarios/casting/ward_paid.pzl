@@ -14,9 +14,9 @@
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.basic_mountain": "012ce4a411ea56b5a868850542a853a29eedfcaf9621347d82b7d831b11c6e04",
-      "test.burn_3_any_target": "3da4f961c433cf3e9bb62f4b7f3340d5c19ba4b4dcc6075f9b52724aa74e6cb8",
-      "test.protected_unit": "67c1e3ac826f3b0992bc9676c796bb67062c6cfa4b4f7b011db7e520af7eb875"
+      "test.basic_mountain": "898a9bd07ce13990b65db5b9289f50c764f5848b590dc52e8687258531910762",
+      "test.burn_3_any_target": "fba6a3b832f16e0f04d0781e348eaf5510dff15bc306fca2d5e9b791cf86f2f2",
+      "test.protected_unit": "2faae47d321248853958a5dd9a1c4b13d0f1bc301bc8605a1517838f447d5aa9"
     }
   },
   "prngSeed": 114,

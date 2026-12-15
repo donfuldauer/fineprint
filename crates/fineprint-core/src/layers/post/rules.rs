@@ -228,7 +228,7 @@ impl RuleSet {
         self.hand_limit_from(player, DEFAULT_MAX_HAND_SIZE)
     }
 
-    // CR 902.5b. The vanguard modifies the base before continuous limits apply.
+    // CR 902.5b. The persona modifies the base before continuous limits apply.
     pub(crate) fn hand_limit_from(&self, player: PlayerId, base: i64) -> Option<i64> {
         let mut size = Some(base);
         for entry in self.applying(RuleKind::MaxHandSize, player) {

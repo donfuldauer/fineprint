@@ -4,7 +4,7 @@
 
 //! Black-box spec tests for #159 FP-140: card definitions carry real DSL ASTs. `seal` and
 //! `from_json` reject `power`, `toughness`, `text`, `abilities[]` and
-//! `commanderEligibility.partnerAbilities[]` content that is not a valid real AST
+//! `leaderEligibility.partnerAbilities[]` content that is not a valid real AST
 //! (`expr::ValueExpressionAST`, `text::TextTokenStream`, `ability::AbilityAST`, KEYWORD-kind
 //! abilities for partners), while valid real content round-trips canonically with a stable,
 //! well-defined `definitionHash`. Covers REQ-DSL-003, REQ-DSL-010, REQ-DSL-012, REQ-NFR-006 and
@@ -29,9 +29,9 @@ use fineprint_base::prng::Pcg64Dxsm;
 use fineprint_dsl::ability::AbilityAST as RealAbility;
 use fineprint_dsl::canonical::{CanonicalError, MAX_DEPTH, MAX_SAFE_INTEGER, canonicalize};
 use fineprint_dsl::card::{
-    AbilityAST, CardDefinitionDSL, CardDefinitionError, CardFaceDSL, ColorBitmask,
-    CommanderEligibilityDSL, FaceKind, LayoutBehavior, Legality, Origin, PartnerAbilityDSL,
-    ProvenanceDSL, SupportStatus, TextTokenStream, ValueExpressionAST,
+    AbilityAST, CardDefinitionDSL, CardDefinitionError, CardFaceDSL, ColorBitmask, FaceKind,
+    LayoutBehavior, LeaderEligibilityDSL, Legality, Origin, PartnerAbilityDSL, ProvenanceDSL,
+    SupportStatus, TextTokenStream, ValueExpressionAST,
 };
 use fineprint_dsl::expr::MathOp;
 use fineprint_dsl::expr::ValueExpressionAST as RealValue;
@@ -105,10 +105,10 @@ fn base() -> CardDefinitionDSL {
     legalities.insert("testformat".to_string(), Legality::Legal);
     CardDefinitionDSL {
         card_def_id: "test.split_ast".to_string(),
-        dsl_version: "1.0".to_string(),
+        dsl_version: "2.0".to_string(),
         definition_hash: String::new(),
         source: ProvenanceDSL {
-            oracle_text_hash: "0000".to_string(),
+            rules_text_hash: "0000".to_string(),
             origin: Origin::Parser,
             parser_version: None,
             override_source: None,
@@ -121,7 +121,7 @@ fn base() -> CardDefinitionDSL {
         faces: vec![left, right],
         meld_partner: None,
         color_identity: ColorBitmask::new(16).unwrap(),
-        commander_eligibility: Some(CommanderEligibilityDSL {
+        leader_eligibility: Some(LeaderEligibilityDSL {
             eligible: true,
             partner_abilities: vec![
                 pa(kw("p1", "PARTNER")),
@@ -184,7 +184,7 @@ enum Pos {
     Text(usize, usize),
     /// Element `idx` of `faces[face].abilities`.
     Ability(usize, usize),
-    /// Element `idx` of `commanderEligibility.partnerAbilities`.
+    /// Element `idx` of `leaderEligibility.partnerAbilities`.
     Partner(usize),
 }
 
@@ -195,7 +195,7 @@ impl Pos {
             Pos::Toughness(f) => format!("/faces/{f}/toughness"),
             Pos::Text(f, i) => format!("/faces/{f}/text/{i}"),
             Pos::Ability(f, i) => format!("/faces/{f}/abilities/{i}"),
-            Pos::Partner(i) => format!("/commanderEligibility/partnerAbilities/{i}"),
+            Pos::Partner(i) => format!("/leaderEligibility/partnerAbilities/{i}"),
         }
     }
 
@@ -233,7 +233,7 @@ impl Pos {
             Pos::Partner(i) => {
                 let p = decode::<PartnerAbilityDSL>(x)?;
                 put(
-                    &mut d.commander_eligibility.as_mut().unwrap().partner_abilities,
+                    &mut d.leader_eligibility.as_mut().unwrap().partner_abilities,
                     i,
                     p,
                 );
@@ -491,7 +491,7 @@ fn req_dsl_010_nfr_006_check_order() {
             "{pos:?}: wrong hash"
         );
         // Wrong major version beats the AST check, with a wrong or a correct digest.
-        for ver in ["2.0", "0.9"] {
+        for ver in ["1.0", "0.9"] {
             let mut w = v.clone();
             w["dslVersion"] = json!(ver);
             assert!(
@@ -524,11 +524,11 @@ fn req_dsl_010_nfr_006_check_order() {
     ));
     // And a valid seal with an unsupported version is rejected by seal.
     let mut d = base();
-    d.dsl_version = "2.0".into();
+    d.dsl_version = "1.0".into();
     Pos::Power(0).set(&mut d, json!({"LITERAL": 3}));
     match d.seal() {
         Err(CanonicalError::Serialize(msg)) => assert!(
-            msg.contains("dslVersion major 2"),
+            msg.contains("dslVersion major 1"),
             "seal must name the rejected version, got {msg:?}"
         ),
         other => panic!("expected a version Serialize error, got {other:?}"),
@@ -691,7 +691,7 @@ fn req_dsl_003_012_010_nfr_006_valid_content_accepted_and_round_trips() {
         let mut d = base();
         Pos::Partner(1).set(&mut d, x.clone());
         // Keep the two partner ids distinct.
-        d.commander_eligibility.as_mut().unwrap().partner_abilities[0] = pa(kw("p0", "PARTNER"));
+        d.leader_eligibility.as_mut().unwrap().partner_abilities[0] = pa(kw("p0", "PARTNER"));
         let mut doc = doc0.clone();
         Pos::Partner(1).set_value(&mut doc, x.clone());
         Pos::Partner(0).set_value(&mut doc, kw("p0", "PARTNER"));
@@ -699,7 +699,7 @@ fn req_dsl_003_012_010_nfr_006_valid_content_accepted_and_round_trips() {
     }
     // No partners at all, and a DFC_NONMODAL two-face layout.
     let mut d = base();
-    d.commander_eligibility.as_mut().unwrap().partner_abilities = vec![];
+    d.leader_eligibility.as_mut().unwrap().partner_abilities = vec![];
     d.layout = LayoutBehavior::DfcNonmodal;
     d.faces[0].face_kind = FaceKind::Main;
     d.faces[1].face_kind = FaceKind::Back;
@@ -941,10 +941,10 @@ fn gen_definition(rng: &mut Pcg64Dxsm) -> (CardDefinitionDSL, Vec<Value>) {
             })
             .collect();
     }
-    d.commander_eligibility = if below(rng, 3) == 0 {
+    d.leader_eligibility = if below(rng, 3) == 0 {
         None
     } else {
-        Some(CommanderEligibilityDSL {
+        Some(LeaderEligibilityDSL {
             eligible: below(rng, 2) == 0,
             partner_abilities: (0..below(rng, 3))
                 .map(|i| pa(gen_keyword(rng, &format!("p{i}"), "PARTNER")))

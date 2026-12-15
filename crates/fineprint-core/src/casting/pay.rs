@@ -39,7 +39,7 @@
 //! 2. **Step 8, payment** (CR 601.2h): the chosen payment methods are applied to the mana still
 //!    to pay (they never change the locked cost, CR 702.51b, 702.126b). Then the first pass pays
 //!    every cost that is not late ([`PayState::cost_is_late`] false): the mana from the pool
-//!    ([`plan_payment`], [`spend`], CR 118.3a), the Phyrexian life (CR 118.3b) and the other
+//!    ([`plan_payment`], [`spend`], CR 118.3a), the LifePaid life (CR 118.3b) and the other
 //!    items in the locked order; then the second pass pays the late items in the locked order.
 //!    Partial payment is never allowed: the mana plan is computed and the life paid (an atomic
 //!    host call) before any mana is spent, and any failure rolls the whole cast back.
@@ -85,7 +85,7 @@
 //!
 //! `costs_paid` gets, after the entries of the caller's base history and in payment order:
 //! `"method.<label>"` for each payment method used, `"mana"` for the mana part, `"life"` for
-//! Phyrexian life, then each non-mana item's DSL node name in lowercase (for example
+//! LifePaid life, then each non-mana item's DSL node name in lowercase (for example
 //! `"tap_source"`). `mana_spent` adds one per spent unit under the key `(type, source kind)`:
 //! the type is `"white"`, `"blue"`, `"black"`, `"red"`, `"green"` or `"colorless"`
 //! ([`ManaType::as_str`](crate::mana::ManaType::as_str)), the source kind `"snow"` or
@@ -274,7 +274,7 @@ pub trait PayState: crate::txn::Transactional {
         Ok(self.pay_cost_item(player, stack_object, item))
     }
 
-    /// Pays `amount` life (CR 118.3b, the Phyrexian life of the locked cost).
+    /// Pays `amount` life (CR 118.3b, the LifePaid life of the locked cost).
     ///
     /// # Errors
     /// [`PayError`] if the player cannot pay it; the state must then be unchanged.
@@ -337,7 +337,7 @@ pub enum PayStopReason {
     /// case: attempting to pay it is illegal and nothing is asked.
     UnpayableCost,
     /// The cost could not be paid in full at step 8 (CR 601.2h, 118.3, 734.1): the pool, after
-    /// the mana abilities and payment methods, can't pay the mana part; the Phyrexian life can't
+    /// the mana abilities and payment methods, can't pay the mana part; the LifePaid life can't
     /// be paid (CR 118.3b); a non-mana item can't be paid; or a payment method the host refused
     /// could not be completed.
     UnpayableMana,
@@ -425,7 +425,7 @@ const MAX_WINDOW_REQUESTS: usize = 256;
 ///
 /// Stop reasons: an unpayable mana part (CR 118.6) rolls back with
 /// [`PayStopReason::UnpayableCost`]; every other failure to pay the cost in full at step 8
-/// (mana, Phyrexian life, a non-mana item, or a refused payment method; CR 601.2h, 118.3, 734.1)
+/// (mana, LifePaid life, a non-mana item, or a refused payment method; CR 601.2h, 118.3, 734.1)
 /// rolls the whole cast back with [`PayStopReason::UnpayableMana`].
 ///
 /// # Errors
@@ -643,7 +643,7 @@ fn pay_in_place<S: PayState>(
             .map(PayOutcome::RolledBack);
     };
     // CR 118.3b: the life is paid (atomically) before any mana is spent; 0 life needs nothing.
-    let life = locked.phyrexian_life();
+    let life = locked.life_payment();
     if life > 0 && txn.state_mut().pay_life(player, life).is_err() {
         return rolled_back(txn, cast_checkpoint, PayStopReason::UnpayableMana)
             .map(PayOutcome::RolledBack);
@@ -1056,8 +1056,8 @@ fn locked_total(locked: &LockedCost) -> String {
         ),
         ManaPart::Unpayable => parts.push("unpayable".to_owned()),
     }
-    if locked.phyrexian_life() > 0 {
-        parts.push(format!("{} life", locked.phyrexian_life()));
+    if locked.life_payment() > 0 {
+        parts.push(format!("{} life", locked.life_payment()));
     }
     parts.extend(locked.other().iter().map(|c| c.name().to_owned()));
     parts.join(", ")
@@ -1186,7 +1186,7 @@ pub(crate) fn optional_payment<S: PayState>(
             return Ok(false);
         };
         let mut paid = state.clone();
-        if cost.phyrexian_life() > 0 && paid.pay_life(p, cost.phyrexian_life()).is_err() {
+        if cost.life_payment() > 0 && paid.pay_life(p, cost.life_payment()).is_err() {
             return Ok(false);
         }
         spend(paid.mana_pool_mut(p), &plan);

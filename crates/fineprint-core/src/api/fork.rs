@@ -257,7 +257,7 @@ fn observed_links(
     deeper: &Assignments,
 ) -> Result<Assignments, ApiError> {
     let subjects = child.play.control.viewing_players(viewer);
-    let partner = crate::format::thg::partner(&child.game, viewer);
+    let partner = crate::format::paired::partner(&child.game, viewer);
     let mut links = Assignments::new();
     for (&card, &parent) in &child.play.parent_cards {
         let Some(record) = child
@@ -329,7 +329,7 @@ fn suspended_parent(base: &World, answers: &[ChoiceResponse]) -> Result<(Chunk, 
 /// card on replay. Compare physical assignments, not only prompt shape.
 fn verify_hands(live: &World, resumed: &World, viewer: PlayerId) -> Result<(), ApiError> {
     let mut subjects = live.play.control.viewing_players(viewer);
-    subjects.extend(crate::format::thg::partner(&live.game, viewer));
+    subjects.extend(crate::format::paired::partner(&live.game, viewer));
     for player in subjects {
         let zone = crate::zones::ZoneId::Hand(player);
         let hand = live.zones.contents(zone);
@@ -353,7 +353,7 @@ fn verify_hands(live: &World, resumed: &World, viewer: PlayerId) -> Result<(), A
 fn prune_departed(world: &mut World, viewer: PlayerId) {
     use crate::zones::ZoneId;
     let subjects = world.play.control.viewing_players(viewer);
-    let partner = crate::format::thg::partner(&world.game, viewer);
+    let partner = crate::format::paired::partner(&world.game, viewer);
     let mut retained = std::collections::BTreeSet::new();
     // Public cards outside the game remain actionable after a fork.
     for player in world.zones.players() {

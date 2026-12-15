@@ -33,7 +33,7 @@ fn short_log() -> ReplayLog {
 fn req_api_005_constants() {
     assert_eq!(FILE_EXTENSION, "fpreplay");
     assert_eq!(MAGIC, "fineprint.replay");
-    assert_eq!(FORMAT_VERSION, 1);
+    assert_eq!(FORMAT_VERSION, 2);
     assert_eq!(MAX_REPLAY_BYTES, 64 * 1024 * 1024);
     assert_eq!(MAX_ACTIONS, 1_000_000);
 }
@@ -464,7 +464,7 @@ fn req_api_005_decode_magic() {
     assert!(is_malformed(&ReplayLog::decode(&wrong)));
     let wrong_both = edited(&enc, |v| {
         v["magic"] = json!("nope");
-        v["formatVersion"] = json!(2);
+        v["formatVersion"] = json!(3);
     });
     assert!(
         is_malformed(&ReplayLog::decode(&wrong_both)),
@@ -493,7 +493,7 @@ fn req_api_005_decode_magic() {
 #[test]
 fn req_api_005_decode_unsupported_version() {
     let enc = short_log().encode().unwrap();
-    for v in [2u64, 0, 3, 100, u64::from(u32::MAX)] {
+    for v in [1u64, 0, 3, 100, u64::from(u32::MAX)] {
         let bytes = edited(&enc, |t| t["formatVersion"] = json!(v));
         assert_eq!(
             ReplayLog::decode(&bytes),
@@ -503,14 +503,14 @@ fn req_api_005_decode_unsupported_version() {
     }
     // A future version may change everything else; the version is reported first.
     let future = edited(&enc, |t| {
-        t["formatVersion"] = json!(2);
+        t["formatVersion"] = json!(3);
         t["unknownFutureMember"] = json!(1);
     });
     assert_eq!(
         ReplayLog::decode(&future),
-        Err(ReplayError::UnsupportedVersion(2))
+        Err(ReplayError::UnsupportedVersion(3))
     );
-    // Version 1 decodes.
+    // Version 2 decodes.
     let same = edited(&enc, |_| {});
     assert!(ReplayLog::decode(&same).is_ok());
 }
@@ -621,7 +621,7 @@ fn req_api_005_decode_wrong_types() {
         ),
         (
             "format string",
-            Box::new(|v| v["header"]["format"] = json!("standard")),
+            Box::new(|v| v["header"]["format"] = json!("core-duel")),
         ),
         (
             "definitionHashes array",

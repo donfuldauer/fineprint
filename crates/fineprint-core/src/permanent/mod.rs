@@ -31,7 +31,7 @@
 //! (CR 701.3d).
 //!
 //! **Combat state** ([`CombatState`]): what the permanent attacks ([`AttackState`], with
-//! `Attacking(None)` for an attacker whose planeswalker or battle was removed from combat,
+//! `Attacking(None)` for an attacker whose luminary or battle was removed from combat,
 //! CR 506.4c), the attackers it blocks, the blocked flag (CR 509.1h) and whether it was removed
 //! from combat (CR 506.4).
 //!

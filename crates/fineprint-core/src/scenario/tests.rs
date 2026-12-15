@@ -11,11 +11,11 @@ use std::collections::BTreeSet;
 use super::*;
 
 pub(super) const WHITE_1_1: &str =
-    "168ce6ad9b4766080ac7d9c8f678a991278faabc2ee1e4927880e05c3637dece";
+    "49e2c1eed7d8b1ebca4521cb7dc276d9bc5d887f4b9d5f4f4d670387af890fb6";
 pub(super) const GREEN_2_2: &str =
-    "e8744f6f3091b0523468ddb9b545c8a7213bdc9828ed949e50d7ea6450b2ffa4";
+    "6033481311b12e0eede2e8f88e6628e396bf802579030d7b2958bedc5e328fd3";
 pub(super) const FLIER_2_2: &str =
-    "fd2d5eeeeb17df2cfc75df291119a8c5aeeabc8fc565a711c8f8d7dbf1b1c24e";
+    "f1fe65447747defe75b447954cd8b5cc4e1ab363bc80c46b4ee47c1de099c1d4";
 
 /// A valid scenario exercising every setup member and every assertion kind. Line numbers in
 /// the tests below refer to this text.

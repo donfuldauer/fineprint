@@ -662,7 +662,7 @@ impl World {
         };
         let player = req.caster;
         let pool = self.mana_pool(player);
-        let other = !total.other().is_empty() || total.phyrexian_life() > 0;
+        let other = !total.other().is_empty() || total.life_payment() > 0;
         if !other && crate::mana::plan_payment(pool, cost, &purpose).is_some() {
             return true;
         }
@@ -752,7 +752,7 @@ impl World {
                 else {
                     continue;
                 };
-                if scratch.pay_life(player, total.phyrexian_life()).is_err() {
+                if scratch.pay_life(player, total.life_payment()).is_err() {
                     continue;
                 }
                 crate::mana::spend(scratch.mana_pool_mut(player), &payment);

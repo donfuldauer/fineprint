@@ -13,8 +13,8 @@
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.combat_flanker": "bda549160355705f9a9dc7bbc1149ffe913a3d7428eb38ddde4e11a8b9a93090",
-      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+      "test.combat_flanker": "c340c1f9f6b575530aa9ea5eef360ef01e9016699fd9f40d5f6d8542982ce03d",
+      "test.vanilla_colorless_2_2": "75ff46ca65b4a93f69e1dc07e675c03b1547233676bcdc46736c3812fb687102"
     }
   },
   "prngSeed": 115,

@@ -463,7 +463,7 @@ impl Search<'_> {
 /// answer and pays, and no follow-up request follows. A cost with a zero mana component opens no
 /// `PAY_MANA_AND_COSTS` window at all.
 ///
-/// This covers the mana spend only. Other locked costs, including Phyrexian life (a failed life
+/// This covers the mana spend only. Other locked costs, including LifePaid life (a failed life
 /// payment rolls the cast back), can still roll the cast back, so a caller must not treat the
 /// preview as a prediction that the cast succeeds.
 ///

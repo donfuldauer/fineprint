@@ -4,7 +4,7 @@
 
 //! Layout and face mapping (SRS §16.3 REQ-ING-003).
 //!
-//! Maps the raw Scryfall `layout` string of a [`NormalizedCardRecord`] (plus type lines, Oracle
+//! Maps the normalized layout identifier of a [`NormalizedCardRecord`] (plus type lines, rules
 //! text and `all_parts` where the table requires) to an engine [`LayoutBehavior`], and assigns
 //! every face its [`FaceKind`]. The module is pure: no I/O, clock or environment, and every
 //! result is a function of the input records (R3). `keywords[]` is a cross-check set and never
@@ -41,7 +41,7 @@ pub struct LayoutMapping {
     pub behavior: LayoutBehavior,
     /// One kind per `record.faces`, same order.
     pub face_kinds: Vec<FaceKind>,
-    /// True for the variant-gated layouts: planar, scheme, vanguard (SRS §4.2, 901-905, 309).
+    /// True for the variant-gated layouts: planar, scheme, persona (SRS §4.2, 901-905, 309).
     pub variant_gated: bool,
     /// Sorted, deduplicated meld partner names; empty unless `behavior` is `Meld`.
     pub meld_partners: Vec<String>,
@@ -75,9 +75,9 @@ impl SkipReason {
 /// Why a known layout is UNSUPPORTED.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum UnsupportedReason {
-    /// Un-set mechanic (`augment`, `host`): UNSUPPORTED unless extension `ext.unset` is enabled.
+    /// Carnival mechanic (`augment`, `host`): UNSUPPORTED unless extension `ext.carnival` is enabled.
     /// No extension flag exists yet, so it is always unsupported.
-    UnsetMechanic,
+    CarnivalMechanic,
 }
 
 impl UnsupportedReason {
@@ -85,7 +85,7 @@ impl UnsupportedReason {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            UnsupportedReason::UnsetMechanic => "unsetMechanic:ext.unset",
+            UnsupportedReason::CarnivalMechanic => "carnivalMechanic:ext.carnival",
         }
     }
 
@@ -139,9 +139,9 @@ impl LayoutError {
 /// The batch result of [`map_records`].
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct LayoutImport {
-    /// Outcome per `oracle_id` for every record that did not error.
+    /// Outcome per `source_id` for every record that did not error.
     pub outcomes: BTreeMap<String, LayoutOutcome>,
-    /// Errors, sorted by `oracle_id` then error.
+    /// Errors, sorted by `source_id` then error.
     pub errors: Vec<(String, LayoutError)>,
 }
 
@@ -168,7 +168,7 @@ fn starts_with_station_word(line: &str) -> bool {
 fn is_station(record: &NormalizedCardRecord) -> bool {
     let mut symbol = false;
     let mut word = false;
-    for text in record.faces.iter().filter_map(|f| f.oracle_text.as_deref()) {
+    for text in record.faces.iter().filter_map(|f| f.rules_text.as_deref()) {
         for line in text.lines() {
             symbol |= is_station_symbol_line(line);
             word |= starts_with_station_word(line);
@@ -290,12 +290,14 @@ pub fn map_layout(record: &NormalizedCardRecord) -> Result<LayoutOutcome, Layout
         // Variant-gated (SRS §4.2 layout table).
         "planar" => gated(record, L::Planar),
         "scheme" => gated(record, L::Scheme),
-        "vanguard" => gated(record, L::Vanguard),
+        "persona" => gated(record, L::Persona),
         // SRS §4.2, CR 111; emblem is a Token with token_kind Emblem (decision D2).
         "token" => token(record, L::Token, &one, TokenKind::Token),
         "double_faced_token" => token(record, L::DfcToken, &[Main, Back], TokenKind::Token),
         "emblem" => token(record, L::Token, &one, TokenKind::Emblem),
-        "augment" | "host" => Ok(LayoutOutcome::Unsupported(UnsupportedReason::UnsetMechanic)),
+        "augment" | "host" => Ok(LayoutOutcome::Unsupported(
+            UnsupportedReason::CarnivalMechanic,
+        )),
         "art_series" => Ok(LayoutOutcome::Skipped(SkipReason::ArtSeries)),
         "reversible_card" => Ok(LayoutOutcome::Skipped(SkipReason::ReversibleCard)),
         "front_card" => Ok(LayoutOutcome::Skipped(SkipReason::FrontCard)),
@@ -326,8 +328,8 @@ fn token(
 }
 
 /// Maps a batch. Every record is mapped independently; errors are collected against the
-/// record's `oracle_id`. Output is deterministic: a `BTreeMap` and errors sorted by id (R3).
-/// Records sharing an `oracle_id` are not expected; the later one wins.
+/// record's `source_id`. Output is deterministic: a `BTreeMap` and errors sorted by id (R3).
+/// Records sharing an `source_id` are not expected; the later one wins.
 #[must_use]
 pub fn map_records(records: &[NormalizedCardRecord]) -> LayoutImport {
     let mut out = LayoutImport::default();

@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! REQ-NFR-003/004, REQ-TEST-001. A separate synthetic collection for full
-//! nondefault autoplay. Standard and all human controls use the normal demo.
+//! nondefault autoplay. Core Duel and all human controls use the normal demo.
 use fineprint_core::{
     api::{CardDatabaseArtifact, IRulesEngine, MatchConfig, RulesEngine},
     format::{ALL_PRESET_IDS, PRESET_IDS, preset},
@@ -39,7 +39,7 @@ fn build() -> Result<(Vec<u8>, Vec<u8>), String> {
         if !face.abilities.is_empty() || face.power.is_none() {
             continue;
         }
-        // Keep the commander's colored cost and each singleton's unique name.
+        // Keep the leader's colored cost and each singleton's unique name.
         if id != "test.expedition_00" {
             face.mana_cost = Some(ManaCostDSL::parse("{0}").map_err(|e| format!("{e:?}"))?);
         }

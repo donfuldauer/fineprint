@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.counter_or_draw",
   "colorIdentity": 2,
-  "definitionHash": "14195940d0c3208d4baf7090bfa55646d3e9bcba307f67caf62c362643653752",
+  "definitionHash": "5e3abd24384477e8705825db91cef1fadbbb35323e2d6cde49a46dddf424bfb5",
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [
@@ -84,7 +84,7 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

@@ -41,7 +41,7 @@
   --lane: #e3c7fc;
   background: #43354d5c;
 }
-.field-zone[data-zone="planeswalkers"] {
+.field-zone[data-zone="luminaries"] {
   --lane: #ffc8a6;
   background: #44302552;
 }

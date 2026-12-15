@@ -78,7 +78,7 @@ pub(crate) struct Play {
     pub(crate) control: crate::turn::PlayerControl,
     pub(crate) opening: Option<crate::turn::start::StartCursor>,
     pub(crate) suspended: Option<crate::choice::ChoiceType>,
-    pub(super) equip_walkers: BTreeSet<ObjectId>,
+    pub(super) equip_luminaries: BTreeSet<ObjectId>,
     pub(super) injected_replacements: Vec<(
         ObjectId,
         PlayerId,
@@ -168,9 +168,9 @@ impl Play {
             self.flips.encode_canonical(out);
             self.flip_snapshot.encode_canonical(out);
         }
-        if !self.equip_walkers.is_empty() {
-            out.extend_from_slice(b"EQUIP_WALKER");
-            self.equip_walkers.encode_canonical(out);
+        if !self.equip_luminaries.is_empty() {
+            out.extend_from_slice(b"EQUIP_LUMINARY");
+            self.equip_luminaries.encode_canonical(out);
         }
         if !self.sneak.is_empty() {
             out.extend_from_slice(b"sneak-target");
@@ -1005,13 +1005,13 @@ impl World {
             txn.state_mut()
                 .pay_teamwork(ctx, req.caster, stack_object, power)?;
         }
-        if cost.phyrexian_life() > 0 {
+        if cost.life_payment() > 0 {
             txn.state_mut()
                 .memories
                 .get_mut_or_default(stack_object)
                 .set_choice(
-                    "phyrexianLifePaid",
-                    crate::memory::ChoiceValue::Number((cost.phyrexian_life() / 2) as i64),
+                    "lifePayment",
+                    crate::memory::ChoiceValue::Number((cost.life_payment() / 2) as i64),
                 );
         }
         let result =
@@ -1047,7 +1047,7 @@ impl ActionHost for World {
         TimingContext {
             player,
             active_player: self.game.turn().active_player().map(|active| {
-                if crate::format::thg::allied(&self.game, active, player) {
+                if crate::format::paired::allied(&self.game, active, player) {
                     player
                 } else {
                     active
@@ -1248,7 +1248,7 @@ impl ActionHost for World {
                 }
                 let f = self.face_at(object, face_index)?;
                 if f.abilities.iter().any(
-                    |a| matches!(a,AbilityAST::Activated(a) if super::unset::augment(&a.effect)),
+                    |a| matches!(a,AbilityAST::Activated(a) if super::carnival::augment(&a.effect)),
                 ) {
                     return None;
                 }
@@ -1368,8 +1368,8 @@ impl ActionHost for World {
                     && self.defs.get(&record.card).is_some_and(|d| {
                         matches!(
                             d.layout,
-                            fineprint_dsl::card::LayoutBehavior::Vanguard
-                                | fineprint_dsl::card::LayoutBehavior::Conspiracy
+                            fineprint_dsl::card::LayoutBehavior::Persona
+                                | fineprint_dsl::card::LayoutBehavior::Intrigue
                                 | fineprint_dsl::card::LayoutBehavior::Planar
                                 | fineprint_dsl::card::LayoutBehavior::Scheme
                         )
@@ -1381,9 +1381,9 @@ impl ActionHost for World {
                 .into_iter()
                 .flat_map(Self::activations)
             {
-                if super::unset::augment(&a.effect) {
+                if super::carnival::augment(&a.effect) {
                     if zone != Zone::Hand
-                        || !crate::format::ext_unset::enabled(&self.format)
+                        || !crate::format::ext_carnival::enabled(&self.format)
                         || !a.targets.as_deref().is_some_and(|s| {
                             s.len() == 1 && s[0].slot == 0 && s[0].min == 1 && s[0].max == 1
                         })
@@ -1516,7 +1516,7 @@ impl World {
         for object in self.zones.contents(ZoneId::Command) {
             if self.agenda(object, p) {
                 out.push(SpecialCandidate {
-                    kind: "TURN_CONSPIRACY_FACE_UP".into(),
+                    kind: "TURN_INTRIGUE_FACE_UP".into(),
                     object,
                     could_begin_to_cast: false,
                     available: true,
@@ -1560,7 +1560,7 @@ impl World {
         action_kind: &str,
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
-        if action_kind == "TURN_CONSPIRACY_FACE_UP" {
+        if action_kind == "TURN_INTRIGUE_FACE_UP" {
             return self.turn_agenda(id, p);
         }
         let Some(route) = self.pay_special(p, id, action_kind, choices)? else {

@@ -152,8 +152,8 @@ fn req_turn_002_targets_players() {
     }
 }
 
-/// REQ-TURN-002 (CR 506.3, 310.9b, 802.3): planeswalkers of defending players and battles
-/// protected by a defending player are listed after the players; the planeswalker of a
+/// REQ-TURN-002 (CR 506.3, 310.9b, 802.3): luminaries of defending players and battles
+/// protected by a defending player are listed after the players; the luminary of a
 /// non-defending player or of the attacking player and a battle protected by the attacking player
 /// or a non-defending player are not.
 #[test]
@@ -480,10 +480,10 @@ fn req_turn_002_goad_same_goader_twice() {
     );
 }
 
-/// REQ-TURN-002 (CR 701.15b): attacking a planeswalker obeys "attacks each combat" but not
+/// REQ-TURN-002 (CR 701.15b): attacking a luminary obeys "attacks each combat" but not
 /// "attacks a player other than the goader".
 #[test]
-fn req_turn_002_goad_planeswalker_target() {
+fn req_turn_002_goad_luminary_target() {
     // CR 701.15b, CR 508.1d
     let h = Host::new(3).ready(&[1]).goad(1, &[2]).pw(50, 3);
     assert_eq!(max_requirements(&h), 2);
@@ -932,7 +932,7 @@ fn submit(pairs: &[(u64, ChoiceTarget)]) -> ChoiceResponse {
     }
 }
 
-/// REQ-TURN-002 (CR 508.1a, 508.1b, 506.3, 310.9b, 802.3): three players with a planeswalker
+/// REQ-TURN-002 (CR 508.1a, 508.1b, 506.3, 310.9b, 802.3): three players with a luminary
 /// and a battle: the payload lists each eligible attacker with players then permanents, and the
 /// maximum; a `SubmitAttackers` from a legal declaration validates, one naming an unlisted target
 /// or an ineligible creature does not.

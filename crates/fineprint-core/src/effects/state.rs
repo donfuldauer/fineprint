@@ -227,7 +227,7 @@ pub trait StateHost: TokenHost {
 /// [`Interrupt::Pending`] when a player must decide; [`Interrupt::Error`] with
 /// `ChoiceError::Procedure("wrong instruction family: <OP> is not a state instruction")` for an
 /// instruction that is not in this family (SET_DESIGNATION, VENTURE, RING_TEMPTS,
-/// INCREASE_SPEED and EMPOWER_JACE included), or any host, interpreter or bus failure.
+/// INCREASE_SPEED and EMPOWER_ALLY included), or any host, interpreter or bus failure.
 pub fn execute_state_instruction<H: StateHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,

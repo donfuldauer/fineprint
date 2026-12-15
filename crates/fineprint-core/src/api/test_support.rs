@@ -80,7 +80,7 @@ pub(super) fn format(timeout: TimeoutPolicy) -> FormatConfig {
             free_first_mulligan_multiplayer: false,
         },
         first_turn_draw_rule: FirstTurnDrawRule::CrDefault,
-        commander: None,
+        leader: None,
         card_policy: CardPolicy::casual(),
         timeout_policy: timeout,
         deck_lists_open: false,

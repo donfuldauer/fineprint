@@ -266,7 +266,7 @@ fn registry_direct_mappings_are_exact() {
         ("CLOAK", "CLOAK"),
         ("WATERBEND", "WATERBEND"),
         ("BLIGHT", "BLIGHT"),
-        ("EMPOWER_JACE", "EMPOWER_JACE"),
+        ("EMPOWER_ALLY", "EMPOWER_ALLY"),
     ];
     assert_eq!(table.len(), 36);
     for (id, op) in table {
@@ -300,9 +300,9 @@ fn native_group_without_params() {
         "ABANDON",
         "ASSEMBLE",
         "LEARN",
-        "OPEN_AN_ATTRACTION",
-        "PLANESWALK",
-        "ROLL_TO_VISIT_YOUR_ATTRACTIONS",
+        "OPEN_A_VENUE",
+        "TRAVEL",
+        "ROLL_TO_VISIT_YOUR_VENUES",
         "SET_IN_MOTION",
         "TIME_TRAVEL",
     ] {
@@ -320,10 +320,10 @@ fn native_group_without_params() {
             KeywordError::UnknownParam { ref param, .. } if param == "n"
         ));
     }
-    let out = ex("ROLL_TO_VISIT_YOUR_ATTRACTIONS", json!({}));
+    let out = ex("ROLL_TO_VISIT_YOUR_VENUES", json!({}));
     assert_eq!(
         single_native(&out).id,
-        "native.action.roll_to_visit_your_attractions"
+        "native.action.roll_to_visit_your_venues"
     );
 }
 
@@ -757,7 +757,7 @@ fn assimilate_shape() {
         "ASSIMILATE",
         &out,
         &["GAIN_CONTROL", "PUT_COUNTERS", "CREATE_CONTINUOUS_EFFECT"],
-        &["+1/+1", "Borg", "Artifact"],
+        &["+1/+1", "Kin013", "Artifact"],
     );
 }
 

@@ -1,0 +1,32 @@
+{
+  "cardDefId": "test.persona_offset",
+  "dslVersion": "2.0",
+  "definitionHash": "02f5b0ba655e10f695753549de68d44f725afdfb8f4a4a7336ec7d5d8007391f",
+  "source": {
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "layout": "PERSONA",
+  "faces": [
+    {
+      "faceKind": "MAIN",
+      "name": "test.persona_offset",
+      "supertypes": [],
+      "cardTypes": [
+        "Persona"
+      ],
+      "subtypes": [],
+      "handModifier": -1,
+      "lifeModifier": -2,
+      "text": [],
+      "abilities": []
+    }
+  ],
+  "colorIdentity": 0,
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "digitalOnly": false
+}

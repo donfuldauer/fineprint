@@ -108,8 +108,8 @@ pub struct PlayerView {
     pub hand_count: u64,
     /// The number of cards in the library (public, CR 401.3).
     pub library_count: u64,
-    /// Combat damage taken from each commander, by `CARD_<n>`.
-    pub commander_damage_taken: BTreeMap<String, i64>,
+    /// Combat damage taken from each leader, by `CARD_<n>`.
+    pub leader_damage_taken: BTreeMap<String, i64>,
 }
 
 /// One ability descriptor (SRS 15.2 `evaluatedCharacteristics.abilities`). Never carries rules
@@ -337,7 +337,7 @@ pub struct RedactedZonesView {
     /// Public ante, omitted in ordinary games.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ante: Vec<AnteCardView>,
-    /// Face-down conspiracy cards revealed at departure or game end, by owner.
+    /// Face-down intrigue cards revealed at departure or game end, by owner.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub agenda_reveals: BTreeMap<String, Vec<String>>,
 }
@@ -388,7 +388,7 @@ pub struct OmniscientZonesView {
     /// Public ante, omitted in ordinary games.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ante: Vec<AnteCardView>,
-    /// Face-down conspiracy cards revealed at departure or game end, by owner.
+    /// Face-down intrigue cards revealed at departure or game end, by owner.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub agenda_reveals: BTreeMap<String, Vec<String>>,
 }

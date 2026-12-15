@@ -2,7 +2,7 @@
   "cardDefId": "test.land_base_grave_count",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [
@@ -121,10 +121,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "b34c89859841e806a9225bed3116fb529f7871445db0294341cde3b890ad8915"
+  "definitionHash": "d87369ef65fe7f24210f8d040346a659a261fd61f8f990d73169b081e85f4ad0"
 }

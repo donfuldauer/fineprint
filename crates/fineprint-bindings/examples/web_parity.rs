@@ -64,25 +64,25 @@ fn main() -> Result<(), String> {
         }
     }
     if all
-        && (pack["formatId"] != "standard"
+        && (pack["formatId"] != "core-duel"
             || [
-                "standard",
-                "pioneer",
-                "modern",
-                "legacy",
-                "vintage",
+                "core-duel",
+                "frontier-duel",
+                "open-duel",
+                "heritage-duel",
+                "archive-duel",
                 "digital",
                 "multiplayer",
-                "commander",
-                "brawl",
-                "oathbreaker",
-                "two-headed-giant",
-                "unset",
-                "planechase",
+                "leader",
+                "short-leader",
+                "spell-leader",
+                "paired-teams",
+                "carnival",
+                "world-tour",
                 "subgame",
-                "archenemy",
-                "vanguard",
-                "conspiracy",
+                "raid-boss",
+                "persona",
+                "intrigue",
                 "ante",
             ]
             .iter()

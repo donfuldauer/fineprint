@@ -75,7 +75,7 @@ const EVENT_KINDS: [&str; 58] = [
     "ROLLED_DIE",
     "FLIPPED_COIN",
     "PLAYER_LOST",
-    "PLANESWALKED",
+    "TRAVELED",
     "SPECIAL_ACTION_TAKEN",
     "MUTATED",
 ];

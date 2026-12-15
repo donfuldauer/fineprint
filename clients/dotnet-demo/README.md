@@ -18,8 +18,8 @@ Choose human seats using one-based numbers such as `--human 1,3` or `--human all
 
 Run with `--list` to see the registered modes. For a shared four-player table,
 use `--format multiplayer --players 4 --human all` in an interactive terminal.
-For mixed play try `--format commander --players 4 --human 1,3`. The packaged
-Commander, Brawl and Oathbreaker decks include their command-zone selections.
+For mixed play try `--format leader --players 4 --human 1,3`. The packaged
+Leader, Short Leader and Spell Leader decks include their command-zone selections.
 A deck pack may provide `byFormat` entries keyed by format ID. The client
 cycles through the matching array of named decks to fill the selected seats,
 falling back to the top-level `decks` array when no override is present.

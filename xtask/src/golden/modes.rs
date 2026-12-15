@@ -192,7 +192,7 @@ pub(super) fn record(out: &Path) -> Result<(), String> {
         // Keep variant text, decks and rule settings intact. Use free,
         // hasty attackers in this separate synthetic corpus to bound the
         // length of interactive replays on slower WASM runners. Keep the
-        // commander's colored cost for identity and command-zone casting.
+        // leader's colored cost for identity and command-zone casting.
         let face = &mut def.faces[0];
         if face.abilities.is_empty() && face.power.is_some() {
             if def.card_def_id != "test.expedition_00" {

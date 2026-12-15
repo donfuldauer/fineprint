@@ -24,10 +24,10 @@ pub enum StampReason {
     TurnedFaceUpOrDown,
     /// A double-faced permanent transformed or converted (CR 613.7g).
     TransformedOrConverted,
-    /// A plane, phenomenon or scheme card turned face up (CR 613.7h), or a face-down conspiracy
+    /// A plane, phenomenon or scheme card turned face up (CR 613.7h), or a face-down intrigue
     /// card turned face up (CR 613.7j).
     SpecialCardTurnedFaceUp,
-    /// A vanguard card (CR 613.7i) or a conspiracy card (CR 613.7j) at the beginning of the game.
+    /// A persona card (CR 613.7i) or an intrigue card (CR 613.7j) at the beginning of the game.
     GameStart,
     /// The object became part of a merged permanent (CR 613.7k, sticker clause).
     JoinedMergedPermanent,

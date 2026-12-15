@@ -1167,9 +1167,9 @@ fn req_fmt_001_003_api_002_turn_001_002_multiplayer() {
 
 /// REQ-TURN-002, REQ-SBA-001. Exercise a complete four-seat game and both partners' views.
 #[test]
-fn req_turn_002_thg_team_turns_and_privacy() {
+fn req_turn_002_paired_team_turns_and_privacy() {
     let mut cfg = config(TimeoutPolicy::AutoPass);
-    let mut f = crate::format::preset("two-headed-giant").unwrap();
+    let mut f = crate::format::preset("paired-teams").unwrap();
     f.deck = cfg.format.deck;
     f.starting_hand_size = 3;
     f.timeout_policy = TimeoutPolicy::AutoPass;
@@ -1246,10 +1246,10 @@ fn req_turn_002_thg_team_turns_and_privacy() {
 
 // REQ-FMT-003, REQ-NET-004. CR 904.2, 104.2c, 104.3a.
 #[test]
-fn req_fmt_003_archenemy_departure_is_terminal() {
+fn req_fmt_003_raid_boss_departure_is_terminal() {
     let mut cfg = config(TimeoutPolicy::GameLoss);
-    cfg.format.format_id = "archenemy".into();
-    cfg.format.players = crate::format::archenemy::preset().players;
+    cfg.format.format_id = "raid-boss".into();
+    cfg.format.players = crate::format::raid_boss::preset().players;
     cfg.decks.extend([deck_of(BLUE, 5), deck_of(WHITE, 5)]);
     let mut e = engine();
     for i in 0..10 {

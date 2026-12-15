@@ -1,0 +1,57 @@
+{
+  "cardDefId": "test.persona_bonus",
+  "dslVersion": "2.0",
+  "definitionHash": "d8ae494190a4b55846861e781cf4b579fce8fcc9f9eab4c77f14cc07457a3a72",
+  "source": {
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "layout": "PERSONA",
+  "faces": [
+    {
+      "faceKind": "MAIN",
+      "name": "test.persona_bonus",
+      "supertypes": [],
+      "cardTypes": [
+        "Persona"
+      ],
+      "subtypes": [],
+      "handModifier": 1,
+      "lifeModifier": 2,
+      "text": [],
+      "abilities": [
+        {
+          "kind": "STATIC",
+          "abilityId": "a0",
+          "functionsIn": [
+            "COMMAND"
+          ],
+          "effects": [
+            {
+              "type": "CHAR",
+              "layer": "7c",
+              "affected": {
+                "zones": [
+                  "BATTLEFIELD"
+                ],
+                "pred": "IS_CREATURE"
+              },
+              "modification": {
+                "op": "MODIFY_PT",
+                "power": 1,
+                "toughness": 1
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "colorIdentity": 0,
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "digitalOnly": false
+}

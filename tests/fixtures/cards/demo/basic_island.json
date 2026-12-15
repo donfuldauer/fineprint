@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.basic_island",
   "colorIdentity": 0,
-  "definitionHash": "62b2e17e3780223107d598c7de66e5b16e282aed852ba3e5b3659e7b8a39c84e",
+  "definitionHash": "ce4653e824c7d04413e3b69c73b1215bb7577bbe8fc5da3793037f20dccb6dfd",
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [],
@@ -26,7 +26,7 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

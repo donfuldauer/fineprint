@@ -194,8 +194,8 @@ impl World {
                         return false;
                     };
                     let mut scratch = self.clone();
-                    if (cost.phyrexian_life() > 0
-                        && scratch.pay_life(p, cost.phyrexian_life()).is_err())
+                    if (cost.life_payment() > 0
+                        && scratch.pay_life(p, cost.life_payment()).is_err())
                         || cost
                             .other()
                             .iter()

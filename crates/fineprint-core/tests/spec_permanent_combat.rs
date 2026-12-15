@@ -158,7 +158,7 @@ fn req_zone_001_remove_from_combat_clears_own_state() {
     assert_eq!(p, before);
 }
 
-// REQ-ZONE-001 item 3; CR 506.4, 506.4c, 509.1h: removing a planeswalker-like target leaves its
+// REQ-ZONE-001 item 3; CR 506.4, 506.4c, 509.1h: removing a luminary-like target leaves its
 // attackers attacking nothing; player targets and other permanents' blocking and blocked stay.
 #[test]
 fn req_zone_001_remove_from_combat_effects_on_others() {
@@ -237,7 +237,7 @@ fn req_zone_001_blocked_stays_after_blockers_leave() {
     assert!(combat(&q, 2).blocking.is_empty());
 }
 
-// REQ-ZONE-001 item 3; CR 506.4, 506.4c: when an attacked planeswalker-like permanent leaves,
+// REQ-ZONE-001 item 3; CR 506.4, 506.4c: when an attacked luminary-like permanent leaves,
 // its attackers keep attacking nothing; leave returns the pre-removal combat state.
 #[test]
 fn req_zone_001_attacked_permanent_leaves() {

@@ -51,11 +51,11 @@
 //!
 //! Each creature's damage (CR 510.1a-d, 702.19b-f):
 //!
-//! - Except for trample over planeswalkers (CR 702.19c), an unblocked attacker assigns
+//! - Except for trample over luminaries (CR 702.19c), an unblocked attacker assigns
 //!   everything to what it attacks: [`Attacked::Player`],
-//!   [`Attacked::Planeswalker`] or [`Attacked::Battle`]; nothing when it attacks
-//!   [`Attacked::Nothing`] or [`Attacked::RemovedPlaneswalker`] (CR 510.1b, 506.4c), except a
-//!   creature with trample over planeswalkers attacking a removed planeswalker, which assigns
+//!   [`Attacked::Luminary`] or [`Attacked::Battle`]; nothing when it attacks
+//!   [`Attacked::Nothing`] or [`Attacked::RemovedLuminary`] (CR 510.1b, 506.4c), except a
+//!   creature with trample over luminaries attacking a removed luminary, which assigns
 //!   everything to the defending player (CR 702.19e). A battle that stops being attacked is
 //!   reported by the host as [`Attacked::Nothing`] (CR 506.4, 506.4c), so its unblocked
 //!   attackers deal nothing and its blocked tramplers can assign only to their blockers.
@@ -65,13 +65,13 @@
 //! - Trample (CR 702.19b): the request lists the blockers (ascending) and then the attacked
 //!   recipient(s); each blocker's minimum is its [`lethal_floor`] counting marked damage, damage
 //!   already assigned to it earlier in this pass and the attacker's deathtouch (CR 702.2c).
-//!   Trample over planeswalkers attacking a planeswalker (CR 702.19c) also lists the
-//!   planeswalker (minimum: its loyalty less damage already assigned to it) and its controller.
+//!   Trample over luminaries attacking a luminary (CR 702.19c) also lists the
+//!   luminary (minimum: its loyalty less damage already assigned to it) and its controller.
 //!   When the minimums exceed the total, every minimum is 0 and [`check_assignment`] forbids
 //!   damage beyond the blockers. With no blockers left the damage goes to the attacked recipient
 //!   as though every blocker had lethal damage (CR 702.19d, 702.19e); attacking nothing, only the
-//!   blockers can be assigned; trample without the planeswalker variant never reaches the
-//!   defending player of a removed planeswalker (CR 702.19f). Excess to a battle has no floor
+//!   blockers can be assigned; trample without the luminary variant never reaches the
+//!   defending player of a removed luminary (CR 702.19f). Excess to a battle has no floor
 //!   and stops at the battle.
 //! - A blocker divides freely among the attackers it blocks (CR 510.1d; trample has no effect
 //!   when blocking, CR 702.19a).
@@ -83,7 +83,7 @@
 //! Then all damage is dealt at once (CR 510.2): one [`DamageState::deal_combat_damage`] call with
 //! every non-zero damage, sorted by (source, target), and only if there is any (CR 120.8). No
 //! priority, trigger or checkpoint comes between assignment and dealing. [`end_combat`] removes
-//! every creature, battle and planeswalker from combat (CR 511.3).
+//! every creature, battle and luminary from combat (CR 511.3).
 //!
 //! # Scope
 //!
@@ -119,8 +119,8 @@ pub enum Trample {
     None,
     /// Trample (CR 702.19b).
     Trample,
-    /// Trample over planeswalkers (CR 702.19c).
-    OverPlaneswalkers,
+    /// Trample over luminaries (CR 702.19c).
+    OverLuminaries,
 }
 
 /// The facts about one attacking or blocking creature the host reads from the state (R4: no
@@ -149,13 +149,13 @@ pub struct CombatantFacts {
 /// What an attacking creature is attacking right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Attacked {
-    /// Attacking nothing (its planeswalker or battle left combat, CR 506.4c).
+    /// Attacking nothing (its luminary or battle left combat, CR 506.4c).
     Nothing,
     /// Attacking a player.
     Player(PlayerId),
-    /// Attacking a planeswalker.
-    Planeswalker {
-        /// The planeswalker.
+    /// Attacking a luminary.
+    Luminary {
+        /// The luminary.
         id: ObjectId,
         /// Its loyalty now (CR 702.19c).
         loyalty: u64,
@@ -167,9 +167,9 @@ pub enum Attacked {
         /// The battle.
         id: ObjectId,
     },
-    /// Attacked a planeswalker that was removed from combat; the defending player
+    /// Attacked a luminary that was removed from combat; the defending player
     /// (CR 702.19e, 702.19f).
-    RemovedPlaneswalker {
+    RemovedLuminary {
         /// The defending player.
         defending_player: PlayerId,
     },
@@ -259,7 +259,7 @@ pub enum DamageIllegal {
     /// damage.
     BadRecipientOrTotal(ObjectId),
     /// A trampling `creature` assigned to what it attacks without lethal damage on every blocker
-    /// (CR 702.19b), or (trample over planeswalkers attacking a planeswalker) to the controller
+    /// (CR 702.19b), or (trample over luminaries attacking a luminary) to the controller
     /// without the loyalty (CR 702.19c).
     TrampleFloorNotMet(ObjectId),
 }
@@ -321,7 +321,7 @@ enum AttackKind {
     /// Blocked, divided freely among the blockers by its controller (CR 510.1c), or by the
     /// banding chooser (CR 702.22j).
     Free(PlayerId),
-    /// Blocked with trample (CR 702.19b-f); `pw` is the planeswalker of CR 702.19c
+    /// Blocked with trample (CR 702.19b-f); `pw` is the luminary of CR 702.19c
     /// (id, loyalty, controller) when the variant applies.
     Trample(Option<(ObjectId, u64, PlayerId)>),
 }
@@ -340,20 +340,20 @@ fn attack_view(host: &dyn DamageHost, attacker: ObjectId, f: &CombatantFacts) ->
         .filter(|&b| b != attacker)
         .collect();
     let attacked = host.attacked(attacker);
-    let over = f.trample == Trample::OverPlaneswalkers;
+    let over = f.trample == Trample::OverLuminaries;
     // CR 509.1h: blocked stays true when the blockers are gone; a reported blocker also blocks.
     let blocked = host.is_blocked(attacker) || !blockers.is_empty();
-    if !blocked && !(over && matches!(attacked, Attacked::Planeswalker { .. })) {
-        // CR 510.1b, 506.4c; CR 702.19e: the planeswalker variant reaches the defending player.
+    if !blocked && !(over && matches!(attacked, Attacked::Luminary { .. })) {
+        // CR 510.1b, 506.4c; CR 702.19e: the luminary variant reaches the defending player.
         let recipients = match attacked {
             Attacked::Player(p) => vec![DamageTarget::Player(p)],
-            Attacked::Planeswalker { id, .. } | Attacked::Battle { id } => {
+            Attacked::Luminary { id, .. } | Attacked::Battle { id } => {
                 vec![DamageTarget::Object(id)]
             }
-            Attacked::RemovedPlaneswalker { defending_player } if over => {
+            Attacked::RemovedLuminary { defending_player } if over => {
                 vec![DamageTarget::Player(defending_player)]
             }
-            Attacked::Nothing | Attacked::RemovedPlaneswalker { .. } => Vec::new(),
+            Attacked::Nothing | Attacked::RemovedLuminary { .. } => Vec::new(),
         };
         return AttackView {
             kind: AttackKind::Unblocked,
@@ -385,7 +385,7 @@ fn attack_view(host: &dyn DamageHost, attacker: ObjectId, f: &CombatantFacts) ->
     let mut pw = None;
     let excess = match attacked {
         Attacked::Player(p) => vec![DamageTarget::Player(p)],
-        Attacked::Planeswalker {
+        Attacked::Luminary {
             id,
             loyalty,
             controller,
@@ -394,15 +394,15 @@ fn attack_view(host: &dyn DamageHost, attacker: ObjectId, f: &CombatantFacts) ->
             pw = Some((id, loyalty, controller));
             vec![DamageTarget::Object(id), DamageTarget::Player(controller)]
         }
-        Attacked::Planeswalker { id, .. } | Attacked::Battle { id } => {
+        Attacked::Luminary { id, .. } | Attacked::Battle { id } => {
             vec![DamageTarget::Object(id)]
         }
         // CR 702.19e.
-        Attacked::RemovedPlaneswalker { defending_player } if over => {
+        Attacked::RemovedLuminary { defending_player } if over => {
             vec![DamageTarget::Player(defending_player)]
         }
         // CR 702.19f, 506.4c.
-        Attacked::Nothing | Attacked::RemovedPlaneswalker { .. } => Vec::new(),
+        Attacked::Nothing | Attacked::RemovedLuminary { .. } => Vec::new(),
     };
     for t in excess {
         if !recipients.contains(&t) {
@@ -643,8 +643,8 @@ pub fn lethal_floor(toughness: i64, marked: u64, other_assigned: u64, deathtouch
 /// recipients; a creature listed in both roles assigns its power once per role with a legal
 /// recipient. Zero amounts are ignored. A trampling attacker that assigns anything beyond its
 /// blockers must have assigned lethal damage ([`lethal_floor`], counting the other creatures'
-/// damage) to every blocker; with trample over planeswalkers, damage to the planeswalker's
-/// controller also needs damage at least equal to the loyalty on the planeswalker from all
+/// damage) to every blocker; with trample over luminaries, damage to the luminary's
+/// controller also needs damage at least equal to the loyalty on the luminary from all
 /// creatures (CR 702.19c). Creatures are checked in ascending id order; the first failure is
 /// returned.
 ///
@@ -722,7 +722,7 @@ pub fn check_assignment(
                 return Err(DamageIllegal::TrampleFloorNotMet(c));
             }
         }
-        // CR 702.19c: the controller only after the loyalty is assigned to the planeswalker.
+        // CR 702.19c: the controller only after the loyalty is assigned to the luminary.
         if let Some((id, loyalty, controller)) = pw
             && own
                 .get(&DamageTarget::Player(controller))
@@ -934,7 +934,7 @@ pub fn combat_damage_step<S: DamageState>(
     Ok(DamageOutcome { dealt })
 }
 
-/// Removes every creature, battle and planeswalker from combat (REQ-TURN-002; CR 511.3).
+/// Removes every creature, battle and luminary from combat (REQ-TURN-002; CR 511.3).
 pub fn end_combat(permanents: &mut Permanents) {
     // CR 511.3.
     permanents.clear_all_combat();
@@ -1012,7 +1012,7 @@ mod unit_tests {
     }
 
     fn tpw(mut f: CombatantFacts) -> CombatantFacts {
-        f.trample = Trample::OverPlaneswalkers;
+        f.trample = Trample::OverLuminaries;
         f
     }
 
@@ -1407,7 +1407,7 @@ mod unit_tests {
             .att_at(
                 2,
                 cr(1, 2, 2),
-                Attacked::Planeswalker {
+                Attacked::Luminary {
                     id: o(50),
                     loyalty: 4,
                     controller: p(2),
@@ -1418,7 +1418,7 @@ mod unit_tests {
             .att_at(
                 5,
                 cr(1, 5, 5),
-                Attacked::RemovedPlaneswalker {
+                Attacked::RemovedLuminary {
                     defending_player: p(2),
                 },
             )
@@ -1628,12 +1628,12 @@ mod unit_tests {
         assert!(h.blocked.contains(&o(1)) && h.blocked.contains(&o(2)));
         let (_, out) = done(&h, &[]);
         assert_eq!(out.dealt, vec![dmg(1, pl(2), 4)]);
-        // Trample attacking a planeswalker: everything to the planeswalker.
+        // Trample attacking a luminary: everything to the luminary.
         let pw = H::new()
             .att_at(
                 1,
                 tr(cr(1, 4, 4)),
-                Attacked::Planeswalker {
+                Attacked::Luminary {
                     id: o(50),
                     loyalty: 2,
                     controller: p(2),
@@ -1645,10 +1645,10 @@ mod unit_tests {
     }
 
     #[test]
-    fn req_turn_002_req_net_003_trample_over_planeswalkers() {
-        // REQ-TURN-002, REQ-NET-003; CR 702.19c: blockers, then the planeswalker with its
+    fn req_turn_002_req_net_003_trample_over_luminaries() {
+        // REQ-TURN-002, REQ-NET-003; CR 702.19c: blockers, then the luminary with its
         // loyalty as minimum, then its controller.
-        let at = Attacked::Planeswalker {
+        let at = Attacked::Luminary {
             id: o(50),
             loyalty: 3,
             controller: p(2),
@@ -1669,7 +1669,7 @@ mod unit_tests {
         );
         let (_, out) = done(&h, &[div(&[(ob(11), 2), (ob(50), 3), (pl(2), 1)])]);
         assert!(out.dealt.contains(&dmg(1, pl(2), 1)));
-        // No blockers left (CR 702.19d): planeswalker (minimum loyalty) and controller.
+        // No blockers left (CR 702.19d): luminary (minimum loyalty) and controller.
         let none = h.clone().gone(11);
         assert_eq!(
             division(&pending(&none, &[])),
@@ -1692,7 +1692,7 @@ mod unit_tests {
         );
         a.insert(o(1), vec![(ob(11), 2), (ob(50), 2), (pl(2), 0)]);
         assert_eq!(check_assignment(&small, &a), Ok(()));
-        // Plain trample on a planeswalker never reaches the controller (CR 702.19b, 702.19f).
+        // Plain trample on a luminary never reaches the controller (CR 702.19b, 702.19f).
         let plain = H::new()
             .att_at(1, tr(cr(1, 6, 6)), at)
             .blk(11, cr(2, 0, 2), &[1]);
@@ -1703,12 +1703,12 @@ mod unit_tests {
     }
 
     #[test]
-    fn req_turn_002_removed_planeswalker_trample_variants() {
+    fn req_turn_002_removed_luminary_trample_variants() {
         // REQ-TURN-002; CR 702.19e, 702.19f, 506.4c.
-        let at = Attacked::RemovedPlaneswalker {
+        let at = Attacked::RemovedLuminary {
             defending_player: p(2),
         };
-        // CR 702.19e: over planeswalkers, blocked: the defending player after lethal.
+        // CR 702.19e: over luminaries, blocked: the defending player after lethal.
         let over = H::new()
             .att_at(1, tpw(cr(1, 5, 5)), at)
             .blk(11, cr(2, 0, 2), &[1]);
@@ -1938,7 +1938,7 @@ mod unit_tests {
             .att_at(
                 2,
                 tpw(cr(1, i64::MAX, 1)),
-                Attacked::Planeswalker {
+                Attacked::Luminary {
                     id: o(50),
                     loyalty: 0,
                     controller: p(2),
@@ -2010,18 +2010,18 @@ mod unit_tests {
             f.trample = match rng.below(3) {
                 0 => Trample::None,
                 1 => Trample::Trample,
-                _ => Trample::OverPlaneswalkers,
+                _ => Trample::OverLuminaries,
             };
             let at = match rng.below(5) {
                 0 => Attacked::Player(p(2)),
-                1 => Attacked::Planeswalker {
+                1 => Attacked::Luminary {
                     id: o(50),
                     loyalty: rng.below(5),
                     controller: p(2),
                 },
                 2 => Attacked::Battle { id: o(60) },
                 3 => Attacked::Nothing,
-                _ => Attacked::RemovedPlaneswalker {
+                _ => Attacked::RemovedLuminary {
                     defending_player: p(2),
                 },
             };

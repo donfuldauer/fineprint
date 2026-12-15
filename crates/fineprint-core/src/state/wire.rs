@@ -27,7 +27,7 @@ use super::{
     StateError, TurnInfo, is_permutation_of_keys,
 };
 
-/// The serialized game state (format version 2; version 1 is not read, CR-005).
+/// The serialized game state (format version 3).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct StateWire {
@@ -351,7 +351,7 @@ impl GameState {
     /// players, a player id that is 0, repeated, out of ascending order or beyond the player
     /// generator, a turn order that is not a permutation of the player ids, an active or
     /// priority player that is not a player, a counter amount below 1 or above `i64::MAX`,
-    /// unknown members, or wrong types; and for the layer components (format version 2,
+    /// unknown members, or wrong types; and for the layer components (format version 3,
     /// CR-005): effect ids out of ascending order or not issued by the effect generator,
     /// timestamps (of effects, granting effects, objects, counters and stickers) that are 0 or
     /// above the timestamp generator, an effect or group that registration refuses (a layer

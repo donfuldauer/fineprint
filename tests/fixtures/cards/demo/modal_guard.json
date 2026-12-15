@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.modal_guard",
   "colorIdentity": 9,
-  "definitionHash": "0d92421fa82b39348220bdee9c610042cae2dc7be08579e00d35bd52952eddc2",
+  "definitionHash": "2a166b74538afb8248b060258002d5554df27ed250b99a5bce1c68d449d61405",
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [],
@@ -47,7 +47,7 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

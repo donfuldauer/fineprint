@@ -1,6 +1,6 @@
 {
   "pzlVersion": 1,
-  "title": "The hand replacement changes the destination and the commander may opt in again",
+  "title": "The hand replacement changes the destination and the leader may opt in again",
   "requirements": [
     "REQ-TEST-001"
   ],
@@ -14,7 +14,7 @@
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.return_leader": "30322ca1d8b235457a472ddd07370ff0ab94d76e48dfc8980dd8735eabcaf71f"
+      "test.return_leader": "ab966b05d6fc2794999a8529a0806bd228f6813b086d8965c121009899ac278e"
     }
   },
   "prngSeed": 113,
@@ -34,7 +34,7 @@
       "card": "test.return_leader",
       "owner": "p1",
       "designations": {
-        "commander": true
+        "leader": true
       }
     }
   ],

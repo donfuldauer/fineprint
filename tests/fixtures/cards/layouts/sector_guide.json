@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.sector_guide",
-  "dslVersion": "1.0",
-  "definitionHash": "a18466b6cf2f8c3187fa282e8ac2974c55be664088ab4c5d6a3ce94343b20c54",
+  "dslVersion": "2.0",
+  "definitionHash": "a7dde3e41a939ba82c3963f05601ac49dc65ce3f5449ab1b1a64d5ef96344080",
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

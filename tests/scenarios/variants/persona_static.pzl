@@ -1,0 +1,110 @@
+{
+  "pzlVersion": 1,
+  "title": "A face-up persona modifies another player\u2019s creature from command",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-OBJ-002"
+  ],
+  "cr": [
+    "902.4",
+    "902.6",
+    "902.7"
+  ],
+  "format": "LIVE:persona",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.persona_bonus": "d8ae494190a4b55846861e781cf4b579fce8fcc9f9eab4c77f14cc07457a3a72",
+      "test.persona_offset": "02f5b0ba655e10f695753549de68d44f725afdfb8f4a4a7336ec7d5d8007391f",
+      "test.vanilla_colorless_2_2": "75ff46ca65b4a93f69e1dc07e675c03b1547233676bcdc46736c3812fb687102"
+    }
+  },
+  "prngSeed": 135,
+  "players": [
+    {
+      "id": "p1",
+      "life": 22,
+      "zones": {
+        "command": [
+          {
+            "id": "bonus",
+            "card": "test.persona_bonus"
+          }
+        ]
+      }
+    },
+    {
+      "id": "p2",
+      "life": 18,
+      "zones": {
+        "command": [
+          {
+            "id": "offset",
+            "card": "test.persona_offset"
+          }
+        ]
+      }
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "unit",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p2",
+      "controller": "p2"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "command",
+      "contents": [
+        "bonus"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "characteristics",
+      "object": "unit",
+      "expect": {
+        "power": 3,
+        "toughness": 3
+      }
+    },
+    {
+      "kind": "life",
+      "player": "p1",
+      "equals": 22
+    },
+    {
+      "kind": "pendingChoice",
+      "chooser": "p2",
+      "choiceType": "PRIORITY_ACTION"
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    }
+  ]
+}

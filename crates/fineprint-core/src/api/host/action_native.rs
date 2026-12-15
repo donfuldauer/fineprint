@@ -18,7 +18,7 @@ fn invalid() -> Interrupt {
 impl World {
     pub(in crate::api) fn lessons_allowed(format: &crate::format::FormatConfig) -> bool {
         !format
-            .commander
+            .leader
             .as_ref()
             .is_some_and(|c| c.enabled && !c.non_cr)
     }
@@ -72,7 +72,7 @@ impl World {
                 else {
                     continue;
                 };
-                if crate::format::vanguard_conspiracy::supplementary(def) {
+                if crate::format::persona_intrigue::supplementary(def) {
                     continue;
                 }
                 let companion = pool == OutsidePool::Companion;
@@ -199,29 +199,29 @@ impl World {
                 .items)
         };
         let id = call.key.id();
-        if crate::format::ext_unset::exclusive_action(id)
-            && !crate::format::ext_unset::enabled(&self.format)
+        if crate::format::ext_carnival::exclusive_action(id)
+            && !crate::format::ext_carnival::enabled(&self.format)
         {
             return Err(unsupported(id));
         }
         match id {
             "native.digital" => self.digital_action(&mut out, choices, &ctx, call.params)?,
             // CR 701.31a–c, 901.11. A direct instruction neither rolls nor pays for the die.
-            "native.action.planeswalk" if call.params.is_empty() => {
-                if !crate::format::planechase::enabled(&self.format) {
+            "native.action.travel" if call.params.is_empty() => {
+                if !crate::format::world_tour::enabled(&self.format) {
                     return Err(unsupported(id));
                 }
                 if self.play.variants.controller != Some(controller) {
                     return Err(invalid());
                 }
-                self.planeswalk(false)?;
+                self.travel(false)?;
             }
             // CR 314.7, 701.32, 701.33. A supplied selector may identify
             // one face-up scheme. A vanished reference never means "top".
             "native.action.abandon" | "native.action.set_in_motion"
                 if call.params.keys().all(|k| k == "scheme") =>
             {
-                if !crate::format::archenemy::enabled(&self.format) {
+                if !crate::format::raid_boss::enabled(&self.format) {
                     return Err(unsupported(id));
                 }
                 let scheme = if call.params.is_empty() {
@@ -240,15 +240,15 @@ impl World {
                 }
             }
             // CR 701.45a. Both v1 spellings keep their own journal key.
-            "native.action.assemble" | "native.action.assemble_a_contraption"
+            "native.action.assemble" | "native.action.assemble_a_device"
                 if call.params.is_empty() =>
             {
                 self.open_supplement(choices, controller, true, ctx.source)?;
             }
-            "native.action.open_an_attraction" if call.params.is_empty() => {
+            "native.action.open_a_venue" if call.params.is_empty() => {
                 self.open_supplement(choices, controller, false, None)?;
             }
-            "native.action.roll_to_visit_your_attractions" if call.params.is_empty() => {
+            "native.action.roll_to_visit_your_venues" if call.params.is_empty() => {
                 self.visit_roll(controller)?
             }
             crate::format::subgames::START if call.params.is_empty() => {
@@ -727,9 +727,9 @@ impl World {
 
 #[test]
 fn req_dsl_015_learn_outside_format_policy() {
-    assert!(!World::lessons_allowed(&crate::format::commander()));
-    assert!(!World::lessons_allowed(&crate::format::brawl()));
+    assert!(!World::lessons_allowed(&crate::format::leader()));
+    assert!(!World::lessons_allowed(&crate::format::short_leader()));
     assert!(World::lessons_allowed(
-        &crate::format::community::oathbreaker()
+        &crate::format::community::spell_leader()
     ));
 }

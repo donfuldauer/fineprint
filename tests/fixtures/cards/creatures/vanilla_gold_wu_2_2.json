@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.vanilla_gold_wu_2_2",
   "colorIdentity": 3,
-  "definitionHash": "a47955766bf5fdcc22a8ba2311246b6b4537839b1efa93105272f0cc749daf7b",
+  "definitionHash": "1d9489021e27f57e831263422c9e03820cb76ed272e5d914b58f4d8ea3b32537",
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [],
@@ -29,7 +29,7 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

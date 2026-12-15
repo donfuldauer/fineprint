@@ -702,8 +702,8 @@ pub enum Instruction {
         /// By how much (absent: one).
         amount: Option<ValueExpressionAST>,
     },
-    /// `EMPOWER_JACE{n}`.
-    EmpowerJace {
+    /// `EMPOWER_ALLY{n}`.
+    EmpowerAlly {
         /// The amount.
         n: ValueExpressionAST,
     },
@@ -932,7 +932,7 @@ impl Instruction {
         "VENTURE",
         "RING_TEMPTS",
         "INCREASE_SPEED",
-        "EMPOWER_JACE",
+        "EMPOWER_ALLY",
         "MELD",
         "MUTATE_MERGE",
         "MANIFEST",
@@ -1010,7 +1010,7 @@ impl Instruction {
             Instruction::Venture => "VENTURE",
             Instruction::RingTempts => "RING_TEMPTS",
             Instruction::IncreaseSpeed { .. } => "INCREASE_SPEED",
-            Instruction::EmpowerJace { .. } => "EMPOWER_JACE",
+            Instruction::EmpowerAlly { .. } => "EMPOWER_ALLY",
             Instruction::Meld { .. } => "MELD",
             Instruction::MutateMerge { .. } => "MUTATE_MERGE",
             Instruction::Manifest { .. } => "MANIFEST",

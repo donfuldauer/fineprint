@@ -442,16 +442,16 @@ impl Session {
     }
 
     fn fresh_world(origin: &Origin) -> Result<World, ApiError> {
-        let life = if origin.format.format_id == "brawl" && origin.decks.len() > 2 {
+        let life = if origin.format.format_id == "short-leader" && origin.decks.len() > 2 {
             30
         } else {
             origin.format.starting_life
         };
         let mut game = GameState::new(origin.seed, origin.decks.len(), life).map_err(internal)?;
-        if origin.format.format_id == "archenemy" {
-            crate::format::thg::install_archenemy(&mut game);
-        } else if crate::format::thg::enabled(&origin.format) {
-            crate::format::thg::install(&mut game);
+        if origin.format.format_id == "raid-boss" {
+            crate::format::paired::install_raid_boss(&mut game);
+        } else if crate::format::paired::enabled(&origin.format) {
+            crate::format::paired::install(&mut game);
         }
         let players = game.turn_order().to_vec();
         let mut zones = Zones::new(
@@ -465,9 +465,9 @@ impl Session {
         let mut command = super::host::Command::default();
         let mut supplements = BTreeMap::new();
         for (&owner, deck) in players.iter().zip(&origin.decks) {
-            if crate::format::ext_unset::enabled(&origin.format)
-                || crate::format::planechase::enabled(&origin.format)
-                || crate::format::archenemy::enabled(&origin.format)
+            if crate::format::ext_carnival::enabled(&origin.format)
+                || crate::format::world_tour::enabled(&origin.format)
+                || crate::format::raid_boss::enabled(&origin.format)
             {
                 let mut order = Vec::new();
                 for id in &deck.command_zone {
@@ -491,7 +491,7 @@ impl Session {
                 let Some(def) = origin
                     .cards
                     .get(&entry.card_def_id)
-                    .filter(|d| crate::format::vanguard_conspiracy::supplementary(d))
+                    .filter(|d| crate::format::persona_intrigue::supplementary(d))
                 else {
                     continue;
                 };
@@ -573,7 +573,7 @@ impl Session {
                 let mut lessons = Vec::new();
                 for entry in &deck.sideboard {
                     if origin.cards.get(&entry.card_def_id).is_some_and(|def| {
-                        !crate::format::vanguard_conspiracy::supplementary(def)
+                        !crate::format::persona_intrigue::supplementary(def)
                             && def
                                 .faces
                                 .first()
@@ -591,7 +591,7 @@ impl Session {
             }
         }
         world.play.variants.decks = supplements;
-        if crate::format::archenemy::enabled(&world.format) {
+        if crate::format::raid_boss::enabled(&world.format) {
             world.start.starting_player = Some(players[0]);
         }
         Ok(world)
@@ -862,8 +862,8 @@ impl Session {
         if self.is_over() || self.live.eliminated(player) {
             return Err(ApiError::GameOver);
         }
-        if crate::format::thg::enabled(&self.live.format)
-            || (crate::format::archenemy::enabled(&self.live.format) && player.get() == 1)
+        if crate::format::paired::enabled(&self.live.format)
+            || (crate::format::raid_boss::enabled(&self.live.format) && player.get() == 1)
             || self
                 .players
                 .iter()
@@ -943,7 +943,7 @@ impl Session {
                 Terminal::TimeoutLoss(_) => crate::view::PlayerLeftReason::TimedOut,
             },
         }];
-        if let Some(mate) = crate::format::thg::partner(&self.live.game, player) {
+        if let Some(mate) = crate::format::paired::partner(&self.live.game, player) {
             self.delta
                 .push(crate::view::OmniscientEvent::PlayerLeftGame {
                     player: mate,
@@ -1138,7 +1138,7 @@ fn check_config(
 ) -> Result<(), ApiError> {
     format.check().map_err(|_| ApiError::InvalidFormat)?;
     let seats = u32::try_from(decks.len()).unwrap_or(u32::MAX);
-    if (crate::format::thg::enabled(format) && seats != 4)
+    if (crate::format::paired::enabled(format) && seats != 4)
         || !(SUPPORTED_SEATS..=MAX_SEATS).contains(&decks.len())
         || seats < format.players.min
         || seats > format.players.max
@@ -1148,7 +1148,7 @@ fn check_config(
     if !format.players.seat_ranges.is_empty() && format.players.seat_ranges.len() != decks.len() {
         return Err(ApiError::InvalidFormat);
     }
-    if crate::format::archenemy::enabled(format)
+    if crate::format::raid_boss::enabled(format)
         && decks
             .iter()
             .enumerate()
@@ -1561,7 +1561,7 @@ impl IRulesEngine for RulesEngine {
             .origin
             .cards
             .values()
-            .filter(|_| s.origin.format.format_id == "conspiracy");
+            .filter(|_| s.origin.format.format_id == "intrigue");
         let definition_hashes = s
             .live
             .defs
@@ -1764,7 +1764,7 @@ impl IRulesEngine for RulesEngine {
         }
         // CR 201.4, 702.106a. Naming isn't restricted to cards in these decks.
         // Snapshot the same name catalog for every player and deterministic replay.
-        let names = config.format.format_id == "conspiracy";
+        let names = config.format.format_id == "intrigue";
         for def in self
             .cards
             .values()

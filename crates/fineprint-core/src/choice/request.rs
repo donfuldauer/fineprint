@@ -334,7 +334,7 @@ pub enum ChoicePayload {
         additional_costs: Vec<String>,
         /// The allowed X range `(low, high)` inclusive, if the cost has X.
         x_range: Option<(u64, u64)>,
-        /// Per cost-symbol slot (hybrid/Phyrexian), its options; one must be chosen per slot.
+        /// Per cost-symbol slot (hybrid/LifePaid), its options; one must be chosen per slot.
         symbol_slots: Vec<Vec<String>>,
         /// Creatures that may be chosen for harmonize.
         harmonize_candidates: Vec<ObjectId>,

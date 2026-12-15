@@ -13,7 +13,7 @@
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.defines_elf": "f80cd472aded6262d787d7f722e0ff158a649f307450f2bdec6bfabee2c80e8a"
+      "test.defines_elf": "082dbfd9bab3e700effefffc6b91ad930a5f7826aaf8e64e0bd0d6bdfa24f3b0"
     }
   },
   "prngSeed": 112,

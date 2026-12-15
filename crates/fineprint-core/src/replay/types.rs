@@ -33,7 +33,7 @@ pub struct ReplayHeader {
     pub format_hash: String,
     /// `cardDefId -> definitionHash` (copied verbatim from each definition) for every card
     /// definition instantiated in the match, all submitted deck entries and,
-    /// in Conspiracy, the name catalog used for decisions.
+    /// in Intrigue, the name catalog used for decisions.
     pub definition_hashes: BTreeMap<String, String>,
     /// Whether the match used a sandbox command (SRS 13.3); read from the omniscient state.
     pub sandboxed: bool,

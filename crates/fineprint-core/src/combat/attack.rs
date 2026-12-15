@@ -11,7 +11,7 @@
 //! Everything is written against [`AttackHost`], an object-safe, card-agnostic seam (R4): the
 //! host supplies the [`RuleSet`] of pass B, the attacking player, the creatures that player
 //! controls with the facts only the state knows ([`AttackCandidate`]), the defending players,
-//! the planeswalkers and battles on the battlefield, goad data and the evaluation of the
+//! the luminaries and battles on the battlefield, goad data and the evaluation of the
 //! selectors of the attack rule effects. The solver consults only the rule kinds
 //! `ATTACK_RESTRICTION`, `ATTACK_REQUIREMENT`, `ATTACK_COST` and `ATTACK_AS_THOUGH` (SRS 14.4.3)
 //! applying to the attacking player ([`RuleSet::applying`]), plus goad (CR 701.15). Which players
@@ -149,8 +149,8 @@ pub trait AttackHost {
     /// even if listed.
     fn defending_players(&self) -> BTreeSet<PlayerId>;
 
-    /// `(planeswalker, its controller)` for every planeswalker on the battlefield.
-    fn planeswalkers(&self) -> Vec<(ObjectId, PlayerId)>;
+    /// `(luminary, its controller)` for every luminary on the battlefield.
+    fn luminaries(&self) -> Vec<(ObjectId, PlayerId)>;
 
     /// `(battle, its protector)` for every battle on the battlefield.
     fn battles(&self) -> Vec<(ObjectId, PlayerId)>;
@@ -190,7 +190,7 @@ pub enum AttackIllegal {
     /// The creature can't attack at all (CR 508.1a, 302.6, 702.3b): not a candidate, tapped, a
     /// battle, summoning sick without haste, or with defender.
     NotEligible(ObjectId),
-    /// The creature can't attack that player, planeswalker or battle (CR 506.3, 508.1b,
+    /// The creature can't attack that player, luminary or battle (CR 506.3, 508.1b,
     /// 310.9b).
     IllegalTarget(ObjectId, AttackTarget),
     /// The `ATTACK_RESTRICTION` entry is disobeyed (CR 508.1c). Goad imposes no restriction.
@@ -301,7 +301,7 @@ struct Model<'h> {
     candidates: BTreeMap<ObjectId, AttackCandidate>,
     /// The eligible creatures (CR 508.1a), ascending.
     eligible: BTreeSet<ObjectId>,
-    /// Every player, planeswalker and battle that may be attacked (CR 506.3, 508.1b).
+    /// Every player, luminary and battle that may be attacked (CR 506.3, 508.1b).
     targets: BTreeSet<AttackTarget>,
     /// The applicable restrictions, in application order.
     restrictions: Vec<Restriction<'h>>,
@@ -373,14 +373,14 @@ impl<'h> Model<'h> {
             .map(|c| c.id)
             .collect();
 
-        // CR 506.2, 506.3, 508.1b, 802.3: players, their planeswalkers and the battles they
+        // CR 506.2, 506.3, 508.1b, 802.3: players, their luminaries and the battles they
         // protect; the attacking player is never attacked (310.9b: a protector never attacks
         // its own battle).
         let mut defenders = host.defending_players();
         defenders.remove(&attacker);
         let mut targets: BTreeSet<AttackTarget> =
             defenders.iter().map(|&p| AttackTarget::Player(p)).collect();
-        for (pw, controller) in host.planeswalkers() {
+        for (pw, controller) in host.luminaries() {
             if defenders.contains(&controller) {
                 targets.insert(AttackTarget::Permanent(pw));
             }
@@ -789,7 +789,7 @@ pub fn attack_costs(host: &dyn AttackHost, declaration: &Declaration) -> Vec<Cos
 ///
 /// # Errors
 /// [`CostError`] if a mana item can't be resolved without a choice (`{X}`, `{Y}`, `{Z}`, a
-/// hybrid or Phyrexian symbol); [`declare_attackers`] then reverses the declaration.
+/// hybrid or LifePaid symbol); [`declare_attackers`] then reverses the declaration.
 pub fn total_attack_cost(items: &[CostAST]) -> Result<LockedCost, CostError> {
     let mut other = Vec::new();
     let mut additional = Vec::new();

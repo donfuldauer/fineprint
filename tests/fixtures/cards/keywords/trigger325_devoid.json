@@ -2,7 +2,7 @@
   "cardDefId": "test.trigger325_devoid",
   "colorIdentity": 16,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.trigger325_devoid",
@@ -44,10 +44,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "48c0e4b88f6ff7d9c034e42d9eba2ed9d2820eb9e9bbd88b668a0e0a44cef4c8"
+  "definitionHash": "f445a3155dc92e592c2d67f3d922081759cccac2dc3cd4bca727794832399246"
 }

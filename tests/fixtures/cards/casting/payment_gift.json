@@ -2,7 +2,7 @@
   "cardDefId": "test.payment_gift",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.payment_gift",
@@ -65,10 +65,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "1e3619a9e3aea273e2687bd4d968f26ff4457cf24639a192b8c1325b07ca372b"
+  "definitionHash": "f802cf5b83e04ed46f4d0ca46b368f0e419a6eaac08d8892f4dd7af267ffc94e"
 }

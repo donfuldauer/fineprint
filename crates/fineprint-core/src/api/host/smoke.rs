@@ -45,7 +45,7 @@ impl SpellTrial {
         } else if self.defs.values().any(|d| d.digital_only) {
             "digital"
         } else {
-            "modern"
+            "open-duel"
         })
         .ok_or("missing format preset")?;
         let mut world = World {
@@ -153,14 +153,14 @@ impl World {
             .active_player()
             .ok_or("missing trial active player")?;
         let supplements: &[_] = match self.format.format_id.as_str() {
-            "planechase" => &[
+            "world-tour" => &[
                 ("Plane", LayoutBehavior::Planar, None),
                 ("Plane", LayoutBehavior::Planar, None),
             ],
-            "archenemy" => &[("Scheme", LayoutBehavior::Scheme, None)],
-            "unset" => &[
-                ("Artifact", LayoutBehavior::Attraction, Some("Attraction")),
-                ("Artifact", LayoutBehavior::Normal, Some("Contraption")),
+            "raid-boss" => &[("Scheme", LayoutBehavior::Scheme, None)],
+            "carnival" => &[
+                ("Artifact", LayoutBehavior::Venue, Some("Venue")),
+                ("Artifact", LayoutBehavior::Normal, Some("Device")),
             ],
             _ => return Ok(()),
         };
@@ -494,13 +494,13 @@ fn req_dsl_015_variant_spell_registration_runs_in_matching_trial() {
     use fineprint_dsl::card::SupportStatus;
     use serde_json::json;
     for id in [
-        "native.action.planeswalk",
+        "native.action.travel",
         "native.action.set_in_motion",
         "native.action.abandon",
         "native.action.assemble",
-        "native.action.assemble_a_contraption",
-        "native.action.open_an_attraction",
-        "native.action.roll_to_visit_your_attractions",
+        "native.action.assemble_a_device",
+        "native.action.open_a_venue",
+        "native.action.roll_to_visit_your_venues",
         "native.action.activate",
     ] {
         let mut spell = crate::api::test_support::defs().remove(0);

@@ -32,8 +32,8 @@ pub enum LookBackKind {
     Countered,
     /// An ability that triggers when a player loses the game (CR 603.10f).
     PlayerLost,
-    /// An ability that triggers when a player planeswalks away from a plane (CR 603.10g).
-    Planeswalked,
+    /// An ability that triggers when a player travels away from a plane (CR 603.10g).
+    Traveled,
 }
 
 impl LookBackKind {
@@ -51,7 +51,7 @@ impl LookBackKind {
             LookBackKind::ControlLost => "603.10d",
             LookBackKind::Countered => "603.10e",
             LookBackKind::PlayerLost => "603.10f",
-            LookBackKind::Planeswalked => "603.10g",
+            LookBackKind::Traveled => "603.10g",
         }
     }
 }
@@ -128,7 +128,7 @@ pub fn look_back_kind(matcher: &EventMatcher) -> Option<LookBackKind> {
         // CR 603.10f
         EventKind::PlayerLost => Some(LookBackKind::PlayerLost),
         // CR 603.10g
-        EventKind::Planeswalked => Some(LookBackKind::Planeswalked),
+        EventKind::Traveled => Some(LookBackKind::Traveled),
         // CR 603.10, CR 603.6a: everything else uses the post-event state (crew, saddle and
         // station activations included: CR 702.122e, 702.171c, 702.184a are not in the list).
         _ => None,

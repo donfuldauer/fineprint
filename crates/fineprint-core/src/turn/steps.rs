@@ -565,7 +565,7 @@ fn active_player<H: TurnHost + ?Sized>(host: &H, what: &str) -> Result<PlayerId,
 /// CR 103.8: whether `active`'s normal draw step of the current turn is skipped. True only on the first turn (turn number
 /// 1), when `active` is [`TurnHost::starting_player`] and the rule says skip: `AlwaysSkip`
 /// skips; `NeverSkip` does not; `CrDefault` skips only in a two-player game (CR 103.8a; the
-/// Two-Headed Giant rule CR 103.8b is out of scope; CR 103.8c: other multiplayer games never
+/// Paired Teams rule CR 103.8b is out of scope; CR 103.8c: other multiplayer games never
 /// skip). This is a pure query: [`run_segment`] applies the skip to the first draw step run in
 /// the turn only, so a draw step added to that turn by an effect still draws (Gate 06-turn R9).
 #[must_use]
@@ -763,7 +763,7 @@ pub fn run_segment<H: TurnHost + ?Sized>(
         }
         Step::Draw => {
             // CR 504.1, CR 703.4d (a skipped first draw step returned above, CR 103.8).
-            for p in crate::format::thg::members(host.game(), active) {
+            for p in crate::format::paired::members(host.game(), active) {
                 host.draw_card(p, choices)?;
             }
             run_registry(host, registry, segment, active, choices)?;
@@ -808,14 +808,14 @@ fn run_untap<H: TurnHost + ?Sized>(
     choices: &mut ChoiceContext<'_>,
 ) -> Result<(), Interrupt> {
     // CR 502.1: first, phasing.
-    for p in crate::format::thg::members(host.game(), active) {
+    for p in crate::format::paired::members(host.game(), active) {
         host.apply_phasing(p)?;
     }
     // CR 502.2, CR 732.2: second, the day/night check against the previous turn.
     host.check_day_night(state.previous_active)?;
     // CR 502.3: third, the active player determines which permanents untap, then untaps them
     // all simultaneously.
-    for p in crate::format::thg::members(host.game(), active) {
+    for p in crate::format::paired::members(host.game(), active) {
         untap_player(host, p, choices)?;
     }
     Ok(())
@@ -1005,7 +1005,7 @@ fn cleanup<H: TurnHost + ?Sized>(
         }
         entered = false;
         // CR 514.1, CR 703.4n.
-        for p in crate::format::thg::members(host.game(), active) {
+        for p in crate::format::paired::members(host.game(), active) {
             cleanup_discard(host, p, choices)?;
         }
         // CR 514.2, CR 703.4p: always, even if nothing was discarded.

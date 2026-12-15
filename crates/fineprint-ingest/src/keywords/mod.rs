@@ -167,7 +167,7 @@ impl<'a> Binder<'a> {
                 | "DESTROY"
                 | "DISCARD"
                 | "DISCOVER"
-                | "EMPOWER_JACE"
+                | "EMPOWER_ALLY"
                 | "EXCHANGE"
                 | "EXILE"
                 | "EXPLORE"

@@ -702,7 +702,7 @@ fn req_dsl_014_disturb_transformed_from_graveyard() {
 }
 
 /// REQ-DSL-014 (CR 702.173a): FREERUNNING = an alternative cost gated on combat damage by an
-/// Assassin or a commander this turn.
+/// Assassin or a leader this turn.
 #[test]
 fn req_dsl_014_freerunning_gated_alternative() {
     // CR 702.173a, CR 118.9a
@@ -714,7 +714,7 @@ fn req_dsl_014_freerunning_gated_alternative() {
         has(
             &r,
             "requires",
-            json!("COMBAT_DAMAGE_BY_ASSASSIN_OR_COMMANDER"),
+            json!("COMBAT_DAMAGE_BY_ASSASSIN_OR_LEADER"),
             "FREERUNNING",
         );
         assert_round_trips(&e, "FREERUNNING");
@@ -1285,7 +1285,7 @@ fn req_cast_001_alternative_plus_additional_costs_lock_in_the_sum() {
                 "{alt} + {}: other",
                 x.name
             );
-            assert_eq!(locked.phyrexian_life(), 0, "{alt} + {}", x.name);
+            assert_eq!(locked.life_payment(), 0, "{alt} + {}", x.name);
             assert_ne!(
                 payable(&locked),
                 comp("{5}{G}{G}"),

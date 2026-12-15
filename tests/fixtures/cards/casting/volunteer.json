@@ -2,7 +2,7 @@
   "cardDefId": "test.volunteer",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.volunteer",
@@ -44,10 +44,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "4fe57d95089ea0a15decaaa34e760626b68443802b7805bf04cdae3056586043"
+  "definitionHash": "bb8833e6666a52e1c288f37818638b19f4116a9a47a6740c161f9e11b2969364"
 }

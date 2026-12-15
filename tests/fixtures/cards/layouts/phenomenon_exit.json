@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.phenomenon_exit",
-  "dslVersion": "1.0",
-  "definitionHash": "443f692d7fec913ad1cc63c465456de50f1f0204177fb48241f4829163539530",
+  "dslVersion": "2.0",
+  "definitionHash": "352603193a3638693898cd49fbe47c98dc14ef15c8a26358d82c678d858f7af4",
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
@@ -29,7 +29,7 @@
           "trigger": {
             "mode": "EVENT",
             "event": {
-              "kind": "PLANESWALKED",
+              "kind": "TRAVELED",
               "subject": {
                 "ref": "SELF"
               }

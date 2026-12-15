@@ -36,7 +36,7 @@ fn check_members(obj: &Map<String, Value>, allowed: &[&str], at: &str) -> Result
     }
 }
 
-/// Reads an optional list of non-empty strings, normalized like Oracle text.
+/// Reads an optional list of non-empty strings, normalized like Rules text.
 fn string_set(v: Option<&Value>, at: &str) -> Result<BTreeSet<String>, ConfigError> {
     let Some(v) = v else {
         return Ok(BTreeSet::new());
@@ -74,8 +74,8 @@ impl TokenizerConfig {
     ///                           "shortNames": ["..."], "otherNames": ["..."]}}}
     /// ```
     ///
-    /// The card key is the record's `oracle_id` (`card_def_id`). Every card member is optional.
-    /// Strings are normalized like Oracle text and trimmed; a `keepParentheses` entry must start
+    /// The card key is the record's `source_id` (`card_def_id`). Every card member is optional.
+    /// Strings are normalized like Rules text and trimmed; a `keepParentheses` entry must start
     /// with `(` and end with `)`. Unknown members, wrong types, empty strings and oversized input
     /// are refused.
     ///

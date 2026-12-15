@@ -717,7 +717,7 @@ fn other_families_are_wrong_family() {
         ),
         (Instruction::Venture, "VENTURE"),
         (Instruction::RingTempts, "RING_TEMPTS"),
-        (Instruction::EmpowerJace { n: lit(1) }, "EMPOWER_JACE"),
+        (Instruction::EmpowerAlly { n: lit(1) }, "EMPOWER_ALLY"),
     ];
     for (ins, op) in cases {
         let (h2, r) = direct(&h, &cx(1, &[], &[]), &ins);

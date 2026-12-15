@@ -1696,3 +1696,27 @@ without an entry event or a card identity check.
 Consumers affected: exhaustive event matches and version-pinned DSL
 consumers reading definitions using the new event. Existing definitions
 retain their wire encodings.
+
+## CR-082 — Engine vocabulary, presets and data formats
+Requested by: engine and client integration   Kind: breaking   Status: open
+
+Change: DSL 2.0 and vocabulary version 2 define the shared type, subtype,
+token, keyword, action and designation identifiers. The vocabulary includes
+`Luminary`, `Venue`, `Device`, `TRAVEL`, `ARM_REINFORCEMENTS` and
+`EMPOWER_ALLY`. Mana symbols use `LifePaid` and `HybridLifePaid`. Player views
+expose `leaderDamageTaken`. Overrides use `sourceId` and `rulesTextHash`,
+and normalized faces use `rulesText`.
+
+The public preset IDs in menu order are `core-duel`, `frontier-duel`,
+`open-duel`, `heritage-duel`, `archive-duel`, `digital`, `multiplayer`,
+`leader`, `short-leader`, `spell-leader`, `paired-teams`, `carnival`,
+`world-tour`, `subgame`, `raid-boss`, `persona`, `intrigue` and `ante`.
+
+Why: align the engine, bindings, clients and tools on one versioned contract.
+
+Consumers affected: native and browser hosts, importers, serializers, test
+runners and saved data. Normalized records, cross-validation reports, FPDB,
+sessions and replay logs use version 2. Standalone state uses version 3.
+Earlier encodings are incompatible. Regenerate definitions and their hashes,
+databases, fixtures and test vectors. Start new matches and generate fresh
+replays with matching engine and binding builds.

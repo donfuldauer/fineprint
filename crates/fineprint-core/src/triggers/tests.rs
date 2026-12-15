@@ -510,14 +510,14 @@ fn req_event_002_cr_603_10f_player_lost_looks_back() {
     assert_look_back(matcher(EventKind::PlayerLost), ev, cat);
 }
 
-// REQ-EVENT-002: CR 603.10g abilities that trigger when a player planeswalks away from a plane
+// REQ-EVENT-002: CR 603.10g abilities that trigger when a player travels away from a plane
 // look back.
 #[test]
-fn req_event_002_cr_603_10g_planeswalked_looks_back() {
-    let cat = LookBackKind::Planeswalked;
+fn req_event_002_cr_603_10g_traveled_looks_back() {
+    let cat = LookBackKind::Traveled;
     assert_eq!(cat.rule(), "603.10g");
-    let ev = TriggerEvent::new(vec![EventKind::Planeswalked]).with_player(p(1));
-    assert_look_back(matcher(EventKind::Planeswalked), ev, cat);
+    let ev = TriggerEvent::new(vec![EventKind::Traveled]).with_player(p(1));
+    assert_look_back(matcher(EventKind::Traveled), ev, cat);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -606,7 +606,7 @@ fn expected(kind: EventKind, from: Option<Zone>, to: Option<Zone>) -> Option<Loo
         EventKind::ControlChanged => Some(L::ControlLost),
         EventKind::Countered => Some(L::Countered),
         EventKind::PlayerLost => Some(L::PlayerLost),
-        EventKind::Planeswalked => Some(L::Planeswalked),
+        EventKind::Traveled => Some(L::Traveled),
         _ => None,
     }
 }
@@ -700,7 +700,7 @@ fn req_event_002_look_back_rule_numbers() {
         (L::ControlLost, "603.10d"),
         (L::Countered, "603.10e"),
         (L::PlayerLost, "603.10f"),
-        (L::Planeswalked, "603.10g"),
+        (L::Traveled, "603.10g"),
     ];
     for (k, r) in table {
         assert_eq!(k.rule(), r);

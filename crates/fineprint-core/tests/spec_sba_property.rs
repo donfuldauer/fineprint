@@ -39,7 +39,7 @@ const ANY_ZONE: [ZoneKind; 6] = [
 
 /// A random board for `seed`: 2 or 3 players with random life, poison, empty-draw and lost
 /// flags; up to 12 objects among creatures (random toughness, damage, deathtouch,
-/// indestructible, layer effects, P/T counters), tokens, planeswalkers and copies.
+/// indestructible, layer effects, P/T counters), tokens, luminaries and copies.
 fn random_board(seed: u64) -> Sim {
     let mut g = Lcg::new(seed);
     let n_players = 2 + usize::try_from(g.below(2)).expect("fits");
@@ -93,7 +93,7 @@ fn random_board(seed: u64) -> Sim {
             }
             3 => {
                 let loyalty = g.range(0, 2);
-                s.walker(owner, loyalty);
+                s.luminary(owner, loyalty);
             }
             4 => {
                 let kind = if g.chance(1, 2) {

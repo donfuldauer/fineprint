@@ -288,17 +288,17 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
         vec![
             key("native.action.abandon", 1),
             key("native.action.assemble", 1),
-            key("native.action.assemble_a_contraption", 1),
+            key("native.action.assemble_a_device", 1),
             key("native.action.augment", 1),
             key("native.action.behold", 1),
             key("native.action.clash", 1),
             key("native.action.heal", 1),
             key("native.action.learn", 1),
-            key("native.action.open_an_attraction", 1),
-            key("native.action.planeswalk", 1),
-            key("native.action.roll_to_visit_your_attractions", 1),
+            key("native.action.open_a_venue", 1),
+            key("native.action.roll_to_visit_your_venues", 1),
             key("native.action.set_in_motion", 1),
             key("native.action.time_travel", 1),
+            key("native.action.travel", 1),
             key("native.copy.cast_copy_of_card", 1),
             key("native.damage.remove_all", 1),
             key("native.digital", 1),
@@ -554,7 +554,7 @@ fn req_dsl_014_015_variant_macros_require_action_host() {
     use fineprint_dsl::effect::Instruction;
 
     let registry = NativeRegistry::builtin();
-    for name in ["ABANDON", "ASSEMBLE", "PLANESWALK", "SET_IN_MOTION"] {
+    for name in ["ABANDON", "ASSEMBLE", "TRAVEL", "SET_IN_MOTION"] {
         let expanded = variant_action(name);
         let [Instruction::NativeEffect(call)] = expanded.as_slice() else {
             panic!("expected one native instruction for {name}");
@@ -581,7 +581,7 @@ fn req_dsl_014_015_variant_macros_require_action_host() {
 /// REQ-DSL-014, REQ-DSL-015, REQ-API-002. CR 701.31a, 701.31b.
 /// Cast a spell containing the real expansion and restore it while on the stack.
 #[test]
-fn req_dsl_014_015_planeswalk_changes_plane_after_restore() {
+fn req_dsl_014_015_travel_changes_plane_after_restore() {
     use fineprint_core::api::{IRulesEngine, RulesEngine};
     use fineprint_core::choice::{ChoicePayload, ChoiceResponse};
     use fineprint_core::view::Viewer;
@@ -600,12 +600,12 @@ fn req_dsl_014_015_planeswalk_changes_plane_after_restore() {
     face.mana_cost = Some(ManaCostDSL::parse("{0}").unwrap());
     face.abilities = vec![
         serde_json::from_value(json!({
-            "kind":"SPELL","abilityId":"test.variant.a0","effect":variant_action("PLANESWALK")
+            "kind":"SPELL","abilityId":"test.variant.a0","effect":variant_action("TRAVEL")
         }))
         .unwrap(),
     ];
 
-    let mut format = fineprint_core::format::preset("planechase").unwrap();
+    let mut format = fineprint_core::format::preset("world-tour").unwrap();
     format.banlist_ref = None;
     format.deck.max_copies = 60;
     let mut decks = vec![deck(&[(&spell.card_def_id, 60)]); 2];

@@ -2,7 +2,7 @@
   "cardDefId": "test.boost_by_color_word",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [
@@ -66,10 +66,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "e3340721be75770c34e49dedd99ed75d7bd747648d3798da086f848d5928f6c6"
+  "definitionHash": "35a997dda433bd5f878442b1e26911f19cacfd31d8c8e14b076dfe22d0ef1b8b"
 }

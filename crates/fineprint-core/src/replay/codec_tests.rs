@@ -142,7 +142,7 @@ fn every_response() -> Vec<ChoiceResponse> {
 
 /// A synthetic log with every action kind and every response variant.
 pub(super) fn synthetic_log() -> ReplayLog {
-    let format = preset("standard").expect("preset");
+    let format = preset("core-duel").expect("preset");
     let mut actions: Vec<ReplayAction> = every_response()
         .into_iter()
         .zip(0u64..)
@@ -175,7 +175,7 @@ pub(super) fn synthetic_log() -> ReplayLog {
         header: ReplayHeader {
             engine_version: "0.0.0".to_owned(),
             rules_baseline: "R".to_owned(),
-            dsl_schema_version: "1.0.0".to_owned(),
+            dsl_schema_version: "2.0.0".to_owned(),
             prng_algorithm_id: "P".to_owned(),
             format_hash: format_hash(&format).expect("hash"),
             format,
@@ -365,15 +365,15 @@ fn req_api_005_decode_magic() {
 fn req_api_005_decode_version() {
     let bytes = synthetic_log().encode().expect("encodes");
     let mut t = tree(&bytes);
-    t["formatVersion"] = json!(2);
+    t["formatVersion"] = json!(3);
     assert_eq!(
         ReplayLog::decode(&sealed_tree(&t)),
-        Err(ReplayError::UnsupportedVersion(2))
+        Err(ReplayError::UnsupportedVersion(3))
     );
-    let future = json!({"magic": MAGIC, "formatVersion": 2, "frames": [[1, 2], {"a": null}]});
+    let future = json!({"magic": MAGIC, "formatVersion": 3, "frames": [[1, 2], {"a": null}]});
     assert_eq!(
         ReplayLog::decode(&sealed_tree(&future)),
-        Err(ReplayError::UnsupportedVersion(2))
+        Err(ReplayError::UnsupportedVersion(3))
     );
     let zero = json!({"magic": MAGIC, "formatVersion": 0});
     assert_eq!(
@@ -575,7 +575,7 @@ fn req_api_005_huge_declared_lengths() {
         b.extend_from_slice(b"\xa5magic");
         b.push(0xa0 | MAGIC.len() as u8);
         b.extend_from_slice(MAGIC.as_bytes());
-        b.extend_from_slice(b"\xadformatVersion\x01");
+        b.extend_from_slice(b"\xadformatVersion\x02");
         b.extend_from_slice(member);
         b
     };
@@ -612,7 +612,7 @@ fn req_api_005_deep_nesting() {
         body.extend_from_slice(b"\xa5magic");
         body.push(0xa0 | MAGIC.len() as u8);
         body.extend_from_slice(MAGIC.as_bytes());
-        body.extend_from_slice(b"\xadformatVersion\x01");
+        body.extend_from_slice(b"\xadformatVersion\x02");
         body.extend_from_slice(member);
         for _ in 0..200_000 {
             body.push(open);
@@ -629,7 +629,7 @@ fn req_api_005_deep_nesting() {
 /// single field.
 #[test]
 fn req_api_005_format_hash() {
-    let f = preset("standard").expect("preset");
+    let f = preset("core-duel").expect("preset");
     let h = format_hash(&f).expect("hash");
     assert!(h.starts_with("sha256:") && h.len() == 71, "{h}");
     assert!(

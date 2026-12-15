@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.equipment_plus_1_1",
   "colorIdentity": 0,
-  "definitionHash": "f03d7c22c8cc0bf2dbc5bf0c2e05989a8b2eed5d2a53ccff65364cca036d36d0",
+  "definitionHash": "6226d1db4a60752e18b0ca62dcdd7814c4cf9f16babfaef3956406f278eadfed",
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [
@@ -127,7 +127,7 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

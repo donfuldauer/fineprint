@@ -152,7 +152,7 @@ fn req_dsl_014_missing_required_param() {
         assert_eq!(ex(k, json!({})), want, "{k} empty");
         assert_eq!(registry().expand(&inst("a1", k, None)), want, "{k} none");
         let only_optional = if k == "EQUIP" {
-            json!({"planeswalker": true})
+            json!({"luminary": true})
         } else {
             json!({})
         };
@@ -193,7 +193,7 @@ fn bad_values(k: &str, p: &str) -> Vec<Value> {
                 json!([{"type": "PAY_LIFE", "amount": 3}]),
             ]);
         }
-        (_, "planeswalker" | "overPlaneswalkers") => {
+        (_, "luminary" | "overLuminaries") => {
             common.extend([json!(0), json!("true"), json!([]), json!({}), json!([true])]);
         }
         (_, "restriction") => {
@@ -258,12 +258,12 @@ fn req_dsl_014_bad_values_are_bad_param() {
     let cases = [
         ("WARD", "cost"),
         ("EQUIP", "cost"),
-        ("EQUIP", "planeswalker"),
+        ("EQUIP", "luminary"),
         ("EQUIP", "restriction"),
         ("ENCHANT", "object"),
         ("HEXPROOF", "from"),
         ("PROTECTION", "from"),
-        ("TRAMPLE", "overPlaneswalkers"),
+        ("TRAMPLE", "overLuminaries"),
     ];
     let base: std::collections::BTreeMap<&str, Value> = with_params().into_iter().collect();
     let mut failures = Vec::new();
@@ -336,8 +336,8 @@ const KEYS: [&str; 14] = [
     "object",
     "from",
     "restriction",
-    "planeswalker",
-    "overPlaneswalkers",
+    "luminary",
+    "overLuminaries",
     "pred",
     "op",
     "conditions",

@@ -379,14 +379,14 @@ fn req_dsl_010_designations() {
 #[test]
 fn req_dsl_010_empower() {
     verify(
-        json!([{"op":"EMPOWER_JACE","n":one()},gain()]),
+        json!([{"op":"EMPOWER_ALLY","n":one()},gain()]),
         21,
         1,
         |v, _| {
             let token = &v["zones"]["battlefield"][0];
             assert_eq!(
                 token["evaluatedCharacteristics"]["cardTypes"],
-                json!(["PLANESWALKER"])
+                json!(["LUMINARY"])
             );
             assert_eq!(token["counters"]["loyalty"], 1);
         },

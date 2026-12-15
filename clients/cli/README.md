@@ -7,7 +7,7 @@ cargo xtask demo-db
 cargo run --release -p fineprint-cli -- --list
 cargo run --release -p fineprint-cli -- --seed 42 --save game.replay
 cargo run --release -p fineprint-cli -- --load game.replay
-cargo run --release -p fineprint-cli -- --format modern --human 2
+cargo run --release -p fineprint-cli -- --format open-duel --human 2
 cargo run --release -p fineprint-cli -- --human all
 ```
 
@@ -32,8 +32,8 @@ and `concede` to leave. Events always use the spectator projection.
 
 Run with `--list` to see the registered modes. For a shared four-player table,
 use `--format multiplayer --players 4 --human all` in an interactive terminal.
-For mixed play try `--format commander --players 4 --human 1,3`. The packaged
-Commander, Brawl and Oathbreaker decks include their command-zone selections.
+For mixed play try `--format leader --players 4 --human 1,3`. The packaged
+Leader, Short Leader and Spell Leader decks include their command-zone selections.
 A deck pack may provide `byFormat` entries keyed by format ID. The client
 cycles through the matching array of named decks to fill the selected seats,
 falling back to the top-level `decks` array when no override is present.

@@ -12,12 +12,12 @@
     "904.11",
     "704.6e"
   ],
-  "format": "LIVE:archenemy",
+  "format": "LIVE:raid-boss",
   "rulesBaseline": "test-baseline",
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.scheme_ongoing": "436947835f95535bc45bfdf0c710c8d2da77dfbd95c60785d4e8106586bc7f06"
+      "test.scheme_ongoing": "1af71325b0d8aee0ee4010e7ad13569edbcdbff03c3aa2c395cc80a57ff26871"
     }
   },
   "prngSeed": 135,

@@ -285,11 +285,11 @@ fn req_api_002_live_state_restores_venture_for_each_player() {
 
 /// REQ-DSL-010. CR 701.71a. A second empowerment reuses the token.
 #[test]
-fn req_dsl_010_empower_jace() {
+fn req_dsl_010_empower_ally() {
     let (w, id) = world(4, 0);
     with_choices(w, |w, c| {
         let ctx = environment::context(P2, id);
-        let action = Instruction::EmpowerJace {
+        let action = Instruction::EmpowerAlly {
             n: fineprint_dsl::expr::ValueExpressionAST::Literal(2),
         };
         for count in [2, 4] {
@@ -301,7 +301,7 @@ fn req_dsl_010_empower_jace() {
             assert_eq!(v.controller, Some(P2));
             assert_eq!(w.events.markers().counter(token, "loyalty"), count);
             assert_eq!(v.characteristics.abilities.len(), 2);
-            assert!(v.characteristics.subtypes.contains("Jace"));
+            assert!(v.characteristics.subtypes.contains("Beacon034"));
         }
     });
 }

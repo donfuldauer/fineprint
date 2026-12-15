@@ -1,0 +1,32 @@
+{
+  "cardDefId": "test.sba_luminary",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "2.0",
+  "faces": [
+    {
+      "name": "test.sba_luminary",
+      "cardTypes": [
+        "Luminary"
+      ],
+      "subtypes": [],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "manaCost": "{2}",
+      "abilities": [],
+      "text": [],
+      "loyalty": 3
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "438470dc43f98350df407f5a0602b0a54990055820d50a578701cae9767583d9"
+}

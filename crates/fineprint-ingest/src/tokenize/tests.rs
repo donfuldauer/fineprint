@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-//! Unit tests for the Oracle text tokenizer (REQ-ING-004, REQ-DSL-012). All text, names and
+//! Unit tests for the Rules text tokenizer (REQ-ING-004, REQ-DSL-012). All text, names and
 //! configuration keys are synthetic (R5).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -427,7 +427,7 @@ fn self_reference_forms() {
         &["Goblin", "Equipment"],
         "Test Flier does test thing.\n~ does test thing.\nThis creature does test thing.\n\
          this spell does test thing.\nTHIS ARTIFACT and This Land and this enchantment.\n\
-         this Planeswalker, this permanent, this card, this token.\n\
+         this Luminary, this permanent, this card, this token.\n\
          This Goblin and this equipment.",
         &TokenizerConfig::default(),
     );
@@ -519,7 +519,7 @@ fn self_reference_config_aliases() {
     assert_eq!(other_count, 0);
 }
 
-/// REQ-ING-004(b): a multi-word subtype stored as separate words (`["Time", "Lord"]`) is one
+/// REQ-ING-004(b): a multi-word subtype stored as separate words (`["Time", "Keeper"]`) is one
 /// SELF token covering the whole phrase; a single-word subtype is unchanged; adjacent words that
 /// do not form a vocabulary phrase are not joined.
 #[test]
@@ -527,8 +527,8 @@ fn self_reference_multi_word_subtype() {
     let f = tok_full(
         "test.key",
         "test.face",
-        &["Time", "Lord"],
-        "This Time Lord does a test thing.",
+        &["Time", "Keeper"],
+        "This Time Keeper does a test thing.",
         &TokenizerConfig::default(),
     );
     let body = &f.abilities[0].body;
@@ -594,7 +594,7 @@ fn rewritable_words_categories_and_cases() {
     for style in styles {
         let colors = ["white", "Blue", "black", "Red", "green"].map(style);
         let lands = ["Plains", "island", "Swamp", "MOUNTAIN", "Forest"].map(style);
-        let creatures = ["Goblin", "elf", "Time Lord", "Assembly-Worker"].map(style);
+        let creatures = ["Goblin", "elf", "Time Keeper", "Assembly-Worker"].map(style);
         let text = format!(
             "{} and {} do. {}; Do test thing.",
             colors.join(" "),
@@ -615,15 +615,15 @@ fn rewritable_words_categories_and_cases() {
 /// multi-word creature type matches whole or not at all.
 #[test]
 fn rewritable_words_boundaries() {
-    let f = tok("Redness, whitewash, Islands, Goblins, xblue, red_x, Time Lords, Time.");
+    let f = tok("Redness, whitewash, Islands, Goblins, xblue, red_x, Time Keepers, Time.");
     assert!(words(&f.abilities[0].body).is_empty());
-    let g = tok("non-Goblin, red-hot, (gone) Lord Time Lord.");
+    let g = tok("non-Goblin, red-hot, (gone) Lord Time Keeper.");
     assert_eq!(
         words(&g.abilities[0].body),
         [
             (Cat::CreatureType, "Goblin".to_string()),
             (Cat::ColorWord, "red".to_string()),
-            (Cat::CreatureType, "Time Lord".to_string()),
+            (Cat::CreatureType, "Time Keeper".to_string()),
         ]
     );
 }
@@ -1007,7 +1007,7 @@ fn face(name: &str, subtypes: &[&str], text: Option<&str>) -> NormalizedFace {
         supertypes: Vec::new(),
         card_types: vec!["Creature".to_string()],
         subtypes: subtypes.iter().map(|s| (*s).to_string()).collect(),
-        oracle_text: text.map(str::to_string),
+        rules_text: text.map(str::to_string),
         power: None,
         toughness: None,
         loyalty: None,
@@ -1018,7 +1018,7 @@ fn face(name: &str, subtypes: &[&str], text: Option<&str>) -> NormalizedFace {
     }
 }
 
-/// REQ-ING-004: `tokenize_record` tokenizes every face with the record's `oracle_id` as the
+/// REQ-ING-004: `tokenize_record` tokenizes every face with the record's `source_id` as the
 /// config key; `TokenizeInput::from_face` treats absent text as empty.
 #[test]
 fn record_helper() {
@@ -1042,7 +1042,7 @@ fn record_helper() {
         legalities: BTreeMap::new(),
         game_changer: false,
         digital_only: false,
-        oracle_text_hash: String::new(),
+        rules_text_hash: String::new(),
         diagnostics: Vec::new(),
     };
     let cfg = config_json(r#"{"formatVersion":1,"cards":{"test.record":{"shortNames":["Zip"]}}}"#);
@@ -1160,7 +1160,7 @@ impl Rng {
     }
 }
 
-/// Pieces biased towards the structural characters of Oracle text.
+/// Pieces biased towards the structural characters of Rules text.
 const ALPHABET: [&str; 40] = [
     "(",
     ")",
@@ -1188,7 +1188,7 @@ const ALPHABET: [&str; 40] = [
     "Choose one ",
     "red",
     "Goblin",
-    "Time Lord",
+    "Time Keeper",
     "this creature",
     "~",
     "test.self",
@@ -1234,7 +1234,7 @@ fn property_random_text() {
         let once = normalize_text(&text);
         assert_eq!(normalize_text(&once), once);
         let config = if i % 2 == 0 { &cfg } else { &empty };
-        let f = tok_full("k", "test.self", &["Goblin", "Time Lord"], &text, config);
+        let f = tok_full("k", "test.self", &["Goblin", "Time Keeper"], &text, config);
         assert!(!f.truncated);
     }
 }

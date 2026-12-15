@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.vigilance_2_3",
   "colorIdentity": 1,
-  "definitionHash": "b18dc3501073a4ae41a9f3b534917d02590763246c1bdfa88366b68ef4b16588",
+  "definitionHash": "a2b5866335a9214da446bc7982bb10baa68dd4136c02dd768a85c941f2e29b5d",
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [
@@ -45,7 +45,7 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

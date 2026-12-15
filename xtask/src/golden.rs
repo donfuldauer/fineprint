@@ -107,7 +107,7 @@ fn corpus(out: &Path) -> Result<(), String> {
         main,
         sideboard: Vec::new(),
     };
-    let mut format = preset("standard").ok_or("missing format")?;
+    let mut format = preset("core-duel").ok_or("missing format")?;
     format.deck.min_main = 6;
     format.starting_hand_size = 4;
     format.banlist_ref = None;

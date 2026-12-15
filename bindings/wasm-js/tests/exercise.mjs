@@ -44,7 +44,7 @@ export async function exercise({ cards, bytes, hashes }) {
     check(prefix.stateHash === hashes[1], "prefix hash");
     rejects(() => e.loadReplayLog(wire, -1));
     rejects(() => e.loadReplayLog(wire.slice(1)));
-    const format = e.getFormats().find((f) => f.formatId === "standard");
+    const format = e.getFormats().find((f) => f.formatId === "core-duel");
     format.banlistRef = null;
     format.deck.minMain = 8;
     format.startingHandSize = 5;

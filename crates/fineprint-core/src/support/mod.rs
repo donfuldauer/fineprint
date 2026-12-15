@@ -44,14 +44,14 @@ pub enum Change {
     TestsOnly,
 }
 
-/// An untrusted client submission keyed by the Oracle id and the source text hash.
+/// An untrusted client submission keyed by the source id and the source text hash.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CardOverride {
-    /// The registered cardDefId (= oracle_id).
-    pub oracle_id: String,
+    /// The registered cardDefId (= source_id).
+    pub source_id: String,
     /// The hash the client worked against.
-    pub oracle_text_hash: String,
+    pub rules_text_hash: String,
     /// Optional client provenance.
     pub override_source: Option<String>,
     /// Changes to apply before testing.
@@ -76,7 +76,7 @@ pub struct Residue {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SupportEntry {
-    /// Registered Oracle id.
+    /// Registered source id.
     pub card_def_id: String,
     /// Engine-assigned status.
     pub status: SupportStatus,
@@ -88,7 +88,7 @@ pub struct SupportEntry {
     pub lints: Vec<String>,
     /// Smoke-test or behavioral failure messages.
     pub faults: Vec<String>,
-    /// An override targets an earlier Oracle text hash.
+    /// An override targets an earlier rules text hash.
     pub stale: bool,
 }
 
@@ -132,8 +132,8 @@ impl RulesEngine {
     pub(crate) fn refresh_override(&mut self, parsed: &CardDefinitionDSL) -> Result<(), String> {
         let id = &parsed.card_def_id;
         let old = self.cards.get(id).ok_or("unknown override")?;
-        let hash = &parsed.source.oracle_text_hash;
-        if old.source.oracle_text_hash == *hash && !self.evidence.stale.contains_key(id) {
+        let hash = &parsed.source.rules_text_hash;
+        if old.source.rules_text_hash == *hash && !self.evidence.stale.contains_key(id) {
             return Ok(());
         }
         let mut current = old.clone();
@@ -225,7 +225,7 @@ impl RulesEngine {
         let mut rejected = Vec::new();
         let ctx = lint_context(&self.cards);
         for change in changes {
-            let id = change.oracle_id.clone();
+            let id = change.source_id.clone();
             match self.submit_override(change, &ctx) {
                 Ok(()) => accepted.push(id),
                 Err(reason) => rejected.push(RegistrationIssue {
@@ -242,23 +242,23 @@ impl RulesEngine {
     }
 
     fn submit_override(&mut self, change: CardOverride, ctx: &LintContext) -> Result<(), String> {
-        let id = change.oracle_id;
-        let current = self.cards.get(&id).ok_or("unknown oracle_id")?;
-        if change.oracle_text_hash.len() != 64
+        let id = change.source_id;
+        let current = self.cards.get(&id).ok_or("unknown source_id")?;
+        if change.rules_text_hash.len() != 64
             || !change
-                .oracle_text_hash
+                .rules_text_hash
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit())
         {
-            return Err("invalid oracleTextHash".into());
+            return Err("invalid rulesTextHash".into());
         }
         let current_hash = self
             .evidence
             .stale
             .get(&id)
-            .unwrap_or(&current.source.oracle_text_hash)
+            .unwrap_or(&current.source.rules_text_hash)
             .clone();
-        let stale = change.oracle_text_hash != current_hash;
+        let stale = change.rules_text_hash != current_hash;
         let tests_only = matches!(change.change, Change::TestsOnly);
         if tests_only
             && (stale
@@ -270,7 +270,7 @@ impl RulesEngine {
         let mut candidate = match change.change {
             Change::Definition(def) => {
                 def.verify_hash().map_err(|e| format!("FPL-SCHEMA: {e}"))?;
-                if def.card_def_id != id || def.source.oracle_text_hash != change.oracle_text_hash {
+                if def.card_def_id != id || def.source.rules_text_hash != change.rules_text_hash {
                     return Err("override key mismatch".into());
                 }
                 *def
@@ -301,7 +301,7 @@ impl RulesEngine {
             candidate.source.origin = Origin::ClientOverride;
             candidate.source.override_source = change.override_source;
             candidate.source.parser_version = None;
-            candidate.source.oracle_text_hash = change.oracle_text_hash;
+            candidate.source.rules_text_hash = change.rules_text_hash;
             candidate.support_status =
                 if stale || candidate.known_gaps.as_ref().is_some_and(|g| !g.is_empty()) {
                     SupportStatus::Partial

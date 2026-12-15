@@ -1240,7 +1240,7 @@ impl Bus<'_, '_, '_> {
             choice_type: ChoiceResponse::No.choice_type(),
             reason: ChoiceReason {
                 cr: if extended {
-                    "Oathbreaker 906.10"
+                    "SpellLeader 906.10"
                 } else {
                     "CR 903.9b"
                 }

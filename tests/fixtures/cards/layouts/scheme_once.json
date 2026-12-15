@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.scheme_once",
-  "dslVersion": "1.0",
-  "definitionHash": "27ac60dce2b9d52d0f3224cfd3bc4fe6af16bf8d8fed179a6f684c4d828c0ca0",
+  "dslVersion": "2.0",
+  "definitionHash": "55324ab293aa1cd4d1752712ad44e51594cfb774ad3c91562fe8dfcf63809c47",
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

@@ -10,13 +10,13 @@
     "702.158c",
     "704.5u"
   ],
-  "format": "LIVE:unset",
+  "format": "LIVE:carnival",
   "rulesBaseline": "test-baseline",
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.sector_guide": "a18466b6cf2f8c3187fa282e8ac2974c55be664088ab4c5d6a3ce94343b20c54",
-      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+      "test.sector_guide": "a7dde3e41a939ba82c3963f05601ac49dc65ce3f5449ab1b1a64d5ef96344080",
+      "test.vanilla_colorless_2_2": "75ff46ca65b4a93f69e1dc07e675c03b1547233676bcdc46736c3812fb687102"
     }
   },
   "prngSeed": 135,

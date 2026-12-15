@@ -21,7 +21,7 @@ use support::*;
 #[test]
 fn banlist_ref_parse_table() {
     let ok = [
-        ("banlists/standard@2026-11-10", "standard", "2026-11-10"),
+        ("banlists/core-duel@2026-11-10", "core-duel", "2026-11-10"),
         ("banlists/a@b", "a", "b"),
         ("banlists/x.y_z@1.2.3", "x.y_z", "1.2.3"),
     ];
@@ -60,11 +60,11 @@ fn banlist_ref_parse_table() {
 #[test]
 fn banlist_ref_display_round_trip() {
     let r = BanListRef {
-        name: "modern".into(),
+        name: "open-duel".into(),
         version: "2026-11-10".into(),
     };
     let s = r.to_string();
-    assert_eq!(s, "banlists/modern@2026-11-10");
+    assert_eq!(s, "banlists/open-duel@2026-11-10");
     assert_eq!(BanListRef::parse(&s), Ok(r));
 }
 
@@ -72,7 +72,7 @@ fn banlist_ref_display_round_trip() {
 #[test]
 fn banlist_serde_round_trip() {
     let list = ban_list_for(
-        "standard",
+        "core-duel",
         &[
             (BANNED, Legality::Banned),
             (RESTRICTED, Legality::Restricted),
@@ -84,7 +84,7 @@ fn banlist_serde_round_trip() {
     assert_eq!(
         v,
         json!({
-            "name": "standard",
+            "name": "core-duel",
             "version": PRESET_BANLIST_VERSION,
             "entries": {
                 BANNED: "BANNED",
@@ -126,9 +126,9 @@ fn banlist_bad_json_rejected() {
 fn ban_list_source_trait_object() {
     let lists = banlists();
     let src: &dyn BanListSource = &lists;
-    let r = BanListRef::parse(&format!("banlists/standard@{PRESET_BANLIST_VERSION}")).unwrap();
+    let r = BanListRef::parse(&format!("banlists/core-duel@{PRESET_BANLIST_VERSION}")).unwrap();
     let got = src.ban_list(&r).unwrap();
-    assert_eq!(got.name, "standard");
+    assert_eq!(got.name, "core-duel");
     assert_eq!(got.entries.get(BANNED), Some(&Legality::Banned));
     let missing = BanListRef::parse("banlists/nope@1").unwrap();
     assert!(src.ban_list(&missing).is_none());
@@ -154,7 +154,13 @@ fn card_policy_constructors() {
 fn presets_match_table() {
     assert_eq!(
         PRESET_IDS,
-        ["standard", "pioneer", "modern", "legacy", "vintage"]
+        [
+            "core-duel",
+            "frontier-duel",
+            "open-duel",
+            "heritage-duel",
+            "archive-duel"
+        ]
     );
     assert_eq!(PRESET_BANLIST_VERSION, "2026-11-10");
     for id in PRESET_IDS {
@@ -194,7 +200,7 @@ fn presets_match_table() {
             }
         );
         assert_eq!(p.first_turn_draw_rule, FirstTurnDrawRule::CrDefault);
-        assert_eq!(p.commander, None);
+        assert_eq!(p.leader, None);
         assert_eq!(p.card_policy, CardPolicy::casual());
         assert_eq!(p.timeout_policy, TimeoutPolicy::AutoPassThenDefaultChoice);
         assert!(!p.deck_lists_open);
@@ -222,11 +228,11 @@ fn presets_match_table() {
 fn unknown_preset_ids() {
     for id in [
         "",
-        "Commander",
-        "Standard",
-        "STANDARD",
-        "standard ",
-        "Brawl",
+        "Leader",
+        "Core-Duel",
+        "CORE-DUEL",
+        "core-duel ",
+        "ShortLeader",
     ] {
         assert!(preset(id).is_none(), "{id:?}");
     }

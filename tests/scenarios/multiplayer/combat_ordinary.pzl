@@ -8,12 +8,12 @@
   "cr": [
     "704.6c"
   ],
-  "format": "LIVE:commander",
+  "format": "LIVE:leader",
   "rulesBaseline": "test-baseline",
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.leader_21_2": "62e5b09e3a0ba1416d851a13cc5c216474f1bbf7e249447b2bb84a9d879688e8"
+      "test.leader_21_2": "158797568efccaee2f7d73f17470c644412e708e17c427511db70b362d93748d"
     }
   },
   "prngSeed": 130,
@@ -42,7 +42,7 @@
       "owner": "p3",
       "controller": "p1",
       "designations": {
-        "commander": false
+        "leader": false
       }
     }
   ],

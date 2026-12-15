@@ -57,6 +57,15 @@ const IND: Multiplicity = Multiplicity::Independent;
 /// The interface table of the brief, in ascending id order.
 const TABLE: &[Row] = &[
     Row {
+        id: "ARM_REINFORCEMENTS",
+        name: "Arm Reinforcements",
+        cr_ref: "702.163",
+        cr_rules: &["702.163a"],
+        params: &[],
+        multiplicity: IND,
+        kinds: &["TRIGGERED"],
+    },
+    Row {
         id: "BACKUP",
         name: "Backup",
         cr_ref: "702.165",
@@ -89,15 +98,6 @@ const TABLE: &[Row] = &[
         cr_ref: "702.139",
         cr_rules: &["702.139a", "702.139b"],
         params: &[("condition", ParamKind::Name, true)],
-        multiplicity: IND,
-        kinds: &[],
-    },
-    Row {
-        id: "COMPLEATED",
-        name: "Compleated",
-        cr_ref: "702.150",
-        cr_rules: &["702.150a"],
-        params: &[],
         multiplicity: IND,
         kinds: &[],
     },
@@ -167,15 +167,6 @@ const TABLE: &[Row] = &[
         kinds: &["STATIC", "TRIGGERED"],
     },
     Row {
-        id: "FOR_MIRRODIN",
-        name: "For Mirrodin!",
-        cr_ref: "702.163",
-        cr_rules: &["702.163a"],
-        params: &[],
-        multiplicity: IND,
-        kinds: &["TRIGGERED"],
-    },
-    Row {
         id: "LIVING_METAL",
         name: "Living Metal",
         cr_ref: "702.161",
@@ -241,6 +232,15 @@ const TABLE: &[Row] = &[
         params: &[C],
         multiplicity: IND,
         kinds: &["ACTIVATED"],
+    },
+    Row {
+        id: "REMADE",
+        name: "Remade",
+        cr_ref: "702.150",
+        cr_rules: &["702.150a"],
+        params: &[],
+        multiplicity: IND,
+        kinds: &[],
     },
     Row {
         id: "SADDLE",
@@ -600,7 +600,7 @@ contract_tests! {
     req_dsl_014_boast_contract => "BOAST";
     req_dsl_014_cleave_contract => "CLEAVE";
     req_dsl_014_companion_contract => "COMPANION";
-    req_dsl_014_compleated_contract => "COMPLEATED";
+    req_dsl_014_remade_contract => "REMADE";
     req_dsl_014_craft_contract => "CRAFT";
     req_dsl_014_daybound_and_nightbound_contract => "DAYBOUND_AND_NIGHTBOUND";
     req_dsl_014_decayed_contract => "DECAYED";
@@ -608,7 +608,7 @@ contract_tests! {
     req_dsl_014_disguise_contract => "DISGUISE";
     req_dsl_014_encore_contract => "ENCORE";
     req_dsl_014_enlist_contract => "ENLIST";
-    req_dsl_014_for_mirrodin_contract => "FOR_MIRRODIN";
+    req_dsl_014_arm_reinforcements_contract => "ARM_REINFORCEMENTS";
     req_dsl_014_living_metal_contract => "LIVING_METAL";
     req_dsl_014_more_than_meets_the_eye_contract => "MORE_THAN_MEETS_THE_EYE";
     req_dsl_014_mutate_contract => "MUTATE";
@@ -875,20 +875,17 @@ fn req_dsl_014_cleave_expansion() {
     );
 }
 
-/// REQ-DSL-014; CR 702.150a: a REPLACEMENT on entering, when Phyrexian mana was paid with life,
+/// REQ-DSL-014; CR 702.150a: a REPLACEMENT on entering, when LifePaid mana was paid with life,
 /// reducing the loyalty counters by two per symbol.
 #[test]
-fn req_dsl_014_compleated_expansion() {
-    let e = ex("COMPLEATED", Value::Null);
+fn req_dsl_014_remade_expansion() {
+    let e = ex("REMADE", Value::Null);
     assert_eq!(kinds(&e), ["REPLACEMENT"]);
     let w = wire(&e, 0);
     assert_eq!(w["match"]["event"], "ENTERS");
     assert_eq!(w["replaceWith"][0]["set"]["counterKind"], "loyalty");
     assert_eq!(w["replaceWith"][0]["set"]["counterReductionPerSymbol"], 2);
-    assert_eq!(
-        w["condition"]["lhs"],
-        json!({"MEMORY": "phyrexianLifePaid"})
-    );
+    assert_eq!(w["condition"]["lhs"], json!({"MEMORY": "lifePayment"}));
 }
 
 /// REQ-DSL-014; CR 702.151a, 702.151b: attach (sorcery, another target creature you control),
@@ -1060,8 +1057,8 @@ fn req_dsl_014_more_than_meets_the_eye_expansion() {
 /// REQ-DSL-014; CR 702.163a: an entering trigger creating a 2/2 red Rebel creature token, then
 /// attaching this Equipment to it.
 #[test]
-fn req_dsl_014_for_mirrodin_expansion() {
-    let e = ex("FOR_MIRRODIN", Value::Null);
+fn req_dsl_014_arm_reinforcements_expansion() {
+    let e = ex("ARM_REINFORCEMENTS", Value::Null);
     assert_eq!(kinds(&e), ["TRIGGERED"]);
     let w = wire(&e, 0);
     assert_eq!(w["trigger"]["event"]["kind"], "ENTERS");
@@ -1079,7 +1076,7 @@ fn req_dsl_014_for_mirrodin_expansion() {
     assert_eq!(w["effect"][1]["op"], "ATTACH");
     assert_eq!(
         w["effect"][1]["to"],
-        json!({"ref": "REMEMBERED", "key": "forMirrodin.token"})
+        json!({"ref": "REMEMBERED", "key": "armReinforcements.token"})
     );
 }
 

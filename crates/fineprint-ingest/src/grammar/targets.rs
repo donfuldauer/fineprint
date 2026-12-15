@@ -17,7 +17,7 @@ pub(super) fn permanent(text: &str) -> Option<Value> {
         "land" => card_type("Land"),
         "artifact" => card_type("Artifact"),
         "enchantment" => card_type("Enchantment"),
-        "planeswalker" => card_type("Planeswalker"),
+        "luminary" => card_type("Luminary"),
         "battle" => card_type("Battle"),
         _ => return None,
     })
@@ -83,7 +83,7 @@ impl Targets {
             "each opponent" => return Some(json!({"ref":"EACH_OPPONENT"})),
             "any target" => json!({"op":"OR", "conditions":[
                 {"pred":"IS_PLAYER"}, {"op":"AND","conditions":[{"pred":"IS_PERMANENT"},
-                {"op":"OR","conditions":[{"pred":"IS_CREATURE"}, card_type("Planeswalker"), card_type("Battle")]}]}
+                {"op":"OR","conditions":[{"pred":"IS_CREATURE"}, card_type("Luminary"), card_type("Battle")]}]}
             ]}),
             _ => {
                 if let Some(group) = target

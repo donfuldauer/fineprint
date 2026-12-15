@@ -153,9 +153,9 @@ Deferred keywords (`DEFERRED_KEYWORDS`, `deferred_keyword(id)`):
 
 | Id | CR ref | Reason | Milestone |
 |---|---|---|---|
-| `HIDDEN_AGENDA` | 702.106 | conspiracy cards only (CR 315.1, 702.106a) | M3 (variants, #137 FP-135) |
-| `PARTNER` | 702.124 | modifies Commander deck construction (702.124a) | M2 (Commander, #127 FP-125) |
-| `VISIT` | 702.159 | Attraction cards only (702.159a, 718.1) | M3 (variants, #139 FP-137) |
+| `HIDDEN_AGENDA` | 702.106 | intrigue cards only (CR 315.1, 702.106a) | M3 (variants, #137 FP-135) |
+| `PARTNER` | 702.124 | modifies Leader deck construction (702.124a) | M2 (Leader, #127 FP-125) |
+| `VISIT` | 702.159 | Venue cards only (702.159a, 718.1) | M3 (variants, #139 FP-137) |
 
 A keyword with no macro that is listed as deferred makes a card UNSUPPORTED (SRS REQ-ING-005);
 expanding it gives `KeywordError::UnknownKeyword`. `docs/cr-citations.json` must contain every
@@ -166,10 +166,10 @@ macro's `cr_ref` and `cr_rules`: run `cargo xtask cr index`, then `cargo xtask c
 `crates/fineprint-core/src/replay/` implements REQ-API-005 (SRS 13.2 `exportReplayLog` /
 `loadReplayLog`, SRS 13.5 drift). It does no I/O; the host reads and writes `.fpreplay` files.
 
-**Byte layout (format version 1).** `body ++ sha256(body)`: one MessagePack value
+**Byte layout (format version 2).** `body ++ sha256(body)`: one MessagePack value
 (`rmp_serde::to_vec_named`, structs as maps, camelCase member names, no floats, no hash-ordered
 containers) followed by a 32-byte SHA-256 trailer (the session-envelope framing of FP-077 with its
-own magic). Body members, in order: `magic` (`fineprint.replay`), `formatVersion` (1), `header`,
+own magic). Body members, in order: `magic` (`fineprint.replay`), `formatVersion` (2), `header`,
 `seed`, `decks`, `startingPlayer` (raw id or nil), `actions`, `stateHashes`. Actions are
 externally tagged: `{"respond": {"player", "requestId", "response"}}`, `{"concede": {"player"}}`,
 `{"timeout": {"player"}}`; `response` mirrors every `ChoiceResponse` variant (camelCase variant
@@ -352,7 +352,7 @@ handles intrinsic lands, fixed WUBRGC output (up to 4096 units per activation)
 and the registered reveal-top producer. Arbitrary mana programs remain
 unsupported.
 
-Costs use the announcement and payment pipeline. Choose hybrid and Phyrexian
+Costs use the announcement and payment pipeline. Choose hybrid and life-paid
 symbols in written order, including symbols on selected modes and additional
 costs. A mode may carry an optional nonempty `cost` array (CR-051). A reduction
 with a choice of halves prompts separately during cost calculation. The player
@@ -413,14 +413,14 @@ first player in turn order holding the `monarch` / `initiative` player designati
 amount, restrictions[]}]`, `counters` (player counters by kind), `designations{speed,
 citysBlessing, ringTemptCount}` (from the player designations `speed`, `citysBlessing`,
 `ringTemptCount`), `landsPlayedThisTurn`, `landPlaysAllowed`, `maxHandSize`, `handCount`,
-`libraryCount`, `commanderDamageTaken` (by `CARD_<n>`).
+`libraryCount`, `leaderDamageTaken` (by `CARD_<n>`).
 
 **Play state (#339).** The facade supplies mana pools, land counts and per-player limits
 through `ViewSource::with_play_state`. An empty pool is `[]`, zero plays is `0`, and
 an unlimited hand uses `i64::MAX`. A source without play state keeps the original defaults
 of `[]`, `null`, one land play and seven cards. A source can use `with_day_night` to supply
 the game-level designation. The facade currently reports `null` for `dayNight` and `{}`
-for `commanderDamageTaken`. Object views compute `manaValue` off the stack (X = 0).
+for `leaderDamageTaken`. Object views compute `manaValue` off the stack (X = 0).
 Use priority offers for activation legality. The `isActivatableNow` descriptor remains
 a placeholder.
 
@@ -684,7 +684,7 @@ system and drives answers through `ChoiceSession` and the priority heartbeat wit
 state-based-action pass. A regular script operates on one heartbeat. The reserved
 `LIVE` format instead uses the engine's turn driver from the specified segment
 through cleanup. Use `LIVE:<preset-id>` to select the rules of a registered
-format, for example `LIVE:two-headed-giant` with four seats, the primary
+format, for example `LIVE:paired-teams` with four seats, the primary
 player of the active team first in its pair, and matching life and poison
 values within each pair. Populate supplemental command cards through
 each player's `zones.command`. Unknown preset IDs and incompatible seat
@@ -787,7 +787,7 @@ cargo run --locked -p fineprint-ingest -- vocab --cr cr-cache/rules.txt
 cargo run --locked -p fineprint-ingest -- vocab --cr cr-cache/rules.txt --check
                                      # compare the committed vocab.json with regeneration (writes nothing)
 cargo run --locked -p fineprint-ingest -- fetch [--cache <dir>] [--force] [--mtgjson]
-                                     # download the Scryfall Oracle Cards and Rulings bulk files (and,
+                                     # download the card and ruling bulk files (and,
                                      # with --mtgjson, MTGJSON AtomicCards) into git-ignored ingest-cache/,
                                      # at most once per 24 hours (uses curl; #87 FP-085)
 cargo run --locked -p fineprint-ingest -- import [--cache <dir>] [--out <file>|-] [--mtgjson-report <file>|-] [--strict]
@@ -867,15 +867,15 @@ follows no redirect (proxy and CA settings come from the environment, as for `ca
 fetch`). Exit codes: 0 success, 2 usage, input or network error.
 
 `fineprint-ingest import [--cache <dir>] [--out <file>|-] [--mtgjson-report <file>|-] [--strict]`
-(#87 FP-085): reads the cached bulk files and writes the normalized records, keyed and sorted by
-`oracle_id`, with the sources' `updatedAt` and sha256, the rulings, the rejected objects and the
+(#87 FP-085): reads the cached bulk files and writes version 2 normalized records, keyed and sorted by
+`cardDefId`, with the sources' `updatedAt` and sha256, the rulings, the rejected objects and the
 warnings, to `<cache>/normalized/cards.json` (or `--out`; `-` is stdout, the summary line then goes
 to stderr). Mana value, colors and color identity are recomputed with integers; the float `cmc` only
 flags a mismatch. `--mtgjson-report` writes the MTGJSON cross-validation report (needs
 `fetch --mtgjson`). `--out` and `--mtgjson-report` must not name the same file (exit 2, nothing written); a
 report destination that only aliases the records file on the file system (for example a name that
 differs in case on a case-insensitive volume) is also rejected, after the records are written: exit
-2, no report written, the records file intact. A missing Oracle Cards file is exit 2 (run `fetch`); rejected records and
+2, no report written, the records file intact. A missing bulk card file is exit 2 (run `fetch`); rejected records and
 diagnostics are reported and exit 0, or 1 with `--strict`. Output is byte-identical for the same
 cache. Card data stays in the git-ignored cache or the explicit `--out`/`--mtgjson-report` path.
 
@@ -898,8 +898,7 @@ key enters the database. Signed or unsigned, loading still validates definitions
 and reproduces behavioral evidence.
 
 Fine Print never hosts or distributes databases. Clients who redistribute their
-databases are responsible for the terms applying to their inputs, including
-Scryfall's terms for Scryfall data and Wizards' Fan Content Policy for its card data.
+databases must follow all applicable source terms, permissions and notice requirements.
 
 CI format, lint and test on Linux, Windows and macOS is available now; see "CI" below.
 
@@ -1102,11 +1101,11 @@ cargo run --release --locked -p xtask -- bench "$CRITERION_HOME" medians.json
 Both fixed boards apply the same effect mix to 200 permanents. The evaluator visits candidate
 objects at each applicable layer and tests dependencies between effects. More applicable
 selectors and dependent effects can increase cost even at a fixed board size. Criterion
-reports median elapsed time per full evaluation. The four-player Commander target
+reports median elapsed time per full evaluation. The four-player Leader target
 is **≤2 ms** on the standard GitHub-hosted `ubuntu-latest` runner. This target is informational.
 
-For `full_recompute_200`, the harness opens a four-seat Commander session with
-synthetic 100-card decks and checks that each seat has a commander in the command zone.
+For `full_recompute_200`, the harness opens a four-seat Leader session with
+synthetic 100-card decks and checks that each seat has a leader in the command zone.
 It places those four leaders on the synthetic benchmark board alongside 49 other
 permanents per seat. Only the full layer pass and result disposal are timed. With the
 local Linux release build, five runs of 101 evaluations yielded a median of run medians
@@ -1158,12 +1157,12 @@ Use the hosted table for phase comparisons.
   content checks are skipped under those two. Rejected: `*.fpdb`,
   `*.cr.txt`; file names `scryfall-*.json`, `oracle-cards-*.json`, `default-cards-*.json`,
   `all-cards-*.json`, `unique-artwork-*.json`, `rulings-*.json`, `AtomicCards*.json`,
-  `AllPrintings*.json`, `AllIdentifiers*.json` (case-insensitive); `.json` files with an
-  `oracle_text` or `oracleText` key; any text file with five or more lines that start with a
+  `AllPrintings*.json`, `AllIdentifiers*.json` (case-insensitive); `.json` files with a
+  `rules_text`, `rulesText`, `oracle_text` or `oracleText` key; any text file with five or more lines that start with a
   rules-number shape followed by prose. Content is scanned for UTF-8 files under 5 MiB; a file of
   5 MiB or more outside the exempt directories is reported as an incomplete scan (a violation).
 - `card-branch`: `.rs` files under `crates/fineprint-core/` must not compare `card_def_id`,
-  `cardDefId`, `card_name`, `name`, `def_id`, `definition_id` (including `.name()` and
+  `cardDefId`, `card_name`, `name`, `def_id`, `definition_id`, `source_id` or `sourceId` (including `.name()` and
   `.card_def_id()`) with a string literal: `x == "..."`, `"..." != x`, `matches!(x, "...")`,
   `match x { "..." => .. }`, `x.eq("...")`, `x.eq_ignore_ascii_case("...")`. Comments are
   ignored. Allowlist: files under `crates/fineprint-core/src/support/`, and a line ending in
@@ -1214,11 +1213,17 @@ the owning unit merges go through `contracts/CHANGE_REQUESTS.md` (R2). Blast rad
 | Native-effect registry IDs (`id@version`) | FP-062 (#64) |
 | PRNG algorithm and seed derivation | FP-008 (#9) |
 
+**Data versions** (CR-082). Use DSL 2.0 definitions with the version 2 vocabulary,
+card database, normalized records and cross-validation reports. Overrides identify
+the source with `sourceId` and `rulesTextHash`. Sessions and replay logs use version 2.
+Standalone state uses version 3. Regenerate artifacts and start new sessions for
+this version of the engine.
+
 **RulesVocabulary** (owner FP-014, #15; REQ-OBJ-001, REQ-SUB-001, REQ-DSL-014): the rules
 vocabulary the CR defines (card types, supertypes, subtypes by card type, keyword abilities and
 actions with their ids, counter kinds that carry rules, the CR 111.10 predefined tokens) as data.
 Schema and loader: `fineprint_dsl::vocab::RulesVocabulary` (`crates/fineprint-dsl/src/vocab/`,
-wire version `vocabularyVersion` 1). Committed file: `crates/fineprint-dsl/data/vocab.json`
+wire version `vocabularyVersion` 2). Committed file: `crates/fineprint-dsl/data/vocab.json`
 (RFC 8785 canonical JSON plus one trailing newline; names, ids, rule references and token
 characteristics only, no rules prose), embedded by `RulesVocabulary::bundled()`. Generator:
 `fineprint-ingest vocab` (`crates/fineprint-ingest/src/vocab/`). Regenerate after every CR

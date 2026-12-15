@@ -11,7 +11,7 @@ use fineprint_core::{
 use fineprint_dsl::card::CardDefinitionDSL;
 
 pub(super) fn setup(seed: u64) -> (RulesEngine, MatchSessionId) {
-    let mut format = preset("standard").unwrap();
+    let mut format = preset("core-duel").unwrap();
     format.banlist_ref = None;
     format.deck.min_main = 2;
     format.starting_hand_size = 2;

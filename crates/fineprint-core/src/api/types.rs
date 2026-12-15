@@ -110,7 +110,7 @@ pub enum CardDatabaseArtifact {
 }
 
 impl CardDatabaseArtifact {
-    /// Decode an unsigned v1 file, checking the manifest, hashes and vocabulary.
+    /// Decode an unsigned v2 file, checking the manifest, hashes and vocabulary.
     ///
     /// # Errors
     /// Rejects signed, malformed, oversized or incompatible files.
@@ -118,7 +118,7 @@ impl CardDatabaseArtifact {
         super::artifact::CompiledDatabase::decode(bytes).map(|db| Self::Compiled(Box::new(db)))
     }
 
-    /// Decode a signed v1 file, using a trusted client verifier.
+    /// Decode a signed v2 file, using a trusted client verifier.
     ///
     /// # Errors
     /// Rejects missing or invalid signatures and structurally invalid files.

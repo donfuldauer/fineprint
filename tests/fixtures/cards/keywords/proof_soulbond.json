@@ -2,7 +2,7 @@
   "cardDefId": "test.proof_soulbond",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.proof_soulbond",
@@ -44,10 +44,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "7a710aa814fdd868ebf6f7f0f77f8fac274bd4575fc55cb2106b2087199ad73b"
+  "definitionHash": "cd3524874eef86495edc2feaa5dbca00720bd7d9dc1e629c8f9628fb4a95287c"
 }

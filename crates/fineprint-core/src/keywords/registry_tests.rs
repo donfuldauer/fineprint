@@ -242,7 +242,7 @@ fn req_dsl_014_missing_params() {
     }
     // Missing is reported even when another (declared) param is present.
     assert_eq!(
-        reg.expand(&kw("test.any_1_1", "EQUIP", json!({"planeswalker": true}))),
+        reg.expand(&kw("test.any_1_1", "EQUIP", json!({"luminary": true}))),
         Err(KeywordError::MissingParam {
             keyword: "EQUIP".to_owned(),
             param: "cost".to_owned()
@@ -280,14 +280,10 @@ fn req_dsl_014_bad_param_types() {
     assert_bad("EQUIP", "cost", json!({"cost": [1]}));
     assert_bad(
         "EQUIP",
-        "planeswalker",
-        json!({"cost": [{"cost": "TAP_SOURCE"}], "planeswalker": "yes"}),
+        "luminary",
+        json!({"cost": [{"cost": "TAP_SOURCE"}], "luminary": "yes"}),
     );
-    assert_bad(
-        "TRAMPLE",
-        "overPlaneswalkers",
-        json!({"overPlaneswalkers": 1}),
-    );
+    assert_bad("TRAMPLE", "overLuminaries", json!({"overLuminaries": 1}));
     assert_bad("HEXPROOF", "from", json!({"from": []}));
     assert_bad("HEXPROOF", "from", json!({"from": "EVERYTHING"}));
     assert_bad(
@@ -396,7 +392,7 @@ fn req_dsl_014_expand_all_order_facts_errors() {
     assert_eq!(reg.expand_all(&[]), Ok(Expansion::default()));
 }
 
-/// REQ-DSL-014: merge is the OR of the flags; trample OverPlaneswalkers > Trample > None, in
+/// REQ-DSL-014: merge is the OR of the flags; trample OverLuminaries > Trample > None, in
 /// both orders.
 #[test]
 fn req_dsl_014_facts_merge() {
@@ -427,13 +423,13 @@ fn req_dsl_014_facts_merge() {
         (Trample::None, Trample::Trample, Trample::Trample),
         (
             Trample::Trample,
-            Trample::OverPlaneswalkers,
-            Trample::OverPlaneswalkers,
+            Trample::OverLuminaries,
+            Trample::OverLuminaries,
         ),
         (
             Trample::None,
-            Trample::OverPlaneswalkers,
-            Trample::OverPlaneswalkers,
+            Trample::OverLuminaries,
+            Trample::OverLuminaries,
         ),
         (Trample::None, Trample::None, Trample::None),
     ] {
@@ -448,13 +444,13 @@ fn req_dsl_014_facts_merge() {
     let mut over = kw(
         "test.stomper_4_4",
         "TRAMPLE",
-        json!({"overPlaneswalkers": true}),
+        json!({"overLuminaries": true}),
     );
     over.base = AbilityBase::new("test.stomper_4_4.a1");
     let e = KeywordRegistry::evergreen()
         .expand_all(&[kw("test.stomper_4_4", "TRAMPLE", Value::Null), over])
         .expect("expand");
-    assert_eq!(e.facts.trample, Trample::OverPlaneswalkers);
+    assert_eq!(e.facts.trample, Trample::OverLuminaries);
     assert_eq!(e.rules().len(), 2);
 }
 
@@ -467,11 +463,11 @@ fn samples() -> Vec<KeywordInstanceAST> {
             let params = match *id {
                 "WARD" => json!({"cost": [{"cost": "PAY_MANA", "mana": "{X}"}]}),
                 "EQUIP" => {
-                    json!({"cost": [{"cost": "PAY_MANA", "mana": "{1}"}], "planeswalker": false})
+                    json!({"cost": [{"cost": "PAY_MANA", "mana": "{1}"}], "luminary": false})
                 }
                 "ENCHANT" => json!({"object": {"zones": ["BATTLEFIELD"], "pred": "IS_CREATURE"}}),
                 "HEXPROOF" | "PROTECTION" => json!({"from": [red.clone()]}),
-                "TRAMPLE" => json!({"overPlaneswalkers": true}),
+                "TRAMPLE" => json!({"overLuminaries": true}),
                 _ => Value::Null,
             };
             kw("test.any_1_1", id, params)

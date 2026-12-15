@@ -870,7 +870,7 @@ fn errors_display() {
 #[test]
 fn req_api_004_teammate_hand_and_controlled_positions() {
     let mut w = World::new(73, 4);
-    crate::format::thg::install(&mut w.c.game);
+    crate::format::paired::install(&mut w.c.game);
     let other = PlayerId::new(3);
     let visible = w.add("visible", P2, ZoneKind::Hand, false);
     let hidden = w.add("hidden", other, ZoneKind::Hand, false);
