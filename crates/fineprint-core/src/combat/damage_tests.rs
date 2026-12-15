@@ -770,48 +770,38 @@ fn req_turn_002_req_net_003_trample_floors_multiple_blockers_and_deathtouch_702_
 
 #[test]
 fn req_turn_002_req_net_003_earlier_damage_lowers_floor_702_19b() {
-    // REQ-TURN-002, REQ-NET-003; CR 702.19b (damage from other creatures assigned in the same
-    // step), decision D6: an earlier attacker's damage on a shared blocker lowers a later
-    // trampler's floor; check_assignment counts all creatures regardless of order.
-    let h = H::new()
-        .attacker(11, atk(2), at_p2())
-        .attacker(12, tr(4), at_p2())
-        .blocker(1, wall(3, 0), &[11, 12]);
-    let run = run_only(&h, script(vec![vec![(co(1), 1), (cp(2), 3)]]));
-    assert_eq!(run.requests.len(), 1);
-    assert_eq!(
-        division(&run.requests[0]),
-        (4, vec![(co(1), 1), (cp(2), 0)])
-    );
-    assert_dealt(
-        &run,
-        &[cd(11, dob(1), 2), cd(12, dp(2), 3), cd(12, dob(1), 1)],
-    );
-    assert_eq!(
-        check_assignment(
-            &h,
-            &assignment(&[(11, &[(dob(1), 2)]), (12, &[(dob(1), 1), (dp(2), 3)])])
-        ),
-        Ok(())
-    );
-    // Swapped ids: the trampler is assigned first, its request floor is 3 (earlier creatures
-    // only), but check_assignment still accepts 1 + 3 because the later creature's 2 counts.
-    let h2 = H::new()
-        .attacker(11, tr(4), at_p2())
-        .attacker(12, atk(2), at_p2())
-        .blocker(1, wall(3, 0), &[11, 12]);
-    let run2 = run_only(&h2, floors_first);
-    assert_eq!(
-        division(&run2.requests[0]),
-        (4, vec![(co(1), 3), (cp(2), 0)])
-    );
-    assert_eq!(
-        check_assignment(
-            &h2,
-            &assignment(&[(11, &[(dob(1), 1), (dp(2), 3)]), (12, &[(dob(1), 2)])])
-        ),
-        Ok(())
-    );
+    // REQ-TURN-002, REQ-NET-003, CR 702.19b. The nontrampler must assign both points to
+    // the shared blocker in this step. The trampler needs only one more in either ID order.
+    for (other, trampler) in [(11, 12), (12, 11)] {
+        let h = H::new()
+            .attacker(other, atk(2), at_p2())
+            .attacker(trampler, tr(4), at_p2())
+            .blocker(1, wall(3, 0), &[11, 12]);
+        let run = run_only(&h, script(vec![vec![(co(1), 1), (cp(2), 3)]]));
+        assert_eq!(run.requests.len(), 1);
+        let request = &run.requests[0];
+        assert_eq!(division(request), (4, vec![(co(1), 1), (cp(2), 0)]));
+        assert!(
+            request
+                .validate(&submission(&[(co(1), 0), (cp(2), 4)]))
+                .is_err()
+        );
+        let mut dealt = [
+            cd(other, dob(1), 2),
+            cd(trampler, dp(2), 3),
+            cd(trampler, dob(1), 1),
+        ];
+        dealt.sort_unstable();
+        assert_dealt(&run, &dealt);
+        let split = |to_blocker, to_player| {
+            assignment(&[
+                (other, &[(dob(1), 2)]),
+                (trampler, &[(dob(1), to_blocker), (dp(2), to_player)]),
+            ])
+        };
+        assert_eq!(check_assignment(&h, &split(1, 3)), Ok(()));
+        assert!(check_assignment(&h, &split(0, 4)).is_err());
+    }
 }
 
 #[test]
