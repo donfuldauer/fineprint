@@ -234,8 +234,14 @@ fn req_api_002_create_match_is_deterministic() {
     let ic = a.create_match(mixed.clone(), 7).expect("match");
     assert_eq!(ia, MatchSessionId(1));
     assert_eq!(ic, MatchSessionId(2));
-    assert_eq!(a.serialize_state(ia), b.serialize_state(ib));
-    assert_eq!(a.serialize_state(ia), a.serialize_state(ic));
+    assert_eq!(
+        a.serialize_state(ia).expect("save"),
+        b.serialize_state(ib).expect("save")
+    );
+    assert_eq!(
+        a.serialize_state(ia).expect("save"),
+        a.serialize_state(ic).expect("save")
+    );
     assert_eq!(a.get_pending_choice(ia), b.get_pending_choice(ib));
     assert_eq!(a.live_cards(ia, P1), b.live_cards(ib, P1));
     let (lib, hand) = a.live_cards(ia, P1);
@@ -364,7 +370,10 @@ fn req_api_001_full_scripted_game() {
     let (mut e1, id1, first, r1) = run();
     let (e2, id2, _, r2) = run();
     assert_eq!(r1, r2);
-    assert_eq!(e1.serialize_state(id1), e2.serialize_state(id2));
+    assert_eq!(
+        e1.serialize_state(id1).expect("save"),
+        e2.serialize_state(id2).expect("save")
+    );
 
     let last = r1.last().expect("results");
     let over = last.game_over.clone().expect("game over");

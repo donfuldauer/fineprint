@@ -143,11 +143,13 @@ fn run() -> Vec<u8> {
     end
 }
 
+// CR 733.2a–c: proposal, acceptance and execution.
 #[test]
 fn req_api_002_req_loop_001_shortcut_roundtrip() {
     assert_eq!(run(), run());
 }
 
+// CR 733.2b–c: shortened endpoint and interruption.
 #[test]
 fn req_loop_001_shortcut_shorten_interrupt_and_timeout() {
     for (response, count) in [
@@ -187,6 +189,7 @@ fn req_loop_001_shortcut_shorten_interrupt_and_timeout() {
     }
 }
 
+// CR 733.2c: choose differently at the shortened endpoint.
 #[test]
 fn req_loop_001_shortcut_different_choice_and_land_events() {
     use super::test_support::{config, deck_of};
@@ -335,4 +338,47 @@ fn req_api_002_shortcut_timeout_after_shortening_to_zero() {
             e.serialize_state(restored).unwrap()
         );
     }
+}
+
+// REQ-API-002, REQ-LOOP-001. CR 733.2b, 800.4. No response separates these proposals.
+#[test]
+fn req_api_002_shortcut_departure_chronology() {
+    use super::wire::SessionWire;
+    let (mut e, id) = multiplayer_priority(TimeoutPolicy::AutoPass, 4);
+    let initial = pending(&e, id).request_id.get();
+    for (turn, leaver) in [(0, P2), (1, P1)] {
+        e.propose_shortcut(id, P1, vec![(P1, ChoiceResponse::PassPriority)])
+            .unwrap();
+        e.concede(id, leaver).unwrap();
+        let q = pending(&e, id);
+        assert_eq!(q.choice_type, ChoiceType::PriorityAction);
+        assert_eq!(q.request_id.get(), initial + 2 * (turn + 1));
+        let bytes = e.serialize_state(id).unwrap();
+        let copy = e.deserialize_state(&bytes).unwrap();
+        assert_eq!(pending(&e, copy), q);
+        assert_eq!(e.serialize_state(copy).unwrap(), bytes);
+        let mut wire = SessionWire::from_bytes(&bytes).unwrap();
+        wire.shortcuts[0].cancelled_by_departure = Some(99);
+        assert!(matches!(
+            e.deserialize_state(&wire.to_bytes().unwrap()),
+            Err(ApiError::CorruptState(_))
+        ));
+    }
+    let p = pending(&e, id).chooser;
+    e.propose_shortcut(id, p, vec![(p, ChoiceResponse::PassPriority)])
+        .unwrap();
+    let bytes = e.serialize_state(id).unwrap();
+    let copy = e.deserialize_state(&bytes).unwrap();
+    assert_eq!(pending(&e, id), pending(&e, copy));
+    assert_eq!(pending(&e, id).request_id.get(), initial + 5);
+    let accepted = answer(&mut e, id, ChoiceResponse::Accept).unwrap();
+    assert_eq!(
+        answer(&mut e, copy, ChoiceResponse::Accept).unwrap(),
+        accepted
+    );
+    assert_eq!(
+        e.serialize_state(copy).unwrap(),
+        e.serialize_state(id).unwrap()
+    );
+    assert_eq!(pending(&e, id).request_id.get(), initial + 6);
 }

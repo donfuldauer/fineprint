@@ -57,6 +57,13 @@ pub(super) const FORMAT_VERSION: u32 = 1;
 #[serde(deny_unknown_fields)]
 pub(super) struct ShortcutWire {
     pub(super) at: usize,
+    /// CR-074. Absent for legacy proposals replayed after same-boundary departures.
+    #[serde(
+        default,
+        rename = "cancelledByDeparture",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) cancelled_by_departure: Option<usize>,
     pub(super) player: u64,
     pub(super) sequence: Vec<(u64, AnswerWire)>,
 }

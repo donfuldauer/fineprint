@@ -278,8 +278,14 @@ pub trait IRulesEngine {
     /// Loads a complete log or a prefix of the given action count. Drift is reported
     /// without playing the log. All applied checkpoints are verified.
     ///
+    /// For VERIFIED cards or client overrides, first register the matching
+    /// compiled database with its evidence or reproduce the original verification
+    /// via `register_card_overrides`. Pass the exact registered definitions,
+    /// including provenance. Matching replay hashes alone cannot establish trust.
+    ///
     /// # Errors
     /// Rejects malformed logs, bad indices, rejected actions and divergent hashes.
+    /// Untrusted VERIFIED definitions cause [`ReplayError::DatabaseRejected`].
     fn load_replay_log(
         &mut self,
         log: &ReplayLog,
@@ -335,7 +341,8 @@ struct Session {
     players: Vec<PlayerId>,
     /// External answers in order. Agreed steps are derived from the proposals.
     answers: Vec<ChoiceResponse>,
-    shortcuts: Vec<super::wire::ShortcutWire>,
+    // Departure count at proposal time, used only to disambiguate same-boundary saves.
+    shortcuts: Vec<(usize, super::wire::ShortcutWire)>,
     shortcut: Option<crate::loops::ShortcutRound>,
     excluded: Option<ChoiceResponse>,
     terminal: Option<Terminal>,
@@ -934,7 +941,21 @@ impl Session {
             edits: self.edits.clone(),
             departures: self.departures.clone(),
             answers: self.answers.iter().map(AnswerWire::from).collect(),
-            shortcuts: self.shortcuts.clone(),
+            shortcuts: self
+                .shortcuts
+                .iter()
+                .map(|(prior, proposal)| {
+                    let mut wire = proposal.clone();
+                    if self
+                        .departures
+                        .get(*prior)
+                        .is_some_and(|(at, _, _)| *at == proposal.at)
+                    {
+                        wire.cancelled_by_departure = Some(*prior);
+                    }
+                    wire
+                })
+                .collect(),
             terminal: self.terminal.map(|t| match t {
                 Terminal::Concede(p) => TerminalWire::Concede(p.get()),
                 Terminal::TimeoutLoss(p) => TerminalWire::TimeoutLoss(p.get()),
@@ -1227,6 +1248,17 @@ impl RulesEngine {
         } else {
             Session::open(origin).map_err(|e| e.to_string())?
         };
+        let restore_proposal = |session: &mut Session, proposal: super::wire::ShortcutWire| {
+            let sequence = proposal
+                .sequence
+                .into_iter()
+                .map(|(p, a)| (PlayerId::new(p), ChoiceResponse::from(a)))
+                .collect::<Vec<_>>();
+            session
+                .propose(PlayerId::new(proposal.player), &sequence)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        };
         let mut edits = wire.edits.into_iter().peekable();
         let mut departures = wire.departures.into_iter().peekable();
         let mut shortcuts = wire.shortcuts.into_iter().peekable();
@@ -1235,6 +1267,14 @@ impl RulesEngine {
                 if let Some((_, _, loss)) = departures
                     .next_if(|(a, e, _)| *a == session.answers.len() && *e == session.edits.len())
                 {
+                    // CR-074. A pending shortcut blocks edits. An unanswered
+                    // cancelled proposal therefore immediately preceded its departure.
+                    if let Some(proposal) = shortcuts.next_if(|p| {
+                        p.at == session.answers.len()
+                            && p.cancelled_by_departure == Some(session.departures.len())
+                    }) {
+                        restore_proposal(&mut session, proposal)?;
+                    }
                     let terminal = match loss {
                         TerminalWire::Concede(id) => Terminal::Concede(PlayerId::new(id)),
                         TerminalWire::TimeoutLoss(id) => Terminal::TimeoutLoss(PlayerId::new(id)),
@@ -1251,19 +1291,11 @@ impl RulesEngine {
                 let request = serde_json::from_str(&json).map_err(|e| e.to_string())?;
                 session.edit(&request, json).map_err(|e| e.to_string())?;
             }
-            if shortcuts
-                .peek()
-                .is_some_and(|p| p.at == session.answers.len())
-            {
+            if shortcuts.peek().is_some_and(|p| {
+                p.at == session.answers.len() && p.cancelled_by_departure.is_none()
+            }) {
                 let proposal = shortcuts.next().ok_or("missing proposal")?;
-                let sequence = proposal
-                    .sequence
-                    .into_iter()
-                    .map(|(p, a)| (PlayerId::new(p), ChoiceResponse::from(a)))
-                    .collect::<Vec<_>>();
-                session
-                    .propose(PlayerId::new(proposal.player), &sequence)
-                    .map_err(|e| e.to_string())?;
+                restore_proposal(&mut session, proposal)?;
             }
             if let Some(answer) = answer {
                 session

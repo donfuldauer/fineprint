@@ -145,14 +145,18 @@ impl Session {
         request.validate(response).map_err(invalid)?;
         let round = ShortcutRound::new(proposal, turn_order).map_err(invalid)?;
         self.shortcut = Some(round);
-        self.shortcuts.push(ShortcutWire {
-            at: self.answers.len(),
-            player: player.get(),
-            sequence: sequence
-                .iter()
-                .map(|(p, a)| (p.get(), AnswerWire::from(a)))
-                .collect(),
-        });
+        self.shortcuts.push((
+            self.departures.len(),
+            ShortcutWire {
+                cancelled_by_departure: None,
+                at: self.answers.len(),
+                player: player.get(),
+                sequence: sequence
+                    .iter()
+                    .map(|(p, a)| (p.get(), AnswerWire::from(a)))
+                    .collect(),
+            },
+        ));
         self.delta = vec![OmniscientEvent::ChoiceMade { player }];
         Ok(self.result(Vec::new()))
     }

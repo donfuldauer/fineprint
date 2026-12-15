@@ -31,7 +31,11 @@ use crate::api::{IRulesEngine, MatchConfig, MatchSessionId, PlayerAction};
 ///    checkpoint after creation and after every action ([`ReplayError::Diverged`]); an action
 ///    the engine refuses is [`ReplayError::ActionRejected`].
 ///
-/// The same log replays to the same result on fresh engines (R3).
+/// The same log replays to the same result on engines with the same trusted
+/// definitions (R3). For VERIFIED cards and client overrides, preload the matching
+/// compiled database with evidence or reproduce verification with the original
+/// overrides and tests. A fresh engine given only matching hashes and definitions
+/// rejects those cards with [`ReplayError::DatabaseRejected`].
 ///
 /// A replay that fails after the match was created leaves its half-replayed session in the
 /// engine: the engine API has no call to delete a session.
