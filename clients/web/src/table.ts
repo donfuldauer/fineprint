@@ -4,6 +4,7 @@
 
 import type {
   Answer,
+  ChoiceAdvice,
   GameOver,
   Integer,
   PendingChoice,
@@ -13,8 +14,8 @@ import type {
 } from "@fineprint/wasm";
 import type { Pack } from "./main";
 import { CastMirror } from "./cast";
-import { isManaTap, payDroppedSpell } from "./payment";
-import { demoStack } from "@fineprint/wasm";
+import { payDroppedSpell } from "./payment";
+import { choiceAdvice, demoStack } from "@fineprint/wasm";
 import { board } from "./board";
 import { clearCardPreview } from "./card";
 import { Combat } from "./combat";
@@ -40,19 +41,6 @@ interface Game {
   pack: Pack;
 }
 
-// Classify only the engine's offered actions. An activation may be nonmana.
-function passWindow(q: PendingChoice) {
-  if (q.choiceType !== "PRIORITY_ACTION" || !q.payload.canPass) return;
-  let kind: "empty" | "mana" | "abilities" = "empty";
-  for (const action of q.payload.actions) {
-    if (action === "passPriority") continue;
-    if (!action || typeof action !== "object" || !("activate" in action)) return;
-    if (!isManaTap(action.activate.ability_id)) kind = "abilities";
-    else if (kind === "empty") kind = "mana";
-  }
-  return kind;
-}
-
 // This is a trusted, single-device host. A shared screen must not carry an old player's
 // private HTML, dialogs or decisions through a handoff. Only public labels enter the log.
 export function play(game: Game) {
@@ -70,10 +58,19 @@ export function play(game: Game) {
     autoPass.empty.add(solo);
     clickTap.add(solo);
   }
+  // Rendering and batch scheduling may revisit the same pending object.
+  // Reuse its classification only for this exact prompt, never by seat or turn.
+  const windows = new WeakMap<PendingChoice, ChoiceAdvice["passWindow"]>();
+  function passWindow(q: PendingChoice) {
+    if (q.choiceType !== "PRIORITY_ACTION") return null;
+    if (!windows.has(q))
+      windows.set(q, choiceAdvice(engine, session, q.chooser, q.requestId).passWindow);
+    return windows.get(q);
+  }
   function passing(q: PendingChoice) {
+    if (!autoPass.empty.has(q.chooser) && !autoPass.abilities.has(q.chooser)) return false;
     const kind = passWindow(q);
-    if (kind === "mana") return autoPass.empty.has(q.chooser) || autoPass.abilities.has(q.chooser);
-    return kind && autoPass[kind].has(q.chooser);
+    return kind === "mana" || (kind != null && autoPass[kind].has(q.chooser));
   }
   function holdPriority(id: Integer) {
     autoPass.empty.delete(id);
@@ -273,7 +270,7 @@ export function play(game: Game) {
         ),
       );
     } else if (q && viewer === q.chooser && view.viewerId === player(q.chooser)) {
-      const form = decision(
+      const form: HTMLFormElement = decision(
         q,
         view,
         (response, autoTap = false) => {
@@ -290,6 +287,13 @@ export function play(game: Game) {
         },
         pack.cards,
         proposal?.name,
+        (response) => form.isConnected && !stopped &&
+          match.engine.explainLegality(match.session, q.chooser, {
+            requestId: q.requestId,
+            response,
+          }).legal,
+        q.choiceType === "MULLIGAN_DECISION" &&
+          choiceAdvice(match.engine, match.session, q.chooser, q.requestId).canMulligan,
       );
       let cancel: HTMLButtonElement | undefined;
       if (mirror?.draft) {

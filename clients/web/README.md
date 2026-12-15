@@ -50,6 +50,8 @@ These settings apply to your seat for this match.
 
 The game still stops for lands you can play, spells you can cast, special actions and other decisions. During streamlined play, **Pause** stops automatic passes and bots until you press **Resume**. Press **Hold priority** to clear both auto-pass settings for the indicated seat. This leaves your payment preference unchanged. On a private passing screen, holding priority returns to handoff before the player sees their cards.
 
+The engine classifies priority windows, recommends payments, and checks mulligans and card selections for the current decision. The table applies your preferences, displays selection totals and sends each accepted action through the same match session. When the engine offers no payment plan, choose your sources in the panel.
+
 This is a trusted local table. Redaction protects what appears on screen. Anyone with developer access to the host device can inspect the engine's memory. The match log keeps the most recent 80 entries on screen and uses generic labels for private decisions. The final result includes the state hash.
 
 **Import a collection** accepts an unsigned client-built `.fpdb` and a corresponding JSON file with `decks` containing one or more objects with `name`, `description` and `deck`. A deck has `main` and `sideboard` arrays of `{cardDefId,count}` entries. Use the generated `target/demo/decks.json` from the repository root as a sample. The optional `cards` map provides display names and descriptions by definition ID. Client files remain in browser memory. Keep them outside the public assets and repository.

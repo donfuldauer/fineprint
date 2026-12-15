@@ -240,6 +240,8 @@ export function decision(
   send: Decision,
   labels?: Record<string, { name?: string }>,
   castName?: string,
+  legal?: (answer: Answer) => boolean,
+  canMulligan = false,
 ) {
   const cards = new Map(
     visible(view).map((c) => [
@@ -306,14 +308,13 @@ export function decision(
       const { hand, toBottom } = q.payload;
       if (toBottom > 0)
         note("Put " + toBottom + " on the bottom in selection order.");
-      else note("Keep these cards or draw a new hand.");
+      else note(canMulligan ? "Keep these cards or draw a new hand." : "Keep these cards.");
       const bottom =
         toBottom > 0
           ? subset(form, hand, object, toBottom, toBottom)
           : () => [];
       confirm("Keep hand", () => ({ keepHand: { bottom: bottom() } }));
-      if (q.payload.mulligansTaken < hand.length)
-        action("Take mulligan", "takeMulligan");
+      if (canMulligan) action("Take mulligan", "takeMulligan");
       break;
     }
     case "CHOOSE_MODES": {
@@ -601,10 +602,10 @@ export function decision(
         rule ? (ids) => "Total power " + rule.total(ids) : undefined,
       );
       confirm("Select", () => {
-        const selected = objects();
-        if (rule && rule.total(selected) < rule.minimum)
+        const answer: Answer = { submitObjectSelection: { objects: objects() } };
+        if (rule && !legal?.(answer))
           throw new Error("Total power must be at least " + rule.minimum + ".");
-        return { submitObjectSelection: { objects: selected } };
+        return answer;
       });
       break;
     }
