@@ -61,10 +61,142 @@ impl World {
     }
 }
 
+fn role_ability(base: AbilityBase, text: &str) -> Option<AbilityAST> {
+    use fineprint_dsl::ability::{
+        Affected, CharacteristicEffect, EventKind, EventMatcher, EventSubject, Layer, Modification,
+        PtValue, StaticAbilityAST, StaticEffect, Trigger, TriggeredAbilityAST,
+    };
+    let trigger = |base: AbilityBase, kind, intervening_if, effect| {
+        let mut event = EventMatcher::new(kind);
+        event.subject = Some(EventSubject::Object(ObjectSelectorAST::Ref(
+            ReferenceAST::SelfRef,
+        )));
+        AbilityAST::Triggered(TriggeredAbilityAST {
+            base,
+            trigger: Trigger::Event(event),
+            intervening_if,
+            optional: None,
+            limit: None,
+            targets: None,
+            modes: None,
+            effect,
+        })
+    };
+    if text == "enchant creature" {
+        let mut k = KeywordInstanceAST::new(base, "ENCHANT");
+        k.params = Some([("what".into(), "CREATURE".into())].into());
+        return Some(AbilityAST::Keyword(k));
+    }
+    if text
+        == "When this token is put into a graveyard from the battlefield, each opponent loses 1 life."
+    {
+        return Some(trigger(
+            base,
+            EventKind::Dies,
+            None,
+            vec![Instruction::LoseLife {
+                player: PlayerSelectorAST::Ref(ReferenceAST::EachOpponent),
+                amount: ValueExpressionAST::Literal(1),
+            }],
+        ));
+    }
+    let tail = text.strip_prefix("Enchanted creature ")?;
+    let part = |layer, modification| {
+        StaticEffect::Char(CharacteristicEffect {
+            layer,
+            affected: Affected::Selector(ObjectSelectorAST::Ref(ReferenceAST::Enchanted)),
+            modification,
+            is_cda: None,
+        })
+    };
+    let mut effects = vec![];
+    let granted = match tail {
+        "gets +1/+1 and has trample." => Some(AbilityAST::Keyword(KeywordInstanceAST::new(
+            AbilityBase::new("grant.trample"),
+            "TRAMPLE",
+        ))),
+        "gets +1/+1 and has ward {1}." => {
+            let mut ward = KeywordInstanceAST::new(AbilityBase::new("grant.ward"), "WARD");
+            ward.params = Some(
+                [(
+                    "cost".into(),
+                    serde_json::json!([{"cost":"PAY_MANA","mana":"{1}"}]),
+                )]
+                .into(),
+            );
+            Some(AbilityAST::Keyword(ward))
+        }
+        "gets +1/+1 and has ‘Whenever this creature attacks, scry 1.’" => {
+            let mut k = KeywordInstanceAST::new(AbilityBase::new("look"), "SCRY");
+            k.params = Some([("n".into(), 1.into())].into());
+            Some(trigger(
+                AbilityBase::new("grant.look"),
+                EventKind::Attacks,
+                None,
+                crate::keywords::expand_action(&k).ok()?,
+            ))
+        }
+        "has ‘Whenever this creature attacks, if its toughness is 3 or less, put a +1/+1 counter on it.’" =>
+        {
+            let check = PredicateAST::Toughness {
+                cmp: fineprint_dsl::expr::Cmp::Le,
+                value: Box::new(ValueExpressionAST::Literal(3)),
+            };
+            Some(trigger(
+                AbilityBase::new("grant.grow"),
+                EventKind::Attacks,
+                Some(check),
+                vec![Instruction::PutCounters {
+                    objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
+                    kind: "+1/+1".into(),
+                    count: ValueExpressionAST::Literal(1),
+                }],
+            ))
+        }
+        _ => None,
+    };
+    if let Some(granted) = granted {
+        let mut m = Modification::new("ADD_ABILITIES");
+        m.params
+            .insert("abilities".into(), serde_json::json!([granted]));
+        effects.push(part(Layer::L6, m));
+    }
+    let set = tail == "has base power and toughness 1/1.";
+    if set || tail.starts_with("gets +1/+1") {
+        let n = if tail.ends_with("for each enchantment you control.") {
+            PtValue::Expr(ValueExpressionAST::Count(Box::new(
+                ObjectSelectorAST::Filter(SelectorFilter {
+                    zones: Some(vec![Zone::Battlefield]),
+                    count: None,
+                    ordering: None,
+                    predicate: Some(Box::new(PredicateAST::And(vec![
+                        PredicateAST::HasCardType {
+                            value: fineprint_dsl::expr::WordRef::Name("Enchantment".into()),
+                        },
+                        PredicateAST::ControlledBy {
+                            player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
+                        },
+                    ]))),
+                }),
+            )))
+        } else {
+            PtValue::Int(1)
+        };
+        let mut m = Modification::new(if set { "SET_BASE_PT" } else { "MODIFY_PT" });
+        m.power = Some(n.clone());
+        m.toughness = Some(n);
+        effects.push(part(if set { Layer::L7b } else { Layer::L7c }, m));
+    }
+    (!effects.is_empty()).then_some(AbilityAST::Static(StaticAbilityAST { base, effects }))
+}
+
 fn token_abilities(i: usize, text: &str) -> Vec<AbilityAST> {
     use fineprint_dsl::ability::{ActivatedAbilityAST, CostAST};
     use fineprint_dsl::mana::ManaCostDSL;
     let base = AbilityBase::new(format!("token{i}"));
+    if let Some(a) = role_ability(base.clone(), text) {
+        return vec![a];
+    }
     let player = PlayerSelectorAST::Ref(ReferenceAST::Controller);
     let this = ObjectSelectorAST::Ref(ReferenceAST::SelfRef);
     let one = ValueExpressionAST::Literal(1);
@@ -180,6 +312,72 @@ fn token_effect(
             player,
             amount: ValueExpressionAST::Literal(3),
         }],
+        "Exile the top card of your library. You may play that card this turn." => {
+            use fineprint_dsl::expr::{Direction, OrderKey, Ordering};
+            let top = ObjectSelectorAST::Filter(SelectorFilter {
+                zones: Some(vec![Zone::Library]),
+                count: Some(Box::new(one)),
+                ordering: Some(Ordering {
+                    by: OrderKey::ZonePosition,
+                    direction: Direction::Asc,
+                }),
+                predicate: Some(Box::new(PredicateAST::OwnedBy {
+                    player: player.clone(),
+                })),
+            });
+            vec![
+                Instruction::Move {
+                    objects: top,
+                    to_zone: Zone::Exile,
+                    position: None,
+                    face_down: None,
+                    tapped: None,
+                    under_control_of: None,
+                    transformed: None,
+                    choice: None,
+                },
+                Instruction::PlayPermissionGrant {
+                    objects: ObjectSelectorAST::Ref(ReferenceAST::Bound {
+                        var: "$newlyMoved".into(),
+                    }),
+                    duration: fineprint_dsl::effect::DurationAST::UntilEndOfTurn,
+                    who: player,
+                    also_as: None,
+                },
+            ]
+        }
+        "Search your library for a basic land card, put it onto the battlefield tapped, then shuffle." =>
+        {
+            let basic = PredicateAST::HasSupertype {
+                value: fineprint_dsl::expr::WordRef::Name("Basic".into()),
+            };
+            let selector = ObjectSelectorAST::Filter(SelectorFilter {
+                zones: Some(vec![Zone::Library]),
+                count: None,
+                ordering: None,
+                predicate: Some(Box::new(PredicateAST::And(vec![
+                    PredicateAST::IsLand,
+                    basic,
+                ]))),
+            });
+            vec![
+                Instruction::SearchLibrary {
+                    player: player.clone(),
+                    selector,
+                    count: one,
+                    to_zone: Zone::Battlefield,
+                    position: None,
+                    choice: None,
+                },
+                Instruction::TapOrUntap {
+                    objects: ObjectSelectorAST::Ref(ReferenceAST::Bound {
+                        var: "$newlyMoved".into(),
+                    }),
+                    action: fineprint_dsl::effect::TapAction::Tap,
+                },
+                Instruction::Shuffle { player },
+            ]
+        }
         "Scry 1, then draw a card." => {
             let mut k = KeywordInstanceAST::new(AbilityBase::new("look"), "SCRY");
             k.params = Some([("n".into(), 1.into())].into());

@@ -53,6 +53,22 @@ fn combat_triggers(world: &World, id: ObjectId) -> Vec<TriggeredAbilityAST> {
             _ => {}
         }
     }
+    // Abilities granted to a creature trigger under its current controller.
+    if world.permanents.get(id).is_some()
+        && !world
+            .permanents
+            .attachments_of(crate::permanent::AttachTarget::Permanent(id))
+            .is_empty()
+        && let Some(view) = world.combat_object(id)
+    {
+        for a in &view.characteristics.abilities {
+            if let AbilityAST::Triggered(t) = a
+                && !out.contains(t)
+            {
+                out.push(t.clone());
+            }
+        }
+    }
     out
 }
 
