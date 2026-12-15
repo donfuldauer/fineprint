@@ -33,33 +33,6 @@ async function openSeat(page) {
   return key;
 }
 
-test("REQ-NFR-002/003 · bot match ends at the native hash", async ({
-  page,
-}) => {
-  const golden = JSON.parse(readFileSync("target/parity.json", "utf8"));
-  await lobby(page);
-  await seats(page).first().getByRole("button", { name: "Bot" }).click();
-  await page.getByRole("textbox", { name: "Seed" }).fill(String(golden.seed));
-  await start(page);
-  await expect(page.locator("main")).toHaveAttribute(
-    "data-viewer",
-    "SPECTATOR",
-  );
-  await expect(page.locator(".hand,.decision")).toHaveCount(0);
-  await expect(page.locator(".hash,.auto + .error:not(:empty)")).toHaveText(
-    golden.hash,
-    { timeout: 280000 },
-  );
-  await expect(page.locator(".events li").first()).toBeVisible();
-  await expect(page.locator(".result")).toContainText(
-    golden.decisions + " decisions",
-  );
-  for (const winner of golden.result.winners)
-    await expect(page.locator(".result h2")).toContainText("Player " + winner);
-  await page.getByText("New match").click();
-  await expect(page.locator("main.lobby")).toBeVisible();
-});
-
 test("REQ-NFR-003 · every advertised format offers each seat its own private actions", async ({
   page,
 }) => {
@@ -277,27 +250,51 @@ function display(value) {
     .toLowerCase().replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
-// REQ-TEST-001, REQ-NFR-003. The Rust runner enumerates the public format
+// REQ-TEST-001, REQ-NFR-002/003. The Rust runner enumerates the public format
 // registry independently. A missing browser entry or empty reference must fail.
 test("REQ-CORE-006 · each registered table completes at its native outcome", async ({page}) => {
   test.setTimeout(2_700_000);
-  const { matrix } = JSON.parse(readFileSync("target/parity.json", "utf8"));
+  const { matrix, ...golden } = JSON.parse(readFileSync("target/parity.json", "utf8"));
   expect(matrix.length).toBeGreaterThan(0);
   await lobby(page);
   const formats = await page.getByLabel("Format").locator("option").allTextContents();
   expect(formats).toEqual(matrix.map(({mode}) => display(mode)));
   expect(new Set(formats).size).toBe(formats.length);
-  for (const {mode, seats: count, game} of matrix) {
+  // Play the default without touching the picker, then each remaining mode.
+  // The default's full seed-42 game must satisfy both native expectations.
+  const initial = await page.getByLabel("Format").evaluate((el) => el.selectedIndex);
+  expect(initial).toBeGreaterThanOrEqual(0);
+  const first = matrix[initial];
+  expect(first.game).toEqual(golden);
+  expect(golden.seed).toBe(42);
+  for (const {mode, seats: count, game} of [first, ...matrix.filter((entry) => entry !== first)]) {
     await test.step(mode, async () => {
-      await page.getByLabel("Format").selectOption({ label: display(mode) });
+      const isDefault = mode === first.mode;
+      if (!isDefault)
+        await page.getByLabel("Format").selectOption({ label: display(mode) });
       await expect(seats(page)).toHaveCount(count);
       await seats(page).first().getByRole("button", {name:"Bot"}).click();
-      await page.getByLabel("Seed", { exact: true }).fill(String(game.seed));
+      const seed = isDefault
+        ? page.getByRole("textbox", { name: "Seed" })
+        : page.getByLabel("Seed", { exact: true });
+      await seed.fill(String(game.seed));
       await start(page);
       await expect(page.locator("main")).toHaveAttribute("data-format", mode);
       await expect(page.locator("main")).toHaveAttribute("data-viewer", "SPECTATOR");
       await expect(page.locator(".hand, .decision")).toHaveCount(0);
       const terminal = page.locator(".hash, .error:not(:empty)");
+      if (isDefault) {
+        await expect(page.locator(".hash,.auto + .error:not(:empty)")).toHaveText(
+          golden.hash,
+          { timeout: 280_000 },
+        );
+        await expect(page.locator(".events li").first()).toBeVisible();
+        await expect(page.locator(".result")).toContainText(
+          golden.decisions + " decisions",
+        );
+        for (const winner of golden.result.winners)
+          await expect(page.locator(".result h2")).toContainText("Player " + winner);
+      }
       await expect(terminal).toBeVisible({timeout: 420_000});
       await expect(terminal).toHaveText(game.hash);
       const names = game.result.winners.map((winner) => "Player " + winner);
