@@ -415,6 +415,58 @@ mod tests {
         assert!(!w.can_augment(target));
     }
 
+    // CR 701.45a. REQ-DSL-014, REQ-DSL-015. Same procedure, distinct replay keys.
+    #[test]
+    fn req_dsl_015_assemble_both_spellings_choose_once_and_record() {
+        use fineprint_dsl::effect::{Instruction, NativeEffectAST};
+        for player in [P1, P2] {
+            for id in [
+                "native.action.assemble",
+                "native.action.assemble_a_contraption",
+            ] {
+                let (mut w, source) = world(1, 0);
+                w.format = Arc::new(ext_unset::preset());
+                let mut d = ride(0);
+                d.layout = LayoutBehavior::Normal;
+                d.faces[0].subtypes = vec!["Contraption".into()];
+                d.faces[0].abilities.clear();
+                let card = w.game.issue_card_id().unwrap();
+                Arc::make_mut(&mut w.defs).insert(card, d);
+                w.play.variants.decks.insert(player, vec![card]);
+                let mut session =
+                    ChoiceSession::start(w, move |w: &mut World, c: &mut ChoiceContext<'_>| {
+                        let mut ctx = crate::interp::EvalContext::new(player);
+                        ctx.source = Some(source);
+                        let i = Instruction::NativeEffect(NativeEffectAST::new(id, 1));
+                        w.instruction(c, &ctx, &i)?;
+                        w.instruction(c, &ctx, &i)
+                    })
+                    .unwrap();
+                let sprocket = session.pending().unwrap();
+                assert_eq!(sprocket.chooser, player);
+                session.submit_default(sprocket.request_id).unwrap();
+                let Status::Done { state, .. } = session.status() else {
+                    panic!("empty deck prompted")
+                };
+                let object = state.zones.object_of_card(card).unwrap();
+                let permanent = state.permanents.get(object).unwrap();
+                assert_eq!(permanent.controller(), player);
+                assert_eq!(
+                    permanent.designation("sprocket"),
+                    Some(&DesignationValue::Text("1".into()))
+                );
+                assert!(state.play.variants.cranks.is_empty());
+                let records = state.game.native_records();
+                assert_eq!(records.len(), 2);
+                assert!(
+                    records
+                        .iter()
+                        .all(|r| r.key == crate::native::NativeKey::new(id, 1))
+                );
+            }
+        }
+    }
+
     #[test]
     fn req_obj_002_sprocket_choice_and_crank() {
         let (mut w, _) = world(1, 0);

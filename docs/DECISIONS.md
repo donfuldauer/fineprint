@@ -17090,18 +17090,32 @@ actual untap step (CR 701.43a–c). An upkeep or a skipped untap does not
 expire it. Repeated exertions expire together. Endure uses the current
 permanent controller for the choice and Spirit (CR 701.63a).
 
-The following v1 IDs remain unavailable in ordinary two-player play. These
-IDs fail registry lookup, so a card cannot silently resolve a no-op.
+## #327 FP-190 — Native action IDs in variant play
 
-| ID | Reason |
+**Decision.** Keep the following v1 IDs unavailable in ordinary two-player
+play. M3 formats enable their own actions even at two seats. Deck validation
+and live execution reject disabled variant actions. The activation macro
+remains unregistered. The five actions above work in both ordinary and
+variant play.
+
+| ID | Procedure |
 | --- | --- |
-| native.action.activate | The action macro has no ability identifier or payment proposal. Use the priority activation procedure to announce an ability and pay its costs. |
-| native.action.abandon | Requires the active scheme and Archenemy scheme deck. |
-| native.action.assemble | Requires Un-set Contraptions and sprockets. |
-| native.action.open_an_attraction | Requires an Attraction deck and the visit procedure. |
-| native.action.planeswalk | Requires Planechase planar deck state. |
-| native.action.roll_to_visit_your_attractions | Requires Attraction visit lights and visit triggers. |
-| native.action.set_in_motion | Requires Archenemy scheme deck state. |
+| native.action.activate | Use the priority activation procedure to announce the source, ability, choices and payment (CR 602.2). The zero-parameter macro supplies no proposal. |
+| native.action.abandon | In Archenemy, bottom the ongoing scheme that is the source unless a single scheme is specified (CR 314.7, 701.33). |
+| native.action.assemble | In Un-set play, use the controller’s Contraption deck and sprocket choice. Keep the legacy native.action.assemble_a_contraption spelling callable with a distinct journal key (CR 701.45a). |
+| native.action.open_an_attraction | In Un-set play, open from the controller’s Attraction deck (CR 701.51). |
+| native.action.planeswalk | In Planechase, the planar controller walks directly using the individual planar decks, without rolling (CR 701.31). |
+| native.action.roll_to_visit_your_attractions | In Un-set play, roll once and check visit lights (CR 701.52). |
+| native.action.set_in_motion | In Archenemy, the archenemy sets the top scheme in motion by default. A specified face-up scheme produces the same event again (CR 701.32). |
+
+**Rationale.** The native `scheme` parameter accepts a single object selector.
+A reference that ceases to resolve cannot redirect to an unrelated scheme.
+An empty supplementary deck gives no choice. None of these instructions adds
+a target to its enclosing ability (CR 115.1c, 608.2d, 609.3).
+
+**Alternatives.** Inferring an activation from the source would be ambiguous
+and could bypass announcement and cost checks. Renaming an existing assembly
+key would invalidate earlier records.
 
 CR-045 tracks additional DSL forms. The registry does not infer a named
 discard, multi-vote ballot, object pile, exchange of arbitrary values or

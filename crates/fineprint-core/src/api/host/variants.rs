@@ -354,6 +354,132 @@ mod tests {
         c
     }
 
+    fn action(name: &str) -> fineprint_dsl::effect::Instruction {
+        use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
+        let k = KeywordInstanceAST::new(AbilityBase::new("test"), name);
+        crate::keywords::expand_action(&k).unwrap().remove(0)
+    }
+
+    // CR 701.31a, 701.32a, 701.33a, 701.45a. REQ-DSL-014, REQ-DSL-015.
+    #[test]
+    fn req_dsl_015_disabled_variant_actions_are_not_journalled() {
+        let (w, source) = world(1, 0);
+        with_choices(w, |w, c| {
+            let mut ctx = crate::interp::EvalContext::new(P1);
+            ctx.source = Some(source);
+            for name in [
+                "ABANDON",
+                "SET_IN_MOTION",
+                "PLANESWALK",
+                "ASSEMBLE",
+                "OPEN_AN_ATTRACTION",
+                "ROLL_TO_VISIT_YOUR_ATTRACTIONS",
+                "ACTIVATE",
+            ] {
+                assert!(w.instruction(c, &ctx, &action(name)).is_err(), "{name}");
+            }
+            assert!(w.game.native_records().is_empty());
+            assert!(w.play.stack.is_empty());
+        });
+    }
+
+    // CR 701.31a–c, 901.6, 901.11. REQ-DSL-014, REQ-DSL-015.
+    #[test]
+    fn req_dsl_014_direct_walk_uses_planar_controller_without_die() {
+        for (active, other) in [(P1, P2), (P2, P1)] {
+            let (mut w, _) = world(1, 0);
+            w.format = Arc::new(crate::format::planechase::preset());
+            let next = supplementary(&mut w, active, "Plane", None, false);
+            let first = supplementary(&mut w, other, "Plane", Some("PLANESWALKED"), false);
+            w.planar_turn(other).unwrap();
+            w.planar_turn(active).unwrap();
+            with_choices(w, |w, c| {
+                let walk = action("PLANESWALK");
+                let ctx = crate::interp::EvalContext::new(other);
+                assert!(w.instruction(c, &ctx, &walk).is_err());
+                assert!(w.game.native_records().is_empty());
+                let ctx = crate::interp::EvalContext::new(active);
+                w.instruction(c, &ctx, &walk).unwrap();
+                assert_eq!(w.play.variants.rolls, 0);
+                assert_eq!(w.play.variants.decks[&other], vec![first]);
+                assert_eq!(w.play.variants.plane, w.zones.object_of_card(next));
+                assert_eq!(w.play.waiting.len(), 1);
+                assert_eq!(w.play.waiting[0].0.controller, active);
+                assert_eq!(
+                    w.game.native_records()[0].key,
+                    crate::native::NativeKey::new("native.action.planeswalk", 1)
+                );
+            });
+        }
+    }
+
+    // CR 314.4, 314.7, 602.2, 701.32, 701.33. REQ-DSL-014, REQ-DSL-015.
+    #[test]
+    fn req_dsl_014_scheme_ability_abandons_only_its_source() {
+        let (mut w, _) = world(1, 0);
+        w.format = Arc::new(crate::format::archenemy::preset());
+        w.game.set_active_player(Some(P1)).unwrap();
+        w.game.set_turn_number(1);
+        w.begin_turn(P1).unwrap();
+        w.begin_phase(Phase::PrecombatMain).unwrap();
+        supplementary(&mut w, P1, "Scheme", None, true);
+        let first = supplementary(&mut w, P1, "Scheme", Some("SCHEME_SET"), true);
+        let face = &mut Arc::make_mut(&mut w.defs).get_mut(&first).unwrap().faces[0];
+        face.abilities.push(
+            serde_json::from_value(json!({
+                "kind":"ACTIVATED", "abilityId":"leave", "functionsIn":["COMMAND"],
+                "cost":[{"cost":"PAY_MANA", "mana":"{0}"}],
+                "effect":[action("ABANDON")]
+            }))
+            .unwrap(),
+        );
+        with_choices(w, |w, c| {
+            let set = action("SET_IN_MOTION");
+            assert!(
+                w.instruction(c, &crate::interp::EvalContext::new(P2), &set)
+                    .is_err()
+            );
+            assert!(w.play.variants.schemes.is_empty());
+            let mut ctx = crate::interp::EvalContext::new(P1);
+            assert!(w.instruction(c, &ctx, &action("ABANDON")).is_err());
+            w.instruction(c, &ctx, &set).unwrap();
+            w.instruction(c, &ctx, &set).unwrap();
+            assert_eq!(w.play.variants.schemes.len(), 2);
+            let source = w.play.variants.schemes[0];
+            let remaining = w.play.variants.schemes[1];
+            ctx.source = Some(source);
+            let again = serde_json::from_value(json!({
+                "op":"NATIVE_EFFECT", "id":"native.action.set_in_motion", "version":1,
+                "params":{"scheme":{"ref":"SELF"}}
+            }))
+            .unwrap();
+            w.instruction(c, &ctx, &again).unwrap();
+            assert_eq!(w.play.waiting.len(), 2);
+            assert_eq!(w.play.variants.schemes.len(), 2);
+            assert!(w.play.variants.decks[&P1].is_empty());
+            let activate = ChoiceResponse::Activate {
+                object: source,
+                ability_id: "leave".into(),
+            };
+            assert!(w.priority_actions(P1).contains(&activate));
+            assert!(!w.priority_actions(P2).contains(&activate));
+            w.take_action(P1, &activate, c).unwrap();
+            assert_eq!(w.play.stack.len(), 1);
+            w.resolve_top(c).unwrap();
+            assert_eq!(w.play.variants.schemes, vec![remaining]);
+            assert_eq!(w.play.variants.decks[&P1], vec![first]);
+            assert!(w.zones.object(source).is_none());
+            assert_eq!(
+                w.game.native_records().last().unwrap().key.id(),
+                "native.action.abandon"
+            );
+            w.instruction(c, &ctx, &again).unwrap();
+            w.instruction(c, &ctx, &action("ABANDON")).unwrap();
+            assert_eq!(w.play.variants.schemes, vec![remaining]);
+            assert_eq!(w.play.variants.decks[&P1], vec![first]);
+        });
+    }
+
     // CR 901.6. Control changes even if the plane remains face up.
     #[test]
     fn req_obj_002_planar_activation_follows_controller() {

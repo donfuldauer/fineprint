@@ -468,3 +468,32 @@ fn finish(all: Vec<DeckIssue>) -> DeckValidationResult {
         warnings,
     }
 }
+
+// CR 701.31a, 701.32a, 701.33a, 701.45a. REQ-DSL-014, REQ-DSL-015.
+#[test]
+fn req_dsl_015_variant_actions_check_nested_scripts() {
+    use serde_json::json;
+    let unset = super::ext_unset::preset();
+    let planar = super::planechase::preset();
+    let schemes = super::archenemy::preset();
+    let regular = super::multiplayer();
+    for (id, enabled) in [
+        ("native.action.assemble", &unset),
+        ("native.action.assemble_a_contraption", &unset),
+        ("native.action.open_an_attraction", &unset),
+        ("native.action.roll_to_visit_your_attractions", &unset),
+        ("native.action.abandon", &schemes),
+        ("native.action.set_in_motion", &schemes),
+        ("native.action.planeswalk", &planar),
+    ] {
+        let script = json!({"effect":[{"op":"MAY","body":[
+            {"op":"NATIVE_EFFECT", "id":id, "version":1, "params":{}}
+        ]}]});
+        for format in [&regular, &planar, &schemes, &unset] {
+            assert_eq!(
+                disabled_variant(&script, format),
+                format.format_id != enabled.format_id
+            );
+        }
+    }
+}
