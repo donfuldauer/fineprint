@@ -6,7 +6,7 @@
 //! SHALL be reported").
 //!
 //! Entries are matched to records through `identifiers.scryfallOracleId`. The entries of one
-//! `oracle_id` are its faces, ordered by their `side` (`a`, `b`, ...; source order when any
+//! `source_id` are its faces, ordered by their `side` (`a`, `b`, ...; source order when any
 //! entry has no string `side`), and face `i` is compared with the record's face `i`.
 //! Card-wide, compared once (from the first entry): `manaValue` (the `*2` integer rule) and
 //! `colorIdentity` (letters). Per face, each disagreement carrying its `face` index: `colors`
@@ -25,7 +25,7 @@ use super::normalize::{NormalizedCardRecord, NormalizedFace};
 use super::recompute::{cmc_matches, letters_mask, mask_letters};
 
 /// The version of the report.
-pub const REPORT_FORMAT_VERSION: u64 = 1;
+pub const REPORT_FORMAT_VERSION: u64 = 2;
 
 /// Why an `AtomicCards` file cannot be used at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,8 +49,8 @@ impl std::fmt::Display for AtomicError {
 /// that could not be used.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Atomic {
-    /// Faces (in order) by `oracle_id`.
-    pub by_oracle_id: BTreeMap<String, Vec<Value>>,
+    /// Faces (in order) by `source_id`.
+    pub by_source_id: BTreeMap<String, Vec<Value>>,
     /// Elements that are not objects or lack a UUID-shaped `identifiers.scryfallOracleId`.
     pub invalid_entries: usize,
 }
@@ -83,7 +83,7 @@ pub fn parse_atomic(bytes: &[u8]) -> Result<Atomic, AtomicError> {
                 .filter(|s| is_uuid_shape(s))
                 .map(str::to_owned);
             match id {
-                Some(id) if e.is_object() => out.by_oracle_id.entry(id).or_default().push(e),
+                Some(id) if e.is_object() => out.by_source_id.entry(id).or_default().push(e),
                 _ => out.invalid_entries += 1,
             }
         }
@@ -173,6 +173,7 @@ fn compare_face(index: usize, face: &NormalizedFace, m: &Value, out: &mut Vec<Va
         }));
     }
     // Type words: only the kinds and counts.
+    let domains = super::terms::subtype_domains(&face.card_types);
     for (field, ours) in [
         ("types", &face.card_types),
         ("supertypes", &face.supertypes),
@@ -180,7 +181,18 @@ fn compare_face(index: usize, face: &NormalizedFace, m: &Value, out: &mut Vec<Va
     ] {
         let mut ours = ours.clone();
         ours.sort();
-        let theirs = sorted_strings(m.get(field));
+        let theirs = sorted_strings(m.get(field)).map(|mut words| {
+            for word in &mut words {
+                *word = match field {
+                    "types" => super::terms::card_type(word),
+                    "subtypes" => super::terms::subtype(&domains, word),
+                    _ => word,
+                }
+                .to_owned();
+            }
+            words.sort();
+            words
+        });
         if theirs.as_ref() != Some(&ours) {
             out.push(json!({
                 "face": index,
@@ -295,8 +307,8 @@ fn compare(r: &NormalizedCardRecord, faces: &[&Value]) -> Vec<Value> {
     out
 }
 
-/// Builds the cross-validation report: per matched `oracle_id` the disagreeing fields, the
-/// `oracle_id`s present in only one source, and counts. Deterministic (sorted by `oracle_id`).
+/// Builds the cross-validation report: per matched `source_id` the disagreeing fields, the
+/// `source_id`s present in only one source, and counts. Deterministic (sorted by `source_id`).
 #[must_use]
 pub fn cross_check(
     records: &BTreeMap<String, NormalizedCardRecord>,
@@ -307,7 +319,7 @@ pub fn cross_check(
     let mut agreed = 0usize;
     let mut only_scryfall = Vec::new();
     for (id, r) in records {
-        let Some(entries) = atomic.by_oracle_id.get(id) else {
+        let Some(entries) = atomic.by_source_id.get(id) else {
             only_scryfall.push(id.clone());
             continue;
         };
@@ -319,11 +331,11 @@ pub fn cross_check(
         if fields.is_empty() {
             agreed += 1;
         } else {
-            disagreements.push(json!({ "oracleId": id, "fields": fields }));
+            disagreements.push(json!({ "sourceId": id, "fields": fields }));
         }
     }
     let only_mtgjson: Vec<&String> = atomic
-        .by_oracle_id
+        .by_source_id
         .keys()
         .filter(|k| !records.contains_key(*k))
         .collect();
@@ -333,8 +345,8 @@ pub fn cross_check(
         "matched": agreed + disagreements.len(),
         "agreed": agreed,
         "disagreements": disagreements,
-        "onlyInScryfall": { "count": only_scryfall.len(), "oracleIds": only_scryfall },
-        "onlyInMtgjson": { "count": only_mtgjson.len(), "oracleIds": only_mtgjson },
+        "onlyInScryfall": { "count": only_scryfall.len(), "sourceIds": only_scryfall },
+        "onlyInMtgjson": { "count": only_mtgjson.len(), "sourceIds": only_mtgjson },
         "invalidEntries": atomic.invalid_entries,
     })
 }

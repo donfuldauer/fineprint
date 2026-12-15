@@ -3,13 +3,13 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! Normalizing Scryfall Oracle Cards and Rulings into [`NormalizedCardRecord`]s keyed by
-//! `oracle_id` (REQ-ING-001, REQ-ING-002 per SRS §16.3).
+//! `source_id` (REQ-ING-001, REQ-ING-002 per SRS §16.3).
 //!
 //! The input is untrusted (R12): every field is type-checked, a wrong type rejects only that
 //! record with a fixed reason naming the field, and no reason, warning or diagnostic ever quotes
-//! a value from the input (only indexes, valid `oracle_id`s and fixed strings). Records are kept
-//! in a `BTreeMap` by `oracle_id`, so the output is sorted and byte-identical for identical input
-//! (R3). This unit keeps the raw Scryfall `layout` (the `LayoutBehavior` mapping is
+//! a value from the input (only indexes, valid `source_id`s and fixed strings). Records are kept
+//! in a `BTreeMap` by `source_id`, so the output is sorted and byte-identical for identical input
+//! (R3). This unit keeps the imported layout identifier (the `LayoutBehavior` mapping is
 //! REQ-ING-003, a later unit), splits the type line without validating it against the CR 205
 //! vocabulary (a later unit) and keeps P/T, loyalty and defense as the source strings.
 
@@ -27,7 +27,7 @@ use super::recompute::{
 };
 
 /// The version of the normalized output file.
-pub const FORMAT_VERSION: u64 = 1;
+pub const FORMAT_VERSION: u64 = 2;
 
 /// The most faces one source card object may have (R12). Checked before any per-face work, so
 /// an object with a huge `card_faces` array is rejected with [`RejectReason::TooManyFaces`]
@@ -97,8 +97,8 @@ pub struct NormalizedFace {
     pub card_types: Vec<String>,
     /// Subtype words (right of the em dash), in source order.
     pub subtypes: Vec<String>,
-    /// The raw Oracle text (tokenizer input for later units), or `None`.
-    pub oracle_text: Option<String>,
+    /// The raw Rules text (tokenizer input for later units), or `None`.
+    pub rules_text: Option<String>,
     /// The source power string (such as `"*"` or `"1+*"`), never converted to a number.
     pub power: Option<String>,
     /// The source toughness string.
@@ -127,14 +127,14 @@ pub struct RelatedPart {
     pub name: Option<String>,
 }
 
-/// A normalized Oracle card (SRS §16.3 REQ-ING-002), keyed by `oracle_id`.
+/// A normalized Oracle card (SRS §16.3 REQ-ING-002), keyed by `source_id`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NormalizedCardRecord {
-    /// The `oracle_id` (never the printing `id`).
+    /// The `source_id` (never the printing `id`).
     pub card_def_id: String,
     /// The top-level `name`.
     pub name: String,
-    /// The raw Scryfall `layout` string (mapped by a later unit, REQ-ING-003).
+    /// The imported layout identifier (mapped by a later unit, REQ-ING-003).
     pub layout: String,
     /// One entry per `card_faces` entry, or one face built from the top-level fields.
     pub faces: Vec<NormalizedFace>,
@@ -155,7 +155,7 @@ pub struct NormalizedCardRecord {
     /// `digital` is true, or `games` is a non-empty list without `"paper"`.
     pub digital_only: bool,
     /// Current face or ordered multi-face fingerprint (REQ-ING-012).
-    pub oracle_text_hash: String,
+    pub rules_text_hash: String,
     /// Mismatch and shape flags, sorted, without duplicates.
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -186,7 +186,7 @@ impl NormalizedFace {
             "supertypes": str_list(&self.supertypes),
             "cardTypes": str_list(&self.card_types),
             "subtypes": str_list(&self.subtypes),
-            "oracleText": opt_str(self.oracle_text.as_ref()),
+            "rulesText": opt_str(self.rules_text.as_ref()),
             "power": opt_str(self.power.as_ref()),
             "toughness": opt_str(self.toughness.as_ref()),
             "loyalty": opt_str(self.loyalty.as_ref()),
@@ -222,26 +222,26 @@ impl NormalizedCardRecord {
                 .collect::<Map<String, Value>>(),
             "gameChanger": self.game_changer,
             "digitalOnly": self.digital_only,
-            "oracleTextHash": self.oracle_text_hash,
+            "rulesTextHash": self.rules_text_hash,
             "diagnostics": self.diagnostics.iter().map(|d| d.as_str()).collect::<Vec<_>>(),
         })
     }
 }
 
 /// Why a source object was rejected: a fixed reason, never input text. The wire strings
-/// ([`RejectReason::as_string`]) are `notObject`, `notGameplayObject`, `oracleIdShape`,
-/// `duplicateOracleId`, `missingField:<field>`, `fieldType:<field>`, `unknownColor:<field>`,
+/// ([`RejectReason::as_string`]) are `notObject`, `notGameplayObject`, `sourceIdShape`,
+/// `duplicateSourceId`, `missingField:<field>`, `fieldType:<field>`, `unknownColor:<field>`,
 /// `manaCostParse` and `tooManyFaces`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RejectReason {
     /// The element is not a JSON object (or did not parse).
     NotObject,
-    /// The object has no `oracle_id` (not a gameplay object).
+    /// The object has no `source_id` (not a gameplay object).
     NotGameplayObject,
-    /// The `oracle_id` is not a lowercase UUID shape.
-    OracleIdShape,
-    /// The `oracle_id` was already seen (the first object is kept).
-    DuplicateOracleId,
+    /// The `source_id` is not a lowercase UUID shape.
+    SourceIdShape,
+    /// The `source_id` was already seen (the first object is kept).
+    DuplicateSourceId,
     /// A required field is missing.
     MissingField(&'static str),
     /// A field has the wrong JSON type.
@@ -261,8 +261,8 @@ impl RejectReason {
         match self {
             RejectReason::NotObject => "notObject".to_owned(),
             RejectReason::NotGameplayObject => "notGameplayObject".to_owned(),
-            RejectReason::OracleIdShape => "oracleIdShape".to_owned(),
-            RejectReason::DuplicateOracleId => "duplicateOracleId".to_owned(),
+            RejectReason::SourceIdShape => "sourceIdShape".to_owned(),
+            RejectReason::DuplicateSourceId => "duplicateSourceId".to_owned(),
             RejectReason::MissingField(f) => format!("missingField:{f}"),
             RejectReason::FieldType(f) => format!("fieldType:{f}"),
             RejectReason::UnknownColor(f) => format!("unknownColor:{f}"),
@@ -277,19 +277,19 @@ impl RejectReason {
 pub struct Rejection {
     /// The index of the element in the source array.
     pub index: usize,
-    /// The `oracle_id`, only when it has the UUID shape.
-    pub oracle_id: Option<String>,
+    /// The `source_id`, only when it has the UUID shape.
+    pub source_id: Option<String>,
     /// The fixed reason.
     pub reason: RejectReason,
 }
 
 impl Rejection {
-    /// The rejection as JSON (`index`, `oracleId`, `reason`).
+    /// The rejection as JSON (`index`, `sourceId`, `reason`).
     #[must_use]
     pub fn to_json_value(&self) -> Value {
         json!({
             "index": self.index,
-            "oracleId": opt_str(self.oracle_id.as_ref()),
+            "sourceId": opt_str(self.source_id.as_ref()),
             "reason": self.reason.as_string(),
         })
     }
@@ -356,7 +356,7 @@ struct RawFace {
     mana_cost_text: Option<String>,
     mana_cost: Option<ManaCostDSL>,
     type_line: Option<String>,
-    oracle_text: Option<String>,
+    rules_text: Option<String>,
     power: Option<String>,
     toughness: Option<String>,
     loyalty: Option<String>,
@@ -370,7 +370,7 @@ struct Names {
     name: &'static str,
     mana_cost: &'static str,
     type_line: &'static str,
-    oracle_text: &'static str,
+    rules_text: &'static str,
     power: &'static str,
     toughness: &'static str,
     loyalty: &'static str,
@@ -383,7 +383,7 @@ const TOP: Names = Names {
     name: "name",
     mana_cost: "mana_cost",
     type_line: "type_line",
-    oracle_text: "oracle_text",
+    rules_text: "rules_text",
     power: "power",
     toughness: "toughness",
     loyalty: "loyalty",
@@ -396,7 +396,7 @@ const FACE: Names = Names {
     name: "card_faces.name",
     mana_cost: "card_faces.mana_cost",
     type_line: "card_faces.type_line",
-    oracle_text: "card_faces.oracle_text",
+    rules_text: "card_faces.rules_text",
     power: "card_faces.power",
     toughness: "card_faces.toughness",
     loyalty: "card_faces.loyalty",
@@ -412,12 +412,13 @@ fn raw_face(o: &Obj, n: &Names) -> Result<RawFace, RejectReason> {
         None => None,
         Some(t) => ManaCostDSL::parse_optional(t).map_err(|_| RejectReason::ManaCostParse)?,
     };
+    let rules_text = get_str(o, "oracle_text", n.rules_text)?;
     Ok(RawFace {
+        rules_text: rules_text.map(|text| super::terms::rules_text(&text, &name)),
         name,
         mana_cost_text,
         mana_cost,
         type_line: get_str(o, "type_line", n.type_line)?,
-        oracle_text: get_str(o, "oracle_text", n.oracle_text)?,
         power: get_str(o, "power", n.power)?,
         toughness: get_str(o, "toughness", n.toughness)?,
         loyalty: get_str(o, "loyalty", n.loyalty)?,
@@ -438,10 +439,10 @@ pub fn split_type_line(line: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
         if SUPERTYPES.contains(&w) {
             supertypes.push(w.to_owned());
         } else {
-            card_types.push(w.to_owned());
+            card_types.push(super::terms::card_type(w).to_owned());
         }
     }
-    let subtypes = right.split_whitespace().map(str::to_owned).collect();
+    let subtypes = super::terms::type_line_subtypes(&card_types, right);
     (supertypes, card_types, subtypes)
 }
 
@@ -468,7 +469,7 @@ pub fn face_hash(face: &NormalizedFace) -> fineprint_base::hash::Digest {
     }
     let mut bytes = Vec::new();
     for field in [
-        face.oracle_text.as_deref(),
+        face.rules_text.as_deref(),
         Some(types.as_str()),
         face.mana_cost_text.as_deref(),
         face.power.as_deref(),
@@ -486,7 +487,7 @@ pub fn face_hash(face: &NormalizedFace) -> fineprint_base::hash::Digest {
 /// The definition carries one source hash. A single face uses its own digest,
 /// while a multi-face card hashes the ordered, fixed-width binary face digests.
 #[must_use]
-pub fn oracle_text_hash(faces: &[NormalizedFace]) -> String {
+pub fn rules_text_hash(faces: &[NormalizedFace]) -> String {
     if let [face] = faces {
         return face_hash(face).to_hex();
     }
@@ -520,31 +521,39 @@ fn all_parts(o: &Obj) -> Result<Vec<RelatedPart>, RejectReason> {
 fn legalities(o: &Obj) -> Result<BTreeMap<String, String>, RejectReason> {
     match o.get("legalities") {
         None | Some(Value::Null) => Ok(BTreeMap::new()),
-        Some(Value::Object(m)) => m
-            .iter()
-            .map(|(k, v)| match v {
-                Value::String(s) => Ok((k.clone(), s.clone())),
-                _ => Err(RejectReason::FieldType("legalities")),
-            })
-            .collect(),
+        Some(Value::Object(m)) => {
+            let mut result = BTreeMap::new();
+            for (key, value) in m {
+                let s = value
+                    .as_str()
+                    .ok_or(RejectReason::FieldType("legalities"))?;
+                if result
+                    .insert(super::terms::format(key).to_owned(), s.to_owned())
+                    .is_some()
+                {
+                    return Err(RejectReason::FieldType("legalities"));
+                }
+            }
+            Ok(result)
+        }
         Some(_) => Err(RejectReason::FieldType("legalities")),
     }
 }
 
-/// The `oracle_id` of a source object: `Err(NotGameplayObject)` when absent, a type or shape
+/// The `source_id` of a source object: `Err(NotGameplayObject)` when absent, a type or shape
 /// error otherwise.
 ///
 /// # Errors
 /// The [`RejectReason`].
-pub fn oracle_id_of(v: &Value) -> Result<String, RejectReason> {
+pub fn source_id_of(v: &Value) -> Result<String, RejectReason> {
     let Value::Object(o) = v else {
         return Err(RejectReason::NotObject);
     };
     match o.get("oracle_id") {
         None | Some(Value::Null) => Err(RejectReason::NotGameplayObject),
         Some(Value::String(s)) if is_uuid_shape(s) => Ok(s.clone()),
-        Some(Value::String(_)) => Err(RejectReason::OracleIdShape),
-        Some(_) => Err(RejectReason::FieldType("oracle_id")),
+        Some(Value::String(_)) => Err(RejectReason::SourceIdShape),
+        Some(_) => Err(RejectReason::FieldType("source_id")),
     }
 }
 
@@ -554,12 +563,17 @@ pub fn oracle_id_of(v: &Value) -> Result<String, RejectReason> {
 /// The fixed [`RejectReason`] of the first problem found; nothing else is rejected.
 #[allow(clippy::too_many_lines)]
 pub fn normalize_card(v: &Value) -> Result<NormalizedCardRecord, RejectReason> {
-    let card_def_id = oracle_id_of(v)?;
+    let card_def_id = source_id_of(v)?;
     let Value::Object(o) = v else {
         return Err(RejectReason::NotObject);
     };
     let name = get_str(o, "name", "name")?.ok_or(RejectReason::MissingField("name"))?;
     let layout = get_str(o, "layout", "layout")?.ok_or(RejectReason::MissingField("layout"))?;
+    let layout = if layout == "vanguard" {
+        "persona".to_owned()
+    } else {
+        layout
+    };
     let top_type_line = get_str(o, "type_line", "type_line")?;
     let mut raw = match o.get("card_faces") {
         None | Some(Value::Null) => vec![raw_face(o, &TOP)?],
@@ -578,6 +592,9 @@ pub fn normalize_card(v: &Value) -> Result<NormalizedCardRecord, RejectReason> {
     let top_colors = get_colors(o, "colors", "colors")?;
     let source_color_identity = get_colors(o, "color_identity", "color_identity")?;
     let mut keywords = get_str_list(o, "keywords", "keywords")?.unwrap_or_default();
+    for name in &mut keywords {
+        *name = super::terms::keyword(name).to_owned();
+    }
     keywords.sort();
     let games = get_str_list(o, "games", "games")?;
     let digital = get_bool(o, "digital")?;
@@ -631,7 +648,7 @@ pub fn normalize_card(v: &Value) -> Result<NormalizedCardRecord, RejectReason> {
             supertypes,
             card_types,
             subtypes,
-            oracle_text: f.oracle_text,
+            rules_text: f.rules_text,
             power: f.power,
             toughness: f.toughness,
             loyalty: f.loyalty,
@@ -663,7 +680,7 @@ pub fn normalize_card(v: &Value) -> Result<NormalizedCardRecord, RejectReason> {
     // face's computed colors are the cost/indicator union), rules-text symbols outside reminder text.
     let identity_in: Vec<(ColorBitmask, Option<&str>)> = faces
         .iter()
-        .map(|f| (f.computed_colors, f.oracle_text.as_deref()))
+        .map(|f| (f.computed_colors, f.rules_text.as_deref()))
         .collect();
     let color_identity = color_identity(&identity_in);
     if source_color_identity.is_some_and(|s| s != color_identity) {
@@ -687,7 +704,7 @@ pub fn normalize_card(v: &Value) -> Result<NormalizedCardRecord, RejectReason> {
         diagnostics.insert(Diagnostic::ColorsMismatch);
     }
 
-    let oracle_text_hash = oracle_text_hash(&faces);
+    let rules_text_hash = rules_text_hash(&faces);
     let digital_only = digital_only(digital, games.as_deref());
 
     Ok(NormalizedCardRecord {
@@ -703,7 +720,7 @@ pub fn normalize_card(v: &Value) -> Result<NormalizedCardRecord, RejectReason> {
         legalities,
         game_changer,
         digital_only,
-        oracle_text_hash,
+        rules_text_hash,
         diagnostics: diagnostics.into_iter().collect(),
     })
 }
@@ -711,7 +728,7 @@ pub fn normalize_card(v: &Value) -> Result<NormalizedCardRecord, RejectReason> {
 /// The result of normalizing an Oracle Cards array.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OracleImport {
-    /// Accepted records by `oracle_id`.
+    /// Accepted records by `source_id`.
     pub records: BTreeMap<String, NormalizedCardRecord>,
     /// Rejected source objects, in source order.
     pub rejected: Vec<Rejection>,
@@ -730,24 +747,24 @@ pub fn import_oracle_cards(bytes: &[u8]) -> Result<OracleImport, ArrayError> {
         let Some(v) = value else {
             out.rejected.push(Rejection {
                 index,
-                oracle_id: None,
+                source_id: None,
                 reason: RejectReason::NotObject,
             });
             return;
         };
-        let id = oracle_id_of(&v).ok();
+        let id = source_id_of(&v).ok();
         match normalize_card(&v) {
             Ok(r) if out.records.contains_key(&r.card_def_id) => out.rejected.push(Rejection {
                 index,
-                oracle_id: Some(r.card_def_id),
-                reason: RejectReason::DuplicateOracleId,
+                source_id: Some(r.card_def_id),
+                reason: RejectReason::DuplicateSourceId,
             }),
             Ok(r) => {
                 out.records.insert(r.card_def_id.clone(), r);
             }
             Err(reason) => out.rejected.push(Rejection {
                 index,
-                oracle_id: id,
+                source_id: id,
                 reason,
             }),
         }
@@ -769,15 +786,15 @@ pub struct Ruling {
 /// The result of importing the Rulings bulk file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RulingsImport {
-    /// Rulings by `oracle_id` (only ids that have a record), each list in source order.
+    /// Rulings by `source_id` (only ids that have a record), each list in source order.
     pub rulings: BTreeMap<String, Vec<Ruling>>,
-    /// Rulings whose `oracle_id` has no record.
-    pub unknown_oracle_id: usize,
+    /// Rulings whose `source_id` has no record.
+    pub unknown_source_id: usize,
     /// Elements that are not ruling objects (wrong shape or types).
     pub invalid: usize,
 }
 
-/// Imports the Rulings bulk file and attaches the rulings to `records` by `oracle_id`.
+/// Imports the Rulings bulk file and attaches the rulings to `records` by `source_id`.
 ///
 /// # Errors
 /// [`ArrayError`] for invalid array structure or malformed or oversized gzip JSONL.
@@ -803,7 +820,7 @@ pub fn import_rulings(
         });
         match ruling {
             None => out.invalid += 1,
-            Some((id, _)) if !records.contains_key(&id) => out.unknown_oracle_id += 1,
+            Some((id, _)) if !records.contains_key(&id) => out.unknown_source_id += 1,
             Some((id, r)) => out.rulings.entry(id).or_default().push(r),
         }
     })?;
@@ -842,7 +859,7 @@ pub struct ImportResult {
     pub rulings_source: Option<SourceInfo>,
     /// The records and rejections.
     pub oracle: OracleImport,
-    /// The rulings by `oracle_id`.
+    /// The rulings by `source_id`.
     pub rulings: BTreeMap<String, Vec<Ruling>>,
     /// Fixed-string warnings (`code` or `code:count`), never input text.
     pub warnings: Vec<String>,

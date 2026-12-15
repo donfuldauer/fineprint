@@ -37,7 +37,7 @@ pub(super) struct Entry {
     pub tests: Vec<Vec<u8>>,
 }
 
-/// One submission per (oracle_id, oracleTextHash). Exact matches take precedence
+/// One submission per (sourceId, rulesTextHash). Exact matches take precedence
 /// over stale versions. More than one stale version without a match is ambiguous.
 #[derive(Clone, Debug, Default)]
 pub struct Overrides(BTreeMap<String, BTreeMap<String, Entry>>);
@@ -54,8 +54,8 @@ fn decode(bytes: &[u8]) -> Result<(String, Entry), String> {
     else {
         return Err("expected override object".into());
     };
-    let id = string(&mut fields, "oracle_id")?;
-    let hash = string(&mut fields, "oracleTextHash")?;
+    let id = string(&mut fields, "sourceId")?;
+    let hash = string(&mut fields, "rulesTextHash")?;
     if !is_uuid_shape(&id)
         || hash.len() != 64
         || !hash
@@ -86,7 +86,7 @@ fn decode(bytes: &[u8]) -> Result<(String, Entry), String> {
             &to_canonical_vec(&value).map_err(|_| "invalid definition")?,
         )
         .map_err(|_| "invalid definition or definitionHash")?;
-        if definition.card_def_id != id || definition.source.oracle_text_hash != hash {
+        if definition.card_def_id != id || definition.source.rules_text_hash != hash {
             return Err("override key mismatch".into());
         }
         Payload::Full(Box::new(definition))
@@ -129,7 +129,7 @@ fn decode(bytes: &[u8]) -> Result<(String, Entry), String> {
 
 impl Overrides {
     /// Load a flat directory containing only regular JSON files. Each document
-    /// carries `oracle_id`, `oracleTextHash`, optional `overrideSource`, optional
+    /// carries `sourceId`, `rulesTextHash`, optional `overrideSource`, optional
     /// `tests` (raw .pzl strings or JSON objects), and either a sealed `definition`
     /// or an `ability` with `abilityId` or `face` plus inclusive `textSpan`.
     /// Tests alone submit behavioral evidence for a parser-generated definition.

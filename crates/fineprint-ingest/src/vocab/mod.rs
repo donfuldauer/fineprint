@@ -113,6 +113,8 @@ pub fn generate(cr_bytes: &[u8]) -> Result<RulesVocabulary, GenError> {
         predefined_tokens: Vec::new(),
     };
     vocab.predefined_tokens = tokens::predefined_tokens(&doc, &vocab)?;
+    crate::import::terms::catalogue(&mut vocab);
+    check_collisions(&vocab.keyword_actions, &vocab.keyword_abilities)?;
     vocab
         .validate()
         .map_err(|e| input(format!("generated vocabulary is invalid: {e}")))?;
@@ -244,8 +246,8 @@ fn called_group(sentence: &str) -> Option<String> {
 /// The keyword id of a heading name: apostrophes are removed, Latin-1 letters with diacritics
 /// fold to their base letters, every other character that is not an ASCII letter or digit is a
 /// separator, separator runs collapse to one `_`, leading and trailing separators are dropped,
-/// and letters are upper-cased (`Double Strike` -> `DOUBLE_STRIKE`, `For Mirrodin!` ->
-/// `FOR_MIRRODIN`). `None` when nothing remains.
+/// and letters are upper-cased (`Double Strike` -> `DOUBLE_STRIKE`, `Arm Reinforcements` ->
+/// `ARM_REINFORCEMENTS`). `None` when nothing remains.
 #[must_use]
 pub fn keyword_id(name: &str) -> Option<String> {
     let mut out = String::new();

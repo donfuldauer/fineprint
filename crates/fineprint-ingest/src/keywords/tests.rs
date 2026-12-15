@@ -148,11 +148,8 @@ fn parameter_values() {
     );
     assert_eq!(params("Multikicker {1}{W/U}")["multi"], true);
     assert_eq!(params("Megamorph {1}")["megamorph"], true);
-    assert_eq!(
-        params("Trample over planeswalkers")["overPlaneswalkers"],
-        true
-    );
-    assert_eq!(params("Equip planeswalker {2}")["planeswalker"], true);
+    assert_eq!(params("Trample over luminaries")["overLuminaries"], true);
+    assert_eq!(params("Equip luminary {2}")["luminary"], true);
     assert_eq!(
         params("Equip creature {3}")["restriction"]["pred"],
         "HAS_CARD_TYPE"

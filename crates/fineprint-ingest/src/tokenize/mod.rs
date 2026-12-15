@@ -2,9 +2,9 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-//! Oracle text tokenizer (SRS §16 pipeline step [3], REQ-ING-004, REQ-DSL-012).
+//! Rules text tokenizer (SRS §16 pipeline step [3], REQ-ING-004, REQ-DSL-012).
 //!
-//! [`tokenize_face`] turns one face's raw Oracle text into ability-sized pieces, each with a
+//! [`tokenize_face`] turns one face's raw Rules text into ability-sized pieces, each with a
 //! validated [`TextTokenStream`]. The pipeline runs in this order:
 //!
 //! 1. **Normalize** (REQ-ING-004(e)): [`normalize_text`] strips a BOM, turns CRLF and CR into LF,
@@ -26,7 +26,7 @@
 //!
 //! The module is pure: no I/O, clock or environment, ordered containers only, and the output is
 //! a function of the text, the face name and subtypes, the vocabulary and the configuration
-//! (R3). It never panics on any `&str` input (R12). Only the raw Oracle text is capped by
+//! (R3). It never panics on any `&str` input (R12). Only the raw Rules text is capped by
 //! [`MAX_TEXT_BYTES`]. The configuration has its own limits ([`MAX_CONFIG_BYTES`],
 //! [`MAX_CONFIG_STRING_BYTES`] and [`MAX_CONFIG_LIST_LEN`], enforced when it is loaded), and the
 //! face name and subtypes come from import records that were already size-capped. It builds no
@@ -54,7 +54,7 @@ pub use config::{
 
 use mark::{Lexicon, NamePattern};
 
-/// Largest Oracle text, in bytes, a face is tokenized from; longer text is cut at the last char
+/// Largest Rules text, in bytes, a face is tokenized from; longer text is cut at the last char
 /// boundary within the limit and [`TokenizedFace::truncated`] is set.
 pub const MAX_TEXT_BYTES: usize = 65_536;
 
@@ -75,7 +75,7 @@ pub struct CardTextConfig {
 }
 
 /// The tokenizer's client configuration (REQ-ING-004(a)/(b)): per-card entries keyed by the
-/// record's `oracle_id` ([`NormalizedCardRecord::card_def_id`]). Load it with
+/// record's `source_id` ([`NormalizedCardRecord::card_def_id`]). Load it with
 /// [`TokenizerConfig::from_json`]; the default is empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TokenizerConfig {
@@ -112,28 +112,28 @@ impl fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
-/// The input of [`tokenize_face`]: one face's raw Oracle text and its context.
+/// The input of [`tokenize_face`]: one face's raw Rules text and its context.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TokenizeInput<'a> {
-    /// The key of the card's [`TokenizerConfig`] entry (the `oracle_id`).
+    /// The key of the card's [`TokenizerConfig`] entry (the `source_id`).
     pub card_key: &'a str,
     /// The face name; whole-word, case-sensitive occurrences are self-references (CR 201.5).
     pub face_name: &'a str,
     /// The face's own subtypes; "this <subtype>" is a self-reference.
     pub subtypes: &'a [String],
-    /// The raw Oracle text.
+    /// The raw Rules text.
     pub text: &'a str,
 }
 
 impl<'a> TokenizeInput<'a> {
-    /// The input for `face` of the card keyed `card_key`; absent Oracle text is empty text.
+    /// The input for `face` of the card keyed `card_key`; absent Rules text is empty text.
     #[must_use]
     pub fn from_face(card_key: &'a str, face: &'a NormalizedFace) -> TokenizeInput<'a> {
         TokenizeInput {
             card_key,
             face_name: &face.name,
             subtypes: &face.subtypes,
-            text: face.oracle_text.as_deref().unwrap_or(""),
+            text: face.rules_text.as_deref().unwrap_or(""),
         }
     }
 }
@@ -232,7 +232,7 @@ pub struct Section {
 /// The tokenizer output for one face.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TokenizedFace {
-    /// The normalized Oracle text, reminder text included, for display.
+    /// The normalized Rules text, reminder text included, for display.
     pub display: String,
     /// True when the raw text exceeded [`MAX_TEXT_BYTES`] and was cut.
     pub truncated: bool,
@@ -242,7 +242,7 @@ pub struct TokenizedFace {
     pub sections: Vec<Section>,
 }
 
-/// Normalizes typographic variants of Oracle text (REQ-ING-004(e)); see the module docs for the
+/// Normalizes typographic variants of Rules text (REQ-ING-004(e)); see the module docs for the
 /// mapping. Idempotent.
 #[must_use]
 pub fn normalize_text(text: &str) -> String {
@@ -278,7 +278,7 @@ pub fn render_tokens(tokens: &TextTokenStream, self_placeholder: &str) -> String
     out
 }
 
-/// Tokenizes every face of `record`, keyed by its `oracle_id` (REQ-ING-004).
+/// Tokenizes every face of `record`, keyed by its `source_id` (REQ-ING-004).
 #[must_use]
 pub fn tokenize_record(
     record: &NormalizedCardRecord,

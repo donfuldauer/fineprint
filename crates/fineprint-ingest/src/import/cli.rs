@@ -244,8 +244,8 @@ pub fn import_cache(cache: &Path) -> Result<ImportResult, String> {
         }
         let r = import_rulings(&bytes, &oracle.records)
             .map_err(|e| format!("{}: {e}", rulings_path.display()))?;
-        if r.unknown_oracle_id > 0 {
-            warnings.push(format!("rulingsUnknownOracleId:{}", r.unknown_oracle_id));
+        if r.unknown_source_id > 0 {
+            warnings.push(format!("rulingsUnknownSourceId:{}", r.unknown_source_id));
         }
         if r.invalid > 0 {
             warnings.push(format!("rulingsInvalid:{}", r.invalid));

@@ -67,11 +67,11 @@ fn layout_matrix() {
         L::Mutate,
         L::Token,
         L::DfcToken,
-        L::Attraction,
+        L::Venue,
         L::Planar,
         L::Scheme,
-        L::Vanguard,
-        L::Conspiracy,
+        L::Persona,
+        L::Intrigue,
         L::Dungeon,
     ] {
         let mut d = vanilla();
@@ -93,16 +93,16 @@ fn layout_matrix() {
             }
             L::Flip => Some(F::Flipped),
             L::DfcModal | L::DfcNonmodal | L::DfcToken => Some(F::Back),
-            L::Attraction | L::Planar | L::Scheme | L::Vanguard | L::Conspiracy | L::Dungeon => {
+            L::Venue | L::Planar | L::Scheme | L::Persona | L::Intrigue | L::Dungeon => {
                 d.faces[0].power = None;
                 d.faces[0].toughness = None;
                 d.faces[0].card_types = vec![
                     match layout {
-                        L::Attraction => "Artifact",
+                        L::Venue => "Artifact",
                         L::Planar => "Plane",
                         L::Scheme => "Scheme",
-                        L::Vanguard => "Vanguard",
-                        L::Conspiracy => "Conspiracy",
+                        L::Persona => "Persona",
+                        L::Intrigue => "Intrigue",
                         _ => "Dungeon",
                     }
                     .into(),
@@ -176,7 +176,7 @@ fn observable_rulings() {
     ]);
     let result = triage(&input);
     assert_eq!(result.as_array().unwrap().len(), 2);
-    assert_eq!(result[0]["oracle_id"], "a");
+    assert_eq!(result[0]["sourceId"], "a");
     assert_eq!(result[0]["assertions"], json!(["characteristics", "life"]));
     assert_eq!(
         result[1]["assertions"],
@@ -202,8 +202,8 @@ fn smoke_is_not_behavioral_evidence() {
             .is_empty()
     );
     let report = engine.register_card_overrides(vec![CardOverride {
-        oracle_id: subject.clone(),
-        oracle_text_hash: d.source.oracle_text_hash.clone(),
+        source_id: subject.clone(),
+        rules_text_hash: d.source.rules_text_hash.clone(),
         override_source: None,
         change: Change::TestsOnly,
         tests: vec![run_smoke(&d).unwrap()],

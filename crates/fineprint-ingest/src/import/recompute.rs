@@ -32,19 +32,19 @@ pub fn union(a: ColorBitmask, b: ColorBitmask) -> ColorBitmask {
     ColorBitmask::new(a.bits() | b.bits()).unwrap_or(a)
 }
 
-/// The colors of one mana symbol (CR 202.2, 202.2d: a hybrid or Phyrexian symbol is all of its
+/// The colors of one mana symbol (CR 202.2, 202.2d: a hybrid or LifePaid symbol is all of its
 /// component colors; generic, colorless, snow and variable symbols have no color).
 #[must_use]
 pub fn symbol_colors(symbol: ManaSymbol) -> ColorBitmask {
     match symbol {
         // CR 202.2: the color of a colored mana symbol.
-        ManaSymbol::Colored(c) | ManaSymbol::GenericHybrid(_, c) | ManaSymbol::Phyrexian(c) => {
+        ManaSymbol::Colored(c) | ManaSymbol::GenericHybrid(_, c) | ManaSymbol::LifePaid(c) => {
             color_mask(c)
         }
         // CR 107.4e, 202.2d: {C/c} is exactly the color c.
         ManaSymbol::ColorlessHybrid(c) => color_mask(c),
         // CR 202.2d: every component color of a hybrid symbol.
-        ManaSymbol::Hybrid(a, b) | ManaSymbol::HybridPhyrexian(a, b) => {
+        ManaSymbol::Hybrid(a, b) | ManaSymbol::HybridLifePaid(a, b) => {
             union(color_mask(a), color_mask(b))
         }
         ManaSymbol::Generic(_)
@@ -99,8 +99,8 @@ pub fn symbol_mana_value(symbol: ManaSymbol) -> u64 {
         // CR 202.3f: a hybrid symbol counts its largest component; `{n/c}` counts n.
         ManaSymbol::Hybrid(_, _) => 1,
         ManaSymbol::GenericHybrid(n, _) => u64::from(n),
-        // CR 202.3g: each Phyrexian symbol counts 1.
-        ManaSymbol::Phyrexian(_) | ManaSymbol::HybridPhyrexian(_, _) => 1,
+        // CR 202.3g: each LifePaid symbol counts 1.
+        ManaSymbol::LifePaid(_) | ManaSymbol::HybridLifePaid(_, _) => 1,
         // CR 202.3f, 107.4: the largest component of {C/c} is 1.
         ManaSymbol::ColorlessHybrid(_) => 1,
         // CR 202.3e: X, Y and Z are 0 off the stack.
