@@ -479,7 +479,10 @@ fn req_turn_002_land_play_requires_entry() {
         let land = TurnHost::hand(&w, P1)[0];
         let card = w.zones.object(land).unwrap().card;
         let def = Arc::make_mut(&mut w.defs).get_mut(&card).unwrap();
+        def.layout = fineprint_dsl::card::LayoutBehavior::DfcModal;
         let mut back = def.faces[0].clone();
+        back.face_kind = fineprint_dsl::card::FaceKind::Back;
+        back.name = "test.back_land".into();
         back.card_types = vec!["Land".into()];
         def.faces.push(back);
         let fineprint_dsl::ability::AbilityAST::Replacement(replacement)=serde_json::from_value(json!({
