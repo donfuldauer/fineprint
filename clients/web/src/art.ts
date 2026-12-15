@@ -35,9 +35,10 @@ export function landscape(key: string, color = "G") {
   const c = cache.getContext("2d")!;
   cache.width = 400;
   cache.height = 500;
+  const saturation = color ? 60 : 8;
   const sky = c.createLinearGradient(0, 0, 0, 460);
-  sky.addColorStop(0, "hsl(" + hue + " 55% 10%)");
-  sky.addColorStop(0.51, "hsl(" + hue + " 60% 51%)");
+  sky.addColorStop(0, "hsl(" + hue + " " + saturation + "% 10%)");
+  sky.addColorStop(0.51, "hsl(" + hue + " " + saturation + "% 51%)");
   sky.addColorStop(0.8, "#fbd590");
   c.fillStyle = sky;
   c.fillRect(0, 0, 400, 500);
@@ -71,7 +72,8 @@ export function landscape(key: string, color = "G") {
       { length: 10 },
       (_, j) => base + random() * 80 - Math.abs(5 - j) * 17,
     );
-    c.fillStyle = "hsl(" + hue + " 36% " + (42 - 11 * i) + "%)";
+    c.fillStyle =
+      "hsl(" + hue + " " + saturation * 0.6 + "% " + (42 - 11 * i) + "%)";
     c.beginPath();
     c.moveTo(-1, 501);
     for (let u = 0; u <= 405; u += 2) {
