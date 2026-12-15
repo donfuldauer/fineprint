@@ -265,6 +265,16 @@ impl PayState for World {
                 .add(if snow { unit.snow() } else { unit });
         }
         self.mark_used(id, name);
+        self.publish(Domain::CostPaid {
+            player: p,
+            source: id,
+            cost_kinds: vec!["TAP".into()],
+            objects: vec![id],
+        });
+        self.publish(Domain::AbilityActivated {
+            player: p,
+            source: id,
+        });
         self.detect_events(&[TriggerEvent::new(vec![EventKind::Activated])
             .with_object(Some(id), Some(id))
             .with_player(p)])
@@ -314,6 +324,41 @@ impl PayState for World {
         Err(PayError::Unpayable)
     }
     fn record_cast(&mut self, p: PlayerId, id: ObjectId, h: SpellHistory) {
+        // Only fixed vocabulary crosses the boundary. History also contains
+        // host-defined labels and payment method names.
+        let cost_kinds = h
+            .costs_paid
+            .iter()
+            .filter(|s| {
+                matches!(
+                    s.as_str(),
+                    "mana"
+                        | "life"
+                        | "tap"
+                        | "untap"
+                        | "discard"
+                        | "sacrifice"
+                        | "exile"
+                        | "reveal"
+                        | "remove_counters"
+                        | "add_counters"
+                )
+            })
+            .map(|s| s.to_ascii_uppercase())
+            .collect();
+        let source = self
+            .play
+            .stack
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| e.source)
+            .unwrap_or(id);
+        self.publish(Domain::CostPaid {
+            player: p,
+            source,
+            cost_kinds,
+            objects: vec![],
+        });
         self.memories.get_mut_or_default(id).set_spell_history(h);
         if self.zones.object(id).is_some() {
             self.events
@@ -333,6 +378,14 @@ impl PayState for World {
                 self.play.stack.last().and_then(|e| e.source).unwrap_or(id),
             )
         };
+        self.publish(if kind == EventKind::Cast {
+            Domain::SpellCast { player: p, object }
+        } else {
+            Domain::AbilityActivated {
+                player: p,
+                source: object,
+            }
+        });
         if let Err(e) = self.detect_events(&[TriggerEvent::new(vec![kind])
             .with_object(Some(object), Some(object))
             .with_player(p)])
@@ -482,6 +535,7 @@ impl CostHost for World {
                         .knowledge
                         .reveal_to_all(&self.zones, object)
                         .map_err(|_| PayError::Unpayable)?;
+                    self.publish(Domain::CardRevealed { object });
                     continue;
                 }
             });

@@ -311,6 +311,14 @@ impl<E: IRulesEngine> IRulesEngine for ReplayRecorder<E> {
         self.inner.get_omniscient_state(session)
     }
 
+    fn get_domain_events(
+        &self,
+        session: MatchSessionId,
+        viewer: Viewer,
+    ) -> Result<Vec<crate::view::EngineDomainEvent>, ApiError> {
+        self.inner.get_domain_events(session, viewer)
+    }
+
     fn get_player_view(
         &self,
         session: MatchSessionId,

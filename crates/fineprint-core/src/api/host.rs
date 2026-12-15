@@ -57,6 +57,7 @@ use crate::turn::{
     run_planned_turn, sba_pass_post_batch,
 };
 use crate::txn::Transactional;
+use crate::view::OmniscientEvent as Domain;
 use crate::zones::{MoveRequest, Position, ZoneId, ZoneKind, Zones};
 use play::Play;
 
@@ -567,10 +568,17 @@ impl HeartbeatHost for World {
     }
 
     fn resolve_top(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
-        if self.stack_is_empty() {
-            return Err(unsupported("no stack object"));
-        }
+        let top = self
+            .play
+            .stack
+            .last()
+            .ok_or_else(|| unsupported("no stack object"))?;
+        let event = Domain::StackResolved {
+            controller: top.controller,
+            object: top.id,
+        };
         crate::resolve::resolve_top(self, choices)?;
+        self.publish(event);
         self.check_action()
     }
 

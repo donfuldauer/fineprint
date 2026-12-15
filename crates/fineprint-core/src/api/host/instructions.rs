@@ -79,6 +79,19 @@ impl World {
             | ExileUntil { .. }
             | PlayPermissionGrant { .. } => {
                 effects::execute_zone_instruction(self, choices, ctx, i)?;
+                if let Reveal {
+                    objects,
+                    choice: None,
+                    to: None,
+                } = i
+                {
+                    for object in interp::select_objects(self, ctx, objects)
+                        .map_err(|e| failure(e.to_string()))?
+                        .items
+                    {
+                        self.publish(Domain::CardRevealed { object });
+                    }
+                }
                 if let LookAt { objects, player } = i {
                     let viewers = interp::resolve_players(self, ctx, player)
                         .map_err(|e| failure(e.to_string()))?
@@ -87,6 +100,19 @@ impl World {
                         .map_err(|e| failure(e.to_string()))?
                         .items
                     {
+                        if let Some(zone) = self
+                            .zones
+                            .object(id)
+                            .map(|o| crate::api::domain::zone(o.zone.kind()))
+                        {
+                            for &player in &viewers {
+                                self.publish(Domain::LookedAtCards {
+                                    player,
+                                    objects: vec![id],
+                                    zone,
+                                });
+                            }
+                        }
                         if let Some(ZoneId::Library(owner)) = self.zones.object(id).map(|o| o.zone)
                             && let Some(index) = self.library(owner).iter().position(|&o| o == id)
                         {

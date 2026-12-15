@@ -39,12 +39,14 @@
 //! [`IRulesEngine::get_player_view`] returns the SRS 15.2 [`RedactedGameStateView`] of a
 //! player or a spectator ([`Viewer`]), built by the `view` module on the projection `V(S, P)`;
 //! [`IRulesEngine::get_omniscient_state`] returns the unredacted [`OmniscientGameState`] for
-//! trusted hosts and tests only. The engine projects the live knowledge ledger for each viewer. The events of a [`StepResult`] are omniscient
-//! and are never client-safe.
+//! trusted hosts and tests only. The engine projects the live knowledge ledger for each viewer.
+//! Send only [`StepResult::domain_events`] to the acting player. Project the same delta
+//! for any other seat or spectator with [`IRulesEngine::get_domain_events`].
 
 #![deny(missing_docs)]
 
 pub mod artifact;
+mod domain;
 mod engine;
 mod host;
 pub(crate) use host::smoke::SpellTrial;

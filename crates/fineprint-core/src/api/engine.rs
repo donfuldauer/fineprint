@@ -216,6 +216,17 @@ pub trait IRulesEngine {
         viewer: Viewer,
     ) -> Result<RedactedGameStateView, ApiError>;
 
+    /// Projects the latest accepted call (initially match creation) for a viewer.
+    /// A failed action or read never advances the stream.
+    ///
+    /// # Errors
+    /// Unknown session or player, or a projection error.
+    fn get_domain_events(
+        &self,
+        session: MatchSessionId,
+        viewer: Viewer,
+    ) -> Result<Vec<crate::view::EngineDomainEvent>, ApiError>;
+
     /// Exports the trusted replay of a match created by this engine (REQ-API-005).
     /// A restored save has no original timeout history and is not a recording.
     ///
@@ -267,6 +278,7 @@ struct Journal {
 
 /// One match.
 struct Session {
+    delta: Vec<crate::view::OmniscientEvent>,
     journal: Option<Journal>,
     origin: Origin,
     players: Vec<PlayerId>,
@@ -344,6 +356,7 @@ impl Session {
         let chunk =
             ChoiceSession::start(world.clone(), procedure(Arc::clone(&tap))).map_err(internal)?;
         let mut session = Session {
+            delta: Vec::new(),
             journal: None,
             origin,
             players,
@@ -356,29 +369,41 @@ impl Session {
             tap,
             live: world,
         };
-        session.settle()?;
+        let markers = session.settle()?;
+        session.delta = super::domain::collect(&session.live, 0, markers, Vec::new());
         Ok(session)
     }
 
     /// Runs chunks until one suspends on a decision or the game ends.
-    fn settle(&mut self) -> Result<(), ApiError> {
+    fn settle(&mut self) -> Result<Vec<super::domain::Marker>, ApiError> {
+        // Re-executing the current chunk reproduces the markers already seen at
+        // the previous choice. Only emit their suffix, then reset at each boundary.
+        let mut markers = Vec::new();
+        let mut skip = self.live.play.domain.len();
         for _ in 0..MAX_RUNS {
             let Some(chunk) = &self.chunk else {
-                return Ok(());
+                return Ok(markers);
             };
             match chunk.status() {
                 Status::Pending(_) => {
                     self.live = read_tap(&self.tap).ok_or_else(|| {
                         ApiError::Internal("the suspended state was not recorded".to_owned())
                     })?;
-                    return Ok(());
+                    markers.extend(self.live.play.domain.iter().skip(skip).cloned());
+                    return Ok(markers);
                 }
                 Status::Done { state, .. } => {
-                    let state = state.clone();
+                    let mut state = state.clone();
+                    markers.extend(
+                        std::mem::take(&mut state.play.domain)
+                            .into_iter()
+                            .skip(skip),
+                    );
+                    skip = 0;
                     if state.game_over.is_some() {
                         self.live = state;
                         self.chunk = None;
-                        return Ok(());
+                        return Ok(markers);
                     }
                     let next = ChoiceSession::start(state, procedure(Arc::clone(&self.tap)))
                         .map_err(internal)?;
@@ -445,9 +470,9 @@ impl Session {
     /// Answers the pending request (already checked against the match-wide id) and advances.
     fn answer(&mut self, response: ChoiceResponse) -> Result<StepResult, ApiError> {
         let chunk = self.chunk.as_mut().ok_or(ApiError::NoPendingChoice)?;
-        let local = chunk
+        let (local, player) = chunk
             .pending()
-            .map(|r| r.request_id)
+            .map(|r| (r.request_id, r.chooser))
             .ok_or(ApiError::NoPendingChoice)?;
         let logged = self.live.events.log().len();
         let saved = read_tap(&self.tap);
@@ -462,7 +487,13 @@ impl Session {
             });
         }
         self.answers.push(response);
-        self.settle()?;
+        let markers = self.settle()?;
+        self.delta = super::domain::collect(
+            &self.live,
+            logged,
+            markers,
+            vec![crate::view::OmniscientEvent::ChoiceMade { player }],
+        );
         let from = u64::try_from(logged).unwrap_or(u64::MAX);
         let events = self
             .live
@@ -482,6 +513,13 @@ impl Session {
             Terminal::TimeoutLoss(p) => (p, GameOverReason::Timeout),
         };
         self.live.end_by_loss(player, reason);
+        self.delta = vec![crate::view::OmniscientEvent::PlayerLeftGame {
+            player,
+            reason: match terminal {
+                Terminal::Concede(_) => crate::view::PlayerLeftReason::Conceded,
+                Terminal::TimeoutLoss(_) => crate::view::PlayerLeftReason::TimedOut,
+            },
+        }];
         self.terminal = Some(terminal);
         self.chunk = None;
         self.result(Vec::new())
@@ -489,6 +527,7 @@ impl Session {
 
     fn result(&self, events: Vec<ExecutedEvent>) -> StepResult {
         StepResult {
+            domain_events: Vec::new(),
             events,
             pending: self.pending(),
             game_over: self.live.game_over.clone(),
@@ -499,7 +538,30 @@ impl Session {
         format!("0x{}", self.live.game.state_hash().to_hex())
     }
 
-    fn accepted(&mut self, action: ReplayAction, step: StepResult) -> StepResult {
+    fn project_delta(
+        &self,
+        id: MatchSessionId,
+        viewer: Viewer,
+    ) -> Result<Vec<crate::view::EngineDomainEvent>, ApiError> {
+        if let Viewer::Player(p) = viewer {
+            self.check_player(p)?;
+        }
+        crate::view::redact_events(
+            &self.view_source(id, &self.live.play.knowledge),
+            &self.delta,
+            viewer,
+        )
+        .map_err(internal)
+    }
+
+    fn accepted(
+        &mut self,
+        id: MatchSessionId,
+        player: PlayerId,
+        action: ReplayAction,
+        mut step: StepResult,
+    ) -> Result<StepResult, ApiError> {
+        step.domain_events = self.project_delta(id, Viewer::Player(player))?;
         if self.journal.is_some() {
             let hash = self.checkpoint();
             if let Some(journal) = &mut self.journal {
@@ -507,7 +569,7 @@ impl Session {
                 journal.hashes.push(hash);
             }
         }
-        step
+        Ok(step)
     }
 
     /// The serialized session.
@@ -817,6 +879,14 @@ impl RulesEngine {
 }
 
 impl IRulesEngine for RulesEngine {
+    fn get_domain_events(
+        &self,
+        session: MatchSessionId,
+        viewer: Viewer,
+    ) -> Result<Vec<crate::view::EngineDomainEvent>, ApiError> {
+        self.session(session)?.project_delta(session, viewer)
+    }
+
     fn export_replay_log(&self, session: MatchSessionId) -> Result<ReplayLog, ReplayError> {
         let s = self
             .sessions
@@ -1032,14 +1102,16 @@ impl IRulesEngine for RulesEngine {
             .validate(&response)
             .map_err(ApiError::IllegalResponse)?;
         let result = s.answer(response.clone())?;
-        Ok(s.accepted(
+        s.accepted(
+            session,
+            player,
             ReplayAction::Respond {
                 player,
                 request_id,
                 response,
             },
             result,
-        ))
+        )
     }
 
     fn concede(
@@ -1053,7 +1125,7 @@ impl IRulesEngine for RulesEngine {
             return Err(ApiError::NotYourChoice);
         }
         let result = s.end(Terminal::Concede(player));
-        Ok(s.accepted(ReplayAction::Concede { player }, result))
+        s.accepted(session, player, ReplayAction::Concede { player }, result)
     }
 
     fn submit_timeout(
@@ -1077,7 +1149,7 @@ impl IRulesEngine for RulesEngine {
                 s.answer(response)
             }
         }?;
-        Ok(s.accepted(ReplayAction::Timeout { player }, result))
+        s.accepted(session, player, ReplayAction::Timeout { player }, result)
     }
 
     fn set_player_yields(

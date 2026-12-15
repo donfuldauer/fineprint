@@ -1004,3 +1004,120 @@ fn req_core_004_leak_property_over_random_games() {
         assert_no_leak(&base, id, &mut seen);
     }
 }
+
+/// REQ-NET-004, REQ-CORE-004: compare actual facade output to the object
+/// identities in each viewer's hand projection, including a simultaneous redraw.
+#[test]
+fn req_net_004_facade_private_draws_and_choice_order() {
+    use crate::view::{
+        EngineDomainEvent as Event, HandEntryView, events_from_json, events_to_json,
+    };
+    let (mut engine, id) = started(TimeoutPolicy::AutoPass, 3);
+    let check = |e: &RulesEngine| {
+        let before = e.serialize_state(id).expect("save");
+        for viewer in [Viewer::Player(P1), Viewer::Player(P2), Viewer::Spectator] {
+            let view = e.get_player_view(id, viewer).expect("view");
+            let events = e.get_domain_events(id, viewer).expect("events");
+            let wire = events_to_json(&events).expect("encode");
+            assert_eq!(events_from_json(&wire).expect("decode"), events);
+            assert!(!wire.contains("test.vanilla"));
+            let visible: Vec<_> = view
+                .zones
+                .hands
+                .values()
+                .flatten()
+                .filter_map(|card| match card {
+                    HandEntryView::Visible(obj) => Some(&obj.object_id),
+                    HandEntryView::Hidden(_) => None,
+                })
+                .collect();
+            let mut draws = 0;
+            for event in &events {
+                match event {
+                    Event::CardsDrawn {
+                        player_id,
+                        object_ids,
+                        ..
+                    } => {
+                        draws += 1;
+                        assert_eq!(
+                            object_ids.len(),
+                            usize::from(Some(player_id) == view.viewer_id.as_ref())
+                        );
+                        assert!(object_ids.iter().all(|id| visible.contains(&id)));
+                    }
+                    Event::ZoneChanged {
+                        object_id: Some(obj),
+                        ..
+                    } => assert!(visible.contains(&obj)),
+                    _ => {}
+                }
+            }
+            assert!(draws > 0);
+            #[cfg(any(debug_assertions, feature = "rules-trace"))]
+            assert!(matches!(events.last(), Some(Event::RulesTrace { .. })));
+        }
+        assert_eq!(before, e.serialize_state(id).expect("unchanged"));
+    };
+    check(&engine);
+    let pending = engine
+        .get_pending_choice(id)
+        .expect("session")
+        .expect("pending");
+    let first = engine
+        .submit_action(
+            id,
+            pending.chooser,
+            PlayerAction::Respond {
+                request_id: pending.request_id,
+                response: ChoiceResponse::TakeMulligan,
+            },
+        )
+        .expect("mulligan");
+    assert!(matches!(
+        first.domain_events.first(),
+        Some(Event::ChoiceMade { .. })
+    ));
+    assert!(
+        !first
+            .domain_events
+            .iter()
+            .any(|e| matches!(e, Event::CardsDrawn { .. }))
+    );
+    let (actor, action) = scripted(&engine, id).expect("next");
+    let redraw = engine.submit_action(id, actor, action).expect("keep");
+    assert_eq!(
+        redraw.domain_events,
+        engine
+            .get_domain_events(id, Viewer::Player(actor))
+            .expect("events")
+    );
+    assert!(matches!(
+        redraw.domain_events.first(),
+        Some(Event::ChoiceMade { .. })
+    ));
+    assert_eq!(
+        redraw
+            .domain_events
+            .iter()
+            .filter(|e| matches!(e, Event::ChoiceMade { .. }))
+            .count(),
+        1
+    );
+    check(&engine);
+    assert_eq!(
+        engine.get_domain_events(id, Viewer::Player(PlayerId::new(77))),
+        Err(ApiError::UnknownPlayer)
+    );
+    let end = engine.concede(id, P1).expect("concede");
+    assert!(
+        matches!(&end.domain_events[..],[Event::PlayerLeftGame{reason,..}] if reason=="CONCEDED")
+    );
+    assert!(engine.concede(id, P1).is_err());
+    assert_eq!(
+        engine
+            .get_domain_events(id, Viewer::Spectator)
+            .expect("last delta"),
+        end.domain_events
+    );
+}
