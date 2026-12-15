@@ -128,6 +128,7 @@ impl World {
             expr::{PredicateAST, SelectorFilter},
         };
         let card = self.game.issue_card_id().map_err(|e| e.to_string())?;
+        let facts = super::resolve::spell_facts(&def.faces[0]);
         Arc::make_mut(&mut self.defs).insert(card, def);
         let id = self
             .zones
@@ -138,7 +139,7 @@ impl World {
             source: Some(id),
             owner: p,
             controller: p,
-            kind: EntryKind::Spell(crate::resolve::SpellFacts::instant_or_sorcery()),
+            kind: EntryKind::Spell(facts),
             targets: vec![],
             instructions: vec![],
             has_intervening_if: false,
@@ -183,12 +184,50 @@ impl World {
             },
         };
         let script = self.script(&req);
-        if script.slots.iter().chain(script.modes.iter().flat_map(|m|&m.modes).flat_map(|m|m.targets.iter().flatten())).any(|s|{
-            matches!(&s.selector,ObjectSelectorAST::Filter(f) if f.zones.as_ref().is_some_and(|z|z.contains(&fineprint_dsl::expr::Zone::Stack)))
-        }){
-            let subject=self.defs.get(&o.card).ok_or("missing trial subject")?;
-            let target=crate::support::smoke::target(subject,"Instant")?;
-            self.trial_response_target(p,target)?;
+        // A legal mode may need no target. Do not put an unrelated spell
+        // on the stack just because another mode could respond to one.
+        if !self.can_announce(&req) {
+            let slots = script.slots.iter().chain(
+                script
+                    .modes
+                    .iter()
+                    .flat_map(|set| &set.modes)
+                    .flat_map(|mode| mode.targets.iter().flatten()),
+            );
+            let response = slots.filter(|s| s.min > 0).find_map(|s| {
+                let ObjectSelectorAST::Filter(f) = &s.selector else {
+                    return None;
+                };
+                if !f
+                    .zones
+                    .as_ref()?
+                    .contains(&fineprint_dsl::expr::Zone::Stack)
+                {
+                    return None;
+                }
+                Some(
+                    if matches!(
+                        f.predicate.as_deref(),
+                        Some(fineprint_dsl::expr::PredicateAST::IsCreature)
+                    ) {
+                        "Creature"
+                    } else {
+                        "Instant"
+                    },
+                )
+            });
+            if let Some(kind) = response {
+                let opponent = self
+                    .game
+                    .turn_order()
+                    .iter()
+                    .copied()
+                    .find(|q| *q != p)
+                    .ok_or("missing trial opponent")?;
+                let subject = self.defs.get(&o.card).ok_or("missing trial subject")?;
+                let target = crate::support::smoke::target(subject, kind)?;
+                self.trial_response_target(opponent, target)?;
+            }
         }
         let face = self.face_at(id, face_index).ok_or("missing spell face")?;
         if !self.spell_supported(p, id, face) {
@@ -244,5 +283,78 @@ impl World {
         });
         self.bind(id, script, &targets)
             .map_err(|e| format!("trial binding failed: {e:?}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    const CASTER: PlayerId = PlayerId::new(1);
+    const OTHER: PlayerId = PlayerId::new(2);
+
+    fn trial(counter_only: bool, predicate: &str) -> SpellTrial {
+        let mut value: Value = serde_json::from_str(include_str!(
+            "../../../../../tests/fixtures/cards/demo/counter_or_draw.json"
+        ))
+        .unwrap();
+        let modes = value["faces"][0]["abilities"][0]["modes"]["modes"]
+            .as_array_mut()
+            .unwrap();
+        modes[1]["targets"][0]["selector"]["pred"] = json!(predicate);
+        if counter_only {
+            modes.remove(0);
+        }
+        let def = serde_json::from_value::<CardDefinitionDSL>(value)
+            .unwrap()
+            .seal()
+            .unwrap();
+        let mut game = GameState::new(1, 2, 20).unwrap();
+        game.set_active_player(Some(CASTER)).unwrap();
+        let mut zones = Zones::new(game.turn_order(), Default::default());
+        let mut ids = IdGenerator::new();
+        let mut defs = BTreeMap::new();
+        for kind in [ZoneKind::Stack, ZoneKind::Library] {
+            let card = game.issue_card_id().unwrap();
+            zones
+                .create_object(&mut ids, card, CASTER, MoveRequest::new(kind))
+                .unwrap();
+            defs.insert(card, def.clone());
+        }
+        SpellTrial {
+            game,
+            zones,
+            ids,
+            defs: Arc::new(defs),
+            permanents: Default::default(),
+            memories: Default::default(),
+            lki: Default::default(),
+            events: Default::default(),
+            replacements: Default::default(),
+        }
+    }
+
+    // REQ-ING-010a, REQ-NFR-004, REQ-TEST-001. Check both players' zones.
+    #[test]
+    fn req_ing_010a_modal_draw_needs_no_response_fixture() {
+        let result = trial(false, "IS_CREATURE").resolve(false).unwrap();
+        assert_eq!(result.zones.contents(ZoneId::Graveyard(CASTER)).len(), 1);
+        assert_eq!(result.zones.contents(ZoneId::Hand(CASTER)).len(), 1);
+        assert!(result.zones.is_empty(ZoneId::Graveyard(OTHER)));
+        assert_eq!(result.defs.len(), 2);
+    }
+
+    // REQ-ING-010a. A required response counters a real opposing spell.
+    #[test]
+    fn req_ing_010a_response_needs_a_legal_stack_object() {
+        let result = trial(true, "IS_CREATURE").resolve(false).unwrap();
+        assert_eq!(result.zones.contents(ZoneId::Graveyard(CASTER)).len(), 1);
+        assert!(result.zones.is_empty(ZoneId::Hand(CASTER)));
+        assert_eq!(result.zones.contents(ZoneId::Graveyard(OTHER)).len(), 1);
+        assert!(result.zones.is_empty(ZoneId::Battlefield));
+        let control = trial(true, "IS_CREATURE").resolve(true).unwrap();
+        assert_eq!(control.zones.contents(ZoneId::Battlefield).len(), 1);
+        assert!(trial(true, "IS_LAND").resolve(false).is_err());
     }
 }
