@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! REQ-API-002, REQ-NET-002/003, REQ-NFR-008. Exercise the instrumented CLI binary.
-use fineprint_core::format::{ALL_PRESET_IDS, PRESET_IDS, RULES_BASELINE};
+use fineprint_core::format::{ALL_PRESET_IDS, PRESET_IDS, RULES_BASELINE, preset};
 use fineprint_ingest::{artifact, status::Build};
 use serde_json::json;
 use std::{
@@ -86,7 +86,14 @@ impl Game {
 fn req_api_002_net_002_003_private_terminal_and_replay() {
     let game = Game::setup();
     let modes = game.success(&["--list"], "");
-    assert_eq!(modes.lines().collect::<Vec<_>>(), ALL_PRESET_IDS);
+    assert_eq!(
+        modes.lines().collect::<Vec<_>>(),
+        ALL_PRESET_IDS
+            .iter()
+            .copied()
+            .filter(|id| preset(id).is_some())
+            .collect::<Vec<_>>()
+    );
     // This fixture contains no commanders, and uses the fixed two-seat object IDs.
     for mode in PRESET_IDS {
         for (seat, other, own_id, hidden_id) in [("1", "2", 121, 128), ("2", "1", 128, 121)] {

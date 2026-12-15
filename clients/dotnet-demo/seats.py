@@ -6,9 +6,13 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from mode_matrix import DUELS, exercise
 
 demo = ["dotnet", sys.argv[1]]
-for mode in ("standard", "pioneer", "modern", "legacy", "vintage"):
+for mode in DUELS:
     for seat in (1, 2):
         output = subprocess.run(
             [*demo, "--human", str(seat), "--format", mode],
@@ -25,3 +29,5 @@ for mode in ("standard", "pioneer", "modern", "legacy", "vintage"):
         outcome = json.loads(output[-1].split("> ")[-1])
         assert outcome["result"]["losers"] == [seat] and outcome["decisions"] > 2
         print(mode, me, "private hand, keep and concede passed")
+
+exercise(demo, "dotnet")

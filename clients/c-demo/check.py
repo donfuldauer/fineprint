@@ -8,6 +8,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from mode_matrix import DUELS, exercise
+
 
 def run(exe, *args, commands="", success=True):
     process = subprocess.run(
@@ -20,7 +23,7 @@ def run(exe, *args, commands="", success=True):
 def check_seats(client):
     formats = run(client, "--list")
     assert formats
-    for mode in formats:
+    for mode in DUELS:
         for seat in (1, 2):
             args = [
                 "--random", "--format", mode, "--human", str(seat),
@@ -60,3 +63,5 @@ if __name__ == "__main__":
     check_seats(exe)
     if len(sys.argv) > 2:
         check_game(exe, Path(sys.argv[2]))
+
+    exercise([str(exe)], "c")

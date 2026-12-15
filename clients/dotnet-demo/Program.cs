@@ -87,7 +87,7 @@ try
             if (human)
             {
                 Console.Write($"Pass to seat {Array.IndexOf(players, choice.Chooser) + 1}. Press Enter to view your hand. ");
-                _ = Console.ReadLine() ?? throw new EndOfStreamException();
+                _ = Console.ReadLine() ?? throw new EndOfStreamException("Input closed.");
                 viewer = choice.Chooser;
             }
         }
@@ -143,7 +143,7 @@ static StepResult Ask(IRulesEngine engine, ulong session, PendingChoice choice, 
     while (true)
     {
         Console.Write("Choose number, Enter for default, JSON response, bot, view, or concede > ");
-        var input = Console.ReadLine()?.Trim() ?? throw new EndOfStreamException();
+        var input = Console.ReadLine()?.Trim() ?? throw new EndOfStreamException("Input closed.");
         if (input == "view") { Console.WriteLine(JsonSerializer.Serialize(view, JsonSerializerOptions.Web)); continue; }
         if (input == "concede") return engine.Concede(session, choice.Chooser);
         if (input == "bot") return engine.DemoBotStep(session, seed);

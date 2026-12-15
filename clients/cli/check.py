@@ -8,6 +8,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from mode_matrix import DUELS, exercise
+
 
 def cli(*args, commands=""):
     return subprocess.run(
@@ -17,7 +20,7 @@ def cli(*args, commands=""):
 
 
 def seats():
-    for mode in cli("--list").splitlines():
+    for mode in DUELS:
         for seat, own, other in [(1, 121, 128), (2, 128, 121)]:
             output = cli(
                 "--human", str(seat), "--format", mode,
@@ -43,3 +46,5 @@ if __name__ == "__main__":
         replay = cli("--load", path)
         assert game.splitlines()[-2:] == replay.splitlines()[-2:]
         print(*game.splitlines()[-2:], sep="\n")
+
+    exercise([sys.argv[1]], "rust")

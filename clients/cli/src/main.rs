@@ -287,7 +287,11 @@ fn main() -> Result<()> {
                 return Ok(());
             }
             "--list" => {
-                println!("{}", ALL_PRESET_IDS.join("\n"));
+                for id in ALL_PRESET_IDS {
+                    if preset(id).is_some() {
+                        println!("{id}");
+                    }
+                }
                 return Ok(());
             }
             "--db" | "--decks" | "--seed" | "--format" | "--players" | "--human" | "--save"
