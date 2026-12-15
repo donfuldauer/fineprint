@@ -33,9 +33,20 @@ fn play(
     let face = &mut card.faces[0];
     face.mana_cost = Some(ManaCostDSL::parse("{0}").unwrap());
     let cost = if name == "MONSTROSITY" { "{X}" } else { "{0}" };
-    face.abilities=vec![serde_json::from_value(json!({"kind":"ACTIVATED","abilityId":"probe","cost":[{"cost":"PAY_MANA","mana":cost}],"effect":effect})).unwrap()];
+    face.abilities = vec![
+        serde_json::from_value(json!({
+            "kind":"ACTIVATED","abilityId":"probe",
+            "cost":[{"cost":"PAY_MANA","mana":cost}],"effect":effect
+        }))
+        .unwrap(),
+    ];
 
     if name == "MONSTROSITY" {
+        face.abilities.push(serde_json::from_value(json!({
+            "kind":"TRIGGERED","abilityId":"remember_x",
+            "trigger":{"mode":"EVENT","event":{"kind":"DESIGNATION_GAINED","subject":{"ref":"SELF"},"filters":{"kind":"Monstrous"}}},
+            "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":"X"}]
+        })).unwrap());
         face.card_types = vec!["Artifact".into()];
         face.power = None;
         face.toughness = None;
@@ -97,6 +108,12 @@ fn play(
             | P::ChooseModes { .. }
                 if activated =>
             {
+                if name == "SURVEIL" {
+                    // CR 701.25d, CR 603.3. Neither the trigger nor its effect
+                    // can be visible while the ordering is still pending.
+                    assert_eq!(view.zones.stack.len(), 1);
+                    assert!(view.players.iter().all(|p| p.life == 20));
+                }
                 let opponent = other(SEATS, req.chooser);
                 let redacted = e.get_player_view(s, Viewer::Player(opponent)).unwrap();
                 let who = player_wire(req.chooser);
@@ -297,5 +314,14 @@ fn req_dsl_014_live_monstrosity() {
         let permanent = &state.zones.battlefield[0];
         assert_eq!(permanent.counters.get("+1/+1"), Some(&2), "{permanent:?}");
         assert!(permanent.designations.contains_key("Monstrous"));
+        assert_eq!(
+            state
+                .players
+                .iter()
+                .find(|p| p.player_id == player_wire(active))
+                .unwrap()
+                .life,
+            22
+        );
     }
 }
