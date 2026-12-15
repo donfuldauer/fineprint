@@ -453,6 +453,21 @@ struct Run {
     hash: Digest,
 }
 
+// CR 404.3: even tests focused on a different SBA choice must check the
+// owner of every card before submitting an arrival-order timeout.
+fn assert_graveyard_order(w: &World, req: &PendingChoiceRequest) {
+    assert_eq!(req.choice_type, ChoiceType::OrderCards);
+    assert_eq!(req.reason.cr, "CR 404.3");
+    assert!(!req.hidden);
+    let ChoicePayload::OrderCards { cards, .. } = &req.payload else {
+        panic!("missing graveyard group");
+    };
+    assert!(cards.len() >= 2);
+    for card in cards {
+        assert_eq!(w.zones.object(*card).unwrap().owner, req.chooser);
+    }
+}
+
 /// Runs one pass on a clone of `w` in a choice session, answering `answers` in order.
 fn drive(w: &World, answers: &[u32]) -> Run {
     let mut session = ChoiceSession::start(w.clone(), run_pass).unwrap();
@@ -472,7 +487,7 @@ fn drive(w: &World, answers: &[u32]) -> Run {
             Status::Pending(r) => r.clone(),
         };
         if pending.reason.cr == "CR 404.3" {
-            assert!(matches!(pending.payload, ChoicePayload::OrderCards { .. }));
+            assert_graveyard_order(w, &pending);
             session.submit_default(pending.request_id).unwrap();
             continue;
         }
@@ -2083,7 +2098,7 @@ fn drive_answers(w: &World, answers: &[ChoiceResponse]) -> (Run, Vec<PendingChoi
             Status::Pending(r) => r.clone(),
         };
         if pending.reason.cr == "CR 404.3" {
-            assert!(matches!(pending.payload, ChoicePayload::OrderCards { .. }));
+            assert_graveyard_order(w, &pending);
             session.submit_default(pending.request_id).unwrap();
             continue;
         }
@@ -2371,7 +2386,7 @@ fn sba_704_5j_overlapping_names_keep_a_maximal_set() {
     // CR 404.3: both losers enter the same graveyard.
     let order = session.pending().unwrap();
     assert_eq!(order.chooser, p(1));
-    assert_eq!(order.reason.cr, "CR 404.3");
+    assert_graveyard_order(&w, order);
     session.submit_default(order.request_id).unwrap();
     let Status::Done { state, .. } = session.status() else {
         panic!("not done");
@@ -3478,7 +3493,7 @@ fn property_legend_rule() {
         let mut losers: BTreeSet<ObjectId> = BTreeSet::new();
         while let Some(r) = session.pending().cloned() {
             if r.reason.cr == "CR 404.3" {
-                assert!(matches!(r.payload, ChoicePayload::OrderCards { .. }));
+                assert_graveyard_order(&w, &r);
                 session.submit_default(r.request_id).unwrap();
                 continue;
             }
@@ -4871,7 +4886,7 @@ fn drive_defaults(w: &World) -> (Run, Vec<PendingChoiceRequest>) {
             Status::Pending(r) => r.clone(),
         };
         if pending.reason.cr == "CR 404.3" {
-            assert!(matches!(pending.payload, ChoicePayload::OrderCards { .. }));
+            assert_graveyard_order(w, &pending);
             session.submit_default(pending.request_id).unwrap();
             continue;
         }
