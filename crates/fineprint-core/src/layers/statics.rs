@@ -97,7 +97,16 @@ pub(crate) fn matches(
     ctx: &MatchContext<'_>,
 ) -> bool {
     let id = ctx.candidate;
-    if board
+    let graveyard = matches!(selector,ObjectSelectorAST::Filter(f) if f.zones.as_deref()==Some(&[Zone::Graveyard]));
+    if graveyard {
+        if board
+            .zones
+            .object(id)
+            .is_none_or(|o| o.zone.kind() != ZoneKind::Graveyard)
+        {
+            return false;
+        }
+    } else if board
         .permanents
         .get(id)
         .is_none_or(|p| p.status().phased_out)
@@ -118,7 +127,11 @@ pub(crate) fn matches(
             let Some(p) = &f.predicate else { return true };
             let mut subject = ObjectView::new(
                 id,
-                Zone::Battlefield,
+                if graveyard {
+                    Zone::Graveyard
+                } else {
+                    Zone::Battlefield
+                },
                 record.owner,
                 ctx.candidate_view.characteristics.clone(),
             );
@@ -400,6 +413,31 @@ pub(crate) fn compile(
     }
 }
 
+// CR 613.1f, 611.3a. Bind the characteristic change to a live zone selector
+// so new graveyard objects and control changes are reflected at evaluation.
+fn graveyard_selector(part: &StaticEffect) -> Option<Affected> {
+    let StaticEffect::Rule(rule) = part else {
+        return None;
+    };
+    if !crate::layers::RuleSet::removes_graveyard_abilities(rule) {
+        return None;
+    }
+    let predicate = match rule.params.get("players") {
+        Some(value) => Some(Box::new(PredicateAST::OwnedBy {
+            player: serde_json::from_value(value.clone()).ok()?,
+        })),
+        None => None,
+    };
+    Some(Affected::Selector(ObjectSelectorAST::Filter(
+        fineprint_dsl::expr::SelectorFilter {
+            zones: Some(vec![Zone::Graveyard]),
+            predicate,
+            count: None,
+            ordering: None,
+        },
+    )))
+}
+
 // CR 611.3, 613.6, 613.7a: install each ability as a group with its source's final stamp.
 // Rebuild after SBA batches so departed sources, text changes and counts never go stale.
 pub(crate) fn rebuild(board: &Board<'_>, strict: bool) -> Result<GameState, String> {
@@ -432,7 +470,19 @@ pub(crate) fn rebuild(board: &Board<'_>, strict: bool) -> Result<GameState, Stri
                     continue;
                 };
                 // Non-characteristic effects are compiled by the match host's other passes.
-                if !strict && !a.effects.iter().any(|e| matches!(e, StaticEffect::Char(_))) {
+                let zone_effect = !strict
+                    && a.base.condition.is_none()
+                    && a.base
+                        .functions_in
+                        .as_deref()
+                        .is_none_or(|z| z == [Zone::Battlefield])
+                    && a.effects
+                        .iter()
+                        .any(|part| graveyard_selector(part).is_some());
+                if !strict
+                    && !zone_effect
+                    && !a.effects.iter().any(|e| matches!(e, StaticEffect::Char(_)))
+                {
                     continue;
                 }
                 if a.base.condition.is_some()
@@ -463,6 +513,22 @@ pub(crate) fn rebuild(board: &Board<'_>, strict: bool) -> Result<GameState, Stri
                     .ok_or_else(|| unsupported("unstamped STATIC source"))?;
                 let mut parts = Vec::new();
                 for p in &a.effects {
+                    if zone_effect && let Some(affected) = graveyard_selector(p) {
+                        parts.push((
+                            ContinuousEffect {
+                                source: Some(source),
+                                controller: ctx.controller,
+                                timestamp,
+                                layer: Layer::L6,
+                                is_cda: false,
+                                origin: EffectOrigin::Static { granted_at: None },
+                                affected,
+                                modification: LayerModification::RemoveAllAbilities,
+                            },
+                            Some(GeneratingAbility::new(source, ability.clone())),
+                        ));
+                        continue;
+                    }
                     let StaticEffect::Char(c) = p else {
                         if strict {
                             return Err(unsupported("non-CHAR STATIC effect"));

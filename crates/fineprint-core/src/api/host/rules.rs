@@ -67,13 +67,9 @@ impl World {
 
     pub(super) fn graveyard_abilities_lost(&self, p: PlayerId) -> bool {
         self.live_rules().is_ok_and(|rules| {
-            rules.applying(RuleKind::ZoneRule, p).any(|e| {
-                e.action() == Some("LOSE_ABILITIES")
-                    && e.modification
-                        .params
-                        .get("zone")
-                        .is_some_and(|v| v == "GRAVEYARD")
-            })
+            rules
+                .applying(RuleKind::ZoneRule, p)
+                .any(|e| RuleSet::removes_graveyard_abilities(&e.modification))
         })
     }
 

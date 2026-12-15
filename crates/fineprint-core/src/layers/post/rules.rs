@@ -158,6 +158,16 @@ pub struct RuleSet {
 }
 
 impl RuleSet {
+    /// CR-052. The pass-B action and its static layer-6 projection share a payload.
+    pub(crate) fn removes_graveyard_abilities(rule: &RuleModification) -> bool {
+        rule.kind == RuleKind::ZoneRule
+            && rule
+                .params
+                .get(ACTION)
+                .is_some_and(|v| v == "LOSE_ABILITIES")
+            && rule.params.get("zone").is_some_and(|v| v == "GRAVEYARD")
+    }
+
     /// The entries of `kind`, in application order; empty if none.
     #[must_use]
     pub fn entries(&self, kind: RuleKind) -> &[RuleEntry] {

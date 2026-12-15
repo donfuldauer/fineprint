@@ -74,6 +74,11 @@ impl World {
                     .collect();
             }
         }
+        if let Some(ZoneId::Graveyard(p)) = self.zones.object(id).map(|o| o.zone)
+            && self.graveyard_abilities_lost(p)
+        {
+            return Vec::new();
+        }
         if self.room_half(id, SplitHalf::Left).is_none() {
             return self.face(id).into_iter().collect();
         }

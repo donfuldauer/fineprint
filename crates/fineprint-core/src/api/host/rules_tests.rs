@@ -130,7 +130,11 @@ fn req_dsl_013_loss_immunity_until_source_leaves() {
 
 #[test]
 fn req_dsl_013_graveyard_payment_and_station() {
+    use crate::interp::InterpEnv;
     let (mut w, source) = world(2, 1);
+    w.game
+        .stamp_object(source, crate::layers::StampReason::EntersZone)
+        .unwrap();
     let card = w.zones.object(source).unwrap().card;
     let f = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
     f.card_types = vec!["Creature".into()];
@@ -160,6 +164,14 @@ fn req_dsl_013_graveyard_payment_and_station() {
         vec![json!({"kind":"ALT_COST_GRANT","keyword":"FLASHBACK"})],
     );
     assert!(w.cost_rules(grave, 0).is_empty());
+    assert!(w.active_faces(grave).is_empty());
+    assert!(
+        w.object(grave)
+            .unwrap()
+            .characteristics
+            .abilities
+            .is_empty()
+    );
     assert_eq!(w.station_count(P1, source).unwrap(), 5);
     assert_eq!(w.station_count(P2, source).unwrap(), 2);
     assert!(w.granted_methods(P2, spell).is_empty());
@@ -172,6 +184,8 @@ fn req_dsl_013_graveyard_payment_and_station() {
     assert_eq!(w.station_count(P1, source).unwrap(), 2);
     assert!(w.granted_methods(P1, spell).is_empty());
     assert_eq!(w.cost_rules(grave, 0).len(), 1);
+    assert_eq!(w.active_faces(grave).len(), 1);
+    assert_eq!(w.object(grave).unwrap().characteristics.abilities.len(), 1);
 }
 
 #[test]

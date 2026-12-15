@@ -698,7 +698,8 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/rules.rs", "life_prohibited") => kind == "LifeRule",
         ("api/host/rules.rs", "draw_prohibited") => kind == "DrawRule",
         ("api/host/rules.rs", "loss_immunity") => kind == "WinLoseRule",
-        ("api/host/rules.rs", "graveyard_abilities_lost") => kind == "ZoneRule",
+        ("api/host/rules.rs", "graveyard_abilities_lost")
+        | ("layers/post/rules.rs", "removes_graveyard_abilities") => kind == "ZoneRule",
         ("api/host/rules.rs", "station_count") => kind == "StationSubstitute",
         ("api/host/rules.rs", "granted_methods") => kind == "PaymentMethod",
         ("layers/post/rules.rs", "query") | ("casting/announce.rs", "action_prohibitions") => {
