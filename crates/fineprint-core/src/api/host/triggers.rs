@@ -348,7 +348,8 @@ impl PlacementEnv for World {
         let mut ctx = EvalContext::new(t.controller);
         ctx.source = t.source;
         bind_fields(&mut ctx, &t.bindings);
-        s.map_or_else(Vec::new, |s| self.candidates(&ctx, s))
+        s.filter(|s| s.min <= s.max)
+            .map_or_else(Vec::new, |s| self.candidates(&ctx, s))
     }
     fn is_public_object(&self, id: ObjectId) -> bool {
         self.zones.object(id).is_some_and(|o| {
@@ -1183,6 +1184,38 @@ impl World {
         }
         self.enqueue(waiting, TriggerOrigin::Event);
     }
+    // CR 603.3d, 601.2d. Cap the request before the chooser sees it.
+    // A cap below the minimum makes the slot unfillable in legal_targets.
+    fn cap_trigger_divisions(&self, trigger: &mut PendingTrigger, ability: &TriggeredAbilityAST) {
+        let mut ctx = EvalContext::new(trigger.controller);
+        ctx.source = trigger.source;
+        bind_fields(&mut ctx, &trigger.bindings);
+        let cap = |slots: &mut [fineprint_dsl::ability::TargetSlotAST],
+                   effect: &[fineprint_dsl::effect::Instruction]| {
+            if slots.is_empty() {
+                return;
+            }
+            let script = Script {
+                slots: slots.to_vec(),
+                effect: effect.to_vec(),
+                modes: None,
+            };
+            for (index, total) in script.divisions(self, &ctx) {
+                slots[index].max = slots[index]
+                    .max
+                    .min(u32::try_from(total).unwrap_or(u32::MAX));
+            }
+        };
+        cap(&mut trigger.targets, &ability.effect);
+        if let Some(set) = &mut trigger.modes {
+            for mode in &mut set.modes {
+                if let Some(slots) = &mut mode.targets {
+                    cap(slots, &mode.effect);
+                }
+            }
+        }
+    }
+
     pub(super) fn stack_waiting(
         &mut self,
         apnap: &[PlayerId],
@@ -1210,7 +1243,10 @@ impl World {
         if self.play.waiting.is_empty() && self.play.inherent.is_empty() {
             return Ok(TriggerPlacement::default());
         }
-        let pending = std::mem::take(&mut self.play.waiting);
+        let mut pending = std::mem::take(&mut self.play.waiting);
+        for (trigger, ability) in &mut pending {
+            self.cap_trigger_divisions(trigger, ability);
+        }
         let inherent = std::mem::take(&mut self.play.inherent);
         let placement = place_triggers(
             self,
@@ -1523,5 +1559,105 @@ mod registration_tests {
         assert_eq!(registrations(&w).len(), 1);
         w.permanents.set_face_down(id, true).unwrap();
         assert!(registrations(&w).is_empty());
+    }
+
+    #[test]
+    fn req_event_002_impending_phased_out_skips_end() {
+        let (mut w, id) = world(1, 0);
+        w.begin_turn(P1).unwrap();
+        set_ability(&mut w,id,serde_json::from_value(json!({"kind":"KEYWORD","abilityId":"delayed","keyword":"IMPENDING","params":{"n":2,"cost":[{"cost":"PAY_MANA","mana":"{1}"}]}})).unwrap());
+        let mut history = crate::memory::SpellHistory::default();
+        crate::keywords::record_spell_history(&mut history, Some("IMPENDING"), &[]);
+        let counters = w.cost_entry_counters(id, P1, &history).unwrap();
+        w.cost_entry(id, P1, &history, counters).unwrap();
+        w.permanents.set_phased_out(id, true).unwrap();
+        w.phase_triggers(StepId::End);
+        assert!(w.play.waiting.is_empty());
+        assert!(w.play.cost_layers.contains_key(&id));
+        w.permanents.set_phased_out(id, false).unwrap();
+        w.phase_triggers(StepId::End);
+        assert_eq!(w.play.waiting.len(), 1);
+    }
+
+    #[test]
+    fn req_event_002_merged_components_retain_distinct_bodies() {
+        let (mut w, id) = world(1, 0);
+        let other = w.library(P2)[0];
+        for (object, kind, n) in [(id, "DIES", 1), (other, "ENTERS", 2)] {
+            set_ability(
+                &mut w,
+                object,
+                serde_json::from_value(json!({
+                    "kind":"TRIGGERED","abilityId":"shared",
+                    "trigger":{"mode":"EVENT","event":{"kind":kind,"subject":{"ref":"SELF"}}},
+                    "effect":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":n}}]
+                }))
+                .unwrap(),
+            );
+        }
+        let active = w.face(other).unwrap().abilities[0].clone();
+        let AbilityAST::Triggered(expected) = active else {
+            unreachable!()
+        };
+        w.permanents.get_mut(id).unwrap().components = vec![
+            w.zones.object(id).unwrap().card,
+            w.zones.object(other).unwrap().card,
+        ];
+        w.detect_events(&[
+            TriggerEvent::new(vec![fineprint_dsl::ability::EventKind::Enters])
+                .with_object(None, Some(id)),
+        ])
+        .unwrap();
+        assert_eq!(w.play.waiting.len(), 1);
+        assert_eq!(
+            w.play.waiting[0].0.snapshot.as_ref().unwrap().effect,
+            expected.effect
+        );
+    }
+
+    #[test]
+    fn req_event_002_division_bounds_precede_placement() {
+        use crate::choice::{ChoicePayload, ChoiceSession};
+        for min in [1, 2] {
+            let (mut w, id) = world(1, 0);
+            w.move_card(
+                w.library(P2)[0],
+                ZoneKind::Battlefield,
+                Some(P2),
+                ZoneChangeCause::Other,
+            )
+            .unwrap();
+            set_ability(&mut w,id,serde_json::from_value(json!({
+                "kind":"TRIGGERED","abilityId":"divide",
+                "trigger":{"mode":"EVENT","event":{"kind":"ENTERS","subject":{"ref":"SELF"}}},
+                "targets":[{"slot":0,"min":min,"max":2,"selector":{"zones":["BATTLEFIELD"]}}],
+                "effect":[{"op":"DEAL_DAMAGE","source":{"ref":"SELF"},"recipients":{"ref":"TARGET","slot":0},"amount":{"LITERAL":1},"divided":true}]
+            })).unwrap());
+            w.detect_events(&[
+                TriggerEvent::new(vec![fineprint_dsl::ability::EventKind::Enters])
+                    .with_object(None, Some(id)),
+            ])
+            .unwrap();
+            assert_eq!(w.play.waiting.len(), 1);
+            let session = ChoiceSession::start(w, |w, c| {
+                w.stack_waiting(&[P1, P2], c)?;
+                Ok::<_, Interrupt>(w.play.stack.len())
+            })
+            .unwrap();
+            if min == 1 {
+                let ChoicePayload::ChooseTargets { slots, .. } =
+                    &session.pending().unwrap().payload
+                else {
+                    panic!("target prompt")
+                };
+                assert_eq!((slots[0].min, slots[0].max), (1, 1));
+                assert_eq!(slots[0].legal.len(), 2);
+            } else {
+                assert!(matches!(
+                    session.status(),
+                    crate::choice::Status::Done { output: 0, .. }
+                ));
+            }
+        }
     }
 }
