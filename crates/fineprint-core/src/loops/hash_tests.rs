@@ -530,3 +530,31 @@ fn req_nfr_006_layer_tags_follow_the_layers_table() {
         .collect();
     assert_eq!(tags, (0..=10).collect::<Vec<u8>>());
 }
+
+// REQ-LOOP-001, CR 733.4. A fresh object receives a fresh timestamp and
+// a new effect but occupies the same position relative to the rest of play.
+#[test]
+fn req_loop_001_heartbeat_object_ranks() {
+    let position = |id| {
+        let mut g = game();
+        g.stamp_object(id, StampReason::EntersZone).unwrap();
+        g.stamp_counters(CounterHolder::Object(id), "charge")
+            .unwrap();
+        let mut effect = pump(g.stamp_resolved_effect().unwrap(), 1);
+        effect.source = Some(id);
+        effect.affected = Affected::Objects(BTreeSet::from([id]));
+        g.register_effect(effect, None).unwrap();
+        g
+    };
+    let mut detector = LoopDetector::default();
+    detector.set_objects(vec![o(1)]);
+    assert_eq!(
+        detector.observe(&position(o(1)), &none()).unwrap(),
+        LoopVerdict::Continue
+    );
+    detector.set_objects(vec![o(301)]);
+    assert!(matches!(
+        detector.observe(&position(o(301)), &none()).unwrap(),
+        LoopVerdict::MandatoryLoop(_)
+    ));
+}

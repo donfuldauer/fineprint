@@ -7,6 +7,8 @@ use serde::Deserialize;
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct Initial {
+    repeat: Option<Repeat>,
+    shortcut: Option<Shortcut>,
     damage: BTreeMap<String, i64>,
     deathtouch: Vec<String>,
     empty_draw: Vec<String>,
@@ -62,6 +64,31 @@ pub(super) fn initialize(w: &mut World, value: &Value) -> Result<(), String> {
         .ok_or("expected SETUP")?
         .remove("type");
     let init: Initial = serde_json::from_value(fields).map_err(|e| e.to_string())?;
+    if let Some(repeat) = init.repeat {
+        let source = object(w, &repeat.source)?;
+        if w.permanents.get(source).is_none() || repeat.count == Some(0) || !w.stack_is_empty() {
+            return Err(
+                "repeat requires a battlefield source, positive count and empty stack".into(),
+            );
+        }
+        w.chain = Some(Chain {
+            source,
+            entry: Some(w.ids.issue().map_err(|e| e.to_string())?),
+            remaining: repeat.count,
+            unless: repeat.unless,
+            config: crate::loops::LoopConfig::new(
+                repeat.k_max.unwrap_or(crate::loops::DEFAULT_K_MAX),
+            )
+            .map_err(|e| e.to_string())?,
+        });
+    }
+    if let Some(s) = init.shortcut {
+        let p = player(w, &s.proposer)?;
+        if !(1..=256).contains(&s.passes) || w.game.turn().active_player() != Some(p) {
+            return Err("invalid shortcut proposer or length".into());
+        }
+        w.shortcut = Some((p, s.passes));
+    }
     for (name, amount) in init.damage {
         if amount <= 0 {
             return Err("damage must be positive".into());
@@ -227,6 +254,11 @@ pub(super) fn response(
         return Err(unsupported(format!("answer type {t}")));
     }
     fields.remove("type");
+    if t == "SHORTEN"
+        && let Some(index) = fields.remove("atIndex")
+    {
+        fields.insert("at_index".into(), index);
+    }
     let mut tag = String::new();
     for (i, word) in t.split('_').enumerate() {
         let word = word.to_ascii_lowercase();
@@ -265,4 +297,161 @@ fn compose(
     w.zones = host.components().zones.clone();
     w.permanents = host.components().permanents.clone();
     statics::refresh(w)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Repeat {
+    source: String,
+    count: Option<u64>,
+    #[serde(default)]
+    unless: bool,
+    k_max: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Shortcut {
+    proposer: String,
+    passes: usize,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Chain {
+    pub source: ObjectId,
+    pub entry: Option<ObjectId>,
+    pub remaining: Option<u64>,
+    pub unless: bool,
+    pub config: crate::loops::LoopConfig,
+}
+
+fn request(
+    w: &World,
+    ch: &ChoiceContext<'_>,
+    chooser: PlayerId,
+    payload: ChoicePayload,
+    default_on_timeout: ChoiceResponse,
+    cr: &str,
+) -> PendingChoiceRequest {
+    use crate::choice::{ChoiceReason, ValidatorContract, ValidatorRule};
+    PendingChoiceRequest {
+        chooser,
+        request_id: ch.next_request_id(),
+        choice_type: default_on_timeout.choice_type(),
+        reason: ChoiceReason {
+            cr: cr.into(),
+            source: w.chain.as_ref().map(|c| c.source),
+        },
+        min: 1,
+        max: 1,
+        hidden: false,
+        reveal_to: w.game.turn_order().to_vec(),
+        default_on_timeout,
+        options: ChoiceOptions::Validator(ValidatorContract {
+            min: 1,
+            max: 1,
+            rule: ValidatorRule::Payload,
+        }),
+        payload,
+    }
+}
+
+// CR 733.6. The abstract ability reinstalls itself unless its controller
+// takes the alternative. Each installation gets a fresh stack-object id.
+pub(super) fn resolve_chain(w: &mut World, ch: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+    let c = w
+        .chain
+        .as_ref()
+        .ok_or_else(|| interrupt("missing chain".into()))?;
+    let player = w
+        .permanents
+        .get(c.source)
+        .map(|p| p.controller())
+        .ok_or_else(|| interrupt("missing source".into()))?;
+    let broken = c.unless
+        && ch.ask_related(
+            request(
+                w,
+                ch,
+                player,
+                ChoicePayload::ChooseOptionalTrigger {
+                    description: "Break chain".into(),
+                },
+                ChoiceResponse::No,
+                "CR 733.6",
+            ),
+            true,
+        )? == ChoiceResponse::Yes;
+    let c = w
+        .chain
+        .as_mut()
+        .ok_or_else(|| interrupt("missing chain".into()))?;
+    c.remaining = c.remaining.map(|n| n.saturating_sub(1));
+    if broken || c.remaining == Some(0) {
+        c.entry = None;
+        w.journal.push(ObservedEvent {
+            event_type: "CHAIN_COMPLETE".into(),
+            fields: BTreeMap::new(),
+        });
+    } else {
+        c.entry = Some(w.ids.issue().map_err(|e| interrupt(e.to_string()))?);
+    }
+    Ok(())
+}
+
+// CR 733.2b. Expand only the agreed prefix through the ordinary priority driver.
+pub(super) fn negotiate(
+    w: &mut World,
+    p: PlayerId,
+    n: usize,
+    ch: &mut ChoiceContext<'_>,
+) -> Result<(), Interrupt> {
+    use crate::loops::{
+        ShortcutItem, ShortcutResponse, ShortcutRound, ShortcutStep, propose_shortcut,
+    };
+    let mut order = w.game.turn_order().to_vec();
+    let seat = order
+        .iter()
+        .position(|&x| x == p)
+        .ok_or_else(|| interrupt("invalid proposer".into()))?;
+    order.rotate_left(seat);
+    let steps = order
+        .iter()
+        .copied()
+        .cycle()
+        .take(n)
+        .map(|player| {
+            ShortcutItem::Step(ShortcutStep {
+                player,
+                choice: "PASS_PRIORITY".into(),
+            })
+        })
+        .collect();
+    let err = |e: crate::loops::ShortcutError| interrupt(e.to_string());
+    let prop = propose_shortcut(p, steps, None).map_err(err)?;
+    let mut round = ShortcutRound::new(prop, order).map_err(err)?;
+    while let Some(player) = round.next_responder() {
+        let mut payload = round.proposal().to_payload(256).map_err(err)?;
+        if let ChoicePayload::ShortcutResponse { sequence } = &mut payload {
+            sequence.truncate(usize::try_from(round.current_end()).unwrap_or(n));
+        }
+        let response = ch.ask(request(
+            w,
+            ch,
+            player,
+            payload,
+            ChoiceResponse::Shorten { at_index: 0 },
+            "CR 733.2b",
+        ))?;
+        let answer = ShortcutResponse::try_from(&response).map_err(err)?;
+        round.respond(player, answer).map_err(err)?;
+    }
+    ch.shortcut_passes = round.current_end();
+    if ch.shortcut_passes < round.proposal().total_len() {
+        w.journal.push(ObservedEvent {
+            event_type: "SHORTCUT_SHORTENED".into(),
+            fields: BTreeMap::from([("passes".into(), json!(ch.shortcut_passes))]),
+        });
+    }
+    Ok(())
 }

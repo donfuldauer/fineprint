@@ -472,7 +472,7 @@ impl Session {
                             .skip(skip),
                     );
                     skip = 0;
-                    if state.game_over.is_some() {
+                    if state.game_over.is_some() || state.play.loop_paused {
                         self.live = state;
                         self.chunk = None;
                         return Ok(markers);

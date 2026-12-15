@@ -29,6 +29,7 @@ use fineprint_dsl::vocab::RulesVocabulary;
 
 mod combat;
 mod layouts;
+mod loop_state;
 pub(crate) use layouts::room_base;
 #[path = "../turn/control_host.rs"]
 mod control_host;
@@ -554,6 +555,44 @@ fn idle_sba() -> SbaOutcome {
 }
 
 impl HeartbeatHost for World {
+    fn loop_config(&self) -> Option<crate::loops::LoopConfig> {
+        if self.game_over.is_some() || self.play.loop_paused {
+            None
+        } else {
+            Some(Default::default())
+        }
+    }
+    fn loop_objects(&self) -> Vec<ObjectId> {
+        self.position_order()
+            .into_iter()
+            .flat_map(|zone| self.zones.contents(zone))
+            .chain(self.play.stack.iter().map(|e| e.id))
+            .collect()
+    }
+    fn loop_components(&self) -> crate::loops::LoopComponents {
+        self.loop_position()
+    }
+    fn loop_halt(&mut self, verdict: crate::loops::LoopVerdict) {
+        use crate::loops::LoopVerdict;
+        match verdict {
+            LoopVerdict::Continue => (),
+            // CR 104.4b. No player loses because of a mandatory loop.
+            LoopVerdict::MandatoryLoop(_) => {
+                self.game_over = Some(GameOver {
+                    winners: Vec::new(),
+                    losers: Vec::new(),
+                    reason: GameOverReason::Draw,
+                })
+            }
+            LoopVerdict::StepBudgetExceeded(fault) => {
+                self.play.loop_paused = true;
+                self.publish(crate::view::OmniscientEvent::EngineFault {
+                    kind: fault.kind,
+                    details: fault.details,
+                });
+            }
+        }
+    }
     fn before_decision(&mut self, request: u64) {
         self.restore_edit(request);
     }
@@ -573,7 +612,7 @@ impl HeartbeatHost for World {
     /// CR 800.4 (a player who left the game is skipped): once the game is over, every player
     /// counts as having left it.
     fn has_left_game(&self, player: PlayerId) -> bool {
-        self.game_over.is_some() || self.has_lost(player)
+        self.play.loop_paused || self.game_over.is_some() || self.has_lost(player)
     }
 
     /// One real state-based-action pass through [`sba_pass_post_batch`], then the game-end

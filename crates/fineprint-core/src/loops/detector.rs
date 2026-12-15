@@ -10,12 +10,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_base::hash::{ComponentPath, Digest, MerkleTree};
 
-use super::hash::{leaves, put};
+use super::hash::{put, ranked_leaves};
 use super::types::{
     AnswerRelation, ChoiceAnswer, ChoiceClass, EngineFault, LoopComponents, LoopConfig, LoopDraw,
     LoopError, LoopVerdict,
 };
 use crate::state::GameState;
+use fineprint_base::ids::ObjectId;
 
 /// Detects mandatory loops while the engine advances with no choice pending (CR 104.4b,
 /// CR 733.4), classifies choices that cannot break a loop (CR 733.5, CR 733.6) and enforces the
@@ -30,8 +31,8 @@ pub struct LoopDetector {
     paths: BTreeSet<ComponentPath>,
     /// The hashes of the current window, each with the step index where it was first recorded.
     visited: BTreeMap<Digest, u64>,
-    /// The number of steps recorded in the current window.
     steps: u64,
+    objects: BTreeMap<ObjectId, ObjectId>,
 }
 
 impl Default for LoopDetector {
@@ -51,6 +52,7 @@ impl LoopDetector {
             paths: BTreeSet::new(),
             visited: BTreeMap::new(),
             steps: 0,
+            objects: BTreeMap::new(),
         }
     }
 
@@ -62,6 +64,14 @@ impl LoopDetector {
 
     /// Removes the leaf at `path` and every ancestor the removal leaves empty, so the tree
     /// stays equal to one built from scratch (which has no empty internal nodes).
+    pub(crate) fn set_objects(&mut self, objects: Vec<ObjectId>) {
+        self.objects.clear();
+        for id in objects {
+            let rank = ObjectId::new(self.objects.len() as u64 + 1);
+            self.objects.entry(id).or_insert(rank);
+        }
+    }
+
     fn remove_leaf(&mut self, path: &ComponentPath) {
         self.tree.remove(path);
         let labels = path.labels();
@@ -89,7 +99,7 @@ impl LoopDetector {
         game: &GameState,
         components: &LoopComponents,
     ) -> Result<Digest, LoopError> {
-        let next = leaves(game, components)?;
+        let next = ranked_leaves(game, components, &self.objects)?;
         let gone: Vec<ComponentPath> = self
             .paths
             .iter()
@@ -202,8 +212,28 @@ impl LoopDetector {
         }
     }
 
-    /// The number of steps recorded in the current window.
+    pub(crate) fn record_continuation(&mut self, relation: AnswerRelation) {
+        // Passing or declining an alternative leaves the observed position
+        // unchanged. Resolution is a separate transition checked by observe.
+        let position = self.tree.root_digest();
+        let answers = [
+            ChoiceAnswer {
+                resulting_hash: position,
+                relation: AnswerRelation::CalledForByLoop,
+            },
+            ChoiceAnswer {
+                resulting_hash: position,
+                relation,
+            },
+        ];
+        let _ = self.choice_answered(
+            &answers,
+            usize::from(relation != AnswerRelation::CalledForByLoop),
+        );
+    }
+
     #[must_use]
+    /// Number of observations in the active window.
     pub fn steps(&self) -> u64 {
         self.steps
     }
