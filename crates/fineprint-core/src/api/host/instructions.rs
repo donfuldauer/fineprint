@@ -17,7 +17,7 @@ use fineprint_dsl::effect::{DurationAST, Instruction, TapAction};
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Hooks {
-    current: Option<EvalContext>,
+    pub(super) current: Option<EvalContext>,
     pub(super) token_id: Option<String>,
     shields: Vec<(EffectId, ExpiryHook)>,
     pub(super) continuous: Vec<(EffectId, ExpiryHook)>,
@@ -35,7 +35,23 @@ pub(super) fn supported(i: &Instruction) -> bool {
     }
     matches!(
         i,
-        Draw { .. }
+        Transform { .. }
+            | Convert { .. }
+            | TurnFaceUp { .. }
+            | TurnFaceDown { .. }
+            | PhaseOut { .. }
+            | GainControl { .. }
+            | ExchangeControl { .. }
+            | Meld { .. }
+            | MutateMerge { .. }
+            | Manifest { .. }
+            | Cloak { .. }
+            | Explore { .. }
+            | Connive { .. }
+            | Discover { .. }
+            | Blight { .. }
+            | Waterbend { .. }
+            | Draw { .. }
             | Attach { .. }
             | Goad { .. }
             | CreateContinuousEffect { .. }
@@ -88,6 +104,22 @@ impl World {
             self.play.hooks.current = Some(ctx.clone());
         }
         match i {
+            Transform { .. }
+            | Convert { .. }
+            | TurnFaceUp { .. }
+            | TurnFaceDown { .. }
+            | PhaseOut { .. }
+            | GainControl { .. }
+            | ExchangeControl { .. }
+            | Meld { .. }
+            | MutateMerge { .. }
+            | Manifest { .. }
+            | Cloak { .. }
+            | Explore { .. }
+            | Connive { .. }
+            | Discover { .. }
+            | Blight { .. }
+            | Waterbend { .. } => crate::effects::execute_state_instruction(self, choices, ctx, i)?,
             NativeEffect(ast) => {
                 let report = crate::native::NativeRegistry::builtin().invoke(
                     self,
@@ -346,7 +378,7 @@ impl World {
         }
         Ok(ids)
     }
-    fn legal_attachment(&self, id: ObjectId, target: ObjectId) -> bool {
+    pub(super) fn legal_attachment(&self, id: ObjectId, target: ObjectId) -> bool {
         let host = AttachTarget::Permanent(target);
         if id == target || self.permanents.attached_to(id) == Some(host) {
             return false;

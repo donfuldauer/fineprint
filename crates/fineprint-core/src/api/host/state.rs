@@ -1,0 +1,404 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Live permanent and player state instructions (REQ-DSL-010, REQ-OBJ-002).
+use super::*;
+use crate::effects::{DoubleFaced, EffectHost, KeywordAction, StateHost};
+use crate::interp::{EvalContext, InterpEnv};
+use crate::state::DesignationValue;
+use crate::triggers::TriggerEvent;
+use fineprint_dsl::ability::{CostAST, EventKind};
+use fineprint_dsl::card::LayoutBehavior;
+use fineprint_dsl::effect::DurationAST;
+use fineprint_dsl::mana::{ManaCostDSL, ManaSymbol};
+use std::collections::BTreeSet;
+
+fn err(e: impl std::fmt::Debug) -> ChoiceError {
+    ChoiceError::Procedure(format!("state change: {e:?}"))
+}
+
+impl World {
+    fn parts(&self, id: ObjectId) -> Vec<CardId> {
+        let Some(record) = self.zones.object(id) else {
+            return vec![];
+        };
+        self.permanents
+            .get(id)
+            .filter(|p| !p.components.is_empty())
+            .map_or_else(|| vec![record.card], |p| p.components.clone())
+    }
+
+    fn changed(&mut self, kind: EventKind, id: ObjectId) -> Result<(), ChoiceError> {
+        self.detect_events(&[TriggerEvent::new(vec![kind]).with_object(Some(id), Some(id))])
+            .map_err(err)
+    }
+
+    // CR 613.1b. Control of the group changes simultaneously.
+    fn change_controllers(
+        &mut self,
+        changes: &[(ObjectId, PlayerId)],
+        _duration: &DurationAST,
+        _source: Option<ObjectId>,
+    ) -> Result<(), ChoiceError> {
+        for &(id, p) in changes {
+            self.permanents
+                .set_controller(id, p, self.game.turn().turn_number())
+                .map_err(err)?;
+            self.zones.set_controller(id, p).map_err(err)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn merge_spell(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        spell: ObjectId,
+        target: ObjectId,
+    ) -> Result<(), Interrupt> {
+        use crate::choice::*;
+        let p = self
+            .zones
+            .object(spell)
+            .and_then(|o| o.rules_controller())
+            .ok_or_else(|| failure("missing merge spell".into()))?;
+        let request = PendingChoiceRequest {
+            request_id: c.next_request_id(),
+            chooser: p,
+            choice_type: ChoiceType::ChooseOptionalTrigger,
+            reason: ChoiceReason {
+                cr: "CR 702.140c".into(),
+                source: Some(spell),
+            },
+            min: 1,
+            max: 1,
+            hidden: false,
+            reveal_to: vec![],
+            default_on_timeout: ChoiceResponse::No,
+            options: ChoiceOptions::Validator(ValidatorContract {
+                min: 1,
+                max: 1,
+                rule: ValidatorRule::Payload,
+            }),
+            payload: ChoicePayload::ChooseOptionalTrigger {
+                description: "Put the mutating spell on top?".into(),
+            },
+        };
+        let answer = c.ask(request.clone())?;
+        request.validate(&answer).map_err(failure)?;
+        self.merge(spell, target, answer == ChoiceResponse::Yes)?;
+        self.note_keyword_action(KeywordAction::Mutated { object: target })?;
+        Ok(())
+    }
+}
+
+impl StateHost for World {
+    fn is_phased_out(&self, id: ObjectId) -> bool {
+        self.permanents
+            .get(id)
+            .is_some_and(|p| p.status().phased_out)
+    }
+    fn double_faced(&self, id: ObjectId) -> Option<DoubleFaced> {
+        let permanent = self.permanents.get(id)?;
+        let mut other = false;
+        let mut found = false;
+        for card in self.parts(id) {
+            let d = self.defs.get(&card)?;
+            if matches!(
+                d.layout,
+                LayoutBehavior::DfcNonmodal | LayoutBehavior::DfcToken
+            ) {
+                let face = d.faces.get(usize::from(!permanent.transformed))?;
+                found = true;
+                other |= play::has_type(face, "Instant") || play::has_type(face, "Sorcery");
+            }
+        }
+        found.then_some(DoubleFaced {
+            other_face_is_instant_or_sorcery: other,
+        })
+    }
+    fn flip_blocked_by_once_rule(&self, id: ObjectId, ctx: &EvalContext) -> bool {
+        ctx.source == Some(id)
+            && self.play.stack.last().is_some_and(|e| {
+                self.play
+                    .flip_snapshot
+                    .get(&e.id)
+                    .is_some_and(|n| *n != self.play.flips.get(&id).copied().unwrap_or(0))
+            })
+    }
+    fn flip_face(&mut self, id: ObjectId, convert: bool) -> Result<(), ChoiceError> {
+        let p = self.permanents.get_mut(id).map_err(err)?;
+        p.transformed = !p.transformed;
+        self.game
+            .stamp_object(id, crate::layers::StampReason::TransformedOrConverted)
+            .map_err(err)?;
+        *self.play.flips.entry(id).or_default() += 1;
+        self.changed(
+            if convert {
+                EventKind::Converted
+            } else {
+                EventKind::Transformed
+            },
+            id,
+        )
+    }
+    fn cannot_turn_face_down(&self, id: ObjectId) -> bool {
+        self.parts(id).iter().any(|c| {
+            self.defs.get(c).is_some_and(|d| {
+                matches!(
+                    d.layout,
+                    LayoutBehavior::DfcNonmodal
+                        | LayoutBehavior::DfcModal
+                        | LayoutBehavior::DfcToken
+                        | LayoutBehavior::Meld
+                )
+            })
+        })
+    }
+    fn face_down_is_instant_or_sorcery(&self, id: ObjectId) -> bool {
+        self.parts(id).iter().any(|c| {
+            self.defs
+                .get(c)
+                .and_then(|d| d.faces.first())
+                .is_some_and(|face| {
+                    play::has_type(face, "Instant") || play::has_type(face, "Sorcery")
+                })
+        })
+    }
+    fn set_face_down_profile(&mut self, id: ObjectId, profile: &str) -> Result<(), ChoiceError> {
+        self.permanents
+            .set_designation(
+                id,
+                "faceDownProfile",
+                DesignationValue::Text(profile.into()),
+            )
+            .map_err(err)
+    }
+    fn attachments_of(&self, id: ObjectId) -> Vec<ObjectId> {
+        self.permanents.attachments_of(AttachTarget::Permanent(id))
+    }
+    fn can_attach(&self, id: ObjectId, target: ObjectId) -> bool {
+        self.legal_attachment(id, target)
+    }
+    fn phase_out(&mut self, id: ObjectId, indirect: bool) -> Result<(), ChoiceError> {
+        self.permanents.remove_from_combat(id).map_err(err)?;
+        self.permanents.set_phased_out(id, true).map_err(err)?;
+        if indirect {
+            self.permanents
+                .set_designation(id, "indirectPhasing", DesignationValue::Flag)
+                .map_err(err)?;
+        }
+        self.changed(EventKind::PhasedOut, id)
+    }
+    fn change_control(
+        &mut self,
+        changes: &[(ObjectId, PlayerId)],
+        duration: &DurationAST,
+        source: Option<ObjectId>,
+    ) -> Result<(), ChoiceError> {
+        self.change_controllers(changes, duration, source)?;
+        let events = changes
+            .iter()
+            .map(|&(id, p)| {
+                TriggerEvent::new(vec![EventKind::ControlChanged])
+                    .with_object(Some(id), Some(id))
+                    .with_player(p)
+            })
+            .collect::<Vec<_>>();
+        self.detect_events(&events).map_err(err)
+    }
+    fn goaded_by(&self, id: ObjectId) -> BTreeSet<PlayerId> {
+        crate::combat::AttackHost::goaded_by(self, id)
+    }
+    fn goad(&mut self, id: ObjectId, by: PlayerId) -> Result<(), ChoiceError> {
+        self.permanents
+            .set_designation(
+                id,
+                &format!("goadedBy:{}", by.get()),
+                DesignationValue::Flag,
+            )
+            .map_err(err)
+    }
+    fn can_meld(&self, a: ObjectId, b: ObjectId) -> bool {
+        let Some((x, y)) = self.zones.object(a).zip(self.zones.object(b)) else {
+            return false;
+        };
+        x.owner == y.owner
+            && self
+                .defs
+                .get(&x.card)
+                .zip(self.defs.get(&y.card))
+                .is_some_and(|(f, s)| crate::layouts::MeldedPair::new(f, s).is_ok())
+    }
+    fn meld(&mut self, first: ObjectId, second: ObjectId) -> Result<ObjectId, ChoiceError> {
+        let owner = self
+            .zones
+            .object(first)
+            .ok_or_else(|| err("missing meld card"))?
+            .owner;
+        let mut ids = [first, second];
+        for id in &mut ids {
+            if self.permanents.get(*id).is_none() {
+                *id = self
+                    .move_card(
+                        *id,
+                        ZoneKind::Battlefield,
+                        Some(owner),
+                        crate::events::ZoneChangeCause::Other,
+                    )
+                    .map_err(err)?;
+            }
+        }
+        self.edit_components(&crate::sandbox::SandboxCommand::MutatePermanent {
+            object: ids[0],
+            mutations: vec![crate::sandbox::PermanentMutation::Meld { partner: ids[1] }],
+        })
+        .map_err(err)?;
+        Ok(ids[0])
+    }
+    fn merge(
+        &mut self,
+        spell: ObjectId,
+        onto: ObjectId,
+        on_top: bool,
+    ) -> Result<ObjectId, ChoiceError> {
+        let card = self
+            .zones
+            .object(spell)
+            .ok_or_else(|| err("missing merge card"))?
+            .card;
+        let mut parts = self.parts(onto);
+        if on_top {
+            parts.insert(0, card)
+        } else {
+            parts.push(card)
+        }
+        if self.permanents.get(spell).is_some() {
+            self.permanents.leave(spell).map_err(err)?;
+        }
+        self.zones.fold_component(spell).map_err(err)?;
+        let p = self.permanents.get_mut(onto).map_err(err)?;
+        p.components = parts;
+        p.sync_top_face();
+        self.pop_entry(spell);
+        Ok(onto)
+    }
+    fn note_keyword_action(&mut self, action: KeywordAction) -> Result<(), ChoiceError> {
+        let event = match action {
+            KeywordAction::Explored { object, controller } => {
+                TriggerEvent::new(vec![EventKind::Explore])
+                    .with_player(controller)
+                    .with_object(Some(object), Some(object))
+            }
+            KeywordAction::Blighted { player, creature } => {
+                TriggerEvent::new(vec![EventKind::Blight])
+                    .with_player(player)
+                    .with_object(creature, creature)
+            }
+            KeywordAction::Waterbended { player } => {
+                TriggerEvent::new(vec![EventKind::Waterbend]).with_player(player)
+            }
+            _ => return Ok(()),
+        };
+        self.detect_events(&[event]).map_err(err)
+    }
+    fn generic_mana_in(&self, cost: &[CostAST]) -> u32 {
+        cost.iter()
+            .filter_map(|n| {
+                if let CostAST::PayMana { mana } = n {
+                    Some(mana.symbols())
+                } else {
+                    None
+                }
+            })
+            .flatten()
+            .filter_map(|s| {
+                if let ManaSymbol::Generic(n) = s {
+                    Some(*n)
+                } else {
+                    None
+                }
+            })
+            .fold(0, u32::saturating_add)
+    }
+    fn pay_cost_reduced(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        payer: PlayerId,
+        cost: &[CostAST],
+        mut tapped: u32,
+    ) -> Result<bool, Interrupt> {
+        let mut items = cost.to_vec();
+        for n in &mut items {
+            if let CostAST::PayMana { mana } = n {
+                let mut symbols = mana.symbols().to_vec();
+                for s in &mut symbols {
+                    if let ManaSymbol::Generic(n) = s {
+                        let count = tapped.min(*n);
+                        *n -= count;
+                        tapped -= count;
+                    }
+                }
+                *mana = ManaCostDSL::new(symbols).map_err(|e| failure(format!("mana: {e:?}")))?;
+            }
+        }
+        self.pay_unless_cost(
+            c,
+            payer,
+            &items,
+            self.play.hooks.current.as_ref().and_then(|ctx| ctx.source),
+        )
+    }
+    fn cast_free(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        card: ObjectId,
+        limit: i64,
+    ) -> Result<bool, Interrupt> {
+        use crate::choice::*;
+        if !self.object(card).is_some_and(|o| o.mana_value <= limit)
+            || !self
+                .face(card)
+                .is_some_and(|f| !play::has_type(f, "Land") && self.spell_supported(p, card, f))
+        {
+            return Ok(false);
+        }
+        let action = ChoiceResponse::InitiateCast {
+            object: card,
+            face_index: 0,
+            cast_mode: "DISCOVER".into(),
+        };
+        let request = PendingChoiceRequest {
+            request_id: c.next_request_id(),
+            chooser: p,
+            choice_type: ChoiceType::PriorityAction,
+            reason: ChoiceReason {
+                cr: "CR 701.57a".into(),
+                source: Some(card),
+            },
+            min: 1,
+            max: 1,
+            hidden: false,
+            reveal_to: vec![],
+            default_on_timeout: ChoiceResponse::PassPriority,
+            options: ChoiceOptions::Validator(ValidatorContract {
+                min: 1,
+                max: 1,
+                rule: ValidatorRule::Payload,
+            }),
+            payload: ChoicePayload::PriorityAction {
+                actions: vec![action.clone()],
+                can_pass: true,
+                can_propose_shortcut: false,
+            },
+        };
+        let response = c.ask(request.clone())?;
+        request.validate(&response).map_err(failure)?;
+        if response != action {
+            return Ok(false);
+        }
+        self.perform(p, &response, c)?;
+        Ok(!self.play.reversed)
+    }
+}
