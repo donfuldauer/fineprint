@@ -811,7 +811,6 @@ fn run_untap<H: TurnHost + ?Sized>(
     host.check_day_night(state.previous_active)?;
     // CR 502.3: third, the active player determines which permanents untap, then untaps them
     // all simultaneously.
-    host.before_decision(choices.next_request_id().get());
     let options = host.untap_options(active);
     if options.choosable.is_empty() {
         // No decision: the host's forced list, as given; nothing to untap, no call
@@ -821,6 +820,7 @@ fn run_untap<H: TurnHost + ?Sized>(
         }
         return host.untap(active, &options.forced, choices);
     }
+    host.before_decision(choices.next_request_id().get());
     let chosen = ask_untap_set(active, &options.choosable, choices)?;
     let mut untapping = options.forced;
     untapping.extend(chosen);
@@ -907,7 +907,6 @@ fn cleanup_discard<H: TurnHost + ?Sized>(
     let Some(max_size) = host.max_hand_size(active) else {
         return Ok(());
     };
-    host.before_decision(choices.next_request_id().get());
     let mut hand = host.hand(active);
     hand.sort_unstable();
     hand.dedup();
@@ -915,6 +914,7 @@ fn cleanup_discard<H: TurnHost + ?Sized>(
     if size <= max_size {
         return Ok(());
     }
+    host.before_decision(choices.next_request_id().get());
     let excess = size - max_size;
     let k = usize::try_from(excess).unwrap_or(usize::MAX);
     let request = PendingChoiceRequest {

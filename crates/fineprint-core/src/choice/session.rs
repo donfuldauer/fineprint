@@ -56,7 +56,7 @@ pub struct ChoiceContext<'a> {
     suspended: Option<Digest>,
     /// A protocol misuse seen in this run (reported even if the procedure swallows it).
     misuse: Option<ChoiceError>,
-    /// Test hook (F95): answer every unrecorded ask with its `default_on_timeout` instead of
+    /// Sandbox settlement and test hook (F95): answer every unrecorded ask with its `default_on_timeout` instead of
     /// suspending, so a unit test can drive a long procedure in one run.
     auto_default: bool,
 }
@@ -73,7 +73,7 @@ impl<'a> ChoiceContext<'a> {
         }
     }
 
-    /// Test hook (F95): a context with no recorded answers that answers every ask with the
+    /// Sandbox settlement and test hook (F95): a context with no recorded answers that answers every ask with the
     /// request's `default_on_timeout` instead of suspending. Asks are checked exactly as on the
     /// live path (id, well-formedness, valid default); nothing is recorded. Not part of any
     /// session: [`ChoiceSession`] never builds one.

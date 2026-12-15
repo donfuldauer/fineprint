@@ -146,6 +146,9 @@ impl CanonicalEncode for CombatState {
 /// The non-characteristic state of one permanent (REQ-ZONE-001 item 3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Permanent {
+    pub(crate) transformed: bool,
+    pub(crate) melded: bool,
+    pub(crate) components: Vec<fineprint_base::ids::CardId>,
     pub(super) id: ObjectId,
     pub(super) controller: PlayerId,
     pub(super) status: Status,
@@ -160,6 +163,9 @@ impl Permanent {
     /// controlled by `controller` since `turn` (CR 110.2, CR 110.5b).
     pub(super) fn new(id: ObjectId, controller: PlayerId, turn: u64) -> Permanent {
         Permanent {
+            transformed: false,
+            melded: false,
+            components: Vec::new(),
             id,
             controller,
             status: Status::default(),
@@ -241,5 +247,10 @@ impl CanonicalEncode for Permanent {
         self.controlled_since.encode_canonical(out);
         self.attached_to.encode_canonical(out);
         self.combat.encode_canonical(out);
+        if self.transformed || !self.components.is_empty() {
+            self.transformed.encode_canonical(out);
+            self.melded.encode_canonical(out);
+            self.components.encode_canonical(out);
+        }
     }
 }

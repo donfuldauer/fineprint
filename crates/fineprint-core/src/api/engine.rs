@@ -74,7 +74,7 @@ const NOT_IMPLEMENTED: [&str; 6] = [
 /// The public engine API (REQ-API-002, SRS 13.2), a synchronous state-transition library
 /// (REQ-API-001): no I/O, no clock, no environment access. Every call is a deterministic
 /// function of the engine's state and its arguments (R3); a call that returns an error changes
-/// nothing.
+/// nothing except for the sticky marker on attempted sandbox commands.
 pub trait IRulesEngine {
     /// `getEngineInfo`: the engine version, rules baseline, DSL schema version, PRNG algorithm,
     /// extensions, and rules parity and card coverage reported separately (REQ-ARCH-000).
@@ -460,8 +460,13 @@ impl Session {
     /// The state version (REQ-NET-001): the accepted answers, plus 1 once a concession or a
     /// timeout loss ended the game. Every state-changing call raises it.
     fn state_version(&self) -> u64 {
-        let answers = u64::try_from(self.answers.len().saturating_add(self.shortcuts.len()).saturating_add(self.edits.len()))
-            .unwrap_or(u64::MAX);
+        let answers = u64::try_from(
+            self.answers
+                .len()
+                .saturating_add(self.shortcuts.len())
+                .saturating_add(self.edits.len()),
+        )
+        .unwrap_or(u64::MAX);
         answers.saturating_add(u64::from(self.terminal.is_some()))
     }
 

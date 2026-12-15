@@ -15,9 +15,7 @@
 //!
 //! The host holds no replacement-effect registry, so `bypass_replacements` has nothing to bypass
 //! here; injected nodes are validated against the DSL schema and stored in order
-//! ([`StateSandboxHost::injected`]) for the facade follow-up to register. `SetTransformed`,
-//! `Meld` and `Merge` have no representation in these components and are
-//! [`SandboxError::Unsupported`].
+//! ([`StateSandboxHost::injected`]) for registration by the match host.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -726,15 +724,15 @@ impl StateSandboxHost {
                     .set_controller(id, *player, turn)
                     .map_err(rejected)
             }
-            PermanentMutation::SetTransformed(_) => Err(SandboxError::Unsupported(
-                "SetTransformed: the components hold no transformed/converted state".to_owned(),
-            )),
-            PermanentMutation::Meld { .. } => Err(SandboxError::Unsupported(
-                "Meld: the components hold no melded permanents".to_owned(),
-            )),
-            PermanentMutation::Merge { .. } => Err(SandboxError::Unsupported(
-                "Merge: the components hold no merged permanents".to_owned(),
-            )),
+            PermanentMutation::SetTransformed(back) => {
+                self.permanents_mut()
+                    .get_mut(id)
+                    .map_err(rejected)?
+                    .transformed = *back;
+                Ok(())
+            }
+            PermanentMutation::Meld { partner } => self.combine(id, *partner, true, true),
+            PermanentMutation::Merge { onto, under } => self.combine(*onto, id, *under, false),
             PermanentMutation::SetMemoryChoice { key, value } => {
                 check_key(key)?;
                 self.state
@@ -828,6 +826,50 @@ impl StateSandboxHost {
         if clear_combat {
             c.permanents.clear_all_combat();
         }
+        Ok(())
+    }
+
+    fn combine(
+        &mut self,
+        host: ObjectId,
+        part: ObjectId,
+        under: bool,
+        meld: bool,
+    ) -> Result<(), SandboxError> {
+        let c = &mut self.state.components;
+        let cards = |id| {
+            let p = c
+                .permanents
+                .get(id)
+                .ok_or_else(|| rejected("missing component permanent"))?;
+            let obj = c
+                .zones
+                .object(id)
+                .ok_or_else(|| rejected("missing component card"))?;
+            if p.melded || (meld && !p.components.is_empty()) {
+                return Err(rejected("invalid composite"));
+            }
+            let ids = if p.components.is_empty() {
+                vec![obj.card]
+            } else {
+                p.components.clone()
+            };
+            Ok((obj.owner, ids))
+        };
+        let (owner, mut first) = cards(host)?;
+        let (other, mut second) = cards(part)?;
+        if host == part || owner != other {
+            return Err(rejected("components must be distinct and share an owner"));
+        }
+        if !under {
+            std::mem::swap(&mut first, &mut second)
+        }
+        first.extend(second);
+        c.permanents.leave(part).map_err(rejected)?;
+        c.zones.cease_to_exist(part).map_err(rejected)?;
+        let p = c.permanents.get_mut(host).map_err(rejected)?;
+        p.melded = meld;
+        p.components = first;
         Ok(())
     }
 

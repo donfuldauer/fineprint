@@ -215,12 +215,8 @@ applies the actions (`ActionRejected { index }`) and compares every checkpoint
 (`Diverged { applied }`). A failed replay leaves its half-replayed session in the engine (the
 trait has no delete).
 
-**Limitations.** The definition map covers the main decks only (sideboards are not instantiated;
-conjured cards and tokens do not exist yet). `sandboxed` is still always false here: the flag is
-produced by `sandbox::SandboxMode` (#84 FP-082) but is not yet wired into the facade, the replay
-header or the views (follow-up issue; CR-024). Sessions made by `deserialize_state` cannot be recorded. `exportReplayLog` and
-`loadReplayLog` are not `IRulesEngine` methods yet: requested as CR-023 in
-`contracts/CHANGE_REQUESTS.md`. The golden corpus and its CI jobs land with #106 FP-104.
+Replay headers include the sandbox flag and the hashes of instantiated definitions.
+Sessions restored by `deserialize_state` do not retain an export journal.
 
 ### Sandbox commands (#84 FP-082)
 
@@ -241,11 +237,18 @@ engine-level tooling, not a CR procedure (SRS 2.5), and cites no rule.
   generator, permanents, Memory, LKI, event state, knowledge, mana pools, lands played). Event-only
   changes (moves, object counters and damage, face-down status, phase/step) go through
   `EventContext`; only non-bypassed `MoveObject` batches are listed in `trigger_visible_batches()`.
-  Injected nodes are validated and stored (`injected()`). `SetTransformed`, `Meld` and `Merge`
-  are `Unsupported`. The settle runs an optional `SandboxHook` and counts calls (`after_runs()`).
-- **Not wired yet.** `IRulesEngine::execute_sandbox_command`, the `sandboxed` member of the view
-  and the replay header, and the FormatConfig gate are the follow-up (CR-024 in
-  `contracts/CHANGE_REQUESTS.md`).
+  The component host tracks transformation, meld and merge on permanents and validates injected DSL.
+- **Facade (#345).** Call `IRulesEngine::execute_sandbox_command` with a session and a request.
+  The binding takes `executeSandboxCommand(session, request)`. For example,
+  `{"command":{"MutatePlayer":{"player":1,"mutations":[{"SetLife":12}]}},"runSbaAndTriggersAfter":true}`.
+  The world processes moves on the event bus. Replacement and trigger bypass are independent.
+  The optional settle uses the same SBA and placement loop as priority. Sandbox-only choices use
+  their timeout defaults. An edit requires a stable decision boundary, such as a mulligan or
+  priority window. The host rejects edits inside unresolved instructions.
+- **History (#212, #345).** `allowEngineUndo` enables rewind. `freeGraveyardReorder`
+  separately enables graveyard reordering. Both format options default to false.
+  A permitted call latches `sandboxed` in the views and replay header, including after a rewind.
+  Saves store the flag and the ordered commands. See the decision record for checkpoint details.
 
 ### Determinized forking (#85 FP-083)
 
