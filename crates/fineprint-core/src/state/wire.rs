@@ -39,6 +39,8 @@ pub(super) struct StateWire {
     pub(super) players: Vec<PlayerWire>,
     pub(super) effects: EffectsWire,
     pub(super) history: EmptyWire,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) native_records: Vec<crate::native::NativeRecord>,
     pub(super) timestamps: TimestampsWire,
     pub(super) effect_generators: Vec<GeneratorWire>,
 }
@@ -184,6 +186,7 @@ impl StateWire {
                 .collect(),
             effects: EffectsWire::from_effects(&state.effects),
             history: EmptyWire {},
+            native_records: state.native_records().to_vec(),
             timestamps: TimestampsWire::from_ledger(&state.timestamps),
             effect_generators: generators_to_wire(&state.generators),
         }
@@ -194,6 +197,8 @@ impl StateWire {
     /// # Errors
     /// [`StateError::Decode`] for any value that does not fully validate.
     pub(super) fn into_state(self) -> Result<GameState, StateError> {
+        crate::native::NativeRegistry::validate_records(&self.native_records)
+            .map_err(|e| bad(&e.to_string()))?;
         if self.format_version != STATE_FORMAT_VERSION {
             return Err(bad("unsupported format_version"));
         }
@@ -270,6 +275,7 @@ impl StateWire {
             timestamps: Arc::new(timestamps),
             generators: Arc::new(generators),
             history: HistoryLedger::default(),
+            native_records: Arc::new(self.native_records),
         })
     }
 
@@ -302,6 +308,8 @@ impl StateWire {
     /// Decodes exactly one MessagePack value spanning all of `bytes`.
     pub(super) fn from_bytes(bytes: &[u8]) -> Result<StateWire, StateError> {
         let mut de = rmp_serde::Deserializer::new(Cursor::new(bytes));
+        // Bound nesting in opaque native params on untrusted state input.
+        de.set_max_depth(128);
         let wire =
             StateWire::deserialize(&mut de).map_err(|e| StateError::Decode(e.to_string()))?;
         let consumed = de.position();

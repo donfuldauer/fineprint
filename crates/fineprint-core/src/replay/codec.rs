@@ -49,6 +49,8 @@ struct LogWire {
     starting_player: Option<u64>,
     actions: Vec<ActionWire>,
     state_hashes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    native_records: Vec<crate::native::NativeRecord>,
 }
 
 /// The header on the wire.
@@ -183,6 +185,7 @@ impl From<&ReplayLog> for LogWire {
             starting_player: log.starting_player.map(PlayerId::get),
             actions: log.actions.iter().map(ActionWire::from).collect(),
             state_hashes: log.state_hashes.clone(),
+            native_records: log.native_records.clone(),
         }
     }
 }
@@ -206,6 +209,7 @@ impl From<LogWire> for ReplayLog {
             starting_player: w.starting_player.map(PlayerId::new),
             actions: w.actions.into_iter().map(ReplayAction::from).collect(),
             state_hashes: w.state_hashes,
+            native_records: w.native_records,
         }
     }
 }
@@ -226,6 +230,8 @@ pub(super) fn is_state_hash(s: &str) -> bool {
 /// `actions.len() + 1` well-formed state hashes, a well-formed format hash, and non-empty
 /// definition ids and hashes. Whether `formatHash` matches `format` is drift, not checked here.
 pub(super) fn validate(log: &ReplayLog) -> Result<(), ReplayError> {
+    crate::native::NativeRegistry::validate_records(&log.native_records)
+        .map_err(ReplayError::Native)?;
     let malformed = |m: String| Err(ReplayError::Malformed(m));
     if log.actions.len() > MAX_ACTIONS {
         return malformed(format!(

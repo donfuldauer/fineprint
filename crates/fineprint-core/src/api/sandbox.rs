@@ -101,6 +101,15 @@ impl Session {
             Some(chunk)
         };
         if rewind && let Some(journal) = &mut self.journal {
+            journal.native_archive.extend(
+                self.live
+                    .game
+                    .native_records()
+                    .iter()
+                    .skip(journal.native_start)
+                    .cloned(),
+            );
+            journal.native_start = next.game.native_records().len();
             journal.rewound.extend(
                 self.live
                     .defs

@@ -69,6 +69,9 @@ impl RestartHost for World {
         let mut game = GameState::new(0, seats.len(), self.format.starting_life)
             .map_err(|e| failure(e.to_string()))?;
         *game.prng_mut() = self.game.prng().clone();
+        for record in self.game.native_records() {
+            game.record_native(record.clone());
+        }
         game.set_turn_order(seats.to_vec())
             .map_err(|e| failure(e.to_string()))?;
         let mut zones = Zones::new(seats, self.zones.config());

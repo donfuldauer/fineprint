@@ -572,6 +572,22 @@ impl PayState for World {
             self.mana_pool_mut(p)
                 .add(if snow { unit.snow() } else { unit });
         }
+        // CR-041. Record actual activations, never previews or intrinsic lands.
+        if let Some(ability) = self.activation(id, name) {
+            for effect in &ability.effect {
+                if let fineprint_dsl::effect::Instruction::NativeEffect(call) = effect {
+                    let mut record = crate::native::NativeRecord::from_ast(call);
+                    // Historical fixed-mana opcodes predate the native.* grammar.
+                    if matches!(
+                        call.id.as_str(),
+                        "add_mana" | "test.add_mana" | "core.add_mana"
+                    ) {
+                        record.key = crate::native::NativeKey::new("native.mana.add", call.version);
+                    }
+                    self.game.record_native(record);
+                }
+            }
+        }
         self.mark_used(id, name);
         self.publish(Domain::CostPaid {
             player: p,

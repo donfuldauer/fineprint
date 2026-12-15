@@ -99,6 +99,15 @@ pub fn load_replay_log<E: IRulesEngine + ?Sized>(
         applied.map_err(|error| ReplayError::ActionRejected { index, error })?;
         hash = checkpoint(engine, session, log, index + 1)?;
     }
+    if n == len {
+        match engine.export_replay_log(session) {
+            Ok(actual) if actual.native_records != log.native_records => {
+                return Err(ReplayError::Malformed("native journal mismatch".into()));
+            }
+            Err(error) if !log.native_records.is_empty() => return Err(error),
+            _ => {}
+        }
+    }
     Ok(ReplayLoadResult {
         drift,
         session: Some(session),

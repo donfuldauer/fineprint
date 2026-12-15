@@ -173,6 +173,7 @@ pub(super) fn synthetic_log() -> ReplayLog {
         starting_player: None,
         actions,
         state_hashes,
+        native_records: Vec::new(),
     }
 }
 
@@ -687,4 +688,133 @@ fn req_api_005_final_hash_and_display() {
     let err: &dyn std::error::Error = &ReplayError::NotRecorded;
     assert!(err.source().is_none());
     let _ = PlayerId::new(1);
+}
+
+// REQ-DSL-015, REQ-API-005. Real dispatch via a synthetic free instant.
+#[test]
+fn req_dsl_015_native_invocation_replay() {
+    use super::test_support::{config, defs, scripted};
+    use crate::api::{IRulesEngine, PlayerAction, RulesEngine};
+    use crate::choice::ChoicePayload;
+    use crate::native::{NativeError, NativeKey};
+    let mut cards = defs();
+    let face = &mut cards[0].faces[0];
+    face.card_types = vec!["Instant".into()];
+    face.mana_cost = Some(fineprint_dsl::mana::ManaCostDSL::parse("{0}").unwrap());
+    face.abilities = vec![
+        serde_json::from_value(json!({
+            "kind":"SPELL","abilityId":"one_turn","effect":[
+                {"op":"NATIVE_EFFECT","id":"native.turn.extra_turn","version":1,"params":{}}
+            ]
+        }))
+        .unwrap(),
+    ];
+    cards[0] = cards[0].clone().seal().unwrap();
+    let mut engine = super::ReplayRecorder::new(RulesEngine::new());
+    assert!(
+        engine
+            .register_card_definitions(cards.clone())
+            .rejected
+            .is_empty()
+    );
+    let mut conf = config(TimeoutPolicy::AutoPass);
+    conf.format.allow_engine_undo = true;
+    let id = engine.create_match(conf, 37).unwrap();
+    let mut cast = false;
+    for _ in 0..50 {
+        let req = engine.get_pending_choice(id).unwrap().unwrap();
+        let (p, mut action) = scripted(&engine, id).unwrap();
+        let PlayerAction::Respond { response, .. } = &mut action;
+        match req.payload {
+            ChoicePayload::PriorityAction { actions, .. } if !cast && p == P1 => {
+                if let Some(choice) = actions
+                    .into_iter()
+                    .find(|a| matches!(a, ChoiceResponse::InitiateCast { .. }))
+                {
+                    *response = choice;
+                    cast = true;
+                }
+            }
+            ChoicePayload::PayManaAndCosts { auto_pay, .. } => {
+                *response = ChoiceResponse::PayCosts {
+                    auto_pay,
+                    methods: vec![],
+                    mana_abilities: vec![],
+                };
+            }
+            _ => {}
+        }
+        engine.submit_action(id, p, action).unwrap();
+        if !engine
+            .export_replay_log(id)
+            .unwrap()
+            .native_records
+            .is_empty()
+        {
+            break;
+        }
+    }
+    let log = engine.export_replay_log(id).unwrap();
+    assert_eq!(log.native_records.len(), 1);
+    assert_eq!(
+        log.native_records[0].key,
+        NativeKey::new("native.turn.extra_turn", 1)
+    );
+    let saved = engine.serialize_state(id).unwrap();
+    let restored = engine.deserialize_state(&saved).unwrap();
+    assert_eq!(engine.serialize_state(restored).unwrap(), saved);
+    let bytes = log.encode().unwrap();
+    let mut decoded = ReplayLog::decode(&bytes).unwrap();
+    assert_eq!(decoded.encode().unwrap(), bytes);
+    let replayed = super::load_replay_log(&mut RulesEngine::new(), &decoded, &cards, None).unwrap();
+    assert_eq!(replayed.state_hash.as_deref(), Some(log.final_state_hash()));
+    engine
+        .execute_sandbox_command(
+            id,
+            &crate::sandbox::SandboxRequest {
+                command: crate::sandbox::SandboxCommand::RewindToSnapshot { ticks: 1 },
+                run_sba_and_triggers_after: false,
+            },
+        )
+        .unwrap();
+    let rewind = engine.export_replay_log(id).unwrap();
+    assert_eq!(rewind.native_records, log.native_records);
+    let reloaded = super::load_replay_log(&mut RulesEngine::new(), &rewind, &cards, None).unwrap();
+    assert_eq!(
+        reloaded.state_hash.as_deref(),
+        Some(rewind.final_state_hash())
+    );
+    decoded.native_records[0].key = NativeKey::new("native.turn.extra_turn", 99);
+    assert!(matches!(
+        super::load_replay_log(&mut RulesEngine::new(), &decoded, &cards, Some(0)),
+        Err(ReplayError::Native(NativeError::Unknown(_)))
+    ));
+    let mut wire = tree(&bytes);
+    wire["nativeRecords"][0]["version"] = json!(99);
+    assert!(matches!(
+        ReplayLog::decode(&sealed_tree(&wire)),
+        Err(ReplayError::Native(NativeError::Unknown(_)))
+    ));
+}
+
+// REQ-ING-013. Exact 0.5% fails and a smaller share passes.
+#[test]
+fn req_ing_013_native_share() {
+    use crate::api::artifact::Breakdown;
+    let land = fineprint_dsl::card::CardDefinitionDSL::from_json(include_bytes!(
+        "../../../../tests/fixtures/cards/lands/mana_land_green.json"
+    ))
+    .unwrap();
+    let plain = super::test_support::defs().remove(0);
+    for n in [200, 201] {
+        let report = Breakdown::compute(
+            std::iter::once(&land).chain(std::iter::repeat_n(&plain, n - 1)),
+            &BTreeMap::new(),
+        );
+        let detail = report.native_usage.unwrap();
+        assert_eq!(detail.definitions_scanned, n as u64);
+        assert_eq!(detail.by_key["test.add_mana@1"], 1);
+        assert_eq!(report.native_cards, 1);
+        assert_eq!(detail.meets_target, n > 200);
+    }
 }

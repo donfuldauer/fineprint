@@ -52,6 +52,19 @@ impl StatusCounts {
     }
 }
 
+/// Additional native statistics (REQ-ING-013). The exact share is
+/// `native_cards / definitions_scanned`; no floating point rounding.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeBreakdown {
+    /// Effective definitions examined.
+    pub definitions_scanned: u64,
+    /// Number of uses of each id@version, including repeated instructions.
+    pub by_key: BTreeMap<String, u64>,
+    /// Whether fewer than one in two hundred definitions use natives.
+    pub meets_target: bool,
+}
+
 /// Deterministic client-local coverage. Contains card identifiers and gaps,
 /// so this is *not* the aggregate-only report suitable for CI publication.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +78,9 @@ pub struct Breakdown {
     pub native_effects: u64,
     /// Number of definitions using at least one native instruction.
     pub native_cards: u64,
+    /// Absent only on legacy manifests before coverage is recomputed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_usage: Option<NativeBreakdown>,
     /// The top 100 patterns and distinct blocked-card counts, highest first.
     pub residue: Vec<(String, u64)>,
     /// Known gaps by partially supported card.
@@ -73,12 +89,24 @@ pub struct Breakdown {
 
 // Count the typed opcode at all instruction nesting levels. Native parameters
 // are opaque and cannot themselves introduce more opcodes.
-fn native_count(v: &Value) -> u64 {
-    match v {
-        Value::Array(a) => a.iter().map(native_count).sum(),
-        Value::Object(m) if m.get("op").and_then(Value::as_str) == Some("NATIVE_EFFECT") => 1,
-        Value::Object(m) => m.values().map(native_count).sum(),
-        _ => 0,
+fn count_natives(v: &Value, usage: &mut crate::native::NativeUsage) {
+    let mut pending = vec![v];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Array(a) => pending.extend(a),
+            Value::Object(m) if m.get("op").and_then(Value::as_str) == Some("NATIVE_EFFECT") => {
+                if let (Some(id), Some(version)) = (
+                    m.get("id").and_then(Value::as_str),
+                    m.get("version")
+                        .and_then(Value::as_u64)
+                        .and_then(|n| u32::try_from(n).ok()),
+                ) {
+                    usage.add(crate::native::NativeKey::new(id, version));
+                }
+            }
+            Value::Object(m) => pending.extend(m.values()),
+            _ => {}
+        }
     }
 }
 
@@ -116,6 +144,7 @@ impl Breakdown {
         sets: &Printings,
     ) -> Self {
         let mut out = Self::default();
+        let mut natives = crate::native::NativeUsageSummary::default();
         let mut patterns = BTreeMap::<String, u64>::new();
         for card in cards {
             let id = &card.card_def_id;
@@ -133,14 +162,13 @@ impl Breakdown {
                     .or_default()
                     .add(card.support_status);
             }
-            let mut n = 0;
+            let mut usage = crate::native::NativeUsage::new();
             for face in &card.faces {
                 if let Ok(json) = serde_json::to_value(&face.abilities) {
-                    n += native_count(&json);
+                    count_natives(&json, &mut usage);
                 }
             }
-            out.native_effects += n;
-            out.native_cards += u64::from(n > 0);
+            natives.record(&usage);
             let gaps = card.known_gaps.as_deref().unwrap_or_default();
             if card.support_status == SupportStatus::Partial {
                 out.partial_cards.insert(id.clone(), gaps.to_vec());
@@ -155,6 +183,17 @@ impl Breakdown {
                 }
             }
         }
+        out.native_effects = natives.uses().total();
+        out.native_cards = natives.definitions_with_native();
+        out.native_usage = Some(NativeBreakdown {
+            definitions_scanned: natives.definitions_scanned(),
+            by_key: natives
+                .uses()
+                .iter()
+                .map(|(key, n)| (key.to_string(), n))
+                .collect(),
+            meets_target: natives.meets_target(),
+        });
         out.residue = patterns.into_iter().collect();
         out.residue
             .sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -327,7 +366,7 @@ impl CompiledDatabase {
             return Err("database digest or signature mismatch".into());
         }
         let header = field(&mut input, MAX_DATABASE_BYTES)?;
-        let manifest: Manifest = checked(serde_json::from_slice(header))?;
+        let mut manifest: Manifest = checked(serde_json::from_slice(header))?;
         if checked(to_canonical_vec(&manifest))? != header {
             return Err("noncanonical manifest".into());
         }
@@ -357,6 +396,14 @@ impl CompiledDatabase {
             manifest.tests.clone(),
             manifest.stale.clone(),
         )?;
+        // Legacy FPDB v1 signed headers predate the native breakdown. Fill
+        // only the missing extension, after verifying the original bytes.
+        if manifest.coverage.native_usage.is_none() {
+            manifest
+                .coverage
+                .native_usage
+                .clone_from(&expected.coverage.native_usage);
+        }
         if manifest != expected {
             return Err("inconsistent database manifest".into());
         }
