@@ -203,6 +203,9 @@ impl World {
             if self.play.back_faces.contains(&original) {
                 self.play.back_faces.insert(id);
             }
+            if let Some((mode, _)) = self.play.cost_layers.get(&original).cloned() {
+                self.cost_layer(id, p, &mode)?;
+            }
             facts.is_copy = true;
             entry.source = Some(id);
             entry.owner = p;
@@ -241,6 +244,18 @@ impl World {
         object: ObjectId,
         alt: Option<Vec<CostAST>>,
     ) -> Result<(), Interrupt> {
+        let Some(record) = self.zones.object(object) else {
+            return Ok(());
+        };
+        let zone = super::environment::zone(record.zone.kind());
+        if matches!(zone, Zone::Stack | Zone::Battlefield) {
+            return Ok(());
+        }
+        let rules = self.live_rules()?;
+        if crate::actions::cast_prohibition(&rules, caster, zone, object).is_some() {
+            return Ok(());
+        }
+        self.play.rules = rules;
         let Some(face) = self.face(object) else {
             return Ok(());
         };
@@ -255,6 +270,7 @@ impl World {
                 cast_mode: "NORMAL".into(),
             },
         };
+        let was_reversed = self.play.reversed;
         let previous = self.play.nested_cost.take();
         self.play.nested_cost = alt.map(|nodes| (object, nodes));
         let result = if self.affordable(&req, &self.available_pool(caster, None)) {
@@ -263,6 +279,7 @@ impl World {
             Ok(())
         };
         self.play.nested_cost = previous;
+        self.play.reversed = was_reversed;
         result
     }
 

@@ -60,6 +60,7 @@ mod types;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use generate::cast_prohibition;
 pub use generate::{explain, legal_actions, priority_actions, priority_payload};
 pub use registry::{SpecialActionKind, SpecialActionRegistry, SpecialTiming};
 pub use types::{

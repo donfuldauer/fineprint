@@ -220,3 +220,75 @@ fn req_sba_001_only_linked_prepared_copy_survives_in_exile() {
         assert!(w.zones.object(prepared).is_none());
     });
 }
+
+#[test]
+fn req_cast_002_cast_from_replaces_printed_mana_and_pays_alt_cost() {
+    use crate::choice::{ChoiceSession, Status};
+    use fineprint_dsl::expr::{ReferenceAST, ValueExpressionAST};
+    for free in [false, true] {
+        let (w, _, object) = setup("Instant");
+        let session = ChoiceSession::start(w, move |w, c| {
+            let ctx = super::super::environment::context(P1, object);
+            w.stack_instruction(
+                c,
+                &ctx,
+                &Instruction::CastFrom {
+                    objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
+                    without_paying: Some(free),
+                    alt_cost: (!free).then(|| {
+                        vec![CostAST::PayLife {
+                            amount: ValueExpressionAST::Literal(2),
+                        }]
+                    }),
+                },
+            )?;
+            assert_eq!(w.play.stack.len(), 1);
+            assert_eq!(w.play.cast.len(), 1);
+            assert!(w.play.nested_cost.is_none());
+            w.resolve_top(c)
+        })
+        .expect("cast and resolve");
+        let Status::Done { state, .. } = session.status() else {
+            panic!("unexpected payment choice")
+        };
+        assert_eq!(
+            state.game.player(P1).expect("caster").life(),
+            if free { 20 } else { 18 }
+        );
+        assert_eq!(state.zones.contents(ZoneId::Graveyard(P1)).len(), 1);
+    }
+}
+
+#[test]
+fn req_cast_003_cast_card_copy_retains_original_and_expires_after_resolution() {
+    use crate::native::{NativeCall, NativeKey};
+    let (mut w, _, object) = setup("Instant");
+    let exiled = w
+        .move_card(object, ZoneKind::Exile, None, ZoneChangeCause::Other)
+        .expect("exile");
+    w.play.hooks.current = Some(super::super::environment::context(P2, exiled));
+    with_choices(w, |w, c| {
+        w.cast_card_copy(
+            &NativeCall {
+                key: &NativeKey::new("native.copy.cast_copy_of_card", 1),
+                params: &BTreeMap::from([
+                    ("objects".into(), json!({"ref":"SELF"})),
+                    ("withoutPaying".into(), json!(true)),
+                ]),
+                source: Some(exiled),
+                controller: P2,
+            },
+            c,
+        )
+        .expect("cast");
+        assert_eq!(w.play.cast.len(), 1);
+        let copy = w.play.stack.last().expect("copy");
+        let card = w.zones.object(copy.id).expect("spell").card;
+        assert_eq!((copy.owner, copy.controller), (P2, P2));
+        assert!(w.events.markers().is_card_copy(card));
+        w.resolve_top(c).expect("resolve");
+        w.sba_pass(c).expect("SBA");
+        assert!(w.zones.object_of_card(card).is_none());
+        assert_eq!(w.zones.contents(ZoneId::Exile), [exiled]);
+    });
+}

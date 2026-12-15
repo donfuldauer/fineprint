@@ -375,6 +375,21 @@ fn cast_response(c: &CastCandidate) -> ChoiceResponse {
     }
 }
 
+/// CR 601.3. Casting during resolution still obeys prohibitions.
+pub(crate) fn cast_prohibition(
+    rules: &RuleSet,
+    player: PlayerId,
+    zone: Zone,
+    object: ObjectId,
+) -> Option<EffectId> {
+    rules
+        .applying(RuleKind::Prohibition, player)
+        .find(|e| {
+            e.action() == Some(ACTION_CAST) && zone_matches(e, zone) && object_matches(e, object)
+        })
+        .map(|e| e.id)
+}
+
 /// Checks beginning to cast `c` (one face, one cast mode: CR 601.2b, 712.8c, 709.3a).
 fn check_cast(ctx: &Ctx<'_>, c: &CastCandidate) -> Legality {
     let mut reasons = Vec::new();
@@ -385,7 +400,7 @@ fn check_cast(ctx: &Ctx<'_>, c: &CastCandidate) -> Legality {
         reasons.push(Reason::IsLand);
     }
     // CR 601.3, 101.2: no rule or effect may prohibit casting it; "can't" wins.
-    if let Some(by) = ctx.first(RuleKind::Prohibition, ACTION_CAST, filter) {
+    if let Some(by) = cast_prohibition(ctx.rules, ctx.player, c.zone, c.object) {
         reasons.push(Reason::Prohibited { by });
     }
     // CR 601.3: a rule or effect must allow casting it from its zone (by default the hand).
