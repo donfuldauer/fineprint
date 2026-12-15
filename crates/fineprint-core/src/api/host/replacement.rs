@@ -1081,7 +1081,7 @@ impl World {
                             timestamp,
                             layer: fineprint_dsl::ability::Layer::L6,
                             is_cda: false,
-                            origin: EffectOrigin::Resolved,
+                            origin: crate::layers::EffectOrigin::Resolved,
                             affected: Affected::Objects([id].into()),
                             modification: LayerModification::AddAbility(
                                 crate::layers::keyword_counter_ability("haste"),
