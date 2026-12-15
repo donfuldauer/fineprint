@@ -774,6 +774,10 @@ cargo xtask cr check [--cache <dir>] [--root <dir>] [--index <file>]
                                      # fail on a cited rule missing from the CR, not indexed, or with changed text
 cargo xtask pzl [--cards <dir>] <path.pzl|dir>...
                                      # run .pzl scenarios on the reference host (see ".pzl scenarios")
+cargo run --locked --release -p xtask -- demo-acceptance
+                                     # golden-corpus checks every interactive decision in two 60-card matches
+cargo run --locked --release -p fineprint-bot --features fineprint-core/simulation --example seed_acceptance
+                                     # golden-corpus runs 10,000 complete matches on synthetic decks
 cargo xtask golden record [--cards <dir>] --out <dir> <seed>...
                                      # record scripted games as .fpreplay files (see "Golden replays")
 cargo xtask golden check [--cards <dir>] [--runs <n>] <path.fpreplay|dir>...

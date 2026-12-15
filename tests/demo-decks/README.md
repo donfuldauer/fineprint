@@ -30,7 +30,7 @@ The sweep fails on engine errors, incomplete games and unexpected end reasons.
 Only a completed sweep writes its output files.
 
 For an independent check of the in-process simulation, run
-`cargo test --release -p xtask full_demo_matches_interactive_engine -- --ignored --nocapture`.
+`cargo run --locked --release -p xtask -- demo-acceptance`.
 This plays both 60-card decks at seeds 0 and 1 and compares each pending
 request and answer with a second game driven through `submit_action`, then
 compares winners, losers and game-over reason. A shorter combat match runs in

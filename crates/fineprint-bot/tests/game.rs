@@ -6,28 +6,19 @@
 use fineprint_bot::{PlayError, RandomLegal};
 use fineprint_core::{
     api::{
-        ApiError, GameOverReason, IRulesEngine, MatchConfig, MatchSessionId, PlayerAction,
-        RulesEngine, UNSUPPORTED,
+        ApiError, GameOverReason, IRulesEngine, MatchSessionId, PlayerAction, RulesEngine,
+        UNSUPPORTED,
     },
     choice::ChoiceResponse,
     events::GameEvent,
-    format::{DeckEntry, DeckSubmission, FormatConfig, preset},
+    format::preset,
 };
 use fineprint_dsl::{card::CardDefinitionDSL, mana::ManaCostDSL};
 use std::collections::{BTreeMap, BTreeSet};
 
-fn setup(seed: u64) -> (RulesEngine, MatchSessionId) {
-    let mut format = preset("standard").unwrap();
-    format.banlist_ref = None;
-    format.deck.min_main = 2;
-    format.starting_hand_size = 2;
-    let cards = [
-        include_bytes!("../../../tests/fixtures/cards/creatures/vanilla_green_2_2.json").as_slice(),
-        include_bytes!("../../../tests/fixtures/cards/creatures/vanilla_blue_1_3.json").as_slice(),
-    ]
-    .map(|b| CardDefinitionDSL::from_json(b).unwrap());
-    start(seed, format, cards, 1)
-}
+#[path = "support/seed.rs"]
+mod seed;
+use seed::{play, setup, start};
 
 fn battle(seed: u64) -> (RulesEngine, MatchSessionId) {
     let mut format = preset("standard").unwrap();
@@ -45,51 +36,6 @@ fn battle(seed: u64) -> (RulesEngine, MatchSessionId) {
     .unwrap();
     creature.faces[0].mana_cost = Some(ManaCostDSL::parse("{G}").unwrap());
     start(seed, format, [land, creature.seal().unwrap()], 4)
-}
-
-fn start(
-    seed: u64,
-    format: FormatConfig,
-    cards: [CardDefinitionDSL; 2],
-    count: u32,
-) -> (RulesEngine, MatchSessionId) {
-    let mut engine = RulesEngine::new();
-    let deck = DeckSubmission {
-        command_zone: Vec::new(),
-        main: cards
-            .iter()
-            .map(|card| DeckEntry {
-                card_def_id: card.card_def_id.clone(),
-                count,
-            })
-            .collect(),
-        sideboard: vec![],
-    };
-    assert!(
-        engine
-            .register_card_definitions(cards.into())
-            .rejected
-            .is_empty()
-    );
-    let config = MatchConfig {
-        format,
-        decks: vec![deck.clone(), deck],
-        starting_player: None,
-    };
-    let session = engine
-        .create_match(config, seed)
-        .unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
-    (engine, session)
-}
-
-fn play(seed: u64) -> Vec<u8> {
-    let (mut engine, id) = setup(seed);
-    let over = RandomLegal::new(!seed)
-        .play(&mut engine, id, 512)
-        .unwrap_or_else(|e| panic!("game seed {seed}, bot seed {}: {e:?}", !seed));
-    assert_eq!(over.reason, GameOverReason::StateBasedAction, "seed {seed}");
-    assert_eq!(over.winners.len(), 1);
-    engine.serialize_state(id).unwrap()
 }
 
 /// REQ-TEST-001: exercise a complete game twice and reproduce the entire saved session.
@@ -111,16 +57,6 @@ fn reports_incomplete_matches() {
         bot.play(&mut e, MatchSessionId(u64::MAX), 1),
         Err(PlayError::Engine(ApiError::UnknownSession))
     ));
-}
-
-/// REQ-TEST-001: FP-103 acceptance sweep. Reproduce with
-/// cargo test -p fineprint-bot --test game ten_thousand -- --ignored
-#[test]
-#[ignore = "10,000 complete games, run explicitly for the acceptance gate"]
-fn ten_thousand_seeded_games() {
-    for seed in 0..10_000 {
-        play(seed);
-    }
 }
 
 /// REQ-TEST-001: both seats must do more than pass. Count only accepted actions

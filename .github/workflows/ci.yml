@@ -662,13 +662,17 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4.2.2
       - name: Record shared synthetic games and regression scripts once
         run: |
           cargo run --release --locked -p xtask -- golden corpus --out target/golden
           cargo run --release --locked -p xtask -- golden matrix --out target/golden/matrix
+      - name: Compare full demo games with interactive play (REQ-TEST-001)
+        run: cargo run --locked --release -p xtask -- demo-acceptance
+      - name: Complete 10,000 seeded matches using the same release engine (REQ-TEST-001)
+        run: cargo run --locked --release -p fineprint-bot --features fineprint-core/simulation --example seed_acceptance
       - uses: actions/upload-artifact@v4.6.2
         with:
           name: golden-corpus

@@ -605,6 +605,50 @@ pub(crate) fn run(args: &[String]) -> u8 {
     }
 }
 
+fn check_parity(demo: &Demo, seed: u64) {
+    use fineprint_core::api::{ApiError, PlayerAction, UNSUPPORTED};
+    use fineprint_core::choice::ChoiceResponse;
+    let mut simulated = load(&demo.db).unwrap();
+    let mut interactive = load(&demo.db).unwrap();
+    let session = simulated.create_match(demo.config.clone(), seed).unwrap();
+    let live = interactive.create_match(demo.config.clone(), seed).unwrap();
+    let mut first = DemoBot::new(!seed);
+    let mut second = DemoBot::new(!seed);
+    let mut cast = false;
+    let mut attacked = false;
+    let result = simulated.simulate_match(session,16384,|q| {
+        let pending = interactive.get_pending_choice(live).unwrap().unwrap();
+        assert_eq!(*q,pending,"seed {seed}");
+        let answer = first.answer(q).unwrap();
+        assert_eq!(Some(answer.clone()),second.answer(&pending));
+        let outcome = interactive.submit_action(live,pending.chooser,PlayerAction::Respond {
+            request_id:pending.request_id,
+            response:answer.clone(),
+        });
+        if let Err(e) = outcome {
+            assert!(matches!(&e, ApiError::IllegalResponse(reason) if !reason.starts_with(UNSUPPORTED)), "seed {seed}: {e:?}");
+        } else {
+            cast |= matches!(answer,ChoiceResponse::InitiateCast {..});
+            attacked |= matches!(&answer, ChoiceResponse::SubmitAttackers {attacks} if !attacks.is_empty());
+        }
+        Some(answer)
+    }).unwrap();
+    assert_eq!(interactive.game_over(live).unwrap(), Some(result));
+    assert!(
+        cast && attacked,
+        "seed {seed} must exercise spells and combat"
+    );
+}
+
+/// REQ-TEST-001. Compare both complete demo matches with the public interactive API.
+pub(crate) fn full_demo_matches_interactive_engine() {
+    let demo = build(DECKS, LABELS).unwrap();
+    for seed in [0, 1] {
+        check_parity(&demo, seed);
+        eprintln!("seed {seed} matched the interactive game");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -649,41 +693,6 @@ mod tests {
             1
         );
     }
-    fn check_parity(demo: &Demo, seed: u64) {
-        use fineprint_core::api::{ApiError, PlayerAction, UNSUPPORTED};
-        use fineprint_core::choice::ChoiceResponse;
-        let mut simulated = load(&demo.db).unwrap();
-        let mut interactive = load(&demo.db).unwrap();
-        let session = simulated.create_match(demo.config.clone(), seed).unwrap();
-        let live = interactive.create_match(demo.config.clone(), seed).unwrap();
-        let mut first = DemoBot::new(!seed);
-        let mut second = DemoBot::new(!seed);
-        let mut cast = false;
-        let mut attacked = false;
-        let result = simulated.simulate_match(session,16384,|q| {
-            let pending = interactive.get_pending_choice(live).unwrap().unwrap();
-            assert_eq!(*q,pending,"seed {seed}");
-            let answer = first.answer(q).unwrap();
-            assert_eq!(Some(answer.clone()),second.answer(&pending));
-            let outcome = interactive.submit_action(live,pending.chooser,PlayerAction::Respond {
-                request_id:pending.request_id,
-                response:answer.clone(),
-            });
-            if let Err(e) = outcome {
-                assert!(matches!(&e, ApiError::IllegalResponse(reason) if !reason.starts_with(UNSUPPORTED)), "seed {seed}: {e:?}");
-            } else {
-                cast |= matches!(answer,ChoiceResponse::InitiateCast {..});
-                attacked |= matches!(&answer, ChoiceResponse::SubmitAttackers {attacks} if !attacks.is_empty());
-            }
-            Some(answer)
-        }).unwrap();
-        assert_eq!(interactive.game_over(live).unwrap(), Some(result));
-        assert!(
-            cast && attacked,
-            "seed {seed} must exercise spells and combat"
-        );
-    }
-
     #[test]
     fn short_demo_matches_interactive_engine() {
         let mut demo = build(DECKS, LABELS).unwrap();
@@ -708,15 +717,5 @@ mod tests {
             check_parity(&demo, seed);
         }
         demo.exercise(0, 2, Policy::Demo, 2).unwrap();
-    }
-
-    #[test]
-    #[ignore = "two complete 60-card interactive games, run explicitly for the acceptance gate"]
-    fn full_demo_matches_interactive_engine() {
-        let demo = build(DECKS, LABELS).unwrap();
-        for seed in [0, 1] {
-            check_parity(&demo, seed);
-            eprintln!("seed {seed} matched the interactive game");
-        }
     }
 }
