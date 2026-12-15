@@ -3436,3 +3436,84 @@ fn literal_text(text: &str) -> TextTokenStream {
     }])
     .expect("valid synthetic text")
 }
+
+// REQ-OBJ-002, REQ-LAYER-001, REQ-DSL-014. CR 707.9d and 707.9b.
+#[test]
+fn req_layer_001_keyword_cdas_follow_copy_exceptions() {
+    use CopyException::*;
+    use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
+    let keyword = |name: &str| {
+        AbilityAST::Keyword(KeywordInstanceAST::new(
+            AbilityBase::new(format!("test.kw.{name}")),
+            name,
+        ))
+    };
+    let devoid = keyword("DEVOID");
+    let changeling = keyword("CHANGELING");
+    let flying = keyword("FLYING");
+    let mut source = other("test.source");
+    source.abilities = vec![devoid.clone(), changeling.clone(), flying.clone()];
+    let values = CopiableValues::plain(source);
+    let own = creature("test.own", 2, 2);
+    let env = Env::default()
+        .with(o(1), own.clone())
+        .with(o(2), own.clone());
+    let blue = SetColors(ColorBitmask::BLUE);
+    let elf = SetSubtypes(set(&["Elf"]));
+    let all_types: BTreeSet<String> = vocab().subtypes_of("Creature").map(str::to_owned).collect();
+    for (exceptions, colors, subtypes) in [
+        (vec![blue.clone()], Some(ColorBitmask::BLUE), None),
+        (vec![elf.clone()], None, Some(set(&["Elf"]))),
+        (
+            vec![NotCopied(CopiedCharacteristic::Colors)],
+            Some(own.colors),
+            None,
+        ),
+        (
+            vec![NotCopied(CopiedCharacteristic::Subtypes)],
+            None,
+            Some(own.subtypes.clone()),
+        ),
+        (vec![AddSubtypes(set(&["Elf"]))], None, None),
+        (vec![SetCardTypes(set(&["Creature"]))], None, None),
+        (
+            vec![blue, elf],
+            Some(ColorBitmask::BLUE),
+            Some(set(&["Elf"])),
+        ),
+    ] {
+        let copied = values.copy_with(&own, &exceptions);
+        let mut r = registry(vec![(1, copy_eff(&copied, o(1), 10))]);
+        let snapshot = copiable_values(&r, &env, o(1)).unwrap();
+        let abilities = &snapshot.characteristics.abilities;
+        assert_eq!(
+            abilities.contains(&devoid),
+            colors.is_none(),
+            "{exceptions:?}"
+        );
+        assert_eq!(
+            abilities.contains(&changeling),
+            subtypes.is_none(),
+            "{exceptions:?}"
+        );
+        assert!(abilities.contains(&flying));
+        assert_eq!(
+            snapshot.characteristics.color_indicator,
+            colors.is_none().then_some(ColorBitmask::RED)
+        );
+        let result = eval(&r, &env, o(1));
+        assert_eq!(
+            result.colors,
+            colors.unwrap_or(ColorBitmask::NONE),
+            "{exceptions:?}"
+        );
+        assert_eq!(
+            &result.subtypes,
+            subtypes.as_ref().unwrap_or(&all_types),
+            "{exceptions:?}"
+        );
+        let next = snapshot.copy_with(&own, &[]);
+        r.register(e(2), copy_eff(&next, o(2), 11)).unwrap();
+        assert_eq!(eval(&r, &env, o(2)), result, "{exceptions:?}");
+    }
+}
