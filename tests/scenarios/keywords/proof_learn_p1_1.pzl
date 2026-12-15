@@ -1,0 +1,176 @@
+{
+  "pzlVersion": 1,
+  "title": "Discard to learn and draw the last card (p1)",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-CAST-001",
+    "REQ-DSL-014",
+    "REQ-DSL-015"
+  ],
+  "cr": [
+    "701.48a"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.basic_forest_control": "3e84cd6dc07bf3beac9699a11eb0a4294af82bee7906f2d6c252cab39d9f32d0",
+      "test.proof_learn": "bc9e2af86c77ca45e5e1e3c6ab003758ad768d3309658d75aa78e6f3240cc715",
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 114,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "hand": [
+          {
+            "id": "spell",
+            "card": "test.proof_learn"
+          },
+          {
+            "id": "spare",
+            "card": "test.vanilla_colorless_2_2"
+          }
+        ],
+        "graveyard": [],
+        "library": [
+          {
+            "id": "drawn",
+            "card": "test.vanilla_colorless_2_2"
+          }
+        ]
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20,
+      "zones": {
+        "library": []
+      }
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "land0",
+      "card": "test.basic_forest_control",
+      "owner": "p1"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "ACTIVATE",
+        "object": "land0",
+        "ability_id": "intrinsic:Forest"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "INITIATE_CAST",
+        "object": "spell",
+        "face_index": 0,
+        "cast_mode": "NORMAL"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PAY_MANA_AND_COSTS",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PAY_COSTS",
+        "auto_pay": true,
+        "methods": [],
+        "mana_abilities": []
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "SELECT_OBJECTS_FROM_ZONE",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "SUBMIT_OBJECT_SELECTION",
+        "objects": [
+          "spare"
+        ]
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "land0"
+      ],
+      "order": "any"
+    },
+    {
+      "kind": "zone",
+      "zone": "hand",
+      "contents": [
+        "drawn"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [
+        "spare",
+        "spell"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "library",
+      "contents": [],
+      "owner": "p1"
+    }
+  ]
+}
