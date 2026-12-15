@@ -165,7 +165,9 @@ fn req_sba_001_f1_control_unprevented_move_has_side_events() {
             GameEvent::RemoveCounters { target, .. } => {
                 assert_eq!(target, CounterTarget::Object(b.x))
             }
-            GameEvent::Unattach { attachment } => assert_eq!(attachment, b.x),
+            GameEvent::Unattach { attachment } | GameEvent::UnattachFrom { attachment, .. } => {
+                assert_eq!(attachment, b.x)
+            }
             other => panic!("unexpected event {other:?}"),
         }
     }

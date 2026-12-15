@@ -471,6 +471,16 @@ impl ResolveState for World {
             ZoneChangeCause::Other,
         ) {
             Ok(new) => {
+                // CR 707.10f: only a successful permanent resolution converts the copy.
+                if let Some(record) = self.zones.object(new)
+                    && record.zone == crate::zones::ZoneId::Battlefield
+                {
+                    let markers = self.events.markers_mut();
+                    if mode.as_token {
+                        markers.mark_spell_copy(record.card);
+                    }
+                    markers.resolve_permanent_copy(record.card);
+                }
                 if let Some(target) = mode.attach_to {
                     let target = match target {
                         ChoiceTarget::Object(o) => crate::permanent::AttachTarget::Permanent(o),
