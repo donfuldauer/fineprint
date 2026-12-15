@@ -1458,6 +1458,8 @@ mod tests {
         let d = Arc::make_mut(&mut w.defs).get_mut(&card).unwrap();
         d.layout = fineprint_dsl::card::LayoutBehavior::DfcModal;
         let mut back = d.faces[0].clone();
+        back.face_kind = fineprint_dsl::card::FaceKind::Back;
+        back.name = "test.back".into();
         d.faces[0].mana_cost = Some(fineprint_dsl::mana::ManaCostDSL::parse("{1}").unwrap());
         back.mana_cost = Some(fineprint_dsl::mana::ManaCostDSL::parse("{5}").unwrap());
         d.faces.push(back);
