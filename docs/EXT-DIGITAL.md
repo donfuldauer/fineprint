@@ -45,3 +45,28 @@ and mana associations. The following profile conventions await Arena comparison.
 HEIST samples up to three nonland cards from an opponent's library. The controller
 privately chooses one to exile and may cast it for as long as it remains there.
 INCORPORATE adds mana symbols and an accompanying base modifier perpetually.
+
+## Version 1 wire parameters
+
+Every object argument is an ordinary object selector. Each player argument is a
+player selector. Definition keys are resolved in the saved match catalog.
+Unrecognized fields and unknown kinds fail the instruction.
+
+| kind | Additional fields |
+|---|---|
+| CONJURE | definition, optional zone |
+| DUPLICATE | objects, optional zone |
+| SEEK | optional objects, intersected with the controller's library |
+| PERPETUAL | objects, signed power and toughness deltas |
+| INCORPORATE | objects, mana cost string, optional power and toughness deltas |
+| DRAFT | spellbook label and pool of distinct definition keys |
+| SPECIALIZE | objects and variants mapping labels to definition keys |
+| INTENSITY | objects, initial and delta, exposed as MEMORY intensity |
+| DOUBLE_TEAM | none, binds to the trigger's source |
+| HEIST | player |
+
+Zone defaults to HAND. Other supported destinations are LIBRARY, EXILE,
+GRAVEYARD and BATTLEFIELD. Hand and library choices retain the standard
+private audience. Draft and specialization use private option prompts.
+The host checks heist targets against team relationships. The exile permission
+ends on a change of object identity. This profile charges normal mana costs.

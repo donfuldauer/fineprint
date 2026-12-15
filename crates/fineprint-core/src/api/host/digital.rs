@@ -14,6 +14,7 @@ use crate::format::{
     digital_2::{Action, Destination},
 };
 use crate::interp::{self, EvalContext, InterpEnv};
+use crate::native::NativeOutput;
 use fineprint_dsl::effect::DurationAST;
 use serde_json::Value;
 
@@ -169,23 +170,25 @@ impl World {
     }
     fn digital_move(
         &mut self,
+        out: &mut NativeOutput,
         c: &mut ChoiceContext<'_>,
         object: ObjectId,
         to: ZoneKind,
     ) -> Result<ObjectId, Interrupt> {
         let card = self.zones.object(object).ok_or_else(invalid)?.card;
-        self.emit(
+        out.bus.push(self.emit(
             c,
             EventBatch::from_events(vec![GameEvent::ZoneChange {
                 object,
                 request: MoveRequest::new(to),
                 cause: ZoneChangeCause::Other,
             }]),
-        )?;
+        )?);
         self.zones.object_of_card(card).ok_or_else(invalid)
     }
     fn conjure(
         &mut self,
+        out: &mut NativeOutput,
         c: &mut ChoiceContext<'_>,
         p: PlayerId,
         def: CardDefinitionDSL,
@@ -214,12 +217,13 @@ impl World {
                 .map_err(|_| invalid())?;
         }
         if matches!(destination, Destination::Battlefield) {
-            self.digital_move(c, id, ZoneKind::Battlefield)?;
+            self.digital_move(out, c, id, ZoneKind::Battlefield)?;
         }
         Ok(card)
     }
     pub(super) fn digital_action(
         &mut self,
+        out: &mut NativeOutput,
         c: &mut ChoiceContext<'_>,
         ctx: &EvalContext,
         params: &BTreeMap<String, Value>,
@@ -242,11 +246,17 @@ impl World {
         match action {
             Action::Conjure { definition, zone } => {
                 let def = self.catalog.get(&definition).cloned().ok_or_else(invalid)?;
-                self.conjure(c, p, def, zone.unwrap_or_default())?;
+                self.conjure(out, c, p, def, zone.unwrap_or_default())?;
             }
             Action::Duplicate { objects, zone } => {
                 for card in selected(self, &objects)? {
-                    self.conjure(c, p, self.digital_base(card)?, zone.unwrap_or_default())?;
+                    self.conjure(
+                        out,
+                        c,
+                        p,
+                        self.digital_base(card)?,
+                        zone.unwrap_or_default(),
+                    )?;
                 }
             }
             Action::Seek { objects } => {
@@ -266,7 +276,7 @@ impl World {
                         .ok_or_else(invalid)?;
                     let before = self.play.knowledge.clone();
                     let zones = self.zones.clone();
-                    self.digital_move(c, old, ZoneKind::Hand)?;
+                    self.digital_move(out, c, old, ZoneKind::Hand)?;
                     for viewer in self.zones.players() {
                         for (i, id) in before.position_known(&zones, viewer, p) {
                             if i < index && self.library(p).get(i) == Some(&id) {
@@ -291,7 +301,13 @@ impl World {
                 self.game.prng_mut().shuffle(&mut pool);
                 pool.truncate(3);
                 let chosen = pick(c, ctx, &spellbook, pool.clone())?;
-                self.conjure(c, p, self.catalog[&pool[chosen]].clone(), Destination::Hand)?;
+                self.conjure(
+                    out,
+                    c,
+                    p,
+                    self.catalog[&pool[chosen]].clone(),
+                    Destination::Hand,
+                )?;
             }
             Action::Specialize { objects, variants } => {
                 for card in selected(self, &objects)? {
@@ -326,7 +342,8 @@ impl World {
                         .get(&card)
                         .is_some_and(|e| e.team_spent)
                 {
-                    let other = self.conjure(c, p, self.digital_base(card)?, Destination::Hand)?;
+                    let other =
+                        self.conjure(out, c, p, self.digital_base(card)?, Destination::Hand)?;
                     for id in [card, other] {
                         self.digital_edit(id, |e| e.team_spent = true)?;
                     }
@@ -400,7 +417,7 @@ impl World {
                         })
                         .collect::<Result<_, Interrupt>>()?;
                     let i = pick(c, ctx, "Heist", labels)?;
-                    let object = self.digital_move(c, cards[i], ZoneKind::Exile)?;
+                    let object = self.digital_move(out, c, cards[i], ZoneKind::Exile)?;
                     if self
                         .zones
                         .object(object)
@@ -536,7 +553,9 @@ mod tests {
                 );
             }
             assert_eq!(w.zones.contents(ZoneId::Hand(P1)).len(), 2);
-            let new = w.digital_move(c, id, ZoneKind::Graveyard).unwrap();
+            let new = w
+                .digital_move(&mut NativeOutput::default(), c, id, ZoneKind::Graveyard)
+                .unwrap();
             assert_eq!(w.zones.object(new).unwrap().card, original);
             assert_eq!(
                 w.defs[&original].faces[0].power,
@@ -544,5 +563,126 @@ mod tests {
             );
             assert!(w.memories.get(new).unwrap().choice("intensity").is_some());
         });
+    }
+
+    #[test]
+    fn req_fmt_004_private_spellbook_and_irreversible_variant() {
+        use crate::choice::{ChoiceSession, Status};
+        let (mut w, id) = world(2, 0);
+        w.format = Arc::new(crate::format::digital_1::preset());
+        let source = w.zones.object(id).unwrap().card;
+        for key in ["one", "two", "three", "four"] {
+            let mut def = w.defs[&source].clone();
+            def.card_def_id = key.into();
+            Arc::make_mut(&mut w.catalog).insert(key.into(), def.seal().unwrap());
+        }
+        let mut session=ChoiceSession::start(w,move |w,c|{
+act(w,c,id,P2,json!({"kind":"DRAFT","spellbook":"survey","pool":["one","two","three","four"]}))?;
+let switch=json!({"kind":"SPECIALIZE","objects":{"ref":"SELF"},"variants":{"U":"one","W":"two"}});
+act(w,c,id,P1,switch.clone())?;
+act(w,c,id,P1,switch)?;
+Ok::<(),Interrupt>(())
+}).unwrap();
+        let req = session.pending().unwrap().clone();
+        assert_eq!(req.chooser, P2);
+        assert!(req.hidden);
+        assert_eq!(req.reveal_to, [P2]);
+        assert!(
+            matches!(req.payload,ChoicePayload::ChooseOptionOrValue {allowed:AllowedValues::Texts(ref v),..} if v.len()==3)
+        );
+        assert!(
+            session
+                .submit(
+                    req.request_id,
+                    ChoiceResponse::SubmitChoiceValue {
+                        value: ChoiceValue::Text("unavailable".into())
+                    }
+                )
+                .is_err()
+        );
+        assert_eq!(session.pending().unwrap(), &req);
+        session.submit_default(req.request_id).unwrap();
+        let next = session.pending().unwrap();
+        assert_eq!(next.chooser, P1);
+        session
+            .submit(
+                next.request_id,
+                ChoiceResponse::SubmitChoiceValue {
+                    value: ChoiceValue::Text("W".into()),
+                },
+            )
+            .unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("specialization prompted twice")
+        };
+        assert_eq!(state.defs[&source].card_def_id, "two");
+        assert_eq!(state.zones.contents(ZoneId::Hand(P2)).len(), 1);
+    }
+
+    #[test]
+    fn req_fmt_004_double_team_once_and_malformed_actions() {
+        let (mut w, id) = world(2, 0);
+        w.format = Arc::new(crate::format::digital_1::preset());
+        with_choices(w, move |w, c| {
+            for args in [
+                json!({"kind":"UNKNOWN"}),
+                json!({"kind":"DRAFT","spellbook":"empty","pool":[]}),
+                json!({"kind":"SEEK","unexpected":true}),
+                json!({"kind":"CONJURE","definition":"missing"}),
+            ] {
+                assert!(act(w, c, id, P1, args).is_err());
+            }
+            for _ in 0..2 {
+                act(w, c, id, P1, json!({"kind":"DOUBLE_TEAM"})).unwrap();
+            }
+            assert_eq!(w.zones.contents(ZoneId::Hand(P1)).len(), 1);
+            assert_eq!(w.play.digital.edits.len(), 2);
+            assert!(w.play.digital.edits.values().all(|e| e.team_spent));
+        });
+    }
+
+    #[test]
+    fn req_fmt_004_heist_private_nonland_offer() {
+        use crate::choice::{ChoiceSession, Status};
+        let (mut w, id) = world(4, 0);
+        w.format = Arc::new(crate::format::digital_1::preset());
+        let library = w.library(P2);
+        let top = w.zones.object(library[0]).unwrap().card;
+        for obj in library {
+            let card = w.zones.object(obj).unwrap().card;
+            let face = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+            face.card_types = if card == top {
+                vec!["Land".into()]
+            } else {
+                vec!["Instant".into()]
+            };
+        }
+        let mut session = ChoiceSession::start(w, move |w, c| {
+            act(
+                w,
+                c,
+                id,
+                P1,
+                json!({"kind":"HEIST","player":{"ref":"EACH_OPPONENT"}}),
+            )
+        })
+        .unwrap();
+        let req = session.pending().unwrap();
+        assert!(req.hidden);
+        assert_eq!(req.chooser, P1);
+        assert!(
+            matches!(req.payload,ChoicePayload::ChooseOptionOrValue{allowed:AllowedValues::Texts(ref values),..} if values.len()==3)
+        );
+        session.submit_default(req.request_id).unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("unfinished")
+        };
+        let exile = state.zones.contents(ZoneId::Exile);
+        assert_eq!(exile.len(), 1);
+        let stolen = state.zones.object(exile[0]).unwrap();
+        assert_eq!(stolen.owner, P2);
+        assert_ne!(stolen.card, top);
+        assert_eq!(state.play.hooks.grants[0].0.object, exile[0]);
+        assert_eq!(state.play.hooks.grants[0].0.who, P1);
     }
 }
