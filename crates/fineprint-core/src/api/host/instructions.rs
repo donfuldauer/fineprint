@@ -687,7 +687,7 @@ impl EffectHost for World {
         }
         self.ninja_entry(&before)?;
         self.finish_token_copies()?;
-        self.apply_damaged_counters(&before)?;
+        self.apply_damage_results(&before, choices)?;
         if entries.is_empty() {
             self.observe_batches(&before)?;
         } else {

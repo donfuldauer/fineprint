@@ -526,7 +526,10 @@ mod tests {
             target,
         })
         .expect("damage");
-        w.apply_damaged_counters(&before).expect("results");
+        *w = with_choices(w.clone(), |w, c| {
+            w.apply_damage_results(&before, c).expect("results");
+            w.clone()
+        });
     }
     #[test]
     fn req_dsl_014_payment_delayed_trigger_is_registered_once() {

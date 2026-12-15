@@ -519,6 +519,7 @@ mod tests {
     }
 
     #[test]
+    // CR 704.6c.
     fn req_fmt_002_003_command_damage() {
         let (mut w, id) = world(2, 0);
         let card = w.zones.object(id).unwrap().card;
@@ -536,7 +537,7 @@ mod tests {
                     combat,
                 })
                 .unwrap();
-                w.apply_damaged_counters(&old).unwrap();
+                w.apply_damage_results(&old, c).unwrap();
                 assert_eq!(w.play.command.damage.contains_key(&P2), combat);
             }
             assert_eq!(w.play.command.damage[&P2][&card], 21);

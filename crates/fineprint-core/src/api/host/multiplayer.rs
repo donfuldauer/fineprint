@@ -318,6 +318,7 @@ mod tests {
     /// REQ-FMT-001, REQ-FMT-003. Only the involved controller and its
     /// neighbours draw. The earlier controller was outside the loop.
     #[test]
+    // CR 104.4f.
     fn req_fmt_001_departure_limited_loop() {
         let (mut w, _) = world(0, 0);
         for _ in 0..3 {

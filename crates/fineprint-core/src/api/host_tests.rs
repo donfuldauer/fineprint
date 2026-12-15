@@ -358,6 +358,7 @@ fn req_api_002_multi_chapter() {
 
 /// REQ-SBA-001. Life and poison are shared, other counters belong to their recipient.
 #[test]
+// CR 704.6a, 704.6b, 810.9.
 fn req_sba_001_thg_shared_thresholds() {
     for poison in [true, false] {
         let (mut w, _) = world(0, 0);
