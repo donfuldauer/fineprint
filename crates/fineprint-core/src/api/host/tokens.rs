@@ -556,6 +556,55 @@ mod tests {
     }
 
     #[test]
+    // CR 303.4f-g, 702.16c. Protection applies to a nontargeting
+    // attachment before the entering Aura token is created.
+    fn req_sub_001_aura_token_respects_protection_before_entry() {
+        use serde_json::json;
+        for (color, allowed) in [(8, false), (2, true)] {
+            let (mut w, id) = world(0, 0);
+            let card = w.zones.object(id).unwrap().card;
+            let f = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+            let mut aura = f.clone();
+            f.abilities.push(
+                serde_json::from_value(json!({
+                    "kind":"KEYWORD","abilityId":"protect","keyword":"PROTECTION",
+                    "params":{"from":[{"pred":"HAS_COLOR","value":{"name":"red"}}]}
+                }))
+                .unwrap(),
+            );
+            aura.mana_cost = None;
+            aura.color_indicator = ColorBitmask::new(color);
+            aura.card_types = vec!["Enchantment".into()];
+            aura.subtypes = vec!["Aura".into()];
+            aura.power = None;
+            aura.toughness = None;
+            aura.abilities=vec![serde_json::from_value(json!({
+                "kind":"KEYWORD","abilityId":"attach","keyword":"ENCHANT","params":{"what":"CREATURE"}
+            })).unwrap()];
+            let token = w
+                .issue_token(definition(LayoutBehavior::Token, aura, None).unwrap())
+                .unwrap();
+            with_choices(w, |w, c| {
+                let mut hosts = vec![];
+                let batch = w
+                    .choose_aura_hosts(
+                        c,
+                        EventBatch::from_events(vec![GameEvent::CreateToken {
+                            card: token,
+                            owner: P1,
+                            controller: Some(P1),
+                        }]),
+                        &mut hosts,
+                    )
+                    .unwrap();
+                assert_eq!(batch.events().len(), usize::from(allowed));
+                assert_eq!(hosts.len(), usize::from(allowed));
+                assert!(w.zones.object_of_card(token).is_none());
+            });
+        }
+    }
+
+    #[test]
     // CR 111.10. Every predefined ability has a typed expansion. Preserve
     // distinct activation identities even if an inline token repeats one.
     fn req_sub_001_predefined_token_abilities_cover_vocabulary() {

@@ -709,13 +709,30 @@ impl World {
                 let mut ctx = EvalContext::new(chooser);
                 ctx.source = source;
                 let mut legal = self.enchant_candidates(&ctx, face);
+                // CR 303.4f-g, 702.16c. A token has no live object yet.
+                // Check attachment restrictions on a private projection,
+                // keeping both the host list and choice IDs in the live world.
+                let mut projection;
+                let (view, aura) = if let Some(id) = source {
+                    (self, id)
+                } else {
+                    projection = self.clone();
+                    projection
+                        .with_context(|ctx| ctx.execute(instance.clone()))
+                        .map_err(|e| failure(e.to_string()))?;
+                    let id = projection
+                        .zones
+                        .object_of_card(card)
+                        .ok_or_else(|| failure("missing Aura projection".into()))?;
+                    (&projection, id)
+                };
                 legal.retain(|t|{
                     let host=match t{
                         ChoiceTarget::Object(o) if Some(*o)!=source && !batch.events().iter().any(|ev|matches!(ev.event(),GameEvent::ZoneChange{object,..} if object==o))=>AttachTarget::Permanent(*o),
                         ChoiceTarget::Player(p)=>AttachTarget::Player(*p),
                         _=>return false
                     };
-                    source.is_none_or(|id|self.attachment_rules_allow(id,host)&&self.sba_env.aura_can_enchant(id,host))
+                    view.attachment_rules_allow(aura,host)&&view.sba_env.aura_can_enchant(aura,host)
                 });
                 let Some(&first) = legal.first() else {
                     continue;
