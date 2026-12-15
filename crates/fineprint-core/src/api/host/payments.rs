@@ -42,6 +42,11 @@ impl World {
     // CR 601.2b, 118.8a, 118.9a. Read the same generic rules emitted by keyword expansion.
     pub(super) fn cost_rules(&self, id: ObjectId, index: u32) -> Vec<RuleModification> {
         let mut out = vec![];
+        if let Some(ZoneId::Graveyard(p)) = self.zones.object(id).map(|r| r.zone)
+            && self.graveyard_abilities_lost(p)
+        {
+            return out;
+        }
         let Some(face) = self.face_at(id, index) else {
             return out;
         };
@@ -198,9 +203,10 @@ impl World {
         let Some(f) = self.face(id) else {
             return vec![];
         };
+        let grants = self.granted_methods(p, id);
         [Method::Convoke, Method::Delve, Method::Improvise]
             .into_iter()
-            .filter(|m| keyword(f, m.keyword_id()))
+            .filter(|m| keyword(f, m.keyword_id()) || grants.contains(m))
             .filter_map(|m| {
                 let eligible = self.method_candidates(p, m);
                 (!eligible.is_empty()).then(|| (m, keywords::method_offer(m, &eligible)))
@@ -778,7 +784,10 @@ impl PayState for World {
     }
     fn pay_life(&mut self, p: PlayerId, amount: u64) -> Result<(), PayError> {
         let n = i64::try_from(amount).map_err(|_| PayError::Unpayable)?;
-        if !self.game.player(p).is_some_and(|s| s.life() >= n) {
+        if n == 0 {
+            return Ok(());
+        }
+        if self.life_prohibited(p, -n) || !self.game.player(p).is_some_and(|s| s.life() >= n) {
             return Err(PayError::Unpayable);
         }
         self.execute_one(GameEvent::LifeChange {
@@ -1001,8 +1010,8 @@ impl CostHost for World {
             CostResource::Loyalty => self.events.markers().counter(source, "loyalty"),
         }
     }
-    fn can_lose_life(&self, _: PlayerId) -> bool {
-        true
+    fn can_lose_life(&self, p: PlayerId) -> bool {
+        !self.life_prohibited(p, -1)
     }
     fn apply(
         &mut self,

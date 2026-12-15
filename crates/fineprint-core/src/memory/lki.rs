@@ -26,6 +26,10 @@ use crate::zones::{MoveRequest, ObjectRecord, ZoneId, ZoneKind, Zones};
 /// of the game state (the recipe is in the [module documentation](crate::memory)). An
 /// implementation that returns base characteristics is for unit fakes only.
 pub trait CharacteristicsProvider {
+    /// Whether the pre-batch snapshot forbids this change (CR 119.7, 119.8).
+    fn prohibits_life_change(&self, _player: PlayerId, _delta: i64) -> bool {
+        false
+    }
     /// The fully evaluated characteristics of `id` as of now (CR 608.2h); `None` means unknown.
     fn characteristics(&self, id: ObjectId) -> Option<Characteristics>;
 

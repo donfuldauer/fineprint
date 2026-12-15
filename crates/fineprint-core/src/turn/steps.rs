@@ -262,6 +262,14 @@ pub trait TurnHost: HeartbeatHost + AsDynTurnHost {
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt>;
 
+    /// CR 614.10. Live effects may skip a draw step before it starts.
+    ///
+    /// # Errors
+    /// Whatever the host returns.
+    fn skip_draw_step(&self, _active: PlayerId) -> Result<bool, Interrupt> {
+        Ok(false)
+    }
+
     /// The format's first-turn draw rule (`FormatConfig.first_turn_draw_rule`).
     fn first_turn_draw_rule(&self) -> FirstTurnDrawRule;
 
@@ -730,6 +738,13 @@ pub fn run_segment<H: TurnHost + ?Sized>(
         && first_turn_draw_skipped(host, active)
     {
         state.first_turn_draw_skip_used = true;
+        return Ok(SegmentReport {
+            segment,
+            heartbeat_ran: false,
+            cleanup_steps: 0,
+        });
+    }
+    if step == Step::Draw && host.skip_draw_step(active)? {
         return Ok(SegmentReport {
             segment,
             heartbeat_ran: false,

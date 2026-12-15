@@ -674,7 +674,15 @@ impl EffectHost for World {
             .map_err(|e| ChoiceError::Procedure(format!("{e:?}")))
     }
     fn prohibited(&self, what: &Prohibited) -> bool {
-        matches!(what, Prohibited::Destroy(id) if self.face(*id).is_some_and(|f|super::play::keyword(f,"Indestructible")))
+        match *what {
+            Prohibited::GainLife(p) => self.life_prohibited(p, 1),
+            Prohibited::LoseLife(p) => self.life_prohibited(p, -1),
+            Prohibited::Draw(p) => self.draw_prohibited(p),
+            Prohibited::Destroy(id) => self
+                .face(id)
+                .is_some_and(|f| super::play::keyword(f, "Indestructible")),
+            _ => false,
+        }
     }
     fn duration_already_ended(&self, d: &DurationAST, source: Option<ObjectId>) -> bool {
         matches!(d, DurationAST::WhileSourceOnBattlefield)

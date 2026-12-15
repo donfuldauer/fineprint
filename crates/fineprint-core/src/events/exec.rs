@@ -800,7 +800,7 @@ impl EventContext<'_> {
     /// CR 119.3: life gain and loss. CR 119.9, CR 119.10: gaining 0 life is no event (losing 0
     /// is treated the same, see DECISIONS).
     fn life_change(&mut self, player: PlayerId, delta: i64) -> Result<Option<Outcome>, EventError> {
-        if delta == 0 {
+        if delta == 0 || self.provider.prohibits_life_change(player, delta) {
             // CR 119.9, CR 119.10
             return Ok(None);
         }

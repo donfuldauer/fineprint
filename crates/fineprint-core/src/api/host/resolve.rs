@@ -1031,6 +1031,29 @@ impl ResolveState for World {
             }
             return Ok(());
         }
+        use fineprint_dsl::expr::ValueExpressionAST;
+        if let Instruction::PutCounters {
+            objects,
+            kind,
+            count: ValueExpressionAST::Memory(key),
+        } = &e.instructions[index]
+            && key == "station.counterAmount"
+            && let Some(crate::memory::ChoiceValue::Number(n)) = self
+                .memories
+                .get(e.id)
+                .and_then(|m| m.choice("cost.tapped"))
+        {
+            let count = self.station_count(e.controller, ObjectId::new(*n as u64))?;
+            return self.instruction(
+                choices,
+                &ctx,
+                &Instruction::PutCounters {
+                    objects: objects.clone(),
+                    kind: kind.clone(),
+                    count: ValueExpressionAST::Literal(count),
+                },
+            );
+        }
         self.instruction(choices, &ctx, &e.instructions[index])
     }
     fn remove_ability(&mut self, id: ObjectId) {

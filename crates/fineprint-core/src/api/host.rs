@@ -45,6 +45,9 @@ mod play;
 mod puzzle;
 mod replacement;
 mod resolve;
+mod rules;
+#[cfg(test)]
+mod rules_tests;
 mod sagas;
 mod sandbox;
 pub(crate) mod smoke;
@@ -279,7 +282,8 @@ impl World {
         let snap = self.clone();
         let board = Board::of(&snap);
         let env = GameEnvironment::new(&snap.game, &board);
-        let provider = LayeredProvider::new(snap.game.effects(), &env);
+        let life_rule = |p, delta| snap.life_prohibited(p, delta);
+        let provider = LayeredProvider::new(snap.game.effects(), &env).with_life_rule(&life_rule);
         let mut ctx = EventContext {
             game: &mut self.game,
             zones: &mut self.zones,
@@ -307,6 +311,11 @@ impl World {
 
     /// Executes one event.
     fn execute_one(&mut self, event: GameEvent) -> Result<(), Interrupt> {
+        if let GameEvent::Draw { player } = event
+            && self.draw_prohibited(player)
+        {
+            return Ok(());
+        }
         let before = self.clone();
         self.with_context(|ctx| ctx.execute(EventInstance::new(event)).map(|_| ()))
             .map_err(|e| failure(format!("event: {e}")))?;
@@ -646,7 +655,8 @@ impl HeartbeatHost for World {
         let snap = self.clone();
         let board = Board::of(&snap);
         let env = GameEnvironment::new(&snap.game, &board);
-        let provider = LayeredProvider::new(snap.game.effects(), &env);
+        let life_rule = |p, delta| snap.life_prohibited(p, delta);
+        let provider = LayeredProvider::new(snap.game.effects(), &env).with_life_rule(&life_rule);
         let registry = SbaRegistry::standard();
         let effects = snap.game.effects().clone();
         let defs = Arc::clone(&self.defs);
@@ -660,6 +670,7 @@ impl HeartbeatHost for World {
                 self.sba_env.illegal_equipment_targets.insert((id, target));
             }
         }
+        self.sba_env.cannot_lose = snap.loss_immunity()?;
         let view_env = self.sba_env.clone();
         let mut post = |ctx: &EventContext<'_>,
                         view: &mut dyn FnMut(
@@ -704,6 +715,7 @@ impl HeartbeatHost for World {
                 choices,
             )
         };
+        self.sba_env.cannot_lose.clear();
         if out.is_ok() {
             use crate::designations::{DesignationChange, DesignationHost};
             for p in snap.game.turn_order().iter().copied() {
@@ -904,10 +916,14 @@ impl TurnHost for World {
     }
 
     fn empty_mana_pools(&mut self) -> Result<(), Interrupt> {
+        let rules = self.live_rules()?;
         if self.events.phase() == Some(Phase::Combat)
             && self.events.step() != Some(Step::EndOfCombat)
         {
-            for pool in self.play.pools.values_mut() {
+            for (&p, pool) in &mut self.play.pools {
+                if Self::keep_mana(&rules, p) {
+                    continue;
+                }
                 for unit in pool.empty() {
                     if unit
                         .riders
@@ -919,7 +935,7 @@ impl TurnHost for World {
                 }
             }
         } else {
-            self.play.pools.clear();
+            self.play.pools.retain(|&p, _| Self::keep_mana(&rules, p));
         }
         Ok(())
     }
@@ -988,6 +1004,18 @@ impl TurnHost for World {
             .map(|&object| GameEvent::Untap { object })
             .collect();
         self.execute(events)
+    }
+
+    fn skip_draw_step(&self, active: PlayerId) -> Result<bool, Interrupt> {
+        Ok(self
+            .live_rules()?
+            .applying(fineprint_dsl::ability::RuleKind::Skip, active)
+            .any(|e| {
+                e.modification
+                    .params
+                    .get("step")
+                    .is_some_and(|v| v == "DRAW")
+            }))
     }
 
     fn first_turn_draw_rule(&self) -> FirstTurnDrawRule {

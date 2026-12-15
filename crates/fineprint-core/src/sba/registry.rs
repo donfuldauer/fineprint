@@ -580,7 +580,7 @@ impl SbaRegistry {
 // CR 704.5a
 fn life_zero_or_less(view: &SbaView<'_>) -> Vec<SbaSubject> {
     view.remaining_players()
-        .filter(|p| p.life() <= 0)
+        .filter(|p| p.life() <= 0 && !view.env.cannot_lose(p.id()))
         .map(|p| SbaSubject::Player(p.id()))
         .collect()
 }
@@ -591,7 +591,7 @@ fn drew_from_empty_library(view: &SbaView<'_>) -> Vec<SbaSubject> {
     view.events
         .empty_library_draws()
         .into_iter()
-        .filter(|&p| view.remaining(p))
+        .filter(|&p| view.remaining(p) && !view.env.cannot_lose(p))
         .map(SbaSubject::Player)
         .collect()
 }
@@ -599,7 +599,7 @@ fn drew_from_empty_library(view: &SbaView<'_>) -> Vec<SbaSubject> {
 // CR 704.5c
 fn ten_or_more_poison(view: &SbaView<'_>) -> Vec<SbaSubject> {
     view.remaining_players()
-        .filter(|p| p.counter("poison") >= 10)
+        .filter(|p| p.counter("poison") >= 10 && !view.env.cannot_lose(p.id()))
         .map(|p| SbaSubject::Player(p.id()))
         .collect()
 }

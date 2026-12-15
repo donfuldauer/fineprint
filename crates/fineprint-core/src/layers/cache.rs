@@ -241,6 +241,7 @@ impl std::fmt::Debug for LayerChange {
 
 /// Reuse the same layer result when a live event reads both controller and characteristics.
 pub(crate) struct CachedProvider<'a> {
+    life_rule: Option<&'a dyn Fn(fineprint_base::ids::PlayerId, i64) -> bool>,
     cache: RefCell<LayerCache>,
     effects: &'a ContinuousEffects,
     env: &'a dyn LayerEnvironment,
@@ -250,8 +251,16 @@ impl<'a> CachedProvider<'a> {
         Self {
             effects,
             env,
+            life_rule: None,
             cache: RefCell::default(),
         }
+    }
+    pub(crate) fn with_life_rule(
+        mut self,
+        rule: &'a dyn Fn(fineprint_base::ids::PlayerId, i64) -> bool,
+    ) -> Self {
+        self.life_rule = Some(rule);
+        self
     }
     fn evaluated(&self, id: ObjectId) -> Option<Evaluated> {
         self.cache
@@ -261,6 +270,9 @@ impl<'a> CachedProvider<'a> {
     }
 }
 impl CharacteristicsProvider for CachedProvider<'_> {
+    fn prohibits_life_change(&self, p: fineprint_base::ids::PlayerId, delta: i64) -> bool {
+        self.life_rule.is_some_and(|f| f(p, delta))
+    }
     fn characteristics(&self, id: ObjectId) -> Option<Characteristics> {
         Some(self.evaluated(id)?.characteristics)
     }

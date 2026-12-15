@@ -106,6 +106,10 @@ pub struct SbaFinding {
 /// }
 /// ```
 pub trait SbaEnvironment {
+    /// Whether a live effect disallows game loss for this player (CR 101.2).
+    fn cannot_lose(&self, _player: PlayerId) -> bool {
+        false
+    }
     /// The game variant (CR 704.5c, CR 704.6). Default: [`GameVariant::Standard`].
     fn variant(&self) -> GameVariant {
         GameVariant::Standard
@@ -477,6 +481,8 @@ pub trait SbaEnvironment {
 /// and removes a resolved permanent-spell copy from `spell_copies`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredSbaEnvironment {
+    /// Players protected from loss for this check.
+    pub cannot_lose: BTreeSet<PlayerId>,
     /// The game variant.
     pub variant: GameVariant,
     /// The objects that are copies of spells.
@@ -527,6 +533,7 @@ pub struct StoredSbaEnvironment {
 impl Default for StoredSbaEnvironment {
     fn default() -> StoredSbaEnvironment {
         StoredSbaEnvironment {
+            cannot_lose: BTreeSet::new(),
             variant: GameVariant::Standard,
             spell_copies: BTreeSet::new(),
             card_copies: BTreeSet::new(),
@@ -549,6 +556,9 @@ impl Default for StoredSbaEnvironment {
 }
 
 impl SbaEnvironment for StoredSbaEnvironment {
+    fn cannot_lose(&self, player: PlayerId) -> bool {
+        self.cannot_lose.contains(&player)
+    }
     fn variant(&self) -> GameVariant {
         self.variant
     }

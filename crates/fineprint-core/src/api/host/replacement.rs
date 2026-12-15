@@ -235,6 +235,11 @@ impl World {
             {
                 continue;
             }
+            if let ZoneId::Graveyard(p) = o.zone
+                && self.graveyard_abilities_lost(p)
+            {
+                continue;
+            }
             let Some(face) = self.face(source) else {
                 continue;
             };
@@ -509,6 +514,12 @@ impl World {
         let mut events = Vec::new();
         for instance in batch.events() {
             let proposed = match instance.event() {
+                GameEvent::Draw { player } if self.draw_prohibited(*player) => continue,
+                GameEvent::LifeChange { player, delta }
+                    if self.life_prohibited(*player, *delta) =>
+                {
+                    continue;
+                }
                 GameEvent::Draw { player } => self
                     .replace_draw(*player, c)?
                     .unwrap_or_else(|| vec![instance.event().clone()]),

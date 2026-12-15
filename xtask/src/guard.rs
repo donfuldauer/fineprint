@@ -693,6 +693,14 @@ fn allowed_by_marker(raw: &str) -> bool {
 fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
     match (path, function) {
         ("layers/post/rules.rs", "procedure") => true,
+        ("api/host.rs", "skip_draw_step") => kind == "Skip",
+        ("api/host/rules.rs", "keep_mana") => kind == "ManaRule",
+        ("api/host/rules.rs", "life_prohibited") => kind == "LifeRule",
+        ("api/host/rules.rs", "draw_prohibited") => kind == "DrawRule",
+        ("api/host/rules.rs", "loss_immunity") => kind == "WinLoseRule",
+        ("api/host/rules.rs", "graveyard_abilities_lost") => kind == "ZoneRule",
+        ("api/host/rules.rs", "station_count") => kind == "StationSubstitute",
+        ("api/host/rules.rs", "granted_methods") => kind == "PaymentMethod",
         ("layers/post/rules.rs", "query") | ("casting/announce.rs", "action_prohibitions") => {
             kind == "Prohibition"
         }
