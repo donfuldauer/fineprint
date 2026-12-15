@@ -1058,3 +1058,16 @@ Include these definitions in the session catalog at match creation.
 Existing registration, binding, hashing and save formats carry all room
 data, including unchosen paths. Definitions without a layout supply no
 dungeon. No new wire fields or instruction discriminants.
+
+## CR-049 — Identify recipients of an announced division (#334)
+
+REQ-CAST-001, REQ-DSL-010. Add a provided method
+`CastState::division_slot(&self, &CastRequest, &Proposal) -> Option<usize>`.
+The default `None` retains division among distinct targets across all slots.
+For a divided damage instruction addressed to one target group, the live
+host supplies its zero-based position in `Proposal.targets`. CR 601.2d
+applies to that group alone. Other targets receive no allocation. The
+procedure continues to record each share against its chosen recipient
+and rechecks legality on resolution under CR 608.2b.
+
+Existing implementors remain source compatible. No choice schema changes.
