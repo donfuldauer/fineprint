@@ -1491,8 +1491,9 @@ Consumers affected: strict clients reading Conspiracy views should accept
 the optional field. No new response variants or action schema changes.
 
 ## CR-073 — Keyword activation variants and contributor bindings (#329, #322)
+Requested by: #329 FP-191 and #322   Kind: additive   Status: open
 
-REQ-DSL-014, REQ-EVENT-002. Additive vocabulary within the existing
+Change: Additive vocabulary within the existing
 keyword, rule and event maps. No new fields on the enclosing DSL nodes,
 choice or replay messages. CR-045 covers standalone typed cost forms.
 
@@ -1515,7 +1516,10 @@ choice or replay messages. CR-045 covers standalone typed cost forms.
   used to pay). Subject is the ability source. Countering the activation
   leaves payment intact and emits no RESOLVED event. No new event kind.
 
-Consumers are the macro registry, activation menu and cost payment,
+Why: REQ-DSL-014 and REQ-EVENT-002 require the command zone variant and
+per-activation attribution of payments in generated keyword abilities.
+
+Consumers affected: the macro registry, activation menu and cost payment,
 trigger matching and binding, resolver and support tooling. Existing
 definitions need no migration. Exercise both zones and variant rejection,
 insufficient and substituted totals, two independent activations and a
