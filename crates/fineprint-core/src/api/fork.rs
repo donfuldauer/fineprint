@@ -25,6 +25,8 @@ pub(super) struct Root {
     pub(super) key: String,
     pub(super) version: u64,
     sandboxed: bool,
+    shortcut: Option<crate::loops::ShortcutRound>,
+    excluded: Option<ChoiceResponse>,
     world: World,
 }
 
@@ -53,6 +55,8 @@ impl Root {
             return Err(ApiError::CorruptState("inconsistent search root".into()));
         }
         let mut child = Session::from_world(origin, self.world.clone(), Some(Arc::clone(self)))?;
+        child.shortcut.clone_from(&self.shortcut);
+        child.excluded.clone_from(&self.excluded);
         if self.sandboxed {
             child.sandbox.latch();
         }
@@ -138,7 +142,11 @@ impl RulesEngine {
         world.play.resume = None;
         world.play.spawn = None;
         if world.scheduler.is_some() {
-            world.play.suspended = parent.pending().map(|r| r.choice_type);
+            world.play.suspended = parent
+                .chunk
+                .as_ref()
+                .and_then(Chunk::pending)
+                .map(|r| r.choice_type);
         }
         let mut cards = world
             .defs
@@ -149,11 +157,13 @@ impl RulesEngine {
         world.catalog = Arc::new(cards);
         let sandboxed = parent.sandbox.sandboxed();
         let version = parent.state_version();
-        let key = root_key(&world, version, sandboxed)?;
+        let key = root_key(&world, parent)?;
         let root = Arc::new(Root {
             key: key.clone(),
             version,
             sandboxed,
+            shortcut: parent.shortcut.clone(),
+            excluded: parent.excluded.clone(),
             world,
         });
         let child = root.open(root.origin())?;
@@ -165,10 +175,17 @@ impl RulesEngine {
 
 /// A local save key, separate from the network state hash. Include private
 /// sampled assignments and the continuation, even if the board has not moved.
-fn root_key(world: &World, version: u64, sandboxed: bool) -> Result<String, ApiError> {
+fn root_key(world: &World, parent: &Session) -> Result<String, ApiError> {
     let mut bytes = Vec::new();
-    version.encode_canonical(&mut bytes);
-    sandboxed.encode_canonical(&mut bytes);
+    parent.state_version().encode_canonical(&mut bytes);
+    parent.sandbox.sandboxed().encode_canonical(&mut bytes);
+    // Only the shared shortcut proposal is public. Never hash a private priority menu.
+    if parent.shortcut.is_some()
+        && let Some(proposal) = parent.pending()
+    {
+        proposal.digest().encode_canonical(&mut bytes);
+    }
+    parent.excluded.encode_canonical(&mut bytes);
     world.state_hash().encode_canonical(&mut bytes);
     world.lki.encode_canonical(&mut bytes);
     world.memories.encode_canonical(&mut bytes);
@@ -318,5 +335,36 @@ mod tests {
         play_out(&mut e, search);
         missing.determinize_for = Some(PlayerId::new(44));
         assert_eq!(e.fork_match(id, missing), Err(ApiError::UnknownPlayer));
+    }
+
+    #[test]
+    fn req_api_004_host_fork_preserves_public_shortcut_without_parent_history() {
+        let (mut e, id) = started(TimeoutPolicy::AutoPass, 9);
+        play(&mut e, id, 2);
+        let p = e.get_pending_choice(id).unwrap().unwrap().chooser;
+        e.propose_shortcut(id, p, vec![(p, ChoiceResponse::PassPriority)])
+            .unwrap();
+        let f = e.fork_match(id, opts(None)).unwrap();
+        let q = e.get_pending_choice(f).unwrap().unwrap();
+        assert_eq!(e.get_pending_choice(id).unwrap(), Some(q.clone()));
+        let saved = e.serialize_state(f).unwrap();
+        assert!(
+            SessionWire::from_bytes(&saved)
+                .unwrap()
+                .shortcuts
+                .is_empty()
+        );
+        let r = e.deserialize_state(&saved).unwrap();
+        e.submit_action(
+            r,
+            q.chooser,
+            PlayerAction::Respond {
+                request_id: q.request_id,
+                response: ChoiceResponse::Accept,
+            },
+        )
+        .unwrap();
+        play_out(&mut e, r);
+        assert_eq!(e.get_pending_choice(id).unwrap(), Some(q));
     }
 }
