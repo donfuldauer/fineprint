@@ -854,3 +854,20 @@ attachment link adds an UNATTACHED event naming attachment and host.
 These inputs let the regression suite exercise real procedures with no scripted
 timeouts or post-setup state mutations. Existing formats retain single-heartbeat
 execution. Consumers are the scenario decoder, StateHost and xtask pzl.
+
+## CR-035 — Search-window casting and reveal mana (REQ-CAST-001, REQ-DSL-014)
+
+Requested by #114 and #321. Additive, preserves existing choice tags and serialization.
+
+A self CAST_PERMISSION with from = ["LIBRARY"] and duringSearch = true supplies an
+INITIATE_CAST action with cast mode SEARCH to the searching player in a private
+PRIORITY_ACTION request. Passing continues the search. The nested cast uses the
+usual cost, activation and rollback protocol.
+
+A tap mana ability may use NATIVE_EFFECT id native.mana.reveal_top version 1 with a
+single colored mana symbol in mana and a nonnegative integral life amount. Each
+player reveals their top card. The activating player produces that mana and gains
+that much life per nonland revealed. Each player draws their revealed card. These
+library actions require the durable mana subtransaction on a failed cast.
+
+Consumers are the live casting host, scripted scenario runner and choice clients.
