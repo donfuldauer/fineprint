@@ -13,7 +13,7 @@ import type {
   View,
 } from "@fineprint/wasm";
 import type { Pack } from "./main";
-import { CastDraft } from "./cast";
+import { CastMirror } from "./cast";
 import { card, clearCardPreview, manaDisplay, phaseDisplay } from "./card";
 import { connectBoard } from "./interactions";
 import "./interactions.css";
@@ -249,15 +249,10 @@ export function play(game: Game) {
       note,
     );
   }
-  let draft: CastDraft | undefined;
+  const mirror = humans.size ? new CastMirror(engine, session, game.database, seed) : undefined;
   let proposal: string | undefined;
   let disconnect: (() => void) | undefined;
   let activity = "";
-  function discardDraft() {
-    draft?.engine.free();
-    draft = undefined;
-    proposal = undefined;
-  }
   const error = el("p", "error");
   error.role = "alert";
   game.info(title(format) + "  ·  Seed " + seed);
@@ -266,7 +261,7 @@ export function play(game: Game) {
   function leave() {
     stopped = true;
     window.clearTimeout(timer);
-    discardDraft();
+    mirror?.dispose();
     clearView();
     game.restart();
   }
@@ -294,30 +289,16 @@ export function play(game: Game) {
       );
     }
   }
-  function submit(q: PendingChoice, response: Answer) {
-    const step = engine.submitAction(session, q.chooser, {
-      requestId: q.requestId,
-      response,
-    });
-    record(step, q);
-  }
   function answer(q: PendingChoice, response: Answer, view: View) {
     if (q.choiceType === "PRIORITY_ACTION" &&
         typeof response === "object" && "initiateCast" in response) {
-      draft = new CastDraft(engine.serializeState(session), game.database);
       const id = "OBJ_" + response.initiateCast.object;
       const source = visible(view).find((c) => c.objectId === id);
       if (source)
         proposal = (source.cardDefId && pack.cards?.[source.cardDefId]?.name) || name(source);
     }
-    if (!draft) {
-      submit(q, response);
-      return;
-    }
-    if (draft.stillChoosing(q, response)) return;
-    const { answers } = draft;
-    discardDraft();
-    for (const action of answers) submit(action.choice, action.response);
+    mirror!.answer(q, response, record);
+    if (!mirror!.draft) proposal = undefined;
   }
   function finish(result: GameOver, hash: string) {
     return el(
@@ -339,7 +320,7 @@ export function play(game: Game) {
     );
   }
   function draw(q: PendingChoice | null, over: GameOver | null, hold?: HTMLButtonElement) {
-    const match = draft ?? game;
+    const match = mirror?.draft ?? game;
     const view = match.engine.getPlayerView(match.session, viewer ?? "SPECTATOR");
     clearView();
     const bot = q && !humans.has(q.chooser);
@@ -380,12 +361,8 @@ export function play(game: Game) {
             render();
           } catch (err) {
             if (hold) holdPriority(q.chooser);
-            // A rejected answer leaves the pending choice intact. If the
-            // initial cast or live replay failed, return to the live prompt.
-            if (!draft?.answers.length) {
-              discardDraft();
-              render();
-            }
+            proposal = undefined;
+            render();
             error.textContent = String(err);
           }
         },
@@ -393,10 +370,11 @@ export function play(game: Game) {
         proposal,
       );
       let cancel: HTMLButtonElement | undefined;
-      if (draft) {
+      if (mirror?.draft) {
         cancel = button("Cancel cast", () => {
           if (!form.isConnected) return;
-          discardDraft();
+          mirror.cancel();
+          proposal = undefined;
           render();
         });
         form.append(cancel);
@@ -444,8 +422,8 @@ export function play(game: Game) {
             () => {
               if (window.confirm(seat(you) + ", concede this game?")) {
                 try {
-                  engine.concede(session, you);
-                  discardDraft();
+                  mirror!.concede(you);
+                  proposal = undefined;
                   viewer = null;
                   history.push(seat(you) + " conceded");
                   render();
@@ -480,15 +458,16 @@ export function play(game: Game) {
     window.clearTimeout(timer);
     if (stopped) return;
     try {
-      const match = draft ?? game;
+      const match = mirror?.draft ?? game;
       const q = match.engine.getPendingChoice(match.session);
       const over = engine.getGameOver(session);
+      if (over) mirror?.dispose();
       if (!over && !q)
         throw new Error("The engine returned no decision or outcome.");
       // REQ-API-005. Submit an ordinary recorded pass without revealing
       // another hand or asking for a private handoff just to pass.
       const kind = q && passWindow(q);
-      if (!over && !draft && q && humans.has(q.chooser) && kind && autoPass[kind].has(q.chooser)) {
+      if (!over && !mirror?.draft && q && humans.has(q.chooser) && kind && autoPass[kind].has(q.chooser)) {
         const hold = holdButton(q.chooser);
         if (viewer !== q.chooser) {
           viewer = null;
@@ -507,7 +486,7 @@ export function play(game: Game) {
           try {
             if (submissions >= 100_000)
               throw new Error("The 100,000 decision safety limit was reached.");
-            submit(q, "passPriority");
+            mirror!.answer(q, "passPriority", record);
             render();
           } catch (err) {
             holdPriority(q.chooser);
@@ -560,7 +539,7 @@ export function play(game: Game) {
                 throw new Error(
                   "The 100,000 decision safety limit was reached.",
                 );
-              const step = engine.demoBotStep(session, seed);
+              const step = mirror ? mirror.botStep() : engine.demoBotStep(session, seed);
               record(step, request);
               request = step.pending;
               if (step.gameOver || performance.now() - started > 65) break;
@@ -575,7 +554,7 @@ export function play(game: Game) {
         fast ? 0 : 300,
       );
     } catch (err) {
-      discardDraft();
+      mirror?.dispose();
       clearView();
       delete app.dataset.viewer;
       error.textContent = String(err);
