@@ -15,6 +15,8 @@ function seats(page) {
   return page.getByRole("group", { name: /^Player [0-9]+ control$/ });
 }
 async function start(page) {
+  const preset = page.getByRole("checkbox", { name: "Streamlined play", exact: true });
+  if (await preset.isEnabled()) await preset.uncheck();
   await page.getByRole("button", { name: "Start game" }).click();
   await expect(page.locator("main.table")).toBeVisible();
 }
@@ -327,9 +329,13 @@ test("REQ-CORE-006 · each registered table completes at its native outcome", as
         ? page.getByRole("textbox", { name: "Seed" })
         : page.getByLabel("Seed", { exact: true });
       await seed.fill(String(game.seed));
+      const preset = page.getByRole("checkbox", { name: "Streamlined play", exact: true });
+      await expect(preset).toBeDisabled();
+      await expect(preset).not.toBeChecked();
       await start(page);
       await expect(page.locator("main")).toHaveAttribute("data-format", mode);
       await expect(page.locator("main")).toHaveAttribute("data-viewer", "SPECTATOR");
+      await expect(page.getByRole("checkbox", { name: "Auto-tap on click" })).toHaveCount(0);
       await expect(page.locator(".hand, .decision")).toHaveCount(0);
       const terminal = page.locator(".hash, .error:not(:empty)");
       if (isDefault) {

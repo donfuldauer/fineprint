@@ -23,6 +23,7 @@ async function freezeTimers(page) {
 test("REQ-API-005 · skip empty and mana-only priority but stop at mixed actions", async ({ page }) => {
   const { empty, abilities, hold, answer } = controls(page);
   await page.goto("/");
+  await page.getByRole("checkbox", { name: "Streamlined play", exact: true }).uncheck();
   await page.getByRole("button", { name: "Start game" }).click();
   await expect(empty).not.toBeChecked();
   await expect(abilities).not.toBeChecked();

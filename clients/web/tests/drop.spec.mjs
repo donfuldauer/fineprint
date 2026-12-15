@@ -7,6 +7,7 @@ import { test, expect } from "@playwright/test";
 async function ready(page, seed = 42, source = "Red Source") {
   await page.goto("/");
   await page.getByRole("textbox", { name: "Seed" }).fill(String(seed));
+  await page.getByRole("checkbox", { name: "Streamlined play", exact: true }).uncheck();
   await page.getByRole("button", { name: "Start game" }).click();
   const button = (name) => page.locator(".decision").getByRole("button", { name }).first();
   await button("Keep hand").click();
