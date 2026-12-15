@@ -705,16 +705,17 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("layers/post/rules.rs", "query") | ("casting/announce.rs", "action_prohibitions") => {
             kind == "Prohibition"
         }
-        ("layers/post/rules.rs", "max_hand_size") => kind == "MaxHandSize",
+        ("layers/post/rules.rs", "hand_limit_from") => kind == "MaxHandSize",
         ("layers/post/rules.rs", "land_plays_allowed") | ("actions/generate.rs", "check_land") => {
             matches!(kind, "PlayPermission" | "AdditionalLandPlay")
         }
         ("actions/generate.rs", "check_cast") => {
             matches!(kind, "CastPermission" | "TimingPermission")
         }
-        ("actions/generate.rs", "cast_prohibition" | "check_activate" | "check_special_kind") => {
-            kind == "Prohibition"
-        }
+        (
+            "actions/generate.rs",
+            "cast_prohibition" | "activation_prohibition" | "check_special_kind",
+        ) => kind == "Prohibition",
         ("layers/post/rules.rs", "cost_stages") => matches!(
             kind,
             "AltCostGrant"
@@ -769,12 +770,16 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
                 | "CostReduction"
         ),
         ("api/host/instructions.rs", "attachment_rules_allow") => kind == "SbaRule",
-        ("api/host/payments.rs", "spell_stages") => kind == "CostReduction",
+        // Both helpers construct CostStages before the cost is locked.
+        ("api/host/payments.rs", "spell_stages" | "apply_sacrifice_reduction") => {
+            kind == "CostReduction"
+        }
         ("api/host/trigger_keywords.rs", "cascade") | ("api/host/play.rs", "during_search") => {
             kind == "CastPermission"
         }
+        ("api/host/play.rs", "land_candidates") => kind == "PlayPermission",
         ("api/host/play.rs", "cast_candidates") => {
-            matches!(kind, "AltCostGrant" | "CastPermission")
+            matches!(kind, "AltCostGrant" | "CastPermission" | "PlayPermission")
         }
         ("api/host/payments.rs", "cost_nodes") => kind == "AltCostGrant",
         ("api/host/payments.rs", "keyword_cost_spec" | "additional_rules") => {
@@ -1317,6 +1322,55 @@ mod tests {
             assert_eq!(branch(source), 1, "{source}");
         }
         assert_eq!(branch("if card.name\n == other.name {}"), 0);
+    }
+
+    /// REQ-DSL-013, REQ-ARCH-002. Delegation transfers access only to the named reader.
+    #[test]
+    fn req_dsl_013_delegated_queries_are_scoped() {
+        for (module, reader, kind, wrong_reader) in [
+            (
+                "actions/generate.rs",
+                "activation_prohibition",
+                "Prohibition",
+                "check_activate",
+            ),
+            (
+                "api/host/payments.rs",
+                "apply_sacrifice_reduction",
+                "CostReduction",
+                "pay_cost_item",
+            ),
+            (
+                "api/host/play.rs",
+                "land_candidates",
+                "PlayPermission",
+                "ability_candidates",
+            ),
+            (
+                "api/host/play.rs",
+                "cast_candidates",
+                "PlayPermission",
+                "special_candidates",
+            ),
+            (
+                "layers/post/rules.rs",
+                "hand_limit_from",
+                "MaxHandSize",
+                "max_hand_size",
+            ),
+        ] {
+            let scan = |path: &str, function: &str, variant: &str| {
+                check_card_branch(
+                    &format!("crates/fineprint-core/src/{path}"),
+                    &format!("fn {function}() {{ rules.entries(RuleKind::{variant}); }}"),
+                )
+                .len()
+            };
+            assert_eq!(scan(module, reader, kind), 0, "{reader}");
+            assert_eq!(scan(module, reader, "TimingPermission"), 1, "{reader}");
+            assert_eq!(scan(module, wrong_reader, kind), 1, "{wrong_reader}");
+            assert_eq!(scan("casting/pay.rs", reader, kind), 1, "{reader}");
+        }
     }
 
     #[test]
