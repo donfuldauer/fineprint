@@ -129,6 +129,7 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
   const seedLabel = el("label", "", "Seed");
   seedLabel.htmlFor = seed.id;
   seed.value = "42";
+  seed.title = "Use the same seed and decks to replay a deal.";
   const shuffle = button(
     "⤨",
     () => {
@@ -137,6 +138,7 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
     "shuffle",
   );
   shuffle.setAttribute("aria-label", "Randomize seed");
+  shuffle.title = "Deal a different opening hand";
   const mode = select(
     formats.map((f) => title(f.formatId)),
     Math.max(
@@ -158,6 +160,17 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
       "p",
       "introCopy",
       "Play a friend on this device, take on a bot or watch a match unfold.",
+    ),
+  );
+  const quickStart = el(
+    "details", "quick-start",
+    el("summary", "", "How to play your first turn"),
+    el("ol", "",
+      el("li", "", "For a practice match, keep the default seats and press Start game. Use the shuffle button for a different deal."),
+      el("li", "", "Hover over cards or tap the little i for details. Keep your opening hand or take a mulligan."),
+      el("li", "", "Pass priority until a land lights up. Drag it onto your battlefield or tap the card to play it."),
+      el("li", "", "Choose a highlighted spell. Pick any required targets, then follow the payment prompt. You can also tap a land for mana first."),
+      el("li", "", "Pass priority to let the other players respond. Enable auto-pass to skip pauses when you have no actions."),
     ),
   );
   const guide = el("p", "mode-guide");
@@ -381,6 +394,7 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
     seats,
     message,
     start,
+    quickStart,
     importPanel(open, (e) => {
       message.textContent = String(e);
     }),
