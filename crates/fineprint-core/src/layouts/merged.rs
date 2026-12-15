@@ -75,8 +75,7 @@ pub enum MergeSide {
 
 /// One card or token representing a merged permanent.
 ///
-/// A token component's characteristics come from a definition of any supported layout used as
-/// a stand-in: TOKEN definitions are unsupported until a later issue (DECISIONS.md #23).
+/// A token component can use its own token definition or a copied card's layout.
 #[derive(Clone, Copy, Debug)]
 pub struct MergedComponent<'a> {
     /// The component's definition.
@@ -112,6 +111,27 @@ impl MergedComponent<'_> {
 
     /// This component's base characteristics on the battlefield, with its own layout.
     fn characteristics(&self, vocab: &RulesVocabulary) -> Result<Characteristics, LayoutError> {
+        // CR 702.140e, 731.2a. A token supplies its own face even when
+        // below the top component and contributing only abilities.
+        match self.def.layout {
+            LayoutBehavior::Token => {
+                let [main] = faces(self.def.layout, self.def, [FaceKind::Main])?;
+                return chars(main, vocab);
+            }
+            LayoutBehavior::DfcToken => {
+                let [front, back] =
+                    faces(self.def.layout, self.def, [FaceKind::Main, FaceKind::Back])?;
+                return chars(
+                    if self.query.status.face_up == super::FaceUp::Back {
+                        back
+                    } else {
+                        front
+                    },
+                    vocab,
+                );
+            }
+            _ => {}
+        }
         component_layout(self.def.layout)?.base_characteristics(
             self.def,
             &self.battlefield_query(),
@@ -252,8 +272,14 @@ impl<'a> MergedPermanent<'a> {
     /// # Errors
     /// As [`MergedPermanent::base_characteristics`]: the same selection runs first.
     pub fn mana_value(&self, vocab: &RulesVocabulary) -> Result<i64, LayoutError> {
-        self.base_characteristics(vocab)?;
+        let characteristics = self.base_characteristics(vocab)?;
         let top = self.top();
+        if matches!(
+            top.def.layout,
+            LayoutBehavior::Token | LayoutBehavior::DfcToken
+        ) {
+            return Ok(characteristics.mana_value(ManaValueContext::OffStack));
+        }
         component_layout(top.def.layout)?.mana_value(
             top.def,
             &top.battlefield_query(),

@@ -471,10 +471,15 @@ pub(crate) fn combined(
     let components = parts
         .iter()
         .map(|card| {
+            let def = defs.get(card)?;
             Some(MergedComponent {
-                def: defs.get(card)?,
+                def,
                 query,
-                is_token: false,
+                is_token: matches!(
+                    def.layout,
+                    fineprint_dsl::card::LayoutBehavior::Token
+                        | fineprint_dsl::card::LayoutBehavior::DfcToken
+                ),
                 face_up: !permanent.hidden_parts.contains(card),
             })
         })
