@@ -30,13 +30,21 @@ export function manaDisplay(p: View["players"][number]) {
 }
 
 /** Center divider separating the table sides and identifying pending stack entries. */
-export function phaseDisplay(view: View) {
+export function phaseDisplay(view: View, pack?: Pack) {
   const t = view.turnInfo;
+  const stack = view.zones.stack;
+  const pending = stack.map((c) => {
+    const label = c.status.faceDown
+      ? "Face down"
+      : (c.cardDefId && pack?.cards?.[c.cardDefId]?.name) || name(c);
+    return seat(c.controllerId) + " · " + label;
+  });
   return el(
     "div", "phase",
     el("span", "", "Turn " + t.turnNumber),
     el("b", "", title(t.step ?? t.phase ?? "Setup")),
-    el("span", view.zones.stack.length ? "pending" : "", "Stack · " + view.zones.stack.length),
+    el("span", stack.length ? "pending" : "", "Stack · " + stack.length),
+    stack.length > 0 && el("small", "stack-summary", pending.join("   /   ")),
   );
 }
 

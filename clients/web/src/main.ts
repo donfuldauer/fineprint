@@ -149,6 +149,24 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
   const seats = el("div", "seats");
   const count = select([]);
   const choices: { human: boolean; deck: number }[] = [];
+  const streamlined = el("input");
+  streamlined.type = "checkbox";
+  const help = el("small");
+  help.id = "flow-help";
+  streamlined.setAttribute("aria-describedby", help.id);
+  const flowSetting = el("div", "flow-setting",
+    el("label", "", streamlined, "Streamlined play"), help,
+  );
+  let preferFlow = true;
+  streamlined.onchange = () => { preferFlow = streamlined.checked; };
+  function refreshFlow() {
+    const eligible = choices.length > 1 && choices.filter((c) => c.human).length === 1;
+    streamlined.disabled = !eligible;
+    streamlined.checked = eligible && preferFlow;
+    help.textContent = eligible
+      ? "Auto-tap for spells on click. Pass automatically when you have no actions or only basic mana taps."
+      : "Available when one human plays against bots.";
+  }
   const art = el("div", "duel");
   const intro = el(
     "section",
@@ -169,7 +187,7 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
       el("li", "", "For a practice match, keep the default seats and press Start game. Use the shuffle button for a different deal."),
       el("li", "", "Hover over cards or tap the little i for details. Keep your opening hand or take a mulligan."),
       el("li", "", "Pass priority until a land lights up. Drag it onto your battlefield or tap the card to play it."),
-      el("li", "", "Drag a lit spell onto your battlefield to auto-tap for mana, or tap the spell to pay manually. Confirm any targets or cancel the cast."),
+      el("li", "", "Tap a lit spell to cast it, then confirm any targets or cancel. Dragging a spell always tries to pay automatically. For manual payment, turn off Auto-tap on click and tap the spell."),
       el("li", "", "Pass priority to let the other players respond. Auto-pass can skip pauses when all you can do is tap for mana."),
     ),
   );
@@ -232,6 +250,7 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
       who.role = "group";
       function update(human: boolean) {
         current.human = human;
+        refreshFlow();
         who.children[0].setAttribute("aria-pressed", String(human));
         who.children[1].setAttribute("aria-pressed", String(!human));
       }
@@ -363,6 +382,7 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
           engine,
           session,
           humans,
+          streamlined: streamlined.checked,
           players,
           seed: value,
           format: format.formatId,
@@ -392,6 +412,7 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
     ),
     guide,
     seats,
+    flowSetting,
     message,
     start,
     quickStart,
