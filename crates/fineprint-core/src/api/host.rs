@@ -802,6 +802,7 @@ impl HeartbeatHost for World {
             let env = GameEnvironment::new(ctx.game, &after);
             view(ctx.game.effects(), &env, &view_env);
         };
+        self.replacements.command_choices = self.command_choices();
         let out = {
             let mut ctx = EventContext {
                 game: &mut self.game,
@@ -826,6 +827,7 @@ impl HeartbeatHost for World {
                 choices,
             )
         };
+        self.replacements.command_choices.clear();
         let mut out = out;
         if let Ok(result) = &mut out {
             result.performed |= returned;

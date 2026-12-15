@@ -341,8 +341,11 @@ impl World {
             .get(id)
             .map_or(object.owner, |p| p.controller());
         loop {
-            if !offered {
+            if !offered && self.play.command.signatures.contains_key(&object.card) {
                 request = self.command_redirect(choices, id, request)?;
+                if request.to == ZoneKind::Command {
+                    return Ok(Some(request));
+                }
                 offered = true;
             }
             let event = GameEvent::ZoneChange {
@@ -429,9 +432,6 @@ impl World {
                 }
                 request = MoveRequest::new(to);
             }
-        }
-        if request.to == ZoneKind::Command && self.is_commander(id) {
-            self.digital_clear(choices, id)?;
         }
         Ok(Some(request))
     }

@@ -111,6 +111,18 @@ impl World {
             ChoiceResponse::No,
         )? == ChoiceResponse::Yes)
     }
+    pub(super) fn command_choices(&self) -> BTreeMap<ObjectId, (PlayerId, bool)> {
+        let extended = community::active(&self.format);
+        self.play
+            .command
+            .leaders
+            .iter()
+            .filter_map(|(&card, &owner)| {
+                let id = self.zones.object_of_card(card)?;
+                (self.parts(id).len() == 1).then_some((id, (owner, extended)))
+            })
+            .collect()
+    }
     pub(super) fn command_redirect(
         &self,
         c: &mut ChoiceContext<'_>,
@@ -161,7 +173,7 @@ impl World {
         Ok(())
     }
     pub(super) fn command_returns(&mut self, c: &mut ChoiceContext<'_>) -> Result<bool, Interrupt> {
-        if self.play.command.leaders.is_empty() {
+        if self.play.command.leaders.is_empty() || community::active(&self.format) {
             return Ok(false);
         }
         let mut moved = false;
@@ -238,6 +250,86 @@ mod tests {
     use crate::format::{self, TimeoutPolicy};
     use fineprint_dsl::card::ColorBitmask;
 
+    #[test]
+    fn req_fmt_002_005_command_replacement_bus() {
+        use crate::effects::EffectHost;
+        use crate::replacement::{
+            Action, BusEventKind, EventMatcher, Modification, ReplacementEffect,
+        };
+        for oath in [false, true] {
+            for accept in [false, true] {
+                let (mut w, id) = world(2, 0);
+                let card = w.zones.object(id).unwrap().card;
+                w.format = Arc::new(if oath {
+                    community::oathbreaker()
+                } else {
+                    format::commander()
+                });
+                w.play.command.leaders.insert(card, P1);
+                w.permanents.set_controller(id, P2, 0).unwrap();
+                if !oath {
+                    let mut matcher = EventMatcher::new(BusEventKind::ZoneChange);
+                    matcher.affected_object = Some(id);
+                    matcher.to = Some(ZoneKind::Graveyard);
+                    let effect = ReplacementEffect::new(
+                        w.game.issue_effect_id().unwrap(),
+                        matcher,
+                        Action::Modify(Modification::SetDestination(ZoneKind::Hand)),
+                    );
+                    w.replacements.add(effect).unwrap();
+                }
+                let mut session =
+                    ChoiceSession::start(w, |w: &mut World, c: &mut ChoiceContext<'_>| {
+                        w.emit(
+                            c,
+                            EventBatch::from_events(vec![GameEvent::ZoneChange {
+                                object: id,
+                                request: MoveRequest::new(ZoneKind::Graveyard),
+                                cause: ZoneChangeCause::Destroy,
+                            }]),
+                        )?;
+                        assert!(!w.command_returns(c)?);
+                        Ok::<_, Interrupt>(())
+                    })
+                    .unwrap();
+                let pending = session.pending().unwrap().clone();
+                assert_eq!(pending.chooser, P1);
+                session
+                    .submit(
+                        pending.request_id,
+                        if accept {
+                            ChoiceResponse::Yes
+                        } else {
+                            ChoiceResponse::No
+                        },
+                    )
+                    .unwrap();
+                let Status::Done { state, .. } = session.status() else {
+                    panic!("duplicate return prompt")
+                };
+                let actual = state.zones.object_of_card(card).unwrap();
+                let expected = if accept {
+                    ZoneId::Command
+                } else if oath {
+                    ZoneId::Graveyard(P1)
+                } else {
+                    ZoneId::Hand(P1)
+                };
+                assert_eq!(state.zones.object(actual).unwrap().zone, expected);
+                assert_eq!(
+                    state
+                        .events
+                        .log()
+                        .batches()
+                        .iter()
+                        .flat_map(|b| &b.events)
+                        .filter(|e| matches!(e.outcome, crate::events::Outcome::ZoneChange(_)))
+                        .count(),
+                    1
+                );
+            }
+        }
+    }
     #[test]
     fn req_fmt_002_005_command_tax_and_control() {
         use crate::casting::{CastKind, CastRequest, CastState, PayState};

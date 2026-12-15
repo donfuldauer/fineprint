@@ -621,6 +621,7 @@ impl EffectHost for World {
         let batch = self.choose_aura_hosts(choices, batch, &mut attachments)?;
         let before = self.clone();
         let mut registry = self.replacements.clone();
+        registry.command_choices = self.command_choices();
         let cost_effects = self.cost_replacements(&mut registry, &batch)?;
         let protection = self.protection_effects(&batch, &mut registry)?;
         let report = self
@@ -629,6 +630,22 @@ impl EffectHost for World {
                 BusInterrupt::Pending(r) => Interrupt::Pending(r),
                 BusInterrupt::Error(e) => failure(format!("replacement: {e}")),
             })?;
+        if self
+            .format
+            .commander
+            .as_ref()
+            .is_some_and(|c| c.remove_perpetual_on_command_zone)
+        {
+            for executed in report.executed.iter().flat_map(|b| &b.events) {
+                if let crate::events::Outcome::ZoneChange(m) = executed.outcome
+                    && m.to == ZoneId::Command
+                    && self.is_commander(m.new)
+                {
+                    self.digital_clear(choices, m.new)?;
+                }
+            }
+        }
+        registry.command_choices.clear();
         if !self.play.command.leaders.is_empty() {
             for event in batch.events() {
                 if let GameEvent::ZoneChange { object, .. } = event.event()

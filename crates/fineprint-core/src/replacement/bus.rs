@@ -283,6 +283,7 @@ impl WorldSnapshot {
 
 /// One event of a batch while the bus works on it.
 struct Member {
+    declined_return: Option<ZoneKind>,
     /// The event as modified so far; `None` once it will not happen.
     event: Option<GameEvent>,
     /// The effects that modified it (CR 614.5).
@@ -327,6 +328,7 @@ impl Member {
             chooser,
             event: Some(instance.event().clone()),
             applied: instance.applied_effects().clone(),
+            declined_return: None,
             repeats: 0,
             allocated: BTreeSet::new(),
             declined: BTreeSet::new(),
@@ -980,7 +982,10 @@ impl Bus<'_, '_, '_> {
             let Some(event) = event else {
                 return Ok(());
             };
-            let set = restrict(ids.iter().filter_map(|&id| self.registry.get(id)).collect());
+            let mut set = restrict(ids.iter().filter_map(|&id| self.registry.get(id)).collect());
+            if self.command_choice(&event, members, group, &mut set)? {
+                continue;
+            }
             if set.is_empty() {
                 // SRS 8.1: R(E) empty -> execute E.
                 return Ok(());
@@ -1198,6 +1203,101 @@ impl Bus<'_, '_, '_> {
         Ok(set[index])
     }
 
+    // CR 903.9b. Consider each changed destination, including those introduced
+    // by a prior replacement. One choice for coalesced simultaneous departures.
+    fn command_choice(
+        &mut self,
+        event: &GameEvent,
+        members: &mut [Member],
+        group: &[usize],
+        set: &mut Vec<EffectId>,
+    ) -> Result<bool, BusInterrupt> {
+        let GameEvent::ZoneChange {
+            object, request, ..
+        } = event
+        else {
+            return Ok(false);
+        };
+        let Some(&(owner, extended)) = self.registry.command_choices.get(object) else {
+            return Ok(false);
+        };
+        if !(matches!(request.to, ZoneKind::Hand | ZoneKind::Library)
+            || extended && matches!(request.to, ZoneKind::Graveyard | ZoneKind::Exile))
+        {
+            return Ok(false);
+        }
+        if group
+            .iter()
+            .any(|&i| members[i].declined_return == Some(request.to))
+            || set.iter().any(|id| {
+                self.registry
+                    .get(*id)
+                    .is_some_and(|e| e.tier != super::types::Tier::Other)
+            })
+        {
+            return Ok(false);
+        }
+        if !set.is_empty() {
+            let mut effects = set
+                .iter()
+                .filter_map(|id| self.registry.get(*id).map(|e| e.description.clone()))
+                .collect::<Vec<_>>();
+            effects.push("Command zone return".into());
+            let index = choose_replacement(self.choices, event, self.chooser(event)?, effects)?;
+            if index < set.len() {
+                *set = vec![set[index]];
+                return Ok(false);
+            }
+        }
+        use crate::choice::{ValidatorContract, ValidatorRule};
+        let answer = self.choices.ask(PendingChoiceRequest {
+            request_id: self.choices.next_request_id(),
+            chooser: owner,
+            choice_type: ChoiceResponse::No.choice_type(),
+            reason: ChoiceReason {
+                cr: if extended {
+                    "Oathbreaker 906.10"
+                } else {
+                    "CR 903.9b"
+                }
+                .into(),
+                source: Some(*object),
+            },
+            min: 1,
+            max: 1,
+            hidden: false,
+            reveal_to: vec![],
+            default_on_timeout: ChoiceResponse::No,
+            options: ChoiceOptions::Validator(ValidatorContract {
+                min: 1,
+                max: 1,
+                rule: ValidatorRule::Payload,
+            }),
+            payload: ChoicePayload::ChooseOptionalTrigger {
+                description: "Return this card to the command zone?".into(),
+            },
+        })?;
+        for &i in group {
+            let m = &mut members[i];
+            if let Some(GameEvent::ZoneChange {
+                object: o,
+                request: r,
+                ..
+            }) = &mut m.event
+                && *o == *object
+                && r.to == request.to
+            {
+                if answer == ChoiceResponse::Yes {
+                    *r = crate::zones::MoveRequest::new(ZoneKind::Command);
+                    m.declined_return = None;
+                } else {
+                    m.declined_return = Some(r.to);
+                }
+            }
+        }
+        Ok(true)
+    }
+
     /// SRS 8.1 steps [1]-[5] for one member until no effect applies (CR 616.1f), or until it
     /// stops just before taking a prevention pool not yet allocated for it (CR 615.7; the
     /// member keeps its state and resumes in [`Bus::take_pool`]).
@@ -1211,7 +1311,10 @@ impl Bus<'_, '_, '_> {
             let Some(event) = members[i].event.clone() else {
                 return Ok(());
             };
-            let set = self.choosable(&event, &members[i]);
+            let mut set = self.choosable(&event, &members[i]);
+            if self.command_choice(&event, members, &[i], &mut set)? {
+                continue;
+            }
             if set.is_empty() {
                 // SRS 8.1: R(E) empty -> execute E.
                 return Ok(());
@@ -1281,6 +1384,12 @@ impl Bus<'_, '_, '_> {
                 queue.copies.push((index, *copied));
             }
             Action::Modify(m) => {
+                if let (Modification::SetDestination(to), GameEvent::ZoneChange { request, .. }) =
+                    (m, &*event)
+                    && *to != request.to
+                {
+                    member.declined_return = None;
+                }
                 if !modify(event, *m) {
                     member.event = None;
                 }
