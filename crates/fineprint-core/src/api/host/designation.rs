@@ -335,12 +335,12 @@ impl DesignationHost for World {
     }
     fn draw_cards(
         &mut self,
-        _: &mut ChoiceContext<'_>,
+        choices: &mut ChoiceContext<'_>,
         player: PlayerId,
         count: i64,
     ) -> Result<(), Interrupt> {
         for _ in 0..count {
-            self.execute_one(GameEvent::Draw { player })?;
+            self.draw_card(player, choices)?;
         }
         Ok(())
     }

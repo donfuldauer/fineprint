@@ -398,6 +398,27 @@ impl World {
             .ok_or_else(|| failure("missing destination object".into()))
     }
 
+    fn put_onto_battlefield(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        object: ObjectId,
+    ) -> Result<(), Interrupt> {
+        crate::effects::EffectHost::emit(
+            self,
+            choices,
+            EventBatch::from_events(vec![GameEvent::ZoneChange {
+                object,
+                request: MoveRequest {
+                    controller: Some(p),
+                    ..MoveRequest::new(ZoneKind::Battlefield)
+                },
+                cause: ZoneChangeCause::Other,
+            }]),
+        )?;
+        Ok(())
+    }
+
     pub(super) fn perform(
         &mut self,
         p: PlayerId,
@@ -410,12 +431,7 @@ impl World {
                 if *face_index == 1 {
                     self.play.play_back = Some(*object);
                 }
-                self.move_card(
-                    *object,
-                    ZoneKind::Battlefield,
-                    Some(p),
-                    ZoneChangeCause::Other,
-                )?;
+                self.put_onto_battlefield(choices, p, *object)?;
                 *self.play.lands.entry(p).or_default() += 1;
             }
             ChoiceResponse::InitiateCast {
@@ -1127,7 +1143,7 @@ impl World {
         p: PlayerId,
         id: ObjectId,
         action_kind: &str,
-        _: &mut ChoiceContext<'_>,
+        choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
         let plan = self
             .special_payment(p, id, action_kind)
@@ -1145,18 +1161,26 @@ impl World {
             .object(id)
             .ok_or_else(|| failure("missing special action object".into()))?
             .card;
-        self.execute_one(GameEvent::ZoneChange {
-            object: id,
-            request: MoveRequest {
-                face_down: action_kind == "FORETELL",
-                ..MoveRequest::new(ZoneKind::Exile)
-            },
-            cause: ZoneChangeCause::Exile,
-        })?;
-        let new = self
-            .zones
-            .object_of_card(card)
-            .ok_or_else(|| failure("missing exiled card".into()))?;
+        crate::effects::EffectHost::emit(
+            self,
+            choices,
+            EventBatch::from_events(vec![GameEvent::ZoneChange {
+                object: id,
+                request: MoveRequest {
+                    face_down: action_kind == "FORETELL",
+                    ..MoveRequest::new(ZoneKind::Exile)
+                },
+                cause: ZoneChangeCause::Exile,
+            }]),
+        )?;
+        // A redirected move confers no permission to play the card from exile.
+        let Some(new) = self.zones.object_of_card(card).filter(|&o| {
+            self.zones
+                .object(o)
+                .is_some_and(|r| r.zone == ZoneId::Exile)
+        }) else {
+            return Ok(());
+        };
         if action_kind == "FORETELL" {
             self.play
                 .knowledge
@@ -1198,6 +1222,7 @@ impl World {
         &mut self,
         p: PlayerId,
         cards: &[ObjectId],
+        choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
         for &object in cards {
             if !self.pregame(p).contains(&object) {
@@ -1207,12 +1232,7 @@ impl World {
                 .face(object)
                 .is_some_and(|f| keyword(f, "BEGIN_ON_BATTLEFIELD"))
             {
-                self.move_card(
-                    object,
-                    ZoneKind::Battlefield,
-                    Some(p),
-                    ZoneChangeCause::Other,
-                )?;
+                self.put_onto_battlefield(choices, p, object)?;
             } else {
                 self.play
                     .knowledge

@@ -1077,10 +1077,13 @@ impl ResolveState for World {
                 .iter()
                 .any(|name| crate::keywords::was_cast_with(h, name))
         });
-        if !buyback && !exile {
-            self.move_spell(id, to);
-            return self.check_action();
-        }
+        let zone = if buyback || exile {
+            ZoneKind::Graveyard
+        } else {
+            spell_zone(to)
+        };
+        let card = self.zones.object(id).map(|o| o.card);
+        let entry = self.stack_entry(id);
         // CR 702.27a. Buyback is only operative on successful resolution.
         // Any-time leave replacements are gathered by emit on the same batch.
         let mut temporary = None;
@@ -1110,7 +1113,7 @@ impl ResolveState for World {
             choices,
             EventBatch::from_events(vec![GameEvent::ZoneChange {
                 object: id,
-                request: MoveRequest::new(ZoneKind::Graveyard),
+                request: MoveRequest::new(zone),
                 cause: ZoneChangeCause::Other,
             }]),
         );
@@ -1119,16 +1122,16 @@ impl ResolveState for World {
         }
         result?;
         self.pop_entry(id);
-        Ok(())
+        if let Some(entry) = entry
+            && let Some(new) = card.and_then(|card| self.zones.object_of_card(card))
+        {
+            self.after_spell_move(&entry, to, new)?;
+        }
+        self.check_action()
     }
 
     fn move_spell(&mut self, id: ObjectId, to: SpellDestination) {
-        let zone = match to {
-            SpellDestination::Graveyard => ZoneKind::Graveyard,
-            SpellDestination::Exile => ZoneKind::Exile,
-            SpellDestination::Hand => ZoneKind::Hand,
-            SpellDestination::ShuffleIntoLibrary => ZoneKind::Library,
-        };
+        let zone = spell_zone(to);
         // CR 702.34, 702.180a, 702.27. Read payment history while the spell exists.
         let zone = match self.memories.get(id).and_then(|m| m.spell_history()) {
             Some(h)
@@ -1144,25 +1147,10 @@ impl ResolveState for World {
         match self.move_card(id, zone, None, ZoneChangeCause::Other) {
             Err(err) => self.play.error = Some(err),
             Ok(new) => {
-                if let Some(entry) = entry {
-                    // CR 716.3d, 721.3d: only the successful final route grants permission or shuffles.
-                    if to == SpellDestination::Exile
-                        && matches!(entry.kind,EntryKind::Spell(ref s) if s.adventure)
-                        && self
-                            .zones
-                            .object(new)
-                            .is_some_and(|r| r.zone == ZoneId::Exile)
-                    {
-                        self.play
-                            .exiled
-                            .insert(new, (entry.controller, 0, "ADVENTURE".into()));
-                    }
-                    if to == SpellDestination::ShuffleIntoLibrary
-                        && let Err(e) =
-                            crate::effects::EffectHost::shuffle_library(self, entry.owner)
-                    {
-                        self.play.error = Some(Interrupt::Error(e));
-                    }
+                if let Some(entry) = entry
+                    && let Err(err) = self.after_spell_move(&entry, to, new)
+                {
+                    self.play.error = Some(err);
                 }
             }
         }
@@ -1236,5 +1224,39 @@ impl ResolveState for World {
         target: ObjectId,
     ) -> Result<(), Interrupt> {
         self.merge_spell(c, spell, target)
+    }
+}
+
+fn spell_zone(to: SpellDestination) -> ZoneKind {
+    match to {
+        SpellDestination::Graveyard => ZoneKind::Graveyard,
+        SpellDestination::Exile => ZoneKind::Exile,
+        SpellDestination::Hand => ZoneKind::Hand,
+        SpellDestination::ShuffleIntoLibrary => ZoneKind::Library,
+    }
+}
+
+impl World {
+    // CR 716.3d, 721.3d. Only the successful final route grants permission or shuffles.
+    fn after_spell_move(
+        &mut self,
+        entry: &StackEntry,
+        to: SpellDestination,
+        new: ObjectId,
+    ) -> Result<(), Interrupt> {
+        let zone = self.zones.object(new).map(|r| r.zone);
+        if to == SpellDestination::Exile
+            && matches!(entry.kind,EntryKind::Spell(ref s) if s.adventure)
+            && zone == Some(ZoneId::Exile)
+        {
+            self.play
+                .exiled
+                .insert(new, (entry.controller, 0, "ADVENTURE".into()));
+        }
+        if to == SpellDestination::ShuffleIntoLibrary && zone == Some(ZoneId::Library(entry.owner))
+        {
+            crate::effects::EffectHost::shuffle_library(self, entry.owner)?;
+        }
+        Ok(())
     }
 }

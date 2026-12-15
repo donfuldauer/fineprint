@@ -1015,11 +1015,84 @@ impl CostHost for World {
     }
     fn apply(
         &mut self,
+        p: PlayerId,
+        source: ObjectId,
+        action: &CostAction,
+        objects: &[ObjectId],
+    ) -> Result<ManaActivation, PayError> {
+        self.apply_with_replacements(p, source, action, objects, None)
+            .map_err(|_| PayError::Unpayable)?
+    }
+    fn adjust_resource(
+        &mut self,
+        p: PlayerId,
+        source: ObjectId,
+        res: CostResource,
+        delta: i64,
+    ) -> Result<(), PayError> {
+        let (target, kind) = match res {
+            CostResource::Life => {
+                return self
+                    .execute_one(GameEvent::LifeChange { player: p, delta })
+                    .map_err(|_| PayError::Unpayable);
+            }
+            CostResource::Energy => (CounterTarget::Player(p), "energy".into()),
+            CostResource::Loyalty => (CounterTarget::Object(source), "loyalty".into()),
+        };
+        self.execute_one(if delta < 0 {
+            GameEvent::RemoveCounters {
+                target,
+                kind,
+                amount: delta.saturating_neg(),
+            }
+        } else {
+            GameEvent::AddCounters {
+                target,
+                kind,
+                amount: delta,
+            }
+        })
+        .map_err(|_| PayError::Unpayable)
+    }
+}
+
+impl World {
+    // CR 118.11. Build the same proposal for cost previews and real payment.
+    // The latter can suspend to ask the affected player for a replacement.
+    pub(super) fn apply_with_replacements(
+        &mut self,
         _: PlayerId,
         _: ObjectId,
         action: &CostAction,
         objects: &[ObjectId],
-    ) -> Result<ManaActivation, PayError> {
+        choices: Option<&mut ChoiceContext<'_>>,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        let batch = match self.cost_batch(action, objects) {
+            Ok(batch) => batch,
+            Err(e) => return Ok(Err(e)),
+        };
+        if !batch.is_empty() {
+            if let Some(ctx) = choices {
+                crate::effects::EffectHost::emit(self, ctx, EventBatch::from_events(batch))?;
+            } else if self.execute(batch).is_err() {
+                return Ok(Err(PayError::Unpayable));
+            }
+        }
+        Ok(Ok(ManaActivation {
+            library_touching: matches!(
+                action,
+                CostAction::Exile {
+                    zone: Zone::Library
+                }
+            ),
+        }))
+    }
+
+    fn cost_batch(
+        &mut self,
+        action: &CostAction,
+        objects: &[ObjectId],
+    ) -> Result<Vec<GameEvent>, PayError> {
         let mut batch = Vec::new();
         for &object in objects {
             let movement = |to, cause| GameEvent::ZoneChange {
@@ -1056,48 +1129,7 @@ impl CostHost for World {
                 }
             });
         }
-        if !batch.is_empty() {
-            self.execute(batch).map_err(|_| PayError::Unpayable)?;
-        }
-        Ok(ManaActivation {
-            library_touching: matches!(
-                action,
-                CostAction::Exile {
-                    zone: Zone::Library
-                }
-            ),
-        })
-    }
-    fn adjust_resource(
-        &mut self,
-        p: PlayerId,
-        source: ObjectId,
-        res: CostResource,
-        delta: i64,
-    ) -> Result<(), PayError> {
-        let (target, kind) = match res {
-            CostResource::Life => {
-                return self
-                    .execute_one(GameEvent::LifeChange { player: p, delta })
-                    .map_err(|_| PayError::Unpayable);
-            }
-            CostResource::Energy => (CounterTarget::Player(p), "energy".into()),
-            CostResource::Loyalty => (CounterTarget::Object(source), "loyalty".into()),
-        };
-        self.execute_one(if delta < 0 {
-            GameEvent::RemoveCounters {
-                target,
-                kind,
-                amount: delta.saturating_neg(),
-            }
-        } else {
-            GameEvent::AddCounters {
-                target,
-                kind,
-                amount: delta,
-            }
-        })
-        .map_err(|_| PayError::Unpayable)
+        Ok(batch)
     }
 }
 

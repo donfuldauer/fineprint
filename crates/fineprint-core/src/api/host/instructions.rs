@@ -598,7 +598,8 @@ impl EffectHost for World {
     ) -> Result<BusReport, Interrupt> {
         // Nested proposals (e.g. milling for dredge) have already been
         // executed and observed when the rewritten batch is ready.
-        let batch = self.apply_live_replacements(choices, batch)?;
+        let mut entries = Vec::new();
+        let batch = self.apply_live_replacements(choices, batch, &mut entries)?;
         let mut attachments = Vec::new();
         let batch = self.choose_aura_hosts(choices, batch, &mut attachments)?;
         let before = self.clone();
@@ -639,6 +640,13 @@ impl EffectHost for World {
         self.finish_token_copies()?;
         self.apply_damaged_counters(&before)?;
         self.observe_batches(&before)?;
+        for (card, plan) in entries {
+            if let Some(id) = self.zones.object_of_card(card)
+                && self.permanents.get(id).is_some()
+            {
+                self.complete_entry(choices, id, plan)?;
+            }
+        }
         // A countered or moved spell no longer owns targets or a proposal.
         let left: Vec<_> = self
             .play

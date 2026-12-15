@@ -219,7 +219,12 @@ impl World {
         let mut sources = self.zones.contents(ZoneId::Battlefield);
         sources.extend(self.zones.contents(ZoneId::Stack));
         for player in self.zones.players() {
-            sources.extend(self.zones.contents(ZoneId::Graveyard(player)));
+            let graveyard = self.zones.contents(ZoneId::Graveyard(player));
+            if !graveyard.is_empty()
+                && (event == EventKind::Enters || !self.graveyard_abilities_lost(player))
+            {
+                sources.extend(graveyard);
+            }
         }
         sources.extend(entrant);
         sources.sort_unstable();
@@ -232,11 +237,6 @@ impl World {
                 .permanents
                 .get(source)
                 .is_some_and(|p| p.status().phased_out || p.status().face_down)
-            {
-                continue;
-            }
-            if let ZoneId::Graveyard(p) = o.zone
-                && self.graveyard_abilities_lost(p)
             {
                 continue;
             }
@@ -504,12 +504,62 @@ impl World {
         Ok(None)
     }
 
+    // CR 616.1. An optional multiplier can be declined. A zero multiplier
+    // leaves no counters to replace. Consume each offer only for this event.
+    fn replace_counters(
+        &self,
+        c: &mut ChoiceContext<'_>,
+        id: ObjectId,
+        kind: &str,
+        amount: &mut i64,
+    ) -> Result<(), Interrupt> {
+        let rules = self.rules_for(EventKind::CountersPut);
+        let mut pool: Vec<_> = rules
+            .iter()
+            .filter(|r| {
+                matches!(r.field("multiply"),Some(Field::Int(n)) if *n>=0)
+                    && r.matches(self, id)
+                    && r.filter("kind").is_none_or(|f| {
+                        matches!(f, Field::Any) || matches!(f,Field::Name(name) if name==kind)
+                    })
+            })
+            .collect();
+        if pool.is_empty() {
+            return Ok(());
+        }
+        let Some(record) = self.zones.object(id) else {
+            return Ok(());
+        };
+        let player = self
+            .combat_object(id)
+            .and_then(|o| o.controller)
+            .unwrap_or(record.owner);
+        while *amount > 0 {
+            let event = GameEvent::AddCounters {
+                target: CounterTarget::Object(id),
+                kind: kind.into(),
+                amount: *amount,
+            };
+            let Some((rule, accepted)) = select(self, c, player, &event, pool.clone())? else {
+                break;
+            };
+            pool.retain(|r| !std::ptr::eq(*r, rule));
+            if accepted && let Some(Field::Int(n)) = rule.field("multiply") {
+                *amount = amount
+                    .checked_mul(*n)
+                    .ok_or_else(|| failure("counter replacement overflow".into()))?;
+            }
+        }
+        Ok(())
+    }
+
     // CR 614.6 and CR 616.1. Rewrite proposed events before the common
     // prevention and replacement bus snapshots simultaneous departures.
     pub(super) fn apply_live_replacements(
         &mut self,
         c: &mut ChoiceContext<'_>,
         batch: EventBatch,
+        entries: &mut Vec<(CardId, Entry)>,
     ) -> Result<EventBatch, Interrupt> {
         let mut events = Vec::new();
         for instance in batch.events() {
@@ -536,20 +586,26 @@ impl World {
                             continue;
                         };
                         *request = updated;
+                        if request.to == ZoneKind::Battlefield
+                            && !request.face_down
+                            && let Some(record) = self.zones.object(*object).copied()
+                            && record.zone != ZoneId::Battlefield
+                        {
+                            let plan = self.plan_entry(
+                                c,
+                                *object,
+                                request.controller.unwrap_or(record.owner),
+                            )?;
+                            request.controller = plan.controller.or(request.controller);
+                            entries.push((record.card, plan));
+                        }
                     }
                     GameEvent::AddCounters {
                         target: CounterTarget::Object(id),
                         amount,
-                        ..
+                        kind,
                     } => {
-                        for rule in self.rules_for(EventKind::CountersPut) {
-                            if let Some(Field::Int(n)) = rule.field("multiply")
-                                && *n >= 0
-                                && rule.matches(self, *id)
-                            {
-                                *amount = amount.saturating_mul(*n);
-                            }
-                        }
+                        self.replace_counters(c, *id, kind, amount)?;
                     }
                     _ => {}
                 }

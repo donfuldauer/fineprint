@@ -173,3 +173,193 @@ fn req_dsl_013_graveyard_payment_and_station() {
     assert!(w.granted_methods(P1, spell).is_empty());
     assert_eq!(w.cost_rules(grave, 0).len(), 1);
 }
+
+#[test]
+fn req_event_001_order_then_accept_or_decline_counter_multipliers() {
+    use crate::choice::{ChoiceSession, Status};
+    use crate::effects::EffectHost;
+    use crate::events::CounterTarget;
+    for (answer, expected) in [(ChoiceResponse::No, 2), (ChoiceResponse::Yes, 6)] {
+        let (mut w, source) = world(2, 0);
+        let card = w.zones.object(source).unwrap().card;
+        let face = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+        for (id, n, optional) in [("double", 2, false), ("triple", 3, true)] {
+            face.abilities.push(
+                serde_json::from_value(json!({
+                    "abilityId":id,"kind":"REPLACEMENT","optional":optional,
+                    "match":{"event":"COUNTERS_PUT","affected":{"ref":"SELF"}},
+                    "replaceWith":[{"op":"MODIFY_EVENT","set":{"multiply":n}}]
+                }))
+                .unwrap(),
+            );
+        }
+        let mut session = ChoiceSession::start(w, move |w, c| {
+            w.emit(
+                c,
+                EventBatch::from_events(vec![GameEvent::AddCounters {
+                    target: CounterTarget::Object(source),
+                    kind: "charge".into(),
+                    amount: 1,
+                }]),
+            )?;
+            Ok::<(), Interrupt>(())
+        })
+        .unwrap();
+        for response in [ChoiceResponse::SelectReplacement { index: 1 }, answer] {
+            let request = session.pending().unwrap();
+            assert_eq!(request.chooser, P1);
+            session.submit(request.request_id, response).unwrap();
+        }
+        let Status::Done { state, .. } = session.status() else {
+            panic!("unexpected extra choice")
+        };
+        assert_eq!(state.events.markers().counter(source, "charge"), expected);
+    }
+}
+
+#[test]
+fn req_event_001_optional_replacement_during_payment() {
+    use crate::casting::CostAction;
+    use crate::choice::{ChoiceSession, Status};
+    for (answer, zone) in [
+        (ChoiceResponse::No, ZoneId::Graveyard(P1)),
+        (ChoiceResponse::Yes, ZoneId::Exile),
+    ] {
+        let (mut w, source) = world(1, 0);
+        let card = w.zones.object(source).unwrap().card;
+        let face = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+        face.abilities.push(serde_json::from_value(json!({
+            "abilityId":"redirect","kind":"REPLACEMENT","optional":true,
+            "match":{"event":"ZONE_CHANGE","affected":{"ref":"SELF"},"filters":{"to":"GRAVEYARD"}},
+            "replaceWith":[{"op":"MODIFY_EVENT","set":{"to":"EXILE"}}]
+        })).unwrap());
+        let mut session = ChoiceSession::start(w, move |w, c| {
+            w.apply_with_replacements(P1, source, &CostAction::Sacrifice, &[source], Some(c))?
+                .unwrap();
+            Ok::<(), Interrupt>(())
+        })
+        .unwrap();
+        let request = session.pending().unwrap();
+        assert_eq!(request.chooser, P1);
+        session.submit(request.request_id, answer).unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("unexpected extra choice")
+        };
+        let new = state.zones.object_of_card(card).unwrap();
+        assert_eq!(state.zones.object(new).unwrap().zone, zone);
+    }
+}
+
+#[test]
+fn req_event_001_land_play_applies_entry_replacement_once() {
+    let (mut w, source) = world(1, 1);
+    let land = TurnHost::hand(&w, P1)[0];
+    let card = w.zones.object(land).unwrap().card;
+    Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0].card_types = vec!["Land".into()];
+    let origin = w.zones.object(source).unwrap().card;
+    let face = &mut Arc::make_mut(&mut w.defs).get_mut(&origin).unwrap().faces[0];
+    face.abilities.push(
+        serde_json::from_value(json!({
+            "abilityId":"land","kind":"REPLACEMENT",
+            "match":{"event":"ENTERS","affected":{"pred":"IS_LAND"}},
+            "replaceWith":[{"op":"MODIFY_EVENT","set":{"counterKind":"charge","amount":2}}]
+        }))
+        .unwrap(),
+    );
+    with_choices(w, move |w, c| {
+        w.perform(
+            P1,
+            &ChoiceResponse::PlayLand {
+                object: land,
+                face_index: 0,
+            },
+            c,
+        )
+        .unwrap();
+        let id = w.zones.object_of_card(card).unwrap();
+        assert_eq!(w.events.markers().counter(id, "charge"), 2);
+    });
+}
+
+/// REQ-API-002, REQ-TEST-001. A replacement is a live seat decision while
+/// resolving a real spell, including after restoring the pending request.
+#[test]
+fn req_api_002_replay_optional_entry_at_either_seat() {
+    use crate::api::{
+        IRulesEngine, PlayerAction, RulesEngine,
+        test_support::{config, deck_of, defs, scripted},
+    };
+    use crate::choice::ChoicePayload;
+    use crate::format::TimeoutPolicy;
+    use fineprint_dsl::mana::ManaCostDSL;
+    for (seat, other) in [(P1, P2), (P2, P1)] {
+        let mut engine = RulesEngine::new();
+        let mut card = defs().remove(0);
+        card.card_def_id = "test.entry".into();
+        card.faces[0].mana_cost = Some(ManaCostDSL::parse("{0}").unwrap());
+        card.faces[0].abilities = serde_json::from_value(json!([{
+            "kind":"REPLACEMENT","abilityId":"charge","optional":true,
+            "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+            "replaceWith":[{"op":"MODIFY_EVENT","set":{"counterKind":"charge","amount":2}}]
+        }]))
+        .unwrap();
+        let mut cfg = config(TimeoutPolicy::AutoPass);
+        cfg.decks = vec![deck_of(&card.card_def_id, 5); 2];
+        cfg.starting_player = Some(seat);
+        let report = engine.register_card_definitions(vec![card.seal().unwrap()]);
+        assert!(report.rejected.is_empty(), "{report:?}");
+        let id = engine.create_match(cfg, 121).unwrap();
+        let (mut cast, mut replaced) = (false, false);
+        for _ in 0..40 {
+            let req = engine.get_pending_choice(id).unwrap().unwrap();
+            let PlayerAction::Respond { mut response, .. } = scripted(&engine, id).unwrap().1;
+            if let ChoicePayload::PriorityAction { actions, .. } = &req.payload
+                && req.chooser == seat
+                && !cast
+                && let Some(a) = actions
+                    .iter()
+                    .find(|a| matches!(a, ChoiceResponse::InitiateCast { .. }))
+            {
+                response = a.clone();
+                cast = true;
+            }
+            let answer = |response| PlayerAction::Respond {
+                request_id: req.request_id,
+                response,
+            };
+            if matches!(&req.payload,ChoicePayload::ChooseOptionalTrigger{description} if description=="charge")
+            {
+                assert_eq!(req.chooser, seat);
+                let bytes = engine.serialize_state(id).unwrap();
+                let copy = engine.deserialize_state(&bytes).unwrap();
+                assert_eq!(engine.get_pending_choice(copy).unwrap(), Some(req.clone()));
+                assert!(
+                    engine
+                        .submit_action(id, other, answer(ChoiceResponse::Yes))
+                        .is_err()
+                );
+                assert_eq!(engine.serialize_state(id).unwrap(), bytes);
+                let result = engine
+                    .submit_action(id, seat, answer(ChoiceResponse::Yes))
+                    .unwrap();
+                assert_eq!(
+                    result,
+                    engine
+                        .submit_action(copy, seat, answer(ChoiceResponse::Yes))
+                        .unwrap()
+                );
+                assert_eq!(
+                    engine.serialize_state(id).unwrap(),
+                    engine.serialize_state(copy).unwrap()
+                );
+                assert!(result.events.iter().any(|e|matches!(e.instance.event(), GameEvent::AddCounters{kind,amount:2,..} if kind=="charge")));
+                replaced = true;
+                break;
+            }
+            engine
+                .submit_action(id, req.chooser, answer(response))
+                .unwrap();
+        }
+        assert!(cast && replaced);
+    }
+}

@@ -561,9 +561,9 @@ impl GameStartHost for World {
         &mut self,
         player: PlayerId,
         cards: &[ObjectId],
-        _choices: &mut ChoiceContext<'_>,
+        choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
-        self.pregame_action(player, cards)
+        self.pregame_action(player, cards, choices)
     }
 }
 
@@ -916,6 +916,9 @@ impl TurnHost for World {
     }
 
     fn empty_mana_pools(&mut self) -> Result<(), Interrupt> {
+        if self.play.pools.is_empty() {
+            return Ok(());
+        }
         let rules = self.live_rules()?;
         if self.events.phase() == Some(Phase::Combat)
             && self.events.step() != Some(Step::EndOfCombat)
