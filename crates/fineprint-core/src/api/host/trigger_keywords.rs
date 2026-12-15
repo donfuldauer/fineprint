@@ -14,31 +14,6 @@ use fineprint_dsl::ability::FilterValue;
 use fineprint_dsl::effect::Instruction;
 use fineprint_dsl::expr::{ReferenceAST, Zone};
 
-pub(super) fn gravestorm(script: &[Instruction]) -> bool {
-    use fineprint_dsl::expr::{HistoryQuery, ValueExpressionAST};
-    matches!(script,[Instruction::Repeat{body,times:ValueExpressionAST::History(h)}] if matches!(h.as_ref(),HistoryQuery::CreaturesDiedThisTurn{condition:None}) && matches!(body.as_slice(),[Instruction::CopySpellOrAbility{objects:ObjectSelectorAST::Ref(ReferenceAST::SelfRef),..}]))
-}
-pub(super) fn storm(script: &[Instruction]) -> bool {
-    matches!(script,[Instruction::Repeat{body,times:fineprint_dsl::expr::ValueExpressionAST::Math{..}}] if matches!(body.as_slice(),[Instruction::CopySpellOrAbility{objects:ObjectSelectorAST::Ref(ReferenceAST::SelfRef),..}]))
-}
-pub(super) fn on_cast(script: &[Instruction]) -> bool {
-    storm(script)
-        || matches!(
-            script,
-            [
-                Instruction::ExileUntil { .. },
-                Instruction::CastFrom {
-                    without_paying: Some(true),
-                    ..
-                },
-                Instruction::Move {
-                    to_zone: Zone::Library,
-                    ..
-                }
-            ]
-        )
-}
-
 impl World {
     pub(super) fn sneak_target(&self, id: ObjectId) -> Option<crate::permanent::AttackTarget> {
         let state = self.permanents.get(id)?.combat();
@@ -224,9 +199,7 @@ impl World {
             }
             return Ok(true);
         }
-        if (storm(&e.instructions) || gravestorm(&e.instructions))
-            && let Some(EventField::Value(FilterValue::Int(n))) = t.bindings.get("$storm")
-        {
+        if let Some(EventField::Value(FilterValue::Int(n))) = t.bindings.get("$storm") {
             // CR 702.40a, 707.10. The captured count excludes the storm spell and later responses.
             for _ in 0..*n {
                 let req = CopyRequest {
@@ -239,7 +212,7 @@ impl World {
             }
             return Ok(true);
         }
-        if on_cast(&e.instructions) {
+        if t.bindings.get("$cascade") == Some(&EventField::Object(source)) {
             if index == 0 {
                 self.cascade(c, e.controller, source)?;
             }
@@ -930,6 +903,37 @@ mod tests {
             assert_eq!(c.colors, fineprint_dsl::card::ColorBitmask::NONE);
         }
     }
+    #[test]
+    // CR 702.40a, 702.85a. Even a structurally identical printed script
+    // must keep its own instructions rather than inherit a keyword operation.
+    fn req_dsl_014_printed_cast_scripts_keep_interpreter_dispatch() {
+        for keyword in ["STORM", "CASCADE"] {
+            let (mut w, id) = world(0, 0);
+            let AbilityAST::Keyword(k) = crate::layers::keyword_counter_ability(keyword) else {
+                unreachable!()
+            };
+            let mut script = super::super::combat::ALL_KEYWORDS
+                .expand(&k)
+                .unwrap()
+                .triggered()[0]
+                .clone();
+            script.base.functions_in = Some(vec![Zone::Stack]);
+            let card = w.zones.object(id).unwrap().card;
+            Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0]
+                .abilities
+                .push(AbilityAST::Triggered(script));
+            let spell = w
+                .move_card(id, ZoneKind::Stack, Some(P1), ZoneChangeCause::Other)
+                .unwrap();
+            w.queue_cast_triggers(P1, spell);
+            with_choices(w, |w, c| {
+                w.stack_waiting(&[P1, P2], c).unwrap();
+                let trigger = w.play.stack.pop().unwrap();
+                assert!(!w.resolve_keyword_instruction(c, &trigger, 0).unwrap());
+            });
+        }
+    }
+
     #[test]
     // CR 702.40a, 707.10.
     fn req_dsl_014_storm_captures_count_and_copy_ceases() {

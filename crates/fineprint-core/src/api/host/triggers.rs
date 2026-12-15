@@ -36,8 +36,16 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
 }
 
 // CR 603.2: discover printed and keyword-generated abilities together.
+#[derive(Clone, Copy)]
+enum CastKeyword {
+    Storm,
+    Gravestorm,
+    Cascade,
+}
+
 #[derive(Default)]
 struct TriggerScan {
+    cast_keywords: BTreeMap<String, CastKeyword>,
     rules: Option<Result<crate::layers::RuleSet, Interrupt>>,
     suppressed: BTreeMap<PlayerId, bool>,
 }
@@ -64,6 +72,8 @@ impl TriggerScan {
         id: ObjectId,
         evaluated: Option<&crate::layers::Evaluated>,
     ) -> Vec<TriggeredAbilityAST> {
+        self.cast_keywords.clear();
+        let mut generated = Vec::new();
         let mut out = Vec::new();
         // CR 603.6b. Layer evaluation already includes printed, copied and
         // granted abilities, with removals and multiplicity applied.
@@ -87,10 +97,20 @@ impl TriggerScan {
                         // The payment adapter installs these one-shot effects as
                         // the permanent resolves. Registering the generated
                         // enters wrapper too schedules a second copy.
+                        let first = out.len();
                         out.extend(exp.triggered().into_iter().filter(|t| {
                         !(matches!(k.keyword.as_str(),"DASH"|"BLITZ"|"WARP")
                             && matches!(t.effect.as_slice(),[fineprint_dsl::effect::Instruction::CreateDelayedTrigger{..}]))
                     }).cloned());
+                        // Keep origin separately from the body: a printed script
+                        // can have exactly the same instructions as a macro.
+                        let op = match k.keyword.as_str() {
+                            "STORM" => CastKeyword::Storm,
+                            "GRAVESTORM" => CastKeyword::Gravestorm,
+                            "CASCADE" => CastKeyword::Cascade,
+                            _ => continue,
+                        };
+                        generated.extend((first..out.len()).map(|i| (i, op)));
                     }
                 }
                 _ => {}
@@ -112,6 +132,10 @@ impl TriggerScan {
                     a.base.ability_id = candidate;
                 }
             }
+        }
+        for (i, op) in generated {
+            self.cast_keywords
+                .insert(out[i].base.ability_id.clone(), op);
         }
         out
     }
@@ -212,7 +236,7 @@ impl TriggerEnv for Views<'_> {
                                         })
                                     })
                                 || zone == ZoneId::Stack
-                                    && super::trigger_keywords::on_cast(&ability.effect)
+                                    && scan.cast_keywords.contains_key(&ability.base.ability_id)
                         },
                         |zones| {
                             zones
@@ -399,15 +423,23 @@ impl World {
         })
     }
     fn triggered(&self, id: ObjectId, name: &str) -> Option<TriggeredAbilityAST> {
+        self.trigger_with_origin(id, name).map(|(a, _)| a)
+    }
+    fn trigger_with_origin(
+        &self,
+        id: ObjectId,
+        name: &str,
+    ) -> Option<(TriggeredAbilityAST, Option<CastKeyword>)> {
         if let Some(r) = self
             .play
             .injected
             .iter()
             .find(|r| r.source == id && r.ability.base.ability_id == name)
         {
-            return Some(r.ability.clone());
+            return Some((r.ability.clone(), None));
         }
-        TriggerScan::default()
+        let mut scan = TriggerScan::default();
+        let ability = scan
             .combat_triggers(self, id, self.combat_object(id).as_ref())
             .into_iter()
             .find(|a| a.base.ability_id == name)
@@ -419,7 +451,8 @@ impl World {
                         AbilityAST::Triggered(t) if t.base.ability_id == name => Some(t.clone()),
                         _ => None,
                     })
-            })
+            })?;
+        Some((ability, scan.cast_keywords.get(name).copied()))
     }
     fn fire_delayed(&mut self, before: &World, waiting: &[WaitingTrigger]) {
         if self.play.hooks.flow.delayed.is_empty() {
@@ -557,7 +590,7 @@ impl World {
             } else {
                 &*self
             };
-            if let Some(a) = registered.triggered(t.source, &t.ability_id) {
+            if let Some((a, op)) = registered.trigger_with_origin(t.source, &t.ability_id) {
                 if let Some(x) = self
                     .trigger_source_x(t.source)
                     .or_else(|| before.trigger_source_x(t.source))
@@ -568,20 +601,23 @@ impl World {
                     );
                 }
                 // CR 702.40a. Store the count before priority can change it.
-                if super::trigger_keywords::gravestorm(&a.effect) {
+                if matches!(op, Some(CastKeyword::Gravestorm)) {
                     t.bindings.insert(
                         "$storm".into(),
                         EventField::Value(fineprint_dsl::ability::FilterValue::Int(
                             self.play.grave_count,
                         )),
                     );
-                } else if super::trigger_keywords::storm(&a.effect) {
+                } else if matches!(op, Some(CastKeyword::Storm)) {
                     t.bindings.insert(
                         "$storm".into(),
                         EventField::Value(fineprint_dsl::ability::FilterValue::Int(
                             self.play.cast.len().saturating_sub(1) as i64,
                         )),
                     );
+                } else if matches!(op, Some(CastKeyword::Cascade)) {
+                    t.bindings
+                        .insert("$cascade".into(), EventField::Object(t.source));
                 }
                 self.play
                     .waiting
