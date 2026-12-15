@@ -1,0 +1,79 @@
+{
+  "cardDefId": "test.repeat_spell",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.repeat_spell",
+      "cardTypes": [
+        "Sorcery"
+      ],
+      "subtypes": [],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "manaCost": "{2}",
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "textSpan": [
+            0,
+            0
+          ],
+          "kind": "KEYWORD",
+          "keyword": "HARMONIZE",
+          "params": {
+            "cost": [
+              {
+                "cost": "PAY_MANA",
+                "mana": "{2}"
+              }
+            ]
+          }
+        },
+        {
+          "abilityId": "a1",
+          "textSpan": [
+            1,
+            1
+          ],
+          "kind": "SPELL",
+          "effect": [
+            {
+              "op": "DRAW",
+              "player": {
+                "ref": "CONTROLLER"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ]
+        }
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        },
+        {
+          "id": "t1",
+          "kind": "LITERAL",
+          "text": "test ability 1"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "9742944f909f8a45825c46301a9f864d715a1bbadffeac5aad02e97e2c5f400f"
+}

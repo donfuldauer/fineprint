@@ -1,0 +1,170 @@
+{
+  "pzlVersion": 1,
+  "title": "A chosen creature pays the harmonize alternative by tapping",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-CAST-001"
+  ],
+  "cr": [
+    "601.2b",
+    "702.180a",
+    "702.180b"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.repeat_spell": "9742944f909f8a45825c46301a9f864d715a1bbadffeac5aad02e97e2c5f400f",
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 114,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "hand": [],
+        "graveyard": [
+          {
+            "id": "spell",
+            "card": "test.repeat_spell"
+          }
+        ],
+        "library": [
+          {
+            "id": "drawn",
+            "card": "test.vanilla_colorless_2_2"
+          }
+        ]
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "left",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p1"
+    },
+    {
+      "id": "right",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p1"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "INITIATE_CAST",
+        "object": "spell",
+        "face_index": 0,
+        "cast_mode": "HARMONIZE"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "CHOOSE_COSTS_AND_X",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "CONFIGURE_COSTS",
+        "alternative": 0,
+        "additional": [],
+        "x": null,
+        "symbol_options": [],
+        "harmonize": "left"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PAY_MANA_AND_COSTS",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PAY_COSTS",
+        "auto_pay": true,
+        "methods": [],
+        "mana_abilities": []
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "events",
+      "events": [
+        {
+          "type": "TAP",
+          "fields": {
+            "object": "left"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "absent",
+      "what": "event",
+      "event": {
+        "type": "TAP",
+        "fields": {
+          "object": "right"
+        }
+      }
+    },
+    {
+      "kind": "zone",
+      "zone": "exile",
+      "contents": [
+        "spell"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "hand",
+      "contents": [
+        "drawn"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    }
+  ]
+}

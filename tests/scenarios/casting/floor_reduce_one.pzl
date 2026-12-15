@@ -1,0 +1,176 @@
+{
+  "pzlVersion": 1,
+  "title": "The total cost minimum applies after both reductions",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-CAST-001"
+  ],
+  "cr": [
+    "601.2f"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.basic_forest_control": "3e84cd6dc07bf3beac9699a11eb0a4294af82bee7906f2d6c252cab39d9f32d0",
+      "test.minimum_three": "ebd28e68568a72af70f6c60f08d4b77026d1c78aff8e503536e09625cf1bb813",
+      "test.reduce_one": "b67ae5d307bae4641b08ba41c691ea628c9f14e107002005d155fc9460b14f95",
+      "test.reduce_two": "83fbbac2fa1a0c22d7abdd387080d10d50b81888aff55977c3e0bcbebf4807fb",
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 114,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "hand": [
+          {
+            "id": "spell",
+            "card": "test.vanilla_colorless_2_2"
+          }
+        ],
+        "graveyard": [],
+        "library": []
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "first",
+      "card": "test.reduce_one",
+      "owner": "p1",
+      "timestamp": 1
+    },
+    {
+      "id": "second",
+      "card": "test.reduce_two",
+      "owner": "p1",
+      "timestamp": 2
+    },
+    {
+      "id": "floor",
+      "card": "test.minimum_three",
+      "owner": "p1"
+    },
+    {
+      "id": "land0",
+      "card": "test.basic_forest_control",
+      "owner": "p1"
+    },
+    {
+      "id": "land1",
+      "card": "test.basic_forest_control",
+      "owner": "p1"
+    },
+    {
+      "id": "land2",
+      "card": "test.basic_forest_control",
+      "owner": "p1"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "INITIATE_CAST",
+        "object": "spell",
+        "face_index": 0,
+        "cast_mode": "NORMAL"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PAY_MANA_AND_COSTS",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PAY_COSTS",
+        "auto_pay": true,
+        "methods": [],
+        "mana_abilities": []
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "events",
+      "events": [
+        {
+          "type": "TAP",
+          "fields": {
+            "object": "land0"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "events",
+      "events": [
+        {
+          "type": "TAP",
+          "fields": {
+            "object": "land1"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "events",
+      "events": [
+        {
+          "type": "TAP",
+          "fields": {
+            "object": "land2"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    },
+    {
+      "kind": "zone",
+      "zone": "hand",
+      "contents": [],
+      "owner": "p1"
+    }
+  ]
+}
