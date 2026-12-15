@@ -746,6 +746,14 @@ impl ActivateState for World {
     }
 }
 
+impl World {
+    fn output_restriction(&self, id: ObjectId, name: &str) -> Option<crate::mana::ManaRestriction> {
+        let a = self.activation(id, name)?;
+        matches!(a.effect.as_slice(),[fineprint_dsl::effect::Instruction::NativeEffect(n)] if n.params.get("exceptNonartifactSpells").and_then(serde_json::Value::as_bool)==Some(true))
+        .then(||crate::mana::ManaRestriction::only_for(["artifact","spell:artifact","ability","other"]))
+    }
+}
+
 impl PayState for World {
     fn mana_pool(&self, p: PlayerId) -> &ManaPool {
         self.play.pools.get(&p).unwrap_or(&self.play.empty)
@@ -774,7 +782,11 @@ impl PayState for World {
                 let units = self.production(id, &name)?;
                 // All choices for one source consume the same activation opportunity,
                 // including colors offered by sacrificing a single permanent.
-                let mut entry = ManaSource::new(id, &name, vec![ManaOutput::new(&units)]).taps();
+                let mut output = ManaOutput::new(&units);
+                if let Some(r) = self.output_restriction(id, &name) {
+                    output = output.restricted(r);
+                }
+                let mut entry = ManaSource::new(id, &name, vec![output]).taps();
                 entry.source_is_snow = self
                     .face(id)
                     .is_some_and(|f| f.supertypes.iter().any(|s| s == "Snow"));
@@ -1293,6 +1305,7 @@ impl World {
         let Some(mut units) = self.production(id, name) else {
             return Ok(Err(PayError::Unpayable));
         };
+        let restriction = self.output_restriction(id, name);
         let reveal = self.reveal_mana(id, name);
         let ability = self.activation(id, name);
         let costs = ability
@@ -1353,7 +1366,10 @@ impl World {
             }
         }
         for t in units {
-            let unit = ManaUnit::new(t, id);
+            let mut unit = ManaUnit::new(t, id);
+            if let Some(r) = &restriction {
+                unit = unit.restricted(r.clone());
+            }
             self.mana_pool_mut(p)
                 .add(if snow { unit.snow() } else { unit });
         }

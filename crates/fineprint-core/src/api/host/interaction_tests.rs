@@ -1174,3 +1174,64 @@ fn req_dsl_010_link_created_tokens() {
         assert!(!made.contains(&ctx.linked["made"][0]));
     });
 }
+
+/// REQ-SUB-001. Predefined activations use the ordinary timing, cost and spend checks.
+#[test]
+fn req_sub_001_predefined_activation_timing_and_restrictions() {
+    use crate::mana::SpendPurpose;
+    use fineprint_dsl::ability::{AbilityAST, ActivationTiming, CostAST};
+    let (w, id) = world(3, 0);
+    with_choices(w, |w, c| {
+        for letter in ["e", "s", "v", "h", "w"] {
+            w.instruction(
+                c,
+                &environment::context(P1, id),
+                &Instruction::CreatePredefinedToken {
+                    kind: letter.into(),
+                    count: None,
+                },
+            )
+            .unwrap();
+            let token = w.permanents.ids().into_iter().max().unwrap();
+            let a = w
+                .face(token)
+                .unwrap()
+                .abilities
+                .iter()
+                .find_map(|a| {
+                    if let AbilityAST::Activated(a) = a {
+                        Some(a)
+                    } else {
+                        None
+                    }
+                })
+                .expect("activated")
+                .clone();
+            match letter {
+                "e" => {
+                    assert!(!a.cost.contains(&CostAST::TapSource));
+                    assert!(a.effect.len() > 1);
+                    assert!(matches!(a.effect.last(), Some(Instruction::Draw { .. })));
+                }
+                "s" | "v" => {
+                    assert_eq!(a.timing, Some(ActivationTiming::Sorcery));
+                    assert_eq!(a.targets.unwrap().len(), 1);
+                    assert!(a.cost.contains(&CostAST::TapSource));
+                }
+                _ => {
+                    let s = w
+                        .mana_sources(P1)
+                        .into_iter()
+                        .find(|s| s.source == token)
+                        .unwrap();
+                    let r = &s.outputs[0].restrictions[0];
+                    assert!(r.allows(&SpendPurpose::new(["artifact", "spell"])));
+                    assert!(r.allows(&SpendPurpose::new(["ability"])));
+                    assert!(!r.allows(&SpendPurpose::new(["spell"])));
+                    w.activate_mana_ability(P1, token, &a.base.ability_id)
+                        .unwrap();
+                }
+            }
+        }
+    });
+}
