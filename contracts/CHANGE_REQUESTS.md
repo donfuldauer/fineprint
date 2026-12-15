@@ -989,3 +989,17 @@ The entry modification classifier reads `MODIFY_EVENT.set` structurally.
 in controller, copy, back-face order determines a declared tier hint.
 No new instruction discriminants or changes to opaque extension decoding.
 Consumers include the DSL linter, ingest, synthetic library and live mana host.
+
+## CR-050 — Nested card copy casts and retained stack proposals (#334)
+
+REQ-CAST-003, REQ-DSL-015, REQ-CORE-006. Add an optional NativeHost
+procedure for native.copy.cast_copy_of_card version 1. Its objects selector
+identifies the cards to copy and withoutPaying selects the free casting
+procedure. The default host rejects unsupported invocations. Reuse the
+existing announcement, payment, replacement and replay procedures.
+
+Retain chosen modes, cost choices and division on stack entries through
+copy and retarget operations. Encode nonempty additional decision data
+in the canonical stack projection. Existing unmodified proposals keep
+their byte representation. The session envelope and answer types are
+unchanged. Consumers include the engine, native registry and replay checks.
