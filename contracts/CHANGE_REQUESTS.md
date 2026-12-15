@@ -1474,3 +1474,18 @@ payment and activation protocols.
 Consumers affected: native registry, deck validation, live action
 generation, target checks and combined permanent tracking. Engines
 without this extension reject the new native id.
+
+## CR-072 — Mandatory conspiracy card reveals (#137)
+Requested by: #137   Kind: additive   Status: open
+
+Change: add optional zones.agendaReveals to redacted and omniscient views.
+Keys are wire player IDs. Each value is a list of public card definition
+IDs in object order. Omit when empty. This contains the mandatory reveals
+of still face-down cards on departure and game end, never linked names.
+
+Why: CR 702.106e requires a public reveal even when the object immediately
+leaves the game under CR 800.4a. The ordinary command zone can no longer
+identify that card. REQ-OBJ-002 and REQ-CORE-004 apply.
+
+Consumers affected: strict clients reading Conspiracy views should accept
+the optional field. No new response variants or action schema changes.
