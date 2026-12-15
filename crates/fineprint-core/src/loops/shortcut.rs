@@ -1971,9 +1971,11 @@ mod tests {
         let run = || {
             let pr = propose(vec![
                 step(2, "pre"),
-                rep(7, vec![step(1, "a"), rep(3, vec![step(2, "b")])]),
+                rep(7, vec![step(3, "a"), rep(3, vec![step(2, "b")])]),
             ]);
             let mut round = ShortcutRound::new(pr.clone(), vec![p(2), p(1), p(3)]).expect("round");
+            // CR 733.2b: the first responder owns the nested endpoint.
+            assert_eq!(round.next_responder(), pr.step_at(17).map(|s| s.player));
             let o = agree(
                 &mut round,
                 &[
