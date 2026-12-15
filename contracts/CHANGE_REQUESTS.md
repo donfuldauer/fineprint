@@ -1211,3 +1211,21 @@ allocations for overlapping effects and remembering actual created objects.
 
 Consumers affected: casting, copy, trigger and token hosts and canonical
 proposal hashing. Single-division answers and saves remain unchanged.
+
+## CR-062 — Shared turns for Two-Headed Giant (#134)
+Requested by: #134   Kind: additive   Status: open
+
+Change: expose format::thg::preset() and preset id two-headed-giant.
+Use existing players.teams = 2 and sharedTeamTurns = true with four
+seats, paired in seat order. The first seat of each pair represents its
+team on the turn clock and in combined combat declarations. Both players
+receive priority prompts and have individual resources except shared
+life (30 initially) and poison (15 loses). Store a reserved internal
+twoHeadedGiant flag in player designations for replay and state hashing.
+Share hands within each team only. Starting player selects the first team.
+
+Why: REQ-TURN-002 and REQ-SBA-001 require team turns and team loss checks.
+
+Consumers affected: format selection, player mutation, turn scheduler,
+combat, redacted player views, match result and state-based actions.
+Existing non-team formats and wire layouts are unchanged.
