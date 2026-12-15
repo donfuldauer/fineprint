@@ -138,6 +138,7 @@ pub(super) struct Board<'a> {
     game: &'a GameState,
     zones: &'a Zones,
     permanents: &'a Permanents,
+    base_controllers: &'a BTreeMap<ObjectId, PlayerId>,
     events: &'a EventState,
     defs: &'a BTreeMap<CardId, CardDefinitionDSL>,
     back_faces: &'a std::collections::BTreeSet<ObjectId>,
@@ -150,6 +151,7 @@ impl<'a> Board<'a> {
             game: &w.game,
             zones: &w.zones,
             permanents: &w.permanents,
+            base_controllers: &w.play.hooks.flow.base_controllers,
             events: &w.events,
             defs: &w.defs,
             back_faces: &w.play.back_faces,
@@ -230,7 +232,12 @@ impl ObjectWorld for Board<'_> {
                 .or_else(|| crate::support::smoke::characteristics(def, kind).ok())?
         };
         let controller = match permanent {
-            Some(p) => Some(p.controller()),
+            Some(p) => Some(
+                self.base_controllers
+                    .get(&id)
+                    .copied()
+                    .unwrap_or_else(|| p.controller()),
+            ),
             None => record.rules_controller(),
         };
         Some(ObjectBase {
@@ -664,6 +671,7 @@ impl HeartbeatHost for World {
                 game: ctx.game,
                 zones: ctx.zones,
                 permanents: ctx.permanents,
+                base_controllers: &snap.play.hooks.flow.base_controllers,
                 events: ctx.events,
                 defs: &defs,
                 back_faces: &snap.play.back_faces,

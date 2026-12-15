@@ -25,6 +25,10 @@ use fineprint_dsl::expr::{PlayerSelectorAST, ReferenceAST};
 pub(super) struct Flow {
     pub(super) post: PostLayerEffects,
     pub(super) delayed: DelayedTriggers,
+    // Layer two still starts with the original controller after we update
+    // the permanent's combat and continuous-control tracking.
+    pub(super) base_controllers: BTreeMap<ObjectId, PlayerId>,
+    control_effects: BTreeMap<EffectId, ObjectId>,
     steps: u64,
     last_request: Option<crate::choice::RequestId>,
     unlocked: BTreeMap<EffectId, (PlayerSelectorAST, EvalContext)>,
@@ -160,30 +164,70 @@ impl World {
         Ok(true)
     }
     pub(super) fn expire_flow(&mut self, event: Option<&TurnEvent>) -> Result<(), Interrupt> {
-        let mut remove = Vec::new();
-        for (&id, (hook, ctx)) in &self.play.hooks.flow.expiry {
-            let expired = match hook {
-                ExpiryHook::WhilePredicateHolds(pred) => {
-                    !interp::eval_predicate_player(self, ctx, pred, ctx.controller)
-                        .map_err(|e| failure(e.to_string()))?
+        let mut changed = std::collections::BTreeSet::new();
+        loop {
+            let mut remove = Vec::new();
+            for (&id, (hook, ctx)) in &self.play.hooks.flow.expiry {
+                let expired = match hook {
+                    ExpiryHook::WhilePredicateHolds(pred) => {
+                        !interp::eval_predicate_player(self, ctx, pred, ctx.controller)
+                            .map_err(|e| failure(e.to_string()))?
+                    }
+                    ExpiryHook::SourceLeavesBattlefield(source) => {
+                        self.permanents.get(*source).is_none()
+                    }
+                    ExpiryHook::PlayerStopsControlling { object, player } => {
+                        self.combat_object(*object).and_then(|e| e.controller) != Some(*player)
+                    }
+                    _ => event.is_some_and(|e| effects::hook_expires(hook, e)),
+                };
+                if expired {
+                    remove.push(id);
                 }
-                ExpiryHook::SourceLeavesBattlefield(source) => {
-                    self.permanents.get(*source).is_none()
+            }
+            if remove.is_empty() {
+                break;
+            }
+            for id in remove {
+                if let Some(object) = self.play.hooks.flow.control_effects.remove(&id) {
+                    changed.insert(object);
                 }
-                ExpiryHook::PlayerStopsControlling { object, player } => {
-                    self.combat_object(*object).and_then(|e| e.controller) != Some(*player)
-                }
-                _ => event.is_some_and(|e| effects::hook_expires(hook, e)),
-            };
-            if expired {
-                remove.push(id);
+                self.play.hooks.flow.expiry.remove(&id);
+                self.play.hooks.flow.unlocked.remove(&id);
+                self.play.hooks.flow.post.remove(id);
+                self.game.remove_effect(id);
             }
         }
-        for id in remove {
-            self.play.hooks.flow.expiry.remove(&id);
-            self.play.hooks.flow.unlocked.remove(&id);
-            self.play.hooks.flow.post.remove(id);
-            self.game.remove_effect(id);
+        let mut events = vec![];
+        for object in changed {
+            if let Some(permanent) = self.permanents.get(object)
+                && let Some(player) = self.combat_object(object).and_then(|e| e.controller)
+                && player != permanent.controller()
+            {
+                self.permanents
+                    .set_controller(object, player, self.game.turn().turn_number())
+                    .map_err(|e| failure(format!("control: {e:?}")))?;
+                events.push(
+                    crate::triggers::TriggerEvent::new(vec![
+                        fineprint_dsl::ability::EventKind::ControlChanged,
+                    ])
+                    .with_object(Some(object), Some(object))
+                    .with_player(player),
+                );
+            }
+            if !self
+                .play
+                .hooks
+                .flow
+                .control_effects
+                .values()
+                .any(|&id| id == object)
+            {
+                self.play.hooks.flow.base_controllers.remove(&object);
+            }
+        }
+        if !events.is_empty() {
+            self.detect_events(&events)?;
         }
         Ok(())
     }
@@ -200,6 +244,10 @@ impl World {
         let hook = effects::expiry_hook(self, &ctx, duration).map_err(err)?;
         let timestamp = self.game.stamp_resolved_effect().map_err(err)?;
         for &(object, player) in changes {
+            let Some(permanent) = self.permanents.get(object) else {
+                continue;
+            };
+            let base = permanent.controller();
             let id = self
                 .game
                 .register_effect(
@@ -215,6 +263,16 @@ impl World {
                     },
                     None,
                 )
+                .map_err(err)?;
+            self.play
+                .hooks
+                .flow
+                .base_controllers
+                .entry(object)
+                .or_insert(base);
+            self.play.hooks.flow.control_effects.insert(id, object);
+            self.permanents
+                .set_controller(object, player, self.game.turn().turn_number())
                 .map_err(err)?;
             self.play
                 .hooks
@@ -451,40 +509,7 @@ impl ContinuousHost for World {
         for batch in self.events.log().batches().iter().skip(mark as usize) {
             for entry in &batch.events {
                 let event = entry.instance.event();
-                if instructions.iter().any(|i| match i {
-                    Instruction::Sacrifice { .. } => matches!(
-                        event,
-                        GameEvent::ZoneChange {
-                            cause: ZoneChangeCause::Sacrifice,
-                            ..
-                        }
-                    ),
-                    Instruction::Discard { .. } => matches!(
-                        event,
-                        GameEvent::ZoneChange {
-                            cause: ZoneChangeCause::Discard,
-                            ..
-                        }
-                    ),
-                    Instruction::Draw { .. } => matches!(event, GameEvent::Draw { .. }),
-                    Instruction::TapOrUntap { .. } => {
-                        matches!(event, GameEvent::Tap { .. } | GameEvent::Untap { .. })
-                    }
-                    Instruction::PutCounters { .. } => {
-                        matches!(event, GameEvent::AddCounters { .. })
-                    }
-                    Instruction::RemoveCounters { .. } => {
-                        matches!(event, GameEvent::RemoveCounters { .. })
-                    }
-                    Instruction::GainLife { .. } | Instruction::LoseLife { .. } => {
-                        matches!(event, GameEvent::LifeChange { .. })
-                    }
-                    Instruction::DealDamage { .. } => matches!(event, GameEvent::Damage { .. }),
-                    Instruction::CreateToken { .. } => {
-                        matches!(event, GameEvent::CreateToken { .. })
-                    }
-                    _ => true,
-                }) {
+                if describes_event(instructions, event) {
                     count = count.saturating_add(1);
                 }
             }
@@ -498,4 +523,56 @@ impl ContinuousHost for World {
         self.queue_snapshots(pending);
         Ok(())
     }
+}
+
+// A nested optional action may emit incidental events, for example a
+// payment. Match the described action against the final event log.
+fn describes_event(body: &[Instruction], event: &GameEvent) -> bool {
+    use Instruction::*;
+    let movement = |why| matches!(event, GameEvent::ZoneChange {cause,..} if *cause==why);
+    body.iter().any(|i| match i {
+        If {
+            then, otherwise, ..
+        } => {
+            describes_event(then, event)
+                || otherwise
+                    .as_ref()
+                    .is_some_and(|branch| describes_event(branch, event))
+        }
+        ForEach { body, .. }
+        | Repeat { body, .. }
+        | RepeatWhile { body, .. }
+        | May { body, .. }
+        | Unless { body, .. } => describes_event(body, event),
+        ChooseMode { modes, .. } => modes.iter().any(|m| describes_event(&m.effect, event)),
+        ReflexiveTrigger {
+            if_action_taken, ..
+        } => describes_event(if_action_taken, event),
+        Sacrifice { .. } => movement(ZoneChangeCause::Sacrifice),
+        Discard { .. } => movement(ZoneChangeCause::Discard),
+        Destroy { .. } => movement(ZoneChangeCause::Destroy),
+        Mill { .. } => movement(ZoneChangeCause::Mill),
+        ExileUntil { .. } => movement(ZoneChangeCause::Exile),
+        CounterSpell { .. } => movement(ZoneChangeCause::CounterSpell),
+        Move { .. } | SearchLibrary { .. } | PutOnTopOrBottom { .. } => {
+            matches!(event, GameEvent::ZoneChange { .. })
+        }
+        Draw { .. } => matches!(event, GameEvent::Draw { .. }),
+        TapOrUntap { .. } => matches!(event, GameEvent::Tap { .. } | GameEvent::Untap { .. }),
+        PutCounters { .. } | Proliferate { .. } | MoveCounters { .. } => {
+            matches!(event, GameEvent::AddCounters { .. })
+        }
+        RemoveCounters { .. } => matches!(event, GameEvent::RemoveCounters { .. }),
+        GainLife { .. } => matches!(event,GameEvent::LifeChange{delta,..} if *delta>0),
+        LoseLife { .. } => matches!(event,GameEvent::LifeChange{delta,..} if *delta<0),
+        SetLife { .. } => matches!(event, GameEvent::LifeChange { .. }),
+        DealDamage { .. } | Bite { .. } | Fight { .. } => matches!(event, GameEvent::Damage { .. }),
+        CreateToken { .. } | CreatePredefinedToken { .. } | CreateCopyToken { .. } | Populate => {
+            matches!(event, GameEvent::CreateToken { .. })
+        }
+        Attach { .. } => matches!(event, GameEvent::Attach { .. }),
+        TurnFaceUp { .. } => matches!(event, GameEvent::TurnFaceUp { .. }),
+        TurnFaceDown { .. } => matches!(event, GameEvent::TurnFaceDown { .. }),
+        _ => false,
+    })
 }
