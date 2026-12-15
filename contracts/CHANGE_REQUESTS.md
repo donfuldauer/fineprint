@@ -989,3 +989,22 @@ The entry modification classifier reads `MODIFY_EVENT.set` structurally.
 in controller, copy, back-face order determines a declared tier hint.
 No new instruction discriminants or changes to opaque extension decoding.
 Consumers include the DSL linter, ingest, synthetic library and live mana host.
+
+## CR-044 — Trigger snapshots, occurrence selection and shared limits (#182)
+
+Requested by FP-144, REQ-EVENT-002. Status: accepted for integration.
+
+- Add StateTriggers::check_with_memory with the current turn and the same MemoryTable
+  as event detection. Keep check as a single-turn standalone tracker.
+- PendingTrigger gains an optional executable ability snapshot and alternative
+  eligible event bindings for a one-shot delayed trigger. Direct constructors
+  supply None and an empty list for synthetic triggers with no executable.
+- Before ordering triggers, the controller selects among simultaneous matching
+  occurrences using CHOOSE_MODES (one index, first eligible on timeout).
+- PlacementEnv gains a default whole-target predicate. Placement searches for
+  a legal default and rejects illegal combinations.
+
+The registration may be consumed before resolution. Keeping executable data and
+alternatives on the pending trigger avoids a second lifetime-bound lookup.
+Consumers: stack placement, heartbeat, resolver, API host and test fixtures.
+No additional choice wire types.
