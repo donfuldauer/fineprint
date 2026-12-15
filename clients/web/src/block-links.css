@@ -34,3 +34,13 @@
 .combat-pair.block-related {
   background: #213e42;
 }
+/* Route through the phase divider's open space and underneath its labels. */
+.mat:has(.block-links) .phase > :is(span, b) {
+  position: relative;
+  z-index: 3;
+}
+.mat:has(.block-links) .phase > :is(span:not(.pending), b) {
+  background: #243934;
+  box-shadow: 0 0 0 3px #243934;
+  border-radius: 3px;
+}

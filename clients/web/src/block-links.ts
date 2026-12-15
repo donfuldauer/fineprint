@@ -33,13 +33,32 @@ function bounds(node: HTMLElement, mat: HTMLElement) {
 
 // Spread links along the facing edges so a second blocker never obscures
 // the first one's arrowhead. Cards in opposing lanes normally face vertically.
-function route(origin: DOMRect, from: DOMRect, to: DOMRect, start: number, end: number) {
+function route(
+  origin: DOMRect, from: DOMRect, to: DOMRect, start: number, end: number,
+  lowerEdge?: number,
+) {
   const up = to.top < from.top;
   const sign = up ? -1 : 1;
   const x1 = from.left + start * from.width - origin.left;
   const x2 = to.left + end * to.width - origin.left;
   const y1 = (up ? from.top : from.bottom) + sign * 4 - origin.top;
   const y2 = (up ? to.bottom : to.top) - sign * 5 - origin.top;
+  // The upper creature may have cards tucked under it. Approach its lower
+  // corner along the outside of the strips and leave their labels unobstructed.
+  if (lowerEdge != null) {
+    const upper = up ? to : from;
+    const lane = up ? end : start;
+    const opposite = up ? x1 : x2;
+    const right = lane === 0.5 ? opposite >= upper.left + upper.width / 2 - origin.left : lane > 0.5;
+    const edge = (right ? upper.right : upper.left) - origin.left;
+    const side = edge + (right ? 4 : -4);
+    const tip = upper.bottom + 3 - origin.top;
+    const turn = lowerEdge + 6 - origin.top;
+    const near = (turn + (up ? y1 : y2)) / 2;
+    return up
+      ? `M${x1},${y1} C${x1},${near} ${side},${near} ${side},${turn} Q${side},${tip + 10} ${edge},${tip}`
+      : `M${edge},${tip} Q${side},${tip + 10} ${side},${turn} C${side},${near} ${x2},${near} ${x2},${y2}`;
+  }
   const mid = (y1 + y2) / 2;
   const bow = Math.abs(x1 - x2) < 25 ? Math.min(30, Math.abs(y2 - y1) * 0.32) : 0;
   return `M${x1},${y1} C${x1 + bow},${mid} ${x2 + bow},${mid} ${x2},${y2}`;
@@ -119,9 +138,11 @@ export function connectBlocks(mat: HTMLElement): () => void {
     for (const link of links) {
       const { from, to, arrow } = link;
       const a = boxes.get(from), b = boxes.get(to);
-      if (a && b)
-        arrow.setAttribute("d", route(origin, a, b, position(from, link), position(to, link)));
-      else arrow.removeAttribute("d");
+      if (a && b) {
+        const upper = a.top < b.top ? from : to;
+        const group = upper.closest(".attachment-group")?.getBoundingClientRect();
+        arrow.setAttribute("d", route(origin, a, b, position(from, link), position(to, link), group?.bottom));
+      } else arrow.removeAttribute("d");
     }
   }
   function schedule() {
