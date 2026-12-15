@@ -16,6 +16,7 @@ use fineprint_dsl::ability::AbilityAST;
 use std::collections::BTreeSet;
 
 impl World {
+    // CR 702.139a, 702.139b.
     fn satisfies(&self, deck: &DeckSubmission, predicate: &str) -> bool {
         let condition = predicate.rsplit('.').next().unwrap_or_default();
         if condition == "min_plus_twenty" {
@@ -87,6 +88,7 @@ impl World {
         !deck.main.is_empty()
     }
 
+    // CR 103.2b, 702.139a, 702.139b.
     pub(in crate::api) fn register_companions(
         &mut self,
         p: PlayerId,
@@ -126,6 +128,7 @@ impl World {
         Ok(())
     }
 
+    // CR 103.2b, 702.139a.
     pub(super) fn choose_companions(
         &mut self,
         choices: &mut ChoiceContext<'_>,
@@ -203,6 +206,7 @@ impl World {
         Ok(())
     }
 
+    // CR 116.2g, 702.139a.
     pub(super) fn can_take_companion(&self, p: PlayerId, id: ObjectId) -> bool {
         let Some(&(handle, card)) = self.play.companions.get(&p) else {
             return false;
@@ -222,6 +226,7 @@ impl World {
         })
     }
 
+    // CR 116.2g, 702.139a, 702.139c, 702.139d.
     pub(super) fn take_companion(&mut self, p: PlayerId, id: ObjectId) -> Result<(), Interrupt> {
         let &(_, card) = self
             .play
@@ -258,6 +263,7 @@ mod tests {
     use crate::format::{DeckEntry, TimeoutPolicy};
     use crate::view::Viewer;
 
+    /// REQ-NET-003, CR 103.2b, 702.139a.
     #[test]
     fn req_net_003_companion_private_candidates_and_public_reveal() {
         let mut cards = defs();
@@ -340,6 +346,7 @@ mod tests {
         assert!(view.players[0].designations.companion_options.is_empty());
     }
 
+    /// REQ-DSL-014, CR 116.2g, 702.139b, 702.139d.
     #[test]
     fn req_dsl_014_companion_includes_commanders_and_costs_three_once() {
         let (mut w, source) = super::super::host_tests::world(1, 0);

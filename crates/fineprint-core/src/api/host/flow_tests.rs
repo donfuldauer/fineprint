@@ -261,3 +261,39 @@ fn req_layer_003_resolved_group_rechecks_duration_but_keeps_affected_objects() {
         assert!(w.play.hooks.flow.post.is_empty());
     });
 }
+
+/// REQ-LOOP-001, REQ-DSL-010, REQ-TEST-001. Replaying earlier answers
+/// must neither consume the budget twice nor reset it on every prompt.
+#[test]
+fn req_loop_001_replayed_may_counts_each_instruction_once() {
+    for n in [2, 3] {
+        let (w, id) = world(3, 0);
+        let repeat = Instruction::Repeat {
+            times: ValueExpressionAST::Literal(n),
+            body: vec![Instruction::May {
+                player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
+                body: vec![gain()],
+            }],
+        };
+        let mut session = ChoiceSession::start(w, move |w, c| {
+            c.loops = Some(crate::loops::LoopDetector::new(
+                crate::loops::LoopConfig::new(3).expect("budget"),
+            ));
+            w.instruction(c, &environment::context(P1, id), &repeat)
+        })
+        .expect("start");
+        let first = session.pending().expect("first May").request_id;
+        session.submit(first, ChoiceResponse::No).expect("decline");
+        let second = session.pending().expect("second May").request_id;
+        let result = session.submit(second, ChoiceResponse::No);
+        if n == 2 {
+            result.expect("exactly three instructions");
+            assert!(session.pending().is_none());
+        } else {
+            assert!(
+                matches!(result,Err(ChoiceError::Procedure(s)) if s.contains(crate::loops::STEP_BUDGET_EXCEEDED))
+            );
+            assert_eq!(session.pending().expect("rolled back").request_id, second);
+        }
+    }
+}

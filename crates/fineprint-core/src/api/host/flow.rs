@@ -30,10 +30,23 @@ pub(super) struct Flow {
     pub(super) base_controllers: BTreeMap<ObjectId, PlayerId>,
     control_effects: BTreeMap<EffectId, ObjectId>,
     steps: u64,
-    last_request: Option<crate::choice::RequestId>,
+    resolving: bool,
     unlocked: BTreeMap<EffectId, (PlayerSelectorAST, EvalContext)>,
     expiry: BTreeMap<EffectId, (ExpiryHook, EvalContext)>,
     links: BTreeMap<ObjectId, BTreeMap<String, LinkId>>,
+}
+
+impl Flow {
+    // A pending choice restarts the resolution from its original snapshot.
+    // Changes of request ID within that replay do not open fresh budgets.
+    pub(super) fn begin_resolution(&mut self) {
+        self.steps = 0;
+        self.resolving = true;
+    }
+
+    pub(super) fn end_resolution(&mut self) {
+        self.resolving = false;
+    }
 }
 
 fn err(e: impl std::fmt::Debug) -> ChoiceError {
@@ -53,10 +66,8 @@ impl World {
             .map_or(crate::loops::DEFAULT_K_MAX, |d| d.config().k_max());
         let hooks = &mut self.play.hooks;
         let flow = &mut hooks.flow;
-        let request = choices.next_request_id();
-        if hooks.current.is_none() || flow.last_request != Some(request) {
+        if hooks.current.is_none() && !flow.resolving {
             flow.steps = 0;
-            flow.last_request = Some(request);
         }
         flow.steps += 1;
         if flow.steps > limit {

@@ -7,7 +7,7 @@
 use super::*;
 use crate::casting::{CastKind, CastRequest};
 use crate::choice::{ChoiceSession, ChoiceTarget, Status};
-use crate::resolve::{EntryKind, ResolveOutcome, StackEntry, resolve_top};
+use crate::resolve::{EntryKind, ResolveOutcome, StackEntry};
 
 pub(crate) struct SpellTrial {
     pub(crate) game: GameState,
@@ -90,7 +90,7 @@ impl SpellTrial {
             plan.next_turn(world.game.turn_order(), &|_| true, false)
                 .ok_or_else(|| failure("missing trial turn".into()))?;
             choices.plan = Some(plan);
-            let outcome = resolve_top(world, choices)?;
+            let outcome = world.resolve_host_top(choices)?;
             // A response can leave its target and copies on the stack.
             // Drain the complete stack through the same resolver and bound
             // self-replicating scripts independently of the prompt budget.
@@ -98,9 +98,13 @@ impl SpellTrial {
                 if world.play.stack.is_empty() {
                     return Ok(outcome);
                 }
-                resolve_top(world, choices)?;
+                world.resolve_host_top(choices)?;
             }
-            Err(failure("trial stack budget exhausted".into()))
+            if world.play.stack.is_empty() {
+                Ok(outcome)
+            } else {
+                Err(failure("trial stack budget exhausted".into()))
+            }
         })
         .map_err(|e| e.to_string())?;
         for _ in 0..64 {
@@ -256,29 +260,35 @@ impl World {
                     .flat_map(|set| &set.modes)
                     .flat_map(|mode| mode.targets.iter().flatten()),
             );
-            let response = slots.filter(|s| s.min > 0).find_map(|s| {
+            let mut responses = BTreeMap::new();
+            for s in slots.filter(|s| s.min > 0) {
                 let ObjectSelectorAST::Filter(f) = &s.selector else {
-                    return None;
+                    continue;
                 };
                 if !f
                     .zones
-                    .as_ref()?
-                    .contains(&fineprint_dsl::expr::Zone::Stack)
+                    .as_ref()
+                    .is_some_and(|z| z.contains(&fineprint_dsl::expr::Zone::Stack))
                 {
-                    return None;
+                    continue;
                 }
-                Some(
-                    if matches!(
-                        f.predicate.as_deref(),
-                        Some(fineprint_dsl::expr::PredicateAST::IsCreature)
-                    ) {
-                        "Creature"
-                    } else {
-                        "Instant"
-                    },
-                )
-            });
-            if let Some(kind) = response {
+                let kind = if matches!(
+                    f.predicate.as_deref(),
+                    Some(fineprint_dsl::expr::PredicateAST::IsCreature)
+                ) {
+                    "Creature"
+                } else {
+                    "Instant"
+                };
+                // Different slots can share candidates. Within one slot all
+                // targets must be distinct, so use the largest minimum.
+                let count = responses.entry(kind).or_insert(0u32);
+                *count = (*count).max(s.min);
+            }
+            if responses.values().copied().map(u64::from).sum::<u64>() > 64 {
+                return Err("trial stack budget exhausted".into());
+            }
+            for (kind, count) in responses {
                 let opponent = self
                     .game
                     .turn_order()
@@ -288,7 +298,9 @@ impl World {
                     .ok_or("missing trial opponent")?;
                 let subject = self.defs.get(&o.card).ok_or("missing trial subject")?;
                 let target = crate::support::smoke::target(subject, kind)?;
-                self.trial_response_target(opponent, target)?;
+                for _ in 0..count {
+                    self.trial_response_target(opponent, target.clone())?;
+                }
             }
         }
         let face = self.face_at(id, face_index).ok_or("missing spell face")?;
@@ -357,6 +369,10 @@ mod tests {
     const OTHER: PlayerId = PlayerId::new(2);
 
     fn trial(counter_only: bool, predicate: &str) -> SpellTrial {
+        trial_with_count(counter_only, predicate, 1)
+    }
+
+    fn trial_with_count(counter_only: bool, predicate: &str, count: u32) -> SpellTrial {
         let mut value: Value = serde_json::from_str(include_str!(
             "../../../../../tests/fixtures/cards/demo/counter_or_draw.json"
         ))
@@ -365,6 +381,8 @@ mod tests {
             .as_array_mut()
             .unwrap();
         modes[1]["targets"][0]["selector"]["pred"] = json!(predicate);
+        modes[1]["targets"][0]["min"] = json!(count);
+        modes[1]["targets"][0]["max"] = json!(count);
         if counter_only {
             modes.remove(0);
         }
@@ -395,6 +413,49 @@ mod tests {
             events: Default::default(),
             replacements: Default::default(),
         }
+    }
+
+    /// REQ-ING-010a, REQ-TEST-001, CR 614.1c. Trials share the entry choices of live spells.
+    #[test]
+    fn req_ing_010a_trial_as_enters_choice() {
+        let mut t = trial(false, "IS_CREATURE");
+        let spell = t.zones.contents(ZoneId::Stack)[0];
+        let card = t.zones.object(spell).unwrap().card;
+        let def = CardDefinitionDSL::from_json(include_bytes!(
+            "../../../../../tests/fixtures/cards/replacement/choose_entry.json"
+        ))
+        .unwrap();
+        Arc::make_mut(&mut t.defs).insert(card, def);
+        let result = t.resolve(false).unwrap();
+        let object = result.zones.object_of_card(card).unwrap();
+        assert_eq!(
+            result.zones.object(object).unwrap().zone,
+            ZoneId::Battlefield
+        );
+        assert!(matches!(
+            result
+                .memories
+                .get(object)
+                .and_then(|m| m.choice("chosenType")),
+            Some(crate::memory::ChoiceValue::CreatureType(_))
+        ));
+    }
+
+    /// REQ-ING-010a, REQ-TEST-001. Allow distinct targets up to the drain limit.
+    #[test]
+    fn req_ing_010a_trial_stack_target_count() {
+        for n in [2, 64] {
+            let result = trial_with_count(true, "IS_CREATURE", n)
+                .resolve(true)
+                .unwrap();
+            assert_eq!(result.zones.contents(ZoneId::Battlefield).len(), n as usize);
+            assert!(result.zones.is_empty(ZoneId::Stack));
+        }
+        assert!(
+            trial_with_count(true, "IS_CREATURE", 65)
+                .resolve(true)
+                .is_err_and(|e| e.contains("budget"))
+        );
     }
 
     // REQ-ING-010a, REQ-NFR-004, REQ-TEST-001. Check both players' zones.

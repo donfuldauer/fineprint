@@ -464,6 +464,7 @@ mod tests {
         w.instruction(c, &ctx, &instruction)
     }
 
+    /// REQ-FMT-004, digital extension (docs/EXT-DIGITAL.md).
     #[test]
     fn req_fmt_004_seek_keeps_order_and_gate() {
         let (mut w, source) = world(6, 0);
@@ -497,6 +498,7 @@ mod tests {
         });
     }
 
+    /// REQ-FMT-004, digital extension (docs/EXT-DIGITAL.md).
     #[test]
     fn req_fmt_004_physical_changes_and_new_cards() {
         let (mut w, id) = world(3, 0);
@@ -565,6 +567,7 @@ mod tests {
         });
     }
 
+    /// REQ-FMT-004, digital extension (docs/EXT-DIGITAL.md).
     #[test]
     fn req_fmt_004_private_spellbook_and_irreversible_variant() {
         use crate::choice::{ChoiceSession, Status};
@@ -619,6 +622,7 @@ Ok::<(),Interrupt>(())
         assert_eq!(state.zones.contents(ZoneId::Hand(P2)).len(), 1);
     }
 
+    /// REQ-FMT-004, digital extension (docs/EXT-DIGITAL.md).
     #[test]
     fn req_fmt_004_double_team_once_and_malformed_actions() {
         let (mut w, id) = world(2, 0);
@@ -641,6 +645,7 @@ Ok::<(),Interrupt>(())
         });
     }
 
+    /// REQ-FMT-004, digital extension (docs/EXT-DIGITAL.md).
     #[test]
     fn req_fmt_004_heist_private_nonland_offer() {
         use crate::choice::{ChoiceSession, Status};
