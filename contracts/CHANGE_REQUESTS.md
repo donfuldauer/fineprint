@@ -1098,3 +1098,11 @@ Unknown parameter sets confer no new behavior. No new discriminants.
 
 The rule's lifetime and player scope continue to come from pass B.
 These parameters do not change keyword-specific payloads.
+
+CR-052 adapter signatures (additive defaults). TurnHost::skip_draw_step
+(&self, active: PlayerId) -> Result<bool, Interrupt> defaults to Ok(false).
+SbaEnvironment::cannot_lose(&self, player: PlayerId) -> bool defaults to
+false, backed by a per-pass set on StoredSbaEnvironment. To keep damage
+and derived life changes distinct, CharacteristicsProvider::prohibits_life_change
+(&self, player: PlayerId, delta: i64) -> bool defaults to false. Query the
+same pre-batch view when life loss is a consequence of damage.
