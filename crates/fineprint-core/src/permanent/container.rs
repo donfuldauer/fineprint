@@ -160,7 +160,17 @@ impl Permanents {
     /// [`PermanentError::UnknownObject`] if `id` is not held.
     pub fn set_face_down(&mut self, id: ObjectId, v: bool) -> Result<(), PermanentError> {
         // CR 110.5.
-        self.get_mut(id)?.status.face_down = v;
+        let permanent = self.get_mut(id)?;
+        // CR 731.2f: turning, unlike merging, changes every component.
+        if permanent.status.face_down != v {
+            permanent.hidden_parts.clear();
+            if v {
+                permanent
+                    .hidden_parts
+                    .extend(permanent.components.iter().copied());
+            }
+            permanent.status.face_down = v;
+        }
         Ok(())
     }
 

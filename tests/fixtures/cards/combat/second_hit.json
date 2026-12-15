@@ -1,0 +1,84 @@
+{
+  "cardDefId": "test.second_hit",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.second_hit",
+      "cardTypes": [
+        "Creature"
+      ],
+      "subtypes": [],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "manaCost": "{2}",
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "textSpan": [
+            0,
+            0
+          ],
+          "kind": "KEYWORD",
+          "keyword": "FIRST_STRIKE"
+        },
+        {
+          "abilityId": "a1",
+          "textSpan": [
+            1,
+            1
+          ],
+          "kind": "ACTIVATED",
+          "cost": [
+            {
+              "cost": "PAY_MANA",
+              "mana": "{0}"
+            }
+          ],
+          "effect": [
+            {
+              "op": "PUT_COUNTERS",
+              "objects": {
+                "ref": "SELF"
+              },
+              "kind": "double strike",
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ]
+        }
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        },
+        {
+          "id": "t1",
+          "kind": "LITERAL",
+          "text": "test ability 1"
+        }
+      ],
+      "power": {
+        "LITERAL": 2
+      },
+      "toughness": {
+        "LITERAL": 2
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "5ec93313a9b571954856ffac642ba4fac3f94847c30f947c739567ec04e2f5f8"
+}

@@ -28,6 +28,8 @@ use fineprint_dsl::expr::ObjectSelectorAST;
 use fineprint_dsl::vocab::RulesVocabulary;
 
 mod combat;
+mod layouts;
+pub(crate) use layouts::room_base;
 #[path = "../turn/control_host.rs"]
 mod control_host;
 mod environment;
@@ -153,6 +155,14 @@ pub(crate) fn modal_query(
     back: bool,
 ) -> LayoutQuery {
     use crate::layouts::{CastChoice, FaceUp};
+    if back && query.zone == ZoneKind::Stack {
+        use fineprint_dsl::card::LayoutBehavior;
+        match def.layout {
+            LayoutBehavior::Adventurer => query.cast = CastChoice::Adventure,
+            LayoutBehavior::Omen => query.cast = CastChoice::Omen,
+            _ => (),
+        }
+    }
     if def.layout == fineprint_dsl::card::LayoutBehavior::DfcModal {
         let face = if back { FaceUp::Back } else { FaceUp::Front };
         match query.zone {
@@ -190,6 +200,14 @@ impl ObjectWorld for Board<'_> {
         );
         let characteristics = if self.events.markers().is_prepare_spell(record.card) {
             crate::layouts::prepare_spell_characteristics(def, self.vocab?).ok()?
+        } else if def.layout == fineprint_dsl::card::LayoutBehavior::Room {
+            crate::api::room_base(
+                def,
+                kind,
+                self.back_faces.contains(&id),
+                permanent,
+                self.vocab?,
+            )?
         } else if let Some(p) = permanent.filter(|p| !p.components.is_empty()) {
             crate::sandbox::combined(p, self.defs, query, self.vocab?)?
         } else {
@@ -372,7 +390,28 @@ impl Transactional for World {
         self.game.turn().priority_player()
     }
 
-    fn carry_durable(restored: Self, _before: &Self, _after: &Self) -> Self {
+    fn carry_durable(mut restored: Self, before: &Self, after: &Self) -> Self {
+        // CR 734.1. Carry only the committed activation into the restored
+        // world, independent of reversible payments made before it.
+        use crate::casting::PayState;
+        for ((id, name), uses) in &after.play.used_game {
+            if before
+                .play
+                .used_game
+                .get(&(*id, name.clone()))
+                .copied()
+                .unwrap_or_default()
+                < *uses
+                && let Some(perm) = before.permanents.get(*id)
+                && restored
+                    .activate_mana_ability(perm.controller(), *id, name)
+                    .is_err()
+            {
+                restored.play.error = Some(failure(
+                    "durable mana activation could not be restored".into(),
+                ));
+            }
+        }
         restored
     }
 }

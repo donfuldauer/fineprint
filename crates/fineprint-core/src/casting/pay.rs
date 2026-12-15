@@ -1008,3 +1008,58 @@ fn txn_error(e: TxnError) -> Interrupt {
 #[cfg(test)]
 #[path = "../mana/pay_unit_tests.rs"]
 mod tests;
+
+/// CR 118.12a, 605.3a. An optional payment has an activation window, not a cast
+/// checkpoint. Mana abilities resolve even if the player later declines.
+pub(crate) fn optional_payment<S: PayState>(
+    state: &mut S,
+    ctx: &mut ChoiceContext<'_>,
+    p: PlayerId,
+    source: ObjectId,
+    cost: &LockedCost,
+) -> Result<bool, Interrupt> {
+    let ManaPart::Payable(mana) = cost.mana() else {
+        return Ok(false);
+    };
+    let purpose = SpendPurpose::new(["ability"]);
+    let mut selected = vec![];
+    for round in 1..=MAX_WINDOW_REQUESTS {
+        let auto = plan_payment(state.mana_pool(p), mana, &purpose).is_some();
+        let abilities = if round == MAX_WINDOW_REQUESTS {
+            vec![]
+        } else {
+            state.available_mana_abilities(p)
+        };
+        let mut request = pay_request(ctx, p, source, locked_total(cost), &[], abilities, auto);
+        request.reason.cr = "CR 118.12a".to_owned();
+        request.default_on_timeout = ChoiceResponse::DeclineOptionalPayment;
+        if let ChoicePayload::PayManaAndCosts {
+            optional,
+            cancellable,
+            ..
+        } = &mut request.payload
+        {
+            *optional = true;
+            *cancellable = false;
+        }
+        let ChoiceResponse::PayCosts { mana_abilities, .. } = ask_checked(ctx, request)? else {
+            return Ok(false);
+        };
+        if simulate_round(state, p, mana_abilities, ctx, &mut selected)? {
+            continue;
+        }
+        let Some(plan) = plan_payment(state.mana_pool(p), mana, &purpose) else {
+            return Ok(false);
+        };
+        let mut paid = state.clone();
+        spend(paid.mana_pool_mut(p), &plan);
+        for item in cost.other() {
+            if paid.pay_cost_item(p, source, item).is_err() {
+                return Ok(false);
+            }
+        }
+        *state = paid;
+        return Ok(true);
+    }
+    Ok(false)
+}

@@ -10,14 +10,186 @@ use crate::actions::ActionHost;
 use crate::casting::*;
 use crate::events::CounterTarget;
 use crate::interp::{InterpEnv, eval_predicate_object, eval_value, select_objects};
+use crate::keywords::{self, MethodUse, PaymentMethod as Method, Pays};
 use crate::layers::CostStages;
 use crate::mana::{ManaOutput, ManaPool, ManaSource, ManaUnit, SpendPurpose};
 use crate::memory::SpellHistory;
 use crate::triggers::TriggerEvent;
+use fineprint_dsl::ability::{AbilityAST, RuleKind, RuleModification, StaticEffect};
 use fineprint_dsl::ability::{ActivatedAbilityAST, ActivationLimit, CostAST, EventKind};
 use fineprint_dsl::expr::{ValueExpressionAST, Zone};
+use fineprint_dsl::mana::Color;
 
 impl World {
+    // CR 601.2b, 118.8a, 118.9a. Read the same generic rules emitted by keyword expansion.
+    pub(super) fn cost_rules(&self, id: ObjectId, index: u32) -> Vec<RuleModification> {
+        let mut out = vec![];
+        let Some(face) = self.face_at(id, index) else {
+            return out;
+        };
+        for a in &face.abilities {
+            match a {
+                AbilityAST::Keyword(k) if keywords::cost_kind(&k.keyword).is_some() => {
+                    if let Ok(e) = keywords::KeywordRegistry::with_costs().expand(k) {
+                        out.extend(e.rules().into_iter().cloned());
+                    }
+                }
+                AbilityAST::Static(a) => {
+                    for e in &a.effects {
+                        if let StaticEffect::Rule(r) = e {
+                            out.push(r.clone());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+    pub(super) fn keyword_cost_spec(&self, req: &CastRequest) -> CostSpec {
+        let mut spec = CostSpec::default();
+        let CastKind::Spell {
+            face_index,
+            cast_mode,
+        } = &req.kind
+        else {
+            return spec;
+        };
+        for r in self.cost_rules(req.object, *face_index) {
+            let Some(name) = r.params.get("keyword").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            match r.kind {
+                RuleKind::AltCostGrant if name == cast_mode => {
+                    spec.alternative_costs.push(name.into());
+                    if r.params
+                        .get("tapUpToOneCreature")
+                        .is_some_and(|v| v == true)
+                    {
+                        spec.harmonize_candidates =
+                            self.method_candidates(req.caster, Method::Convoke);
+                    }
+                }
+                RuleKind::AdditionalCostRequire => spec.additional_costs.push(name.into()),
+                _ => {}
+            }
+        }
+        spec
+    }
+    pub(super) fn chosen_costs(
+        &self,
+        req: &CastRequest,
+        prop: &Proposal,
+    ) -> (Option<String>, Vec<keywords::AdditionalPayment>) {
+        let spec = self.keyword_cost_spec(req);
+        let alt = prop
+            .costs
+            .alternative
+            .and_then(|i| spec.alternative_costs.get(i as usize).cloned());
+        let additional = prop
+            .costs
+            .additional
+            .iter()
+            .filter_map(|&i| spec.additional_costs.get(i as usize))
+            .map(|s| keywords::AdditionalPayment {
+                keyword: s.clone(),
+                times: 1,
+            })
+            .collect();
+        (alt, additional)
+    }
+    // CR 702.51a, 702.66a, 702.126a. Recompute at payment after mana activations.
+    fn method_candidates(&self, p: PlayerId, method: Method) -> Vec<ObjectId> {
+        if method == Method::Delve {
+            return self.zones.contents(ZoneId::Graveyard(p));
+        }
+        let typ = if method == Method::Convoke {
+            "Creature"
+        } else {
+            "Artifact"
+        };
+        self.permanents
+            .ids()
+            .into_iter()
+            .filter(|&id| {
+                self.permanents.get(id).is_some_and(|o| {
+                    o.controller() == p && !o.status().tapped && !o.status().phased_out
+                }) && self
+                    .object(id)
+                    .is_some_and(|o| o.characteristics.card_types.contains(typ))
+            })
+            .collect()
+    }
+    fn methods_for(&self, p: PlayerId, id: ObjectId) -> Vec<(Method, PaymentMethodOffer)> {
+        let Some(f) = self.face(id) else {
+            return vec![];
+        };
+        [Method::Convoke, Method::Delve, Method::Improvise]
+            .into_iter()
+            .filter(|m| keyword(f, m.keyword_id()))
+            .filter_map(|m| {
+                let eligible = self.method_candidates(p, m);
+                (!eligible.is_empty()).then(|| (m, keywords::method_offer(m, &eligible)))
+            })
+            .collect()
+    }
+    fn substitute(
+        &self,
+        method: Method,
+        object: ObjectId,
+        cost: &ManaComponent,
+    ) -> Result<ManaComponent, PayError> {
+        let mut colors = vec![];
+        if method == Method::Convoke {
+            let bits = self
+                .object(object)
+                .ok_or(PayError::Unpayable)?
+                .characteristics
+                .colors
+                .bits();
+            for (i, c) in [
+                Color::White,
+                Color::Blue,
+                Color::Black,
+                Color::Red,
+                Color::Green,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if bits & (1 << i) != 0 {
+                    colors.push(c);
+                }
+            }
+        }
+        let pays = colors
+            .iter()
+            .copied()
+            .find(|&c| cost.colored(c) > 0)
+            .map_or(Pays::Generic, Pays::Color);
+        keywords::apply_method(
+            method,
+            &[MethodUse {
+                object,
+                colors,
+                pays,
+            }],
+            cost,
+        )
+        .map_err(|_| PayError::Unpayable)
+    }
+
+    pub(super) fn reveal_mana(&self, id: ObjectId, name: &str) -> Option<i64> {
+        let [fineprint_dsl::effect::Instruction::NativeEffect(n)] =
+            self.activation(id, name)?.effect.as_slice()
+        else {
+            return None;
+        };
+        if n.id != "native.mana.reveal_top" || n.version != 1 {
+            return None;
+        }
+        n.params.get("life")?.as_i64().filter(|&n| n >= 0)
+    }
     fn reduction_steps(stages: &CostStages) -> Vec<ReductionStep> {
         stages
             .reductions
@@ -34,6 +206,11 @@ impl World {
     pub(super) fn affordable(&self, req: &CastRequest, pool: &ManaPool) -> bool {
         let proposal = Proposal {
             costs: CostChoice {
+                harmonize: self
+                    .keyword_cost_spec(req)
+                    .harmonize_candidates
+                    .into_iter()
+                    .max_by_key(|&id| self.object(id).and_then(|o| o.power).unwrap_or(0)),
                 x: Some(0),
                 ..CostChoice::default()
             },
@@ -54,7 +231,31 @@ impl World {
             CastKind::Spell { .. } => "spell",
             CastKind::Ability { .. } => "ability",
         };
-        crate::mana::plan_payment(pool, cost, &SpendPurpose::new([purpose])).is_some()
+        let can_pay = |m: &ManaComponent| {
+            crate::mana::plan_payment(pool, m, &SpendPurpose::new([purpose])).is_some()
+        };
+        if can_pay(cost) {
+            return true;
+        }
+        if !matches!(req.kind, CastKind::Spell { .. }) {
+            return false;
+        }
+        let mut reduced = *cost;
+        let mut used = std::collections::BTreeSet::new();
+        for (m, offer) in self.methods_for(req.caster, req.object) {
+            for id in offer.eligible {
+                if !used.contains(&id)
+                    && let Ok(next) = self.substitute(m, id, &reduced)
+                {
+                    used.insert(id);
+                    reduced = next;
+                    if can_pay(&reduced) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
     pub(super) fn facts(
         &self,
@@ -124,10 +325,24 @@ impl World {
             CastKind::Spell {
                 cast_mode,
                 face_index,
-            } => self
-                .alternative_cost(request.object, cast_mode, *face_index)
-                .map(|mana| vec![CostAST::PayMana { mana }])
-                .unwrap_or_default(),
+            } => {
+                if cast_mode != "NORMAL"
+                    && let Some(nodes) = self
+                        .cost_rules(request.object, *face_index)
+                        .into_iter()
+                        .find(|r| {
+                            r.kind == RuleKind::AltCostGrant
+                                && r.params.get("keyword").and_then(|v| v.as_str())
+                                    == Some(cast_mode)
+                        })
+                        .and_then(|r| r.cost)
+                {
+                    return nodes;
+                }
+                self.alternative_cost(request.object, cast_mode, *face_index)
+                    .map(|mana| vec![CostAST::PayMana { mana }])
+                    .unwrap_or_default()
+            }
         }
     }
 }
@@ -167,11 +382,19 @@ impl ActivateState for World {
         if mana.is_none() && matches!(req.kind, CastKind::Ability { .. }) {
             return CostBasis::free(costs);
         }
-        CostBasis::from_mana_cost(mana.as_ref(), prop.costs.x, &[], costs).unwrap_or(CostBasis {
-            mana: ManaPart::Unpayable,
-            phyrexian_life: 0,
-            other: Vec::new(),
-        })
+        let mut basis = CostBasis::from_mana_cost(mana.as_ref(), prop.costs.x, &[], costs)
+            .unwrap_or(CostBasis {
+                mana: ManaPart::Unpayable,
+                phyrexian_life: 0,
+                other: Vec::new(),
+            });
+        if let Some(id) = prop.costs.harmonize
+            && let ManaPart::Payable(mana) = &mut basis.mana
+        {
+            let power = self.object(id).and_then(|o| o.power).unwrap_or(0);
+            mana.generic = mana.generic.saturating_sub(power.max(0) as u64);
+        }
+        basis
     }
     fn additional_cost_bases(
         &self,
@@ -179,7 +402,27 @@ impl ActivateState for World {
         _: ObjectId,
         prop: &Proposal,
     ) -> Vec<CostBasis> {
-        self.cost_nodes(req)
+        let mut nodes = self.cost_nodes(req);
+        let mut more = vec![];
+        if let CastKind::Spell { face_index, .. } = req.kind {
+            let extra = self
+                .cost_rules(req.object, face_index)
+                .into_iter()
+                .filter(|r| r.kind == RuleKind::AdditionalCostRequire)
+                .collect::<Vec<_>>();
+            for &i in &prop.costs.additional {
+                if let Some(cost) = extra.get(i as usize).and_then(|r| r.cost.as_ref()) {
+                    for item in cost {
+                        if matches!(item, CostAST::PayMana { .. }) {
+                            nodes.push(item.clone())
+                        } else {
+                            more.push(CostBasis::free(vec![item.clone()]))
+                        }
+                    }
+                }
+            }
+        }
+        nodes
             .iter()
             .filter_map(|c| match c {
                 CostAST::PayMana { mana } => Some(mana),
@@ -195,6 +438,7 @@ impl ActivateState for World {
                     },
                 )
             })
+            .chain(more)
             .collect()
     }
     fn cost_stages(&self) -> &CostStages {
@@ -204,14 +448,20 @@ impl ActivateState for World {
         Self::reduction_steps(&self.play.costs)
     }
     fn base_history(&self, req: &CastRequest, _: ObjectId, prop: &Proposal) -> SpellHistory {
-        SpellHistory {
+        let mut h = SpellHistory {
             x_value: prop.costs.x.and_then(|x| i64::try_from(x).ok()),
             cast_face: match &req.kind {
                 CastKind::Spell { face_index, .. } => Some(face_index.to_string()),
                 _ => None,
             },
             ..SpellHistory::default()
+        };
+        let (alt, additional) = self.chosen_costs(req, prop);
+        keywords::record_spell_history(&mut h, alt.as_deref(), &additional);
+        for &i in &prop.costs.additional {
+            h.additional_costs.insert(format!("instance.{i}"), true);
         }
+        h
     }
     fn record_activation(&mut self, req: &CastRequest, _: ObjectId) {
         if let CastKind::Ability { ability_id } = &req.kind {
@@ -256,12 +506,43 @@ impl PayState for World {
         {
             return Err(PayError::Unpayable);
         }
-        let units = self.production(id, name).ok_or(PayError::Unpayable)?;
+        let mut units = self.production(id, name).ok_or(PayError::Unpayable)?;
+        let reveal = self.reveal_mana(id, name);
         self.execute_one(GameEvent::Tap { object: id })
             .map_err(|_| PayError::Unpayable)?;
         let snow = self
             .face(id)
             .is_some_and(|f| f.supertypes.iter().any(|s| s == "Snow"));
+        if let Some(life) = reveal {
+            let players = self.players();
+            let mut n = 0;
+            for &player in &players {
+                if let Some(&object) = self.library(player).first() {
+                    self.play
+                        .knowledge
+                        .reveal_to_all(&self.zones, object)
+                        .map_err(|_| PayError::Unpayable)?;
+                    self.publish(Domain::CardRevealed { object });
+                    if self.face(object).is_some_and(|f| !has_type(f, "Land")) {
+                        n += 1;
+                    }
+                }
+            }
+            units.resize(n, units[0]);
+            if n > 0 && life > 0 {
+                self.execute_one(GameEvent::LifeChange {
+                    player: p,
+                    delta: life.saturating_mul(n as i64),
+                })
+                .map_err(|_| PayError::Unpayable)?;
+            }
+            for player in players {
+                if !self.library(player).is_empty() {
+                    self.execute_one(GameEvent::Draw { player })
+                        .map_err(|_| PayError::Unpayable)?;
+                }
+            }
+        }
         for t in units {
             let unit = ManaUnit::new(t, id);
             self.mana_pool_mut(p)
@@ -282,7 +563,9 @@ impl PayState for World {
             .with_object(Some(id), Some(id))
             .with_player(p)])
             .map_err(|_| PayError::Unpayable)?;
-        Ok(ManaActivation::default())
+        Ok(ManaActivation {
+            library_touching: reveal.is_some(),
+        })
     }
     fn cost_is_late(&self, _: PlayerId, item: &CostAST) -> bool {
         cost_node_is_late(item)
@@ -313,18 +596,48 @@ impl PayState for World {
         })
         .map_err(|_| PayError::Unpayable)
     }
-    fn payment_methods(&self, _: PlayerId, _: ObjectId, _: &LockedCost) -> Vec<PaymentMethodOffer> {
-        Vec::new()
+
+    fn payment_methods(
+        &self,
+        p: PlayerId,
+        id: ObjectId,
+        _: &LockedCost,
+    ) -> Vec<PaymentMethodOffer> {
+        self.methods_for(p, id)
+            .into_iter()
+            .map(|(_, o)| o)
+            .collect()
     }
     fn apply_payment_method(
         &mut self,
-        _: PlayerId,
-        _: ObjectId,
-        _: &PaymentMethodOffer,
-        _: &[ObjectId],
-        _: &ManaComponent,
+        p: PlayerId,
+        id: ObjectId,
+        offer: &PaymentMethodOffer,
+        objects: &[ObjectId],
+        remaining: &ManaComponent,
     ) -> Result<ManaComponent, PayError> {
-        Err(PayError::Unpayable)
+        let (method, live) = self
+            .methods_for(p, id)
+            .into_iter()
+            .find(|(_, o)| o.label == offer.label)
+            .ok_or(PayError::Unpayable)?;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut after = *remaining;
+        for &object in objects {
+            if !seen.insert(object) || !live.eligible.contains(&object) {
+                return Err(PayError::Unpayable);
+            }
+            after = self.substitute(method, object, &after)?;
+        }
+        let action = if method == Method::Delve {
+            CostAction::Exile {
+                zone: Zone::Graveyard,
+            }
+        } else {
+            CostAction::Tap
+        };
+        self.apply(p, id, &action, objects)?;
+        Ok(after)
     }
     fn record_cast(&mut self, p: PlayerId, id: ObjectId, h: SpellHistory) {
         // Only fixed vocabulary crosses the boundary. History also contains

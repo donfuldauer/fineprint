@@ -878,3 +878,48 @@ the existing filter and MODIFY_EVENT fields. No event discriminants change.
 These bindings allow a single synthetic ability definition to drive live play,
 replay and scenario tests. Consumers include the match host and the replacement
 and trigger adapters.
+
+## CR-035 — Search-window casting and reveal mana (REQ-CAST-001, REQ-DSL-014)
+
+Requested by #114 and #321. Additive, preserves existing choice tags and serialization.
+
+A self CAST_PERMISSION with from = ["LIBRARY"] and duringSearch = true supplies an
+INITIATE_CAST action with cast mode SEARCH to the searching player in a private
+PRIORITY_ACTION request. Passing continues the search. The nested cast uses the
+usual cost, activation and rollback protocol.
+
+A tap mana ability may use NATIVE_EFFECT id native.mana.reveal_top version 1 with a
+single colored mana symbol in mana and a nonnegative integral life amount. Each
+player reveals their top card. The activating player produces that mana and gains
+that much life per nonland revealed. Each player draws their revealed card. These
+library actions require the durable mana subtransaction on a failed cast.
+
+Consumers are the live casting host, scripted scenario runner and choice clients.
+
+## CR-036 — Face status of merged components (FP-114, REQ-OBJ-002)
+
+Requested by #116. Extend the private Permanent composite representation with
+an ordered set of face-down component CardIds. Encode component orientations
+for merged permanents with hidden components by prefixing the ordered card-id
+list with the impossible collection count u64::MAX, followed by the card-id
+list and the ordered set. All other states keep their existing bytes.
+Only the top card determines the permanent's face status. Expose no hidden
+component identities to clients.
+
+Why: merging two objects currently loses the lower component's orientation.
+Consumers: merge, layer evaluation, state hashing, player view, scenario host.
+
+## CR-038 — Combat declarations and grouped trigger bindings (#115, #317, #318)
+
+Requested by FP-113 and FP-185/186. Additive for callers except exhaustive event-field matches.
+
+* After attack selection, use SELECT_OBJECTS_FROM_ZONE for each optional band before
+  paying attack costs. Empty selection finishes. Add a default BlockState hook returning
+  the attacked band for a blocked attacker (by default just that attacker). Expand only
+  after legal declaration and costs. Encode announced bands in combat state when present.
+* Add EventField::Objects for ONE_OR_MORE object bindings. A single-object match in
+  ordinary mode retains EventField::Object. Track the first transition to blocked in
+  each combat separately from subsequent blocker pairs.
+
+Consumers are the live host, combat solver, trigger interpreter, scenario runner and replay.
+Existing client answer schemas and no-band match formats are unchanged.

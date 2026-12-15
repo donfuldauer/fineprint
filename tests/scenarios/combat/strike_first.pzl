@@ -1,0 +1,170 @@
+{
+  "pzlVersion": 1,
+  "title": "First strike kills a blocker before it deals normal damage",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-TURN-002"
+  ],
+  "cr": [
+    "510.4",
+    "702.7"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.first_strike_2_1": "c342ffc7495f68fc3f14fe98d2695573940b2ec519c4c9e1f76698a6230063bd",
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 115,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "a",
+      "card": "test.first_strike_2_1",
+      "owner": "p1"
+    },
+    {
+      "id": "b",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p2"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "COMBAT",
+    "step": "DECLARE_ATTACKERS"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "DECLARE_ATTACKERS",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "SUBMIT_ATTACKERS",
+        "attacks": [
+          [
+            "a",
+            {
+              "player": "p2"
+            }
+          ]
+        ]
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "DECLARE_BLOCKERS",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "SUBMIT_BLOCKERS",
+        "blocks": [
+          [
+            "b",
+            [
+              "a"
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "a"
+      ],
+      "order": "any"
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [
+        "b"
+      ],
+      "owner": "p2"
+    },
+    {
+      "kind": "absent",
+      "what": "event",
+      "event": {
+        "type": "DAMAGE",
+        "fields": {
+          "source": "b"
+        }
+      }
+    }
+  ]
+}

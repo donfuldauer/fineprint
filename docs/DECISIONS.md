@@ -2259,7 +2259,7 @@ through casting or resolution" to CR 401.5 is not covered by CR 401.5 (casting, 
 special actions only) and is out of scope here, with the rest of top-card reveal statics;
 simultaneous-entry ordering choices (CR 401.4, CR 404.3, CR 405.3), merged permanents, ante and
 subgames are later work. Update (#208 FP-154): the CR 404.3 graveyard case is done in `events/`;
-CR 401.4 and CR 405.3 remain later work. (g) Only objects on the stack or the battlefield have a controller
+Update (#261 FP-174) covers CR 401.4 and CR 405.3 at the bus boundary. (g) Only objects on the stack or the battlefield have a controller
 (CR 109.4). The container keeps an explicit controller only there: a request controller
 elsewhere, or `set_controller` elsewhere, is `ControllerNotApplicable` as a container rule (the
 CR has exceptions, CR 109.4a-g, such as emblems in the command zone, CR 109.4c; emblems and
@@ -6952,7 +6952,7 @@ graveyard entry (the bus and zone-move layer, `events/` and `replacement/`) and 
 listed as later work in `#19 FP-018 (f)`; until it lands `perform_all` keeps ascending
 `ObjectId` order with `Position::Top` (the ordering prompt is SRS §2.1 item 4, ORDER_CARDS).
 Update: the `events/` API for this choice landed in #208 FP-154 (see "#208 FP-154 — Owner orders
-simultaneous graveyard entry (CR 404.3)"); wiring it into `perform_all` is a follow-up.
+simultaneous graveyard entry (CR 404.3)"); the final batch of `perform_all` now uses it (#260 FP-173).
 (2) CR 704.5g/704.5h destruction must be observable as "destroyed" by triggers (CR 701.8b: "The
 only ways a permanent can be destroyed are as a result of an effect that uses the word "destroy"
 or as a result of the state-based actions that check for lethal damage (see rule 704.5g) or
@@ -10113,7 +10113,7 @@ the result does not depend on entry order) and change nothing. (h) No contract c
 item. (i) Deferred: CR 401.4 (library: a hidden choice with positions and the non-reveal rule)
 and CR 405.3 (stack: APNAP stack code outside `events/`). Wiring the choice into
 `sba/perform.rs` `perform_all` and `replacement/bus.rs` is a follow-up issue; until then they keep
-ascending `ObjectId` order (#41 FP-040 follow-up (1)).
+ascending `ObjectId` order (#41 FP-040 follow-up (1)). Update (#260 and #261) completes item (i).
 
 **Rationale.** An additive API keeps every existing caller, test and golden replay identical
 (the default equals today's result) and lets the callers that own SBA and the bus adopt it later.
@@ -16963,3 +16963,22 @@ different one. A shared link between two ceasing objects still ends once.
 
 **Alternatives.** Plain unattachment clears unrelated replacement links.
 Recording an occurrence manually would bypass the event log.
+
+
+## #260 FP-173 and #261 FP-174 — Ordering after replacement
+
+**Decision.** For each simultaneous batch, including state-based actions, the replacement
+bus asks after the final events execute inside its rollback boundary, before any follow-up
+batch. CR 404.3 uses the #208 graveyard groups, validation and slot placement. CR 401.4
+uses separate hidden top and bottom groups per library owner. CR 405.3 asks in APNAP
+order and places the active player's stack block lowest. Stack groups use the public
+top list. Each answer names pre-move objects in top-to-bottom order within the block.
+Timeout keeps the original relative order within each block.
+
+**Rationale.** Only surviving arrivals count. The execution preserves entry copies,
+simultaneous LKI, object ids and event order. A pending decision rolls the whole batch
+back, so nobody observes an intermediate arrangement.
+
+**Alternatives.** Asking the SBA planner before replacements would include prevented
+departures and miss newly redirected arrivals. Running a second preflight would duplicate
+the work of the batch executor.

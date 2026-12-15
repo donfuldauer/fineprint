@@ -35,6 +35,7 @@ pub(super) fn supported(i: &Instruction) -> bool {
         i,
         Draw { .. }
             | Attach { .. }
+            | Goad { .. }
             | CreateToken { .. }
             | Mill { .. }
             | Discard { .. }
@@ -58,7 +59,7 @@ pub(super) fn supported(i: &Instruction) -> bool {
             | Prevent { .. }
             | Destroy { .. }
             | Sacrifice { .. }
-            | CounterSpell { unless: None, .. }
+            | CounterSpell { .. }
             | PutCounters { .. }
             | RemoveCounters { .. }
             | TapOrUntap { .. }
@@ -74,6 +75,15 @@ impl World {
     ) -> Result<(), Interrupt> {
         use Instruction::*;
         self.play.hooks.current = Some(ctx.clone());
+        if let SearchLibrary { player, .. } = i {
+            let players = interp::resolve_players(self, ctx, player)
+                .map_err(|e| failure(e.to_string()))?
+                .items;
+            for p in players {
+                self.during_search(p, choices)?;
+            }
+            self.play.hooks.current = Some(ctx.clone());
+        }
         match i {
             NativeEffect(ast) => {
                 crate::native::NativeRegistry::builtin().invoke(
@@ -161,6 +171,23 @@ impl World {
                 let result = effects::execute_token_instruction(self, choices, ctx, i);
                 self.play.hooks.token_id = None;
                 result?;
+            }
+            Goad { objects } => {
+                // CR 701.15: each goader is independent and repetition is redundant.
+                for id in interp::select_objects(self, ctx, objects)
+                    .map_err(|e| failure(e.to_string()))?
+                    .items
+                {
+                    if self.permanents.get(id).is_some() {
+                        self.permanents
+                            .set_designation(
+                                id,
+                                &format!("goadedBy:{}", ctx.controller.get()),
+                                crate::state::DesignationValue::Flag,
+                            )
+                            .map_err(|e| failure(format!("goad: {e:?}")))?;
+                    }
+                }
             }
             Attach { objects, to } => {
                 let select = |sel| {
@@ -280,6 +307,13 @@ impl World {
         effects::expiry_hook(self, ctx, d).map_err(|e| ChoiceError::Procedure(format!("{e:?}")))
     }
     pub(super) fn fire_hooks(&mut self, event: TurnEvent) -> Result<(), Interrupt> {
+        if let TurnEvent::TurnBegins { player, .. } = &event {
+            for id in self.permanents.ids() {
+                let _ = self
+                    .permanents
+                    .clear_designation(id, &format!("goadedBy:{}", player.get()));
+            }
+        }
         let expired = |h: &ExpiryHook| effects::hook_expires(h, &event);
         self.play.hooks.grants.retain(|(_, h)| !expired(h));
         self.play.hooks.shields.retain(|(id, h)| {
@@ -434,11 +468,32 @@ impl EffectHost for World {
     }
     fn pay_unless_cost(
         &mut self,
-        _: &mut ChoiceContext<'_>,
-        _: PlayerId,
-        _: &[CostAST],
-        _: Option<ObjectId>,
+        choices: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        items: &[CostAST],
+        source: Option<ObjectId>,
     ) -> Result<bool, Interrupt> {
-        Err(unsupported("conditional counter payment"))
+        use crate::casting::{CostBasis, determine_total_cost, optional_payment};
+        let Some(source) = source else {
+            return Ok(false);
+        };
+        let mut extra = vec![];
+        for item in items {
+            match item {
+                CostAST::PayMana { mana } => extra.push(
+                    CostBasis::from_mana_cost(Some(mana), None, &[], vec![])
+                        .map_err(|e| failure(format!("payment: {e:?}")))?,
+                ),
+                _ => extra.push(CostBasis::free(vec![item.clone()])),
+            }
+        }
+        let cost = determine_total_cost(
+            &CostBasis::free(vec![]),
+            &extra,
+            &crate::layers::CostStages::default(),
+            &[],
+        )
+        .map_err(|e| failure(format!("payment: {e:?}")))?;
+        optional_payment(self, choices, p, source, &cost)
     }
 }

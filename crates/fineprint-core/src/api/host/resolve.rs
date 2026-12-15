@@ -144,7 +144,11 @@ impl World {
     pub(super) fn spell_supported(&self, p: PlayerId, object: ObjectId, f: &CardFaceDSL) -> bool {
         let face_index = u32::from(matches!(
             f.face_kind,
-            fineprint_dsl::card::FaceKind::Back | fineprint_dsl::card::FaceKind::PrepareSpell
+            fineprint_dsl::card::FaceKind::Back
+                | fineprint_dsl::card::FaceKind::PrepareSpell
+                | fineprint_dsl::card::FaceKind::Adventure
+                | fineprint_dsl::card::FaceKind::Omen
+                | fineprint_dsl::card::FaceKind::RightHalf
         ));
         if f.subtypes.iter().any(|s| s == "Aura") {
             // Aura entry is performed by the permanent resolver. Accept only
@@ -224,7 +228,34 @@ impl World {
     ) -> Result<(), Interrupt> {
         self.check_action()?;
         let script = self.script(req).select(&proposal.modes);
-        self.bind(id, script, &proposal.targets)
+        if let Some(h) = self.memories.get(id).and_then(|m| m.spell_history())
+            && let Some(entry) = self.play.stack.iter_mut().find(|e| e.id == id)
+            && let EntryKind::Spell(facts) = &mut entry.kind
+        {
+            facts.buyback_paid = crate::keywords::was_cast_with(h, "buyback");
+            facts.exile_instead = if crate::keywords::was_cast_with(h, "flashback") {
+                Some(ExileInstead::Flashback)
+            } else if crate::keywords::was_cast_with(h, "harmonize") {
+                Some(ExileInstead::Harmonize)
+            } else {
+                None
+            };
+        }
+        self.bind(id, script, &proposal.targets)?;
+        // CR 702.21a. A single object is targeted once even across multiple slots.
+        let targets: std::collections::BTreeSet<_> = proposal
+            .targets
+            .iter()
+            .flatten()
+            .filter_map(|t| match t {
+                ChoiceTarget::Object(o) => Some(*o),
+                _ => None,
+            })
+            .collect();
+        for target in targets {
+            self.targeted(req.caster, id, target)?;
+        }
+        Ok(())
     }
     pub(super) fn bind(
         &mut self,
@@ -264,7 +295,9 @@ impl World {
                 let face = self
                     .request_face(req)
                     .ok_or_else(|| failure("unknown spell".into()))?;
-                let facts = spell_facts(face);
+                let mut facts = spell_facts(face);
+                facts.adventure = face.face_kind == fineprint_dsl::card::FaceKind::Adventure;
+                facts.omen = face.face_kind == fineprint_dsl::card::FaceKind::Omen;
                 if face_index == 1 {
                     self.play.play_back = Some(req.object);
                 }
@@ -342,7 +375,7 @@ impl CastState for World {
         });
         CostSpec {
             x_range: x.then(|| (0, self.available_pool(req.caster, None).len() as u64)),
-            ..CostSpec::default()
+            ..self.keyword_cost_spec(req)
         }
     }
     fn target_slots(
@@ -449,6 +482,33 @@ impl ResolveState for World {
                 ChoiceTarget::Object(o) => Referent::Object(o),
             });
         }
+        // CR 702.21a. The trigger refers to its original spell or ability.
+        // Ability objects are cardless and so cannot be found by a zones query.
+        if let Instruction::CounterSpell {
+            objects: ObjectSelectorAST::Ref(ReferenceAST::Bound { var }),
+            unless,
+        } = &e.instructions[index]
+            && let Some([Referent::Object(target)]) = ctx.bindings.get(var).map(Vec::as_slice)
+        {
+            use crate::effects::{EffectHost, Prohibited};
+            let Some(entry) = self.stack_entry(*target) else {
+                return Ok(());
+            };
+            if self.prohibited(&Prohibited::Counter(*target)) {
+                return Ok(());
+            }
+            if let Some(items) = unless
+                && self.pay_unless_cost(choices, entry.controller, items, e.source)?
+            {
+                return Ok(());
+            }
+            if matches!(entry.kind, EntryKind::Spell(_)) {
+                self.move_spell(*target, SpellDestination::Graveyard);
+            } else {
+                self.pop_entry(*target);
+            }
+            return self.check_action();
+        }
         self.instruction(choices, &ctx, &e.instructions[index])
     }
     fn remove_ability(&mut self, id: ObjectId) {
@@ -461,8 +521,42 @@ impl ResolveState for World {
             SpellDestination::Hand => ZoneKind::Hand,
             SpellDestination::ShuffleIntoLibrary => ZoneKind::Library,
         };
-        if let Err(err) = self.move_card(id, zone, None, ZoneChangeCause::Other) {
-            self.play.error = Some(err);
+        // CR 702.34, 702.180a, 702.27. Read payment history while the spell exists.
+        let zone = match self.memories.get(id).and_then(|m| m.spell_history()) {
+            Some(h)
+                if ["flashback", "harmonize"]
+                    .iter()
+                    .any(|k| crate::keywords::was_cast_with(h, k)) =>
+            {
+                ZoneKind::Exile
+            }
+            _ => zone,
+        };
+        let entry = self.stack_entry(id);
+        match self.move_card(id, zone, None, ZoneChangeCause::Other) {
+            Err(err) => self.play.error = Some(err),
+            Ok(new) => {
+                if let Some(entry) = entry {
+                    // CR 716.3d, 721.3d: only the successful final route grants permission or shuffles.
+                    if to == SpellDestination::Exile
+                        && matches!(entry.kind,EntryKind::Spell(ref s) if s.adventure)
+                        && self
+                            .zones
+                            .object(new)
+                            .is_some_and(|r| r.zone == ZoneId::Exile)
+                    {
+                        self.play
+                            .exiled
+                            .insert(new, (entry.controller, 0, "ADVENTURE".into()));
+                    }
+                    if to == SpellDestination::ShuffleIntoLibrary
+                        && let Err(e) =
+                            crate::effects::EffectHost::shuffle_library(self, entry.owner)
+                    {
+                        self.play.error = Some(Interrupt::Error(e));
+                    }
+                }
+            }
         }
         self.pop_entry(id);
     }
@@ -477,6 +571,18 @@ impl ResolveState for World {
             ZoneChangeCause::Other,
         ) {
             Ok(new) => {
+                use crate::objects::SplitHalf;
+                if self.room_half(new, SplitHalf::Left).is_some() {
+                    let half = if self.play.back_faces.contains(&new) {
+                        SplitHalf::Right
+                    } else {
+                        SplitHalf::Left
+                    };
+                    if let Err(err) = self.unlock_door(new, half) {
+                        self.play.error = Some(err);
+                        return false;
+                    }
+                }
                 // CR 707.10f: only a successful permanent resolution converts the copy.
                 if let Some(record) = self.zones.object(new)
                     && record.zone == crate::zones::ZoneId::Battlefield

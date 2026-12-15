@@ -167,7 +167,11 @@ impl ObjectWorld for Board<'_> {
         };
         let kind = record.zone.kind();
         let query = LayoutQuery::new(kind).with_status(status);
-        let characteristics = if self.smoke_layout {
+        let characteristics = if self.events.markers().is_prepare_spell(record.card) {
+            crate::layouts::prepare_spell_characteristics(def, self.vocab?).ok()?
+        } else if let Some(p) = permanent.filter(|p| !p.components.is_empty()) {
+            crate::sandbox::combined(p, self.defs, query, self.vocab?)?
+        } else if self.smoke_layout {
             smoke::characteristics(def, kind).ok()?
         } else {
             base_characteristics(def, &query, self.vocab?).ok()?
@@ -960,7 +964,7 @@ impl StateHost {
             }
         }
         for o in setup.battlefield.iter().chain(&setup.shared_exile) {
-            if o.face_down {
+            if o.face_down && setup.format != "LIVE" {
                 return Err(unsupported(format!(
                     "the face-down object {}",
                     super::error::quote(&o.id)
@@ -1111,6 +1115,7 @@ impl StateHost {
                 r.map_err(|e| format!("permanent {}: {e}", o.id))
             };
             status(permanents.set_tapped(id, o.tapped))?;
+            status(permanents.set_face_down(id, o.face_down))?;
             status(permanents.set_flipped(id, o.flipped))?;
             status(permanents.set_phased_out(id, o.phased_out))?;
             for (key, value) in &o.designations {
@@ -1166,7 +1171,7 @@ impl StateHost {
         };
         let mut world = World {
             smoke_action,
-            smoke_layout: setup.format == smoke::FORMAT,
+            smoke_layout: setup.format == smoke::FORMAT || setup.format == "LIVE",
             trial_control: self
                 .trial_control
                 .or_else(|| trial.is_some().then_some(false)),
@@ -1281,7 +1286,7 @@ impl StateHost {
                 setup.battlefield[index].timestamp.unwrap_or(index as u64),
             );
         }
-        statics::refresh(&mut world)?;
+        statics::refresh_with_rules(&mut world, setup.format != "LIVE")?;
         if let Some(p) = &setup.priority
             && *p != setup.turn.active_player
         {
@@ -1403,10 +1408,7 @@ impl StateHost {
                     .insert("protector".into(), json!(w.player_name(p)));
             }
             if let Ok(e) = evaluate(w.game.effects(), &env, id) {
-                o.characteristics.insert(
-                    name,
-                    characteristics(w, &e, w.zones.object(id).map(|r| r.zone.kind())),
-                );
+                o.characteristics.insert(name, characteristics(w, &e, id));
             }
         }
         // Events: the journal, the passes, the step end.
@@ -1499,8 +1501,18 @@ fn designation_json(value: &DesignationValue) -> Value {
 fn characteristics(
     w: &World,
     e: &crate::layers::Evaluated,
-    zone: Option<ZoneKind>,
+    id: ObjectId,
 ) -> ObservedCharacteristics {
+    let zone = w.zones.object(id).map(|r| r.zone.kind());
+    let melded = w.permanents.get(id).filter(|p| p.melded).and_then(|p| {
+        crate::layouts::MeldedPair::new(
+            w.defs.get(p.components.first()?)?,
+            w.defs.get(p.components.get(1)?)?,
+        )
+        .ok()?
+        .mana_value(false, RulesVocabulary::bundled().ok()?)
+        .ok()
+    });
     let c = &e.characteristics;
     let on_battlefield = zone == Some(ZoneKind::Battlefield);
     let pt = c.pt_applies(on_battlefield);
@@ -1540,7 +1552,7 @@ fn characteristics(
         colors,
         abilities,
         controller: e.controller.map(|p| w.player_name(p)),
-        mana_value: Some(e.mana_value(ctx)),
+        mana_value: Some(melded.unwrap_or_else(|| e.mana_value(ctx))),
     }
 }
 

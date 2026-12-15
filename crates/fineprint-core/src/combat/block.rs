@@ -267,6 +267,11 @@ pub trait BlockState: PayState + BlockHost {
     /// Makes `blocker` a blocking creature blocking `attackers` (CR 509.1g).
     fn set_blocking(&mut self, blocker: ObjectId, attackers: &BTreeSet<ObjectId>);
 
+    /// Attacking band still in combat, including the attacked member (CR 702.22f,h).
+    fn attacking_band(&self, attacker: ObjectId) -> BTreeSet<ObjectId> {
+        BTreeSet::from([attacker])
+    }
+
     /// Makes `attacker` a blocked (`true`) or unblocked (`false`) creature (CR 509.1h).
     fn set_blocked(&mut self, attacker: ObjectId, blocked: bool);
 
@@ -1080,6 +1085,18 @@ pub fn declare_blockers<S: BlockState>(
     let still: BTreeSet<ObjectId> = txn.state().candidates().into_iter().map(|c| c.id).collect();
     let attackers: BTreeSet<ObjectId> = txn.state().attackers().into_iter().collect();
     let state = txn.state_mut();
+    // CR 702.22h: indirect blocks are consequences, not extra declared
+    // blockers subject to evasion, capacity limits or additional costs.
+    let expanded: BlockDeclaration = declaration
+        .iter()
+        .map(|(&blocker, set)| {
+            (
+                blocker,
+                set.iter().flat_map(|&a| state.attacking_band(a)).collect(),
+            )
+        })
+        .collect();
+    let declaration = &expanded;
     for (b, set) in declared(declaration) {
         if still.contains(&b) {
             state.set_blocking(b, set);
