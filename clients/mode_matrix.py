@@ -4,6 +4,7 @@
 
 """REQ-NFR-003. Mixed tables in every native demo with the installed engine."""
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -62,21 +63,81 @@ def exercise(client, kind):
             print(kind, mode, seat, "private response passed")
 
 
-def play(client, mode):
-    output = subprocess.check_output([*client, "--format", mode, "--seed", "42"],
-                                     encoding="utf-8").splitlines()
-    if output[-1].startswith("Hash 0x"):
-        assert output[-2].startswith("Result ")
-        return output[-1][5:]
-    result = json.loads(output[-1])
-    assert result["decisions"] > 0 and result["result"]["reason"]
-    return result["hash"]
+# The terminal prints Rust Debug results, the C demo prints a JSON result and a
+# separate hash, and .NET emits a single JSON envelope with a decision count.
+def terminal_outcome(lines):
+    assert lines[-2].startswith("Result ") and lines[-1].startswith("Hash ")
+    result = lines[-2].removeprefix("Result ")
+    decisions = None
+    if result.startswith("GameOver "):
+        match = re.fullmatch(
+            r"GameOver \{ winners: \[(.*?)\], losers: \[(.*?)\], reason: (\w+) \}", result)
+        assert match, result
+        winners, losers, reason = match.groups()
+
+        def players(group):
+            ids = [int(player) for player in re.findall(r"PlayerId\((\d+)\)", group)]
+            assert group == ", ".join(f"PlayerId({player})" for player in ids)
+            return ids
+
+        result = dict(winners=players(winners), losers=players(losers), reason=reason)
+        decisions = sum(json.loads(line.removeprefix("Event "))["type"] == "ChoiceMadeEvent"
+                        for line in lines[:-2])
+        assert decisions > 0
+    else:
+        result = json.loads(result)
+    return lines[-1].removeprefix("Hash "), result, decisions
+
+
+def play(client, mode, collection):
+    args = [*client, "--format", mode, "--seed", "42"]
+    if collection is not None:
+        args += ["--db", str(collection / "matrix.fpdb"),
+                 "--decks", str(collection / "decks.json")]
+    lines = subprocess.check_output(args, encoding="utf-8").splitlines()
+    if lines[-1].startswith("Hash "):
+        return terminal_outcome(lines)
+    game = json.loads(lines[-1])
+    assert game["seed"] == 42 and game["decisions"] > 0
+    return game["hash"], game["result"], game["decisions"]
+
+
+def registry(client):
+    listing = subprocess.check_output([*client, "--list"], encoding="utf-8")
+    names = [line.split()[0] for line in listing.splitlines()]
+    assert len(names) == len(set(names)), (client, names)
+    return set(names)
+
+
+def parity(rust, c, dotnet, collection):
+    clients = [[rust], [c], ["dotnet", dotnet]]
+    # Standard uses the packaged collection. Only nondefault autoplay uses
+    # the separately generated matrix. Interactive tests above never use it.
+    pack = json.loads((collection / "decks.json").read_text(encoding="utf-8"))
+    names = set(DUELS) | set(pack["byFormat"])
+    assert len(names) >= 18 and pack["formatId"] == "standard"
+    for client in clients:
+        assert registry(client) == names, client
+    for mode in sorted(names, key=lambda name: (name != "standard", name)):
+        selected = None if mode == "standard" else collection
+        outcomes = [play(client, mode, selected) for client in clients]
+        digest, result, decisions = outcomes[0]
+        assert result["winners"] and result["reason"] == "StateBasedAction", (mode, result)
+        assert re.fullmatch(r"0x[0-9a-f]{64}", digest), (mode, digest)
+        assert all(item[:2] == (digest, result) for item in outcomes), (mode, outcomes)
+        assert decisions == outcomes[2][2], (mode, outcomes)
+        print(mode, decisions, result, digest, flush=True)
 
 
 if __name__ == "__main__":
-    # Full-game parity across three installed native front ends.
-    rust, c, dotnet = sys.argv[1:]
-    for mode in modes([rust]):
-        expected = play([rust], mode)
-        assert play([c], mode) == expected == play(["dotnet", dotnet], mode)
-        print(mode, expected)
+    # An explicit path reuses exactly the matrix generated for the browser.
+    rust, c, dotnet, *paths = sys.argv[1:]
+    if paths:
+        [directory] = paths
+        matrix = Path(directory)
+    else:
+        root = Path(__file__).resolve().parents[1]
+        subprocess.run(["cargo", "run", "--release", "--locked", "-p", "xtask",
+                        "--", "client-matrix"], cwd=root, check=True)
+        matrix = root / "target/client-matrix"
+    parity(rust, c, dotnet, matrix)
