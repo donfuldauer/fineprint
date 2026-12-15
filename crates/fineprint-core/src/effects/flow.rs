@@ -225,6 +225,12 @@ fn for_each<H: FlowHost>(
 ) -> Result<(), Interrupt> {
     // CR 608.2h: determined only once.
     let elements: Vec<Referent> = match iterator {
+        EventSubject::Object(ObjectSelectorAST::Ref(r)) if bind == Some("$lifePlayer") => {
+            players_of(host, ctx, &PlayerSelectorAST::Ref(r.clone()))?
+                .into_iter()
+                .map(Referent::Player)
+                .collect()
+        }
         EventSubject::Object(sel) => {
             let mut objects = objects_of(host, ctx, sel)?;
             objects.sort_unstable();
@@ -384,51 +390,67 @@ fn choose_mode<H: FlowHost>(
     max: u32,
     modes: &[InstructionMode],
 ) -> Result<(), Interrupt> {
-    let n = modes.len();
-    let chosen: Vec<usize> = if max == 0 {
-        Vec::new()
-    } else if usize::try_from(min).is_ok_and(|m| m == n) && min == max {
-        (0..n).collect()
-    } else {
-        let who = first_player(host, ctx, chooser)?.unwrap_or(ctx.controller);
-        let labels: Vec<String> = modes.iter().map(|m| m.id.clone()).collect();
-        let spec = default_spec(ChoiceKind::Mode);
-        let r = resolved(
-            ctx,
-            who,
-            ResolvedCandidates::Strings(labels),
-            u64::from(min),
-            u64::from(max),
-            Vec::new(),
-            "CR 608.2d",
-        );
-        let Generated::Ask(request) = generate_request(choices.next_request_id(), &spec, r)? else {
-            return Err(failure("a mode choice is never random"));
-        };
-        match choices.ask(request)? {
-            ChoiceResponse::SelectModes { modes: picked } => {
-                let mut out: Vec<usize> = picked
-                    .iter()
-                    .map(|i| usize::try_from(*i).unwrap_or(usize::MAX))
-                    .collect();
-                out.sort_unstable();
-                let distinct = out.windows(2).all(|w| w[0] != w[1]);
-                let count = u64_of(out.len());
-                if !distinct
-                    || out.iter().any(|i| *i >= n)
-                    || count < u64::from(min)
-                    || count > u64::from(max)
-                {
-                    return Err(failure("the mode selection is not a valid answer"));
+    // CR 101.4, 701.55. All affected players choose in APNAP order
+    // before the first selected branch can change the available game state.
+    let mut players = players_of(host, ctx, chooser)?;
+    if players.is_empty() {
+        players.push(ctx.controller);
+    }
+    let many = players.len() > 1;
+    let mut decisions = Vec::new();
+    for who in players {
+        let n = modes.len();
+        let chosen: Vec<usize> = if max == 0 {
+            Vec::new()
+        } else if usize::try_from(min).is_ok_and(|m| m == n) && min == max {
+            (0..n).collect()
+        } else {
+            let labels: Vec<String> = modes.iter().map(|m| m.id.clone()).collect();
+            let spec = default_spec(ChoiceKind::Mode);
+            let r = resolved(
+                ctx,
+                who,
+                ResolvedCandidates::Strings(labels),
+                u64::from(min),
+                u64::from(max),
+                Vec::new(),
+                "CR 608.2d",
+            );
+            let Generated::Ask(request) = generate_request(choices.next_request_id(), &spec, r)?
+            else {
+                return Err(failure("a mode choice is never random"));
+            };
+            match choices.ask(request)? {
+                ChoiceResponse::SelectModes { modes: picked } => {
+                    let mut out: Vec<usize> = picked
+                        .iter()
+                        .map(|i| usize::try_from(*i).unwrap_or(usize::MAX))
+                        .collect();
+                    out.sort_unstable();
+                    let distinct = out.windows(2).all(|w| w[0] != w[1]);
+                    let count = u64_of(out.len());
+                    if !distinct
+                        || out.iter().any(|i| *i >= n)
+                        || count < u64::from(min)
+                        || count > u64::from(max)
+                    {
+                        return Err(failure("the mode selection is not a valid answer"));
+                    }
+                    out
                 }
-                out
+                _ => return Err(failure("expected a mode selection")),
             }
-            _ => return Err(failure("expected a mode selection")),
+        };
+        decisions.push((who, chosen));
+    }
+    for (who, chosen) in decisions {
+        let mut inner = ctx.clone();
+        if many || matches!(chooser, PlayerSelectorAST::Ref(ReferenceAST::EachOpponent)) {
+            inner.that_player = Some(who);
         }
-    };
-    // CR 608.2c: in the order written; CR 700.2d by analogy: each chosen mode once.
-    for i in chosen {
-        run_body(host, choices, ctx, &modes[i].effect)?;
+        for i in chosen {
+            run_body(host, choices, &inner, &modes[i].effect)?;
+        }
     }
     Ok(())
 }

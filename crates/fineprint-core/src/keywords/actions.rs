@@ -1375,8 +1375,17 @@ fn double_life(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> {
     refuse(a, DURATION, "life")?;
     let p = player_or_controller(a, PLAYER)?;
     let (reference, wrap) = match &p {
+        PlayerSelectorAST::Ref(
+            r @ (ReferenceAST::EachOpponent
+            | ReferenceAST::Linked { .. }
+            | ReferenceAST::Bound { .. }
+            | ReferenceAST::Remembered { .. }),
+        ) => (
+            bound(LIFE_VAR),
+            Some(EventSubject::Object(ObjectSelectorAST::Ref(r.clone()))),
+        ),
         PlayerSelectorAST::Ref(r) => (r.clone(), None),
-        PlayerSelectorAST::Players(g) => (bound(LIFE_VAR), Some(*g)),
+        PlayerSelectorAST::Players(g) => (bound(LIFE_VAR), Some(EventSubject::Players(*g))),
     };
     let life = || ValueExpressionAST::PlayerAttr {
         reference: reference.clone(),
@@ -1409,8 +1418,8 @@ fn double_life(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> {
     ];
     Ok(match wrap {
         None => steps,
-        Some(g) => vec![Instruction::ForEach {
-            iterator: EventSubject::Players(g),
+        Some(iterator) => vec![Instruction::ForEach {
+            iterator,
             bind: Some(LIFE_VAR.to_owned()),
             body: steps,
         }],
@@ -1459,11 +1468,15 @@ const MONSTROSITY: ActionMacro = ActionMacro {
 /// CR 701.37a: "If this permanent isn't monstrous, put N +1/+1 counters on it and it becomes
 /// monstrous."
 fn expand_monstrosity(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> {
-    let n = count_n(a)?;
+    let n = if a.raw(N).is_some_and(|v| v == "X") {
+        ValueExpressionAST::X
+    } else {
+        literal(count_n(a)?)
+    };
     Ok(vec![Instruction::If {
         cond: lacks_designation(ReferenceAST::SelfRef, "Monstrous"),
         then: vec![
-            put_counters(self_ref(), PLUS_ONE, literal(n)),
+            put_counters(self_ref(), PLUS_ONE, n),
             designate("Monstrous", self_ref()),
         ],
         otherwise: None,
@@ -2148,6 +2161,7 @@ const FACE_A_VILLAINOUS_CHOICE: ActionMacro = ActionMacro {
     params: &[
         spec(OPTION_A, ParamKind::Instructions, true),
         spec(OPTION_B, ParamKind::Instructions, true),
+        spec(N, ParamKind::Count, false),
         spec(PLAYER, ParamKind::Player, false),
     ],
     expand: expand_villainous_choice,
@@ -2159,5 +2173,12 @@ fn expand_villainous_choice(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, Key
     let option_a = instructions_req(a, OPTION_A)?;
     let option_b = instructions_req(a, OPTION_B)?;
     let p = player_or_controller(a, PLAYER)?;
-    Ok(vec![choose_one(p, vec![("A", option_a), ("B", option_b)])])
+    let choice = choose_one(p, vec![("A", option_a), ("B", option_b)]);
+    if a.raw(N).is_some() {
+        return Ok(vec![Instruction::Repeat {
+            times: literal(count_n(a)?),
+            body: vec![choice],
+        }]);
+    }
+    Ok(vec![choice])
 }

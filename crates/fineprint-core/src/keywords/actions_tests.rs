@@ -1127,3 +1127,15 @@ fn property_hostile_params_never_panic() {
     }
     assert!(oks > 0);
 }
+
+/// REQ-DSL-014, CR 701.37a. Leave the announced value for resolution.
+#[test]
+fn req_dsl_014_action_monstrosity_x() {
+    let out = ex("MONSTROSITY", json!({"n":"X"}));
+    assert_row(
+        "MONSTROSITY",
+        &out,
+        &["IF", "PUT_COUNTERS", "SET_DESIGNATION"],
+        &["Monstrous", "\"X\""],
+    );
+}
