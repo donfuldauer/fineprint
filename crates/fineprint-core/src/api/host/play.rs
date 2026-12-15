@@ -787,8 +787,12 @@ impl ActionHost for World {
                 ));
             }
         }
+        // Alternate costs are chosen by index during announcement. Repeated
+        // instances share one cast action for each mode.
+        let mut seen = std::collections::BTreeSet::new();
         origins
             .into_iter()
+            .filter(|(object, _, mode, _)| seen.insert((*object, *mode)))
             .flat_map(|(object, zone, mode, permission)| {
                 (0..=1).map(move |index| (object, zone, mode, permission.clone(), index))
             })
@@ -802,7 +806,7 @@ impl ActionHost for World {
                 {
                     return None;
                 }
-                if has_type(f, "Land") || !self.spell_supported(p, object, f) {
+                if has_type(f, "Land") {
                     return None;
                 }
                 let req = CastRequest {
@@ -813,12 +817,11 @@ impl ActionHost for World {
                         cast_mode: mode.into(),
                     },
                 };
-                if mode == "BESTOW"
-                    && self.script(&req).slots.iter().any(|s| {
-                        self.candidates(&super::environment::context(p, object), s)
-                            .is_empty()
-                    })
-                {
+                let supported = match mode {
+                    "OVERLOAD" | "BESTOW" => self.can_announce(&req),
+                    _ => self.spell_supported(p, object, f),
+                };
+                if !supported {
                     return None;
                 }
                 if !self.affordable(&req, &pool) {

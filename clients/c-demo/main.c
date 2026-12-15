@@ -31,7 +31,7 @@ typedef yyjson_doc Doc;
 #define string yyjson_get_str
 #define CLEAR "\033[2J\033[3J\033[H"
 
-static void fail(const char *reason) {
+static _Noreturn void fail(const char *reason) {
   fprintf(stderr, "%s\n", reason);
   exit(EXIT_FAILURE);
 }
@@ -210,7 +210,6 @@ static Doc *decide(FpEngine *engine, uint64_t session, Value *q, int human,
       return result;
   }
   fail("No legal response");
-  return NULL;
 }
 
 static uint64_t parse(const char *text) {
@@ -338,5 +337,4 @@ int main(int argc, char **argv) {
     q = get(root(step), "pending");
   }
   fail("Match exceeded 100000 decisions");
-  return 1;
 }
