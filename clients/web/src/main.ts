@@ -169,8 +169,8 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
       el("li", "", "For a practice match, keep the default seats and press Start game. Use the shuffle button for a different deal."),
       el("li", "", "Hover over cards or tap the little i for details. Keep your opening hand or take a mulligan."),
       el("li", "", "Pass priority until a land lights up. Drag it onto your battlefield or tap the card to play it."),
-      el("li", "", "Choose a highlighted spell. Pick any required targets, then follow the payment prompt. You can also tap a land for mana first."),
-      el("li", "", "Pass priority to let the other players respond. Enable auto-pass to skip pauses when you have no actions."),
+      el("li", "", "Drag a lit spell onto your battlefield to auto-tap for mana, or tap the spell to pay manually. Confirm any targets or cancel the cast."),
+      el("li", "", "Pass priority to let the other players respond. Auto-pass can skip pauses when all you can do is tap for mana."),
     ),
   );
   const guide = el("p", "mode-guide");

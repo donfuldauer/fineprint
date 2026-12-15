@@ -11,7 +11,7 @@ import type {
 } from "@fineprint/wasm";
 import { button, el, field, name, player, seat, select, title, visible } from "./ui";
 
-type Decision = (answer: Answer) => void;
+type Decision = (answer: Answer, autoTap?: boolean) => void;
 
 // The rail and the table share buttons. Keep identifiers in their wire
 // representation so duplicate names and large object IDs stay distinct.
@@ -258,7 +258,11 @@ export function decision(
   const error = el("p", "error");
   error.setAttribute("role", "alert");
   const action = (text: string, answer: Answer, cls = "") => {
-    const control = button(text, () => send(answer), cls);
+    const control = button(text, () => {
+      if (typeof answer !== "string" && "initiateCast" in answer &&
+          control.dataset.autoTap === "true") send(answer, true);
+      else send(answer);
+    }, cls);
     bindAction(control, answer);
     options.append(control);
   };

@@ -9,11 +9,23 @@ type Control = HTMLButtonElement;
 
 // REQ-API-002. The decision form owns validation, selection and submission.
 // Every board gesture routes back to one of its existing controls.
-function choose(controls: Control[], subject: string) {
+function choose(controls: Control[], subject: string, dropped = false) {
+  // REQ-CAST-001. Scope auto-tap to this one synchronous rail action,
+  // including when a drop requires a face or casting-mode picker.
+  function submit(option: Control) {
+    if (!option.isConnected || option.disabled) return;
+    if (!dropped || option.dataset.direct !== "cast") return option.click();
+    option.dataset.autoTap = "true";
+    try {
+      option.click();
+    } finally {
+      delete option.dataset.autoTap;
+    }
+  }
   const enabled = controls.filter((c) => c.isConnected && !c.disabled);
   if (!enabled.length) return;
   clearCardPreview();
-  if (enabled.length === 1) return enabled[0].click();
+  if (enabled.length === 1) return submit(enabled[0]);
   const dialog = el("dialog", "action-picker");
   dialog.setAttribute("aria-label", "Choose an action");
   dialog.append(el("h2", "", subject));
@@ -24,7 +36,7 @@ function choose(controls: Control[], subject: string) {
     dialog.append(button(prefix + option.textContent + (selected ? " · Selected" : ""), () => {
       if (!dialog.open || !dialog.isConnected) return;
       dialog.close();
-      if (option.isConnected) option.click();
+      submit(option);
     }));
   }
   dialog.append(button("Back", () => dialog.close(), "quiet"));
@@ -33,11 +45,11 @@ function choose(controls: Control[], subject: string) {
   dialog.showModal();
 }
 
-const dragType = "application/x-fineprint-land";
+const dragType = "application/x-fineprint-card";
 
 // Native drag for mouse, vertical swipe for touch. Keep horizontal hand scrolling.
 // No card, player or action identifiers ever enter the transfer.
-function landDrops(field: HTMLElement, signal: AbortSignal) {
+function cardDrops(field: HTMLElement, signal: AbortSignal) {
   let drag: { tile: HTMLElement; play: () => void } | undefined;
   function reset() {
     drag?.tile.classList.remove("dragging");
@@ -80,6 +92,7 @@ function landDrops(field: HTMLElement, signal: AbortSignal) {
         event.preventDefault();
         return;
       }
+      suppressClick = true;
       event.dataTransfer.clearData();
       event.dataTransfer.setData(dragType, "play");
       event.dataTransfer.effectAllowed = "move";
@@ -133,7 +146,9 @@ export function connectBoard(mat: HTMLElement, form: HTMLFormElement, cancel?: C
     options.get(key)!.push(control);
   }
   const field = mat.querySelector<HTMLElement>(".mine > .battlefield")!;
-  const draggable = landDrops(field, signal);
+  const draggable = cardDrops(field, signal);
+  let hasCast = false;
+  let hasLand = false;
   const selections: (() => void)[] = [];
   for (const tile of mat.querySelectorAll<HTMLElement>(".card[data-object], .hud[data-player]")) {
     const person = tile.dataset.player;
@@ -167,9 +182,14 @@ export function connectBoard(mat: HTMLElement, form: HTMLFormElement, cancel?: C
         badge.textContent = (selected ? "✓ " : "") + label;
       });
     }
-    const lands = actions.filter((c) => c.dataset.direct === "play");
-    if (lands.length && tile.closest(".mine .hand"))
-      draggable(tile, () => choose(lands, subject));
+    const drops = actions.filter((c) =>
+      c.dataset.direct === "cast" || (c.dataset.direct === "play" && tile.closest(".mine .hand")),
+    );
+    if (drops.length) {
+      hasCast ||= drops.some((c) => c.dataset.direct === "cast");
+      hasLand ||= drops.some((c) => c.dataset.direct === "play");
+      draggable(tile, () => choose(drops, subject, true));
+    }
   }
   const sync = () => selections.forEach((update) => update());
   const observer = new MutationObserver(sync);
@@ -178,8 +198,10 @@ export function connectBoard(mat: HTMLElement, form: HTMLFormElement, cancel?: C
 
   const pass = form.querySelector<Control>('button[data-direct="pass"]');
   if (form.dataset.choice === "PRIORITY_ACTION") {
-    const tip = field && mat.querySelector(".hand [draggable=true]")
-      ? "Tap a lit card or drag a land onto your battlefield."
+    const tip = hasCast
+      ? (hasLand ? "Drag a land to play it. " : "") +
+        "Drag a spell onto your battlefield to auto-tap. Tap the spell to pay manually."
+      : hasLand ? "Tap a lit card or drag a land onto your battlefield."
       : mat.querySelector(".playable") ? "Tap a lit card to use its action." : "";
     form.querySelector("h2")?.after(el("p", "hint", tip,
       pass && " Press Space to pass priority."));

@@ -21,6 +21,7 @@ Choose a format and assign each seat to a human or bot. The engine supplies the 
 
 - Hover over a card or focus it with Tab for a preview. Click its **ⓘ**, right-click or press **I** while focused for full details.
 - At priority, tap a highlighted card to take its action. Play a land by tapping it in hand or dragging it onto your own battlefield. Tap a land on the battlefield to activate its offered ability. When several actions are available, choose one in the picker.
+- Drag a highlighted spell onto your own battlefield to request automatic mana payment. Choose any required modes and targets as usual. Once you finish those choices, the game can use your mana pool and tap sources to pay immediately. If there is no safe automatic payment, the payment panel stays open. Click or tap the spell instead to choose mana sources yourself.
 - Tap a highlighted player or card to select it as a target, then use **Confirm targets**. During payment, tap highlighted mana sources in order and choose **Pay selected**, or use **Auto-pay** when offered. The decision panel shows the same selections.
 - Press **Space** to pass priority with the page focused. Press **Escape** to dismiss a preview or dialog, or to cancel a pending cast announcement. All decisions remain available in the panel.
 
@@ -30,7 +31,7 @@ When casting from priority, use **Cancel cast** while choosing modes, costs, tar
 
 Each human starts with manual priority. The two independent settings in the decision panel apply only to your seat for this match.
 
-- **Auto-pass when I have no actions** passes only when passing is your sole option.
+- **Auto-pass when I have no actions** skips pauses when you can only pass or tap for basic mana. Other activated abilities still pause the game unless you also enable the next setting.
 - **Auto-pass when only abilities are available** skips windows with at least one activated ability and no other action besides passing. This includes **all activated abilities**, even nonmana abilities.
 
 Enable both to cover both situations. The game still stops for lands you can play, spells you can cast, special actions and all other decisions. Uncheck either setting individually, or press **Hold priority** during automatic play to turn both off for the indicated seat. On a private passing screen, this returns to handoff before the player sees their cards.
