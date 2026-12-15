@@ -636,7 +636,7 @@ fn ask_priority<H: HeartbeatHost + ?Sized>(
         }),
         payload: ChoicePayload::PriorityAction {
             can_pass: true,
-            can_propose_shortcut: false,
+            can_propose_shortcut: choices.supports_shortcuts,
             actions: actions.clone(),
         },
     };

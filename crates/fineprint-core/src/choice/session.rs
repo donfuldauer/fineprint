@@ -93,6 +93,7 @@ pub struct ChoiceContext<'a> {
     /// suspending, so a unit test can drive a long procedure in one run.
     auto_default: bool,
     pub(crate) loops: Option<crate::loops::LoopDetector>,
+    pub(crate) supports_shortcuts: bool,
     pub(crate) shortcut_passes: u64,
     pub(crate) paying_unless: bool,
     pub(crate) loop_halted: bool,
@@ -148,6 +149,7 @@ impl<'a> ChoiceContext<'a> {
             inline: None,
             auto_default: false,
             loops: None,
+            supports_shortcuts: false,
             shortcut_passes: 0,
             paying_unless: false,
             loop_halted: false,

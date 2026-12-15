@@ -129,6 +129,13 @@ pub enum ValidatorRule {
     },
     /// Tag 8: the domain is the request's [`ChoicePayload`] (types raised by procedures).
     Payload,
+    /// Tag 9: select distinct candidates whose signed powers meet the threshold.
+    TotalPower {
+        /// Minimum combined power (CR 702.194a).
+        minimum: i64,
+        /// Every candidate paired with its power, in ascending object ID order.
+        powers: Vec<(ObjectId, i64)>,
+    },
 }
 
 impl CanonicalEncode for ValidatorRule {
@@ -170,6 +177,11 @@ impl CanonicalEncode for ValidatorRule {
                 max_bytes.encode_canonical(out);
             }
             ValidatorRule::Payload => put_variant(out, 8),
+            ValidatorRule::TotalPower { minimum, powers } => {
+                put_variant(out, 9);
+                minimum.encode_canonical(out);
+                powers.encode_canonical(out);
+            }
         }
     }
 }
@@ -805,7 +817,30 @@ impl PendingChoiceRequest {
                 ChoiceResponse::SubmitObjectSelection { objects },
             ) => {
                 check_count(objects.len(), min, max, "objects")?;
-                check_distinct_subset(objects, candidates, object, "candidates")
+                check_distinct_subset(objects, candidates, object, "candidates")?;
+                if let ChoiceOptions::Validator(ValidatorContract {
+                    rule: ValidatorRule::TotalPower { minimum, powers },
+                    ..
+                }) = &self.options
+                {
+                    // CR 702.194a. Include negative powers and widen before summing.
+                    if !powers.iter().map(|(id, _)| id).eq(candidates)
+                        || !candidates.windows(2).all(|ids| ids[0] < ids[1])
+                    {
+                        return Err("malformed request: invalid candidate powers".into());
+                    }
+                    let mut total = 0_i128;
+                    for id in objects {
+                        let index = candidates
+                            .binary_search(id)
+                            .map_err(|_| "selection has no power")?;
+                        total += i128::from(powers[index].1);
+                    }
+                    if total < i128::from(*minimum) {
+                        return Err(format!("combined power {total} is below {minimum}"));
+                    }
+                }
+                Ok(())
             }
             (
                 ChoicePayload::ChooseModes {
@@ -1124,6 +1159,14 @@ impl PendingChoiceRequest {
             (ChoicePayload::ShortcutResponse { sequence }, r) => match r {
                 ChoiceResponse::Shorten { at_index } => {
                     let n = u64::try_from(sequence.len()).unwrap_or(u64::MAX);
+                    // CR 733.2b. Enumerated shortcut menus list the chooser's
+                    // legal endpoints as numbers, alongside Yes for acceptance.
+                    if let ChoiceOptions::Enumerated(items) = &self.options
+                        && !i64::try_from(*at_index)
+                            .is_ok_and(|i| items.contains(&ChoiceOption::Number(i)))
+                    {
+                        return Err("shortening must name one of your own choices".into());
+                    }
                     if *at_index < n {
                         Ok(())
                     } else {
