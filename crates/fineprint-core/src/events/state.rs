@@ -180,6 +180,14 @@ impl ObjectMarkers {
         }
     }
 
+    /// CR 701.69a. Healing leaves counters and combat status untouched.
+    pub(crate) fn heal(&mut self, id: ObjectId) {
+        if self.damage.contains_key(&id) {
+            self.layer_change.mark(crate::layers::Invalidation::Status);
+            Arc::make_mut(&mut self.damage).remove(&id);
+        }
+    }
+
     /// Sets the damage marked on `id` (at least 1).
     pub(crate) fn set_damage(&mut self, id: ObjectId, amount: i64) {
         self.layer_change.mark(crate::layers::Invalidation::Status);
