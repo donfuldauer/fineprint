@@ -27,10 +27,17 @@ async function reaches(arrow, target) {
   await expect(arrow).toHaveAttribute("marker-end", /url\(/);
   await expect(arrow).toHaveCSS("pointer-events", "none");
   await expect.poll(async () => {
-    const { x, y } = await arrow.evaluate((path) => {
-      const point = path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM());
+    const endpoint = await arrow.evaluate((path) => {
+      // Geometry can arrive a frame after the path mounts or is replaced.
+      if (!path.isConnected || !path.getAttribute("d")?.trim()) return null;
+      const transform = path.getScreenCTM();
+      const length = path.getTotalLength();
+      if (!transform || !(length > 0)) return null;
+      const point = path.getPointAtLength(length).matrixTransform(transform);
       return { x: point.x, y: point.y };
     });
+    if (!endpoint) return Infinity;
+    const { x, y } = endpoint;
     const box = await target.boundingBox();
     if (!box) return Infinity;
     return Math.max(0, box.x - x, x - box.x - box.width, box.y - y, y - box.y - box.height);
