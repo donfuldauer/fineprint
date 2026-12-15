@@ -51,6 +51,7 @@ use crate::view::{
 };
 use crate::zones::{MoveRequest, Position, ZoneKind, Zones, ZonesConfig};
 
+mod demo_stack;
 #[cfg(feature = "simulation")]
 mod simulation;
 

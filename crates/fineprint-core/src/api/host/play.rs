@@ -124,6 +124,15 @@ pub(crate) struct Play {
     pub(super) error: Option<Interrupt>,
 }
 impl Play {
+    #[cfg(test)]
+    pub(in crate::api) fn demo_push(&mut self, entry: StackEntry) {
+        self.stack.push(entry);
+    }
+
+    pub(in crate::api) fn demo_entries(&self) -> &[StackEntry] {
+        &self.stack
+    }
+
     pub(super) fn encode(&self, permanents: &crate::permanent::Permanents, out: &mut Vec<u8>) {
         self.ante.encode(out);
         if !self.agenda_reveals.is_empty() {

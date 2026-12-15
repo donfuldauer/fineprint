@@ -412,9 +412,28 @@ function run<T>(op: () => T): T {
   }
 }
 
+/** Relationships in a single viewer's current stack, indexed from the top. */
+export interface DemoStackEntry {
+  kind: "spell" | "activated" | "triggered";
+  controller: string;
+  object: string | null;
+  source: string | null;
+  targets: (string | null)[];
+}
+
+const stackForDemo = Symbol();
+
+/** Local demo adapter. STACK_n references are valid only within this result. */
+export function demoStack(engine: RulesEngine, session: Integer, viewer: Viewer): DemoStackEntry[] {
+  return engine[stackForDemo](session, viewer);
+}
+
 /** Trusted in-process host. Only expose views to the named viewer and requests to their chooser. */
 export class RulesEngine {
   #raw = new WasmEngine();
+  [stackForDemo](session: Integer, viewer: Viewer): DemoStackEntry[] {
+    return this.#call("demoStack", session, viewer);
+  }
   #call<T>(method: string, ...args: unknown[]): T {
     return run(() => parse<T>(this.#raw.call(method, encode(args))));
   }

@@ -407,6 +407,7 @@ impl Engine {
                 .get_domain_events(session(s)?, viewer(p)?)
                 .map(|v| json!(v))
                 .map_err(err),
+            ("demoStack", [s, p]) => e.engine().demo_stack(session(s)?, viewer(p)?).map_err(err),
             ("getPlayerView", [s, p]) => e
                 .get_player_view(session(s)?, viewer(p)?)
                 .map(|v| json!(v))
