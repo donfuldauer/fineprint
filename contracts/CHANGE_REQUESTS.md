@@ -923,3 +923,18 @@ Requested by FP-113 and FP-185/186. Additive for callers except exhaustive event
 
 Consumers are the live host, combat solver, trigger interpreter, scenario runner and replay.
 Existing client answer schemas and no-band match formats are unchanged.
+
+## CR-042 — Live layer inputs and characteristic values (#241, #245)
+
+Requested by FP-167 and FP-169 (REQ-LAYER-001, REQ-NFR-006). Additive.
+Add a default `ObjectWorld::eval_value_with_view(expr, object, &EvaluatedView)`
+with the same fallback as LayerEnvironment. GameEnvironment, SourceEnvironment
+and the entering-permanent projection forward the layer-major snapshot.
+
+Add default `layer_inputs()` to ObjectWorld and LayerEnvironment returning
+`Option<(&Zones, &Permanents, &ObjectMarkers)>` (default None). Live boards
+supply their containers. Each container marks its mutation cause in derived
+cache metadata. LayerCache synchronizes those marks before every read, so
+separate caches need no shared mutable ownership. Other inputs still require
+explicit invalidation. Existing caller implementations remain valid. No
+state encoding, equality, replay or public player projection changes.
