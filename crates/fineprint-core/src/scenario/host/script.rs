@@ -11,6 +11,7 @@ struct Initial {
     deathtouch: Vec<String>,
     empty_draw: Vec<String>,
     tokens: Vec<String>,
+    prepared: BTreeMap<String, String>,
     card_copies: Vec<String>,
     spell_copies: Vec<String>,
     counter_limits: BTreeMap<String, BTreeMap<String, i64>>,
@@ -23,9 +24,21 @@ struct Initial {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 enum SetupEvent {
-    Attach { attachment: String, target: String },
+    Attach {
+        attachment: String,
+        target: String,
+    },
     Unattach(String),
     Leave(String),
+    Merge {
+        component: String,
+        onto: String,
+        under: bool,
+    },
+    Meld {
+        object: String,
+        partner: String,
+    },
 }
 
 fn object(w: &World, n: &str) -> Result<ObjectId, String> {
@@ -68,13 +81,33 @@ pub(super) fn initialize(w: &mut World, value: &Value) -> Result<(), String> {
             .card;
         w.events.markers_mut().mark_token(card);
     }
+    for (copy, source) in init.prepared {
+        let exile = object(w, &copy)?;
+        let source = object(w, &source)?;
+        let record = w.zones.object(exile).ok_or("missing prepared card")?;
+        if record.zone != ZoneId::Exile {
+            return Err("prepared copy must start in exile".into());
+        }
+        w.permanents
+            .set_designation(
+                source,
+                crate::layouts::PREPARED_DESIGNATION,
+                DesignationValue::Flag,
+            )
+            .map_err(|e| e.to_string())?;
+        w.events
+            .markers_mut()
+            .mark_prepared_copy(record.card, exile, source);
+    }
     for name in init.card_copies {
         let id = object(w, &name)?;
-        w.sba_env.card_copies.insert(id);
+        let card = w.zones.object(id).ok_or("missing copy")?.card;
+        w.events.markers_mut().mark_card_copy(card);
     }
     for name in init.spell_copies {
         let id = object(w, &name)?;
-        w.sba_env.spell_copies.insert(id);
+        let card = w.zones.object(id).ok_or("missing copy")?.card;
+        w.events.markers_mut().mark_spell_copy(card);
     }
     for (name, limits) in init.counter_limits {
         let id = object(w, &name)?;
@@ -112,6 +145,34 @@ pub(super) fn initialize(w: &mut World, value: &Value) -> Result<(), String> {
             SetupEvent::Unattach(name) => GameEvent::Unattach {
                 attachment: object(w, &name)?,
             },
+            SetupEvent::Merge {
+                component,
+                onto,
+                under,
+            } => {
+                compose(
+                    w,
+                    object(w, &component)?,
+                    crate::sandbox::PermanentMutation::Merge {
+                        onto: object(w, &onto)?,
+                        under,
+                    },
+                )?;
+                continue;
+            }
+            SetupEvent::Meld {
+                object: name,
+                partner,
+            } => {
+                compose(
+                    w,
+                    object(w, &name)?,
+                    crate::sandbox::PermanentMutation::Meld {
+                        partner: object(w, &partner)?,
+                    },
+                )?;
+                continue;
+            }
             SetupEvent::Leave(name) => GameEvent::ZoneChange {
                 object: object(w, &name)?,
                 request: MoveRequest::new(ZoneKind::Graveyard),
@@ -184,4 +245,24 @@ pub(super) fn response(
         return Err("wrong answer type".into());
     }
     Ok(response)
+}
+
+fn compose(
+    w: &mut World,
+    id: ObjectId,
+    mutation: crate::sandbox::PermanentMutation,
+) -> Result<(), String> {
+    use crate::sandbox::{SandboxCommand, SandboxComponents, SandboxHost, StateSandboxHost};
+    let mut parts = SandboxComponents::new(w.game.clone());
+    parts.zones = w.zones.clone();
+    parts.permanents = w.permanents.clone();
+    let mut host = StateSandboxHost::new(parts);
+    host.apply(&SandboxCommand::MutatePermanent {
+        object: id,
+        mutations: vec![mutation],
+    })
+    .map_err(|e| e.to_string())?;
+    w.zones = host.components().zones.clone();
+    w.permanents = host.components().permanents.clone();
+    statics::refresh(w)
 }

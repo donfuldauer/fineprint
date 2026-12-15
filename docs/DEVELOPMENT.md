@@ -653,11 +653,13 @@ The applicable live host action, layout and effect support limits still apply.
 
 A single leading step without `expect` may have `answer.type` equal to `SETUP`.
 The host applies it before asking any questions. It takes optional object-to-value
-maps `damage`, `counterLimits` (counter kind to limit), `finalChapter`, `protectors`
+maps `damage`, `prepared` (exiled copy ID to source permanent ID), `counterLimits` (counter kind to limit), `finalChapter`, `protectors`
 (player ID), and optional lists of IDs `deathtouch`, `emptyDraw` (players),
 `tokens`, `cardCopies`, `spellCopies`, `bottommost`. The optional ordered `events`
 list accepts `{"attach":{"attachment":"gear","target":"unit"}}`,
-`{"unattach":"gear"}` or `{"leave":"unit"}` (move to graveyard). Every removed
+`{"unattach":"gear"}`, `{"leave":"unit"}` (move to graveyard),
+`{"merge":{"component":"other","onto":"unit","under":true}}` or
+`{"meld":{"object":"first","partner":"second"}}`. Every removed
 link produces an `UNATTACHED` observation with `attachment` and `host`.
 Battle protector is observable as the `protector` designation.
 
