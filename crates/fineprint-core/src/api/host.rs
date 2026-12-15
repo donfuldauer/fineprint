@@ -785,6 +785,12 @@ impl HeartbeatHost for World {
         if let Some((id, _)) = entrant {
             self.play.entry = self.plan_entry(choices, id, controller)?;
         }
+        if let Some(crate::resolve::EntryKind::Triggered(t)) =
+            self.play.stack.last().map(|e| &e.kind)
+            && matches!(t.origin, crate::triggers::TriggerOrigin::Sourceless(_))
+        {
+            self.resolve_designation(choices, &t.clone())?;
+        }
         let outcome = crate::resolve::resolve_top(self, choices)?;
         if let Some((_, card)) = entrant {
             let plan = std::mem::take(&mut self.play.entry);

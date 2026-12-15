@@ -298,3 +298,31 @@ fn req_dsl_010_empower_jace() {
         }
     });
 }
+
+/// REQ-EVENT-002. The monarch draw and speed are counterable triggers.
+#[test]
+fn req_event_002_live_sourceless_designations() {
+    let (w, _) = world(4, 0);
+    with_choices(w, |w, c| {
+        w.game.set_active_player(Some(P1)).unwrap();
+        crate::designations::become_monarch(w, P1);
+        w.phase_triggers(fineprint_dsl::ability::StepId::End);
+        w.place_triggers(&[P1, P2], c).unwrap();
+        assert_eq!(w.play.stack.len(), 1);
+        assert_eq!(w.play.stack[0].source, None);
+        w.resolve_top(c).unwrap();
+        assert_eq!(w.zones.contents(ZoneId::Hand(P1)).len(), 1);
+        crate::designations::increase_speed(w, P1, 1);
+        for _ in 0..2 {
+            w.execute_one(GameEvent::LifeChange {
+                player: P2,
+                delta: -1,
+            })
+            .unwrap();
+        }
+        w.place_triggers(&[P1, P2], c).unwrap();
+        assert_eq!(w.play.stack.len(), 1);
+        w.resolve_top(c).unwrap();
+        assert_eq!(w.speed(P1), Some(2));
+    });
+}

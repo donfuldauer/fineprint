@@ -357,7 +357,17 @@ impl DesignationHost for World {
                 self.set_player_designation(player, "completedDungeon", Some(Flag));
                 return;
             }
-            Monarch { to, .. } | InitiativeTaken { to, .. } => gained.with_player(to),
+            Monarch { to, .. } => gained.with_player(to),
+            InitiativeTaken { to, .. } => {
+                if let Some(t) = self.play.sourceless.fire(
+                    to,
+                    to,
+                    crate::triggers::SourcelessAbility::InitiativeTaken,
+                ) {
+                    self.play.inherent.push(t);
+                }
+                gained.with_player(to)
+            }
             RingBearer { player, object } => gained
                 .with_player(player)
                 .with_object(Some(object), Some(object)),
@@ -378,5 +388,73 @@ impl DesignationHost for World {
         if let Err(e) = self.detect_events(&[e]) {
             self.play.error = Some(e);
         }
+    }
+}
+
+impl World {
+    // CR 726.2, 727.2, 702.179d. These use the same APNAP placement as
+    // printed triggers, but have no battlefield source to rediscover.
+    pub(super) fn designation_events(&mut self, before: &World, events: &[TriggerEvent]) {
+        use crate::triggers::EventField;
+        use fineprint_dsl::ability::FilterValue;
+        let mut combat: BTreeMap<PlayerId, Vec<PlayerId>> = BTreeMap::new();
+        for e in events {
+            if e.kinds.contains(&EventKind::LifeLost)
+                && let Some(active) = self.active_player()
+                && e.subject_player.is_some_and(|p| p != active)
+                && let Some(t) = speed_trigger(self, active)
+            {
+                self.play.inherent.push(t);
+            }
+            if e.kinds.contains(&EventKind::DamageDealt)
+                && e.fields.get("combat") == Some(&EventField::Value(FilterValue::Bool(true)))
+                && let Some(EventField::Player(p)) = e.fields.get("recipient")
+                && let Some(source) = e.subject_pre
+                && let Some(card) = before.object(source).or_else(|| self.lki(source))
+                && card.characteristics.card_types.contains("Creature")
+                && let Some(controller) = card.controller
+            {
+                combat.entry(*p).or_default().push(controller);
+            }
+        }
+        for (damaged, players) in combat {
+            let monarch = monarch_combat_damage_triggers(self, damaged, &players);
+            let initiative = initiative_combat_damage_triggers(self, damaged, &players);
+            self.play.inherent.extend(monarch);
+            self.play.inherent.extend(initiative);
+        }
+    }
+
+    pub(super) fn resolve_designation(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        t: &PendingTrigger,
+    ) -> Result<(), Interrupt> {
+        use crate::triggers::{EventField, SourcelessAbility::*};
+        let p = t.controller;
+        let TriggerOrigin::Sourceless(ability) = t.origin else {
+            return Ok(());
+        };
+        match ability {
+            MonarchEndStep => resolve_monarch_end_step(self, choices, p)?,
+            InitiativeUpkeep | InitiativeTaken => {
+                resolve_initiative_venture(self, choices, &crate::interp::EvalContext::new(p), p)?
+            }
+            Speed => {
+                resolve_speed_trigger(self, p);
+            }
+            MonarchCombatDamage | InitiativeCombatDamage => {
+                let Some(EventField::Player(taker)) = t.bindings.get("creatureController") else {
+                    return Err(failure("missing combat controller".into()));
+                };
+                if ability == MonarchCombatDamage {
+                    resolve_monarch_combat_damage(self, *taker);
+                } else {
+                    resolve_initiative_combat_damage(self, *taker);
+                }
+            }
+            RadCounters => return Err(failure("unexpected rad registration".into())),
+        }
+        self.check_action()
     }
 }

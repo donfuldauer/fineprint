@@ -347,6 +347,7 @@ impl World {
     }
     fn observe(&mut self, before: &World, events: &[TriggerEvent]) -> Result<(), Interrupt> {
         let mut memory = self.memories.clone();
+        self.designation_events(before, events);
         let waiting = detect_with_pre_event_memory(
             &Views {
                 before,
@@ -746,6 +747,14 @@ impl World {
         }
     }
     pub(super) fn phase_triggers(&mut self, at: StepId) {
+        if let Some(p) = self.active_player() {
+            let trigger = match at {
+                StepId::End => crate::designations::monarch_end_step_trigger(self, p),
+                StepId::Upkeep => crate::designations::initiative_upkeep_trigger(self, p),
+                _ => None,
+            };
+            self.play.inherent.extend(trigger);
+        }
         if at == StepId::End {
             self.end_cost_triggers();
             let impending = self
@@ -845,30 +854,35 @@ impl World {
         self.memories = memory;
         self.play.state_triggers = states;
         self.enqueue(waiting, TriggerOrigin::State);
-        if self.play.waiting.is_empty() {
+        if self.play.waiting.is_empty() && self.play.inherent.is_empty() {
             return Ok(TriggerPlacement::default());
         }
         let pending = std::mem::take(&mut self.play.waiting);
+        let inherent = std::mem::take(&mut self.play.inherent);
         let placement = place_triggers(
             self,
             choices,
             apnap,
-            pending.iter().map(|(p, _)| p.clone()).collect(),
+            pending
+                .iter()
+                .map(|(p, _)| p.clone())
+                .chain(inherent)
+                .collect(),
         )?;
         for s in &placement.stacked {
             let t = &s.trigger;
-            let Some(a) = t
+            let a = t
                 .snapshot
                 .as_deref()
-                .or_else(|| pending.iter().find(|(p, _)| p == t).map(|(_, a)| a))
-            else {
+                .or_else(|| pending.iter().find(|(p, _)| p == t).map(|(_, a)| a));
+            if a.is_none() && !matches!(t.origin, TriggerOrigin::Sourceless(_)) {
                 return Err(failure("missing waiting trigger".into()));
             };
             let id = self.ids.issue().map_err(|e| failure(e.to_string()))?;
             let script = Script {
                 slots: t.targets.clone(),
                 modes: t.modes.clone(),
-                effect: a.effect.clone(),
+                effect: a.map(|a| a.effect.clone()).unwrap_or_default(),
             }
             .select(&s.modes);
             if let Some(source) = t.source {
@@ -914,7 +928,7 @@ impl World {
                 owner: t.controller,
                 source: t.source,
                 kind: EntryKind::Triggered(t.clone()),
-                has_intervening_if: a.intervening_if.is_some(),
+                has_intervening_if: a.is_some_and(|a| a.intervening_if.is_some()),
                 instructions: vec![],
                 targets: vec![],
             });

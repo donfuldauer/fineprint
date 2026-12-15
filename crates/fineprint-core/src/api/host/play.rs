@@ -33,6 +33,7 @@ pub(crate) struct Play {
     pub(super) face_down_effects: BTreeMap<ObjectId, fineprint_base::ids::EffectId>,
     pub(super) day_night: Option<crate::designations::DayNight>,
     pub(super) speed_turn: BTreeMap<PlayerId, u64>,
+    pub(super) inherent: Vec<PendingTrigger>,
     pub(super) sourceless: crate::triggers::SourcelessTriggers,
     pub(super) flips: BTreeMap<ObjectId, u64>,
     pub(super) flip_snapshot: BTreeMap<ObjectId, u64>,
@@ -85,6 +86,28 @@ impl Play {
         self.knowledge.encode_canonical(out);
         self.back_faces.encode_canonical(out);
         self.turns.encode_canonical(out);
+        if let Some(day) = self.day_night {
+            out.extend_from_slice(b"day-night");
+            out.push(match day {
+                crate::designations::DayNight::Day => 1,
+                crate::designations::DayNight::Night => 2,
+                crate::designations::DayNight::Neither => 0,
+            });
+            self.previous_casts.encode_canonical(out);
+        }
+        if !self.speed_turn.is_empty() {
+            out.extend_from_slice(b"speed-turn");
+            self.speed_turn.encode_canonical(out);
+        }
+        if !self.phased_under.is_empty() {
+            out.extend_from_slice(b"phased-under");
+            self.phased_under.encode_canonical(out);
+        }
+        if !self.flips.is_empty() {
+            out.extend_from_slice(b"flips");
+            self.flips.encode_canonical(out);
+            self.flip_snapshot.encode_canonical(out);
+        }
         if !self.equip_walkers.is_empty() {
             out.extend_from_slice(b"EQUIP_WALKER");
             self.equip_walkers.encode_canonical(out);
