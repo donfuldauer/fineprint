@@ -12,7 +12,7 @@ use fineprint_core::{
     },
     choice::{ChoicePayload, ChoiceResponse, PendingChoiceRequest},
     replay::ReplayLog,
-    view::{EngineDomainEvent as Event, HandEntryView, player_wire},
+    view::{EngineDomainEvent as Event, HandEntryView, OmniscientGameState, player_wire},
 };
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -26,7 +26,11 @@ struct Seen {
 
 /// Only trusted synthetic inputs reach this harness. The demo pool has no reveal,
 /// peek, control-another-player or public-hand effects.
-fn audit(engine: &RulesEngine, id: MatchSessionId, seen: &Seen) -> Result<String, String> {
+fn audit(
+    engine: &RulesEngine,
+    id: MatchSessionId,
+    seen: &Seen,
+) -> Result<OmniscientGameState, String> {
     let all = engine.get_omniscient_state(id).map_err(err)?;
     let players = engine.players(id).map_err(err)?;
     for viewer in players
@@ -120,7 +124,7 @@ fn audit(engine: &RulesEngine, id: MatchSessionId, seen: &Seen) -> Result<String
             }
         }
     }
-    Ok(all.state_hash)
+    Ok(all)
 }
 
 fn err(e: impl std::fmt::Debug) -> String {
@@ -134,30 +138,18 @@ fn action(q: &PendingChoiceRequest, response: ChoiceResponse) -> PlayerAction {
     }
 }
 
-/// Priority actions are concrete offers. Validator payloads instead describe
-/// components of proposals (e.g. individual attackers, not legal attack sets).
-fn probe(
-    engine: &mut RulesEngine,
-    id: MatchSessionId,
-    q: &PendingChoiceRequest,
-    seen: &Seen,
-) -> Result<(), String> {
-    if let ChoicePayload::PriorityAction {
-        can_pass, actions, ..
-    } = &q.payload
-    {
-        for r in actions
-            .iter()
-            .chain(can_pass.then_some(&ChoiceResponse::PassPriority))
-        {
-            let copy = engine.fork_match(id, Default::default()).map_err(err)?;
-            engine
-                .submit_action(copy, q.chooser, action(q, r.clone()))
-                .map_err(|e| format!("rejected offer {r:?}: {e:?}"))?;
-            audit(engine, copy, seen)?;
-        }
-    }
-    Ok(())
+/// The chosen response is submitted on both live sessions, then audited at the
+/// next checkpoint. Only alternative priority actions need a replay-backed fork.
+/// Validator payloads instead describe components of proposals (e.g. attackers).
+fn alternatives<'a>(
+    actions: &'a [ChoiceResponse],
+    can_pass: bool,
+    chosen: &'a ChoiceResponse,
+) -> impl Iterator<Item = &'a ChoiceResponse> {
+    actions
+        .iter()
+        .chain(can_pass.then_some(&ChoiceResponse::PassPriority))
+        .filter(move |r| *r != chosen)
 }
 
 fn check_log(demo: &Demo, log: &ReplayLog) -> Result<(), String> {
@@ -212,9 +204,8 @@ fn game(
             let mut bot = RandomLegal::new(!seed);
             let mut known = Seen::default();
             for n in 0..=1024 {
-                if audit(&engine, id, &known)?
-                    != mirror.get_omniscient_state(other).map_err(err)?.state_hash
-                {
+                let all = audit(&engine, id, &known)?;
+                if all.state_hash != mirror.get_omniscient_state(other).map_err(err)?.state_hash {
                     return Err(format!("checkpoint divergence: step {n}"));
                 }
                 extra(seed, n)?;
@@ -227,19 +218,12 @@ fn game(
                 if mirror.get_pending_choice(other).map_err(err)?.as_ref() != Some(&q) {
                     return Err(format!("prompt divergence: step {n}"));
                 }
-                for card in engine
-                    .get_omniscient_state(id)
-                    .map_err(err)?
-                    .zones
-                    .hands
-                    .into_values()
-                    .flatten()
-                {
+                for card in all.zones.hands.into_values().flatten() {
                     if let Some(key) = card.card_id {
                         known.hand.insert(key);
                     }
                 }
-                probe(&mut engine, id, &q, &known)?;
+
                 for retry in 0..=64 {
                     let r = if retry == 64 {
                         q.default_on_timeout.clone()
@@ -247,11 +231,23 @@ fn game(
                         bot.answer(&q)
                             .unwrap_or_else(|| q.default_on_timeout.clone())
                     };
+                    if let ChoicePayload::PriorityAction {
+                        can_pass, actions, ..
+                    } = &q.payload
+                    {
+                        for alternative in alternatives(actions, *can_pass, &r) {
+                            let copy = engine.fork_match(id, Default::default()).map_err(err)?;
+                            engine
+                                .submit_action(copy, q.chooser, action(&q, alternative.clone()))
+                                .map_err(|e| format!("rejected offer {alternative:?}: {e:?}"))?;
+                            audit(&engine, copy, &known)?;
+                        }
+                    }
                     let kept = match &r {
                         ChoiceResponse::KeepHand { bottom } => Some(bottom.len()),
                         _ => None,
                     };
-                    let a = action(&q, r);
+                    let a = action(&q, r.clone());
                     let result = engine.submit_action(id, q.chooser, a.clone());
                     if result != mirror.submit_action(other, q.chooser, a) {
                         return Err(format!("step divergence: step {n}"));
@@ -262,6 +258,10 @@ fn game(
                                 known.bottom.insert(player_wire(q.chooser), count);
                             }
                             break;
+                        }
+                        // A rejected concrete offer is a violation even if another response works.
+                        Err(e) if matches!(q.payload, ChoicePayload::PriorityAction { .. }) => {
+                            return Err(format!("rejected offer {r:?}: {e:?}"));
                         }
                         Err(ApiError::IllegalResponse(s))
                             if retry < 64 && !s.starts_with(UNSUPPORTED) =>
@@ -354,6 +354,33 @@ pub(crate) fn run(args: &[String]) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn req_test_001_priority_probes_exclude_only_the_live_action() {
+        use ChoiceResponse::{PassPriority, SpecialAction};
+        let first = SpecialAction {
+            kind: "first".into(),
+            object: serde_json::from_str("1").unwrap(),
+        };
+        let second = SpecialAction {
+            kind: "second".into(),
+            object: serde_json::from_str("2").unwrap(),
+        };
+        let actions = [first, second];
+        assert_eq!(alternatives(&[], true, &PassPriority).count(), 0);
+        assert_eq!(
+            alternatives(&actions, true, &PassPriority).collect::<Vec<_>>(),
+            [&actions[0], &actions[1]]
+        );
+        assert_eq!(
+            alternatives(&actions, true, &actions[1]).collect::<Vec<_>>(),
+            [&actions[0], &PassPriority]
+        );
+        assert_eq!(
+            alternatives(&actions, false, &actions[0]).collect::<Vec<_>>(),
+            [&actions[1]]
+        );
+    }
+
     #[test]
     fn req_test_001_planted_failure() {
         let dir = std::env::temp_dir().join(format!("fineprint-fuzz-{}", std::process::id()));
