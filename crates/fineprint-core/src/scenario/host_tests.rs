@@ -225,6 +225,24 @@ fn req_test_001_build_refuses_missing_and_mismatched_definitions() {
     assert!(format!("{h:?}").contains("StateHost"));
 }
 
+// REQ-TEST-001, REQ-LAYER-001. ENCHANTED selects only the attached permanent.
+#[test]
+fn req_test_001_static_aura_modifies_only_its_host() {
+    let aura = with_permanent(
+        &with_hash(&sample(), "test.aura_plus_2_2", AURA_HASH),
+        "{\"id\": \"a1\", \"card\": \"test.aura_plus_2_2\", \"owner\": \"p1\", \"attachedTo\": \"o1\"}",
+    )
+    .replace(r#""power": 3, "toughness": 3"#, r#""power": 5, "toughness": 5"#)
+    .replace(r#"["o5", "o1"]"#, r#"["o5", "o1", "a1"]"#);
+    let scenario = parse_scenario(aura.as_bytes()).unwrap();
+    let mut h = host();
+    let report = run_scenario(&scenario, &mut h);
+    assert!(report.passed, "{}", report.to_text());
+    let observed = h.observe();
+    let other = &observed.characteristics["o5"];
+    assert_eq!((other.power, other.toughness), (Some(2), Some(2)));
+}
+
 #[test]
 fn req_test_001_unsupported_items_fail_loudly() {
     let unsupported = |text: &str| {
@@ -242,13 +260,6 @@ fn req_test_001_unsupported_items_fail_loudly() {
     ));
     // Priority held by a non-active player at setup.
     unsupported(&edit("\"priority\": \"p1\"", "\"priority\": \"p2\""));
-    // A battlefield object with a static ability (its effect is not wired yet).
-    let aura = with_permanent(
-        &with_hash(&sample(), "test.aura_plus_2_2", AURA_HASH),
-        "{\"id\": \"a1\", \"card\": \"test.aura_plus_2_2\", \"owner\": \"p1\", \"attachedTo\": \"o1\"}",
-    );
-    let f = unsupported(&aura);
-    assert!(f.message.contains("STATIC"), "{}", f.message);
     // An answer type the host does not take yet.
     let f = unsupported(&edit(
         "\"answer\": {\"type\": \"PASS_PRIORITY\"}},\n",
@@ -579,19 +590,25 @@ fn malformed_static_modifications_are_rejected() {
             .unwrap()
             .seal()
             .unwrap();
-        let mut s = sample_setup();
+        let mut scenario = parse_scenario(sample().as_bytes()).unwrap();
+        let s = &mut scenario.setup;
         s.battlefield[1].card.clone_from(&card.card_def_id);
         s.card_database
             .definition_hashes
             .insert(card.card_def_id.clone(), card.definition_hash.clone());
         let mut h = host();
         h.add_card(card).unwrap();
-        let error = h.build(&s).unwrap_err();
+        let error = h.build(s).unwrap_err();
         assert!(
             error.starts_with(UNSUPPORTED) && error.contains("STATIC"),
             "{error}"
         );
         assert!(h.state_hash().is_none());
+        let report = run_scenario(&scenario, &mut h);
+        assert!(!report.passed);
+        let failure = report.script_error.expect("a script failure");
+        assert_eq!(failure.step, 0);
+        assert!(failure.message.contains(&error), "{}", failure.message);
     }
 }
 
