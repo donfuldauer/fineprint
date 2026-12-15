@@ -1,0 +1,111 @@
+{
+  "pzlVersion": 1,
+  "title": "Taking the alternative breaks the cycle",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-LOOP-001"
+  ],
+  "cr": [
+    "104.4b",
+    "733.4",
+    "733.6"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 118,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "source",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p1"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 1,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "answer": {
+        "type": "SETUP",
+        "repeat": {
+          "source": "source",
+          "unless": true,
+          "kMax": 100
+        }
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "CHOOSE_OPTIONAL_TRIGGER",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "YES"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "events",
+      "events": [
+        {
+          "type": "CHAIN_COMPLETE",
+          "fields": {}
+        }
+      ]
+    },
+    {
+      "kind": "result",
+      "status": "IN_PROGRESS",
+      "winners": [],
+      "losers": []
+    },
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "source"
+      ],
+      "order": "any"
+    }
+  ]
+}

@@ -1,0 +1,79 @@
+{
+  "cardDefId": "test.payment_flashback",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.payment_flashback",
+      "cardTypes": [
+        "Instant"
+      ],
+      "subtypes": [],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "manaCost": "{2}",
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "textSpan": [
+            0,
+            0
+          ],
+          "kind": "KEYWORD",
+          "keyword": "FLASHBACK",
+          "params": {
+            "cost": [
+              {
+                "cost": "PAY_MANA",
+                "mana": "{1}"
+              }
+            ]
+          }
+        },
+        {
+          "abilityId": "a1",
+          "textSpan": [
+            1,
+            1
+          ],
+          "kind": "SPELL",
+          "effect": [
+            {
+              "op": "DRAW",
+              "player": {
+                "ref": "CONTROLLER"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ]
+        }
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        },
+        {
+          "id": "t1",
+          "kind": "LITERAL",
+          "text": "test ability 1"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "41cf3bf465c6d127351ca1c1ac0394003e03edc472a7e71dc6bafda19de65b4a"
+}
