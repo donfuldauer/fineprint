@@ -1,0 +1,102 @@
+{
+  "pzlVersion": 1,
+  "title": "Non-sculptor chooses first with sculptor controlled by p2",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-OBJ-002",
+    "REQ-SBA-001"
+  ],
+  "cr": [
+    "702.158c",
+    "704.5u"
+  ],
+  "format": "LIVE:unset",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.sector_guide": "a18466b6cf2f8c3187fa282e8ac2974c55be664088ab4c5d6a3ce94343b20c54",
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 135,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {}
+    },
+    {
+      "id": "p2",
+      "life": 20,
+      "zones": {}
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "guide",
+      "card": "test.sector_guide",
+      "owner": "p2",
+      "controller": "p2"
+    },
+    {
+      "id": "unit",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p1",
+      "controller": "p1"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "CHOOSE_OPTION_OR_VALUE",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "SUBMIT_CHOICE_VALUE",
+        "value": {
+          "text": "beta"
+        }
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "CHOOSE_OPTION_OR_VALUE",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "SUBMIT_CHOICE_VALUE",
+        "value": {
+          "text": "alpha"
+        }
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "designation",
+      "target": "guide",
+      "key": "sector",
+      "equals": "alpha"
+    },
+    {
+      "kind": "designation",
+      "target": "unit",
+      "key": "sector",
+      "equals": "beta"
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    }
+  ]
+}
