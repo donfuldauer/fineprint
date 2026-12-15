@@ -43,8 +43,13 @@ impl Session {
                 min: 1,
                 max: 1,
                 hidden: false,
-                reveal_to: self.players.clone(),
-                default_on_timeout: ChoiceResponse::Shorten { at_index: 0 },
+                reveal_to: round.turn_order().to_vec(),
+                // CR 733.2b: no earlier endpoint exists once shortened to zero.
+                default_on_timeout: if round.current_end() == 0 {
+                    ChoiceResponse::Accept
+                } else {
+                    ChoiceResponse::Shorten { at_index: 0 }
+                },
                 options: ChoiceOptions::Validator(ValidatorContract {
                     min: 1,
                     max: 1,
@@ -108,9 +113,22 @@ impl Session {
         if sequence.len() > LIMIT {
             return Err(invalid("shortcut exceeds 256 steps"));
         }
+        // CR 800.4, 733.2a–b: keep the original seats for replay, but only
+        // players still in the game can act in or negotiate a shortcut.
+        let turn_order: Vec<_> = self
+            .live
+            .game
+            .turn_order()
+            .iter()
+            .copied()
+            .filter(|&p| !self.live.eliminated(p))
+            .collect();
         let mut items = Vec::with_capacity(sequence.len());
         for (p, response) in sequence {
             self.check_player(*p)?;
+            if !turn_order.contains(p) {
+                return Err(invalid("shortcut actor has left the game"));
+            }
             if response.choice_type() != ChoiceType::PriorityAction {
                 return Err(invalid("expected a priority action"));
             }
@@ -125,7 +143,7 @@ impl Session {
             return Err(ApiError::NotYourChoice);
         }
         request.validate(response).map_err(invalid)?;
-        let round = ShortcutRound::new(proposal, self.players.clone()).map_err(invalid)?;
+        let round = ShortcutRound::new(proposal, turn_order).map_err(invalid)?;
         self.shortcut = Some(round);
         self.shortcuts.push(ShortcutWire {
             at: self.answers.len(),
