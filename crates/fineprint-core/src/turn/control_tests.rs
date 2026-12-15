@@ -2723,3 +2723,67 @@ fn req_turn_003_controlled_session_authenticates_the_decider() {
         .unwrap();
     assert!(session.pending().is_none());
 }
+
+#[test]
+fn req_turn_003_req_dsl_009_choose_skip_then_consume_only_that_skip() {
+    use fineprint_dsl::ability::ReplacementOp;
+    let mut w = world(2);
+    let active = w.host.p(0);
+    for n in [1, 2] {
+        w.sched
+            .install_skip(
+                &ReplacementOp::Skip,
+                active,
+                SkipWindow::Step(Step::Upkeep),
+                Some(FollowUpId(n)),
+            )
+            .unwrap();
+    }
+    let mut session = ChoiceSession::start(w, |w, c| {
+        for _ in 0..3 {
+            let turn = w
+                .sched
+                .next_turn_with_choices(w.host.game().turn_order(), &all_in, false, c)?
+                .unwrap();
+            planned(w, &turn, c)?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let req = session.pending().unwrap();
+    assert_eq!(req.choice_type, ChoiceType::ChooseReplacementEffect);
+    assert_eq!(req.chooser, active);
+    session
+        .submit(
+            req.request_id,
+            ChoiceResponse::SelectReplacement { index: 1 },
+        )
+        .unwrap();
+    while let Some(req) = session.pending() {
+        assert_eq!(req.choice_type, ChoiceType::PriorityAction);
+        session.submit_default(req.request_id).unwrap();
+    }
+    let Status::Done { state, .. } = session.status() else {
+        unreachable!()
+    };
+    let follows = state
+        .host
+        .log
+        .iter()
+        .filter_map(|e| match e {
+            Ev::FollowUp(id) => Some(*id),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(follows, [FollowUpId(2), FollowUpId(1)]);
+    assert_eq!(
+        state
+            .host
+            .log
+            .iter()
+            .filter(|e| **e == Ev::Step(Step::Upkeep))
+            .count(),
+        1
+    );
+    assert_eq!(state.sched.pending_step_skips(active, Step::Upkeep), 0);
+}
