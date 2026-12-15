@@ -17179,3 +17179,20 @@ consumers. The module models constructed decks and deterministic synthetic
 abilities. It does not interpret physical sticker placement, artwork,
 dexterity instructions, or arbitrary printed text combinations. Contraption
 storage does not expose a separate addressable scrapyard selector.
+
+## #128 — Command-zone returns and draws
+
+**Decision.** Read §11.2 (REQ-FMT-002) using CR 903.9b. A proposed move
+to the owner’s hand or library may be replaced from any source zone.
+This includes drawing a commander from a library. Apply outside draw
+replacements first (CR 616.1g). Only a surviving draw proposes moving
+the top card to the hand. The owner receives a private choice without a
+library object identifier. A redirect records one move to the public
+command zone. Since the hand movement never happens, the engine records
+no completed draw and raises no draw trigger (CR 121.1, 614.6, 603.2g).
+
+**Alternatives.** Waiting until after the original movement would record
+an extra zone change and could fire unrelated triggers. Graveyard and
+exile use the distinct state-based choice under CR 903.9a. The community
+module follows the [published Oathbreaker rules](https://oathbreakermtg.org/rules/),
+906.10 and 906.12, including a single replacement decision for the leader.
