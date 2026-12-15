@@ -237,6 +237,12 @@ impl ObjectWorld for Board<'_> {
         } else if def.layout == fineprint_dsl::card::LayoutBehavior::Attraction {
             // CR 718.1. A single printed face, including the face-up junkyard.
             crate::objects::Characteristics::from_face(def.faces.first()?, self.vocab?).ok()?
+        } else if def.layout == fineprint_dsl::card::LayoutBehavior::DfcToken
+            && permanent.is_some_and(|p| p.transformed && p.components.is_empty())
+        {
+            // CR 707.8a. Layer one must see the selected token face, even
+            // while computing the other face of a transforming copy.
+            crate::objects::Characteristics::from_face(def.faces.get(1)?, self.vocab?).ok()?
         } else if def.layout == fineprint_dsl::card::LayoutBehavior::Room {
             crate::api::room_base(
                 def,

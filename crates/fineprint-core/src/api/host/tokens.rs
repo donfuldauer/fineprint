@@ -27,7 +27,10 @@ impl World {
             let mut add = |id: &str| {
                 if !cards.contains_key(id)
                     && let Some(token) = catalog.get(id)
-                    && token.layout == LayoutBehavior::Token
+                    && matches!(
+                        token.layout,
+                        LayoutBehavior::Token | LayoutBehavior::DfcToken
+                    )
                 {
                     cards.insert(id.into(), token.clone());
                     todo.push(id.into());
@@ -43,17 +46,46 @@ impl World {
                     AbilityAST::Spell(a) => (&a.effect, &a.modes),
                     _ => continue,
                 };
-                for i in effect.iter().chain(
-                    modes
-                        .iter()
-                        .flat_map(|set| set.modes.iter().flat_map(|m| &m.effect)),
-                ) {
-                    if let Instruction::CreateToken {
-                        token: TokenSource::Def(id),
-                        ..
-                    } = i
-                    {
-                        add(id);
+                // Traverse each syntax node once, independent of runtime
+                // repetition counts and without recursing on the Rust stack.
+                let mut pending: Vec<_> = effect
+                    .iter()
+                    .chain(
+                        modes
+                            .iter()
+                            .flat_map(|set| set.modes.iter().flat_map(|m| &m.effect)),
+                    )
+                    .collect();
+                while let Some(i) = pending.pop() {
+                    use Instruction::*;
+                    match i {
+                        CreateToken {
+                            token: TokenSource::Def(id),
+                            ..
+                        } => add(id),
+                        If {
+                            then, otherwise, ..
+                        } => {
+                            pending.extend(then);
+                            pending.extend(otherwise.iter().flatten());
+                        }
+                        ForEach { body, .. }
+                        | Repeat { body, .. }
+                        | RepeatWhile { body, .. }
+                        | May { body, .. }
+                        | Unless { body, .. } => pending.extend(body),
+                        ChooseMode { modes, .. } => {
+                            pending.extend(modes.iter().flat_map(|m| &m.effect))
+                        }
+                        CreateDelayedTrigger { effect, .. } => pending.extend(effect),
+                        ReflexiveTrigger {
+                            if_action_taken,
+                            effect,
+                        } => {
+                            pending.extend(if_action_taken);
+                            pending.extend(effect);
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -248,7 +280,7 @@ impl TokenHost for World {
     }
     fn token_definition(&self, id: &str) -> Option<TokenSpec> {
         let d = self.catalog.get(id)?;
-        if d.layout != LayoutBehavior::Token {
+        if !matches!(d.layout, LayoutBehavior::Token | LayoutBehavior::DfcToken) {
             return None;
         }
         let f = d.faces.first()?;
@@ -311,10 +343,12 @@ impl TokenHost for World {
         // CR 707.8a: a copy of a transforming permanent copies both faces.
         if let Some(perm) = self.permanents.get(source)
             && !perm.status().face_down
-            && self
-                .defs
-                .get(&record.card)
-                .is_some_and(|d| d.layout == LayoutBehavior::DfcNonmodal)
+            && self.defs.get(&record.card).is_some_and(|d| {
+                matches!(
+                    d.layout,
+                    LayoutBehavior::DfcNonmodal | LayoutBehavior::DfcToken
+                )
+            })
         {
             transformed = perm.transformed;
             let mut other = self.clone();
@@ -436,6 +470,90 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::api::host::host_tests::{with_choices, world};
+    use crate::api::test_support::P1;
+
+    #[test]
+    // REQ-DSL-010. Catalog reachability is structural, including nested
+    // token creation and cycles, independent of runtime choices.
+    fn req_dsl_010_nested_token_catalog_closure() {
+        use fineprint_dsl::ability::SpellAbilityAST;
+        let mut root = crate::api::test_support::defs().remove(0);
+        root.faces[0]
+            .abilities
+            .push(AbilityAST::Spell(SpellAbilityAST {
+                base: AbilityBase::new("nested"),
+                targets: None,
+                modes: None,
+                effect: vec![Instruction::Repeat {
+                    times: ValueExpressionAST::Literal(2),
+                    body: vec![Instruction::CreateToken {
+                        token: TokenSource::Def("test.a".into()),
+                        count: ValueExpressionAST::Literal(1),
+                        controller: None,
+                        modifiers: None,
+                    }],
+                }],
+            }));
+        let token = |id: &str, next: &str| {
+            let mut d = root.clone();
+            d.card_def_id = id.into();
+            d.layout = LayoutBehavior::Token;
+            d.faces[0].abilities.clear();
+            d.related_tokens = Some(vec![next.into()]);
+            d
+        };
+        let key = root.card_def_id.clone();
+        let catalog = BTreeMap::from([
+            (key.clone(), root.clone()),
+            ("test.a".into(), token("test.a", "test.b")),
+            ("test.b".into(), token("test.b", "test.a")),
+            ("test.unused".into(), token("test.unused", "test.a")),
+        ]);
+        let mut cards = BTreeMap::from([(key, root)]);
+        World::include_tokens(&mut cards, &catalog);
+        assert!(cards.contains_key("test.a") && cards.contains_key("test.b"));
+        assert!(!cards.contains_key("test.unused"));
+    }
+
+    #[test]
+    // CR 707.8a. A transformed token passes both faces to each generation.
+    fn req_sub_001_dfc_token_copies_keep_both_faces() {
+        let (mut w, id) = world(0, 0);
+        let card = w.zones.object(id).unwrap().card;
+        let d = Arc::make_mut(&mut w.defs).get_mut(&card).unwrap();
+        d.layout = LayoutBehavior::DfcToken;
+        let front = d.faces[0].name.clone();
+        let mut back = d.faces[0].clone();
+        back.name = "test.back".into();
+        back.face_kind = FaceKind::Back;
+        d.faces.push(back);
+        w.permanents.get_mut(id).unwrap().transformed = true;
+        with_choices(w, |w, c| {
+            let mut source = id;
+            for _ in 0..2 {
+                let ctx = super::super::environment::context(P1, source);
+                w.instruction(
+                    c,
+                    &ctx,
+                    &Instruction::CreateCopyToken {
+                        of: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
+                        except: None,
+                    },
+                )
+                .unwrap();
+                let copy = w.permanents.ids().into_iter().max().unwrap();
+                assert_ne!(copy, source);
+                let def = &w.defs[&w.zones.object(copy).unwrap().card];
+                assert_eq!(def.faces.len(), 2);
+                assert_eq!(def.faces[0].name, front);
+                assert_eq!(def.faces[1].name, "test.back");
+                assert_eq!(w.face(copy).unwrap().name, "test.back");
+                source = copy;
+            }
+        });
+    }
 
     #[test]
     // CR 111.10. Every predefined ability has a typed expansion. Preserve
