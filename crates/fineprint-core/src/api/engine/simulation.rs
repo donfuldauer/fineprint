@@ -7,7 +7,10 @@ use super::{
     ApiError, ChoiceError, ChoiceResponse, MAX_RUNS, MatchSessionId, PendingChoiceRequest,
     RequestId, RulesEngine, internal,
 };
-use crate::api::{GameOver, UNSUPPORTED, host::advance};
+use crate::api::{
+    GameOver, UNSUPPORTED,
+    host::{advance, initialize_match_choices},
+};
 use crate::choice::{ChoiceContext, Interrupt};
 use fineprint_base::hash::Digest;
 
@@ -87,6 +90,7 @@ impl RulesEngine {
                 }
             };
             let mut ctx = ChoiceContext::inline(&mut choose);
+            initialize_match_choices(&next, &mut ctx);
             let result = advance(&mut next, &mut ctx);
             if let Some(err) = ctx.protocol_error() {
                 return Err(internal(err));
@@ -127,22 +131,33 @@ mod tests {
     use super::*;
     use crate::api::{
         IRulesEngine, PlayerAction,
-        test_support::{scripted, started},
+        test_support::{P1, P2, scripted, started},
     };
+    use crate::choice::ChoicePayload;
     use crate::format::TimeoutPolicy;
 
-    /// REQ-TEST-001. Seeded simulations reproduce interactive choices after rejection.
+    /// REQ-TEST-001, REQ-API-002, REQ-LOOP-001, CR 733.2a.
+    /// Seeded simulations reproduce interactive choices after rejection.
     #[test]
     fn req_test_001_seeded_decisions_match_interactive_engine_including_rejections() {
         for seed in [0, 17] {
             let (engine, id) = started(TimeoutPolicy::AutoPass, seed);
             let original = engine.serialize_state(id).unwrap();
             let (mut live, other) = started(TimeoutPolicy::AutoPass, seed);
+            let mut priority = std::collections::BTreeSet::new();
             let mut tries = 0;
             let result = engine
                 .simulate_match(id, 500, |request| {
                     let pending = live.get_pending_choice(other).unwrap().unwrap();
                     assert_eq!(*request, pending);
+                    if let ChoicePayload::PriorityAction {
+                        can_propose_shortcut,
+                        ..
+                    } = &request.payload
+                    {
+                        assert!(*can_propose_shortcut);
+                        priority.insert(request.chooser);
+                    }
                     tries += 1;
                     let (player, mut action) = scripted(&live, other).unwrap();
                     let reject = tries == 1 || tries == 6;
@@ -163,10 +178,51 @@ mod tests {
                 })
                 .unwrap();
             assert!(tries > 6);
+            assert_eq!(priority, std::collections::BTreeSet::from([P1, P2]));
             assert_eq!(live.game_over(other).unwrap(), Some(result));
             assert_eq!(original, engine.serialize_state(id).unwrap());
             assert!(live.simulate_match(other, 10, |_| None).is_err());
         }
+    }
+
+    /// REQ-TEST-001, REQ-API-002, REQ-LOOP-001. CR 701.57a, 733.2a.
+    /// A discover cast offer is not an ordinary priority window.
+    #[test]
+    fn req_loop_001_simulation_discover_offer_excludes_shortcuts() {
+        use crate::effects::StateHost;
+        use crate::zones::{MoveRequest, ZoneId, ZoneKind};
+        let (engine, id) = started(TimeoutPolicy::AutoPass, 0);
+        let mut world = engine
+            .session(id)
+            .unwrap()
+            .chunk
+            .as_ref()
+            .unwrap()
+            .base()
+            .clone();
+        let card = world.zones.contents(ZoneId::Library(P1))[0];
+        let exiled = world
+            .zones
+            .move_object(&mut world.ids, card, MoveRequest::new(ZoneKind::Exile))
+            .unwrap()
+            .new;
+        let mut asked = false;
+        let mut answer = |q: &PendingChoiceRequest| {
+            assert!(matches!(
+                q.payload,
+                ChoicePayload::PriorityAction {
+                    can_propose_shortcut: false,
+                    ..
+                }
+            ));
+            asked = true;
+            Ok(ChoiceResponse::PassPriority)
+        };
+        let mut ctx = ChoiceContext::inline(&mut answer);
+        initialize_match_choices(&world, &mut ctx);
+        assert!(ctx.supports_shortcuts);
+        assert!(!world.cast_free(&mut ctx, P1, exiled, 10).unwrap());
+        assert!(asked);
     }
 
     /// REQ-TEST-001. The simulation budget bounds all attempts, including rejected answers.
