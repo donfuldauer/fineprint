@@ -24,7 +24,7 @@ search agent or a headless test runner can all drive a complete match through on
   and one trigger detector, so card interactions nobody anticipated still compose correctly.
 - **Cards are data, and the data is yours.** Card behavior is a declarative AST. The client runs
   the toolchain (`fineprint-ingest`) on card data it obtains itself; the parser compiles current
-  Oracle text into definitions. Fine Print ships no card data and maintains no card definitions,
+  rules text into definitions. Fine Print ships no card data and maintains no card definitions,
   and the engine never branches on a specific card.
 - **The engine tells you what it can't do.** Every card carries a support status (`VERIFIED`,
   `AUTO_PARSED`, `PARTIAL`, `UNSUPPORTED`). A support report lists every card that needs an
@@ -34,7 +34,7 @@ search agent or a headless test runner can all drive a complete match through on
 - **Embeddable.** A Rust core with a C ABI (`fineprint.h`), a .NET 10 package and a WebAssembly
   npm package with TypeScript types, tested on Linux, Windows, macOS and browsers. Player-redacted
   views, sandbox controls, replay logs and determinized forking for AI search.
-- **Milestone 1:** two-player constructed play. Multiplayer, Commander and the casual variants
+- **Milestone 1:** two-player constructed play. Multiplayer, Leader and the casual variants
   follow, and the data model is built for N players from the start.
 
 | Artifact | Name |
@@ -126,13 +126,13 @@ and `fineprint-ingest` has only the `vocab` command. The remaining 127 issues, b
 | 10 Keywords | FP-068 to FP-074 | Keyword macro registry, keyword families, keyword actions, coverage audit |
 | 11 Loops | FP-075 to FP-076 | Loop detection and the shortcut protocol |
 | 12 Engine API | FP-077 to FP-084 | `IRulesEngine` facade, redacted views and wire schema, event stream, inspection, replays, sandbox, determinized forking, card support reports and overrides |
-| 13 Card toolchain | FP-085 to FP-099 | Card-data import, Oracle text tokenizer, grammar templates, status assignment, smoke tests, `*.fpdb` build and coverage report |
+| 13 Card toolchain | FP-085 to FP-099 | Card-data import, rules text tokenizer, grammar templates, status assignment, smoke tests, `*.fpdb` build and coverage report |
 | 14 Bindings | FP-100 to FP-102, FP-104 | C ABI and `fineprint.h`, .NET 10 package, WebAssembly npm package, cross-binding golden-replay determinism CI |
 | 15 Clients | FP-103, FP-105 to FP-109 | Random-legal player, synthetic demo decks, terminal, C, .NET and web demo clients |
 | 16 Regression | FP-110 to FP-116 | `.pzl` regression suites for layers, replacement and triggers, casting, combat, layouts, SBAs and loops |
 | 17 Hardening | FP-117 to FP-121 | Fuzzer, benchmarks, no-card-branch audit, release packaging, **Milestone M1 acceptance** (two-player constructed) |
-| 18 Multiplayer | FP-122 to FP-130 | N-player turns, leaving the game, monarch and initiative, Commander, community formats |
-| 19 Variants | FP-131 to FP-139 | Subgames, Two-Headed Giant, Planechase, Archenemy, Vanguard, Conspiracy, ante, the Un-set and digital extensions |
+| 18 Multiplayer | FP-122 to FP-130 | N-player turns, leaving the game, monarch and initiative, Leader, community formats |
+| 19 Variants | FP-131 to FP-139 | Subgames, Paired Teams, World Tour, Raid Boss, Persona, Intrigue, ante, Carnival and digital extensions |
 
 The issue tracker is the source of truth: issues labelled `ready` can start now, and
 `in-progress` marks work under way.
@@ -222,28 +222,24 @@ Fine Print's own files must stay available under MPL-2.0 with the original notic
 
 ## Legal
 
-**Trademarks.** *Magic: The Gathering* is a trademark of Wizards of the Coast LLC. It is named
-here only to describe what Fine Print is compatible with. Fine Print is an independent project,
-and Wizards of the Coast has not approved, endorsed or sponsored it and is not affiliated with it.
+Fine Print is an independent project and supplies no third-party card data.
+Clients must follow applicable data licenses and provide any required attribution
+and disclaimers.
 
 **What this repository contains.** Original code and documentation only: no card names except the
-interaction examples `docs/SRS.md` names (REQ-NFR-004), no Oracle text, no card definitions, art,
+interaction examples `docs/SRS.md` names (REQ-NFR-004), no rules text, no card definitions, art,
 set symbols or logos, and not the Comprehensive Rules text. Design notes quote at most a few words
 of a rule where a decision turns on its wording. The rules vocabulary artifact lists only the game
 terms and predefined tokens the rules define, with rule numbers, which SRS §1.3 permits. Fine
 Print's name and branding use no third-party trademark, and the test suite uses invented synthetic
 cards. The Comprehensive Rules text is never committed. CI downloads the official file into the
 git-ignored `cr-cache/` directory and its build cache to check citations. Only rule numbers and
-hashes are committed, in `docs/cr-citations.json`. Because Fine Print uses no Wizards of the Coast
-materials, it does not rely on the Fan Content Policy and does not carry that policy's disclaimer.
+hashes are committed, in `docs/cr-citations.json`.
 
 **Card data.** Clients obtain card data themselves and build their own card databases with the
-toolchain. A client is responsible for the terms of each source it uses: Scryfall's terms for data
-obtained from Scryfall, and the terms of any other provider for that provider's data. A client that
-uses Wizards of the Coast card data (names, Oracle text, art) in its own fan content can rely only
-on the Wizards of the Coast Fan Content Policy and must meet it, including its disclaimer. That
-policy does not cover reposting card data verbatim or grant anything beyond its scope, so a client
-must obtain any further permission its use needs. Commercial distribution of anything that bundles
-card data requires legal review first (SRS §1.3).
+toolchain. Clients must meet each provider's terms, include any required notices and
+obtain permission for any uses outside the scope of the applicable license.
+Commercial distribution of anything that bundles card data requires legal review first
+(SRS §1.3).
 
 This section is not legal advice.

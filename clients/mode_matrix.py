@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-DUELS = ("standard", "pioneer", "modern", "legacy", "vintage")
+DUELS = ("core-duel", "frontier-duel", "open-duel", "heritage-duel", "archive-duel")
 
 
 def modes(client):
@@ -54,7 +54,7 @@ def exercise(client, kind):
                 assert hands[viewer] and all(card.get("cardDefId") for card in hands[viewer])
                 assert set(hands) == {f"PLAYER_{index}" for index in range(1, count + 1)}
                 # CR 810.5 allows the partner in each adjacent pair to review this hand.
-                partner = f"PLAYER_{((seat - 1) ^ 1) + 1}" if mode == "two-headed-giant" else None
+                partner = f"PLAYER_{((seat - 1) ^ 1) + 1}" if mode == "paired-teams" else None
                 for other, hand in hands.items():
                     if other == partner:
                         assert hand and all(card.get("cardDefId") for card in hand)
@@ -99,7 +99,7 @@ def play(client, mode, collection):
                  "--decks", str(collection / "decks.json")]
     else:
         # Preserve the original C/Rust smoke test of the default arguments.
-        assert mode == "standard"
+        assert mode == "core-duel"
     lines = subprocess.check_output(args, encoding="utf-8").splitlines()
     if client[0] != "dotnet":
         return terminal_outcome(lines)
@@ -117,15 +117,15 @@ def registry(client):
 
 def parity(rust, c, dotnet, collection):
     clients = [[rust], [c], ["dotnet", dotnet]]
-    # Standard uses the packaged collection. Only nondefault autoplay uses
+    # Core Duel uses the packaged collection. Only nondefault autoplay uses
     # the separately generated matrix. Interactive tests above never use it.
     pack = json.loads((collection / "decks.json").read_text(encoding="utf-8"))
     names = set(DUELS) | set(pack["byFormat"])
-    assert len(names) >= 18 and pack["formatId"] == "standard"
+    assert len(names) >= 18 and pack["formatId"] == "core-duel"
     for client in clients:
         assert registry(client) == names, client
-    for mode in sorted(names, key=lambda name: (name != "standard", name)):
-        selected = None if mode == "standard" else collection
+    for mode in sorted(names, key=lambda name: (name != "core-duel", name)):
+        selected = None if mode == "core-duel" else collection
         outcomes = [play(client, mode, selected) for client in clients]
         digest, result, decisions = outcomes[0]
         assert result["winners"] and result["reason"] == "StateBasedAction", (mode, result)

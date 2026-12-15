@@ -22,7 +22,7 @@ The default bots use the CLI's seeded demo strategy through the ABI.
 actions and uses legal defaults for other decisions. Both policies print
 the public events, result, and spectator state hash.
 
-Use `--list` and `--format modern` to choose a local preset. No external
+Use `--list` and `--format open-duel` to choose a local preset. No external
 ban list is applied. Use `--db my.fpdb --decks my.json` for custom games.
 The JSON pack follows target/demo/decks.json. Provide a formatId and a
 decks array with one deck object in each entry.
@@ -36,8 +36,8 @@ hand off the device only at the seat prompt.
 
 Run with `--list` to see the registered modes. For a shared four-player table,
 use `--format multiplayer --players 4 --human all` in an interactive terminal.
-For mixed play try `--format commander --players 4 --human 1,3`. The packaged
-Commander, Brawl and Oathbreaker decks include their command-zone selections.
+For mixed play try `--format leader --players 4 --human 1,3`. The packaged
+Leader, Short Leader and Spell Leader decks include their command-zone selections.
 A deck pack may provide `byFormat` entries keyed by format ID. The client
 cycles through the matching array of named decks to fill the selected seats,
 falling back to the top-level `decks` array when no override is present.

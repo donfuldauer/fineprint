@@ -116,16 +116,9 @@ from a partial run. Discard and restage a failed candidate.
 Fine Print code is licensed under **MPL-2.0**. Keep the original notices and
 make modified covered source files available under that license. See `LICENSE`.
 
-**Magic: The Gathering** is a trademark of Wizards of the Coast LLC, used only
-to describe compatibility. Fine Print is not affiliated with, approved or
-endorsed by Wizards of the Coast. Fine Print supplies no official card data.
-Clients using third-party card data must check permissions and provide any
-required Fan Content Policy disclaimer. Where that policy applies, include the
-notice for your client, replacing the bracketed name.
-
-> [Client name] is unofficial Fan Content permitted under the Fan Content Policy.
-> Not approved/endorsed by Wizards. Portions of the materials used are property
-> of Wizards of the Coast. © Wizards of the Coast LLC.
+Fine Print is an independent project and supplies no third-party card data.
+Clients must follow applicable data licenses and provide any required attribution
+and disclaimers.
 
 Obtain legal review and any necessary licenses before commercial distribution
 of a product bundling card data.
