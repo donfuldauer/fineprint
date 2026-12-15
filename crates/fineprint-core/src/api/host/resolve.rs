@@ -836,6 +836,15 @@ impl CastState for World {
     fn cost_spec(&self, req: &CastRequest, modes: &[u32]) -> CostSpec {
         self.announced_spec(req, modes)
     }
+    fn choose_cost_objects(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        req: &CastRequest,
+        stack_object: ObjectId,
+        costs: &CostChoice,
+    ) -> Result<(), Interrupt> {
+        self.announce_sacrifices(ctx, req, stack_object, costs)
+    }
     fn symbol_slots(
         &self,
         req: &CastRequest,

@@ -42,6 +42,7 @@ pub(crate) struct Play {
     pub(super) drawn: BTreeSet<PlayerId>,
     pub(super) departed: BTreeSet<PlayerId>,
     pub(super) sneak: BTreeMap<ObjectId, Option<crate::permanent::AttackTarget>>,
+    pub(super) announced_sacrifices: BTreeMap<ObjectId, Vec<super::payments::Sacrifice>>,
     pub(super) grave_count: i64,
     pub(super) prowl: BTreeMap<PlayerId, BTreeSet<String>>,
     pub(super) freerunning: BTreeSet<PlayerId>,
@@ -715,6 +716,18 @@ impl World {
         {
             return Err(failure("invalid keyword cost choice".into()));
         }
+        if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="NORMAL")
+            && self.face(req.object).is_some_and(|face| {
+                keyword(face, "OFFERING") && !has_type(face, "Instant") && !keyword(face, "Flash")
+            })
+            && !self.timing(req.caster).sorcery_timing()
+            && self.play.nested_cost.is_none()
+            && !additional
+                .iter()
+                .any(|payment| payment.keyword == "OFFERING")
+        {
+            return Err(failure("instant timing requires offering".into()));
+        }
         if additional.iter().any(|payment| payment.keyword == "GIFT") {
             use crate::choice::*;
             let players: Vec<_> = crate::interp::InterpEnv::players(txn.state())
@@ -792,6 +805,10 @@ impl World {
         }
         let result =
             casting::pay_total_cost(&mut txn, cp, ctx, req.caster, stack_object, &cost, history)?;
+        txn.state_mut()
+            .play
+            .announced_sacrifices
+            .remove(&stack_object);
         *self = txn
             .into_state()
             .map_err(|e| failure(format!("transaction: {e:?}")))?;
@@ -1055,7 +1072,12 @@ impl ActionHost for World {
                     is_land: false,
                     instant_timing: !face_down
                         && mode != "PLOT"
-                        && (mode == "SNEAK" || has_type(f, "Instant") || keyword(f, "Flash")),
+                        && (mode == "SNEAK"
+                            || (mode == "NORMAL"
+                                && keyword(f, "OFFERING")
+                                && self.has_offering(&req))
+                            || has_type(f, "Instant")
+                            || keyword(f, "Flash")),
                     own_permission,
                 })
             })
