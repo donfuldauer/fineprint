@@ -992,7 +992,7 @@ fn d8_sacrifice_player_chooses_among_controlled_matching() {
     assert_eq!(r.after.zone_of_card(c1), Some(ZoneId::Battlefield));
 }
 
-/// REQ-DSL-010: no question when every candidate must be sacrificed; a permanent that can't
+/// REQ-DSL-010: only graveyard ordering when every candidate must be sacrificed; a permanent that can't
 /// be sacrificed is not a candidate.
 #[test]
 fn d8_sacrifice_no_question_when_forced_and_prohibited_excluded() {
@@ -1000,7 +1000,19 @@ fn d8_sacrifice_no_question_when_forced_and_prohibited_excluded() {
     let mut h = Host::new();
     let c1 = h.add(ZoneKind::Battlefield, P1, Card::Creature(1, 1));
     let c2 = h.add(ZoneKind::Battlefield, P1, Card::Creature(2, 2));
-    let r = run(h.clone(), DAMAGE, &ctx(P1), &sacrifice(you(), 5, None)).ok();
+    let r = drive(
+        h.clone(),
+        DAMAGE,
+        &ctx(P1),
+        &sacrifice(you(), 5, None),
+        |_, q| {
+            assert_eq!(q.chooser, P1);
+            assert_eq!(order_cards(q), vec![c1, c2]);
+            order_answer(q, &[c2, c1])
+        },
+    )
+    .ok();
+    assert_eq!(r.requests.len(), 1);
     assert_eq!(r.after.zone_of_card(c1), Some(ZoneId::Graveyard(P1)));
     assert_eq!(r.after.zone_of_card(c2), Some(ZoneId::Graveyard(P1)));
 
@@ -1010,7 +1022,7 @@ fn d8_sacrifice_no_question_when_forced_and_prohibited_excluded() {
     assert_eq!(r.after.zone_of_card(c2), Some(ZoneId::Graveyard(P1)));
 }
 
-/// REQ-DSL-011: a spec chooser chooses; a random spec asks nothing and is deterministic.
+/// REQ-DSL-011: a spec chooser chooses; a random spec asks only for graveyard order and is deterministic.
 #[test]
 fn d8_sacrifice_spec_chooser_and_random() {
     // CR 701.21a.
@@ -1031,8 +1043,15 @@ fn d8_sacrifice_spec_chooser_and_random() {
     let mut s = spec(psel("v"), ChoiceKind::Objects);
     s.random = Some(true);
     let instr = sacrifice(psel("v"), 2, Some(s));
-    let r1 = run(h.clone(), DAMAGE, &cx, &instr).ok();
-    let r2 = run(h, DAMAGE, &cx, &instr).ok();
+    let r1 = drive(h.clone(), DAMAGE, &cx, &instr, |_, q| {
+        assert_eq!(q.chooser, P2);
+        let cards = order_cards(q);
+        assert_eq!(cards.len(), 2);
+        order_answer(q, &cards)
+    })
+    .ok();
+    assert_eq!(r1.requests.len(), 1);
+    let r2 = run_with(h, DAMAGE, &cx, &instr, &r1.answers).ok();
     assert!(!r1.after.random_calls.is_empty());
     assert_eq!(r1.after.contents(ZoneId::Graveyard(P2)).len(), 2);
     assert_eq!(r1.hash, r2.hash);
@@ -1051,7 +1070,14 @@ fn d8_sacrifice_choice_protocol() {
         DAMAGE,
         &ctx(P1),
         &sacrifice(you(), 2, None),
-        &[pick(&[c1, c3])],
+        &[
+            pick(&[c1, c3]),
+            fineprint_core::choice::ChoiceResponse::SubmitOrdering {
+                top: vec![],
+                bottom: vec![],
+                graveyard: vec![c3, c1],
+            },
+        ],
         &pick(&[c1, c2, c3]),
     );
     assert_eq!(q.chooser, P1);
