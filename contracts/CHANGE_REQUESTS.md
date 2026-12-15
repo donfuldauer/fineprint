@@ -1262,3 +1262,21 @@ Consumers affected: format validation, DSL event readers, game startup,
 host actions, trigger dispatch, client deck packs and replay. Existing
 presets and submission wire shapes stay unchanged. Older engines reject
 the new format IDs and event names.
+
+## CR-059 — Announced sacrifice choices for Offering and Emerge (#329)
+Requested by: #329   Kind: additive   Status: open
+
+Change: add a default `CastState::choose_cost_objects(&mut self, ctx:
+&mut ChoiceContext<'_>, req: &CastRequest, stack_object: ObjectId, costs:
+&CostChoice) -> Result<(), Interrupt>` returning success without further
+questions. Invoke after choosing costs and before selecting targets in
+the announcement transaction. Use the existing object selection and
+replay envelopes. Preserve selected identities for cost reduction and
+the later payment, subject to rollback.
+
+Why: REQ-DSL-014 and REQ-CAST-001 require the caster to choose the offered
+or emerging sacrifice before locking the cost and to sacrifice exactly
+that permanent during payment.
+
+Consumers affected: casting announcement and live API host. Other
+CastState implementations inherit the default. No wire schema change.
