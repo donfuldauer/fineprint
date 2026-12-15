@@ -1254,6 +1254,46 @@ mod entry_tests {
             });
         }
     }
+    // REQ-SBA-001, REQ-EVENT-001. CR 310.12a, CR 310.11.
+    #[test]
+    fn req_event_001_siege_protector_excludes_allies_and_prohibited_players() {
+        let (mut w, battle) = world(0, 0);
+        w.game.add_player(30).unwrap();
+        w.game.add_player(30).unwrap();
+        w.format = Arc::new(crate::format::thg::preset());
+        crate::format::thg::install(&mut w.game);
+        let third = PlayerId::new(3);
+        let fourth = PlayerId::new(4);
+        let mut session = ChoiceSession::start(w.clone(), move |w, c| {
+            w.choose_entry_protector(c, battle, P1, true)
+        })
+        .unwrap();
+        let request = session.pending().unwrap();
+        assert_eq!(request.chooser, P1);
+        assert_eq!(
+            request.payload,
+            ChoicePayload::ChoosePlayer {
+                players: vec![third, fourth]
+            }
+        );
+        session
+            .submit(
+                request.request_id,
+                ChoiceResponse::SubmitPlayer { player: fourth },
+            )
+            .unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("extra choice")
+        };
+        assert_eq!(state.sba_env.battle_protector(battle), Some(fourth));
+        w.sba_env
+            .illegal_protectors
+            .extend([(battle, third), (battle, fourth)]);
+        with_choices(w, |w, c| {
+            w.choose_entry_protector(c, battle, P1, true).unwrap();
+            assert_eq!(w.sba_env.battle_protector(battle), None);
+        });
+    }
     #[test]
     fn req_event_002_starting_loyalty_before_entry_trigger() {
         let (mut w, _) = world(2, 1);
