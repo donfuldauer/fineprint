@@ -395,13 +395,36 @@ pub(super) fn child_world(parent: &World, seed: u64) -> Result<World, ApiError> 
             sideboard: vec![],
         });
     }
-    Session::fresh_world(&Origin {
+    let mut child = Session::fresh_world(&Origin {
         seed,
         decks,
         format: (*parent.format).clone(),
         starting_player: None,
         cards: Arc::clone(&parent.catalog),
-    })
+    })?;
+    // Pair the two unshuffled physical lists before any child-zone changes.
+    for &player in parent.game.turn_order() {
+        let zone = crate::zones::ZoneId::Library(player);
+        for (child_id, parent_id) in child
+            .zones
+            .contents(zone)
+            .into_iter()
+            .zip(parent.zones.contents(zone))
+        {
+            let child_card = child
+                .zones
+                .object(child_id)
+                .ok_or_else(|| internal("missing subgame card"))?
+                .card;
+            let parent_card = parent
+                .zones
+                .object(parent_id)
+                .ok_or_else(|| internal("missing parent card"))?
+                .card;
+            child.play.parent_cards.insert(child_card, parent_card);
+        }
+    }
+    Ok(child)
 }
 
 /// A procedure failure as an internal error.
@@ -629,7 +652,7 @@ impl Session {
                     );
                     skip = 0;
                     if state.game_over.is_some() && !self.parents.is_empty() {
-                        self.resume_parent()?;
+                        self.resume_parent(state.subgame_exclusions())?;
                         markers.clear();
                         continue;
                     }
@@ -652,10 +675,13 @@ impl Session {
     // CR 730.5. Re-run the interrupted parent chunk from its checkpoint,
     // marking only this invocation complete. Earlier children in the same
     // turn are already accounted for in the parent's base.
-    fn resume_parent(&mut self) -> Result<(), ApiError> {
+    fn resume_parent(
+        &mut self,
+        excluded: std::collections::BTreeSet<fineprint_base::ids::CardId>,
+    ) -> Result<(), ApiError> {
         let chunk = self.parents.pop().ok_or(ApiError::NoPendingChoice)?;
         let mut base = chunk.base().clone();
-        base.play.returned_children += 1;
+        base.play.returned_children.push_back(excluded);
         self.chunk = Some(
             ChoiceSession::replay(base, procedure(Arc::clone(&self.tap)), chunk.answers())
                 .map_err(internal)?,
@@ -822,7 +848,7 @@ impl Session {
                 <= 2
         {
             if !self.parents.is_empty() {
-                self.resume_parent()?;
+                self.resume_parent(self.live.subgame_exclusions())?;
                 self.departures
                     .push((self.answers.len(), self.edits.len(), wire));
                 self.settle()?;
