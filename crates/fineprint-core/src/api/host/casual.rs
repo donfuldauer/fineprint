@@ -218,3 +218,190 @@ impl World {
         self.play.ante.view(&self.defs, winner)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{
+        IRulesEngine, MatchConfig, MatchSessionId, PlayerAction, RulesEngine,
+        test_support::{GREEN, P1, P2, config, deck_of, engine, play, variant},
+    };
+    use crate::format::{DeckEntry, TimeoutPolicy, preset};
+    use crate::view::Viewer;
+    use fineprint_dsl::card::{ColorBitmask, SupportStatus};
+    use serde_json::json;
+
+    const ID: &str = "test.auxiliary";
+
+    fn game(mode: &str, keyword: Option<&str>) -> (RulesEngine, MatchConfig) {
+        let mut e = engine();
+        let mut cfg = config(TimeoutPolicy::AutoPass);
+        cfg.format = preset(mode).unwrap();
+        cfg.format.deck.min_main = 5;
+        cfg.format.deck.max_copies = 30;
+        cfg.starting_player = Some(P1);
+        let mut deck = deck_of(GREEN, 15);
+        if mode != "ante" || keyword.is_some() {
+            let mut d = variant(ID, SupportStatus::AutoParsed);
+            let face = &mut d.faces[0];
+            face.name = ID.into();
+            if mode != "ante" {
+                d.color_identity = ColorBitmask::NONE;
+                face.power = None;
+                face.toughness = None;
+                face.mana_cost = None;
+                if mode == "vanguard" {
+                    d.layout = LayoutBehavior::Vanguard;
+                    face.card_types = vec!["Vanguard".into()];
+                    face.life_modifier = Some(-3);
+                    face.hand_modifier = Some(1);
+                } else {
+                    d.layout = LayoutBehavior::Conspiracy;
+                    face.card_types = vec!["Conspiracy".into()];
+                }
+            }
+            if let Some(keyword) = keyword {
+                face.abilities = vec![
+                    serde_json::from_value(json!({
+                        "kind":"KEYWORD","abilityId":"agenda","keyword":keyword
+                    }))
+                    .unwrap(),
+                ];
+            }
+            let report = e.register_card_definitions(vec![d.seal().unwrap()]);
+            assert!(report.rejected.is_empty(), "{report:?}");
+            deck.sideboard.push(DeckEntry {
+                card_def_id: ID.into(),
+                count: 1,
+            });
+        }
+        cfg.decks = vec![deck; if mode == "conspiracy" { 3 } else { 2 }];
+        (e, cfg)
+    }
+
+    fn respond(e: &mut RulesEngine, id: MatchSessionId, response: ChoiceResponse) {
+        let q = e.get_pending_choice(id).unwrap().unwrap();
+        e.submit_action(
+            id,
+            q.chooser,
+            PlayerAction::Respond {
+                request_id: q.request_id,
+                response,
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn req_obj_002_vanguard_opening_and_redraw() {
+        let (mut e, mut cfg) = game("vanguard", None);
+        let id = e.create_match(cfg.clone(), 1).unwrap();
+        let v = e.get_player_view(id, Viewer::Spectator).unwrap();
+        assert_eq!(v.zones.command.len(), 2);
+        for seat in v.players {
+            assert_eq!((seat.life, seat.max_hand_size, seat.hand_count), (17, 8, 8));
+        }
+        respond(&mut e, id, ChoiceResponse::TakeMulligan);
+        play(&mut e, id, 1);
+        assert_eq!(e.live_cards(id, P1).1.len(), 8);
+        cfg.decks[0].sideboard[0].count = 2;
+        assert!(e.create_match(cfg.clone(), 1).is_err());
+        cfg.decks[0].sideboard.clear();
+        assert!(e.create_match(cfg, 1).is_err());
+    }
+
+    #[test]
+    fn req_zone_001_public_ante_replay_and_award() {
+        let (mut e, mut cfg) = game("ante", Some("ANTE_ONLY"));
+        let id = e.create_match(cfg.clone(), 7).unwrap();
+        let v = e.get_player_view(id, Viewer::Spectator).unwrap();
+        assert_eq!(v.zones.ante.len(), 2);
+        assert_ne!(v.zones.ante[0].owner_id, v.zones.ante[1].owner_id);
+        for p in [P1, P2] {
+            let (library, hand) = e.live_cards(id, p);
+            assert_eq!((library.len(), hand.len()), (7, 7));
+            assert_eq!(
+                v.zones.ante,
+                e.get_player_view(id, Viewer::Player(p)).unwrap().zones.ante
+            );
+        }
+        let copy = e
+            .deserialize_state(&e.serialize_state(id).unwrap())
+            .unwrap();
+        assert_eq!(
+            v.zones.ante,
+            e.get_player_view(copy, Viewer::Spectator)
+                .unwrap()
+                .zones
+                .ante
+        );
+        e.concede(id, P1).unwrap();
+        let awarded = e.get_player_view(id, Viewer::Spectator).unwrap().zones.ante;
+        assert_eq!(awarded.len(), 2);
+        assert!(awarded.iter().all(|c| c.owner_id == "PLAYER_2"));
+        cfg.format.ante = false;
+        assert!(e.create_match(cfg.clone(), 7).is_err());
+        for deck in &mut cfg.decks {
+            deck.sideboard.clear();
+        }
+        let plain = e.create_match(cfg, 7).unwrap();
+        assert!(
+            e.get_player_view(plain, Viewer::Spectator)
+                .unwrap()
+                .zones
+                .ante
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn req_obj_002_private_agenda_and_special_action() {
+        for (keyword, count) in [("HIDDEN_AGENDA", 1), ("DOUBLE_AGENDA", 2)] {
+            let (mut e, cfg) = game("conspiracy", Some(keyword));
+            let id = e.create_match(cfg, 3).unwrap();
+            let q = e.get_pending_choice(id).unwrap().unwrap();
+            assert!(q.hidden);
+            assert_eq!(q.choice_type, ChoiceType::ChooseCardName);
+            play(&mut e, id, 3 * count + 3);
+            let id = e
+                .deserialize_state(&e.serialize_state(id).unwrap())
+                .unwrap();
+            for viewer in [Viewer::Spectator, Viewer::Player(P2), Viewer::Player(P1)] {
+                let v = e.get_player_view(id, viewer).unwrap();
+                let card = v
+                    .zones
+                    .command
+                    .iter()
+                    .find(|c| c.owner_id == "PLAYER_1")
+                    .unwrap();
+                if viewer == Viewer::Player(P1) {
+                    assert_eq!(card.card_def_id.as_deref(), Some(ID));
+                    assert_eq!(card.memory.len(), count);
+                    if count == 2 {
+                        assert_ne!(card.memory["chosenName"], card.memory["chosenName2"]);
+                    }
+                } else {
+                    assert!(card.card_def_id.is_none());
+                    assert!(card.memory.is_empty());
+                }
+            }
+            let q = e.get_pending_choice(id).unwrap().unwrap();
+            assert_eq!(q.chooser, P1);
+            let ChoicePayload::PriorityAction { actions, .. } = q.payload else {
+                panic!("{q:?}")
+            };
+            let action=actions.into_iter().find(|a| matches!(a,ChoiceResponse::SpecialAction{kind,..} if kind=="TURN_CONSPIRACY_FACE_UP")).unwrap();
+            respond(&mut e, id, action);
+            let v = e.get_player_view(id, Viewer::Spectator).unwrap();
+            assert_eq!(
+                v.zones
+                    .command
+                    .iter()
+                    .filter(|c| c.card_def_id.is_some() && c.memory.len() == count)
+                    .count(),
+                1
+            );
+            assert_eq!(e.get_pending_choice(id).unwrap().unwrap().chooser, P1);
+        }
+    }
+}

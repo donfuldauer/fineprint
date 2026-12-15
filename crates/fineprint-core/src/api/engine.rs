@@ -1535,10 +1535,13 @@ impl IRulesEngine for RulesEngine {
                 }
             }
         }
+        // CR 201.4, 702.106a. Naming isn't restricted to cards in these decks.
+        // Snapshot the same name catalog for every player and deterministic replay.
+        let names = config.format.format_id == "conspiracy";
         for def in self
             .cards
             .values()
-            .filter(|d| World::dungeon_data(d).is_some())
+            .filter(|d| names || World::dungeon_data(d).is_some())
         {
             cards.insert(def.card_def_id.clone(), def.clone());
         }
