@@ -136,7 +136,13 @@ test.describe("Battlefield combat controls", () => {
 
   async function combat(page, choiceType, payload) {
     await page.setContent(`
-      <main><div class="mine side"><div class="battlefield cards">
+      <main>
+      <div class="side"><div class="battlefield cards">
+        <button class="card" data-object="OBJ_2"><b>Opponent A</b></button>
+        <button class="card" data-object="OBJ_4"><b>Opponent B</b></button>
+        <button class="card" data-object="OBJ_6"><b>Opponent C</b></button>
+      </div></div>
+      <div class="mine side"><div class="battlefield cards">
         <button class="card" data-object="OBJ_1"><b>First</b></button>
         <button class="card" data-object="OBJ_3"><b>Second</b></button>
       </div></div></main>`);
@@ -154,6 +160,7 @@ test.describe("Battlefield combat controls", () => {
       window.disconnect = Board.connectBoard(document.querySelector("main"), form);
     }, { choiceType, payload });
     return {
+      attacker: (id) => page.locator('.card[data-object="OBJ_' + id + '"]'),
       first: page.locator(".card[data-object=OBJ_1]"),
       second: page.locator(".card[data-object=OBJ_3]"),
       button: (name) => page.getByRole("button", { name, exact: true }),
@@ -185,19 +192,73 @@ test.describe("Battlefield combat controls", () => {
   });
 
   test("REQ-API-002 · blocker toggles synchronize and wait for explicit declaration", async ({ page }) => {
-    const { second, button, answers } = await combat(page, "DECLARE_BLOCKERS", {
+    const { second, attacker, button, answers } = await combat(page, "DECLARE_BLOCKERS", {
       blockers: [[3, [2], 1]],
     });
     const control = button("Card #2");
     await second.click();
+    await expect(control).toHaveAttribute("aria-pressed", "false");
+    await expect(attacker(2)).toHaveClass(/\bblock-compatible\b/);
+    await expect(attacker(4)).not.toHaveClass(/\bblock-compatible\b/);
+    await attacker(2).click();
     await expect(control).toHaveAttribute("aria-pressed", "true");
     await expect(second).toHaveClass(/\bselected\b/);
     await control.click();
     await expect(second).toHaveAttribute("aria-pressed", "false");
     await expect(second).not.toHaveClass(/\bselected\b/);
+    await attacker(2).click();
+    await expect(second).toHaveClass(/\bblock-compatible\b/);
     await second.click();
     expect(await answers()).toEqual([]);
     await button("Declare blockers").click();
     expect(await answers()).toEqual([{ submitBlockers: { blocks: [[3, [2]]] } }]);
+  });
+
+  test("REQ-API-002 REQ-NFR-003 · keyboard picks, reassignment and multi-block capacities", async ({ page }) => {
+    const { first, second, attacker, button, answers } = await combat(page, "DECLARE_BLOCKERS", {
+      blockers: [[1, [2, 4], 1], [3, [2, 4, 6], 2]],
+    });
+    await first.press("Enter");
+    await expect(first).toHaveClass(/\bblock-pick\b/);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".block-pick,.block-compatible")).toHaveCount(0);
+    await expect(first).toHaveAttribute("data-draft-blocking", "");
+    await first.press("Enter");
+    await attacker(2).press("Space");
+    await expect(first).toHaveAttribute("data-draft-blocking", "OBJ_2");
+    await first.click();
+    await attacker(4).click();
+    await expect(first).toHaveAttribute("data-draft-blocking", "OBJ_4");
+    await button("Undo block").click();
+    await expect(first).toHaveAttribute("data-draft-blocking", "OBJ_2");
+
+    for (const id of [2, 4]) {
+      await second.click();
+      await attacker(id).click();
+    }
+    await expect(second).toHaveAttribute("data-draft-blocking", "OBJ_2 OBJ_4");
+    await expect(page.locator(".block-capacity").filter({ hasText: /2\s*\/\s*2/ })).toBeVisible();
+    const extra = page.locator('[data-direct="block"][data-object="OBJ_3"][data-attacker="OBJ_6"]');
+    await expect(extra).toBeDisabled();
+    expect(await answers()).toEqual([]);
+    await button("Declare blockers").click();
+    expect(await answers()).toEqual([{ submitBlockers: { blocks: [[1, [2]], [3, [2, 4]]] } }]);
+  });
+
+  test("REQ-API-002 · clearing a draft still requires an explicit empty declaration", async ({ page }) => {
+    const { first, second, attacker, button, answers } = await combat(page, "DECLARE_BLOCKERS", {
+      blockers: [[1, [2], 1], [3, [2], 1]],
+    });
+    for (const tile of [first, second]) {
+      await attacker(2).click();
+      await tile.click();
+      await expect(tile).toHaveAttribute("data-draft-blocking", "OBJ_2");
+    }
+    await button("No blocks").click();
+    await expect(page.locator('[data-direct="block"][aria-pressed="true"]')).toHaveCount(0);
+    await expect(page.locator('.card[data-draft-blocking=""]')).toHaveCount(2);
+    expect(await answers()).toEqual([]);
+    await button("Declare blockers").click();
+    expect(await answers()).toEqual([{ submitBlockers: { blocks: [] } }]);
   });
 });

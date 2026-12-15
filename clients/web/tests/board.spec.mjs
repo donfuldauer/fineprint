@@ -103,6 +103,12 @@ test("REQ-API-002 REQ-NFR-003 · bot blocking pauses before combat damage", asyn
   await expect(guard).not.toContainText("1 damage");
   await expect(guard).toHaveAttribute("data-blocking", await scout.getAttribute("data-object"));
   await expect(scout).toHaveAttribute("data-blockers", await guard.getAttribute("data-object"));
+  const from = await guard.getAttribute("data-object");
+  const to = await scout.getAttribute("data-object");
+  const link = page.locator(`.block-arrow.confirmed[data-from="${from}"][data-to="${to}"]`);
+  await reaches(link, scout);
+  await guard.hover();
+  await expect(scout).toHaveClass(/\bblock-related\b/);
   for (const name of ["Scout", "Trail Guard"])
     await expect(page.locator(".combat-summary")).toContainText(name);
 
@@ -116,6 +122,7 @@ test("REQ-API-002 REQ-NFR-003 · bot blocking pauses before combat damage", asyn
   await expect(guard).toContainText("1 damage");
   await expect(page.locator(".combat-outcome")).toContainText("Scout");
   await expect(resume).toHaveCount(0);
+  await expect(page.locator(".block-arrow")).toHaveCount(0);
 });
 
 test("REQ-NFR-003 · a long activity log scrolls independently of the board", async ({ page }) => {
@@ -272,4 +279,94 @@ test("REQ-API-002 REQ-NET-003 · projected types occupy distinct rows without du
   await expect(page.locator(".card-preview")).toContainText("Steel Harness");
   await expect(page.locator(".card-preview")).toContainText("Sun Mantle");
   await expect(group.locator(".card.linked")).toHaveCount(3);
+});
+
+// Playwright's touchscreen exposes taps on all engines. Chromium additionally
+// supports a continuous touch sequence, including a real pointer cancellation.
+async function swipe(session, blocker, attacker, cancel) {
+  const center = async (tile) => {
+    const { x, y, width, height } = await tile.boundingBox();
+    return { x: x + width / 2, y: y + height / 2 };
+  };
+  const from = await center(blocker);
+  const to = await center(attacker);
+  const send = (type, touchPoints) => session.send("Input.dispatchTouchEvent", { type, touchPoints });
+  await send("touchStart", [from]);
+  for (let i = 1; i <= 4; i++) {
+    await send("touchMove", [{
+      x: from.x + (to.x - from.x) * i / 4,
+      y: from.y + (to.y - from.y) * i / 4,
+    }]);
+  }
+  await send(cancel ? "touchCancel" : "touchEnd", []);
+}
+
+test.describe("Defending a bot attack", () => {
+  test.use({ hasTouch: true, viewport: { width: 1366, height: 900 } });
+
+  test("REQ-API-002 REQ-NET-003 REQ-NFR-003 · draft and confirm two blockers against one attacker", async ({
+    page, browserName,
+  }) => {
+    const { play, scout, field, click } = await opening(page, 3);
+    await play("Red Source");
+    await play("Sprinter");
+    // Keep both creatures back. The bot attacks with Trail Guard on turn 5.
+    await click("Declare attackers");
+    const declare = page.getByRole("button", { name: "Declare blockers", exact: true });
+    await expect(declare).toBeVisible();
+    const guard = page.locator(".battlefield .card.attacking").filter({ hasText: "Trail Guard" });
+    const sprinter = field.locator(".card").filter({ hasText: "Sprinter" });
+    const attacker = await guard.getAttribute("data-object");
+    const pair = page.locator(`.combat-summary[data-draft=true] .combat-pair[data-attacker="${attacker}"]`);
+    const arrows = page.locator(`.block-arrow.draft[data-to="${attacker}"]`);
+    await expect(pair).toHaveAttribute("data-state", "unblocked");
+    await expect(pair).toContainText(/unblocked/i);
+    await expect(pair).toContainText("Trail Guard");
+
+    await scout.dragTo(sprinter);
+    await expect(scout).toHaveAttribute("data-draft-blocking", "");
+    await expect(arrows).toHaveCount(0);
+    await scout.dragTo(guard);
+    await expect(scout).toHaveAttribute("data-draft-blocking", attacker);
+    await reaches(arrows, guard);
+    await expect(pair).toContainText("Scout");
+    await expect(pair).toHaveAttribute("data-state", "draft");
+    await click("Undo block");
+    await expect(pair).toHaveAttribute("data-state", "unblocked");
+    await expect(arrows).toHaveCount(0);
+
+    await guard.tap();
+    await expect(scout).toHaveClass(/\bblock-compatible\b/);
+    await expect(sprinter).toHaveClass(/\bblock-compatible\b/);
+    await expect(arrows).toHaveCount(0);
+    await scout.tap();
+    await expect(arrows).toHaveCount(1);
+    if (browserName === "chromium") {
+      const session = await page.context().newCDPSession(page);
+      await swipe(session, sprinter, guard, true);
+      await expect(sprinter).toHaveAttribute("data-draft-blocking", "");
+      await expect(arrows).toHaveCount(1);
+      await swipe(session, sprinter, guard, false);
+      await session.detach();
+    } else {
+      await sprinter.tap();
+      await expect(guard).toHaveClass(/\bblock-compatible\b/);
+      await guard.tap();
+    }
+    await expect(arrows).toHaveCount(2);
+    for (const blocker of [scout, sprinter]) {
+      const id = await blocker.getAttribute("data-object");
+      await expect(page.locator(`.block-arrow.draft[data-from="${id}"][data-to="${attacker}"]`)).toHaveCount(1);
+    }
+    await expect(pair).toContainText("Scout");
+    await expect(pair).toContainText("Sprinter");
+    await expect(guard.locator(".combat-badge")).toHaveCount(1);
+    await expect(declare).toBeVisible();
+
+    await page.getByRole("checkbox", { name: "Auto-pass when I have no actions" }).uncheck();
+    await declare.click();
+    await expect(declare).toHaveCount(0);
+    await expect(arrows).toHaveCount(0);
+    await expect(page.locator(`.block-arrow.confirmed[data-to="${attacker}"]`)).toHaveCount(2);
+  });
 });
