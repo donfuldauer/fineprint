@@ -25,6 +25,8 @@ use fineprint_dsl::expr::ReferenceAST;
 pub(super) struct Flow {
     pub(super) post: PostLayerEffects,
     pub(super) delayed: DelayedTriggers,
+    steps: u64,
+    last_request: Option<crate::choice::RequestId>,
     expiry: BTreeMap<EffectId, (ExpiryHook, EvalContext)>,
     links: BTreeMap<ObjectId, BTreeMap<String, LinkId>>,
 }
@@ -34,6 +36,34 @@ fn err(e: impl std::fmt::Debug) -> ChoiceError {
 }
 
 impl World {
+    // SRS §12.1. Nested instructions can spend an entire window inside one
+    // stack resolution, before the outer heartbeat gets another observation.
+    pub(super) fn check_flow_budget(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        let limit = choices
+            .loops
+            .as_ref()
+            .map_or(crate::loops::DEFAULT_K_MAX, |d| d.config().k_max());
+        let hooks = &mut self.play.hooks;
+        let flow = &mut hooks.flow;
+        let request = choices.next_request_id();
+        if hooks.current.is_none() || flow.last_request != Some(request) {
+            flow.steps = 0;
+            flow.last_request = Some(request);
+        }
+        flow.steps += 1;
+        if flow.steps > limit {
+            let fault = crate::loops::EngineFault::step_budget_exceeded(limit, flow.steps);
+            let message = format!("{}: {}", fault.kind, fault.details);
+            self.loop_halt(crate::loops::LoopVerdict::StepBudgetExceeded(fault));
+            choices.loop_halted = true;
+            return Err(failure(message));
+        }
+        Ok(())
+    }
+
     fn flow_context(&self) -> Result<&EvalContext, ChoiceError> {
         self.play
             .hooks

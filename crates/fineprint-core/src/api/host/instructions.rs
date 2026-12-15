@@ -110,6 +110,7 @@ impl World {
         ctx: &EvalContext,
         i: &Instruction,
     ) -> Result<(), Interrupt> {
+        self.check_flow_budget(choices)?;
         let mut local = ctx.clone();
         self.install_links(&mut local);
         let old = self.play.hooks.current.replace(local.clone());
