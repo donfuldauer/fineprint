@@ -188,6 +188,8 @@ pub fn wt(
 /// A part-1 event trigger with no targets, modes or option.
 pub fn pt(source: u64, controller: PlayerId, id: &str) -> PendingTrigger {
     PendingTrigger {
+        snapshot: None,
+        occurrences: Vec::new(),
         origin: TriggerOrigin::Event,
         controller,
         source: Some(oid(source)),

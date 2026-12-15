@@ -17045,3 +17045,23 @@ needs all executed calls, while restoring a checkpoint needs its active history.
 **Alternatives.** A set of keys loses multiplicity and arguments. Counting
 registered definitions cannot distinguish an executed instruction from an
 unused ability. Exposing the journal in player views could leak concealed data.
+
+## #182 FP-144 — Trigger limits, occurrence choice and placement
+
+Decision. Supersede #31 FP-030 item 6 and the caller-only state-limit deferral.
+State checks in the live heartbeat share the event detector's Memory and turn.
+A pending ability owns its executable snapshot. For one-shot delayed triggers
+the controller chooses among condition-passing events before ordering, in APNAP
+order. A timeout selects the first eligible occurrence. Labels are ordinal
+so they do not reveal concealed binding values. The ledger counts this once.
+Placement checks complete target selections against a host predicate, searching
+distinct subsets within each slot and allowing repeats across slots.
+
+Rationale. Registration lifetime ends before resolution. The snapshot keeps the
+original intervening condition and effect available. Choosing at placement allows
+the same replayable choice protocol to handle simultaneous triggers without a
+second selection callback during event detection.
+
+Alternatives. Selecting the first event unconditionally loses the controller's
+choice. A separately keyed registry needs additional keys and cleanup on every
+stack exit. Independent slot defaults can violate a joint requirement.

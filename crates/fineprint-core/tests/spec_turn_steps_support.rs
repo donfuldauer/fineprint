@@ -290,6 +290,8 @@ fn placement(controller: PlayerId, stacked: usize) -> TriggerPlacement {
     let stacked = (0..stacked)
         .map(|n| StackedTrigger {
             trigger: PendingTrigger {
+                snapshot: None,
+                occurrences: Vec::new(),
                 origin: TriggerOrigin::Event,
                 controller,
                 source: Some(oid(900 + n as u64)),

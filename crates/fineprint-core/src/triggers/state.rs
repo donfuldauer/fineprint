@@ -14,6 +14,7 @@ use fineprint_dsl::ability::Trigger;
 use super::detect::{TriggerEnv, WaitingTrigger};
 use super::event::EventField;
 use super::lookback::StateView;
+use crate::memory::MemoryTable;
 
 /// The state-trigger tracker (REQ-EVENT-002, CR 603.8): which state-trigger instances are
 /// outstanding.
@@ -26,16 +27,11 @@ use super::lookback::StateView;
 /// Counting the time it waits to be put on the stack as outstanding is an inference from
 /// CR 603.8 (docs/DECISIONS.md, "#31 FP-030 — Inferences and choices").
 ///
-/// Two limits of `check`. It does not apply a state trigger's `limit` (CR 603.2h): it has
-/// neither a turn nor a Memory, and `detect` skips `Trigger::State`, so the caller must
-/// enforce a limit on a state-trigger instance itself (docs/DECISIONS.md, "#31 FP-030 CR
-/// round 4 — limits of state triggers are the caller's"). And it marks an instance outstanding
-/// as soon as it triggers, so an element `DelayedTriggers::take_triggered` later drops (its
-/// stored condition false, or its limit reached) leaves that instance outstanding until the
-/// caller calls `instance_left_stack`; delayed abilities with a state trigger are therefore
-/// not routed through `check` (a delayed ability is fired with `take_triggered` or `fire`).
+/// Stateful hosts use check_with_memory to share event counters and the current turn.
+/// A standalone tracker owns a single-turn ledger for check.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StateTriggers {
+    ledger: MemoryTable,
     outstanding: BTreeSet<(ObjectId, String)>,
 }
 
@@ -58,6 +54,20 @@ impl StateTriggers {
     /// [`WaitingTrigger`] with no look-back category, no event indices and no bindings. A false
     /// intervening "if" leaves the instance not outstanding.
     pub fn check<E: TriggerEnv + ?Sized>(&mut self, env: &E) -> Vec<WaitingTrigger> {
+        let mut memory = std::mem::take(&mut self.ledger);
+        let waiting = self.check_with_memory(env, &mut memory, 0);
+        self.ledger = memory;
+        waiting
+    }
+
+    /// Check with the event detector's ledger (REQ-EVENT-002, CR 603.2h).
+    pub fn check_with_memory<E: TriggerEnv + ?Sized>(
+        &mut self,
+        env: &E,
+        memory: &mut MemoryTable,
+        turn: u64,
+    ) -> Vec<WaitingTrigger> {
+        let turn = i64::try_from(turn).unwrap_or(i64::MAX);
         let mut regs = env.registrations(StateView::PostEvent);
         regs.sort_by(|a, b| {
             (a.source, &a.ability.base.ability_id).cmp(&(b.source, &b.ability.base.ability_id))
@@ -82,6 +92,13 @@ impl StateTriggers {
                 && !env.condition_holds(StateView::PostEvent, reg, cond, &empty)
             {
                 continue;
+            }
+            if let Some(limit) = &reg.ability.limit {
+                let used = super::detect::counts(memory, reg.source, &key.1, turn);
+                if !super::detect::within(limit, used) {
+                    continue;
+                }
+                super::detect::record(memory, reg.source, &key.1, turn, used);
             }
             self.outstanding.insert(key.clone());
             out.push(WaitingTrigger {
