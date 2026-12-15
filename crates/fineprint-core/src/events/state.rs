@@ -95,6 +95,11 @@ impl ObjectMarkers {
         )
     }
 
+    /// CR 723.3c: a prepared copy has only the spell face, including on the stack.
+    pub(crate) fn is_prepare_spell(&self, card: CardId) -> bool {
+        matches!(self.status.get(&card), Some(CopyStatus::Prepared { .. }))
+    }
+
     pub(crate) fn prepared_source(&self, card: CardId, id: ObjectId) -> Option<ObjectId> {
         match self.status.get(&card) {
             Some(CopyStatus::Prepared { exile, source }) if *exile == id => Some(*source),
