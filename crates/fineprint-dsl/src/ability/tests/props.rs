@@ -128,6 +128,7 @@ fn gen_modes(rng: &mut Pcg64Dxsm) -> Option<ModeSetAST> {
         let n = 1 + pick(rng, 3);
         let modes: Vec<ModeAST> = (0..n)
             .map(|i| ModeAST {
+                cost: None,
                 id: format!("m{i}"),
                 targets: gen_targets(rng),
                 effect: gen_instrs(rng),

@@ -1718,6 +1718,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     no_encode(&s);
     s.targets = None;
     let mode = ModeAST {
+        cost: None,
         id: "m".into(),
         targets: None,
         effect: Vec::new(),
@@ -2185,5 +2186,22 @@ fn req_obj_002_parse_defines_random_values() {
             Some(out)
         })();
         assert_eq!(got.ok(), model, "{v}");
+    }
+}
+
+/// REQ-DSL-005, REQ-DSL-007. Only an explicitly supplied cost extends the mode encoding.
+#[test]
+fn req_dsl_005_mode_cost_round_trip() {
+    for cost in [None, Some(json!([{"cost":"PAY_MANA","mana":"{W/U}"}]))] {
+        let mut wire = json!({"min":1,"max":1,"modes":[{"id":"one","effect":[]}]});
+        if let Some(value) = cost {
+            wire["modes"][0]["cost"] = value;
+        }
+        let mut set: ModeSetAST = serde_json::from_value(wire.clone()).expect("mode set");
+        assert_eq!(serde_json::to_value(&set).expect("encode"), wire);
+        set.modes[0].cost = Some(vec![]);
+        assert!(serde_json::to_value(set).is_err());
+        wire["modes"][0]["cost"] = json!([]);
+        assert!(serde_json::from_value::<ModeSetAST>(wire).is_err());
     }
 }

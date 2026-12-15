@@ -141,6 +141,7 @@ pub fn slot(n: u32, min: u32, max: u32) -> TargetSlotAST {
 /// A mode with id `id` and its own target slots (none if empty).
 pub fn mode(id: &str, targets: Vec<TargetSlotAST>) -> ModeAST {
     ModeAST {
+        cost: None,
         id: id.to_string(),
         targets: if targets.is_empty() {
             None

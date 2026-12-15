@@ -82,6 +82,7 @@ fn tslot(slot: u32, min: u32, max: u32) -> TargetSlotAST {
 
 fn mode(id: &str, targets: Option<Vec<TargetSlotAST>>) -> ModeAST {
     ModeAST {
+        cost: None,
         id: id.to_owned(),
         targets,
         effect: Vec::new(),

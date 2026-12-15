@@ -342,6 +342,7 @@ fn only_an_effect_specific_spell_scenario_promotes() {
         min: 1,
         max: 1,
         modes: vec![fineprint_dsl::ability::ModeAST {
+            cost: None,
             id: "first".into(),
             targets: ability.targets.take(),
             effect: std::mem::take(&mut ability.effect),

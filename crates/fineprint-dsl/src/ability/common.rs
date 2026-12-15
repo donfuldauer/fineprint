@@ -314,11 +314,13 @@ pub(crate) fn put_targets<M: SerializeMap>(
     Ok(())
 }
 
-/// One mode of a modal spell or ability (REQ-DSL-005): `{"id","targets"?,"effect"}`.
+/// One mode of a modal spell or ability (REQ-DSL-005): `{"id","cost"?,"targets"?,"effect"}`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModeAST {
     /// Mode id (non-empty, distinct within the mode set).
     pub id: String,
+    /// Additional costs paid for each selection of this mode (CR-051).
+    pub cost: Option<Vec<super::CostAST>>,
     /// The mode's own target slots (non-empty when present, slots distinct).
     pub targets: Option<Vec<TargetSlotAST>>,
     /// The mode's instructions (may be empty).
@@ -330,6 +332,10 @@ impl FromJson for ModeAST {
         let mut o = Obj::new(v, "mode")?;
         let out = ModeAST {
             id: free_str(o.req("id")?, "mode id")?,
+            cost: o
+                .opt("cost")?
+                .map(|v| super::cost::costs_from(v, "mode cost"))
+                .transpose()?,
             targets: opt_targets(&mut o)?,
             effect: vec_of(o.req("effect")?, "effect", false)?,
         };
@@ -342,6 +348,10 @@ impl Members for ModeAST {
     fn members<M: SerializeMap>(&self, m: &mut M) -> Result<(), M::Error> {
         ser_check(check_free_str(&self.id, "mode id"))?;
         m.serialize_entry("id", &self.id)?;
+        if let Some(cost) = &self.cost {
+            ser_check(check_non_empty(cost, "mode cost"))?;
+            m.serialize_entry("cost", cost)?;
+        }
         put_targets(m, self.targets.as_ref())?;
         m.serialize_entry("effect", &self.effect)
     }
