@@ -496,9 +496,14 @@ fn tokens() {
         face_down: true,
         ..MoveRequest::new(ZoneKind::Battlefield)
     };
-    w.c.zones
-        .move_object(&mut w.c.ids, tok, req)
-        .expect("face down");
+    let moved =
+        w.c.zones
+            .move_object(&mut w.c.ids, tok, req)
+            .expect("face down");
+    assert_eq!(moved.new, tok);
+    // Battlefield visibility follows the live permanent's status.
+    w.c.permanents.set_face_down(tok, true).expect("face down");
+    assert!(w.c.permanents.get(tok).expect("token").status().face_down);
     assert!(matches!(
         fork_components(&w.c, &det(P1, 0), &ctx),
         Err(ForkError::Internal(_))
