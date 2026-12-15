@@ -88,6 +88,7 @@ impl World {
         }
         let min = u64::from(minimum > 0);
         let max = eligible.len() as u64;
+        let candidates = eligible.keys().copied().collect();
         let request = PendingChoiceRequest {
             request_id: c.next_request_id(),
             chooser: p,
@@ -104,20 +105,18 @@ impl World {
             options: ChoiceOptions::Validator(ValidatorContract {
                 min,
                 max,
-                rule: ValidatorRule::Payload,
+                rule: ValidatorRule::TotalPower {
+                    minimum,
+                    powers: eligible.into_iter().collect(),
+                },
             }),
-            payload: ChoicePayload::SelectObjectsFromZone {
-                candidates: eligible.keys().copied().collect(),
-            },
+            payload: ChoicePayload::SelectObjectsFromZone { candidates },
         };
         let answer = c.ask(request.clone())?;
         request.validate(&answer).map_err(failure)?;
         let ChoiceResponse::SubmitObjectSelection { objects } = answer else {
             return Err(failure("expected teamwork selection".into()));
         };
-        if power(&objects) < i128::from(minimum) {
-            return Err(failure("teamwork total power is insufficient".into()));
-        }
         self.apply_with_replacements(p, source, &CostAction::Tap, &objects, Some(c))?
             .map_err(|e| failure(format!("teamwork: {e:?}")))?;
         Ok(())
@@ -715,6 +714,41 @@ mod tests {
             panic!("not complete")
         };
         assert!(state.permanents.get(id).expect("creature").status().tapped);
+    }
+    #[test]
+    // CR 702.194a. Count alone cannot distinguish these two possible selections.
+    fn req_dsl_014_teamwork_rejects_underpowered_selection_before_payment() {
+        let mut w = creatures();
+        let mut add = |power| {
+            let id = w.zones.contents(ZoneId::Library(P1))[0];
+            let card = w.zones.object(id).unwrap().card;
+            Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0].power =
+                Some(fineprint_dsl::expr::ValueExpressionAST::Literal(power));
+            w.move_card(id, ZoneKind::Battlefield, Some(P1), ZoneChangeCause::Other)
+                .unwrap()
+        };
+        let strong = add(3);
+        let weak = add(1);
+        let mut session =
+            ChoiceSession::start(w, move |w, c| w.pay_teamwork(c, P1, strong, 3)).unwrap();
+        let pending = session.pending().unwrap();
+        let id = pending.request_id;
+        assert!(
+            matches!(&pending.options,ChoiceOptions::Validator(ValidatorContract {
+            rule: ValidatorRule::TotalPower{minimum:3,powers},..
+        }) if powers == &[(strong,3),(weak,1)])
+        );
+        let select = |objects| ChoiceResponse::SubmitObjectSelection { objects };
+        assert!(pending.validate(&select(vec![weak])).is_err());
+        assert!(pending.validate(&select(vec![strong, strong])).is_err());
+        assert!(session.submit(id, select(vec![weak])).is_err());
+        assert_eq!(session.pending().unwrap().request_id, id);
+        session.submit(id, select(vec![strong])).unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("expected payment")
+        };
+        assert!(state.permanents.get(strong).unwrap().status().tapped);
+        assert!(!state.permanents.get(weak).unwrap().status().tapped);
     }
     #[test]
     // CR 702.30a.
