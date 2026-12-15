@@ -59,16 +59,45 @@ test("REQ-NFR-003 · every advertised format offers each seat its own private ac
       await seats(page).nth(i).getByRole("button", { name: "Human" }).click();
     await start(page);
     const seen = new Set();
-    for (let i = 0; i < n; i++) {
-      seen.add(await openSeat(page));
+    // The Planechase deal can leave a seat without a land. Use real
+    // mulligans, preserving at least one land after a paid redraw.
+    let redrawing;
+    for (let i = 0; i < 8 * n && seen.size < n; i++) {
+      // Only an immediate redraw for the same player can omit the curtain.
+      let key;
+      if (redrawing && !(await page.locator(".handoff").isVisible())) {
+        key = redrawing;
+        await expect(page.locator("main")).toHaveAttribute("data-viewer", key);
+      } else {
+        key = await openSeat(page);
+      }
+      await expect(page.locator(".hand")).toHaveAttribute("data-hand", key);
+      const hand = page.locator(".hand .card small");
+      const lands = hand.filter({ hasText: /\bLand\b/ });
+      if (!(await lands.count())) {
+        redrawing = key;
+        await page.getByRole("button", { name: "Take mulligan" }).click();
+        continue;
+      }
+      redrawing = undefined;
+      const required = page.locator(".decision .selection + small");
+      if (await required.count()) {
+        const count = Number((await required.textContent()).match(/choose (\d+)/)[1]);
+        const cards = await hand.allTextContents();
+        const options = page.locator(".decision .selection button");
+        await expect(options).toHaveCount(cards.length);
+        const keep = cards.findIndex((text) => /\bLand\b/.test(text));
+        for (let j = 0; j < count; j++)
+          await options.nth(j < keep ? j : j + 1).click();
+      }
+      seen.add(key);
       await page.getByRole("button", { name: "Keep hand" }).click();
       while (await page.locator('[data-choice="PREGAME_ACTION"]').isVisible()) {
         await page.getByRole("button", { name: "Confirm selection" }).click();
       }
     }
     expect(seen.size).toEqual(n);
-    // Only click the table's controls, including every private handoff. The same
-    // seeded deal gives every seat a land in each of the demo's supported formats.
+    // Only click the table's controls, including every private handoff.
     const controllers = await page.evaluate((n) => {
       for (let step = 0; step < 64 * n; step++) {
         const next = document.querySelector(".handoff button.primary");
@@ -181,7 +210,7 @@ test("REQ-NFR-003 · five private seats can continue after an opening concession
   await lobby(page);
   await page.getByLabel("Format").selectOption({ label: "Multiplayer" });
   await page
-    .getByLabel("Players", { exact: true })
+    .getByRole("combobox", { name: "Players" })
     .selectOption({ label: "5" });
   await expect(seats(page)).toHaveCount(5);
   for (let i = 1; i < 5; i++)
