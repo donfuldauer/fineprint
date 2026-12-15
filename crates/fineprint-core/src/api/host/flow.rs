@@ -25,6 +25,10 @@ use fineprint_dsl::expr::{PlayerSelectorAST, ReferenceAST};
 pub(super) struct Flow {
     pub(super) post: PostLayerEffects,
     pub(super) delayed: DelayedTriggers,
+    // Layer two still starts with the original controller after we update
+    // the permanent's combat and continuous-control tracking.
+    pub(super) base_controllers: BTreeMap<ObjectId, PlayerId>,
+    control_effects: BTreeMap<EffectId, ObjectId>,
     steps: u64,
     last_request: Option<crate::choice::RequestId>,
     unlocked: BTreeMap<EffectId, (PlayerSelectorAST, EvalContext)>,
@@ -160,30 +164,70 @@ impl World {
         Ok(true)
     }
     pub(super) fn expire_flow(&mut self, event: Option<&TurnEvent>) -> Result<(), Interrupt> {
-        let mut remove = Vec::new();
-        for (&id, (hook, ctx)) in &self.play.hooks.flow.expiry {
-            let expired = match hook {
-                ExpiryHook::WhilePredicateHolds(pred) => {
-                    !interp::eval_predicate_player(self, ctx, pred, ctx.controller)
-                        .map_err(|e| failure(e.to_string()))?
+        let mut changed = std::collections::BTreeSet::new();
+        loop {
+            let mut remove = Vec::new();
+            for (&id, (hook, ctx)) in &self.play.hooks.flow.expiry {
+                let expired = match hook {
+                    ExpiryHook::WhilePredicateHolds(pred) => {
+                        !interp::eval_predicate_player(self, ctx, pred, ctx.controller)
+                            .map_err(|e| failure(e.to_string()))?
+                    }
+                    ExpiryHook::SourceLeavesBattlefield(source) => {
+                        self.permanents.get(*source).is_none()
+                    }
+                    ExpiryHook::PlayerStopsControlling { object, player } => {
+                        self.combat_object(*object).and_then(|e| e.controller) != Some(*player)
+                    }
+                    _ => event.is_some_and(|e| effects::hook_expires(hook, e)),
+                };
+                if expired {
+                    remove.push(id);
                 }
-                ExpiryHook::SourceLeavesBattlefield(source) => {
-                    self.permanents.get(*source).is_none()
+            }
+            if remove.is_empty() {
+                break;
+            }
+            for id in remove {
+                if let Some(object) = self.play.hooks.flow.control_effects.remove(&id) {
+                    changed.insert(object);
                 }
-                ExpiryHook::PlayerStopsControlling { object, player } => {
-                    self.combat_object(*object).and_then(|e| e.controller) != Some(*player)
-                }
-                _ => event.is_some_and(|e| effects::hook_expires(hook, e)),
-            };
-            if expired {
-                remove.push(id);
+                self.play.hooks.flow.expiry.remove(&id);
+                self.play.hooks.flow.unlocked.remove(&id);
+                self.play.hooks.flow.post.remove(id);
+                self.game.remove_effect(id);
             }
         }
-        for id in remove {
-            self.play.hooks.flow.expiry.remove(&id);
-            self.play.hooks.flow.unlocked.remove(&id);
-            self.play.hooks.flow.post.remove(id);
-            self.game.remove_effect(id);
+        let mut events = vec![];
+        for object in changed {
+            if let Some(permanent) = self.permanents.get(object)
+                && let Some(player) = self.combat_object(object).and_then(|e| e.controller)
+                && player != permanent.controller()
+            {
+                self.permanents
+                    .set_controller(object, player, self.game.turn().turn_number())
+                    .map_err(|e| failure(format!("control: {e:?}")))?;
+                events.push(
+                    crate::triggers::TriggerEvent::new(vec![
+                        fineprint_dsl::ability::EventKind::ControlChanged,
+                    ])
+                    .with_object(Some(object), Some(object))
+                    .with_player(player),
+                );
+            }
+            if !self
+                .play
+                .hooks
+                .flow
+                .control_effects
+                .values()
+                .any(|&id| id == object)
+            {
+                self.play.hooks.flow.base_controllers.remove(&object);
+            }
+        }
+        if !events.is_empty() {
+            self.detect_events(&events)?;
         }
         Ok(())
     }
@@ -200,6 +244,10 @@ impl World {
         let hook = effects::expiry_hook(self, &ctx, duration).map_err(err)?;
         let timestamp = self.game.stamp_resolved_effect().map_err(err)?;
         for &(object, player) in changes {
+            let Some(permanent) = self.permanents.get(object) else {
+                continue;
+            };
+            let base = permanent.controller();
             let id = self
                 .game
                 .register_effect(
@@ -215,6 +263,16 @@ impl World {
                     },
                     None,
                 )
+                .map_err(err)?;
+            self.play
+                .hooks
+                .flow
+                .base_controllers
+                .entry(object)
+                .or_insert(base);
+            self.play.hooks.flow.control_effects.insert(id, object);
+            self.permanents
+                .set_controller(object, player, self.game.turn().turn_number())
                 .map_err(err)?;
             self.play
                 .hooks

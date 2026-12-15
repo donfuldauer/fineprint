@@ -121,8 +121,17 @@ fn req_api_002_control_reverts_at_cleanup() {
     w.change_controllers(&[(id, P2)], &DurationAST::UntilEndOfTurn, Some(id))
         .expect("control");
     assert_eq!(w.combat_object(id).and_then(|e| e.controller), Some(P2));
+    assert_eq!(w.permanents.get(id).expect("live").controller(), P2);
+    w.change_controllers(&[(id, P1)], &DurationAST::UntilEndOfCombat, Some(id))
+        .expect("second control");
+    assert_eq!(w.permanents.get(id).expect("live").controller(), P1);
+    w.fire_hooks(crate::effects::TurnEvent::CombatPhaseEnds)
+        .expect("combat ends");
+    assert_eq!(w.combat_object(id).and_then(|e| e.controller), Some(P2));
+    assert_eq!(w.permanents.get(id).expect("live").controller(), P2);
     w.end_of_turn_cleanup().expect("cleanup");
     assert_eq!(w.combat_object(id).and_then(|e| e.controller), Some(P1));
+    assert_eq!(w.permanents.get(id).expect("live").controller(), P1);
 }
 
 #[test]
