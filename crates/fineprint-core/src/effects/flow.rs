@@ -304,7 +304,7 @@ fn repeat_while<H: FlowHost>(
 // ---------------------------------------------------------------------------------------------
 
 /// Asks `chooser` a YES_NO question with the default spec (CR 608.2d).
-fn ask_yes_no(
+pub(crate) fn ask_yes_no(
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
     chooser: PlayerId,

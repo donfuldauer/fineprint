@@ -278,19 +278,29 @@ fn req_dsl_015_registry_keys_ascending_for_every_order() {
     }
 }
 
-/// REQ-DSL-015: the builtin registry holds exactly the two frozen natives at version 1, both
-/// with an empty declaration.
+/// REQ-DSL-015: the builtin registry holds the frozen v1 keys.
 #[test]
-fn req_dsl_015_registry_builtin_holds_exactly_the_two_frozen_ids() {
-    assert_eq!(RESTART_GAME_ID, "native.turn.restart_game");
-    assert_eq!(CONTROL_PLAYER_ID, "native.turn.control_player");
+fn req_dsl_015_registry_builtin_holds_frozen_ids() {
     let r = NativeRegistry::builtin();
-    assert_eq!(r.len(), 2);
     assert_eq!(
         r.keys().cloned().collect::<Vec<_>>(),
         vec![
+            key("native.action.behold", 1),
+            key("native.action.clash", 1),
+            key("native.action.heal", 1),
+            key("native.action.learn", 1),
+            key("native.action.time_travel", 1),
+            key("native.damage.remove_all", 1),
+            key("native.mana.add", 1),
+            key("native.permanent.unattach", 1),
             key("native.turn.control_player", 1),
-            key("native.turn.restart_game", 1)
+            key("native.turn.end_combat", 1),
+            key("native.turn.end_turn", 1),
+            key("native.turn.extra_phase", 1),
+            key("native.turn.extra_step", 1),
+            key("native.turn.extra_turn", 1),
+            key("native.turn.restart_game", 1),
+            key("native.turn.skip", 1),
         ]
     );
     for id in [RESTART_GAME_ID, CONTROL_PLAYER_ID] {
@@ -310,8 +320,8 @@ fn req_dsl_015_registry_builtin_holds_exactly_the_two_frozen_ids() {
     let mut copy = NativeRegistry::builtin();
     copy.register(spec_of("native.extra", 1, empty_decl()))
         .expect("registers");
-    assert_eq!(NativeRegistry::builtin().len(), 2);
-    assert_eq!(copy.len(), 3);
+    assert_eq!(NativeRegistry::builtin().len(), r.len());
+    assert_eq!(copy.len(), r.len() + 1);
 }
 
 // ---------------------------------------------------------------------------------------------

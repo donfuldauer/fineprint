@@ -140,6 +140,41 @@ impl World {
             let Some(controller) = card.controller else {
                 continue;
             };
+            if self
+                .permanents
+                .get(id)
+                .is_some_and(|p| p.designation("Suspected").is_some())
+            {
+                for (kind, key) in [
+                    (RuleKind::Evasion, "attackers"),
+                    (RuleKind::BlockRestriction, "blockers"),
+                ] {
+                    let mut modification = fineprint_dsl::ability::RuleModification::new(kind);
+                    modification
+                        .params
+                        .insert(key.into(), serde_json::json!({"ref":"SELF"}));
+                    if kind == RuleKind::Evasion {
+                        modification.params.insert("minBlockers".into(), 2.into());
+                    }
+                    let effect = RuleEffect {
+                        source: Some(id),
+                        controller,
+                        timestamp: self
+                            .game
+                            .timestamps()
+                            .object_timestamp(id)
+                            .unwrap_or_else(|| Timestamp::new(id.get())),
+                        origin: EffectOrigin::Static { granted_at: None },
+                        players: PlayerAffected::Fixed(
+                            self.game.turn_order().iter().copied().collect(),
+                        ),
+                        modification,
+                    };
+                    effects
+                        .register_rule(EffectId::new(effects.len() as u64), effect)
+                        .map_err(|e| failure(format!("{e:?}")))?;
+                }
+            }
             for ability in &card.characteristics.abilities {
                 let base = ability.base();
                 if base
@@ -295,6 +330,71 @@ impl World {
                 .map_err(|e| failure(e.to_string()))?;
             match part {
                 StaticEffect::Rule(r) => {
+                    // CR 701.35a and 701.43a. Resolve the set once, while targets
+                    // and bound variables are still present.
+                    let key = match r.kind {
+                        RuleKind::Prohibition
+                            if r.params.get("action").and_then(|a| a.as_str())
+                                == Some("ACTIVATE") =>
+                        {
+                            Some("sources")
+                        }
+                        RuleKind::AttackRestriction => Some("attackers"),
+                        RuleKind::BlockRestriction => Some("blockers"),
+                        RuleKind::UntapRule
+                            if r.params.get("untaps") == Some(&false.into())
+                                && matches!(hook,crate::effects::ExpiryHook::BeginningOfStep{step:fineprint_dsl::ability::StepId::Upkeep,player} if player==ctx.controller) =>
+                        {
+                            Some("objects")
+                        }
+                        _ => None,
+                    };
+                    if let Some(key) = key
+                        && let Some(raw) = r.params.get(key)
+                    {
+                        let selector = serde_json::from_value(raw.clone())
+                            .map_err(|e| failure(e.to_string()))?;
+                        for id in select_objects(self, ctx, &selector)
+                            .map_err(|e| failure(e.to_string()))?
+                            .items
+                        {
+                            if key == "objects" {
+                                if self.permanents.get(id).is_some() {
+                                    self.permanents
+                                        .set_designation(
+                                            id,
+                                            &format!("exertedBy:{}", ctx.controller.get()),
+                                            crate::state::DesignationValue::Flag,
+                                        )
+                                        .map_err(|e| failure(format!("{e:?}")))?;
+                                }
+                                continue;
+                            }
+                            let mut modification = r.clone();
+                            modification.params.insert(
+                                if key == "sources" {
+                                    "object".into()
+                                } else {
+                                    format!("bound:{key}")
+                                },
+                                id.get().into(),
+                            );
+                            self.play.hooks.rules.push((
+                                RuleEffect {
+                                    controller: ctx.controller,
+                                    source: ctx.source,
+                                    timestamp,
+                                    origin: EffectOrigin::Resolved,
+                                    players: PlayerAffected::Fixed(
+                                        self.game.turn_order().iter().copied().collect(),
+                                    ),
+                                    modification,
+                                },
+                                hook.clone(),
+                            ));
+                        }
+                        continue;
+                    }
                     let mut modification = r.clone();
                     for (key, value) in &r.params {
                         if let Ok(ObjectSelectorAST::Ref(ReferenceAST::Target { slot })) =
@@ -328,7 +428,7 @@ impl World {
                     let Affected::Selector(selector) = &c.affected else {
                         return Err(failure("resolved effect requires selector".into()));
                     };
-                    let ids = select_objects(self, ctx, selector)
+                    let ids: BTreeSet<_> = select_objects(self, ctx, selector)
                         .map_err(|e| failure(e.to_string()))?
                         .items
                         .into_iter()
@@ -345,30 +445,32 @@ impl World {
                             ));
                         }
                     }
-                    let modification = crate::layers::statics::compile(
+                    for modification in crate::layers::statics::compile_parts(
                         &Board::of(self).static_inputs(),
                         ctx,
                         &Default::default(),
                         &frozen,
                     )
-                    .map_err(failure)?;
-                    let id = self
-                        .game
-                        .register_effect(
-                            crate::layers::ContinuousEffect {
-                                controller: ctx.controller,
-                                source: ctx.source,
-                                timestamp,
-                                origin: EffectOrigin::Resolved,
-                                layer: c.layer,
-                                is_cda: false,
-                                affected: crate::layers::Affected::Objects(ids),
-                                modification,
-                            },
-                            None,
-                        )
-                        .map_err(|e| failure(e.to_string()))?;
-                    self.play.hooks.continuous.push((id, hook.clone()));
+                    .map_err(failure)?
+                    {
+                        let id = self
+                            .game
+                            .register_effect(
+                                crate::layers::ContinuousEffect {
+                                    controller: ctx.controller,
+                                    source: ctx.source,
+                                    timestamp,
+                                    origin: EffectOrigin::Resolved,
+                                    layer: c.layer,
+                                    is_cda: false,
+                                    affected: crate::layers::Affected::Objects(ids.clone()),
+                                    modification,
+                                },
+                                None,
+                            )
+                            .map_err(|e| failure(e.to_string()))?;
+                        self.play.hooks.continuous.push((id, hook.clone()));
+                    }
                 }
                 StaticEffect::Player(_) => {
                     return Err(failure("unsupported resolved player effect".into()));

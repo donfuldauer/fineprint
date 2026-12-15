@@ -431,3 +431,124 @@ fn req_api_002_damage_trigger_binding() {
         assert_eq!(w.player_stat(P2, &PlayerStat::Life), Some(17));
     });
 }
+
+/// REQ-DSL-014, REQ-DSL-015. Exercise real expansion, registration, and live state.
+#[test]
+fn req_dsl_014_action_heal_exert_detain() {
+    use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
+    let (mut w, source) = world(3, 0);
+    own_turn(&mut w);
+    w.events.markers_mut().set_damage(source, 3);
+    with_choices(w, move |w, c| {
+        let mut ctx = crate::interp::EvalContext::new(P1);
+        ctx.source = Some(source);
+        for name in ["HEAL", "EXERT", "EXERT", "DETAIN"] {
+            let mut k = KeywordInstanceAST::new(AbilityBase::new("a"), name);
+            k.params =
+                Some(serde_json::from_value(json!({"objects":{"ref":"SELF"}})).expect("selector"));
+            for i in crate::keywords::expand_action(&k).expect("expand") {
+                w.instruction(c, &ctx, &i).expect("action");
+            }
+        }
+        assert_eq!(w.events.markers().damage(source), 0);
+        assert_eq!(w.play.hooks.rules.len(), 3);
+        assert_eq!(
+            w.play.hooks.rules[2].0.modification.params["object"],
+            source.get()
+        );
+        assert!(w.untap_options(P1).forced.is_empty());
+        w.untap(P2, &[], c).expect("other untap");
+        assert!(w.untap_options(P1).forced.is_empty());
+        w.untap(P1, &[], c).expect("actual untap");
+        assert_eq!(w.untap_options(P1).forced, vec![source]);
+    });
+}
+
+/// REQ-DSL-015. Firebending mana is retained only within combat.
+#[test]
+fn req_dsl_015_action_mana() {
+    let (mut w, source) = world(2, 0);
+    own_turn(&mut w);
+    w.begin_phase(Phase::Combat).expect("phase");
+    with_choices(w, move |w, c| {
+        let mut ctx = crate::interp::EvalContext::new(P1);
+        ctx.source = Some(source);
+        for params in [
+            json!({"mana":"{R}","amount":2,"keepUntil":"END_OF_COMBAT"}),
+            json!({"mana":"{G}"}),
+        ] {
+            let i: Instruction = serde_json::from_value(
+                json!({"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,"params":params}),
+            )
+            .expect("native");
+            w.instruction(c, &ctx, &i).expect("add");
+        }
+        assert_eq!(w.mana_pool(P1).len(), 3);
+        w.empty_mana_pools().expect("step");
+        assert_eq!(w.mana_pool(P1).len(), 2);
+        w.begin_step(Step::EndOfCombat).expect("end");
+        w.empty_mana_pools().expect("empty");
+        assert_eq!(w.mana_pool(P1).len(), 0);
+    });
+}
+
+/// REQ-DSL-014, REQ-DSL-015. Resume after each player's answer. A tie
+/// records no win and both players may move their card independently.
+#[test]
+fn req_dsl_014_action_clash_learn_time_travel() {
+    use crate::choice::{ChoiceSession, Status};
+    use crate::events::CounterTarget;
+    let (mut w, source) = world(3, 1);
+    own_turn(&mut w);
+    let discarded = w.zones.contents(ZoneId::Hand(P1))[0];
+    let a = w.library(P1);
+    let b = w.library(P2);
+    w.execute_one(GameEvent::AddCounters {
+        target: CounterTarget::Object(source),
+        kind: "time".into(),
+        amount: 1,
+    })
+    .expect("counter");
+    let mut session = ChoiceSession::start(w, move |w: &mut World, c: &mut ChoiceContext<'_>| {
+        let mut ctx = crate::interp::EvalContext::new(P1);
+        ctx.source = Some(source);
+        for id in [
+            "native.action.clash",
+            "native.action.learn",
+            "native.action.time_travel",
+        ] {
+            let i = Instruction::NativeEffect(fineprint_dsl::effect::NativeEffectAST::new(id, 1));
+            w.instruction(c, &ctx, &i)?;
+        }
+        Ok::<(), Interrupt>(())
+    })
+    .expect("session");
+    let select = |id| ChoiceResponse::SubmitObjectSelection { objects: vec![id] };
+    for (player, answer) in [
+        (P1, ChoiceResponse::Yes),
+        (P2, ChoiceResponse::No),
+        (P1, select(discarded)),
+        (P1, select(source)),
+        (P1, ChoiceResponse::Yes),
+    ] {
+        let request = session.pending().expect("pending");
+        assert_eq!(request.chooser, player);
+        session.submit(request.request_id, answer).expect("answer");
+    }
+    let Status::Done { state, .. } = session.status() else {
+        panic!("unexpected further choice")
+    };
+    assert_eq!(state.library(P1), vec![a[2], a[0]]);
+    assert_eq!(state.library(P2), b);
+    assert_eq!(state.zones.contents(ZoneId::Graveyard(P1)).len(), 1);
+    assert_eq!(state.zones.contents(ZoneId::Hand(P1)).len(), 1);
+    assert_eq!(state.events.markers().counter(source, "time"), 2);
+    assert_eq!(
+        state
+            .memories
+            .get(source)
+            .expect("record")
+            .choice("action.clash.won"),
+        Some(&crate::memory::ChoiceValue::Number(0))
+    );
+}

@@ -17,7 +17,7 @@ use fineprint_dsl::effect::{DurationAST, Instruction, TapAction};
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Hooks {
-    current: Option<EvalContext>,
+    pub(super) current: Option<EvalContext>,
     pub(super) token_id: Option<String>,
     shields: Vec<(EffectId, ExpiryHook)>,
     pub(super) continuous: Vec<(EffectId, ExpiryHook)>,
