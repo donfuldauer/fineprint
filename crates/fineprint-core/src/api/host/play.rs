@@ -819,7 +819,7 @@ impl ActionHost for World {
         TimingContext {
             player,
             active_player: self.game.turn().active_player().map(|active| {
-                if crate::format::thg::partner(&self.game, active) == Some(player) {
+                if crate::format::thg::allied(&self.game, active, player) {
                     player
                 } else {
                     active

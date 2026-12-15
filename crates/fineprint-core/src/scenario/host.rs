@@ -1101,7 +1101,9 @@ impl StateHost {
                 }
             }
         }
-        if live.as_ref().is_some_and(crate::format::thg::enabled) {
+        if live.as_ref().is_some_and(|f| f.format_id == "archenemy") {
+            crate::format::thg::install_archenemy(&mut game);
+        } else if live.as_ref().is_some_and(crate::format::thg::enabled) {
             crate::format::thg::install(&mut game);
         }
         let pid = |name: &str| -> Result<PlayerId, String> {

@@ -35,7 +35,7 @@ impl World {
 
 impl InterpEnv for World {
     fn opponents(&self, first: PlayerId, second: PlayerId) -> bool {
-        first != second && crate::format::thg::partner(&self.game, first) != Some(second)
+        !crate::format::thg::allied(&self.game, first, second)
     }
     fn players(&self) -> Vec<PlayerId> {
         self.interp_env()

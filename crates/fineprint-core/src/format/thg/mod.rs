@@ -46,7 +46,36 @@ pub(crate) fn partner(game: &GameState, p: PlayerId) -> Option<PlayerId> {
     (game.player(mate)?.designation(FLAG) == Some(&DesignationValue::Flag)).then_some(mate)
 }
 
+pub(crate) fn install_archenemy(game: &mut GameState) {
+    for (n, id) in game.turn_order().to_vec().into_iter().enumerate() {
+        if let Some(mut player) = game.player_mut(id) {
+            player.set_designation(
+                if n == 0 { "archenemy" } else { "archenemyTeam" },
+                DesignationValue::Flag,
+            );
+        }
+    }
+}
+fn coalition(game: &GameState, p: PlayerId) -> bool {
+    game.player(p)
+        .is_some_and(|seat| seat.designation("archenemyTeam") == Some(&DesignationValue::Flag))
+}
+fn surviving(game: &GameState, p: PlayerId) -> bool {
+    game.player(p)
+        .is_some_and(|seat| seat.designation(crate::sba::LOST_THE_GAME).is_none())
+}
+pub(crate) fn allied(game: &GameState, p: PlayerId, q: PlayerId) -> bool {
+    p == q || partner(game, p) == Some(q) || (coalition(game, p) && coalition(game, q))
+}
 pub(crate) fn primary(game: &GameState, p: PlayerId) -> PlayerId {
+    if coalition(game, p) {
+        return game
+            .turn_order()
+            .iter()
+            .copied()
+            .find(|&q| coalition(game, q) && surviving(game, q))
+            .unwrap_or(p);
+    }
     if partner(game, p).is_some()
         && let Some(i) = game.turn_order().iter().position(|&s| s == p)
     {
@@ -56,5 +85,36 @@ pub(crate) fn primary(game: &GameState, p: PlayerId) -> PlayerId {
     }
 }
 pub(crate) fn members(game: &GameState, p: PlayerId) -> impl Iterator<Item = PlayerId> + use<> {
-    std::iter::once(p).chain(partner(game, p))
+    let others = if coalition(game, p) {
+        game.turn_order()
+            .iter()
+            .copied()
+            .filter(|&q| q != p && coalition(game, q) && surviving(game, q))
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    std::iter::once(p).chain(partner(game, p)).chain(others)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn req_turn_002_coalition_keeps_individual_life() {
+        let mut game = GameState::new(9, 5, 20).unwrap();
+        install_archenemy(&mut game);
+        let seats = game.turn_order().to_vec();
+        assert_eq!(members(&game, seats[0]).count(), 1);
+        assert_eq!(members(&game, seats[1]).collect::<Vec<_>>(), seats[1..]);
+        assert!(!allied(&game, seats[0], seats[1]));
+        assert!(allied(&game, seats[3], seats[1]));
+        game.player_mut(seats[1]).unwrap().set_life(7);
+        assert_eq!(game.player(seats[2]).unwrap().life(), 20);
+        game.player_mut(seats[1])
+            .unwrap()
+            .set_designation(crate::sba::LOST_THE_GAME, DesignationValue::Flag);
+        assert_eq!(primary(&game, seats[4]), seats[2]);
+        assert_eq!(members(&game, seats[2]).collect::<Vec<_>>(), seats[2..]);
+    }
 }

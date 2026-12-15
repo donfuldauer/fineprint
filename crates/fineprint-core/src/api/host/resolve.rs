@@ -785,7 +785,7 @@ impl CastState for World {
         &self.play.rules
     }
     fn are_opponents(&self, a: PlayerId, b: PlayerId) -> bool {
-        a != b && crate::format::thg::partner(&self.game, a) != Some(b)
+        !crate::format::thg::allied(&self.game, a, b)
     }
     fn target_controller(&self, t: ChoiceTarget) -> PlayerId {
         match t {

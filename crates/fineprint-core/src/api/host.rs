@@ -375,7 +375,7 @@ impl World {
     /// Ends the game outside a run: `loser` loses (CR 104.3a for a concession; a timeout under
     /// the game-loss policy alike) and, in a game of two, the other player wins at once.
     pub(super) fn end_by_loss(&mut self, loser: PlayerId, reason: GameOverReason) {
-        for loser in crate::format::thg::members(&self.game, loser) {
+        for loser in std::iter::once(loser).chain(crate::format::thg::partner(&self.game, loser)) {
             if let Some(mut p) = self.game.player_mut(loser) {
                 p.set_designation(LOST_THE_GAME, crate::state::DesignationValue::Flag);
             }

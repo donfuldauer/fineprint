@@ -361,7 +361,9 @@ impl Session {
             origin.format.starting_life
         };
         let mut game = GameState::new(origin.seed, origin.decks.len(), life).map_err(internal)?;
-        if crate::format::thg::enabled(&origin.format) {
+        if origin.format.format_id == "archenemy" {
+            crate::format::thg::install_archenemy(&mut game);
+        } else if crate::format::thg::enabled(&origin.format) {
             crate::format::thg::install(&mut game);
         }
         let players = game.turn_order().to_vec();

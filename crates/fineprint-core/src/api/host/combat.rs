@@ -406,7 +406,7 @@ impl World {
             .take(order.len().saturating_sub(1))
             .copied()
             .filter(|&p| {
-                crate::format::thg::partner(&self.game, active) != Some(p)
+                !crate::format::thg::allied(&self.game, active, p)
                     && self.influence(active, p)
                     && self
                         .play

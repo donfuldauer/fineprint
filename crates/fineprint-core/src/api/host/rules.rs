@@ -19,11 +19,13 @@ impl World {
             std::cmp::Ordering::Equal => return false,
         };
         self.live_rules().is_ok_and(|rules| {
-            crate::format::thg::members(&self.game, p).any(|seat| {
-                rules
-                    .applying(RuleKind::LifeRule, seat)
-                    .any(|e| e.action() == Some(action))
-            })
+            std::iter::once(p)
+                .chain(crate::format::thg::partner(&self.game, p))
+                .any(|seat| {
+                    rules
+                        .applying(RuleKind::LifeRule, seat)
+                        .any(|e| e.action() == Some(action))
+                })
         })
     }
 
