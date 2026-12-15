@@ -658,14 +658,101 @@ jobs:
             target
           key: ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-bench-${{ hashFiles('Cargo.lock') }}
 
+  golden-corpus:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - name: Record shared synthetic games and regression scripts once
+        run: cargo run --locked -p xtask -- golden corpus --out target/golden
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: golden-corpus
+          path: target/golden/
+          if-no-files-found: error
+          retention-days: 1
+
+  golden-native:
+    name: golden-native (${{ matrix.os }})
+    needs: golden-corpus
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: golden-corpus
+          path: target/golden/
+      - uses: actions/setup-dotnet@v4.3.1
+        with:
+          dotnet-version: 10.0.x
+      - name: Check every checkpoint in Rust, C and .NET
+        shell: bash
+        run: |
+          cargo run --locked -p xtask -- golden check --cards target/golden/cards target/golden
+          cargo build --locked -p fineprint-ffi
+          cmake -S tests/golden -B target/golden-driver
+          cmake --build target/golden-driver --config Release
+          dotnet build tests/golden/Golden.csproj -c Release -o target/golden-dotnet
+          caller=target/golden-driver/check-golden
+          case "$RUNNER_OS" in
+            Windows) lib=fineprint_ffi.dll; caller=target/golden-driver/Release/check-golden.exe ;;
+            Linux) lib=libfineprint_ffi.so ;;
+            macOS) lib=libfineprint_ffi.dylib ;;
+          esac
+          cp "target/debug/$lib" target/golden-dotnet/
+          python tests/golden/check.py target/golden "$caller" target/golden-dotnet/Golden.dll
+
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: golden-proof-${{ matrix.os }}
+          path: target/golden/manifest.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  golden:
+    name: golden
+    needs: [changes, golden-corpus, golden-native, wasm]
+    if: always() && needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all replay jobs to succeed
+        env:
+          CORPUS: ${{ needs.golden-corpus.result }}
+          NATIVE: ${{ needs.golden-native.result }}
+          WASM: ${{ needs.wasm.result }}
+        run: test "$CORPUS/$NATIVE/$WASM" = success/success/success
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          pattern: golden-proof-*
+          path: results
+      - name: Require a matching manifest from every native platform and WASM
+        run: |
+          for runner in ubuntu-latest windows-latest macos-latest; do
+            cmp results/golden-proof-wasm/manifest.json "results/golden-proof-$runner/manifest.json"
+          done
+
   wasm:
     name: wasm (Node.js, Chromium, Firefox, WebKit)
-    needs: changes
+    needs: [changes, golden-corpus]
+    if: always() && needs.changes.result == 'success' && (needs.changes.outputs.code != 'true' || needs.golden-corpus.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4.2.2
         if: needs.changes.outputs.code == 'true'
+      - uses: actions/download-artifact@v4.3.0
+        if: needs.changes.outputs.code == 'true'
+        with:
+          name: golden-corpus
+          path: target/golden/
       - name: Install WASM toolchain and browser engines
         if: needs.changes.outputs.code == 'true'
         working-directory: bindings/wasm-js
@@ -679,10 +766,20 @@ jobs:
         working-directory: bindings/wasm-js
         run: |
           npm run build
+          cp ../../tests/golden/check.mjs check-golden.mjs
+          node check-golden.mjs ../../target/golden
           npm run golden
           npm test
           npm run test:browser
           npm pack --dry-run
+      - uses: actions/upload-artifact@v4.6.2
+        if: needs.changes.outputs.code == 'true'
+        with:
+          name: golden-proof-wasm
+          path: target/golden/manifest.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
 
   dotnet:
     name: dotnet (${{ matrix.rid }})
@@ -865,7 +962,7 @@ jobs:
     # run opens or comments on the `ci:main-broken` issue, and a passing run closes it, so a
     # Windows- or macOS-only break that the pull-request tier did not run is fixed first
     # (docs/DECISIONS.md "CI — PR tiers").
-    needs: [changes, c-abi, fmt, clippy, test, pzl, guards, req-coverage, differential, bench, wasm, web-demo, dotnet, dotnet-pack, dotnet-install, dotnet-demo, cli-demo, c-demo]
+    needs: [changes, c-abi, fmt, clippy, test, pzl, guards, req-coverage, differential, bench, golden-corpus, golden-native, golden, wasm, web-demo, dotnet, dotnet-pack, dotnet-install, dotnet-demo, cli-demo, c-demo]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
