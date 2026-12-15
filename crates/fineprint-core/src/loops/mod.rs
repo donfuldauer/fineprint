@@ -86,11 +86,11 @@
 //! **Scope.** Only games without the limited range of influence option (including two-player
 //! games) are handled: a mandatory loop is a draw for the game (CR 104.4b, CR 733.4). The
 //! limited-range variant (CR 104.4f: a draw only for the players involved and those within
-//! their range of influence) is NOT handled (M1 is 1v1). The shortcut module is standalone:
-//! the host checks that proposed choices are legal and performs the agreed steps. Out of scope:
-//! wiring the detector and the shortcut protocol into `crate::turn::run_heartbeat`, the
-//! game-result draw itself (CR 104.1) and the `EngineFaultEvent` emission (a follow-up wiring
-//! issue).
+//! their range of influence) is NOT handled (M1 is 1v1).
+//! The heartbeat asks the host for a projection before each settlement iteration.
+//! Its detector is local to the choice protocol run, so suspension and replay
+//! reconstruct the same observation window. The API host publishes a fault on
+//! budget exhaustion, while a mandatory loop ends the game as a draw.
 //!
 //! **Determinism.** SHA-256 digests through `fineprint_base`, ordered containers only, no
 //! floats, clock, globals or I/O; a bad component name is an error, never a panic

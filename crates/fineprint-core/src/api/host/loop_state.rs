@@ -194,3 +194,41 @@ impl World {
         out
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::loops::{LoopConfig, LoopDetector, LoopVerdict, STEP_BUDGET_EXCEEDED};
+
+    #[test]
+    fn req_loop_001_budget_pause_preserves_position_and_publishes_fault() {
+        let (mut w, land) = super::super::host_tests::world(3, 1);
+        let mut d = LoopDetector::new(LoopConfig::new(1).unwrap());
+        assert_eq!(
+            d.observe(&w.game, &w.loop_position()).unwrap(),
+            LoopVerdict::Continue
+        );
+        w.permanents.set_tapped(land, false).unwrap();
+        let before = w.loop_position();
+        let verdict = d.observe(&w.game, &before).unwrap();
+        w.loop_halt(verdict);
+        assert_eq!(w.loop_position(), before);
+        assert!(w.game_over.is_none() && w.play.loop_paused);
+        assert!(
+            matches!(w.play.domain.last(),Some((_,Domain::EngineFault {kind,..})) if kind == STEP_BUDGET_EXCEEDED)
+        );
+    }
+
+    #[test]
+    fn req_loop_001_repeat_draw_has_neither_winners_nor_losers() {
+        let (mut w, _) = super::super::host_tests::world(2, 0);
+        let mut d = LoopDetector::default();
+        let position = w.loop_position();
+        d.observe(&w.game, &position).unwrap();
+        w.loop_halt(d.observe(&w.game, &position).unwrap());
+        let end = w.game_over.unwrap();
+        assert_eq!(end.reason, GameOverReason::Draw);
+        assert!(end.winners.is_empty() && end.losers.is_empty());
+        assert!(!w.play.loop_paused);
+    }
+}

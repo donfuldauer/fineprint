@@ -640,6 +640,11 @@ impl EffectHost for World {
             &[],
         )
         .map_err(|e| failure(format!("payment: {e:?}")))?;
-        optional_payment(self, choices, p, source, &cost)
+        // CR 733.6. The optional payment is an alternative to the loop,
+        // even when it is affordable. Restore the scope on suspension too.
+        let outer = std::mem::replace(&mut choices.paying_unless, true);
+        let result = optional_payment(self, choices, p, source, &cost);
+        choices.paying_unless = outer;
+        result
     }
 }

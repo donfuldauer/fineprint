@@ -77,6 +77,7 @@ pub struct ChoiceContext<'a> {
     auto_default: bool,
     pub(crate) loops: Option<crate::loops::LoopDetector>,
     pub(crate) shortcut_passes: u64,
+    pub(crate) paying_unless: bool,
     pub(crate) loop_halted: bool,
     pub(crate) plan: Option<crate::turn::TurnScheduler>,
 }
@@ -94,6 +95,7 @@ impl<'a> ChoiceContext<'a> {
             auto_default: false,
             loops: None,
             shortcut_passes: 0,
+            paying_unless: false,
             loop_halted: false,
             plan: None,
         }
@@ -157,6 +159,7 @@ impl ChoiceContext<'_> {
         request: PendingChoiceRequest,
         unless: bool,
     ) -> Result<ChoiceResponse, Interrupt> {
+        let forced = matches!(&request.options, ChoiceOptions::Enumerated(options) if options.len()==1 && request.min==1 && request.max==1);
         let answer = self.ask_inner(request)?;
         if let Some(detector) = self.loops.as_mut() {
             use crate::loops::AnswerRelation::*;
@@ -166,6 +169,9 @@ impl ChoiceContext<'_> {
                 ChoiceResponse::PassPriority => CalledForByLoop,
                 ChoiceResponse::No if unless => CalledForByLoop,
                 ChoiceResponse::Yes if unless => UnlessAlternative,
+                ChoiceResponse::DeclineOptionalPayment if self.paying_unless => CalledForByLoop,
+                ChoiceResponse::PayCosts { .. } if self.paying_unless => UnlessAlternative,
+                _ if forced => CalledForByLoop,
                 _ => Unrelated,
             };
             detector.record_continuation(relation);
