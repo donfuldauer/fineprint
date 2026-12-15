@@ -534,7 +534,7 @@ fn req_cast_003_slot_count_mismatch_is_error() {
 #[test]
 fn req_cast_003_may_choose_answer_order_kept_without_division() {
     let host = Host::new(
-        view(StackObjectKind::Spell, vec![vec![to(10), to(20)]]),
+        view(StackObjectKind::Spell, vec![vec![to(10), to(20), to(40)]]),
         vec![spec(1, 3, vec![to(10), to(20), to(30)])],
     );
     let (_, out) = copy_done(
