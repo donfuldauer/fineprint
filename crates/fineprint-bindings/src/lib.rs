@@ -11,7 +11,7 @@
 mod choice;
 
 use fineprint_base::ids::{ObjectId, PlayerId};
-use fineprint_bot::RandomLegal;
+use fineprint_bot::{DemoBot, RandomLegal};
 use fineprint_core::{
     api::{
         ApiError, CardDatabaseArtifact, GameOver, IRulesEngine, MatchConfig, MatchSessionId,
@@ -163,11 +163,27 @@ fn solution(s: &fineprint_core::mana::AutoTapSolution) -> Value {
     })
 }
 
+enum Bot {
+    Random(RandomLegal),
+    Demo(DemoBot),
+}
+
+impl Bot {
+    fn new(seed: u64, demo: bool) -> Self {
+        if demo {
+            // The demo sweep uses the bitwise complement of the match seed.
+            Self::Demo(DemoBot::new(!seed))
+        } else {
+            Self::Random(RandomLegal::new(seed))
+        }
+    }
+}
+
 /// An isolated binding instance. Its methods run synchronously. Session ids have
 /// meaning only within the instance that produced them.
 pub struct Engine {
     inner: ReplayRecorder<RulesEngine>,
-    bots: BTreeMap<MatchSessionId, (u64, RandomLegal)>,
+    bots: BTreeMap<MatchSessionId, (u64, Bot)>,
 }
 
 impl Default for Engine {
@@ -237,7 +253,7 @@ impl Engine {
         )
     }
 
-    fn bot_step(&mut self, id: MatchSessionId, seed: u64) -> Result<Value, String> {
+    fn bot_step(&mut self, id: MatchSessionId, seed: u64, demo: bool) -> Result<Value, String> {
         let q = self
             .inner
             .get_pending_choice(id)
@@ -246,12 +262,16 @@ impl Engine {
         let state = self
             .bots
             .entry(id)
-            .or_insert_with(|| (seed, RandomLegal::new(seed)));
-        if state.0 != seed {
-            *state = (seed, RandomLegal::new(seed));
+            .or_insert_with(|| (seed, Bot::new(seed, demo)));
+        if state.0 != seed || matches!(state.1, Bot::Demo(_)) != demo {
+            *state = (seed, Bot::new(seed, demo));
         }
         for _ in 0..512 {
-            let response = state.1.answer(&q).ok_or("no legal answer")?;
+            let response = match &mut state.1 {
+                Bot::Random(bot) => bot.answer(&q),
+                Bot::Demo(bot) => bot.answer(&q),
+            }
+            .ok_or("no legal answer")?;
             let a = PlayerAction::Respond {
                 request_id: q.request_id,
                 response,
@@ -388,7 +408,8 @@ impl Engine {
                 .set_player_yields(session(s)?, player(p)?, decode(y.clone())?)
                 .map(|_| Value::Null)
                 .map_err(err),
-            ("botStep", [s, seed]) => self.bot_step(session(s)?, decode(seed.clone())?),
+            ("botStep", [s, seed]) => self.bot_step(session(s)?, decode(seed.clone())?, false),
+            ("demoBotStep", [s, seed]) => self.bot_step(session(s)?, decode(seed.clone())?, true),
             ("inspectObject", [s, o] | [s, o, _]) => {
                 let object = o
                     .as_u64()
