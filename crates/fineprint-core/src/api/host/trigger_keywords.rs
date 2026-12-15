@@ -520,7 +520,7 @@ mod tests {
                 &mut w,
                 id,
                 key,
-                json!({"cost":{"cost":"PAY_MANA","mana":"{1}"}}),
+                json!({"cost":[{"cost":"PAY_MANA","mana":"{1}"}]}),
             );
             let mut h = crate::memory::SpellHistory::default();
             crate::keywords::record_spell_history(&mut h, Some(key), &[]);
@@ -739,14 +739,9 @@ mod tests {
             f.card_types = vec!["Creature".into()];
             f.subtypes = vec!["Assassin".into()];
         }
-        for key in ["PROWL", "FREERUNNING"] {
-            grant(
-                &mut w,
-                spell,
-                key,
-                json!({"cost":{"cost":"PAY_MANA","mana":"{1}"}}),
-            );
-        }
+        let cost = json!({"cost":"PAY_MANA","mana":"{1}"});
+        grant(&mut w, spell, "PROWL", json!({"cost":cost}));
+        grant(&mut w, spell, "FREERUNNING", json!({"cost":[cost]}));
         damage(&mut w, id, DamageTarget::Player(P2), false);
         assert!(w.cost_rules(spell, 0).is_empty());
         damage(&mut w, id, DamageTarget::Player(P2), true);
