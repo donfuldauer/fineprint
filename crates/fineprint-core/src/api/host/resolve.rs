@@ -656,6 +656,66 @@ impl ResolveState for World {
         if choices.resolution_ended() {
             return Ok(());
         }
+        if let EntryKind::Triggered(t) = &e.kind
+            && let Some(crate::triggers::EventField::Object(id)) =
+                t.bindings.get("$discardedToExile")
+            && matches!(
+                e.instructions.as_slice(),
+                [Instruction::May { .. }, Instruction::If { .. }]
+            )
+        {
+            // CR 702.35a-b. A declined or failed proposal leaves the original
+            // object in exile until the second instruction moves it.
+            use crate::choice::*;
+            if !self
+                .zones
+                .object(*id)
+                .is_some_and(|r| r.zone == ZoneId::Exile)
+            {
+                return Ok(());
+            }
+            if index == 0 {
+                let request = PendingChoiceRequest {
+                    request_id: choices.next_request_id(),
+                    chooser: e.controller,
+                    choice_type: ChoiceType::ChooseOptionalTrigger,
+                    reason: ChoiceReason {
+                        cr: "CR 702.35a".into(),
+                        source: Some(*id),
+                    },
+                    min: 1,
+                    max: 1,
+                    hidden: false,
+                    reveal_to: vec![],
+                    default_on_timeout: ChoiceResponse::No,
+                    options: ChoiceOptions::Validator(ValidatorContract {
+                        min: 1,
+                        max: 1,
+                        rule: ValidatorRule::Payload,
+                    }),
+                    payload: ChoicePayload::ChooseOptionalTrigger {
+                        description: "Cast for madness cost".into(),
+                    },
+                };
+                let answer = choices.ask(request.clone())?;
+                request.validate(&answer).map_err(failure)?;
+                if answer == ChoiceResponse::Yes {
+                    self.perform(
+                        e.controller,
+                        &ChoiceResponse::InitiateCast {
+                            object: *id,
+                            face_index: 0,
+                            cast_mode: "MADNESS".into(),
+                        },
+                        choices,
+                    )?;
+                    self.play.reversed = false;
+                }
+            } else {
+                self.move_card(*id, ZoneKind::Graveyard, None, ZoneChangeCause::Other)?;
+            }
+            return Ok(());
+        }
         let mut ctx = context(e.controller, e.source.unwrap_or(e.id));
         if let Some(crate::memory::ChoiceValue::Player(player)) =
             self.memories.get(e.id).and_then(|m| m.choice("gift"))
