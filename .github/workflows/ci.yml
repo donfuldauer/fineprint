@@ -717,6 +717,22 @@ jobs:
           if-no-files-found: error
           retention-days: 2
 
+      - name: Generate a synthetic game and native Rust hash
+        if: runner.os == 'Linux'
+        run: |
+          cargo run --locked --release -p xtask -- demo-db
+          cargo run --locked --release -p fineprint-bindings --example web_parity -- target/demo > target/demo/reference.json
+      - uses: actions/upload-artifact@v4.6.2
+        if: runner.os == 'Linux'
+        with:
+          name: dotnet-synthetic-reference
+          path: |
+            target/demo/demo.fpdb
+            target/demo/decks.json
+            target/demo/reference.json
+          if-no-files-found: error
+          retention-days: 1
+
   dotnet-pack:
     runs-on: ubuntu-latest
     needs: dotnet
@@ -765,13 +781,47 @@ jobs:
           printf '%s\n' 'using FinePrint;' 'using IRulesEngine engine = new RulesEngine();' 'Console.WriteLine(engine.GetEngineInfo().RulesBaseline);' > Program.cs
           dotnet run --no-restore
 
+  dotnet-demo:
+    name: dotnet-demo (${{ matrix.os }})
+    needs: dotnet-pack
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-dotnet@v4.3.1
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: fineprint-nuget
+          path: packages/
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: dotnet-synthetic-reference
+          path: target/demo/
+      - name: Compare seeded game to Rust and interact with both seats
+        shell: bash
+        run: |
+          dotnet restore clients/dotnet-demo --source packages
+          dotnet build clients/dotnet-demo -c Release --no-restore
+          demo=clients/dotnet-demo/bin/Release/net10.0/FinePrint.Demo.dll
+          dotnet "$demo" --db target/demo/demo.fpdb --decks target/demo/decks.json --seed 42 > game.jsonl
+          for seat in 1 2; do
+            printf 'concede\n' | dotnet "$demo" --human "$seat" > "seat-$seat.txt"
+          done
+          python clients/dotnet-demo/check.py
+
   main-status:
     name: main-status
     # Pull requests skip this job. On main (push, nightly, workflow_dispatch from main) a failed
     # run opens or comments on the `ci:main-broken` issue, and a passing run closes it, so a
     # Windows- or macOS-only break that the pull-request tier did not run is fixed first
     # (docs/DECISIONS.md "CI — PR tiers").
-    needs: [changes, c-abi, fmt, clippy, test, pzl, guards, req-coverage, differential, bench, wasm, web-demo, dotnet, dotnet-pack, dotnet-install]
+    needs: [changes, c-abi, fmt, clippy, test, pzl, guards, req-coverage, differential, bench, wasm, web-demo, dotnet, dotnet-pack, dotnet-install, dotnet-demo]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
