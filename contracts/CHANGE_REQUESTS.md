@@ -854,3 +854,16 @@ attachment link adds an UNATTACHED event naming attachment and host.
 These inputs let the regression suite exercise real procedures with no scripted
 timeouts or post-setup state mutations. Existing formats retain single-heartbeat
 execution. Consumers are the scenario decoder, StateHost and xtask pzl.
+
+## CR-036 — Face status of merged components (FP-114, REQ-OBJ-002)
+
+Requested by #116. Extend the private Permanent composite representation with
+an ordered set of face-down component CardIds. Encode component orientations
+for merged permanents with hidden components by prefixing the ordered card-id
+list with the impossible collection count u64::MAX, followed by the card-id
+list and the ordered set. All other states keep their existing bytes.
+Only the top card determines the permanent's face status. Expose no hidden
+component identities to clients.
+
+Why: merging two objects currently loses the lower component's orientation.
+Consumers: merge, layer evaluation, state hashing, player view, scenario host.
