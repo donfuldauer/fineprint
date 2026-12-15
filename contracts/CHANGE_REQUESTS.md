@@ -1071,3 +1071,22 @@ procedure continues to record each share against its chosen recipient
 and rechecks legality on resolution under CR 608.2b.
 
 Existing implementors remain source compatible. No choice schema changes.
+
+## CR-054 — Interactive cost selection during payment and activation (#334)
+Requested by: #334   Kind: additive   Status: open
+
+Change: add default `PayState::pay_cost_item_with_choices(&mut self, ctx:
+&mut ChoiceContext<'_>, player: PlayerId, stack_object: ObjectId, item:
+&CostAST) -> Result<Result<ManaActivation, PayError>, Interrupt>` delegating
+to `pay_cost_item`. Add default `ActivateState::choose_reductions(&self, ctx:
+&mut ChoiceContext<'_>, req: &CastRequest, stack_object: ObjectId, proposal:
+&Proposal) -> Result<Vec<ReductionStep>, Interrupt>` delegating to
+`reduction_order`. Propagate decisions through the transaction using the
+existing choice protocol and preserve rollback of failed payments.
+
+Why: REQ-CAST-001 and REQ-DSL-007 require the paying player to choose
+eligible objects and hybrid reduction halves. Availability can change in
+the mana window, so selection needs the live state and choice context.
+
+Consumers affected: casting, activation, live host, and test hosts. Existing
+hosts inherit deterministic defaults. No new serialized fields or variants.
