@@ -826,3 +826,31 @@ The scheduler lives outside the host during a turn. Resolvers need access to the
 mutable plan, and a controlled player must remain the subject of their controller's decisions.
 Consumers include the priority heartbeat, replacement bus, match facade, native registry,
 view builders and interactive clients. No new response variant or event tag is required.
+
+## CR-033 — Persistent copy status (FP-156, REQ-SBA-001, REQ-CORE-002)
+
+Requested by #210. Add ObjectMarkers lifecycle methods for spell copies, card copies,
+prepared card copies and permanent spell copy resolution. Store status by CardId, with
+prepared exemption scoped to the exile ObjectId and prepared source ObjectId. Retire on
+ceasing. Encode the extended marker block with a reserved impossible copy-link count
+(u64::MAX) before the ordinary links and ordered status collections. Preserve the old
+encoding when no status exists. Keep SbaEnvironment copy answers for legacy fixtures
+only, subordinate to authoritative engine status.
+
+Why: residency-scoped flags lose the copy on an unrelated zone change.
+Consumers: event state, copy hosts, SBA registry, deterministic hashes.
+
+## CR-034 — Exact scenario setup and live choices (REQ-TEST-001, REQ-EVENT-001)
+
+Requested by #113–117 and #281. Additive for hosts and existing scripts.
+Allow one leading script directive with answer type SETUP and no expect. A new
+default ScenarioHost::build_with_setup rejects unsupported initial directives and
+otherwise forwards to build. StateHost supports initial transient markers, SBA
+inputs and attachment event batches. Directives never answer a player choice.
+The LIVE format resumes the game at the authored turn segment. Response payloads
+use the API response fields, with scenario aliases in ID positions. Each removed
+attachment link adds an UNATTACHED event naming attachment and host.
+
+These inputs let the regression suite exercise real procedures with no scripted
+timeouts or post-setup state mutations. Existing formats retain single-heartbeat
+execution. Consumers are the scenario decoder, StateHost and xtask pzl.

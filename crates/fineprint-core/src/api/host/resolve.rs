@@ -142,7 +142,10 @@ impl World {
             })
     }
     pub(super) fn spell_supported(&self, p: PlayerId, object: ObjectId, f: &CardFaceDSL) -> bool {
-        let face_index = u32::from(f.face_kind == fineprint_dsl::card::FaceKind::Back);
+        let face_index = u32::from(matches!(
+            f.face_kind,
+            fineprint_dsl::card::FaceKind::Back | fineprint_dsl::card::FaceKind::PrepareSpell
+        ));
         if f.subtypes.iter().any(|s| s == "Aura") {
             // Aura entry is performed by the permanent resolver. Accept only
             // an unambiguous attachment of the source to one required target.
@@ -474,6 +477,16 @@ impl ResolveState for World {
             ZoneChangeCause::Other,
         ) {
             Ok(new) => {
+                // CR 707.10f: only a successful permanent resolution converts the copy.
+                if let Some(record) = self.zones.object(new)
+                    && record.zone == crate::zones::ZoneId::Battlefield
+                {
+                    let markers = self.events.markers_mut();
+                    if mode.as_token {
+                        markers.mark_spell_copy(record.card);
+                    }
+                    markers.resolve_permanent_copy(record.card);
+                }
                 if let Some(target) = mode.attach_to {
                     let target = match target {
                         ChoiceTarget::Object(o) => crate::permanent::AttachTarget::Permanent(o),

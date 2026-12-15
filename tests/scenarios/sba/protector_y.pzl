@@ -1,0 +1,84 @@
+{
+  "pzlVersion": 1,
+  "title": "Choose a legal opponent to protect a Siege",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-SBA-001"
+  ],
+  "cr": [
+    "704.5y"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.sba_battle_v": "08ae4eae6038051a872d7a21f472b63cc02a8c6fa6d89606a1b4d33b3803e180"
+    }
+  },
+  "prngSeed": 117,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "siege",
+      "card": "test.sba_battle_v",
+      "owner": "p1",
+      "counters": {
+        "defense": 2
+      }
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 1,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "answer": {
+        "type": "SETUP",
+        "protectors": {
+          "siege": "p1"
+        }
+      }
+    },
+    {
+      "expect": {
+        "chooser": "p1",
+        "choiceType": "CHOOSE_PLAYER"
+      },
+      "answer": {
+        "type": "SUBMIT_PLAYER",
+        "player": "p2"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "siege"
+      ],
+      "order": "any"
+    },
+    {
+      "kind": "designation",
+      "target": "siege",
+      "key": "protector",
+      "equals": "p2"
+    }
+  ]
+}

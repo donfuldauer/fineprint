@@ -1,0 +1,77 @@
+{
+  "pzlVersion": 1,
+  "title": "Only a unique newest world survives",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-SBA-001"
+  ],
+  "cr": [
+    "704.5k"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.sba_world": "ceccb9d5e3a49c50ee7a37b85e6c0e564173e89025bcc4eeea4b4af004d81bb4"
+    }
+  },
+  "prngSeed": 117,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "first",
+      "card": "test.sba_world",
+      "owner": "p1",
+      "timestamp": 2
+    },
+    {
+      "id": "second",
+      "card": "test.sba_world",
+      "owner": "p2",
+      "timestamp": 1
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 1,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "first"
+      ],
+      "order": "any"
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [
+        "second"
+      ],
+      "owner": "p2"
+    }
+  ]
+}

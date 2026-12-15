@@ -1,0 +1,70 @@
+{
+  "pzlVersion": 1,
+  "title": "An attempted empty draw loses while an empty library alone does not",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-SBA-001"
+  ],
+  "cr": [
+    "704.5b"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {}
+  },
+  "prngSeed": 117,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [],
+  "stack": [],
+  "turn": {
+    "number": 1,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "answer": {
+        "type": "SETUP",
+        "emptyDraw": [
+          "p1"
+        ]
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "events",
+      "events": [
+        {
+          "type": "PLAYER_LOST",
+          "fields": {
+            "player": "p1"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "result",
+      "status": "WON",
+      "winners": [
+        "p2"
+      ],
+      "losers": [
+        "p1"
+      ]
+    }
+  ]
+}

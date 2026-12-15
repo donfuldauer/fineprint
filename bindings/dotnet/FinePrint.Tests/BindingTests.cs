@@ -30,10 +30,8 @@ public class BindingTests
         Assert.Throws<ObjectDisposedException>(() => e.SerializeState(1));
     }
 
-    [Fact]
-    public void FullMatchWithPrivateViewsAndReplay()
+    private static ulong CreateMatch(IRulesEngine e)
     {
-        using IRulesEngine e = new RulesEngine();
         var cards = new[] { "mana_land_green.json", "vanilla_green_2_2.json" }
             .Select(file => JsonSerializer.Deserialize<JsonElement>(
                 File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, file)))).ToArray();
@@ -50,7 +48,54 @@ public class BindingTests
         format["startingHandSize"] = 5;
         var deck = new Deck(accepted.Select(id => new DeckEntry(id, 4)).ToArray(), []);
         Assert.True(e.ValidateDeck(deck, format).Valid);
-        var s = e.CreateMatch(new(format, [deck, deck]), ulong.MaxValue);
+        return e.CreateMatch(new(format, [deck, deck]), ulong.MaxValue);
+    }
+
+    /// <summary>REQ-NFR-002, REQ-API-002/003/004. Drive live commands via the packaged ABI.</summary>
+    [Fact]
+    public void ForkShortcutAndSandbox()
+    {
+        using IRulesEngine e = new RulesEngine();
+        var original = CreateMatch(e);
+        var prior = e.GetCardSupportReport().ToDictionary(card => card.CardDefId, _ => 4);
+        var fork = e.ForkMatch(original, new()
+        {
+            ["determinizeFor"] = "PLAYER_1",
+            ["forkSalt"] = ulong.MaxValue,
+            ["unknownCardPrior"] = JsonSerializer.SerializeToNode(new { lists = new { PLAYER_2 = prior } })
+        });
+        Assert.NotEqual(original, fork);
+        Assert.NotNull(e.DemoBotStep(fork, ulong.MaxValue).Pending);
+
+        var s = e.ForkMatch(original);
+        var q = Assert.IsType<PendingChoice>(e.GetPendingChoice(s));
+        for (var i = 0; i < 10 && q.ChoiceType != ChoiceType.PriorityAction; i++)
+            q = Assert.IsType<PendingChoice>(e.SubmitAction(s, q.Chooser, q.Answer(q.DefaultOnTimeout)).Pending);
+        Assert.Equal(ChoiceType.PriorityAction, q.ChoiceType);
+        var proposal = new JsonObject
+        {
+            ["sequence"] = new JsonArray(new JsonObject { ["player"] = q.Chooser, ["response"] = "passPriority" })
+        };
+        var reply = Assert.IsType<PendingChoice>(e.ProposeShortcut(s, q.Chooser, proposal).Pending);
+        Assert.Equal(ChoiceType.ShortcutResponse, reply.ChoiceType);
+        Assert.NotEqual(q.Chooser, reply.Chooser);
+        var accepted = e.SubmitAction(s, reply.Chooser, reply.Answer("accept"));
+        Assert.Contains(accepted.DomainEvents, ev => ev.Type == "ShortcutAppliedEvent");
+        Assert.Contains(e.GetDomainEvents(s), ev => ev.Type == "ShortcutAppliedEvent");
+        e.ExecuteSandboxCommand(s, JsonNode.Parse("""
+            {"command":{"MutatePlayer":{"player":1,"mutations":[{"SetLife":10}]}},"runSbaAndTriggersAfter":true}
+            """)!.AsObject());
+        Assert.True(e.GetPlayerView(s).Sandboxed);
+        Assert.Equal(10, e.GetPlayerView(s).Players[0].Life);
+        Assert.False(e.GetPlayerView(original).Sandboxed);
+        Assert.Equal(2, e.GetPlayerView(original).Players[0].Life);
+    }
+
+    [Fact]
+    public void FullMatchWithPrivateViewsAndReplay()
+    {
+        using IRulesEngine e = new RulesEngine();
+        var s = CreateMatch(e);
         Assert.Equal(new ulong[] { 1, 2 }, e.GetPlayers(s));
         var q = Assert.IsType<PendingChoice>(e.GetPendingChoice(s));
         Assert.Equal(ChoiceType.MulliganDecision, q.ChoiceType);

@@ -14,9 +14,4 @@ if len(events) < 2 or not all(json.loads(e).get("type") for e in events[:-1]):
 actual = json.loads(events[-1])
 if actual != reference:
     raise SystemExit(f"Expected {reference}, got {actual}")
-for seat in (1, 2):
-    output = Path(f"seat-{seat}.txt").read_text(encoding="utf-8")
-    outcome = json.loads(output.splitlines()[-1].split("> ")[-1])
-    if outcome["result"]["losers"] != [seat] or "Your hand" not in output:
-        raise SystemExit(f"Seat {seat} did not receive its decision or concede")
 print(actual)

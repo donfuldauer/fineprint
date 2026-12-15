@@ -1,0 +1,115 @@
+{
+  "pzlVersion": 1,
+  "title": "Reattaching records the previous host",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-EVENT-001"
+  ],
+  "cr": [
+    "701.3",
+    "704.5n"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.sba_equipment": "4af8bc29311c8e9e42104f6f144c7963804c918a7cbce41d29a75287da0f407e",
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 281,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "old",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p1"
+    },
+    {
+      "id": "new",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p1"
+    },
+    {
+      "id": "gear",
+      "card": "test.sba_equipment",
+      "owner": "p1",
+      "attachedTo": "old"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 1,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "answer": {
+        "type": "SETUP",
+        "events": [
+          {
+            "attach": {
+              "attachment": "gear",
+              "target": "new"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "events",
+      "events": [
+        {
+          "type": "UNATTACHED",
+          "fields": {
+            "attachment": "gear",
+            "host": "old"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "events",
+      "events": [
+        {
+          "type": "ATTACH",
+          "fields": {
+            "attachment": "gear",
+            "target": "new"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "gear",
+        "old",
+        "new"
+      ],
+      "order": "any"
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [],
+      "owner": "p1"
+    }
+  ]
+}
