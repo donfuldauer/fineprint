@@ -17092,3 +17092,20 @@ IDs fail registry lookup, so a card cannot silently resolve a no-op.
 CR-045 tracks additional DSL forms. The registry does not infer a named
 discard, multi-vote ballot, object pile, exchange of arbitrary values or
 text box, or a search of a different zone from a less specific instruction.
+
+## #334 — Live player effects with an unlocked affected set
+
+Decision. For an explicit `lockAffectedSet: false` on a PLAYER part, the
+API host retains the selector and resolving context until expiry. Each live
+post-layer query resolves that selector and passes a fixed set to the registry.
+The default and an explicit true still use the original set.
+
+Rationale. This resolves the integration question in “#63 FP-061 tester -
+Unlocked PLAYER parts and the real post-layer registry”. It preserves the
+instruction's distinction between locked and unlocked PLAYER parts and the
+registry's fixed-set contract for a resolved player effect. The modification
+remains the generic DSL payload as in #35 FP-034.
+
+Alternatives. Freezing every set at resolution would ignore the explicit
+option. Accepting selectors directly in the registry would change its
+existing contract and discard the parent instruction's bindings.
