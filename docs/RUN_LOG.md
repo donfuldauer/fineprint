@@ -982,3 +982,15 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | 12-api | #182, #325, #327, #329, #334 | task-executor | Codex | 1 | testing | Live triggers, keyword actions, state, flow, tokens, stack, damage and replay. Combined 131 focused tests passed | eb1a458 |
 | 12-api | #302 | task-executor | Codex | 2 | testing | Native usage and smoke scheduler regression fixes, 18 focused tests passed | 8b44c3f |
 | 12-api | #334 | task-executor | Codex | 2 | testing | Nested faces, Aura entry, cardless abilities and keyword counter choices. CI and full recompute pending | 02052dc |
+| 12-api | #334 | task-executor | Codex | 2 | testing | 10 stack and trigger tests passed with full recomputation | fcc06b5 |
+| 10-keywords | #327 and #329 | task-executor | Codex | 2 | testing | 123 focused action, zone, counter, entry and trigger tests passed | 21713a3 |
+| 12-api | #345 and #347 | task-executor | Codex | 2 | testing | 11 nested sandbox, payment, replay and fork tests passed | 1458c6a |
+| 12-api | #121 and #334 | task-executor | Codex | 2 | testing | 463 adapter tests passed before token face and graveyard suppression followups | 2d753f4 |
+| 12-api | #334 | task-executor | Codex | 2 | testing | 105 live host and 215 casting tests passed, then 107 host tests with special actions and hidden face-down casts | 5855aa0, 69d3438 |
+| 17-hardening | #219 and #334 | task-executor | Codex | 1 | testing | 21 public API scripts ran from both seats, interrupting and restoring at decisions. Two additional regressions found | e7d65ff, 144e4de, 9bd6a6d |
+| 12-api | #339 and #334 | issue-investigator | Codex | 1 | routed | Trigger resolves after two passes but cardless stack entry absent in public view | a555d8d |
+| 15-clients | #107 and #302 | issue-investigator | Codex | 1 | routed | Unselected mode injected a stack object into caster graveyard during smoke | CI job 152236939036 |
+| 15-clients | #107 | task-executor | Codex | 2 | testing | Create only necessary opposing responses in smoke | ff0beb9 |
+| 17-hardening | #120 and #131 | task-executor | Codex | 2 | testing | Local isolated medians 1.71 and 1.57 ms, unchanged output digests, 35 ordering tests passed. Hosted measurement pending | 7620761 |
+| 17-hardening | #219 and #123 | task-executor | Codex | 1 | testing | Six repository tests passed. 87 of 87 M1 IDs referenced in crates and tests. Format, guards and 1952 rule citations clean | 92042a1 |
+| 18-multiplayer | #124–126 | task-executor | Codex | 1 | testing | 17 of 18 focused tests passed. Isolated a shared-engine test, rerun pending | 775b270, fe1e66a |
