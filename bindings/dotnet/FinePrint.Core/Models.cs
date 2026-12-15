@@ -105,11 +105,19 @@ public sealed record PlayerAction(ulong RequestId, JsonElement Response);
 public sealed record GameEvent(string Type, ulong? Player, long? Amount, long? Delta, bool? Combat,
     string? Phase, string? Step) : WireRecord;
 
+/// <summary>A viewer-specific notification. Nullable identifiers may be withheld.</summary>
+public sealed record DomainEvent(string Type, string? PlayerId, string? ObjectId, string? SourceId,
+    string? ControllerId) : WireRecord;
+
 /// <summary>Terminal result in seat identifiers.</summary>
 public sealed record GameOver(ulong[] Winners, ulong[] Losers, string Reason);
 
 /// <summary>Events, a potential next decision and terminal outcome.</summary>
-public sealed record StepResult(GameEvent[] Events, PendingChoice? Pending, GameOver? GameOver) : WireRecord;
+public sealed record StepResult(GameEvent[] Events, PendingChoice? Pending, GameOver? GameOver) : WireRecord
+{
+    /// <summary>Events projected for the actor. Use GetDomainEvents for any other viewer.</summary>
+    public DomainEvent[] DomainEvents { get; init; } = [];
+}
 
 /// <summary>Replay restoration, including any definition drift.</summary>
 public sealed record ReplayResult(ulong? Session, string? StateHash, ulong AppliedActions, string[] Drift);

@@ -49,6 +49,8 @@ public interface IRulesEngine : IDisposable
     GameView GetOmniscientState(ulong session);
     /// <summary>Read the redacted state for one seat, or a spectator when player is null.</summary>
     GameView GetPlayerView(ulong session, ulong? player = null);
+    /// <summary>Project the latest events for one player, or a spectator when null.</summary>
+    DomainEvent[] GetDomainEvents(ulong session, ulong? player = null);
     /// <summary>Get the chooser's pending decision, if any.</summary>
     PendingChoice? GetPendingChoice(ulong session);
     /// <summary>Inspect an object as one player or a spectator.</summary>
@@ -166,6 +168,9 @@ public sealed class RulesEngine : IRulesEngine
     public GameView GetOmniscientState(ulong session) => Call<GameView>("getOmniscientState", session);
     /// <inheritdoc/>
     public GameView GetPlayerView(ulong session, ulong? player = null) => Call<GameView>("getPlayerView", session, Viewer(player));
+    /// <inheritdoc/>
+    public DomainEvent[] GetDomainEvents(ulong session, ulong? player = null) =>
+        Call<DomainEvent[]>("getDomainEvents", session, Viewer(player));
     /// <inheritdoc/>
     public PendingChoice? GetPendingChoice(ulong session) => Call<PendingChoice?>("getPendingChoice", session);
     /// <inheritdoc/>
