@@ -29,15 +29,24 @@ impl SpellTrial {
     }
 
     pub(crate) fn resolve_face(self, control: bool, face_index: u32) -> Result<Self, String> {
-        let format = crate::format::preset(
-            if self.defs.values().any(crate::format::subgames::requires) {
-                "subgame"
-            } else if self.defs.values().any(|d| d.digital_only) {
-                "digital"
-            } else {
-                "modern"
-            },
-        )
+        let [spell] = self.zones.contents(ZoneId::Stack)[..] else {
+            return Err("expected one spell".into());
+        };
+        let card = self.zones.object(spell).ok_or("missing spell")?.card;
+        let subject = self.defs.get(&card).ok_or("missing trial subject")?;
+        let variants = crate::format::required_variants(subject);
+        if variants.len() > 1 {
+            return Err("incompatible variant requirements".into());
+        }
+        let format = crate::format::preset(if let Some(&variant) = variants.first() {
+            variant
+        } else if self.defs.values().any(crate::format::subgames::requires) {
+            "subgame"
+        } else if self.defs.values().any(|d| d.digital_only) {
+            "digital"
+        } else {
+            "modern"
+        })
         .ok_or("missing format preset")?;
         let mut world = World {
             catalog: Arc::new(
@@ -67,6 +76,7 @@ impl SpellTrial {
             scheduler: None,
             game_over: None,
         };
+        world.trial_supplements(card)?;
         world.prepare_trial(control, face_index)?;
         world.play.inline_subgames = true;
         // Each choice replay needs its own turn plan, just as in live resolution.
@@ -129,6 +139,48 @@ impl SpellTrial {
 }
 
 impl World {
+    // CR 901.5–6, 904.9, 701.45a, 701.51. Give variant actions real
+    // supplementary inputs, without registering any synthetic helper cards.
+    fn trial_supplements(&mut self, subject: CardId) -> Result<(), String> {
+        use fineprint_dsl::card::LayoutBehavior;
+        let active = self
+            .game
+            .turn()
+            .active_player()
+            .ok_or("missing trial active player")?;
+        let supplements: &[_] = match self.format.format_id.as_str() {
+            "planechase" => &[
+                ("Plane", LayoutBehavior::Planar, None),
+                ("Plane", LayoutBehavior::Planar, None),
+            ],
+            "archenemy" => &[("Scheme", LayoutBehavior::Scheme, None)],
+            "unset" => &[
+                ("Artifact", LayoutBehavior::Attraction, Some("Attraction")),
+                ("Artifact", LayoutBehavior::Normal, Some("Contraption")),
+            ],
+            _ => return Ok(()),
+        };
+        for &(kind, layout, subtype) in supplements {
+            let base = self.defs.get(&subject).ok_or("missing trial subject")?;
+            let mut helper = crate::support::smoke::target(base, kind)?;
+            helper.layout = layout;
+            if let Some(subtype) = subtype {
+                helper.faces[0].subtypes.push(subtype.into());
+            }
+            let card = self.game.issue_card_id().map_err(|e| e.to_string())?;
+            helper.card_def_id.push_str(&format!("-{}", card.get()));
+            Arc::make_mut(&mut self.defs).insert(card, helper.seal().map_err(|e| e.to_string())?);
+            self.play
+                .variants
+                .decks
+                .entry(active)
+                .or_default()
+                .push(card);
+        }
+        self.planar_turn(active)
+            .map_err(|e| format!("trial planar setup: {e:?}"))
+    }
+
     // CR 115.5. A pre-paid response needs another spell on the stack.
     // Give the synthetic spell a legal player target so the trial can
     // exercise a change of target as well as a direct copy or counter.
@@ -366,5 +418,51 @@ mod tests {
         let control = trial(true, "IS_CREATURE").resolve(true).unwrap();
         assert_eq!(control.zones.contents(ZoneId::Battlefield).len(), 1);
         assert!(trial(true, "IS_LAND").resolve(false).is_err());
+    }
+}
+
+// CR 701.31, 701.32, 701.33, 701.45a, 701.51, 701.52.
+// REQ-DSL-014, REQ-DSL-015. Registration resolves the actual native,
+// including the sprocket decision, without weakening ordinary deck policy.
+#[test]
+fn req_dsl_015_variant_spell_registration_runs_in_matching_trial() {
+    use crate::api::{IRulesEngine, RulesEngine};
+    use fineprint_dsl::card::SupportStatus;
+    use serde_json::json;
+    for id in [
+        "native.action.planeswalk",
+        "native.action.set_in_motion",
+        "native.action.abandon",
+        "native.action.assemble",
+        "native.action.assemble_a_contraption",
+        "native.action.open_an_attraction",
+        "native.action.roll_to_visit_your_attractions",
+        "native.action.activate",
+    ] {
+        let mut spell = crate::api::test_support::defs().remove(0);
+        let face = &mut spell.faces[0];
+        face.card_types = vec!["Instant".into()];
+        face.subtypes.clear();
+        face.supertypes.clear();
+        face.power = None;
+        face.toughness = None;
+        face.abilities = vec![
+            serde_json::from_value(json!({
+                "kind":"SPELL","abilityId":"variant","effect":[
+                    {"op":"NATIVE_EFFECT","id":id,"version":1,"params":{}}
+                ]
+            }))
+            .unwrap(),
+        ];
+        let mut engine = RulesEngine::new();
+        let name = spell.card_def_id.clone();
+        let report = engine.register_card_definitions(vec![spell.seal().unwrap()]);
+        assert!(report.rejected.is_empty(), "{id}: {report:?}");
+        assert_eq!(
+            engine.card_definition(&name).unwrap().support_status == SupportStatus::Unsupported,
+            id == "native.action.activate",
+            "{id}: {:?}",
+            engine.get_card_support_report()
+        );
     }
 }

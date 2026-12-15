@@ -16,36 +16,53 @@ use super::config::{FormatConfig, PolicyAction};
 
 // CR 701.31a, 701.32a, 701.33a, 701.45a. Check nested scripts too,
 // including command objects that do not appear in the regular deck.
-fn disabled_variant(value: &serde_json::Value, format: &FormatConfig) -> bool {
+fn collect_variants(value: &serde_json::Value, variants: &mut BTreeSet<&'static str>) {
     use serde_json::Value;
     match value {
         Value::Object(o) => {
-            if !super::ext_unset::enabled(format)
-                && matches!(
-                    o.get("keyword").and_then(Value::as_str),
-                    Some("SPACE_SCULPTOR" | "AUGMENT" | "HOST" | "VISIT")
-                )
-            {
-                return true;
+            if matches!(
+                o.get("keyword").and_then(Value::as_str),
+                Some("SPACE_SCULPTOR" | "AUGMENT" | "HOST" | "VISIT")
+            ) {
+                variants.insert("unset");
             }
             if o.get("op").and_then(Value::as_str) == Some("NATIVE_EFFECT")
                 && let Some(id) = o.get("id").and_then(Value::as_str)
             {
-                return match id {
-                    "native.action.planeswalk" => !super::planechase::enabled(format),
+                match id {
+                    "native.action.planeswalk" => variants.insert("planechase"),
                     "native.action.abandon" | "native.action.set_in_motion" => {
-                        !super::archenemy::enabled(format)
+                        variants.insert("archenemy")
                     }
-                    _ => {
-                        super::ext_unset::exclusive_action(id) && !super::ext_unset::enabled(format)
-                    }
+                    _ if super::ext_unset::exclusive_action(id) => variants.insert("unset"),
+                    _ => false,
                 };
+                return;
             }
-            o.values().any(|v| disabled_variant(v, format))
+            for v in o.values() {
+                collect_variants(v, variants);
+            }
         }
-        Value::Array(a) => a.iter().any(|v| disabled_variant(v, format)),
-        _ => false,
+        Value::Array(a) => {
+            for v in a {
+                collect_variants(v, variants);
+            }
+        }
+        _ => {}
     }
+}
+
+// Registration must exercise the same opt-in rules as deck validation.
+pub(crate) fn required_variants(
+    card: &fineprint_dsl::card::CardDefinitionDSL,
+) -> BTreeSet<&'static str> {
+    let mut variants = BTreeSet::new();
+    for face in &card.faces {
+        if let Ok(value) = serde_json::to_value(&face.abilities) {
+            collect_variants(&value, &mut variants);
+        }
+    }
+    variants
 }
 
 /// One line of a deck list.
@@ -363,10 +380,9 @@ pub fn validate_deck(
             ));
         }
         if catalog.definition(id).is_some_and(|c| {
-            c.faces.iter().any(|face| {
-                serde_json::to_value(&face.abilities)
-                    .is_ok_and(|value| disabled_variant(&value, format))
-            })
+            required_variants(c)
+                .into_iter()
+                .any(|id| id != format.format_id)
         }) {
             all.push(issue(
                 DeckIssueCode::NotLegal,
@@ -489,9 +505,11 @@ fn req_dsl_015_variant_actions_check_nested_scripts() {
         let script = json!({"effect":[{"op":"MAY","body":[
             {"op":"NATIVE_EFFECT", "id":id, "version":1, "params":{}}
         ]}]});
+        let mut variants = BTreeSet::new();
+        collect_variants(&script, &mut variants);
         for format in [&regular, &planar, &schemes, &unset] {
             assert_eq!(
-                disabled_variant(&script, format),
+                variants.iter().any(|&id| id != format.format_id),
                 format.format_id != enabled.format_id
             );
         }
