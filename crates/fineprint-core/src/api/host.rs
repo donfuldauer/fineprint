@@ -905,10 +905,21 @@ impl TurnHost for World {
 
     fn perform_follow_up(
         &mut self,
-        _follow_up: FollowUpId,
-        _choices: &mut ChoiceContext<'_>,
+        follow_up: FollowUpId,
+        choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
-        Err(unsupported("turn-skip follow-up actions"))
+        // CR 614.10b. Exactly once on the first boundary that actually occurs.
+        if choices.plan.is_none() {
+            return Err(unsupported("turn-skip follow-up outside a scheduled turn"));
+        }
+        let (ctx, effect) = choices.edit_turn(|plan, _| {
+            plan.take_follow_up(follow_up)
+                .ok_or_else(|| failure("unbound skip follow-up".into()))
+        })?;
+        for instruction in &effect {
+            self.instruction(choices, &ctx, instruction)?;
+        }
+        Ok(())
     }
 }
 

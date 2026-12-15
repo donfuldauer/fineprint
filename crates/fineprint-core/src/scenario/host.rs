@@ -167,7 +167,9 @@ impl ObjectWorld for Board<'_> {
         };
         let kind = record.zone.kind();
         let query = LayoutQuery::new(kind).with_status(status);
-        let characteristics = if self.smoke_layout {
+        let characteristics = if let Some(p) = permanent.filter(|p| !p.components.is_empty()) {
+            crate::sandbox::combined(p, self.defs, query, self.vocab?)?
+        } else if self.smoke_layout {
             smoke::characteristics(def, kind).ok()?
         } else {
             base_characteristics(def, &query, self.vocab?).ok()?
@@ -960,7 +962,7 @@ impl StateHost {
             }
         }
         for o in setup.battlefield.iter().chain(&setup.shared_exile) {
-            if o.face_down {
+            if o.face_down && setup.format != "LIVE" {
                 return Err(unsupported(format!(
                     "the face-down object {}",
                     super::error::quote(&o.id)
@@ -1111,6 +1113,7 @@ impl StateHost {
                 r.map_err(|e| format!("permanent {}: {e}", o.id))
             };
             status(permanents.set_tapped(id, o.tapped))?;
+            status(permanents.set_face_down(id, o.face_down))?;
             status(permanents.set_flipped(id, o.flipped))?;
             status(permanents.set_phased_out(id, o.phased_out))?;
             for (key, value) in &o.designations {
@@ -1281,7 +1284,7 @@ impl StateHost {
                 setup.battlefield[index].timestamp.unwrap_or(index as u64),
             );
         }
-        statics::refresh(&mut world)?;
+        statics::refresh_with_rules(&mut world, setup.format != "LIVE")?;
         if let Some(p) = &setup.priority
             && *p != setup.turn.active_player
         {

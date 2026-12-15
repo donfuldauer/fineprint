@@ -143,7 +143,27 @@ pub(super) fn drive_native(
     choices: &mut ChoiceContext<'_>,
 ) -> Result<NativeOutput, Interrupt> {
     use crate::turn::{control::SkipWindow, end_the_combat_phase, end_the_turn};
-    let params = call.params;
+    let mut filtered;
+    let mut follow_up = None;
+    let params = if call.key.id() == "native.turn.skip" && call.params.contains_key("then") {
+        filtered = call.params.clone();
+        let effect: Vec<fineprint_dsl::effect::Instruction> =
+            serde_json::from_value(filtered.remove("then").unwrap_or_default())
+                .map_err(|_| bad_params(call, "invalid skip follow-up"))?;
+        if effect.is_empty()
+            || effect
+                .iter()
+                .any(|i| matches!(i, fineprint_dsl::effect::Instruction::NativeEffect(_)))
+        {
+            return Err(bad_params(call, "expected nonempty ordinary instructions"));
+        }
+        let mut context = crate::interp::EvalContext::new(call.controller);
+        context.source = call.source;
+        follow_up = Some((context, effect));
+        &filtered
+    } else {
+        call.params
+    };
     let has =
         |keys: &[&str]| params.len() == keys.len() && keys.iter().all(|k| params.contains_key(*k));
     let invalid = || bad_params(call, "invalid turn effect parameters");
@@ -200,11 +220,12 @@ pub(super) fn drive_native(
                 return Err(invalid());
             };
             choices.edit_turn(|plan, _| {
+                let follow = follow_up.map(|(ctx, effects)| plan.bind_follow_up(ctx, effects));
                 plan.install_skip(
                     &fineprint_dsl::ability::ReplacementOp::Skip,
                     p,
                     window,
-                    None,
+                    follow,
                 )
             })?;
         }
