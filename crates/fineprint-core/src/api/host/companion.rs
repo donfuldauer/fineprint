@@ -186,6 +186,16 @@ impl World {
                     .catalog
                     .get(&name)
                     .ok_or_else(|| failure("missing companion".into()))?;
+                // A revealed companion that is also a Lesson must represent
+                // the same physical copy for both retrieval methods.
+                if let Some(lessons) = self.play.lessons.get_mut(&p)
+                    && let Some(index) = lessons.iter().position(|id| id == &name)
+                {
+                    lessons.remove(index);
+                    if lessons.is_empty() {
+                        self.play.lessons.remove(&p);
+                    }
+                }
                 let card = self
                     .game
                     .issue_card_id()
