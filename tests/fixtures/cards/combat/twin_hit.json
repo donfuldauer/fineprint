@@ -1,0 +1,53 @@
+{
+  "cardDefId": "test.twin_hit",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.twin_hit",
+      "cardTypes": [
+        "Creature"
+      ],
+      "subtypes": [],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "manaCost": "{2}",
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "textSpan": [
+            0,
+            0
+          ],
+          "kind": "KEYWORD",
+          "keyword": "DOUBLE_STRIKE"
+        }
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        }
+      ],
+      "power": {
+        "LITERAL": 2
+      },
+      "toughness": {
+        "LITERAL": 2
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "5564978dd56f2c1b000bd800394aaa5b94de62cf100fac28cf0d2e5529a97d30"
+}

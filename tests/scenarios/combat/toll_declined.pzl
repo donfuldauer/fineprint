@@ -1,0 +1,83 @@
+{
+  "pzlVersion": 1,
+  "title": "An attack tax need not be paid to satisfy a requirement",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-TURN-002"
+  ],
+  "cr": [
+    "508.1d"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.toll": "a006abcd88d69e51b05c72d5f076d44314ff0a42eed55bf274d413b1c2817c3d",
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 115,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "a",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p1",
+      "designations": {
+        "goadedBy": "p2"
+      }
+    },
+    {
+      "id": "tax",
+      "card": "test.toll",
+      "owner": "p2"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "COMBAT",
+    "step": "DECLARE_ATTACKERS"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "DECLARE_ATTACKERS",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "SUBMIT_ATTACKERS",
+        "attacks": []
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "life",
+      "player": "p2",
+      "equals": 20
+    },
+    {
+      "kind": "absent",
+      "what": "event",
+      "event": {
+        "type": "TAP",
+        "fields": {
+          "object": "a"
+        }
+      }
+    }
+  ]
+}
