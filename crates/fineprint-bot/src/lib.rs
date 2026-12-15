@@ -9,6 +9,8 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+mod demo;
+pub use demo::DemoBot;
 mod sample;
 use fineprint_base::prng::Pcg64Dxsm;
 use fineprint_core::api::{ApiError, GameOver, IRulesEngine, MatchSessionId, PlayerAction};
