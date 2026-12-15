@@ -376,3 +376,98 @@ fn req_api_002_suspend_priority_payment() {
         }
     }
 }
+
+/// REQ-CORE-005, REQ-EVENT-001. A sacrifice replacement chosen during
+/// the mana window is asked once and replayed identically on commit.
+#[test]
+fn req_cast_001_interactive_mana_replacement() {
+    use crate::choice::{ChoiceSession, Status};
+    let (mut w, id) = world(1, 1);
+    main_phase(&mut w);
+    let req = spell(&mut w, "{U}");
+    let card = w.zones.object(id).unwrap().card;
+    let f = face(&mut w, id);
+    f.card_types = vec!["Artifact".into()];
+    f.abilities=vec![
+        serde_json::from_value(json!({
+            "kind":"ACTIVATED","abilityId":"one","isManaAbility":true,
+            "cost":[{"cost":"SACRIFICE","selector":{"ref":"SELF"},"count":{"LITERAL":1}}],
+            "effect":[{"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,"params":{"mana":"{U}"}}]
+        })).unwrap(),
+        serde_json::from_value(json!({
+            "kind":"REPLACEMENT","abilityId":"redirect","optional":true,
+            "match":{"event":"ZONE_CHANGE","affected":{"ref":"SELF"},"filters":{"to":"GRAVEYARD"}},
+            "replaceWith":[{"op":"MODIFY_EVENT","set":{"to":"EXILE"}}]
+        })).unwrap(),
+    ];
+    let run = |w: &mut World, ctx: &mut ChoiceContext<'_>| w.cast(&req, ctx);
+    for (answer, zone, cancel) in [
+        (ChoiceResponse::Yes, ZoneId::Exile, false),
+        (ChoiceResponse::No, ZoneId::Graveyard(P), false),
+        (ChoiceResponse::Yes, ZoneId::Battlefield, true),
+    ] {
+        let mut session = ChoiceSession::start(w.clone(), run).unwrap();
+        let request = session.pending().unwrap().request_id;
+        session
+            .submit(
+                request,
+                ChoiceResponse::PayCosts {
+                    auto_pay: false,
+                    methods: vec![],
+                    mana_abilities: vec![(id, "one".into())],
+                },
+            )
+            .unwrap();
+        let replacement = session.pending().unwrap();
+        assert_eq!(replacement.chooser, P);
+        session.submit(replacement.request_id, answer).unwrap();
+        let payment = session.pending().unwrap();
+        let last = if cancel {
+            ChoiceResponse::CancelAndRollback
+        } else {
+            payment.default_on_timeout.clone()
+        };
+        session.submit(payment.request_id, last).unwrap();
+        assert_eq!(session.answers().len(), 3);
+        let replay = ChoiceSession::replay(w.clone(), run, session.answers()).unwrap();
+        assert_eq!(session.state_hash(), replay.state_hash());
+        let Status::Done { state, .. } = session.status() else {
+            panic!("replacement asked twice")
+        };
+        let new = state.zones.object_of_card(card).unwrap();
+        assert_eq!(state.zones.object(new).unwrap().zone, zone);
+        assert_eq!(state.stack_is_empty(), cancel);
+    }
+}
+
+/// REQ-CAST-001. A restriction on the source survives both preview and
+/// payment. A prohibited activation cannot appear inside the mana window.
+#[test]
+fn req_cast_001_spend_restrictions_and_prohibitions() {
+    use crate::casting::CastState;
+    use crate::mana::{ManaRestriction, ManaUnit};
+    let (mut w, id) = world(1, 1);
+    let req = spell(&mut w, "{G}");
+    let f = face(&mut w, id);
+    f.card_types = vec!["Land".into()];
+    f.subtypes = vec!["Forest".into()];
+    f.abilities=vec![serde_json::from_value(json!({
+        "kind":"STATIC","abilityId":"stop","effects":[
+            {"type":"RULE","kind":"PROHIBITION","players":{"ref":"CONTROLLER"},"action":"ACTIVATE","zone":"BATTLEFIELD"}
+        ]
+    })).unwrap()];
+    w.permanents.set_tapped(id, false).unwrap();
+    assert!(w.affordable(&req));
+    w.play.rules = w.live_rules().unwrap();
+    assert!(w.available_mana_abilities(P).is_empty());
+    assert!(!w.affordable(&req));
+    assert!(w.activate_mana_ability(P, id, "intrinsic:Forest").is_err());
+    let unit = ManaUnit::new(ManaType::Green, id)
+        .restricted(ManaRestriction::only_for(["spell:artifact"]));
+    w.mana_pool_mut(P).add(unit.clone());
+    assert!(!w.affordable(&req));
+    face(&mut w, req.object).card_types.push("Artifact".into());
+    assert!(w.affordable(&req));
+    let stack = w.put_on_stack(&req);
+    assert!(unit.allowed_for(&w.purpose(P, stack)));
+}

@@ -282,6 +282,7 @@ impl World {
         }
         let a = self.activation(object, id)?;
         if a.base.is_mana_ability != Some(true)
+            || a.is_loyalty == Some(true)
             || !matches!(
                 a.cost.as_slice(),
                 [CostAST::TapSource]
@@ -401,7 +402,7 @@ impl World {
     pub(super) fn available_pool(&self, p: PlayerId, exclude: Option<ObjectId>) -> ManaPool {
         let mut pool = self.mana_pool(p).clone();
         let mut largest = BTreeMap::new();
-        for (id, a) in self.mana_abilities(p) {
+        for (id, a) in self.available_mana_abilities(p) {
             if Some(id) != exclude
                 && let Some(units) = self.production(id, &a)
             {
@@ -497,7 +498,7 @@ impl World {
             }
             ChoiceResponse::Activate { object, ability_id } => {
                 if self.production(*object, ability_id).is_some() {
-                    self.activate_mana_ability(p, *object, ability_id)
+                    self.activate_mana_with_choices(choices, p, *object, ability_id, 0)?
                         .map_err(|e| failure(format!("mana: {e:?}")))?;
                 } else {
                     let req = CastRequest {

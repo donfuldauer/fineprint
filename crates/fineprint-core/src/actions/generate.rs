@@ -469,14 +469,30 @@ fn ability_key(c: &AbilityCandidate) -> AbilityKey<'_> {
     )
 }
 
+// Share the same prohibition test with the mana window, where the
+// player has no priority and cannot go through the priority menu.
+pub(crate) fn activation_prohibition(
+    rules: &RuleSet,
+    player: PlayerId,
+    zone: Zone,
+    object: ObjectId,
+) -> Option<EffectId> {
+    rules
+        .applying(RuleKind::Prohibition, player)
+        .find(|e| {
+            e.action() == Some(ACTION_ACTIVATE)
+                && zone_matches(e, zone)
+                && object_matches(e, object)
+        })
+        .map(|e| e.id)
+}
+
 /// Checks activating `c` (CR 602.5).
 fn check_activate(ctx: &Ctx<'_>, c: &AbilityCandidate) -> Legality {
     let mut reasons = Vec::new();
     let t = &ctx.timing;
     // CR 602.5, 101.2: a prohibited ability can't begin to be activated.
-    if let Some(by) = ctx.first(RuleKind::Prohibition, ACTION_ACTIVATE, |e| {
-        zone_matches(e, c.zone) && object_matches(e, c.object)
-    }) {
+    if let Some(by) = activation_prohibition(ctx.rules, ctx.player, c.zone, c.object) {
         reasons.push(Reason::Prohibited { by });
     }
     // CR 602.5a: {T} / {Q} abilities of a creature not continuously controlled since the start
