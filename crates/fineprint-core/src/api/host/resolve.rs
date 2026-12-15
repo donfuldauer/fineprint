@@ -142,7 +142,10 @@ impl World {
             })
     }
     pub(super) fn spell_supported(&self, p: PlayerId, object: ObjectId, f: &CardFaceDSL) -> bool {
-        let face_index = u32::from(f.face_kind == fineprint_dsl::card::FaceKind::Back);
+        let face_index = u32::from(matches!(
+            f.face_kind,
+            fineprint_dsl::card::FaceKind::Back | fineprint_dsl::card::FaceKind::PrepareSpell
+        ));
         if f.subtypes.iter().any(|s| s == "Aura") {
             // Aura entry is performed by the permanent resolver. Accept only
             // an unambiguous attachment of the source to one required target.

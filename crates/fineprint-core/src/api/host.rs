@@ -185,7 +185,9 @@ impl ObjectWorld for Board<'_> {
             LayoutQuery::new(kind).with_status(status),
             self.back_faces.contains(&id),
         );
-        let characteristics = if let Some(p) = permanent.filter(|p| !p.components.is_empty()) {
+        let characteristics = if self.events.markers().is_prepare_spell(record.card) {
+            crate::layouts::prepare_spell_characteristics(def, self.vocab?).ok()?
+        } else if let Some(p) = permanent.filter(|p| !p.components.is_empty()) {
             crate::sandbox::combined(p, self.defs, query, self.vocab?)?
         } else {
             base_characteristics(def, &query, self.vocab?)
