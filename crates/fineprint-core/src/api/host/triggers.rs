@@ -289,10 +289,6 @@ impl World {
     fn enqueue(&mut self, waiting: Vec<WaitingTrigger>, origin: TriggerOrigin) {
         for t in waiting {
             if let Some(a) = self.triggered(t.source, &t.ability_id) {
-                self.play.cast.len().saturating_sub(1) as i64,
-                        )),
-                    );
-                }
                 self.play
                     .waiting
                     .push((PendingTrigger::from_waiting(t, &a, origin), a));
@@ -311,18 +307,17 @@ impl World {
             .with_object(Some(target), Some(target));
         event.fields.insert("by".into(), EventField::Object(by));
         self.detect_events(&[event])?;
-        let Some(perm) = self.permanents.get(target) else {
+        let Some(controller) = self.live_controller(target) else {
             return Ok(());
         };
-        let controller = perm.controller();
         if !crate::casting::CastState::are_opponents(self, caster, controller) {
             return Ok(());
         }
-        let Some(f) = self.face(target) else {
+        let Some(f) = self.combat_object(target) else {
             return Ok(());
         };
         let mut pending = vec![];
-        for a in &f.abilities {
+        for a in &f.characteristics.abilities {
             if let AbilityAST::Keyword(k) = a
                 && k.keyword.eq_ignore_ascii_case("WARD")
                 && let Ok(expanded) = crate::keywords::KeywordRegistry::evergreen().expand(k)
@@ -376,7 +371,11 @@ impl World {
                     t.bindings.insert(
                         "$storm".into(),
                         EventField::Value(fineprint_dsl::ability::FilterValue::Int(
-                            self.play
+                            self.play.cast.len().saturating_sub(1) as i64,
+                        )),
+                    );
+                }
+                self.play
                     .waiting
                     .push((PendingTrigger::from_waiting(t, &a, TriggerOrigin::Event), a));
             }
