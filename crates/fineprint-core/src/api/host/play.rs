@@ -37,6 +37,8 @@ pub(crate) struct Intervention {
 pub(crate) struct Play {
     pub(super) seats_at_turn_start: Vec<PlayerId>,
     pub(crate) nested_departures: Vec<(u64, PlayerId)>,
+    pub(super) involved: BTreeMap<PlayerId, u64>,
+    pub(super) drawn: BTreeSet<PlayerId>,
     pub(super) departed: BTreeSet<PlayerId>,
     pub(super) phased_under: BTreeMap<ObjectId, PlayerId>,
     pub(super) previous_casts: BTreeMap<PlayerId, i64>,

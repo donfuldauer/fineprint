@@ -6,6 +6,45 @@
 use super::*;
 
 impl World {
+    /// CR 801.16. Players who draw leave without being counted as losers.
+    pub(super) fn exit_loop_group(&mut self, first: u64) -> bool {
+        if self.play.involved.is_empty() {
+            return false;
+        }
+        let still_in: Vec<_> = self
+            .game
+            .turn_order()
+            .iter()
+            .copied()
+            .filter(|&p| !self.has_lost(p))
+            .collect();
+        let exiting: Vec<_> = still_in
+            .iter()
+            .copied()
+            .filter(|&p| {
+                self.play
+                    .involved
+                    .iter()
+                    .any(|(&source, &step)| step >= first && self.influence(source, p))
+            })
+            .collect();
+        if exiting.is_empty() || exiting.len() == still_in.len() {
+            return false;
+        }
+        for player in exiting {
+            self.play.drawn.insert(player);
+            if let Some(mut state) = self.game.player_mut(player) {
+                state.set_designation(LOST_THE_GAME, crate::state::DesignationValue::Flag);
+            }
+        }
+        self.play.involved.clear();
+        if let Err(e) = self.departures() {
+            self.play.error = Some(e);
+        }
+        self.check_game_over();
+        true
+    }
+
     /// CR 800.4b-d, 801.10 and 801.13a. Check the final event after live
     /// redirections as well as the original instruction.
     pub(super) fn effect_in_scope(&self, event: &GameEvent) -> bool {
@@ -219,5 +258,24 @@ mod tests {
                 .object(id)
                 .is_some_and(|o| o.owner == P1 || o.owner == P2)
         }));
+    }
+
+    /// REQ-FMT-001, REQ-FMT-003. Only the involved controller and its
+    /// neighbours draw. The earlier controller was outside the loop.
+    #[test]
+    fn req_fmt_001_departure_limited_loop() {
+        let (mut w, _) = world(0, 0);
+        for _ in 0..3 {
+            w.game.add_player(20).unwrap();
+        }
+        Arc::make_mut(&mut w.format).players.range_of_influence = Some(1);
+        w.play.involved.insert(P1, 4);
+        w.play.involved.insert(PlayerId::new(3), 1);
+        assert!(w.exit_loop_group(2));
+        assert!(w.game_over.is_none());
+        assert_eq!(
+            w.play.drawn.into_iter().collect::<Vec<_>>(),
+            vec![P1, P2, PlayerId::new(5)]
+        );
     }
 }

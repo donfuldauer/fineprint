@@ -276,7 +276,7 @@ pub enum ApiError {
     InvalidFormat,
     /// A deck fails validation (size, copies, ban list, card support policy).
     InvalidDeck(DeckValidationResult),
-    /// The number of seats is not supported (this version: exactly two, within the format's
+    /// The number of seats is unsupported (2 through 32, within the format's
     /// player range).
     UnsupportedPlayerCount,
     /// The pending request is not this player's to answer.

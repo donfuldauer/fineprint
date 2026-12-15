@@ -539,8 +539,16 @@ fn settle_for<H: HeartbeatHost + ?Sized>(
                     .observe(game, &components)
                     .map_err(|e| procedure_error(e.to_string()))?;
                 if verdict != LoopVerdict::Continue {
-                    choices.loop_halted = true;
+                    let remaining = players_in_game(host);
                     host.loop_halt(verdict);
+                    // CR 801.16. The mandatory loop may involve only a
+                    // subset of seats. Restart settlement after their exit.
+                    let survivors = players_in_game(host);
+                    if survivors > 1 && survivors < remaining {
+                        detector.reset();
+                        continue;
+                    }
+                    choices.loop_halted = true;
                     return Ok(report);
                 }
             } else {

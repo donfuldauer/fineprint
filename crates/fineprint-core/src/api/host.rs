@@ -351,6 +351,7 @@ impl World {
         }
         let mut winners = remaining;
         let mut losers = losers;
+        losers.retain(|p| !self.play.drawn.contains(p));
         winners.sort_unstable();
         losers.sort_unstable();
         let reason = if winners.is_empty() {
@@ -387,7 +388,7 @@ impl World {
             .turn_order()
             .iter()
             .copied()
-            .filter(|&p| self.has_lost(p))
+            .filter(|&p| self.has_lost(p) && !self.play.drawn.contains(&p))
             .collect();
         losers.sort_unstable();
         self.game_over = Some(GameOver {
@@ -618,7 +619,11 @@ impl HeartbeatHost for World {
         match verdict {
             LoopVerdict::Continue => (),
             // CR 104.4b. No player loses because of a mandatory loop.
-            LoopVerdict::MandatoryLoop(_) => {
+            LoopVerdict::MandatoryLoop(draw) => {
+                if self.exit_loop_group(draw.first_seen_step) {
+                    return;
+                }
+
                 self.game_over = Some(GameOver {
                     winners: Vec::new(),
                     losers: Vec::new(),
@@ -664,6 +669,28 @@ impl HeartbeatHost for World {
     fn sba_pass(&mut self, choices: &mut ChoiceContext<'_>) -> Result<SbaOutcome, BusInterrupt> {
         if self.game_over.is_some() {
             return Ok(idle_sba());
+        }
+        if self.format.players.range_of_influence.is_some()
+            || !self.format.players.seat_ranges.is_empty()
+        {
+            let step = choices
+                .loops
+                .as_ref()
+                .map_or(0, |d| d.steps().saturating_sub(1));
+            if step == 0 {
+                self.play.involved.clear();
+            }
+            for player in self
+                .play
+                .stack
+                .last()
+                .map(|e| e.controller)
+                .into_iter()
+                .chain(self.play.waiting.iter().map(|(t, _)| t.controller))
+                .chain(self.play.inherent.iter().map(|t| t.controller))
+            {
+                self.play.involved.insert(player, step);
+            }
         }
         self.refresh_dungeons();
         self.refresh_chapters();
