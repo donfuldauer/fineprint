@@ -15,8 +15,8 @@ use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, ValueExpressionA
 
 use super::{
     EffectHost, ExileReturn, MAX_REPEATED_EVENTS, ObjectChoice, PlayPermission, Prohibited,
-    choose_objects, choose_order, failure, first_player, knowledge_err, objects_of, players_of,
-    unsupported, value_of, wrong_family, zone_kind,
+    choose_objects, failure, first_player, knowledge_err, objects_of, players_of, unsupported,
+    value_of, wrong_family, zone_kind,
 };
 use crate::choice::{ChoiceContext, Interrupt};
 use crate::events::{EventBatch, GameEvent, Outcome, ZoneChangeCause};
@@ -610,11 +610,11 @@ fn put_on_top_or_bottom<H: EffectHost>(
             let Some(cards) = groups.remove(&(owner, to_bottom)) else {
                 continue;
             };
-            // CR 401.4: the owner arranges the cards in any order (top first).
-            let ordered = choose_order(choices, ctx, owner, cards)?;
+            // CR 401.4: submit the default order. The replacement bus asks each
+            // owner once, for the group that actually reaches this position.
             if to_bottom {
                 // Submitted top first: each goes under the previous one.
-                for id in ordered {
+                for id in cards {
                     let request = MoveRequest {
                         position: Position::Bottom,
                         ..MoveRequest::new(ZoneKind::Library)
@@ -623,7 +623,7 @@ fn put_on_top_or_bottom<H: EffectHost>(
                 }
             } else {
                 // Submitted bottom first: the first listed ends on top.
-                for id in ordered.into_iter().rev() {
+                for id in cards.into_iter().rev() {
                     events.push(zone_change(
                         id,
                         MoveRequest::new(ZoneKind::Library),

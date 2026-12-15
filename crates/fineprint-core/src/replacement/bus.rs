@@ -2101,12 +2101,19 @@ mod evaluated_chooser_tests {
                 Status::Done { .. } => None,
             };
             if let Some(request) = &request {
-                session
-                    .submit(
-                        request.request_id,
-                        ChoiceResponse::SelectReplacement { index: 0 },
-                    )
-                    .unwrap();
+                if request.reason.cr == "CR 404.3" {
+                    assert_eq!(request.chooser, p(1));
+                    assert!(!request.hidden);
+                    assert!(matches!(request.payload, ChoicePayload::OrderCards { .. }));
+                    session.submit_default(request.request_id).unwrap();
+                } else {
+                    session
+                        .submit(
+                            request.request_id,
+                            ChoiceResponse::SelectReplacement { index: 0 },
+                        )
+                        .unwrap();
+                }
             }
             let hash = session.state_hash();
             let Status::Done { state, output } = session.status() else {
@@ -2224,7 +2231,9 @@ mod evaluated_chooser_tests {
             let calls = Cell::new(0);
             let run = drive_bus(&w, vec![plus_one(x), damage_player(1)], true, &calls);
             run.output.expect("bus failed");
-            assert_eq!(calls.get(), 1);
+            // The order answer replays the procedure: one refresh per run.
+            assert_eq!(run.request.unwrap().reason.cr, "CR 404.3");
+            assert_eq!(calls.get(), 2);
             assert_eq!(lki_of(&run.state, x), (Some(3), Some(3), one_counter()));
             assert_eq!(lki_of(&run.state, y), (Some(2), Some(2), BTreeMap::new()));
 

@@ -511,56 +511,6 @@ fn choose_objects<H: EffectHost>(
     }
 }
 
-/// Asks the `ORDER` choice of `owner` over `cards` (CR 401.4) and returns them top first. One
-/// card (or none) needs no answer. The order is not revealed (`hidden`).
-fn choose_order(
-    choices: &mut ChoiceContext<'_>,
-    ctx: &EvalContext,
-    owner: PlayerId,
-    cards: Vec<ObjectId>,
-) -> Result<Vec<ObjectId>, Interrupt> {
-    if cards.len() < 2 {
-        return Ok(cards);
-    }
-    // CR 401.4: the owner arranges them and doesn't reveal the order.
-    let mut spec = effective_spec(None, ChoiceKind::Order);
-    spec.hidden = Some(true);
-    let resolved = ResolvedChoice {
-        chooser: owner,
-        candidates: ResolvedCandidates::Objects(cards.clone()),
-        min: u64_of(cards.len()),
-        max: u64_of(cards.len()),
-        reveal_to: Vec::new(),
-        division: None,
-        default: None,
-        reason: ChoiceReason {
-            cr: "CR 401.4".to_owned(),
-            source: ctx.source,
-        },
-    };
-    let Generated::Ask(request) = generate_request(choices.next_request_id(), &spec, resolved)?
-    else {
-        return Err(failure("an order choice is never random"));
-    };
-    match choices.ask(request)? {
-        ChoiceResponse::SubmitOrdering {
-            top,
-            bottom,
-            graveyard,
-        } if bottom.is_empty() && graveyard.is_empty() => {
-            let mut a = top.clone();
-            let mut b = cards;
-            a.sort_unstable();
-            b.sort_unstable();
-            if a != b {
-                return Err(failure("the ordering is not a permutation of the cards"));
-            }
-            Ok(top)
-        }
-        _ => Err(failure("expected an ordering")),
-    }
-}
-
 /// Asks the `DIVISION` choice (CR 601.2d, CR 608.2d): `total` divided among `recipients`, each
 /// at least 1. One recipient gets everything without a question. A `random` spec divides with
 /// the host's PRNG (R3). Requires `total >= recipients.len() >= 1`.
