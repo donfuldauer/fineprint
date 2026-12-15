@@ -639,6 +639,7 @@ impl World {
                 .get_mut_or_default(stack_object)
                 .set_choice("gift", crate::memory::ChoiceValue::Player(player));
         }
+        txn.state_mut().play.costs = txn.state().spell_stages(req, stack_object);
         let live = txn.state();
         let basis = live.cost_basis(req, stack_object, &proposal);
         let order = live.reduction_order(req, stack_object, &proposal);

@@ -228,6 +228,33 @@ pub(super) fn run_board(
         })
         .collect();
     for &layer in layers {
+        // CR 613.3, 702.73, 702.114. Characteristic defining abilities
+        // apply to copies and cards in every zone, before non-CDA steps.
+        if matches!(layer, Layer::L4 | Layer::L5) {
+            for slot in slots.values_mut() {
+                let c = &mut slot.scratch.state.characteristics;
+                for a in &c.abilities {
+                    if let fineprint_dsl::ability::AbilityAST::Keyword(k) = a {
+                        match (layer, k.keyword.as_str()) {
+                            (Layer::L4, "CHANGELING")
+                                if c.card_types.contains("Creature")
+                                    || c.card_types.contains("Kindred") =>
+                            {
+                                // CR 205.3m: use the bundled rules vocabulary, including multiword subtypes.
+                                if let Ok(v) = fineprint_dsl::vocab::RulesVocabulary::bundled() {
+                                    c.subtypes
+                                        .extend(v.subtypes_of("Creature").map(str::to_owned));
+                                }
+                            }
+                            (Layer::L5, "DEVOID") => {
+                                c.colors = fineprint_dsl::card::ColorBitmask::NONE
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
         if layer == Layer::L7a {
             start_layer_7_all(&mut slots, env);
         }

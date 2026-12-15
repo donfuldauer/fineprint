@@ -191,15 +191,36 @@ impl World {
             let Some(face) = self.face(source) else {
                 continue;
             };
-            for a in &face.abilities {
+            // CR 702.43a: the generated enters-with modification participates in the same
+            // ordered replacement pass as an explicitly authored one.
+            let mut extra = vec![];
+            if event == EventKind::Enters && o.zone != ZoneId::Battlefield {
+                for a in &face.abilities {
+                    if let AbilityAST::Keyword(k) = a
+                        && k.keyword.as_str() == "MODULAR"
+                        && let Ok(e) = crate::keywords::KeywordRegistry::with_all().expand(k)
+                    {
+                        extra.extend(e.abilities);
+                    }
+                }
+            }
+            for a in face.abilities.iter().chain(&extra) {
                 let AbilityAST::Replacement(a) = a else {
                     continue;
                 };
                 if a.matcher.event != event {
                     continue;
                 }
-                let active =
-                    a.base
+                let active = (event == EventKind::Enters
+                    && matches!(
+                        a.matcher.affected,
+                        fineprint_dsl::ability::EventSubject::Object(
+                            fineprint_dsl::expr::ObjectSelectorAST::Ref(
+                                fineprint_dsl::expr::ReferenceAST::SelfRef
+                            )
+                        )
+                    ))
+                    || a.base
                         .functions_in
                         .as_ref()
                         .map_or(o.zone == ZoneId::Battlefield, |zs| {
@@ -492,9 +513,10 @@ impl World {
                         if matches!(set.get("copyFrom"),Some(Field::Name(n)) if n=="SOURCE") {
                             plan.copy = Some(rule.source);
                         }
-                        if let (Some(Field::Name(kind)), Some(Field::Int(amount))) =
-                            (set.get("counterKind"), set.get("amount"))
-                            && *amount > 0
+                        if let (Some(Field::Name(kind)), Some(Field::Int(amount))) = (
+                            set.get("counterKind"),
+                            set.get("amount").or_else(|| set.get("counterCount")),
+                        ) && *amount > 0
                         {
                             plan.counters.push((kind.clone(), *amount));
                         }

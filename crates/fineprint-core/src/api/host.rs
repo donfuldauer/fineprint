@@ -50,6 +50,7 @@ pub(crate) mod smoke;
 mod stack;
 mod state;
 mod tokens;
+mod trigger_keywords;
 mod triggers;
 use super::types::{GameOver, GameOverReason};
 use crate::choice::{ChoiceContext, ChoiceError, ChoiceResponse, Interrupt};
