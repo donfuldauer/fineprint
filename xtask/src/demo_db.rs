@@ -359,6 +359,19 @@ fn casual_packs(
 }
 
 fn build(decks: &str, labels: &str) -> Result<Demo, String> {
+    prepare(decks, labels).map(|(demo, _)| demo)
+}
+
+/// Use exactly the same sealed synthetic inputs and format packs as the clients.
+pub(crate) fn golden_pack() -> Result<(Build, serde_json::Value), String> {
+    let (demo, cards) = prepare(DECKS, LABELS)?;
+    Ok((
+        cards,
+        serde_json::from_slice(&demo.json).map_err(|e| e.to_string())?,
+    ))
+}
+
+fn prepare(decks: &str, labels: &str) -> Result<(Demo, Build), String> {
     let decks: [Deck; 2] = serde_json::from_str(decks).map_err(|e| e.to_string())?;
     let labels: BTreeMap<String, Label> =
         serde_json::from_str(labels).map_err(|e| e.to_string())?;
@@ -441,7 +454,7 @@ fn build(decks: &str, labels: &str) -> Result<Demo, String> {
         decks: decks.into_iter().map(|d| d.deck).collect(),
         starting_player: None,
     };
-    Ok(Demo { db, json, config })
+    Ok((Demo { db, json, config }, build))
 }
 
 fn load(db: &[u8]) -> Result<RulesEngine, String> {

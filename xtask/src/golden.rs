@@ -26,6 +26,8 @@
 //! unreadable path, a path holding no `.fpreplay`, an unreadable or invalid card library, an
 //! unwritable `--out`).
 
+mod modes;
+
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -42,8 +44,15 @@ const DEFAULT_RUNS: usize = 10;
 /// Runs the `golden` command; returns the exit code.
 pub fn run(args: &[String]) -> u8 {
     match args.split_first() {
-        Some((cmd, [flag, out])) if cmd == "corpus" && flag == "--out" => {
-            match corpus(Path::new(out)) {
+        Some((cmd, [flag, out]))
+            if matches!(cmd.as_str(), "corpus" | "matrix") && flag == "--out" =>
+        {
+            let generate = if cmd == "corpus" {
+                corpus
+            } else {
+                modes::record
+            };
+            match generate(Path::new(out)) {
                 Ok(()) => 0,
                 Err(e) => {
                     eprintln!("golden corpus: {e}");
