@@ -58,8 +58,8 @@ document.addEventListener("keydown", (e) => {
     e.stopImmediatePropagation();
   }
 }, true);
-window.addEventListener("scroll", clearCardPreview, true);
-window.addEventListener("resize", clearCardPreview);
+window.addEventListener("scroll", positionPreview, true);
+window.addEventListener("resize", positionPreview);
 window.addEventListener("blur", clearCardPreview);
 
 function floatBeside(tile: HTMLButtonElement, detail: HTMLElement) {
@@ -70,7 +70,19 @@ function floatBeside(tile: HTMLButtonElement, detail: HTMLElement) {
   detail.role = "tooltip";
   tile.setAttribute("aria-describedby", detail.id);
   document.body.append(detail);
-  const r = tile.getBoundingClientRect();
+  positionPreview();
+}
+
+// Keyboard focus can scroll a partially visible tile into view after focus
+// fires. Follow the tile through that scroll and dismiss only when it leaves.
+function positionPreview() {
+  if (!owner || !preview) return;
+  const detail = preview;
+  const r = owner.getBoundingClientRect();
+  const row = owner.parentElement?.getBoundingClientRect();
+  if (!owner.isConnected || r.bottom <= 0 || r.top >= window.innerHeight ||
+      r.right <= (row?.left ?? 0) || r.left >= (row?.right ?? window.innerWidth))
+    return clearCardPreview();
   const pad = 12;
   const maxX = document.documentElement.clientWidth - detail.offsetWidth - pad;
   const maxY = window.innerHeight - detail.offsetHeight - pad;
