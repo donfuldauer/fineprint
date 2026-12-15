@@ -298,9 +298,46 @@ pub(super) fn validate(log: &ReplayLog) -> Result<(), ReplayError> {
 
 /// The `.fpreplay` bytes of `log` (validated first).
 pub(super) fn encode(log: &ReplayLog) -> Result<Vec<u8>, ReplayError> {
+    encode_bounded(log, MAX_REPLAY_BYTES)
+}
+
+/// Count the full size for diagnostics, but never buffer an oversized file.
+struct Output {
+    bytes: Vec<u8>,
+    len: usize,
+    max: usize,
+}
+
+impl std::io::Write for Output {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.len = self.len.saturating_add(bytes.len());
+        if self.len <= self.max {
+            self.bytes.extend_from_slice(bytes);
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(super) fn encode_bounded(log: &ReplayLog, max: usize) -> Result<Vec<u8>, ReplayError> {
     validate(log)?;
-    let mut out = rmp_serde::to_vec_named(&LogWire::from(log))
+    let mut output = Output {
+        bytes: Vec::new(),
+        len: DIGEST_LEN,
+        max,
+    };
+    rmp_serde::write_named(&mut output, &LogWire::from(log))
         .map_err(|e| ReplayError::Malformed(e.to_string()))?;
+    if output.len > max {
+        return Err(ReplayError::TooLarge {
+            len: output.len,
+            max,
+        });
+    }
+    let mut out = output.bytes;
     let digest = *sha256(&out).as_bytes();
     out.extend_from_slice(&digest);
     Ok(out)

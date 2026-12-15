@@ -368,3 +368,50 @@ fn req_api_005_trusted_override_is_idempotent_only() {
     assert_eq!(rejected.rejected.len(), 2);
     assert_eq!(native.card_definition(GREEN), Some(&trusted));
 }
+
+// REQ-API-003, REQ-API-005. Failed edits can latch sandbox status without an action.
+#[test]
+fn req_api_005_rejected_sandbox_boundary() {
+    use crate::sandbox::{SandboxCommand, SandboxRequest};
+    use crate::zones::{Position, ZoneId};
+    let (mut rec, id, start) = super::test_support::recorded(1, 17);
+    let request = SandboxRequest {
+        command: SandboxCommand::SpawnCard {
+            card_def_id: "test.missing".into(),
+            zone: ZoneId::Battlefield,
+            position: Position::Bottom,
+            owner: P1,
+            controller: P1,
+            face_down: false,
+        },
+        run_sba_and_triggers_after: false,
+    };
+    assert!(rec.execute_sandbox_command(id, &request).is_err());
+    let rejected = rec.export_replay_log(id).unwrap();
+    assert_eq!(rejected.actions, start.actions);
+    assert_eq!(rejected.sandbox_latch_at, Some(1));
+    assert!(rejected.header.sandboxed);
+    play(&mut rec, id, 1);
+    let bytes = rec.export_replay_log(id).unwrap().encode().unwrap();
+    let mut log = super::ReplayLog::decode(&bytes).unwrap();
+    for prefix in [Some(0), Some(1), None] {
+        let mut e = RulesEngine::new();
+        let restored = e
+            .load_replay_log(&log, &defs(), prefix)
+            .unwrap()
+            .session
+            .unwrap();
+        assert_eq!(
+            e.get_omniscient_state(restored).unwrap().sandboxed,
+            prefix != Some(0)
+        );
+    }
+    log.sandbox_latch_at = Some(99);
+    assert!(log.encode().is_err());
+    log.sandbox_latch_at = None;
+    assert!(
+        RulesEngine::new()
+            .load_replay_log(&log, &defs(), None)
+            .is_err()
+    );
+}

@@ -54,8 +54,7 @@ pub enum ReplayAction {
         /// The strictly decoded SandboxRequest as JSON.
         request: String,
     },
-    /// `submit_action(player, PlayerAction::Respond { request_id, response })`; every pass is
-    /// one of these.
+    /// `submit_action(player, PlayerAction::Respond { request_id, response })`, including explicit passes.
     Respond {
         /// The answering player.
         player: PlayerId,
@@ -116,7 +115,7 @@ impl ReplayLog {
     /// # Errors
     /// [`ReplayError::Malformed`] if the log breaks a structural invariant (too many actions,
     /// a state-hash count other than `actions.len() + 1`, a badly shaped hash, an empty
-    /// definition id or hash), so an invalid log cannot be written.
+    /// definition id or hash). [`ReplayError::TooLarge`] if the complete file exceeds the decoder limit.
     pub fn encode(&self) -> Result<Vec<u8>, ReplayError> {
         codec::encode(self)
     }

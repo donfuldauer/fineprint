@@ -152,6 +152,20 @@ pub(super) fn synthetic_log() -> ReplayLog {
             response,
         })
         .collect();
+    actions.push(ReplayAction::ProposeShortcut {
+        player: P1,
+        sequence: vec![(P1, ChoiceResponse::PassPriority)],
+    });
+    actions.push(ReplayAction::Sandbox {
+        request: serde_json::to_string(&crate::sandbox::SandboxRequest {
+            command: crate::sandbox::SandboxCommand::MutatePlayer {
+                player: P1,
+                mutations: vec![crate::sandbox::PlayerMutation::SetLife(19)],
+            },
+            run_sba_and_triggers_after: false,
+        })
+        .unwrap(),
+    });
     actions.push(ReplayAction::Timeout { player: P2 });
     actions.push(ReplayAction::Concede { player: P1 });
     let state_hashes = (0..=actions.len() as u64).map(hash).collect();
@@ -266,6 +280,11 @@ fn req_api_005_wire_layout() {
         json!({"respond": {"player": 1, "requestId": 0, "response": "passPriority"}})
     );
     let n = t["actions"].as_array().expect("array").len();
+    assert_eq!(
+        t["actions"][n - 4],
+        json!({"proposeShortcut":{"player":1,"sequence":[[1,"passPriority"]]}})
+    );
+    assert!(t["actions"][n - 3]["sandbox"]["request"].is_string());
     assert_eq!(t["actions"][n - 2], json!({"timeout": {"player": 2}}));
     assert_eq!(t["actions"][n - 1], json!({"concede": {"player": 1}}));
     assert_eq!(
@@ -827,4 +846,18 @@ fn req_ing_013_native_share() {
         assert_eq!(report.native_cards, 1);
         assert_eq!(detail.meets_target, n > 200);
     }
+}
+
+// REQ-API-005. Include the SHA-256 trailer in the inclusive output limit.
+#[test]
+fn req_api_005_encode_size_limit() {
+    let log = synthetic_log();
+    let bytes = log.encode().unwrap();
+    let len = bytes.len();
+    assert_eq!(super::codec::encode_bounded(&log, len).unwrap(), bytes);
+    let max = len - 1;
+    assert_eq!(
+        super::codec::encode_bounded(&log, max),
+        Err(ReplayError::TooLarge { len, max })
+    );
 }
