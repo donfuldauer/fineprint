@@ -950,3 +950,23 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | 16-regression | #117, #281 | task-executor | Codex | 1 | testing | 35 of 35 passed, deliberately incorrect attachment expectation failed | Live setup adapter |
 | 16-regression | #357 CR-035–038 | work-verifier | Codex | 1 | pass | Four documentation requirements, guards and diff passed | 881e33f |
 | 16-regression | #357 | Orchestrator | Codex | 1 | merged | CI green, review skipped | 8e98570 |
+| 16-regression | #113–117, #281 | fixture-author | Codex | 2 | pass | 145 scenarios passed on the shared runner after recording explicit cost and graveyard orders | 988e89f |
+| 16-regression | #118, #331 | task-executor and fixture-author | Codex | 1 | testing | Six loop scripts passed. The deliberately incorrect budget draw failed with a paused game | 7c3c2ee |
+| 16-regression | #358 | work-verifier | Codex | 1 | pass | Four contract requirements, guard and diff passed | 176a458 |
+| 16-regression | #358 | Orchestrator | Codex | 1 | merged | Required CI green, review skipped | b3464d3 |
+| 05-sba | #260, #261 | task-executor | Codex | 1 | testing | Four focused and 560 broader replacement and SBA integration checks passed | 0faecb2 |
+| 05-sba | #260, #261 | issue-investigator and task-executor | Codex | 2 | testing | Corrected duplicate library order request. 32 of 33 affected tests passed before final script adjustment | a3107b3 and 4449625 |
+| 04-layers | #241, #245 | task-executor | Codex | 1 | testing | Live cache inputs, invalidation permutation tests and evaluated values | Rerunning after compiler resource limits |
+| 13-toolchain | #249, #252 | task-executor | Codex | 1 | testing | 105 focused tests passed, one existing ignore. Structural mana and replacement fields | 7aba988 |
+| 12-api | #302 | task-executor | Codex | 1 | testing | Native journal and usage tracking | ccdb068 |
+| 16-regression | #315, #317, #318 | task-executor and fixture-author | Codex | 1 | testing | All 17 initial combat scripts plus additional keyword scenarios. 65 focused tests passed after correcting lethal floor in both orders | e3c5257 |
+| 16-regression | #321, #322 | task-executor and fixture-author | Codex | 1 | testing | 25 live casting scripts, both later-turn casts and 341 earlier payment tests passed | Latest bus changes still being tested |
+| 14-bindings | #106 | Orchestrator | Codex | 2 | pass | Golden matrix and shared manifest passed Windows, Linux, macOS, Node and three browsers in CI | 06ccf06 |
+| 15-clients | #109 | task-executor | Codex | 2 | testing | MSVC unreachable statements removed. Linux strict build, ten seat checks and four error cases passed | f190e83 |
+| 15-clients | #110, #111 | Orchestrator | Codex | 3 | pass | Three hosted .NET demo platforms and browser games passed on 06ccf06 | Older local browser binaries timed out under load |
+| 15-clients | #107, #108 | task-executor | Codex | 3 | testing | Seeds 0, 1 and 42 matched full interactive play. Cargo CLI harness passed ten seat checks, direct LLVM 89.19% | 5b4d87d |
+| 16-regression | #113–118, #281 | Orchestrator | Codex | 3 | pass | 162 local scenarios at 9dcebc2, 174 hosted scenarios at c96b732 | Additional keyword fixtures incorporated |
+| 17-hardening | #119 | task-executor | Codex | 1 | testing | Two focused tests, planted failure reduced from seed 7 to seed 1 with two-step replay | 0ebac09 |
+| 17-hardening | #120 | task-executor | Codex | 1 | testing | Median and threshold tests passed, hosted trend passed | 4958774 |
+| 17-hardening | #121 | task-executor | Codex | 1 | testing | 15 guard tests and two specs passed. Further live rule consumers needed | b4e1d52 |
+| 17-hardening | #122 | task-executor | Codex | 1 | testing | Nine Rust archives, npm and Linux NuGet smoke checks. No packages published | 0dbed0f |
