@@ -1426,3 +1426,19 @@ and omit the new fields.
 Consumers affected: format discovery, clients, validation, native registry,
 replay fingerprints, trigger projection and public views. Strict older
 engines reject new format ids and native actions.
+
+## CR-070 — Opt-in nested subgame sessions (#133)
+Requested by: #133   Kind: additive   Status: open
+
+Change: expose the `subgame` duel preset via preset lookup and ALL_PRESET_IDS.
+Register `native.subgame.start@1` with no parameters and no declared layer or
+rule changes. Permit it only in the opt-in format. Native resolution suspends
+for child play. Child choices and concessions use the existing match request
+sequence and departure log. Parent play resumes automatically after child
+completion. Replay reconstructs the stack from those decisions.
+
+Why: REQ-ZONE-002 requires independently playable nested games and completion
+of the interrupted parent spell.
+
+Consumers affected: native registry and frozen key tests, format discovery,
+demo decks, session state and replay. No new choice or save wire variants.
