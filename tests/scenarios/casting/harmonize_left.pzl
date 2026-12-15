@@ -94,18 +94,6 @@
     },
     {
       "expect": {
-        "choiceType": "PAY_MANA_AND_COSTS",
-        "chooser": "p1"
-      },
-      "answer": {
-        "type": "PAY_COSTS",
-        "auto_pay": true,
-        "methods": [],
-        "mana_abilities": []
-      }
-    },
-    {
-      "expect": {
         "choiceType": "PRIORITY_ACTION",
         "chooser": "p1"
       },
