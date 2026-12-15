@@ -28,6 +28,8 @@ use fineprint_dsl::mana::ManaCostDSL;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
+    pub(crate) opening: Option<crate::turn::start::StartCursor>,
+    pub(crate) suspended: Option<crate::choice::ChoiceType>,
     pub(super) injected_layers: crate::layers::PostLayerEffects,
     pub(super) injected: Vec<crate::triggers::TriggerRegistration>,
     pub(super) suppress_triggers: bool,

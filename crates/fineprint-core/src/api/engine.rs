@@ -79,6 +79,18 @@ const NOT_IMPLEMENTED: [&str; 6] = [
 /// function of the engine's state and its arguments (R3); a call that returns an error changes
 /// nothing except for the sticky marker on attempted sandbox commands.
 pub trait IRulesEngine {
+    /// Branch the match at its current decision (REQ-API-004). A determinization
+    /// starts an independent search. Its saves require this engine's root store.
+    ///
+    /// # Errors
+    /// Unknown session or viewer, missing or inconsistent prior, or a request
+    /// suspended inside a procedure without a resumable decision boundary.
+    fn fork_match(
+        &mut self,
+        session: MatchSessionId,
+        opts: ForkOptions,
+    ) -> Result<MatchSessionId, ApiError>;
+
     /// `getEngineInfo`: the engine version, rules baseline, DSL schema version, PRNG algorithm,
     /// extensions, and rules parity and card coverage reported separately (REQ-ARCH-000).
     fn engine_info(&self) -> EngineInfo;
@@ -309,6 +321,7 @@ struct Journal {
 
 /// One match.
 struct Session {
+    root: Option<Arc<fork::Root>>,
     sandbox: crate::sandbox::SandboxMode<Arc<World>>,
     edits: Vec<(usize, String)>,
     delta: Vec<crate::view::OmniscientEvent>,
@@ -393,10 +406,20 @@ impl Session {
             play: Default::default(),
             game_over: None,
         };
+        Self::from_world(origin, world, None)
+    }
+
+    fn from_world(
+        origin: Origin,
+        world: World,
+        root: Option<Arc<fork::Root>>,
+    ) -> Result<Self, ApiError> {
+        let players = world.game.turn_order().to_vec();
         let tap: Tap = Arc::new(Mutex::new(None));
         let chunk =
             ChoiceSession::start(world.clone(), procedure(Arc::clone(&tap))).map_err(internal)?;
         let mut session = Session {
+            root,
             sandbox: crate::sandbox::SandboxMode::with_default_capacity(),
             edits: Vec::new(),
             delta: Vec::new(),
@@ -416,7 +439,9 @@ impl Session {
         };
         let markers = session.settle()?;
         session.record_tick();
-        session.delta = super::domain::collect(&session.live, 0, markers, Vec::new());
+        if session.root.is_none() {
+            session.delta = super::domain::collect(&session.live, 0, markers, Vec::new());
+        }
         Ok(session)
     }
 
@@ -472,7 +497,11 @@ impl Session {
                 .saturating_add(self.edits.len()),
         )
         .unwrap_or(u64::MAX);
-        answers.saturating_add(u64::from(self.terminal.is_some()))
+        self.root
+            .as_ref()
+            .map_or(0, |r| r.version)
+            .saturating_add(answers)
+            .saturating_add(u64::from(self.terminal.is_some()))
     }
 
     /// The view source over the live world with `knowledge`.
@@ -643,6 +672,7 @@ impl Session {
             cards.push(String::from_utf8(json).map_err(internal)?);
         }
         Ok(SessionWire {
+            fork_root: self.root.as_ref().map(|r| r.key.clone()),
             magic: MAGIC.to_owned(),
             format_version: FORMAT_VERSION,
             rules_baseline: RULES_BASELINE.to_owned(),
@@ -767,6 +797,7 @@ pub struct RulesEngine {
     ban_lists: Vec<BanList>,
     sessions: BTreeMap<MatchSessionId, Session>,
     last_session: u64,
+    roots: BTreeMap<String, Arc<fork::Root>>,
 }
 
 impl fmt::Debug for RulesEngine {
@@ -910,8 +941,10 @@ impl RulesEngine {
         // card support policy included, run again on the embedded definitions.
         let mut format = wire.format.clone();
         format.banlist_ref = None;
-        check_config(&format, &wire.decks, starting_player, &cards, &[])
-            .map_err(|e| e.to_string())?;
+        if wire.fork_root.is_none() {
+            check_config(&format, &wire.decks, starting_player, &cards, &[])
+                .map_err(|e| e.to_string())?;
+        }
         let origin = Origin {
             format: wire.format,
             decks: wire.decks,
@@ -919,7 +952,15 @@ impl RulesEngine {
             seed: wire.seed,
             cards: Arc::new(cards),
         };
-        let mut session = Session::open(origin).map_err(|e| e.to_string())?;
+        let mut session = if let Some(key) = wire.fork_root {
+            let root = self
+                .roots
+                .get(&key)
+                .ok_or("unknown search root in this engine")?;
+            root.open(origin).map_err(|e| e.to_string())?
+        } else {
+            Session::open(origin).map_err(|e| e.to_string())?
+        };
         let mut edits = wire.edits.into_iter().peekable();
         let mut shortcuts = wire.shortcuts.into_iter().peekable();
         for answer in wire.answers.into_iter().map(Some).chain([None]) {
@@ -979,7 +1020,19 @@ impl RulesEngine {
 #[path = "sandbox.rs"]
 mod sandbox;
 
+#[path = "fork.rs"]
+mod fork;
+pub use fork::ForkOptions;
+
 impl IRulesEngine for RulesEngine {
+    fn fork_match(
+        &mut self,
+        session: MatchSessionId,
+        opts: ForkOptions,
+    ) -> Result<MatchSessionId, ApiError> {
+        self.branch(session, opts)
+    }
+
     fn execute_sandbox_command(
         &mut self,
         session: MatchSessionId,

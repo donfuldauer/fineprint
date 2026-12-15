@@ -65,6 +65,9 @@ pub(super) struct ShortcutWire {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct SessionWire {
+    /// Local immutable search root. Only post-fork answers and edits follow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) fork_root: Option<String>,
     pub(super) magic: String,
     pub(super) format_version: u32,
     pub(super) rules_baseline: String,

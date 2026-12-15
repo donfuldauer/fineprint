@@ -123,8 +123,7 @@
 //! (REQ-CORE-001, REQ-CORE-006). Equal inputs give equal forks; the default salt is 0
 //! ([`ForkRequest::default`]).
 //!
-//! **Not wired yet.** `IRulesEngine::fork_match` is requested as CR-025 in
-//! `contracts/CHANGE_REQUESTS.md`.
+//! The facade exposes this through [`crate::api::IRulesEngine::fork_match`].
 
 mod sample;
 

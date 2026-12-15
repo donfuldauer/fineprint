@@ -631,13 +631,27 @@ pub fn run_heartbeat<H: HeartbeatHost + ?Sized>(
     // A new step starts a new pass sequence.
     state.passed.clear();
     // CR 117.3a, CR 800.4j: the active player, or the next player still in the game.
-    let Some(mut intended) = active_or_next(host) else {
+    let Some(intended) = active_or_next(host) else {
         set_priority(host, None)?;
         return Ok(HeartbeatOutcome::NoPlayerInGame);
     };
+    continue_heartbeat(host, state, choices, intended, true)
+}
+
+/// CR 117.3. A resumed grant has already settled and must retain the pass count.
+pub(super) fn continue_heartbeat<H: HeartbeatHost + ?Sized>(
+    host: &mut H,
+    state: &mut HeartbeatState,
+    choices: &mut ChoiceContext<'_>,
+    mut intended: PlayerId,
+    mut settle: bool,
+) -> Result<HeartbeatOutcome, Interrupt> {
     loop {
         // Steps 1 and 2 (CR 117.5).
-        settle_before_priority(host, choices)?;
+        if settle {
+            settle_before_priority(host, choices)?;
+        }
+        settle = true;
         state.forget_departed(host);
         let mut player = intended;
         // Step 3, repeated without a settle while passes move priority on (T6).

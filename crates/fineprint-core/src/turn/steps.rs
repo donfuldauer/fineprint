@@ -962,6 +962,17 @@ fn run_cleanup<H: TurnHost + ?Sized>(
     active: PlayerId,
     choices: &mut ChoiceContext<'_>,
 ) -> Result<SegmentReport, Interrupt> {
+    cleanup(host, state, registry, active, choices, false)
+}
+
+fn cleanup<H: TurnHost + ?Sized>(
+    host: &mut H,
+    state: &mut TurnState,
+    registry: &TurnBasedRegistry,
+    active: PlayerId,
+    choices: &mut ChoiceContext<'_>,
+    mut entered: bool,
+) -> Result<SegmentReport, Interrupt> {
     let segment = Segment::Step(Step::Cleanup);
     let mut steps: u32 = 0;
     let mut heartbeat_ran = false;
@@ -974,8 +985,11 @@ fn run_cleanup<H: TurnHost + ?Sized>(
         }
         steps += 1;
         // CR 500.6, CR 500.4.
-        host.begin_step(Step::Cleanup)?;
-        host.expire_effects(ExpiryPoint::BeginStep(Step::Cleanup))?;
+        if !entered {
+            host.begin_step(Step::Cleanup)?;
+            host.expire_effects(ExpiryPoint::BeginStep(Step::Cleanup))?;
+        }
+        entered = false;
         // CR 514.1, CR 703.4n.
         cleanup_discard(host, active, choices)?;
         // CR 514.2, CR 703.4p: always, even if nothing was discarded.
@@ -1009,4 +1023,55 @@ fn run_cleanup<H: TurnHost + ?Sized>(
         // CR 514.3a: "Once the stack is empty and all players pass in succession, another
         // cleanup step begins."
     }
+}
+
+/// Resume only the interrupted work of an entered segment (REQ-API-004).
+pub(super) fn resume_segment<H: TurnHost + ?Sized>(
+    host: &mut H,
+    state: &mut TurnState,
+    registry: &TurnBasedRegistry,
+    segment: Segment,
+    choice: ChoiceType,
+    choices: &mut ChoiceContext<'_>,
+) -> Result<(), Interrupt> {
+    let active = active_player(host, "a suspended segment")?;
+    match (choice, segment) {
+        (ChoiceType::PriorityAction, _) => {
+            let player = host
+                .game()
+                .turn()
+                .priority_player()
+                .ok_or_else(|| procedure_error("missing priority player".into()))?;
+            let outcome = super::heartbeat::continue_heartbeat(
+                host,
+                &mut state.heartbeat,
+                choices,
+                player,
+                false,
+            )?;
+            if segment == Segment::Step(Step::Cleanup) && outcome == HeartbeatOutcome::StepEnds {
+                host.expire_effects(ExpiryPoint::EndStep(Step::Cleanup))?;
+                host.empty_mana_pools()?;
+                return run_cleanup(host, state, registry, active, choices).map(|_| ());
+            }
+        }
+        (ChoiceType::DeclareAttackers | ChoiceType::DeclareBlockers, Segment::Step(step)) => {
+            host.combat_step_actions(step, choices)?;
+            run_registry(host, registry, segment, active, choices)?;
+            heartbeat(host, state, choices)?;
+        }
+        (ChoiceType::SelectObjectsFromZone, Segment::Step(Step::Cleanup)) => {
+            return cleanup(host, state, registry, active, choices, true).map(|_| ());
+        }
+        _ => {
+            return Err(procedure_error(
+                "cannot resume inside a nested instruction".into(),
+            ));
+        }
+    }
+    if let Segment::Step(step) = segment {
+        host.expire_effects(ExpiryPoint::EndStep(step))?;
+        host.empty_mana_pools()?;
+    }
+    Ok(())
 }

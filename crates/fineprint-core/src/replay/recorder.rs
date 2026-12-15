@@ -192,6 +192,14 @@ fn submitted(defs: &[CardDefinitionDSL]) -> Vec<(String, String, bool)> {
 }
 
 impl<E: IRulesEngine> IRulesEngine for ReplayRecorder<E> {
+    fn fork_match(
+        &mut self,
+        session: MatchSessionId,
+        opts: crate::api::ForkOptions,
+    ) -> Result<MatchSessionId, ApiError> {
+        self.inner.fork_match(session, opts)
+    }
+
     fn export_replay_log(&self, session: MatchSessionId) -> Result<ReplayLog, ReplayError> {
         ReplayRecorder::export_replay_log(self, session)
     }

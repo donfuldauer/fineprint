@@ -1433,6 +1433,37 @@ pub fn run_planned_turn<H: TurnHost + ?Sized>(
     for follow_up in std::mem::take(&mut scheduler.follow_ups) {
         host.perform_follow_up(follow_up, choices)?;
     }
+    finish_plan(host, state, registry, scheduler, turn.player, choices)
+}
+
+/// Continue at a live decision without entering the phase or step again (REQ-API-004).
+pub(crate) fn resume_turn<H: TurnHost + ?Sized>(
+    host: &mut H,
+    state: &mut TurnState,
+    registry: &TurnBasedRegistry,
+    scheduler: &mut TurnScheduler,
+    choice: crate::choice::ChoiceType,
+    choices: &mut ChoiceContext<'_>,
+) -> Result<TurnReport, Interrupt> {
+    let (Some(player), Some(PlanItem::Segment(segment))) = (scheduler.active, scheduler.last_item)
+    else {
+        return Err(procedure_error("missing suspended segment"));
+    };
+    super::steps::resume_segment(host, state, registry, segment, choice, choices)?;
+    if segment == Segment::Step(Step::DeclareAttackers) && !host.attackers_declared() {
+        scheduler.skip_blockers_and_damage();
+    }
+    finish_plan(host, state, registry, scheduler, player, choices)
+}
+
+fn finish_plan<H: TurnHost + ?Sized>(
+    host: &mut H,
+    state: &mut TurnState,
+    registry: &TurnBasedRegistry,
+    scheduler: &mut TurnScheduler,
+    player: PlayerId,
+    choices: &mut ChoiceContext<'_>,
+) -> Result<TurnReport, Interrupt> {
     let mut segments = Vec::new();
     loop {
         // CR 508.8, when a step skip removed the declare attackers step (CR 614.10): checked
@@ -1465,9 +1496,9 @@ pub fn run_planned_turn<H: TurnHost + ?Sized>(
             }
         }
     }
-    state.record_turn_taken(turn.player);
+    state.record_turn_taken(player);
     Ok(TurnReport {
-        active_player: turn.player,
+        active_player: player,
         segments,
     })
 }

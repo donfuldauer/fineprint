@@ -277,9 +277,11 @@ documentation is the specification.
   `LkiStore::retain` (records of cards P identifies are kept exactly); a consistent context
   never fails on LKI (see `docs/DECISIONS.md`, "#85 FP-083 — LKI of resampled cards is dropped
   via LkiStore::retain").
-- **Not wired yet.** `IRulesEngine::fork_match` (`forkMatch`) and its prerequisites (knowledge
-  tracked by the facade, a state-rooted forked session, a way to supply the prior) are the
-  follow-up (CR-025 in `contracts/CHANGE_REQUESTS.md`).
+- **Facade (#347 FP-201).** `IRulesEngine::fork_match(session, ForkOptions)` takes the viewer,
+  optional salt and an `UnknownCardPrior`. In bindings use
+  `forkMatch(session, {determinizeFor: 1, forkSalt: 42, unknownCardPrior: {lists: {PLAYER_2: {example: 60}}}})`.
+  Supply registered definition ids. Search saves depend on the originating engine's immutable
+  root store. See `docs/DECISIONS.md` for resumable decisions and portability.
 
 ## Interactive API host (#334 FP-193)
 

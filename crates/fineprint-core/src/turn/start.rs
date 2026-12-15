@@ -284,6 +284,120 @@ pub fn run_game_start<H: GameStartHost + ?Sized>(
     options: &StartOptions,
     choices: &mut ChoiceContext<'_>,
 ) -> Result<StartReport, Interrupt> {
+    run_from_cursor(host, options, choices, &mut None)
+}
+
+/// The game-start program counter at a decision. No hands or answers are saved here.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct StartCursor {
+    starting: Option<PlayerId>,
+    order: Vec<PlayerId>,
+    taken: BTreeMap<PlayerId, u64>,
+    deciding: Vec<PlayerId>,
+    redrawing: Vec<PlayerId>,
+    pregame: usize,
+}
+
+impl fineprint_base::encode::CanonicalEncode for StartCursor {
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        self.starting.encode_canonical(out);
+        self.order.encode_canonical(out);
+        self.taken.encode_canonical(out);
+        self.deciding.encode_canonical(out);
+        self.redrawing.encode_canonical(out);
+        u64::try_from(self.pregame)
+            .unwrap_or(u64::MAX)
+            .encode_canonical(out);
+    }
+}
+
+pub(crate) fn run_from_cursor<H: GameStartHost + ?Sized>(
+    host: &mut H,
+    options: &StartOptions,
+    choices: &mut ChoiceContext<'_>,
+    resume: &mut Option<StartCursor>,
+) -> Result<StartReport, Interrupt> {
+    let stored = host.game().turn_order().to_vec();
+    let player_count = stored.len();
+    let cursor = if let Some(cursor) = resume.as_mut() {
+        cursor
+    } else {
+        resume.insert(deal(host, options, choices)?)
+    };
+    let starting = cursor
+        .starting
+        .ok_or_else(|| procedure_error("missing starting player"))?;
+    // CR 103.5: mulligan rounds.
+    let free_first = host.format().mulligan.free_first_mulligan_multiplayer;
+    let taken = &mut cursor.taken;
+    let deciding = &mut cursor.deciding;
+    while !deciding.is_empty() {
+        while let Some(&p) = deciding.first() {
+            let taken_p = taken.get(&p).copied().unwrap_or(0);
+            let c = mulligan_to_bottom(taken_p, player_count, free_first);
+            let size = u64::from(host.starting_hand_size(p));
+            let hand = host.hand(p);
+            let hand_len = u64::try_from(hand.len()).unwrap_or(u64::MAX);
+            if c >= size || c >= hand_len {
+                // CR 103.5: the opening hand would be zero cards: no further mulligan; the
+                // player bottoms the whole hand "in any order" (ascending ids on timeout).
+                if !hand.is_empty() {
+                    let ordered = ask_mulligan(host, p, taken_p, hand_len, true, choices)?;
+                    let bottom = ordered.unwrap_or_default();
+                    host.put_on_library_bottom(p, &bottom)?;
+                }
+                deciding.remove(0);
+                continue;
+            }
+            match ask_mulligan(host, p, taken_p, c, false, choices)? {
+                Some(bottom) => host.put_on_library_bottom(p, &bottom)?,
+                None => cursor.redrawing.push(p),
+            }
+            deciding.remove(0);
+        }
+        // CR 103.5: all who decided to take a mulligan do so at the same time.
+        for &p in &cursor.redrawing {
+            if let Some(t) = taken.get_mut(&p) {
+                *t += 1;
+            }
+            host.return_hand_to_library(p)?;
+            shuffle_library(host, p)?;
+            let size = host.starting_hand_size(p);
+            host.draw_cards(p, size, choices)?;
+        }
+        *deciding = std::mem::take(&mut cursor.redrawing);
+    }
+
+    // CR 103.5: the opening hands are those kept after the last mulligan, read before the
+    // CR 103.6 pregame actions move cards (REQ-NET-003).
+    let opening_hands: Vec<(PlayerId, Vec<ObjectId>)> =
+        stored.iter().map(|p| (*p, host.hand(*p))).collect();
+
+    // CR 103.6: pregame actions, starting player first.
+    while let Some(&p) = cursor.order.get(cursor.pregame) {
+        let eligible = host.pregame_eligible(p);
+        if !eligible.is_empty() {
+            ask_pregame(host, p, eligible, choices)?;
+        }
+        cursor.pregame += 1;
+    }
+
+    Ok(StartReport {
+        starting_player: starting,
+        mulligans: stored
+            .iter()
+            .map(|p| (*p, taken.get(p).copied().unwrap_or(0)))
+            .collect(),
+        opening_hands,
+    })
+}
+
+/// CR 103.1-103.5. Deal only once, before the first decision.
+fn deal<H: GameStartHost + ?Sized>(
+    host: &mut H,
+    options: &StartOptions,
+    choices: &mut ChoiceContext<'_>,
+) -> Result<StartCursor, Interrupt> {
     let stored: Vec<PlayerId> = host.game().turn_order().to_vec();
     if stored.is_empty() {
         return Err(procedure_error("the game has no players"));
@@ -331,69 +445,11 @@ pub fn run_game_start<H: GameStartHost + ?Sized>(
         host.draw_cards(p, size, choices)?;
     }
 
-    // CR 103.5: mulligan rounds.
-    let free_first = host.format().mulligan.free_first_mulligan_multiplayer;
-    let mut taken: BTreeMap<PlayerId, u64> = stored.iter().map(|p| (*p, 0)).collect();
-    let mut deciding: Vec<PlayerId> = order.clone();
-    while !deciding.is_empty() {
-        let mut mulliganing: Vec<PlayerId> = Vec::new();
-        let mut still: Vec<PlayerId> = Vec::new();
-        for &p in &deciding {
-            let taken_p = taken.get(&p).copied().unwrap_or(0);
-            let c = mulligan_to_bottom(taken_p, player_count, free_first);
-            let size = u64::from(host.starting_hand_size(p));
-            let hand = host.hand(p);
-            let hand_len = u64::try_from(hand.len()).unwrap_or(u64::MAX);
-            if c >= size || c >= hand_len {
-                // CR 103.5: the opening hand would be zero cards: no further mulligan; the
-                // player bottoms the whole hand "in any order" (ascending ids on timeout).
-                if !hand.is_empty() {
-                    let ordered = ask_mulligan(host, p, taken_p, hand_len, true, choices)?;
-                    let bottom = ordered.unwrap_or_default();
-                    host.put_on_library_bottom(p, &bottom)?;
-                }
-                continue;
-            }
-            match ask_mulligan(host, p, taken_p, c, false, choices)? {
-                Some(bottom) => host.put_on_library_bottom(p, &bottom)?,
-                None => {
-                    mulliganing.push(p);
-                    still.push(p);
-                }
-            }
-        }
-        // CR 103.5: all who decided to take a mulligan do so at the same time.
-        for &p in &mulliganing {
-            if let Some(t) = taken.get_mut(&p) {
-                *t += 1;
-            }
-            host.return_hand_to_library(p)?;
-            shuffle_library(host, p)?;
-            let size = host.starting_hand_size(p);
-            host.draw_cards(p, size, choices)?;
-        }
-        deciding = still;
-    }
-
-    // CR 103.5: the opening hands are those kept after the last mulligan, read before the
-    // CR 103.6 pregame actions move cards (REQ-NET-003).
-    let opening_hands: Vec<(PlayerId, Vec<ObjectId>)> =
-        stored.iter().map(|p| (*p, host.hand(*p))).collect();
-
-    // CR 103.6: pregame actions, starting player first.
-    for &p in &order {
-        let eligible = host.pregame_eligible(p);
-        if !eligible.is_empty() {
-            ask_pregame(host, p, eligible, choices)?;
-        }
-    }
-
-    Ok(StartReport {
-        starting_player: starting,
-        mulligans: stored
-            .iter()
-            .map(|p| (*p, taken.get(p).copied().unwrap_or(0)))
-            .collect(),
-        opening_hands,
+    Ok(StartCursor {
+        starting: Some(starting),
+        taken: stored.iter().map(|p| (*p, 0)).collect(),
+        deciding: order.clone(),
+        order,
+        ..StartCursor::default()
     })
 }
