@@ -577,6 +577,81 @@ impl World {
             self.play.cost_layers.remove(&id);
         }
     }
+    // CR 608.3c, CR 608.3f. The first observer of a successful entry
+    // must see the Aura already attached and a spell copy already a token.
+    fn resolve_permanent_entry(
+        &mut self,
+        entry: &StackEntry,
+        controller: PlayerId,
+        mode: EntryMode,
+    ) -> Result<ObjectId, Interrupt> {
+        let id = entry.id;
+        if mode.attach_to.is_none() && !mode.as_token {
+            return self.move_card(
+                id,
+                ZoneKind::Battlefield,
+                Some(controller),
+                ZoneChangeCause::Other,
+            );
+        }
+        let before = self.clone();
+        let card = self
+            .zones
+            .object(id)
+            .ok_or_else(|| failure("missing permanent spell".into()))?
+            .card;
+        self.with_context(|ctx| {
+            ctx.execute(GameEvent::ZoneChange {
+                object: id,
+                request: MoveRequest {
+                    controller: Some(controller),
+                    ..MoveRequest::new(ZoneKind::Battlefield)
+                },
+                cause: ZoneChangeCause::Other,
+            })
+        })
+        .map_err(|e| failure(e.to_string()))?;
+        let new = self
+            .zones
+            .object_of_card(card)
+            .ok_or_else(|| failure("missing permanent".into()))?;
+        if self.permanents.get(new).is_some() {
+            if mode.as_token {
+                let markers = self.events.markers_mut();
+                markers.mark_spell_copy(card);
+                markers.resolve_permanent_copy(card);
+            }
+            if let Some(target) = mode.attach_to {
+                let target = match target {
+                    ChoiceTarget::Object(o) => AttachTarget::Permanent(o),
+                    ChoiceTarget::Player(p) => AttachTarget::Player(p),
+                };
+                self.attach_entrant(new, target)?;
+                if matches!(
+                    entry.kind,
+                    EntryKind::Spell(SpellFacts {
+                        permanent: Some(PermanentSpellKind::BestowedAura),
+                        ..
+                    })
+                ) {
+                    self.cost_layer(new, controller, "BESTOW")?;
+                }
+            }
+        }
+        self.observe_batches(&before)?;
+        Ok(new)
+    }
+
+    pub(super) fn attach_entrant(
+        &mut self,
+        attachment: ObjectId,
+        target: AttachTarget,
+    ) -> Result<(), Interrupt> {
+        self.with_context(|ctx| ctx.execute(GameEvent::Attach { attachment, target }))
+            .map_err(|e| failure(e.to_string()))?;
+        Ok(())
+    }
+
     pub(super) fn pop_entry(&mut self, id: ObjectId) {
         if let Some(e) = self.play.stack.iter().find(|e| e.id == id)
             && let EntryKind::Triggered(t) = &e.kind
@@ -1091,12 +1166,7 @@ impl ResolveState for World {
                 return false;
             }
         };
-        match self.move_card(
-            id,
-            ZoneKind::Battlefield,
-            Some(self.play.entry.controller.unwrap_or(entry.controller)),
-            ZoneChangeCause::Other,
-        ) {
+        match self.resolve_permanent_entry(&entry, controller, mode) {
             Ok(new) => {
                 use crate::objects::SplitHalf;
                 if self.room_half(new, SplitHalf::Left).is_some() {
@@ -1110,45 +1180,9 @@ impl ResolveState for World {
                         return false;
                     }
                 }
-                // CR 707.10f: only a successful permanent resolution converts the copy.
-                if let Some(record) = self.zones.object(new)
-                    && record.zone == crate::zones::ZoneId::Battlefield
-                {
-                    let markers = self.events.markers_mut();
-                    if mode.as_token {
-                        markers.mark_spell_copy(record.card);
-                    }
-                    markers.resolve_permanent_copy(record.card);
-                }
                 if let Some(h) = history
                     && self.permanents.get(new).is_some()
                     && let Err(e) = self.cost_entry(new, controller, &h, counters)
-                {
-                    self.play.error = Some(e);
-                    return false;
-                }
-                if let Some(target) = mode.attach_to {
-                    let target = match target {
-                        ChoiceTarget::Object(o) => crate::permanent::AttachTarget::Permanent(o),
-                        ChoiceTarget::Player(p) => crate::permanent::AttachTarget::Player(p),
-                    };
-                    if let Err(err) = self.execute_one(GameEvent::Attach {
-                        attachment: new,
-                        target,
-                    }) {
-                        self.play.error = Some(err);
-                        return false;
-                    }
-                }
-                if mode.attach_to.is_some()
-                    && matches!(
-                        entry.kind,
-                        EntryKind::Spell(SpellFacts {
-                            permanent: Some(PermanentSpellKind::BestowedAura),
-                            ..
-                        })
-                    )
-                    && let Err(e) = self.cost_layer(new, entry.controller, "BESTOW")
                 {
                     self.play.error = Some(e);
                     return false;

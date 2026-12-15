@@ -633,7 +633,7 @@ impl EffectHost for World {
             if let Some(attachment) = self.zones.object_of_card(card)
                 && self.permanents.get(attachment).is_some()
             {
-                self.execute_one(GameEvent::Attach { attachment, target })?;
+                self.attach_entrant(attachment, target)?;
             }
         }
         self.finish_token_copies()?;
