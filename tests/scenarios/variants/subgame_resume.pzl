@@ -1,0 +1,140 @@
+{
+  "pzlVersion": 1,
+  "title": "A drawn subgame resumes the next instruction in the parent game",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-ZONE-002"
+  ],
+  "cr": [
+    "730.1a",
+    "730.2",
+    "730.3",
+    "730.5"
+  ],
+  "format": "LIVE:subgame",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.subgame_after": "55c248892c3c68e5b44795b978c10916db8380ba788b0afb56cd4fded8919dbb"
+    }
+  },
+  "prngSeed": 135,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "hand": [
+          {
+            "id": "spell",
+            "card": "test.subgame_after"
+          }
+        ]
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20,
+      "zones": {}
+    }
+  ],
+  "battlefield": [],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "INITIATE_CAST",
+        "object": "spell",
+        "face_index": 0,
+        "cast_mode": "NORMAL"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "MULLIGAN_DECISION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "KEEP_HAND",
+        "bottom": []
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "MULLIGAN_DECISION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "KEEP_HAND",
+        "bottom": []
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "life",
+      "player": "p1",
+      "equals": 21
+    },
+    {
+      "kind": "life",
+      "player": "p2",
+      "equals": 20
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [
+        "spell"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "library",
+      "contents": [],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "library",
+      "contents": [],
+      "owner": "p2"
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    }
+  ]
+}

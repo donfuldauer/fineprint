@@ -1,0 +1,97 @@
+{
+  "pzlVersion": 1,
+  "title": "A continuing scheme remains in the command zone after the last trigger",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-OBJ-002",
+    "REQ-SBA-001"
+  ],
+  "cr": [
+    "904.9",
+    "904.10",
+    "904.11",
+    "704.6e"
+  ],
+  "format": "LIVE:archenemy",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.scheme_ongoing": "436947835f95535bc45bfdf0c710c8d2da77dfbd95c60785d4e8106586bc7f06"
+    }
+  },
+  "prngSeed": 135,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "command": [
+          {
+            "id": "scheme",
+            "card": "test.scheme_ongoing"
+          }
+        ]
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20,
+      "zones": {}
+    }
+  ],
+  "battlefield": [],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "life",
+      "player": "p1",
+      "equals": 21
+    },
+    {
+      "kind": "life",
+      "player": "p2",
+      "equals": 20
+    },
+    {
+      "kind": "zone",
+      "zone": "command",
+      "contents": [
+        "scheme"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    }
+  ]
+}

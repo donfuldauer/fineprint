@@ -1,0 +1,63 @@
+{
+  "cardDefId": "test.scheme_ongoing",
+  "dslVersion": "1.0",
+  "definitionHash": "436947835f95535bc45bfdf0c710c8d2da77dfbd95c60785d4e8106586bc7f06",
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "layout": "SCHEME",
+  "faces": [
+    {
+      "faceKind": "MAIN",
+      "name": "test.scheme_ongoing",
+      "supertypes": [
+        "Ongoing"
+      ],
+      "cardTypes": [
+        "Scheme"
+      ],
+      "subtypes": [],
+      "text": [],
+      "abilities": [
+        {
+          "kind": "TRIGGERED",
+          "abilityId": "gain",
+          "functionsIn": [
+            "COMMAND"
+          ],
+          "trigger": {
+            "mode": "EVENT",
+            "event": {
+              "kind": "DESIGNATION_GAINED",
+              "subject": {
+                "ref": "SELF"
+              },
+              "filters": {
+                "variant": "SCHEME_SET"
+              }
+            }
+          },
+          "effect": [
+            {
+              "op": "GAIN_LIFE",
+              "player": {
+                "ref": "CONTROLLER"
+              },
+              "amount": {
+                "LITERAL": 1
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "colorIdentity": 0,
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "digitalOnly": false
+}
