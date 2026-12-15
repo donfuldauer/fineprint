@@ -1033,20 +1033,14 @@ pub fn redact_events(
     events: &[OmniscientEvent],
     viewer: Viewer,
 ) -> Result<Vec<EngineDomainEvent>, ViewError> {
-    let sight = match viewer {
-        Viewer::Player(p) => {
-            // REQ-CORE-004: the projection V(S, P) decides what the viewer can see.
-            let zv = src
-                .knowledge
-                .project(src.zones, p)
-                .map_err(|_| ViewError::UnknownPlayer(p))?;
-            if src.game.player(p).is_none() {
-                return Err(ViewError::UnknownPlayer(p));
-            }
-            Sight::new(Some(p), &zv)
-        }
+    let mut sight = match viewer {
+        Viewer::Player(p) => Sight::new(Some(p), &super::build::player_projection(src, p)?),
         Viewer::Spectator => Sight::new(None, &spectator_projection(src)?),
     };
+    // A cardless stack entry has a public ID but never identifies its source.
+    for entry in src.stack {
+        sight.objects.entry(entry.id).or_insert(false);
+    }
     Ok(events.iter().map(|e| sight.redact(e)).collect())
 }
 
@@ -2242,11 +2236,23 @@ mod tests {
         ));
         assert!(events_from_json(&"[".repeat(100_000)).is_err());
         assert!(events_from_msgpack(&vec![0x91_u8; 100_000]).is_err());
-        // An event map nesting deeper than MAX_VIEW_DEPTH through dependencyLoopsResolved.
-        let mut deep = vec![0x91_u8, 0x81, 0xa4];
-        deep.extend_from_slice(b"type");
-        deep.extend(std::iter::repeat_n(0x91_u8, MAX_VIEW_DEPTH + 8));
-        assert!(events_from_msgpack(&deep).is_err());
+        // Complete nested arrays under a non-tag key, so an ordinary type mismatch
+        // must be distinguished from the configured MessagePack depth error.
+        for (depth, exceeds) in [(MAX_VIEW_DEPTH - 4, false), (MAX_VIEW_DEPTH + 1, true)] {
+            let key = b"dependencyLoopsResolved";
+            let mut deep = vec![0x91_u8, 0x81, 0xa0 + u8::try_from(key.len()).unwrap()];
+            deep.extend_from_slice(key);
+            deep.extend(std::iter::repeat_n(0x91_u8, depth));
+            deep.push(0xc0);
+            let Err(ViewError::Decode(message)) = events_from_msgpack(&deep) else {
+                panic!("bad event tag")
+            };
+            assert_eq!(
+                message.contains("depth limit exceeded"),
+                exceeds,
+                "{message}"
+            );
+        }
         let mut rng = SplitMix64::new(0x5eed_0079);
         for _ in 0..2_000 {
             let len = usize::try_from(rng.next_u64() % 256).expect("small");

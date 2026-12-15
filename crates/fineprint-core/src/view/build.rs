@@ -805,11 +805,55 @@ pub(super) fn spectator_projection(src: &ViewSource<'_>) -> Result<ZonesView, Vi
         pz.library.known_cards.clear();
         strip(&mut pz.graveyard);
     }
+    update_permanent_sight(src, &mut zv);
     strip(&mut zv.battlefield);
     strip(&mut zv.stack);
     strip(&mut zv.exile);
     strip(&mut zv.command);
     Ok(zv)
+}
+
+/// Shared by public state and event redaction (REQ-CORE-004).
+pub(super) fn player_projection(src: &ViewSource<'_>, p: PlayerId) -> Result<ZonesView, ViewError> {
+    // REQ-CORE-004: the projection V(S, P) decides what the viewer can see.
+    let mut zv = src
+        .knowledge
+        .project_controlled(
+            src.zones,
+            p,
+            src.control.unwrap_or(&crate::turn::PlayerControl::new()),
+        )
+        .map_err(|_| ViewError::UnknownPlayer(p))?;
+    if src.game.player(p).is_none() {
+        return Err(ViewError::UnknownPlayer(p));
+    }
+    if let Some(mate) = crate::format::thg::partner(src.game, p)
+        && let Some(player) = zv.players.get_mut(&mate)
+    {
+        let partner = src
+            .knowledge
+            .project(src.zones, mate)
+            .map_err(|_| ViewError::UnknownPlayer(mate))?;
+        if let Some(own) = partner.players.get(&mate) {
+            player.hand = own.hand.clone();
+        }
+    }
+    update_permanent_sight(src, &mut zv);
+    Ok(zv)
+}
+
+fn update_permanent_sight(src: &ViewSource<'_>, zv: &mut ZonesView) {
+    let subjects = src
+        .control
+        .unwrap_or(&crate::turn::PlayerControl::new())
+        .viewing_players(zv.viewer);
+    for object in &mut zv.battlefield {
+        if let Some(record) = src.zones.object(object.id) {
+            *object = src
+                .knowledge
+                .live_object_view(*record, &subjects, src.permanents);
+        }
+    }
 }
 
 /// Builds the redacted view of `viewer` (see [`super::project_view`]).
@@ -819,29 +863,7 @@ pub(super) fn project(
 ) -> Result<RedactedGameStateView, ViewError> {
     let (zv, audience, viewer_id) = match viewer {
         Viewer::Player(p) => {
-            // REQ-CORE-004: the projection V(S, P) decides what the viewer can see.
-            let mut zv = src
-                .knowledge
-                .project_controlled(
-                    src.zones,
-                    p,
-                    src.control.unwrap_or(&crate::turn::PlayerControl::new()),
-                )
-                .map_err(|_| ViewError::UnknownPlayer(p))?;
-            if src.game.player(p).is_none() {
-                return Err(ViewError::UnknownPlayer(p));
-            }
-            if let Some(mate) = crate::format::thg::partner(src.game, p)
-                && let Some(player) = zv.players.get_mut(&mate)
-            {
-                let partner = src
-                    .knowledge
-                    .project(src.zones, mate)
-                    .map_err(|_| ViewError::UnknownPlayer(mate))?;
-                if let Some(own) = partner.players.get(&mate) {
-                    player.hand = own.hand.clone();
-                }
-            }
+            let zv = player_projection(src, p)?;
             (zv, Audience::Player(p), Some(player_wire(p)))
         }
         Viewer::Spectator => (spectator_projection(src)?, Audience::Spectator, None),

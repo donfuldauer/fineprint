@@ -1399,6 +1399,30 @@ fn req_net_002_core_004_mixed_stack_keeps_private_sources_hidden() {
     };
     for viewer in VIEWERS {
         let view = project_view(&src, viewer).unwrap();
+        let events = redact_events(
+            &src,
+            &[OmniscientEvent::TriggerPutOnStack {
+                controller: P2,
+                source: f.p2_hand[0],
+                stack_object: entries[2].id,
+                ability_id: "secret-trigger".into(),
+            }],
+            viewer,
+        )
+        .unwrap();
+        let EngineDomainEvent::TriggerPutOnStack {
+            stack_object_id,
+            source_id,
+            ability_id,
+            ..
+        } = &events[0]
+        else {
+            panic!("trigger")
+        };
+        assert_eq!(*stack_object_id, Some(object_wire(entries[2].id)));
+        if viewer != Viewer::Player(P2) {
+            assert_eq!((source_id, ability_id), (&None, &None));
+        }
         let wire = view.to_json().unwrap();
         let restored = RedactedGameStateView::from_json(&wire).unwrap();
         check(&restored.zones.stack, &f.view(viewer).zones.stack);
@@ -1445,4 +1469,33 @@ fn req_net_002_stack_announced_mana_value() {
         |entry: &ObjectEntryView| entry.evaluated_characteristics.as_ref().unwrap().mana_value;
     assert_eq!(value(&v.zones.stack[0]), 5);
     assert_eq!(value(&on_field(&v, f.p1_creature)), 1);
+}
+
+/// REQ-CORE-004, REQ-NET-004: control changes transfer implicit visibility only.
+#[test]
+fn req_core_004_live_control_projection() {
+    let mut f = Fixture::new();
+    let id = f.p2_face_down;
+    f.permanents.set_controller(id, P1, 1).unwrap();
+    for (viewer, visible) in [(P1, true), (P2, false)] {
+        let o = on_field(&f.view(Viewer::Player(viewer)), id);
+        assert_eq!(o.controller_id, player_wire(P1));
+        assert_eq!(o.card_id.is_some(), visible);
+    }
+    f.knowledge.add_known(&f.zones, id, P2).unwrap();
+    assert!(on_field(&f.view(Viewer::Player(P2)), id).card_id.is_some());
+    let mut ctrl = crate::turn::PlayerControl::new();
+    ctrl.add_control_effect(P2, P1);
+    ctrl.begin_turn(P2);
+    let source = f.p2_hand[0];
+    let ev = OmniscientEvent::TriggerPutOnStack {
+        controller: P2,
+        source,
+        stack_object: id,
+        ability_id: "test".into(),
+    };
+    let events = redact_events(&f.src().with_control(&ctrl), &[ev], Viewer::Player(P1)).unwrap();
+    assert!(
+        matches!(&events[0],EngineDomainEvent::TriggerPutOnStack {source_id:Some(s), ..} if *s==object_wire(source))
+    );
 }

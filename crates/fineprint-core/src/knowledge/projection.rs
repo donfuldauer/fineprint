@@ -199,3 +199,22 @@ impl Knowledge {
         }
     }
 }
+
+impl Knowledge {
+    /// Use the current permanent status and controller for implicit identity access
+    /// while retaining the card's independently acquired knowledge.
+    pub(crate) fn live_object_view(
+        &self,
+        mut record: ObjectRecord,
+        subjects: &BTreeSet<PlayerId>,
+        permanents: &crate::permanent::Permanents,
+    ) -> ObjectView {
+        if record.zone == ZoneId::Battlefield
+            && let Some(p) = permanents.get(record.id)
+        {
+            record.controller = p.controller();
+            record.face_down = p.status().face_down;
+        }
+        self.object_view(&record, subjects)
+    }
+}
