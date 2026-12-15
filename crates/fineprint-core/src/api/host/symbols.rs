@@ -308,6 +308,9 @@ impl World {
     }
 
     pub(super) fn announced_spec(&self, req: &CastRequest, modes: &[u32]) -> CostSpec {
+        if super::resolve::face_down_cast(req).is_some() {
+            return CostSpec::default();
+        }
         let mut spec = self.keyword_cost_spec(req);
         let all = CostChoice {
             additional: (0..spec.additional_costs.len() as u32).collect(),

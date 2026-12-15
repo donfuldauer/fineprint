@@ -63,6 +63,8 @@ impl fmt::Debug for Inline<'_> {
 #[derive(Debug)]
 pub struct ChoiceContext<'a> {
     answers: &'a [ChoiceResponse],
+    capture: Vec<ChoiceTrace>,
+    replay_ids: &'a [RequestId],
     digests: &'a [Digest],
     /// Previously accepted choices inside an action interrupted by a sandbox
     /// edit. Revalidate them without consuming new replies or request ids.
@@ -87,10 +89,44 @@ pub struct ChoiceContext<'a> {
     pub(crate) plan: Option<crate::turn::TurnScheduler>,
 }
 
+// A local replay of a procedure already completed on scratch. Only the
+// enclosing session consumes real answers, routes seats, or records loops.
+// Preserve each original request id because a routed prompt can consume
+// zero or multiple external replies, including during a sandbox resume.
+#[derive(Debug, Default)]
+pub(crate) struct ChoiceTrace {
+    ids: Vec<RequestId>,
+    digests: Vec<Digest>,
+    answers: Vec<ChoiceResponse>,
+}
+
+impl ChoiceTrace {
+    pub(crate) fn replay<T>(
+        &self,
+        run: impl FnOnce(&mut ChoiceContext<'_>) -> Result<T, Interrupt>,
+    ) -> Result<T, Interrupt> {
+        let mut local = ChoiceContext::new(&self.answers, &self.digests);
+        local.replay_ids = &self.ids;
+        let result = run(&mut local);
+        if local.position != self.answers.len()
+            || local.suspended.is_some()
+            || local.misuse.is_some()
+        {
+            return Err(ChoiceError::Divergence {
+                index: local.position,
+            }
+            .into());
+        }
+        result
+    }
+}
+
 impl<'a> ChoiceContext<'a> {
     fn new(answers: &'a [ChoiceResponse], digests: &'a [Digest]) -> ChoiceContext<'a> {
         ChoiceContext {
             answers,
+            capture: Vec::new(),
+            replay_ids: &[],
             digests,
             interrupted: Default::default(),
             resumed: 0,
@@ -141,6 +177,12 @@ impl<'a> ChoiceContext<'a> {
 }
 
 impl ChoiceContext<'_> {
+    pub(crate) fn capture<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> (T, ChoiceTrace) {
+        self.capture.push(ChoiceTrace::default());
+        let result = run(self);
+        (result, self.capture.pop().unwrap_or_default())
+    }
+
     pub(crate) fn resume_interrupted(&mut self, answers: Vec<ChoiceResponse>) {
         self.interrupted.extend(answers);
     }
@@ -149,6 +191,9 @@ impl ChoiceContext<'_> {
     /// this run's ask sequence (REQ-NET-003).
     #[must_use]
     pub fn next_request_id(&self) -> RequestId {
+        if let Some(&id) = self.replay_ids.get(self.position) {
+            return id;
+        }
         RequestId::new(
             u64::try_from(self.position.saturating_add(self.resumed)).unwrap_or(u64::MAX),
         )
@@ -179,7 +224,15 @@ impl ChoiceContext<'_> {
         unless: bool,
     ) -> Result<ChoiceResponse, Interrupt> {
         let forced = matches!(&request.options, ChoiceOptions::Enumerated(options) if options.len()==1 && request.min==1 && request.max==1);
+        let captured = (!self.capture.is_empty()).then(|| (request.request_id, request.digest()));
         let answer = self.ask_inner(request)?;
+        if let Some((id, digest)) = captured {
+            for trace in &mut self.capture {
+                trace.ids.push(id);
+                trace.digests.push(digest);
+                trace.answers.push(answer.clone());
+            }
+        }
         if let Some(detector) = self.loops.as_mut() {
             use crate::loops::AnswerRelation::*;
             // CR 733.5, 733.6. A pass and declining the alternative continue the

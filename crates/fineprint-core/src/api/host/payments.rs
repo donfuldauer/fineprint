@@ -449,8 +449,12 @@ impl World {
             return false;
         };
         let purpose = match req.kind {
-            CastKind::Spell { .. } => "spell",
-            CastKind::Ability { .. } => "ability",
+            CastKind::Spell { face_index, .. } => self.spell_purpose(
+                req.object,
+                face_index,
+                super::resolve::face_down_cast(req).is_some(),
+            ),
+            CastKind::Ability { .. } => SpendPurpose::new(["ability"]),
         };
         let mut used = std::collections::BTreeSet::new();
         used.extend(proposal.costs.harmonize);
@@ -459,7 +463,6 @@ impl World {
         {
             used.insert(req.object);
         }
-        let purpose = SpendPurpose::new([purpose]);
         let pool = self.mana_pool(req.caster);
         if crate::mana::plan_payment(pool, cost, &purpose).is_some() {
             return true;
@@ -717,9 +720,20 @@ impl PayState for World {
     }
     fn available_mana_abilities(&self, p: PlayerId) -> Vec<(ObjectId, String)> {
         self.mana_abilities(p)
+            .into_iter()
+            .filter(|(source, _)| {
+                crate::actions::activation_prohibition(
+                    &self.play.rules,
+                    p,
+                    Zone::Battlefield,
+                    *source,
+                )
+                .is_none()
+            })
+            .collect()
     }
     fn mana_sources(&self, p: PlayerId) -> Vec<ManaSource> {
-        self.mana_abilities(p)
+        self.available_mana_abilities(p)
             .into_iter()
             .filter_map(|(id, name)| {
                 let units = self.production(id, &name)?;
@@ -739,102 +753,27 @@ impl PayState for World {
         id: ObjectId,
         name: &str,
     ) -> Result<ManaActivation, PayError> {
-        if !self
-            .mana_abilities(p)
-            .iter()
-            .any(|(o, a)| *o == id && a == name)
-        {
-            return Err(PayError::Unpayable);
+        self.activate_mana_with_choices(&mut ChoiceContext::auto_default(), p, id, name, 0)
+            .map_err(|_| PayError::Unpayable)?
+    }
+
+    fn activate_mana_with_choices(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        id: ObjectId,
+        name: &str,
+        output: usize,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        if output != 0 {
+            return Ok(Err(PayError::Unpayable));
         }
-        let mut units = self.production(id, name).ok_or(PayError::Unpayable)?;
-        let reveal = self.reveal_mana(id, name);
-        let ability = self.activation(id, name);
-        let costs = ability
-            .as_ref()
-            .map_or_else(|| vec![CostAST::TapSource], |a| a.cost.clone());
-        let cost_kinds = costs
-            .iter()
-            .map(|c| {
-                if matches!(c, CostAST::TapSource) {
-                    "TAP".into()
-                } else {
-                    c.name().into()
-                }
-            })
-            .collect();
-        let snow = self
-            .face(id)
-            .is_some_and(|f| f.supertypes.iter().any(|s| s == "Snow"));
-        pay_cost_node(self, p, id, &CostAST::Composite { costs })?;
-        if let Some(life) = reveal {
-            let players = self.players();
-            let mut n = 0;
-            for &player in &players {
-                if let Some(&object) = self.library(player).first() {
-                    self.play
-                        .knowledge
-                        .reveal_to_all(&self.zones, object)
-                        .map_err(|_| PayError::Unpayable)?;
-                    self.publish(Domain::CardRevealed { object });
-                    if self.face(object).is_some_and(|f| !has_type(f, "Land")) {
-                        n += 1;
-                    }
-                }
-            }
-            units.resize(n, units[0]);
-            if n > 0 && life > 0 {
-                self.execute_one(GameEvent::LifeChange {
-                    player: p,
-                    delta: life.saturating_mul(n as i64),
-                })
-                .map_err(|_| PayError::Unpayable)?;
-            }
-            for player in players {
-                if !self.library(player).is_empty() {
-                    self.execute_one(GameEvent::Draw { player })
-                        .map_err(|_| PayError::Unpayable)?;
-                }
-            }
+        let mut scratch = self.clone();
+        let outcome = scratch.resolve_mana(ctx, p, id, name)?;
+        if outcome.is_ok() {
+            *self = scratch;
         }
-        for t in units {
-            let unit = ManaUnit::new(t, id);
-            self.mana_pool_mut(p)
-                .add(if snow { unit.snow() } else { unit });
-        }
-        // CR-041. Record actual activations, never previews or intrinsic lands.
-        if let Some(ability) = ability {
-            for effect in &ability.effect {
-                if let fineprint_dsl::effect::Instruction::NativeEffect(call) = effect {
-                    let mut record = crate::native::NativeRecord::from_ast(call);
-                    // Historical fixed-mana opcodes predate the native.* grammar.
-                    if matches!(
-                        call.id.as_str(),
-                        "add_mana" | "test.add_mana" | "core.add_mana"
-                    ) {
-                        record.key = crate::native::NativeKey::new("native.mana.add", call.version);
-                    }
-                    self.game.record_native(record);
-                }
-            }
-        }
-        self.mark_used(id, name);
-        self.publish(Domain::CostPaid {
-            player: p,
-            source: id,
-            cost_kinds,
-            objects: vec![id],
-        });
-        self.publish(Domain::AbilityActivated {
-            player: p,
-            source: id,
-        });
-        self.detect_events(&[TriggerEvent::new(vec![EventKind::Activated])
-            .with_object(Some(id), Some(id))
-            .with_player(p)])
-            .map_err(|_| PayError::Unpayable)?;
-        Ok(ManaActivation {
-            library_touching: reveal.is_some(),
-        })
+        Ok(outcome)
     }
     fn cost_is_late(&self, _: PlayerId, item: &CostAST) -> bool {
         cost_node_is_late(item)
@@ -1009,28 +948,26 @@ impl PayState for World {
         objects: &[ObjectId],
         remaining: &ManaComponent,
     ) -> Result<ManaComponent, PayError> {
-        let (method, live) = self
-            .methods_for(p, id)
-            .into_iter()
-            .find(|(_, o)| o.label == offer.label)
-            .ok_or(PayError::Unpayable)?;
-        let mut seen = std::collections::BTreeSet::new();
-        let mut after = *remaining;
-        for &object in objects {
-            if !seen.insert(object) || !live.eligible.contains(&object) {
-                return Err(PayError::Unpayable);
-            }
-            after = self.substitute(method, object, &after)?;
-        }
-        let action = if method == Method::Delve {
-            CostAction::Exile {
-                zone: Zone::Graveyard,
-            }
-        } else {
-            CostAction::Tap
-        };
+        let (action, after) = self.method_payment(p, id, offer, objects, remaining)?;
         self.apply(p, id, &action, objects)?;
         Ok(after)
+    }
+    fn apply_payment_method_with_choices(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        id: ObjectId,
+        offer: &PaymentMethodOffer,
+        objects: &[ObjectId],
+        remaining: &ManaComponent,
+    ) -> Result<Result<ManaComponent, PayError>, Interrupt> {
+        let (action, after) = match self.method_payment(p, id, offer, objects, remaining) {
+            Ok(value) => value,
+            Err(error) => return Ok(Err(error)),
+        };
+        Ok(self
+            .apply_with_replacements(p, id, &action, objects, Some(ctx))?
+            .map(|_| after))
     }
     fn record_cast(&mut self, p: PlayerId, id: ObjectId, h: SpellHistory) {
         // Only fixed vocabulary crosses the boundary. History also contains
@@ -1103,11 +1040,15 @@ impl PayState for World {
         }
     }
     fn purpose(&self, _: PlayerId, id: ObjectId) -> SpendPurpose {
-        SpendPurpose::new([if self.zones.object(id).is_some() {
-            "spell"
+        if let Some(record) = self.zones.object(id) {
+            self.spell_purpose(
+                id,
+                u32::from(self.play.back_faces.contains(&id)),
+                record.face_down,
+            )
         } else {
-            "ability"
-        }])
+            SpendPurpose::new(["ability"])
+        }
     }
 }
 
@@ -1250,6 +1191,164 @@ impl CostHost for World {
 }
 
 impl World {
+    fn spell_purpose(&self, id: ObjectId, face_index: u32, face_down: bool) -> SpendPurpose {
+        let mut purpose = SpendPurpose::new(["spell"]);
+        if face_down {
+            purpose.tags.insert("spell:creature".into());
+        } else if let Some(face) = self.face_at(id, face_index) {
+            purpose.tags.extend(
+                face.card_types
+                    .iter()
+                    .map(|t| format!("spell:{}", t.to_ascii_lowercase())),
+            );
+        }
+        purpose
+    }
+    fn method_payment(
+        &self,
+        p: PlayerId,
+        id: ObjectId,
+        offer: &PaymentMethodOffer,
+        objects: &[ObjectId],
+        remaining: &ManaComponent,
+    ) -> Result<(CostAction, ManaComponent), PayError> {
+        let (method, live) = self
+            .methods_for(p, id)
+            .into_iter()
+            .find(|(_, o)| o.label == offer.label)
+            .ok_or(PayError::Unpayable)?;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut after = *remaining;
+        for &object in objects {
+            if !seen.insert(object) || !live.eligible.contains(&object) {
+                return Err(PayError::Unpayable);
+            }
+            after = self.substitute(method, object, &after)?;
+        }
+        let action = if method == Method::Delve {
+            CostAction::Exile {
+                zone: Zone::Graveyard,
+            }
+        } else {
+            CostAction::Tap
+        };
+        Ok((action, after))
+    }
+    fn resolve_mana(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        id: ObjectId,
+        name: &str,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        if !self
+            .available_mana_abilities(p)
+            .iter()
+            .any(|(o, a)| *o == id && a == name)
+        {
+            return Ok(Err(PayError::Unpayable));
+        }
+        let Some(mut units) = self.production(id, name) else {
+            return Ok(Err(PayError::Unpayable));
+        };
+        let reveal = self.reveal_mana(id, name);
+        let ability = self.activation(id, name);
+        let costs = ability
+            .as_ref()
+            .map_or_else(|| vec![CostAST::TapSource], |a| a.cost.clone());
+        let cost_kinds = costs
+            .iter()
+            .map(|c| {
+                if matches!(c, CostAST::TapSource) {
+                    "TAP".into()
+                } else {
+                    c.name().into()
+                }
+            })
+            .collect();
+        let snow = self
+            .face(id)
+            .is_some_and(|f| f.supertypes.iter().any(|s| s == "Snow"));
+        for item in &costs {
+            if let Err(error) = self.pay_cost_item_with_choices(ctx, p, id, item)? {
+                return Ok(Err(error));
+            }
+        }
+        if let Some(life) = reveal {
+            let players = self.players();
+            let mut n = 0;
+            for &player in &players {
+                if let Some(&object) = self.library(player).first() {
+                    self.play
+                        .knowledge
+                        .reveal_to_all(&self.zones, object)
+                        .map_err(|e| failure(format!("mana reveal: {e:?}")))?;
+                    self.publish(Domain::CardRevealed { object });
+                    if self.face(object).is_some_and(|f| !has_type(f, "Land")) {
+                        n += 1;
+                    }
+                }
+            }
+            units.resize(n, units[0]);
+            if n > 0 && life > 0 {
+                crate::effects::EffectHost::emit(
+                    self,
+                    ctx,
+                    EventBatch::from_events(vec![GameEvent::LifeChange {
+                        player: p,
+                        delta: life.saturating_mul(n as i64),
+                    }]),
+                )?;
+            }
+            for player in players {
+                if !self.library(player).is_empty() {
+                    crate::effects::EffectHost::emit(
+                        self,
+                        ctx,
+                        EventBatch::from_events(vec![GameEvent::Draw { player }]),
+                    )?;
+                }
+            }
+        }
+        for t in units {
+            let unit = ManaUnit::new(t, id);
+            self.mana_pool_mut(p)
+                .add(if snow { unit.snow() } else { unit });
+        }
+        // CR-041. Record actual activations, never previews or intrinsic lands.
+        if let Some(ability) = ability {
+            for effect in &ability.effect {
+                if let fineprint_dsl::effect::Instruction::NativeEffect(call) = effect {
+                    let mut record = crate::native::NativeRecord::from_ast(call);
+                    // Historical fixed-mana opcodes predate the native.* grammar.
+                    if matches!(
+                        call.id.as_str(),
+                        "add_mana" | "test.add_mana" | "core.add_mana"
+                    ) {
+                        record.key = crate::native::NativeKey::new("native.mana.add", call.version);
+                    }
+                    self.game.record_native(record);
+                }
+            }
+        }
+        self.mark_used(id, name);
+        self.publish(Domain::CostPaid {
+            player: p,
+            source: id,
+            cost_kinds,
+            objects: vec![id],
+        });
+        self.publish(Domain::AbilityActivated {
+            player: p,
+            source: id,
+        });
+        self.detect_events(&[TriggerEvent::new(vec![EventKind::Activated])
+            .with_object(Some(id), Some(id))
+            .with_player(p)])?;
+        Ok(Ok(ManaActivation {
+            library_touching: reveal.is_some(),
+        }))
+    }
     // CR 118.11. Build the same proposal for cost previews and real payment.
     // The latter can suspend to ask the affected player for a replacement.
     pub(super) fn apply_with_replacements(

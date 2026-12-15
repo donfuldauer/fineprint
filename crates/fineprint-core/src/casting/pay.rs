@@ -207,6 +207,21 @@ pub trait PayState: crate::txn::Transactional {
         self.activate_mana_ability(player, source, ability_id)
     }
 
+    /// Activates the selected output and permits replacement decisions (CR-057).
+    ///
+    /// # Errors
+    /// Propagates a pending or invalid choice. A declined activation returns a payment error.
+    fn activate_mana_with_choices(
+        &mut self,
+        _ctx: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        source: ObjectId,
+        ability_id: &str,
+        output: usize,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        Ok(self.activate_mana_ability_with_output(player, source, ability_id, output))
+    }
+
     /// Which units of `player`'s mana pool the last successful
     /// [`activate_mana_ability`](PayState::activate_mana_ability) call removed (CR 734.1,
     /// REQ-CORE-005, contract CR-016): its cost payment and the triggered mana abilities it
@@ -287,6 +302,22 @@ pub trait PayState: crate::txn::Transactional {
         objects: &[ObjectId],
         remaining: &ManaComponent,
     ) -> Result<ManaComponent, PayError>;
+
+    /// Applies a payment method and permits replacement decisions (CR-057).
+    ///
+    /// # Errors
+    /// Propagates a pending or invalid choice. A failed method returns a payment error.
+    fn apply_payment_method_with_choices(
+        &mut self,
+        _ctx: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        stack_object: ObjectId,
+        offer: &PaymentMethodOffer,
+        objects: &[ObjectId],
+        remaining: &ManaComponent,
+    ) -> Result<Result<ManaComponent, PayError>, Interrupt> {
+        Ok(self.apply_payment_method(player, stack_object, offer, objects, remaining))
+    }
 
     /// CR 601.2i: the spell becomes cast; records `history` in its Memory (SRS 2.6).
     fn record_cast(&mut self, player: PlayerId, stack_object: ObjectId, history: SpellHistory);
@@ -436,6 +467,31 @@ pub(crate) fn pay_locked<S: PayState>(
     locked: &LockedCost,
     base_history: Option<SpellHistory>,
 ) -> Result<PayOutcome, Interrupt> {
+    // A late replacement prompt can follow earlier payment methods or costs.
+    // A suspended procedure leaves the caller's checkpoint exactly as supplied.
+    let mut working = txn.clone();
+    let outcome = pay_in_place(
+        &mut working,
+        cast_checkpoint,
+        ctx,
+        player,
+        stack_object,
+        locked,
+        base_history,
+    )?;
+    *txn = working;
+    Ok(outcome)
+}
+
+fn pay_in_place<S: PayState>(
+    txn: &mut Transactions<S>,
+    cast_checkpoint: TxnId,
+    ctx: &mut ChoiceContext<'_>,
+    player: PlayerId,
+    stack_object: ObjectId,
+    locked: &LockedCost,
+    base_history: Option<SpellHistory>,
+) -> Result<PayOutcome, Interrupt> {
     let special = base_history.is_none();
     if !is_innermost(txn, cast_checkpoint) {
         return Err(procedure_error(
@@ -555,9 +611,14 @@ pub(crate) fn pay_locked<S: PayState>(
                 "payment method {index} is not offered"
             )));
         };
-        let result =
-            txn.state_mut()
-                .apply_payment_method(player, stack_object, offer, objects, &remaining);
+        let result = txn.state_mut().apply_payment_method_with_choices(
+            ctx,
+            player,
+            stack_object,
+            offer,
+            objects,
+            &remaining,
+        )?;
         match result {
             Ok(after) => remaining = clamp(&after, &remaining),
             // CR 601.2h, 734.1: the chosen way of paying can't be completed; no partial payment.
@@ -727,7 +788,7 @@ fn is_available<S: PayState>(state: &S, player: PlayerId, source: ObjectId, abil
 }
 
 /// An activation that ran on scratch, with the same alternative for both later passes.
-type Selected = (ObjectId, String, usize);
+type Selected = (ObjectId, String, usize, crate::choice::ChoiceTrace);
 
 /// CR-026: choose at the point of activation, after preceding activations have resolved.
 fn select_output(
@@ -795,10 +856,12 @@ fn simulate_round<S: PayState>(
         }
         let output = select_output(ctx, player, source, max)?;
         let before = scratch.clone();
-        let result = scratch.activate_mana_ability_with_output(player, source, &ability, output);
+        let (result, trace) = ctx.capture(|ctx| {
+            scratch.activate_mana_with_choices(ctx, player, source, &ability, output)
+        });
         guard.finish(source, &ability);
-        match result {
-            Ok(_) => selected.push((source, ability, output)),
+        match result? {
+            Ok(_) => selected.push((source, ability, output, trace)),
             Err(_) => *scratch = before,
         }
     }
@@ -809,19 +872,25 @@ fn simulate_round<S: PayState>(
 /// be durable: the library-touching ones and, transitively, every earlier activation whose mana
 /// a durable activation consumed. The removed units come from
 /// [`PayState::last_activation_removed`] when the host reports them (contract CR-016).
-fn probe_activations<S: PayState>(state: &S, player: PlayerId, list: &[Selected]) -> Vec<Probe> {
+fn probe_activations<S: PayState>(
+    state: &S,
+    player: PlayerId,
+    list: &[Selected],
+) -> Result<Vec<Probe>, Interrupt> {
     let mut scratch = state.clone();
     let mut probes = vec![Probe::default(); list.len()];
     // The producer (list index) of each unit of the paying player's pool, parallel to it.
     let mut origin: Vec<Option<usize>> = vec![None; scratch.mana_pool(player).len()];
     // For each activation, the producers of the units it consumed.
     let mut consumed: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); list.len()];
-    for (k, (source, ability, output)) in list.iter().enumerate() {
+    for (k, (source, ability, output, trace)) in list.iter().enumerate() {
         if !is_available(&scratch, player, *source, ability) {
             continue;
         }
         let before = scratch.clone();
-        match scratch.activate_mana_ability_with_output(player, *source, ability, *output) {
+        match trace.replay(|ctx| {
+            scratch.activate_mana_with_choices(ctx, player, *source, ability, *output)
+        })? {
             Ok(done) => {
                 let removed = scratch.last_activation_removed(player);
                 let (gone, next) = follow_units(
@@ -855,7 +924,7 @@ fn probe_activations<S: PayState>(state: &S, player: PlayerId, list: &[Selected]
             }
         }
     }
-    probes
+    Ok(probes)
 }
 
 /// Whether `removed` is a usable report of the units an activation removed from a pool of
@@ -949,9 +1018,9 @@ fn activate_all<S: PayState>(
     if list.is_empty() {
         return Ok(());
     }
-    let probes = probe_activations(txn.state(), player, list);
+    let probes = probe_activations(txn.state(), player, list)?;
     let mut guard = ActivationGuard::default();
-    for ((source, ability, output), probe) in list.iter().zip(probes) {
+    for ((source, ability, output, trace), probe) in list.iter().zip(probes) {
         // CR 605.3a: only an ability that can be activated now.
         if !is_available(txn.state(), player, *source, ability) {
             continue;
@@ -961,9 +1030,10 @@ fn activate_all<S: PayState>(
             continue;
         }
         let nested = txn.checkpoint();
-        let result = txn
-            .state_mut()
-            .activate_mana_ability_with_output(player, *source, ability, *output);
+        let result = trace.replay(|ctx| {
+            txn.state_mut()
+                .activate_mana_with_choices(ctx, player, *source, ability, *output)
+        })?;
         guard.finish(*source, ability);
         match result {
             Ok(done) => close(txn, nested, done.library_touching || probe.durable)?,
