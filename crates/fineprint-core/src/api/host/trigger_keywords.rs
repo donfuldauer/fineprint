@@ -504,6 +504,78 @@ mod tests {
         });
     }
     #[test]
+    fn req_dsl_014_entry_time_counters_trigger_only_on_the_last_removal() {
+        let (mut w, _) = world(0, 1);
+        let id = w.zones.contents(ZoneId::Hand(P1))[0];
+        grant(&mut w, id, "VANISHING", json!({"n":2}));
+        with_choices(w, |w, c| {
+            let plan = w.plan_entry(c, id, P1).expect("plan");
+            let new = w
+                .move_card(id, ZoneKind::Battlefield, Some(P1), ZoneChangeCause::Other)
+                .expect("enters");
+            w.complete_entry(c, new, plan).expect("entry");
+            assert_eq!(w.events.markers().counter(new, "time"), 2);
+            for expected in [0, 1, 1] {
+                w.execute_one(GameEvent::RemoveCounters {
+                    target: CounterTarget::Object(new),
+                    kind: "time".into(),
+                    amount: 1,
+                })
+                .expect("remove");
+                assert_eq!(w.play.waiting.len(), expected);
+            }
+        });
+    }
+
+    #[test]
+    fn req_dsl_014_entry_history_checks_opponent_damage_and_colors_spent() {
+        for (keyword, player, expected) in [
+            ("BLOODTHIRST", P1, 0),
+            ("BLOODTHIRST", P2, 3),
+            ("SUNBURST", P1, 2),
+        ] {
+            let (mut w, source) = world(0, 1);
+            let id = w.zones.contents(ZoneId::Hand(P1))[0];
+            let params = match keyword {
+                "BLOODTHIRST" => json!({"n":3}),
+                _ => json!(null),
+            };
+            grant(&mut w, id, keyword, params);
+            damage(&mut w, source, DamageTarget::Player(player), false);
+            let stack = w
+                .move_card(id, ZoneKind::Stack, Some(P1), ZoneChangeCause::Other)
+                .expect("cast");
+            let mut h = crate::memory::SpellHistory::default();
+            for (color, label) in [
+                ("green", "land"),
+                ("green", "artifact"),
+                ("blue", "land"),
+                ("colorless", "land"),
+            ] {
+                h.mana_spent.insert((color.into(), label.into()), 1);
+            }
+            w.record_cast(P1, stack, h);
+            with_choices(w, |w, c| {
+                let plan = w.plan_entry(c, stack, P1).expect("plan");
+                let new = w
+                    .move_card(
+                        stack,
+                        ZoneKind::Battlefield,
+                        Some(P1),
+                        ZoneChangeCause::Other,
+                    )
+                    .expect("enters");
+                w.complete_entry(c, new, plan).expect("entry");
+                assert_eq!(
+                    w.events.markers().counter(new, "+1/+1"),
+                    expected,
+                    "{keyword} {player:?}"
+                );
+            });
+        }
+    }
+
+    #[test]
     fn req_dsl_014_increment_reads_actual_spending() {
         for amount in [2, 3] {
             let (mut w, creature) = world(0, 1);

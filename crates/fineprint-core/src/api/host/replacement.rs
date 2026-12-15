@@ -170,13 +170,18 @@ pub(super) struct Entry {
 
 impl World {
     fn rules_for(&self, event: EventKind) -> Vec<Rule> {
+        self.rules_for_entrant(event, None)
+    }
+    fn rules_for_entrant(&self, event: EventKind, entrant: Option<ObjectId>) -> Vec<Rule> {
         let mut rules = vec![];
         let mut sources = self.zones.contents(ZoneId::Battlefield);
         sources.extend(self.zones.contents(ZoneId::Stack));
         for player in self.zones.players() {
             sources.extend(self.zones.contents(ZoneId::Graveyard(player)));
         }
+        sources.extend(entrant);
         sources.sort_unstable();
+        sources.dedup();
         for source in sources {
             let Some(o) = self.zones.object(source) else {
                 continue;
@@ -194,10 +199,19 @@ impl World {
             // CR 702.43a: the generated enters-with modification participates in the same
             // ordered replacement pass as an explicitly authored one.
             let mut extra = vec![];
-            if event == EventKind::Enters && o.zone != ZoneId::Battlefield {
+            if event == EventKind::Enters && Some(source) == entrant {
                 for a in &face.abilities {
                     if let AbilityAST::Keyword(k) = a
-                        && k.keyword.as_str() == "MODULAR"
+                        && matches!(
+                            k.keyword.as_str(),
+                            "MODULAR"
+                                | "FADING"
+                                | "VANISHING"
+                                | "GRAFT"
+                                | "BLOODTHIRST"
+                                | "SUNBURST"
+                                | "UNLEASH"
+                        )
                         && let Ok(e) = crate::keywords::KeywordRegistry::with_all().expand(k)
                     {
                         extra.extend(e.abilities);
@@ -461,7 +475,7 @@ impl World {
         object: ObjectId,
         mut controller: PlayerId,
     ) -> Result<Entry, Interrupt> {
-        let rules = self.rules_for(EventKind::Enters);
+        let rules = self.rules_for_entrant(EventKind::Enters, Some(object));
         let mut plan = Entry::default();
         let mut used = BTreeSet::new();
         loop {
@@ -485,6 +499,35 @@ impl World {
                             return false;
                         }
                     } else if self.permanents.get(r.source).is_none() || !r.matches(self, template)
+                    {
+                        return false;
+                    }
+                    if let Some(pred) = &r.ability.base.condition {
+                        let ctx = environment::context(
+                            if r.self_only() {
+                                controller
+                            } else {
+                                r.controller
+                            },
+                            r.source,
+                        );
+                        if !crate::interp::InterpEnv::object(self, r.source).is_some_and(|o| {
+                            crate::interp::eval_predicate_object(self, &ctx, pred, &o)
+                                .unwrap_or(false)
+                        }) {
+                            return false;
+                        }
+                    }
+                    if let Some(Field::Zone(z)) = r.filter("from")
+                        && self.zones.object(object).map(|o| o.zone.kind())
+                            != crate::effects::zone_kind(*z)
+                    {
+                        return false;
+                    }
+                    if let Some(Field::Bool(creature)) = r.filter("asCreature")
+                        && crate::interp::InterpEnv::object(self, template).is_none_or(|o| {
+                            o.characteristics.card_types.contains("Creature") != *creature
+                        })
                     {
                         return false;
                     }
@@ -518,7 +561,27 @@ impl World {
                             set.get("amount").or_else(|| set.get("counterCount")),
                         ) && *amount > 0
                         {
-                            plan.counters.push((kind.clone(), *amount));
+                            let multiplier = match set.get("counterMultiplier") {
+                                // CR 702.44b. Count colors, not mana units or sources.
+                                Some(Field::Name(key)) if key == "COLORS_SPENT_TO_CAST" => {
+                                    ["white", "blue", "black", "red", "green"]
+                                        .into_iter()
+                                        .filter(|color| {
+                                            crate::interp::InterpEnv::mana_spent_to_cast(
+                                                self,
+                                                object,
+                                                Some(color),
+                                            ) > 0
+                                        })
+                                        .count() as i64
+                                }
+                                None => 1,
+                                _ => return Err(unsupported("unknown entry counter multiplier")),
+                            };
+                            if multiplier > 0 {
+                                plan.counters
+                                    .push((kind.clone(), amount.saturating_mul(multiplier)));
+                            }
                         }
                     }
                     ReplacementOp::Choose { choice, store }

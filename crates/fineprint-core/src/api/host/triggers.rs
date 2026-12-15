@@ -452,27 +452,13 @@ impl World {
             self.game = crate::layers::statics::rebuild(&Board::of(self).static_inputs(), false)
                 .map_err(|e| unsupported(&e))?;
         }
-        let mut lore = BTreeMap::new();
+        let mut counters = BTreeMap::new();
         let mut entries = Vec::new();
         for i in self.play.cursor..self.events.log().len() {
             let batch = &self.events.log().batches()[i];
             let mut left = vec![];
             let mut crossings = Vec::new();
             for e in &batch.events {
-                if let GameEvent::AddCounters {
-                    target: crate::events::CounterTarget::Object(id),
-                    kind,
-                    amount,
-                } = e.instance.event()
-                    && kind == "lore"
-                {
-                    let previous = lore
-                        .entry(*id)
-                        .or_insert_with(|| before.events.markers().counter(*id, "lore"));
-                    let after = previous.saturating_add(*amount);
-                    crossings.push((*id, *previous, after));
-                    *previous = after;
-                }
                 let entered = match e.outcome {
                     crate::events::Outcome::TokenCreated { object } => Some(object),
                     crate::events::Outcome::ZoneChange(m)
@@ -535,8 +521,36 @@ impl World {
                     }
                 }
             }
-            let events = events_from_batch_with_lki(batch, &self.lki);
-            for e in &events {
+            let mut events = events_from_batch_with_lki(batch, &self.lki);
+            for e in &mut events {
+                use fineprint_dsl::ability::{EventKind, FilterValue};
+                // CR 702.63a. Record the count immediately after this change,
+                // even when other events in the same execution touch it again.
+                let put = e.kinds.contains(&EventKind::CountersPut);
+                if (put || e.kinds.contains(&EventKind::CountersRemoved))
+                    && let Some(id) = e.subject_post
+                    && let Some(EventField::Value(FilterValue::Name(kind))) = e.fields.get("kind")
+                    && let Some(EventField::Value(FilterValue::Int(amount))) =
+                        e.fields.get("amount")
+                    && *amount > 0
+                {
+                    let count = counters
+                        .entry((id, kind.clone()))
+                        .or_insert_with(|| before.events.markers().counter(id, kind));
+                    if put {
+                        let after = count.saturating_add(*amount);
+                        if kind == "lore" {
+                            crossings.push((id, *count, after));
+                        }
+                        *count = after;
+                    } else {
+                        *count = count.saturating_sub(*amount).max(0);
+                        e.fields.insert(
+                            "remaining".into(),
+                            EventField::Value(FilterValue::Int(*count)),
+                        );
+                    }
+                }
                 if e.kinds.contains(&fineprint_dsl::ability::EventKind::Dies)
                     && let Some(id) = e.subject_pre
                     && let Some(o) = self.lki(id)

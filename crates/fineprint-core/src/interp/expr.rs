@@ -342,6 +342,17 @@ pub fn eval_value(
         }
         ValueExpressionAST::History(q) => eval_history(env, ctx, q),
         // CR 601.2i. Additional instances of a keyword have separate history entries.
+        // CR 702.54a. Bloodthirst sees any damage to an opponent this turn.
+        ValueExpressionAST::Memory(key) if key == "history.opponentDealtDamageThisTurn" => {
+            Ok(i64::from(env.players().into_iter().any(|player| {
+                player != ctx.controller
+                    && env.history().query(&LedgerQuery {
+                        stat: HistoryStat::DamageDealtToPlayer,
+                        scope: HistoryScope::Turn(env.turn_number()),
+                        player: Some(player),
+                    }) > 0
+            })))
+        }
         ValueExpressionAST::Memory(key) if key.starts_with("costPaid.") => Ok(ctx
             .source
             .and_then(|id| env.memory(id))
