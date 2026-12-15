@@ -166,7 +166,9 @@ impl World {
                 let Some(o) = self.zones.object(id) else {
                     continue;
                 };
-                if matches!(o.zone.kind(), ZoneKind::Library | ZoneKind::Hand)
+                // CR 115.5. A spell cannot be its own target.
+                if (o.zone == ZoneId::Stack && ctx.source == Some(id))
+                    || matches!(o.zone.kind(), ZoneKind::Library | ZoneKind::Hand)
                     || o.face_down && o.zone == ZoneId::Exile
                 {
                     continue;

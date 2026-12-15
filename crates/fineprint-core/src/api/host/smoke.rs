@@ -70,7 +70,17 @@ impl SpellTrial {
             plan.next_turn(world.game.turn_order(), &|_| true, false)
                 .ok_or_else(|| failure("missing trial turn".into()))?;
             choices.plan = Some(plan);
-            resolve_top(world, choices)
+            let outcome = resolve_top(world, choices)?;
+            // A response can leave its target and copies on the stack.
+            // Drain the complete stack through the same resolver and bound
+            // self-replicating scripts independently of the prompt budget.
+            for _ in 0..64 {
+                if world.play.stack.is_empty() {
+                    return Ok(outcome);
+                }
+                resolve_top(world, choices)?;
+            }
+            Err(failure("trial stack budget exhausted".into()))
         })
         .map_err(|e| e.to_string())?;
         for _ in 0..64 {
@@ -109,6 +119,52 @@ impl SpellTrial {
 }
 
 impl World {
+    // CR 115.5. A pre-paid response needs another spell on the stack.
+    // Give the synthetic spell a legal player target so the trial can
+    // exercise a change of target as well as a direct copy or counter.
+    fn trial_response_target(&mut self, p: PlayerId, def: CardDefinitionDSL) -> Result<(), String> {
+        use fineprint_dsl::{
+            ability::TargetSlotAST,
+            expr::{PredicateAST, SelectorFilter},
+        };
+        let card = self.game.issue_card_id().map_err(|e| e.to_string())?;
+        Arc::make_mut(&mut self.defs).insert(card, def);
+        let id = self
+            .zones
+            .create_object(&mut self.ids, card, p, MoveRequest::new(ZoneKind::Stack))
+            .map_err(|e| e.to_string())?;
+        self.play.stack.push(StackEntry {
+            id,
+            source: Some(id),
+            owner: p,
+            controller: p,
+            kind: EntryKind::Spell(crate::resolve::SpellFacts::instant_or_sorcery()),
+            targets: vec![],
+            instructions: vec![],
+            has_intervening_if: false,
+        });
+        let slot = TargetSlotAST {
+            slot: 0,
+            min: 1,
+            max: 1,
+            selector: ObjectSelectorAST::Filter(SelectorFilter {
+                predicate: Some(Box::new(PredicateAST::IsPlayer)),
+                zones: None,
+                count: None,
+                ordering: None,
+            }),
+        };
+        self.bind(
+            id,
+            super::resolve::Script {
+                slots: vec![slot],
+                ..Default::default()
+            },
+            &[vec![ChoiceTarget::Player(p)]],
+        )
+        .map_err(|e| format!("trial target binding: {e:?}"))
+    }
+
     fn prepare_trial(&mut self, control: bool, face_index: u32) -> Result<(), String> {
         let [id] = self.zones.contents(ZoneId::Stack)[..] else {
             return Err("expected one spell".into());
@@ -118,11 +174,6 @@ impl World {
         if face_index == 1 {
             self.play.back_faces.insert(id);
         }
-        let face = self.face_at(id, face_index).ok_or("missing spell face")?;
-        if !self.spell_supported(p, id, face) {
-            return Err("unsupported spell or missing legal targets".into());
-        }
-        let facts = super::resolve::spell_facts(face);
         let req = CastRequest {
             caster: p,
             object: id,
@@ -132,6 +183,19 @@ impl World {
             },
         };
         let script = self.script(&req);
+        if script.slots.iter().chain(script.modes.iter().flat_map(|m|&m.modes).flat_map(|m|m.targets.iter().flatten())).any(|s|{
+            matches!(&s.selector,ObjectSelectorAST::Filter(f) if f.zones.as_ref().is_some_and(|z|z.contains(&fineprint_dsl::expr::Zone::Stack)))
+        }){
+            let subject=self.defs.get(&o.card).ok_or("missing trial subject")?;
+            let target=crate::support::smoke::target(subject,"Instant")?;
+            self.trial_response_target(p,target)?;
+        }
+        let face = self.face_at(id, face_index).ok_or("missing spell face")?;
+        if !self.spell_supported(p, id, face) {
+            return Err("unsupported spell or missing legal targets".into());
+        }
+        let facts = super::resolve::spell_facts(face);
+
         let ctx = environment::context(p, id);
         let mut modes = Vec::new();
         if let Some(set) = &script.modes {

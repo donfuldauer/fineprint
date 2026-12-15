@@ -101,20 +101,20 @@ pub(crate) fn characteristics(
 
 // A test-only target derived from the subject so the scenario is self-contained.
 // Never install this helper in the card database.
-fn target(d: &CardDefinitionDSL) -> Result<CardDefinitionDSL, String> {
+pub(crate) fn target(d: &CardDefinitionDSL, kind: &str) -> Result<CardDefinitionDSL, String> {
     let mut t = d.clone();
     t.card_def_id = format!("smoke-target-{}", d.definition_hash);
     t.faces.truncate(1);
     let f = t.faces.first_mut().ok_or("missing subject face")?;
     f.name = "Synthetic target".into();
     f.face_kind = FaceKind::Main;
-    f.card_types = vec!["Creature".into()];
+    f.card_types = vec![kind.into()];
     f.supertypes.clear();
     f.subtypes.clear();
     f.abilities.clear();
     f.text = fineprint_dsl::text::TextTokenStream::new(vec![]).map_err(|e| e.to_string())?;
-    f.power = Some(ValueExpressionAST::Literal(1));
-    f.toughness = Some(ValueExpressionAST::Literal(1));
+    f.power = (kind == "Creature").then_some(ValueExpressionAST::Literal(1));
+    f.toughness = f.power.clone();
     f.defense = None;
     f.loyalty = None;
     f.mana_cost = None;
@@ -256,7 +256,31 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
     } else {
         return Err("no supported cast or play".into());
     };
-    let target = c.subtypes.contains("Aura").then(|| target(d)).transpose()?;
+    // CR 303.4a. A player is already available. Give object Auras
+    // a permanent of the requested type rather than assuming a creature.
+    let enchant = c.abilities.iter().find_map(|a| {
+        let AbilityAST::Keyword(k) = a else {
+            return None;
+        };
+        if !k.keyword.eq_ignore_ascii_case("ENCHANT") {
+            return None;
+        }
+        k.params.as_ref()?.get("object")
+    });
+    let target = if c.subtypes.contains("Aura") && enchant.and_then(|s| s.get("player")).is_none() {
+        let pred = enchant.and_then(|s| s.get("pred"));
+        let kind = match pred.and_then(|p| p.as_str()) {
+            Some("IS_LAND") => "Land",
+            _ => pred
+                .filter(|p| p.get("op").and_then(|op| op.as_str()) == Some("HAS_CARD_TYPE"))
+                .and_then(|p| p.get("value"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("Creature"),
+        };
+        Some(target(d, kind)?)
+    } else {
+        None
+    };
     let mut result = chars(destination)?;
     crate::layers::intrinsic_mana(&mut result);
     Ok(Plan {
