@@ -621,6 +621,54 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// The zone projection already enforces card visibility. Keep its entries intact and
+    /// interleave public ability objects in top-first order. Cards still being announced
+    /// can precede the completed entries without having a resolution record yet.
+    fn stack(&self, cards: Vec<ObjectEntryView>) -> Vec<ObjectEntryView> {
+        if self.src.stack.is_empty() {
+            return cards;
+        }
+        let mut ordered = Vec::with_capacity(self.src.stack.len());
+        let mut positions = BTreeMap::new();
+        for item in self.src.stack.iter().rev() {
+            let id = object_wire(item.id);
+            positions.insert(id.clone(), ordered.len());
+            // Never project the source: it may have moved or be hidden from this viewer.
+            ordered.push(ObjectEntryView {
+                object_id: id,
+                owner_id: player_wire(item.owner),
+                controller_id: player_wire(item.controller),
+                card_id: None,
+                card_def_id: None,
+                definition_hash: None,
+                support_status: None,
+                evaluated_characteristics: None,
+                status: StatusView::default(),
+                summoning_sick: false,
+                designations: BTreeMap::new(),
+                memory: BTreeMap::new(),
+                counters: BTreeMap::new(),
+                marked_damage: 0,
+                combat_state: CombatStateView::default(),
+                attached_to: None,
+                attachments: Vec::new(),
+            });
+        }
+        let mut pending = Vec::new();
+        for card in cards {
+            if let Some(&i) = positions.get(&card.object_id) {
+                ordered[i] = card;
+            } else {
+                pending.push(card);
+            }
+        }
+        if pending.is_empty() {
+            return ordered;
+        }
+        pending.extend(ordered);
+        pending
+    }
+
     fn redacted_zones(&self, zv: &ZonesView, audience: Audience) -> RedactedZonesView {
         let mut hands = BTreeMap::new();
         let mut libraries = BTreeMap::new();
@@ -632,7 +680,7 @@ impl<'a> Builder<'a> {
         }
         RedactedZonesView {
             battlefield: self.entries(&zv.battlefield, audience),
-            stack: self.entries(&zv.stack, audience),
+            stack: self.stack(self.entries(&zv.stack, audience)),
             hands,
             libraries,
             graveyards,
@@ -744,7 +792,7 @@ pub(super) fn omniscient(src: &ViewSource<'_>) -> OmniscientGameState {
         players: b.players(),
         zones: OmniscientZonesView {
             battlefield: b.all_entries(ZoneId::Battlefield),
-            stack: b.all_entries(ZoneId::Stack),
+            stack: b.stack(b.all_entries(ZoneId::Stack)),
             hands,
             libraries,
             graveyards,

@@ -533,6 +533,7 @@ impl Session {
             knowledge,
             &w.defs,
         )
+        .with_stack(w.stack_entries())
         .with_control(&w.play.control)
         .with_events(&w.events)
         .with_play_state(&w.play.pools, &w.play.lands, &w.play.rules)

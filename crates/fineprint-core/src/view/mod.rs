@@ -134,6 +134,7 @@ impl std::error::Error for ViewError {}
 /// trusted side and only the results of [`project_view`] go to clients.
 #[derive(Clone)]
 pub struct ViewSource<'a> {
+    stack: &'a [crate::resolve::StackEntry],
     control: Option<&'a crate::turn::PlayerControl>,
     game: &'a GameState,
     zones: &'a Zones,
@@ -190,6 +191,7 @@ impl<'a> ViewSource<'a> {
             knowledge,
             defs,
             events: None,
+            stack: &[],
             control: None,
             play: None,
             back_faces: None,
@@ -199,6 +201,11 @@ impl<'a> ViewSource<'a> {
             match_id: "match-0".to_owned(),
             sandboxed: false,
         }
+    }
+
+    pub(crate) fn with_stack(mut self, stack: &'a [crate::resolve::StackEntry]) -> Self {
+        self.stack = stack;
+        self
     }
 
     pub(crate) fn with_control(mut self, control: &'a crate::turn::PlayerControl) -> Self {

@@ -279,6 +279,11 @@ impl Board<'_> {
 }
 
 impl World {
+    /// Resolution order is last-in first-out, including abilities without cards.
+    pub(super) fn stack_entries(&self) -> &[crate::resolve::StackEntry] {
+        &self.play.stack
+    }
+
     /// Runs `f` with an event context over this world (the LKI provider is the layer-evaluated
     /// view of a snapshot taken first, as `EventContext` documents).
     fn with_context<T>(&mut self, f: impl FnOnce(&mut EventContext<'_>) -> T) -> T {

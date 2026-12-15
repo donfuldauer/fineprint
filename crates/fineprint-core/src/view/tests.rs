@@ -1297,3 +1297,111 @@ fn req_net_002_play_limits() {
     assert_eq!(v.players[1].land_plays_allowed, 1);
     assert_eq!(v.players[1].max_hand_size, 4);
 }
+
+#[test]
+fn req_net_002_core_004_mixed_stack_keeps_private_sources_hidden() {
+    use crate::resolve::{EntryKind, SpellFacts, StackEntry};
+    use crate::triggers::{PendingTrigger, TriggerOrigin};
+    let mut f = Fixture::new();
+    let spell = f.add(GREEN, P1, Fixture::to(ZoneKind::Stack));
+    let card = StackEntry {
+        id: spell,
+        owner: P1,
+        controller: P1,
+        source: None,
+        kind: EntryKind::Spell(SpellFacts::instant_or_sorcery()),
+        targets: vec![],
+        has_intervening_if: false,
+        instructions: vec![],
+    };
+    let trigger = |origin, id, source| StackEntry {
+        id: ObjectId::new(id),
+        owner: P2,
+        controller: P2,
+        source: Some(source),
+        kind: EntryKind::Triggered(PendingTrigger {
+            snapshot: None,
+            occurrences: vec![],
+            origin,
+            controller: P2,
+            source: Some(source),
+            ability_id: "secret-trigger".into(),
+            bindings: BTreeMap::new(),
+            optional: false,
+            responds_to_trigger: false,
+            targets: vec![],
+            modes: None,
+        }),
+        ..card.clone()
+    };
+    let activated = StackEntry {
+        id: ObjectId::new(100),
+        source: Some(f.p2_face_down),
+        kind: EntryKind::Activated,
+        ..card.clone()
+    };
+    let copy = StackEntry {
+        id: ObjectId::new(103),
+        controller: P2,
+        ..activated.clone()
+    };
+    let entries = [
+        activated,
+        card.clone(),
+        trigger(TriggerOrigin::Delayed, 101, f.p2_hand[0]),
+        trigger(TriggerOrigin::Reflexive, 102, f.p2_hand[0]),
+        copy,
+    ];
+    let src = f.src().with_stack(&entries);
+    let check = |stack: &[ObjectEntryView], ordinary: &[ObjectEntryView]| {
+        assert_eq!(
+            stack
+                .iter()
+                .map(|item| item.object_id.clone())
+                .collect::<Vec<_>>(),
+            entries
+                .iter()
+                .rev()
+                .map(|item| object_wire(item.id))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(&stack[3..4], ordinary);
+        assert_eq!(stack[0].controller_id, player_wire(P2));
+        assert_eq!(stack[0].owner_id, player_wire(P1));
+        for item in stack
+            .iter()
+            .filter(|item| item.object_id != object_wire(spell))
+        {
+            let json = serde_json::to_string(item).unwrap();
+            assert!(!json.contains("secret-trigger"));
+            assert!(!json.contains("cardId"));
+            assert!(item.card_def_id.is_none() && item.evaluated_characteristics.is_none());
+            assert!(item.memory.is_empty() && item.definition_hash.is_none());
+        }
+    };
+    for viewer in VIEWERS {
+        let view = project_view(&src, viewer).unwrap();
+        let wire = view.to_json().unwrap();
+        let restored = RedactedGameStateView::from_json(&wire).unwrap();
+        check(&restored.zones.stack, &f.view(viewer).zones.stack);
+        let only_spell = f.src().with_stack(&entries[1..2]);
+        assert_eq!(
+            project_view(&only_spell, viewer)
+                .unwrap()
+                .to_json()
+                .unwrap(),
+            f.json(viewer)
+        );
+        let after_counter = f.src().with_stack(&entries[..4]);
+        assert_eq!(
+            project_view(&after_counter, viewer).unwrap().zones.stack,
+            restored.zones.stack[1..]
+        );
+    }
+    let wire = omniscient_state(&src).unwrap().to_json().unwrap();
+    let restored = OmniscientGameState::from_json(&wire).unwrap();
+    check(
+        &restored.zones.stack,
+        &omniscient_state(&f.src()).unwrap().zones.stack,
+    );
+}
