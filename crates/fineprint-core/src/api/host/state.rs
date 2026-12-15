@@ -34,22 +34,6 @@ impl World {
             .map_err(err)
     }
 
-    // CR 613.1b. Control of the group changes simultaneously.
-    fn change_controllers(
-        &mut self,
-        changes: &[(ObjectId, PlayerId)],
-        _duration: &DurationAST,
-        _source: Option<ObjectId>,
-    ) -> Result<(), ChoiceError> {
-        for &(id, p) in changes {
-            self.permanents
-                .set_controller(id, p, self.game.turn().turn_number())
-                .map_err(err)?;
-            self.zones.set_controller(id, p).map_err(err)?;
-        }
-        Ok(())
-    }
-
     pub(super) fn merge_spell(
         &mut self,
         c: &mut ChoiceContext<'_>,

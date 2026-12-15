@@ -127,7 +127,12 @@ impl World {
     /// Rebuild from the layer-evaluated board at every declaration and priority window.
     pub(super) fn live_rules(&self) -> Result<RuleSet, Interrupt> {
         let mut effects = self.play.injected_layers.clone();
-        for (rule, _) in &self.play.hooks.rules {
+        for (_, player) in self.play.hooks.flow.post.player_effects() {
+            effects
+                .register_player(EffectId::new(effects.len() as u64), player.clone())
+                .map_err(|e| failure(format!("resolved player: {e:?}")))?;
+        }
+        for (_, rule) in self.play.hooks.flow.post.rule_effects() {
             effects
                 .register_rule(EffectId::new(effects.len() as u64), rule.clone())
                 .map_err(|e| failure(format!("resolved rule: {e:?}")))?;
@@ -274,108 +279,6 @@ impl World {
         let mut context = EvalContext::new(entry.controller);
         context.source = entry.source;
         select_objects(self, &context, &selector).is_ok_and(|r| r.items.contains(&id))
-    }
-
-    // CR 611.2c, 702.23, 702.25, 702.39. Freeze references in resolved
-    // effects while their targets and trigger variables are still in scope.
-    pub(super) fn resolved_parts(
-        &mut self,
-        ctx: &EvalContext,
-        parts: &[StaticEffect],
-        duration: &fineprint_dsl::effect::DurationAST,
-    ) -> Result<(), Interrupt> {
-        use fineprint_dsl::ability::{Affected, PtValue};
-        use fineprint_dsl::expr::ReferenceAST;
-        let hook = crate::effects::expiry_hook(self, ctx, duration)
-            .map_err(|e| failure(format!("{e:?}")))?;
-        for part in parts {
-            let timestamp = self
-                .game
-                .stamp_resolved_effect()
-                .map_err(|e| failure(e.to_string()))?;
-            match part {
-                StaticEffect::Rule(r) => {
-                    let mut modification = r.clone();
-                    for (key, value) in &r.params {
-                        if let Ok(ObjectSelectorAST::Ref(ReferenceAST::Target { slot })) =
-                            serde_json::from_value(value.clone())
-                        {
-                            let Some(Some(crate::interp::Referent::Object(id))) =
-                                ctx.targets.get(slot as usize)
-                            else {
-                                continue;
-                            };
-                            modification
-                                .params
-                                .insert(format!("bound:{key}"), id.get().into());
-                        }
-                    }
-                    let players =
-                        PlayerAffected::Fixed(self.game.turn_order().iter().copied().collect());
-                    self.play.hooks.rules.push((
-                        RuleEffect {
-                            controller: ctx.controller,
-                            source: ctx.source,
-                            timestamp,
-                            origin: EffectOrigin::Resolved,
-                            players,
-                            modification,
-                        },
-                        hook.clone(),
-                    ));
-                }
-                StaticEffect::Char(c) => {
-                    let Affected::Selector(selector) = &c.affected else {
-                        return Err(failure("resolved effect requires selector".into()));
-                    };
-                    let ids = select_objects(self, ctx, selector)
-                        .map_err(|e| failure(e.to_string()))?
-                        .items
-                        .into_iter()
-                        .collect();
-                    let mut frozen = c.clone();
-                    for value in [
-                        &mut frozen.modification.power,
-                        &mut frozen.modification.toughness,
-                    ] {
-                        if let Some(PtValue::Expr(expr)) = value {
-                            *value = Some(PtValue::Int(
-                                crate::interp::eval_value(self, ctx, expr)
-                                    .map_err(|e| failure(e.to_string()))?,
-                            ));
-                        }
-                    }
-                    let modification = crate::layers::statics::compile(
-                        &Board::of(self).static_inputs(),
-                        ctx,
-                        &Default::default(),
-                        &frozen,
-                    )
-                    .map_err(failure)?;
-                    let id = self
-                        .game
-                        .register_effect(
-                            crate::layers::ContinuousEffect {
-                                controller: ctx.controller,
-                                source: ctx.source,
-                                timestamp,
-                                origin: EffectOrigin::Resolved,
-                                layer: c.layer,
-                                is_cda: false,
-                                affected: crate::layers::Affected::Objects(ids),
-                                modification,
-                            },
-                            None,
-                        )
-                        .map_err(|e| failure(e.to_string()))?;
-                    self.play.hooks.continuous.push((id, hook.clone()));
-                }
-                StaticEffect::Player(_) => {
-                    return Err(failure("unsupported resolved player effect".into()));
-                }
-            }
-        }
-        Ok(())
     }
 
     // CR 702.16e, 615.1: compile prevention only for this batch. Register it

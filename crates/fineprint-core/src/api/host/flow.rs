@@ -1,0 +1,438 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Live nested instruction execution and duration tracking (REQ-DSL-010, REQ-EVENT-002).
+use super::*;
+use crate::effects::{
+    self, ContinuousHost, ExpiryHook, FlowHost, Remembered, TurnEvent, VoteChoice,
+};
+use crate::interp::{self, ChosenValue, EvalContext, Referent};
+use crate::layers::{
+    Affected, ContinuousEffect, EffectOrigin, ForAsLongAsWindow, LayerModification, PlayerAffected,
+    PlayerPassEffect, PostLayerEffects, RuleEffect,
+};
+use crate::memory::{ChoiceValue, DurableRef, LinkEntry};
+use crate::triggers::{DelayedTriggerId, DelayedTriggers, EventField, PendingTrigger};
+use fineprint_base::ids::{EffectId, LinkId, Timestamp};
+use fineprint_dsl::ability::{
+    CharacteristicEffect, Layer, Modification, PtValue, RuleModification, TriggeredAbilityAST,
+};
+use fineprint_dsl::effect::{DurationAST, Instruction, MemoryStore};
+use fineprint_dsl::expr::ReferenceAST;
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Flow {
+    pub(super) post: PostLayerEffects,
+    pub(super) delayed: DelayedTriggers,
+    expiry: BTreeMap<EffectId, (ExpiryHook, EvalContext)>,
+    links: BTreeMap<ObjectId, BTreeMap<String, LinkId>>,
+}
+
+fn err(e: impl std::fmt::Debug) -> ChoiceError {
+    ChoiceError::Procedure(format!("flow: {e:?}"))
+}
+
+impl World {
+    fn flow_context(&self) -> Result<&EvalContext, ChoiceError> {
+        self.play
+            .hooks
+            .current
+            .as_ref()
+            .ok_or_else(|| err("missing instruction context"))
+    }
+
+    // CR 607.1. Resolve durable links against current generations on each read.
+    pub(super) fn install_links(&self, ctx: &mut EvalContext) {
+        let Some(source) = ctx.source else { return };
+        let Some(names) = self.play.hooks.flow.links.get(&source) else {
+            return;
+        };
+        let Some(memory) = self
+            .memories
+            .get(source)
+            .or_else(|| self.lki.get(source).map(|l| l.memory()))
+        else {
+            return;
+        };
+        for (name, id) in names {
+            let objects = memory
+                .linked()
+                .entries(*id)
+                .into_iter()
+                .flatten()
+                .filter_map(|item| match item {
+                    LinkEntry::Object(r) => r.resolve(&self.zones, None).map(Referent::Object),
+                    LinkEntry::Player(p) => Some(Referent::Player(*p)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            if let Some(first) = objects.first() {
+                ctx.chosen.insert(
+                    name.clone(),
+                    match first {
+                        Referent::Object(id) => ChosenValue::Object(*id),
+                        Referent::Player(p) => ChosenValue::Player(*p),
+                    },
+                );
+            }
+            ctx.linked.insert(name.clone(), objects);
+        }
+    }
+
+    pub(super) fn queue_snapshots(&mut self, pending: Vec<PendingTrigger>) {
+        for t in pending {
+            if let Some(snapshot) = t.snapshot.as_deref().cloned() {
+                self.play.waiting.push((t, snapshot));
+            }
+        }
+    }
+
+    // CR 611.2a–b. Remember the resolving context, including its controller and targets.
+    pub(super) fn expire_flow_effect(
+        &mut self,
+        id: EffectId,
+        hook: &ExpiryHook,
+    ) -> Result<bool, ChoiceError> {
+        let post = &self.play.hooks.flow.post;
+        if self.game.effects().get(id).is_none()
+            && post.player_effect(id).is_none()
+            && post.rule_effect(id).is_none()
+        {
+            return Ok(false);
+        }
+        if !matches!(hook, ExpiryHook::Never) {
+            let ctx = self.flow_context()?.clone();
+            self.play.hooks.flow.expiry.insert(id, (hook.clone(), ctx));
+        }
+        Ok(true)
+    }
+    pub(super) fn expire_flow(&mut self, event: Option<&TurnEvent>) -> Result<(), Interrupt> {
+        let mut remove = Vec::new();
+        for (&id, (hook, ctx)) in &self.play.hooks.flow.expiry {
+            let expired = match hook {
+                ExpiryHook::WhilePredicateHolds(pred) => {
+                    !interp::eval_predicate_player(self, ctx, pred, ctx.controller)
+                        .map_err(|e| failure(e.to_string()))?
+                }
+                ExpiryHook::SourceLeavesBattlefield(source) => {
+                    self.permanents.get(*source).is_none()
+                }
+                ExpiryHook::PlayerStopsControlling { object, player } => {
+                    self.combat_object(*object).and_then(|e| e.controller) != Some(*player)
+                }
+                _ => event.is_some_and(|e| effects::hook_expires(hook, e)),
+            };
+            if expired {
+                remove.push(id);
+            }
+        }
+        for id in remove {
+            self.play.hooks.flow.expiry.remove(&id);
+            self.play.hooks.flow.post.remove(id);
+            self.game.remove_effect(id);
+        }
+        Ok(())
+    }
+
+    // CR 611.2c, 613.7b. An exchange creates both changes at one timestamp.
+    pub(super) fn change_controllers(
+        &mut self,
+        changes: &[(ObjectId, PlayerId)],
+        duration: &DurationAST,
+        source: Option<ObjectId>,
+    ) -> Result<(), ChoiceError> {
+        let mut ctx = self.flow_context()?.clone();
+        ctx.source = source;
+        let hook = effects::expiry_hook(self, &ctx, duration).map_err(err)?;
+        let timestamp = self.game.stamp_resolved_effect().map_err(err)?;
+        for &(object, player) in changes {
+            let id = self
+                .game
+                .register_effect(
+                    ContinuousEffect {
+                        source,
+                        controller: ctx.controller,
+                        timestamp,
+                        origin: EffectOrigin::Resolved,
+                        layer: Layer::L2,
+                        is_cda: false,
+                        affected: Affected::Objects([object].into_iter().collect()),
+                        modification: LayerModification::SetController(player),
+                    },
+                    None,
+                )
+                .map_err(err)?;
+            self.play
+                .hooks
+                .flow
+                .expiry
+                .insert(id, (hook.clone(), ctx.clone()));
+        }
+        Ok(())
+    }
+}
+
+impl FlowHost for World {
+    fn execute_nested(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        instruction: &Instruction,
+    ) -> Result<(), Interrupt> {
+        self.instruction(choices, ctx, instruction)
+    }
+    fn remember(
+        &mut self,
+        source: Option<ObjectId>,
+        key: &str,
+        into: MemoryStore,
+        value: Remembered,
+    ) -> Result<(), ChoiceError> {
+        let source = source.ok_or_else(|| err("missing memory source"))?;
+        let mut entries = Vec::new();
+        let memory = self.memories.get_mut_or_default(source);
+        match value {
+            Remembered::Value(n) if into == MemoryStore::Memory => {
+                memory.set_choice(key, ChoiceValue::Number(n));
+                return Ok(());
+            }
+            Remembered::Value(n) => entries.push(LinkEntry::Int(n)),
+            Remembered::Objects(objects) => {
+                for id in objects {
+                    entries.push(LinkEntry::Object(
+                        DurableRef::new(&self.zones, id).map_err(err)?,
+                    ));
+                }
+            }
+            Remembered::Votes(votes) => {
+                memory.set_choice(
+                    key,
+                    ChoiceValue::Number(i64::try_from(votes.len()).map_err(err)?),
+                );
+                for (index, (player, vote)) in votes.into_iter().enumerate() {
+                    memory.set_choice(&format!("{key}.{index}.voter"), ChoiceValue::Player(player));
+                    let chosen = match vote {
+                        VoteChoice::Player(p) => ChoiceValue::Player(p),
+                        VoteChoice::Object(id) => {
+                            ChoiceValue::Number(i64::try_from(id.get()).map_err(err)?)
+                        }
+                        VoteChoice::Mode(name) => ChoiceValue::Anchor(name),
+                        VoteChoice::YesNo(b) => ChoiceValue::Number(i64::from(b)),
+                    };
+                    memory.set_choice(&format!("{key}.{index}"), chosen);
+                }
+                return Ok(());
+            }
+        }
+        if into == MemoryStore::Memory {
+            memory.set_choice(
+                key,
+                ChoiceValue::Number(i64::try_from(entries.len()).map_err(err)?),
+            );
+        }
+        let links = self.play.hooks.flow.links.entry(source).or_default();
+        let id = if let Some(&id) = links.get(key) {
+            id
+        } else {
+            let id = self.game.issue_link_id().map_err(err)?;
+            links.insert(key.to_owned(), id);
+            id
+        };
+        let store = memory.linked_mut();
+        if into == MemoryStore::Memory {
+            store.clear_link(id);
+        }
+        store.define(id);
+        for entry in entries {
+            store.push(id, entry);
+        }
+        Ok(())
+    }
+}
+
+impl ContinuousHost for World {
+    fn register_layer_group(
+        &mut self,
+        mut parts: Vec<(EffectId, ContinuousEffect)>,
+        window: Option<ForAsLongAsWindow>,
+    ) -> Result<bool, ChoiceError> {
+        let ctx = self.flow_context()?;
+        for (_, e) in &mut parts {
+            if let Affected::Selector(sel) = &e.affected {
+                e.affected = Affected::Objects(
+                    interp::select_objects(self, ctx, sel)
+                        .map_err(err)?
+                        .items
+                        .into_iter()
+                        .collect(),
+                );
+            }
+        }
+        let mut registry = self.game.effects().clone();
+        let board = Board::of(self);
+        let env = GameEnvironment::new(&self.game, &board);
+        if let Some(w) = window {
+            if !registry
+                .register_group_for_as_long_as(&env, w, parts)
+                .map_err(err)?
+            {
+                return Ok(false);
+            }
+        } else {
+            registry.register_group(&env, parts).map_err(err)?;
+        }
+        *self.game.effects_mut() = registry;
+        Ok(true)
+    }
+    fn register_player_effect(
+        &mut self,
+        id: EffectId,
+        effect: PlayerPassEffect,
+    ) -> Result<(), ChoiceError> {
+        self.play
+            .hooks
+            .flow
+            .post
+            .register_player(id, effect)
+            .map_err(err)
+    }
+    fn register_rule_effect(
+        &mut self,
+        id: EffectId,
+        mut effect: RuleEffect,
+    ) -> Result<(), ChoiceError> {
+        let ctx = self.flow_context()?;
+        for (key, value) in effect.modification.params.clone() {
+            if let Ok(ObjectSelectorAST::Ref(ReferenceAST::Target { slot })) =
+                serde_json::from_value(value)
+                && let Some(Some(Referent::Object(id))) = ctx.targets.get(slot as usize)
+            {
+                effect
+                    .modification
+                    .params
+                    .insert(format!("bound:{key}"), id.get().into());
+            }
+        }
+        self.play
+            .hooks
+            .flow
+            .post
+            .register_rule(id, effect)
+            .map_err(err)
+    }
+    fn compile_modification(
+        &self,
+        layer: Layer,
+        m: &Modification,
+        ctx: &EvalContext,
+    ) -> Result<LayerModification, ChoiceError> {
+        let mut modification = m.clone();
+        for v in [&mut modification.power, &mut modification.toughness] {
+            if let Some(PtValue::Expr(expr)) = v {
+                *v = Some(PtValue::Int(
+                    interp::eval_value(self, ctx, expr).map_err(err)?,
+                ));
+            }
+        }
+        let frozen = CharacteristicEffect {
+            layer,
+            modification,
+            is_cda: None,
+            affected: fineprint_dsl::ability::Affected::SameAsLayer(layer),
+        };
+        crate::layers::statics::compile(
+            &Board::of(self).static_inputs(),
+            ctx,
+            &Default::default(),
+            &frozen,
+        )
+        .map_err(ChoiceError::Procedure)
+    }
+    fn rule_effect_players(
+        &self,
+        _: &EvalContext,
+        _: &RuleModification,
+    ) -> Result<PlayerAffected, ChoiceError> {
+        Ok(PlayerAffected::Fixed(
+            self.game.turn_order().iter().copied().collect(),
+        ))
+    }
+    fn new_timestamp(&mut self) -> Timestamp {
+        self.game.stamp_resolved_effect().unwrap_or_else(|e| {
+            self.play.error = Some(failure(e.to_string()));
+            Timestamp::new(0)
+        })
+    }
+    fn register_delayed_trigger(
+        &mut self,
+        source: ObjectId,
+        controller: PlayerId,
+        ability: TriggeredAbilityAST,
+        captured: BTreeMap<String, EventField>,
+        one_shot: bool,
+    ) -> Result<DelayedTriggerId, ChoiceError> {
+        Ok(self
+            .play
+            .hooks
+            .flow
+            .delayed
+            .register(source, controller, ability, captured, one_shot))
+    }
+    fn event_mark(&self) -> u64 {
+        self.events.log().len() as u64
+    }
+    fn action_occurrences_since(&self, mark: u64, instructions: &[Instruction]) -> u32 {
+        // CR 603.12. Count only the described events, after replacements.
+        let mut count = 0u32;
+        for batch in self.events.log().batches().iter().skip(mark as usize) {
+            for entry in &batch.events {
+                let event = entry.instance.event();
+                if instructions.iter().any(|i| match i {
+                    Instruction::Sacrifice { .. } => matches!(
+                        event,
+                        GameEvent::ZoneChange {
+                            cause: ZoneChangeCause::Sacrifice,
+                            ..
+                        }
+                    ),
+                    Instruction::Discard { .. } => matches!(
+                        event,
+                        GameEvent::ZoneChange {
+                            cause: ZoneChangeCause::Discard,
+                            ..
+                        }
+                    ),
+                    Instruction::Draw { .. } => matches!(event, GameEvent::Draw { .. }),
+                    Instruction::TapOrUntap { .. } => {
+                        matches!(event, GameEvent::Tap { .. } | GameEvent::Untap { .. })
+                    }
+                    Instruction::PutCounters { .. } => {
+                        matches!(event, GameEvent::AddCounters { .. })
+                    }
+                    Instruction::RemoveCounters { .. } => {
+                        matches!(event, GameEvent::RemoveCounters { .. })
+                    }
+                    Instruction::GainLife { .. } | Instruction::LoseLife { .. } => {
+                        matches!(event, GameEvent::LifeChange { .. })
+                    }
+                    Instruction::DealDamage { .. } => matches!(event, GameEvent::Damage { .. }),
+                    Instruction::CreateToken { .. } => {
+                        matches!(event, GameEvent::CreateToken { .. })
+                    }
+                    _ => true,
+                }) {
+                    count = count.saturating_add(1);
+                }
+            }
+        }
+        count
+    }
+    fn queue_triggers(&mut self, pending: Vec<PendingTrigger>) -> Result<(), ChoiceError> {
+        if pending.iter().any(|p| p.snapshot.is_none()) {
+            return Err(err("missing reflexive snapshot"));
+        }
+        self.queue_snapshots(pending);
+        Ok(())
+    }
+}

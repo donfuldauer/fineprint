@@ -73,6 +73,7 @@ impl TriggerEnv for Views<'_> {
     fn registrations(&self, v: StateView) -> Vec<TriggerRegistration> {
         let w = self.at(v);
         let mut regs = w.play.injected.clone();
+        regs.extend(w.play.hooks.flow.delayed.registrations());
         for source in w.permanents.ids() {
             let Some(perm) = w.permanents.get(source) else {
                 continue;
@@ -232,6 +233,22 @@ impl World {
                     })
             })
     }
+    fn fire_delayed(&mut self, before: &World, waiting: &[WaitingTrigger]) {
+        if self.play.hooks.flow.delayed.is_empty() {
+            return;
+        }
+        let mut delayed = std::mem::take(&mut self.play.hooks.flow.delayed);
+        let pending = delayed.take_triggered(
+            &Views {
+                before,
+                after: self,
+            },
+            self.turn_number(),
+            waiting,
+        );
+        self.play.hooks.flow.delayed = delayed;
+        self.queue_snapshots(pending);
+    }
     fn enqueue(&mut self, waiting: Vec<WaitingTrigger>, origin: TriggerOrigin) {
         for t in waiting {
             if let Some(a) = self.triggered(t.source, &t.ability_id) {
@@ -305,6 +322,7 @@ impl World {
             events,
         );
         self.memories = memory;
+        self.fire_delayed(before, &waiting);
         // CR 603.10a. Snapshot a departing source's ability before the
         // simultaneous zone changes remove its registration.
         for t in waiting {
@@ -325,6 +343,7 @@ impl World {
     pub(super) fn observe_batches(&mut self, before: &World) -> Result<(), Interrupt> {
         // Recompile when a source or one of the supported graveyard counts can change.
         // Match timestamps come from entry order, never the order of inspection.
+        self.expire_flow(None)?;
         self.expire_cost_layers();
         let mut refresh = false;
         for batch in self.events.log().batches().iter().skip(self.play.cursor) {
@@ -750,6 +769,9 @@ impl World {
                     bindings: BTreeMap::new(),
                 });
             }
+        }
+        if !self.play.hooks.flow.delayed.is_empty() {
+            self.fire_delayed(&self.clone(), &waiting);
         }
         self.enqueue(waiting, TriggerOrigin::Event);
     }
