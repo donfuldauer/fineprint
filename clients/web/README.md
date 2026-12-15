@@ -30,6 +30,14 @@ With one human against bots, **Streamlined play** starts enabled. It passes prio
 
 When casting from priority, use **Cancel cast** while choosing modes, costs, targets or how to divide an effect. This returns you to the same priority decision. At payment, **Cancel** is available only when the engine allows it. Spells already cast cannot be taken back.
 
+### Reading the board
+
+Creatures face the center. Lands and other permanents have separate rows. An attached card appears as a strip under its host. Hover over either card or focus it with Tab to highlight the relationship. Open the details to see the names.
+
+The stack lists pending spells and abilities from the top down. Each entry shows its controller and targets. Arrows point to visible targets. Hover over an entry or its destination to trace the connection. An unavailable target is labeled without guessing its identity.
+
+During combat, matching numbers pair attackers with their blockers. Hover over a participant or its combat summary to highlight the group. In solo play the game pauses when a bot blocks, before damage. Use **Hold priority** to turn off automatic passes, then **Continue combat** to resume at the pending decision. Continuing never submits a choice. The combat report keeps the latest matchups, changes in life totals, marked damage and departures from the battlefield. The report and match log scroll independently of the board.
+
 ### Match preferences
 
 These settings apply to your seat for this match.

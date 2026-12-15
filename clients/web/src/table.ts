@@ -4,7 +4,6 @@
 
 import type {
   Answer,
-  CardView,
   GameOver,
   Integer,
   PendingChoice,
@@ -15,7 +14,11 @@ import type {
 import type { Pack } from "./main";
 import { CastMirror } from "./cast";
 import { isManaTap, payDroppedSpell } from "./payment";
-import { card, clearCardPreview, manaDisplay, phaseDisplay } from "./card";
+import { demoStack } from "@fineprint/wasm";
+import { board } from "./board";
+import { clearCardPreview } from "./card";
+import { Combat } from "./combat";
+import { connectStack } from "./stack";
 import { connectBoard } from "./interactions";
 import "./interactions.css";
 import { decision } from "./choices";
@@ -34,163 +37,6 @@ interface Game {
   info: (msg: string) => void;
   restart: () => void;
   pack: Pack;
-}
-
-function board(view: View, pack: Pack, humans: Set<Integer>, format: string) {
-  const { zones: z, turnInfo: t } = view;
-  const board = el("section", "mat");
-  const row = (cards: CardView[]) =>
-    el("div", "cards", ...cards.map((c) => {
-      const tile = card(c, pack);
-      tile.dataset.object = c.objectId;
-      return tile;
-    }));
-  const shelf = (text: string, cards: CardView[]) =>
-    el(
-      "details",
-      "shelf",
-      el("summary", "", text + " · " + cards.length),
-      row(cards),
-    );
-  const players = [...view.players].sort(
-    (a, b) =>
-      Number(a.playerId === view.viewerId) -
-      Number(b.playerId === view.viewerId),
-  );
-  if (players.length > 2) board.classList.add("multi");
-  for (const p of players) {
-    const id = p.playerId,
-      mine = id === view.viewerId;
-    const human = Array.from(humans).some((h) => player(h) === id);
-    const hud = el(
-      "div",
-      "hud",
-      el("strong", "life", String(p.life)),
-      el(
-        "div",
-        "",
-        el("strong", "", seat(id)),
-        el("small", "", mine ? "Your seat" : human ? "Human" : "Bot"),
-      ),
-      el("div", "pile", "Hand " + p.handCount),
-      el("div", "pile", "Library " + p.libraryCount),
-      el("div", "pile", "Grave " + z.graveyards[id].length),
-      manaDisplay(p),
-      id === t.activePlayerId && el("span", "active", "Active"),
-      !p.inGame && el("span", "active", "Out"),
-    );
-    hud.dataset.player = id;
-    if (id === t.priorityPlayerId) hud.append(el("span", "active", "Priority"));
-    const index = view.players.indexOf(p);
-    if (format === "two-headed-giant")
-      hud.append(el("span", "role", "Team " + (Math.floor(index / 2) + 1)));
-    if (format === "archenemy")
-      hud.append(el("span", "role", index === 0 ? "Archenemy" : "Coalition"));
-    const companion = (p.designations as { companion?: string } | undefined)?.companion;
-    if (companion)
-      hud.append(el("span", "role", "Companion · " +
-        (pack.cards?.[companion]?.name || title(companion))));
-    for (const [key, value] of Object.entries(p.counters ?? {})) {
-      if (value) hud.append(el("span", "pile", title(key) + " × " + value));
-    }
-    for (const [source, amount] of Object.entries(
-      p.commanderDamageTaken ?? {},
-    )) {
-      if (amount > 0)
-        hud.append(
-          el("div", "pile", "Commander · " + title(source) + " · " + amount),
-        );
-    }
-    const commanders = z.command.filter((c) => c.ownerId === id);
-    if (commanders.length)
-      hud.append(
-        el(
-          "small",
-          "commanders",
-          "Command · " + commanders.map(name).join(", "),
-        ),
-      );
-    const permanents = z.battlefield.filter((c) => c.controllerId === id);
-    const battlefield = permanents.length ? row(permanents) : el("div", "empty", "Battlefield");
-    battlefield.classList.add("battlefield");
-    const area = el(
-      "section",
-      "side" + (mine ? " mine" : ""),
-      hud,
-      battlefield,
-    );
-    area.dataset.seat = id;
-    if (id === t.activePlayerId) area.dataset.active = "true";
-    if (id === t.priorityPlayerId) area.dataset.priority = "true";
-    const hand = z.hands[id];
-    if (mine) {
-      const cards = hand.filter((h): h is CardView => "objectId" in h);
-      const visible = el(
-        "section",
-        "hand",
-        el("h3", "", "Your hand · " + cards.length),
-        row(cards),
-      );
-      visible.dataset.hand = id;
-      area.append(visible);
-    } else {
-      const known = hand
-        .filter((c) => c.cardDefId)
-        .map((c) => title(c.cardDefId));
-      if (known.length)
-        area.append(el("small", "", "Known in hand · " + known.join(", ")));
-    }
-    const lib = z.libraries[id];
-    if (Array.isArray(lib.knownContents) && lib.knownContents.length) {
-      area.append(
-        el(
-          "details",
-          "shelf",
-          el("summary", "", "Known in library"),
-          el("p", "", lib.knownContents.map(title).join(", ")),
-          ...Object.entries(lib.knownPositions ?? {}).map(([i, n]) =>
-            el("p", "", "Position " + (Number(i) + 1) + " · " + title(n)),
-          ),
-        ),
-      );
-    }
-    if (z.graveyards[id].length)
-      area.append(shelf("Graveyard", z.graveyards[id]));
-    board.append(area);
-    if (p === players[players.length - 2]) {
-      board.append(phaseDisplay(view, pack));
-      if (z.stack.length) board.append(row(z.stack));
-    }
-  }
-  for (const [id, reveals] of Object.entries(z.agendaReveals ?? {}))
-    board.append(
-      el(
-        "div",
-        "commanders",
-        seat(id) +
-          " revealed " +
-          reveals.map((key) => pack.cards?.[key]?.name ?? key).join(", "),
-      ),
-    );
-  if (z.ante?.length)
-    board.append(
-      el(
-        "div",
-        "commanders",
-        "Ante · " +
-          z.ante
-            .map(
-              (c) =>
-                seat(c.ownerId) +
-                " · " +
-                (pack.cards?.[c.cardDefId]?.name ?? title(c.cardDefId)),
-            )
-            .join(" / "),
-      ),
-    );
-  if (z.command.length) board.append(shelf("Command", z.command));
-  if (z.exile.length) board.append(shelf("Exile", z.exile));
-  return board;
 }
 
 // Classify only the engine's offered actions. An activation may be nonmana.
@@ -279,6 +125,24 @@ export function play(game: Game) {
   const mirror = humans.size ? new CastMirror(engine, session, game.database, seed) : undefined;
   let proposal: { name?: string; chooser: Integer; autoTap: boolean } | undefined;
   let disconnect: (() => void) | undefined;
+  let unlinkStack: (() => void) | undefined;
+  const combat = new Combat(pack, humans);
+  let observed = -1;
+  let stackKey = "";
+  let cue: "blocks" | "attack" | "stack" | undefined;
+  // Inspect committed changes even inside an automated batch. Shared-device
+  // combat history must only contain information a spectator could see.
+  function observe() {
+    if (!humans.size || mirror?.draft || observed === submissions) return;
+    observed = submissions;
+    const audience = humans.size === 1 && viewer !== null ? viewer : "SPECTATOR";
+    const battle = combat.observe(engine.getPlayerView(session, audience));
+    if (audience === "SPECTATOR") return;
+    const entries = demoStack(engine, session, audience);
+    const key = entries.length ? JSON.stringify(entries) : "";
+    cue = battle ?? (key && key !== stackKey ? "stack" : undefined);
+    stackKey = key;
+  }
   let activity = "";
   const error = el("p", "error");
   error.role = "alert";
@@ -294,6 +158,8 @@ export function play(game: Game) {
     game.restart();
   }
   function clearView() {
+    unlinkStack?.();
+    unlinkStack = undefined;
     disconnect?.();
     disconnect = undefined;
     clearCardPreview();
@@ -366,7 +232,9 @@ export function play(game: Game) {
     clearView();
     const bot = q && !humans.has(q.chooser);
     const rail = el("aside", "rail");
-    const mat = board(view, pack, humans, format);
+    const entries = demoStack(match.engine, match.session, viewer ?? "SPECTATOR");
+    const mat = board(view, pack, humans, format, entries);
+    const readout = combat.decorate(mat, view);
     if (over) rail.append(finish(over, view.stateHash));
     else if (flow) rail.append(flow);
     else if (q && bot) {
@@ -425,7 +293,7 @@ export function play(game: Game) {
       if (hold) rail.append(hold);
       rail.append(form, preferences(q));
     }
-    rail.append(error);
+    rail.append(error, readout);
     if (activity) rail.append(el("div", "activity",
       el("h3", "", "Latest event"), el("span", "", activity)));
 
@@ -495,12 +363,13 @@ export function play(game: Game) {
     }
     app.dataset.viewer = view.viewerId ?? "SPECTATOR";
     app.append(mat, rail);
+    unlinkStack = connectStack(mat);
   }
   let timer = 0;
 
   // REQ-API-005. Keep one interruptible panel while alternating real bot
   // decisions and ordinary recorded passes for the single human seat.
-  function advance(first: PendingChoice, you: Integer) {
+  function advance(first: PendingChoice, you: Integer, delay: number) {
     const hold = holdButton(you);
     const progress = el("p", "hint", "Advancing to your next decision…");
     const startedAt = submissions;
@@ -514,9 +383,12 @@ export function play(game: Game) {
       if (waiting) {
         progress.textContent = "Play paused";
         clearCardPreview();
-        app.querySelector(".mat")?.replaceWith(
-          board(engine.getPlayerView(session, you), pack, humans, format),
-        );
+        const view = engine.getPlayerView(session, you);
+        const mat = board(view, pack, humans, format, demoStack(engine, session, you));
+        unlinkStack?.();
+        app.querySelector(".mat")?.replaceWith(mat);
+        app.querySelector(".combat-readout")?.replaceWith(combat.decorate(mat, view));
+        unlinkStack = connectStack(mat);
       } else schedule();
     });
     const panel = el("section", "flow-status",
@@ -545,6 +417,8 @@ export function play(game: Game) {
             throw new Error("The 100,000 decision safety limit was reached.");
           if (request.chooser === you) mirror!.answer(request, "passPriority", accepted);
           else accepted(mirror!.botStep(), request);
+          observe();
+          if (cue) return render();
           if (performance.now() - start >= 40) break;
         }
         if (request && !mirror!.draft && (!humans.has(request.chooser) || passing(request)))
@@ -558,7 +432,7 @@ export function play(game: Game) {
       }
     }
     // Give the player a chance to hold before the first automatic pass.
-    timer = window.setTimeout(batch, 350);
+    timer = window.setTimeout(batch, delay || 350);
   }
 
   function render() {
@@ -573,10 +447,30 @@ export function play(game: Game) {
         proposal = undefined;
       if (!over && !q)
         throw new Error("The engine returned no decision or outcome.");
+      observe();
+      const notice = cue;
+      cue = undefined;
+      if (!over && q && viewer !== null && notice === "blocks") {
+        const you = viewer;
+        const hold = button("Hold priority", () => {
+          if (!hold.isConnected || stopped) return;
+          holdPriority(you);
+          hold.disabled = true;
+          message.textContent = "Automatic passes off. Continue to see the next decision.";
+        });
+        const proceed = button("Continue combat", () => {
+          if (proceed.isConnected && !stopped) render();
+        }, "primary");
+        const message = el("p", "hint", "Check the numbered pairs before damage. You can still respond at priority.");
+        draw(q, null, hold, el("section", "combat-pause",
+          el("div", "eyebrow", "Blocks declared"), message, proceed, hold));
+        return;
+      }
+      const delay = notice ? 1800 : 0;
       if (!over && q && !mirror?.draft && !paused && solo !== null && viewer === solo &&
           (autoPass.empty.has(solo) || autoPass.abilities.has(solo)) &&
           (!humans.has(q.chooser) || passing(q))) {
-        advance(q, solo);
+        advance(q, solo, delay);
         return;
       }
       // REQ-API-005. Submit an ordinary recorded pass without revealing
@@ -607,7 +501,7 @@ export function play(game: Game) {
             render();
             if (viewer === q.chooser) error.textContent = String(err);
           }
-        }, 500);
+        }, delay || 500);
         return;
       }
       if (over || (humans.size > 1 && q && viewer !== q.chooser)) viewer = null;
@@ -656,7 +550,8 @@ export function play(game: Game) {
               const step = mirror ? mirror.botStep() : engine.demoBotStep(session, seed);
               record(step, request);
               request = step.pending;
-              if (step.gameOver || performance.now() - started > 65) break;
+              observe();
+              if (cue || step.gameOver || performance.now() - started > 65) break;
             }
             render();
           } catch (err) {
@@ -665,7 +560,7 @@ export function play(game: Game) {
             error.textContent = String(err);
           }
         },
-        fast ? 0 : 300,
+        delay || (fast ? 0 : 300),
       );
     } catch (err) {
       mirror?.dispose();

@@ -1,0 +1,64 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+   If a copy of the MPL was not distributed with this file, You can obtain one at
+   https://mozilla.org/MPL/2.0/. */
+.combat-readout:empty {
+  display: none;
+}
+.combat-readout {
+  max-height: min(30dvh, 16rem);
+  overflow: auto;
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+.combat-pair,
+.combat-outcome,
+.combat-pause {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.55rem 0.7rem;
+  background: #0e211f;
+  border-radius: 8px;
+}
+.combat-pair {
+  border-left: 3px solid #ff9c77;
+  color: #97daf9;
+  margin-top: 0.35rem;
+}
+.combat-pair strong,
+.combat-pause .eyebrow {
+  color: #ffbc95;
+}
+.combat-outcome {
+  margin-top: 0.4rem;
+  color: #cee1d7;
+}
+.combat-pause {
+  border: 1px solid #edca8980;
+}
+.mat .card.attacking,
+.mat .card.blocking {
+  --combat: #ffac80;
+  border-color: var(--combat);
+  box-shadow: inset 0 0 0 1px var(--combat), 0 0 9px #f2965650;
+}
+.mat .card.blocking {
+  --combat: #8adaff;
+  box-shadow: inset 0 0 0 1px var(--combat), 0 0 9px #65c1ff66;
+}
+.combat-badge {
+  background: var(--combat);
+  color: var(--ink);
+  font-size: 0.71rem;
+  font-weight: 850;
+  text-align: center;
+  width: 100%;
+  border-radius: 4px;
+  padding: 0.12rem;
+  margin-top: auto;
+}
+.mat .card.combat-focus,
+.combat-pair.combat-focus {
+  outline: 2px solid #ffe495;
+  outline-offset: 1px;
+}
