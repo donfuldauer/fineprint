@@ -26,16 +26,37 @@ use fineprint_dsl::mana::Color;
 fn repeatable_payment(r: &RuleModification) -> bool {
     r.params.get("repeatable").is_some_and(|v| v == true) && r.params.contains_key("costInstance")
 }
+// CR 601.2b. Only independently optional costs have an additional-cost
+// checkbox. Modal costs follow the mode selection and are never paid twice.
+fn optional_payment(r: &RuleModification) -> bool {
+    r.params.get("optional").is_none_or(|v| v != false)
+        && r.params.get("allModes").is_none_or(|v| v != true)
+}
+
+pub(super) fn automatic_payments(r: &RuleModification, modes: usize) -> usize {
+    if r.params.get("perExtraMode").is_some_and(|v| v == true) {
+        modes.saturating_sub(1)
+    } else if r.params.get("allModes").is_some_and(|v| v == true) {
+        usize::from(modes > 1)
+    } else if r.params.get("modeCosts").is_some_and(|v| v == true) {
+        modes
+    } else {
+        usize::from(!optional_payment(r))
+    }
+}
+
 pub(super) fn additional_at(rules: &[RuleModification], index: usize) -> Option<&RuleModification> {
-    if let Some(rule) = rules.get(index) {
+    let optional = rules.iter().filter(|r| optional_payment(r));
+    if let Some(rule) = optional.clone().nth(index) {
         return Some(rule);
     }
-    let mut repeat = rules.iter().filter(|r| repeatable_payment(r));
+    let offset = index - optional.clone().count();
+    let mut repeat = optional.filter(|r| repeatable_payment(r));
     let n = repeat.clone().count();
     if n == 0 {
         return None;
     }
-    repeat.nth((index - rules.len()) % n)
+    repeat.nth(offset % n)
 }
 
 impl World {
@@ -135,7 +156,9 @@ impl World {
                             self.method_candidates(req.caster, Method::Convoke);
                     }
                 }
-                RuleKind::AdditionalCostRequire if !r.params.contains_key("onlyWithPermission") => {
+                RuleKind::AdditionalCostRequire
+                    if !r.params.contains_key("onlyWithPermission") && optional_payment(&r) =>
+                {
                     spec.additional_costs.push(name.into());
                     if repeatable_payment(&r) {
                         repeatable.push(name.to_owned());
@@ -194,6 +217,18 @@ impl World {
                 times: 1,
             })
             .collect();
+        for rule in &rules {
+            let times = automatic_payments(rule, prop.modes.len());
+            if times > 0
+                && let Some(keyword) = rule.params.get("keyword").and_then(|v| v.as_str())
+                && keywords::cost_kind(keyword).is_some()
+            {
+                additional.push(keywords::AdditionalPayment {
+                    keyword: keyword.to_owned(),
+                    times: times as u64,
+                });
+            }
+        }
         if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="JUMP_START") {
             additional.push(keywords::AdditionalPayment {
                 keyword: "JUMP_START".into(),
@@ -333,9 +368,9 @@ impl World {
         let stages = self.spell_stages(req, req.object);
         let mut proposal = Proposal::default();
         proposal.costs.x = Some(0);
-        let modes = self.script(req).modes;
+        let modes = self.mode_spec(req);
         let min = modes.as_ref().map_or(0, |set| set.min as usize);
-        let n = modes.as_ref().map_or(0, |set| set.modes.len());
+        let n = modes.as_ref().map_or(0, |set| set.labels.len());
         if min > n {
             return false;
         }

@@ -235,22 +235,12 @@ impl World {
         let mut extra = vec![];
         let rules = self.additional_rules(req);
         for &i in &costs.additional {
-            if let Some(r) = super::payments::additional_at(&rules, i as usize)
-                && r.params.get("optional").is_none_or(|v| v != false)
-                && r.params.get("allModes").is_none_or(|v| v != true)
-            {
+            if let Some(r) = super::payments::additional_at(&rules, i as usize) {
                 extra.extend(r.cost.iter().flatten().cloned());
             }
         }
         for r in rules {
-            let count = if r.params.get("perExtraMode").is_some_and(|v| v == true) {
-                modes.len().saturating_sub(1)
-            } else if r.params.get("allModes").is_some_and(|v| v == true) {
-                usize::from(modes.len() > 1)
-            } else {
-                usize::from(r.params.get("optional").is_some_and(|v| v == false))
-            };
-            for _ in 0..count {
+            for _ in 0..super::payments::automatic_payments(&r, modes.len()) {
                 extra.extend(r.cost.iter().flatten().cloned());
             }
         }
@@ -271,6 +261,15 @@ impl World {
         req: &CastRequest,
         prop: &Proposal,
     ) -> (CostBasis, Vec<CostBasis>) {
+        // Entwine allows all modes in addition to the ordinary choice.
+        // A partial selection beyond the printed maximum is never enough.
+        if prop.modes.len() > 1
+            && let Some(set) = self.script(req).modes
+            && prop.modes.len() > set.max as usize
+            && prop.modes.len() != set.modes.len()
+        {
+            return (unpayable(), vec![]);
+        }
         let nodes = self.cost_nodes(req, prop.costs.alternative);
         let mut answers = prop.costs.symbol_options.iter();
         let free = matches!(req.kind, CastKind::Ability { .. })

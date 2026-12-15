@@ -1303,9 +1303,31 @@ fn merge_effect_top_component_and_new_top() {
     // The caller may remove the old effect: same result.
     assert!(r.remove(e(1)));
     assert_eq!(eval(&r, &env, obj_id), printed(&newtop_d));
-    // A component with an unsupported layout: the layout error is returned.
+    // A token's single main face supplies its copiable values.
+    let mut token = top_d.clone();
+    token.layout = LayoutBehavior::Token;
+    let m = MergedPermanent::new(
+        vec![
+            MergedComponent {
+                is_token: true,
+                ..component(&token)
+            },
+            component(&bottom_d),
+        ],
+        false,
+    )
+    .unwrap();
+    assert!(m.is_token());
+    assert_eq!(
+        merge_effect(&m, vocab(), obj_id, p(1), ts(30))
+            .unwrap()
+            .modification,
+        LayerModification::CopyValues(Box::new(printed(&top_d)))
+    );
+    assert!(CopiableValues::merged(&m, vocab()).is_ok());
+    // A transforming token with no back face must still report a layout error.
     let mut bad = normal("bad", "{1}", (1, 1));
-    bad.layout = LayoutBehavior::Token;
+    bad.layout = LayoutBehavior::DfcToken;
     let m = MergedPermanent::new(vec![component(&bad), component(&bottom_d)], false).unwrap();
     assert!(merge_effect(&m, vocab(), obj_id, p(1), ts(30)).is_err());
     assert!(CopiableValues::merged(&m, vocab()).is_err());

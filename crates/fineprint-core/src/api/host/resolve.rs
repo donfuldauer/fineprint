@@ -805,10 +805,22 @@ impl CastState for World {
         } else {
             vec![]
         };
+        let (mut min, mut max) = (set.min, set.max);
+        for rule in self.additional_rules(req) {
+            if rule.params.get("allModes").is_some_and(|v| v == true) {
+                max = set.modes.len() as u32;
+            }
+            if let Some(count) = rule.params.get("chooseModes").and_then(|v| v.as_u64())
+                && let Ok(n) = u32::try_from(count)
+            {
+                min = n;
+                max = n;
+            }
+        }
         Some(ModeSpec {
             labels: set.modes.into_iter().map(|m| m.id).collect(),
-            min: set.min,
-            max: set.max,
+            min,
+            max,
             repeats_allowed: false,
             mode_costs,
         })
@@ -1091,7 +1103,13 @@ impl ResolveState for World {
                         .any(|r| r.slot == *slot && r.target == *target)
                 })
                 .collect::<Vec<_>>();
-            return crate::effects::announced_damage(self, choices, &ctx, source, legal);
+            return crate::effects::announced_damage(
+                self,
+                choices,
+                &ctx,
+                source,
+                legal.into_iter(),
+            );
         }
         // CR 702.21a. The trigger refers to its original spell or ability.
         // Ability objects are cardless and so cannot be found by a zones query.
