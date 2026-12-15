@@ -1,0 +1,85 @@
+{
+  "pzlVersion": 1,
+  "title": "Only the completed Saga is sacrificed after chapter resolution",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-SBA-001"
+  ],
+  "cr": [
+    "704.5s"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.sba_saga": "8ffa050d28cbd6642daa4fdd818c6a339bc458a81bec8779400c83c6c87b4c71"
+    }
+  },
+  "prngSeed": 117,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "final",
+      "card": "test.sba_saga",
+      "owner": "p1",
+      "counters": {
+        "lore": 3
+      }
+    },
+    {
+      "id": "early",
+      "card": "test.sba_saga",
+      "owner": "p1",
+      "counters": {
+        "lore": 2
+      }
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 1,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "answer": {
+        "type": "SETUP",
+        "finalChapter": {
+          "final": 3,
+          "early": 3
+        }
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "early"
+      ],
+      "order": "any"
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [
+        "final"
+      ],
+      "owner": "p1"
+    }
+  ]
+}

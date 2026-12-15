@@ -1,0 +1,72 @@
+{
+  "pzlVersion": 1,
+  "title": "Only the zero loyalty walker leaves",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-SBA-001"
+  ],
+  "cr": [
+    "704.5i"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.sba_walker": "d79a4009592586fcc12e2c449c63972ff45ea6fae983888aa9126352c45edc35"
+    }
+  },
+  "prngSeed": 117,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "empty",
+      "card": "test.sba_walker",
+      "owner": "p1"
+    },
+    {
+      "id": "one",
+      "card": "test.sba_walker",
+      "owner": "p1",
+      "counters": {
+        "loyalty": 1
+      }
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 1,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "one"
+      ],
+      "order": "any"
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [
+        "empty"
+      ],
+      "owner": "p1"
+    }
+  ]
+}

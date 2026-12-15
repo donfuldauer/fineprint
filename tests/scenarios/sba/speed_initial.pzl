@@ -1,0 +1,68 @@
+{
+  "pzlVersion": 1,
+  "title": "Only a controller without speed gets speed one",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-SBA-001"
+  ],
+  "cr": [
+    "704.5aa"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.sba_speed": "a1fecb6d2a6fd8ddf6c96d632e4bd261655af156a9ea64926af2c1925c34b9dd"
+    }
+  },
+  "prngSeed": 117,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20,
+      "designations": {
+        "speed": 3
+      }
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "first",
+      "card": "test.sba_speed",
+      "owner": "p1"
+    },
+    {
+      "id": "second",
+      "card": "test.sba_speed",
+      "owner": "p2"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 1,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [],
+  "assertions": [
+    {
+      "kind": "designation",
+      "target": "p1",
+      "key": "speed",
+      "equals": 1
+    },
+    {
+      "kind": "designation",
+      "target": "p2",
+      "key": "speed",
+      "equals": 3
+    }
+  ]
+}

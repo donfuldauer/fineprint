@@ -1,0 +1,77 @@
+{
+  "pzlVersion": 1,
+  "title": "A transient object ceases without moving the other card",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-SBA-001"
+  ],
+  "cr": [
+    "704.5e"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 117,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "graveyard": [
+          {
+            "id": "gone",
+            "card": "test.vanilla_colorless_2_2"
+          },
+          {
+            "id": "other",
+            "card": "test.vanilla_colorless_2_2"
+          }
+        ]
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [],
+  "stack": [],
+  "turn": {
+    "number": 1,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "answer": {
+        "type": "SETUP",
+        "spellCopies": [
+          "gone"
+        ]
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [
+        "other"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [],
+      "order": "any"
+    }
+  ]
+}
