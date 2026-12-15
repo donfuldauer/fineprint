@@ -935,6 +935,7 @@ struct Fake {
     stack_in: Vec<Step>,
     /// Resolving during declare attackers puts a creature onto the battlefield attacking.
     resolve_adds_attacker: bool,
+    end_on_resolution: bool,
     /// Resolving during declare blockers flips `first_strike`.
     resolve_flips_first_strike: bool,
     /// The current step at each `first_strike_damage_step` query, in order (R5).
@@ -955,6 +956,7 @@ impl Fake {
             first_strike: false,
             stack_in: Vec::new(),
             resolve_adds_attacker: false,
+            end_on_resolution: false,
             resolve_flips_first_strike: false,
             first_strike_reads: std::cell::RefCell::new(Vec::new()),
         }
@@ -1009,6 +1011,9 @@ impl PlacementEnv for NoTargets {
 }
 
 impl HeartbeatHost for Fake {
+    fn phase_and_step(&self) -> (Option<Phase>, Option<Step>) {
+        (None, self.step)
+    }
     fn game(&self) -> &GameState {
         &self.game
     }
@@ -1042,8 +1047,16 @@ impl HeartbeatHost for Fake {
     fn stack_is_empty(&self) -> bool {
         self.stack.is_empty()
     }
-    fn resolve_top(&mut self, _choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+    fn resolve_top(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
         self.log.push(Ev::Resolve);
+        if self.end_on_resolution {
+            if self.step == Some(Step::BeginningOfCombat) {
+                choices.edit_turn(|plan, c| end_the_combat_phase(self, plan, c))?;
+            } else {
+                choices.edit_turn(|plan, c| end_the_turn(self, plan, c))?;
+            }
+            return Ok(());
+        }
         self.stack.pop();
         if self.resolve_adds_attacker && self.step == Some(Step::DeclareAttackers) {
             self.attackers = true;
@@ -2622,4 +2635,63 @@ fn req_turn_002_cr_508_8_attackers_check_query_only_when_declare_attackers_is_sk
     assert!(s.skip_blockers_and_damage());
     assert_eq!(s.next_item(), Some(seg(Step::EndOfCombat)));
     assert!(!s.attackers_check_is_next());
+}
+
+#[test]
+fn req_turn_003_extra_turn_skip_and_early_termination() {
+    let mut w = world(2);
+    let p = w.host.p(1);
+    w.sched.add_extra_turn(p);
+    w.sched.add_step_skip(p, Step::Untap);
+    w.host.stack_in.push(Step::Upkeep);
+    w.host.end_on_resolution = true;
+    let (_, report, asks) = run(w, |w, c| {
+        let turn = w
+            .sched
+            .next_turn(w.host.game().turn_order(), &all_in, false)
+            .unwrap();
+        assert!(turn.extra);
+        planned(w, &turn, c)
+    });
+    assert_eq!(asks, 2);
+    assert_eq!(report.active_player, p);
+    assert_eq!(
+        report
+            .segments
+            .iter()
+            .map(|s| s.segment)
+            .collect::<Vec<_>>(),
+        [Segment::Step(Step::Upkeep), Segment::Step(Step::Cleanup)]
+    );
+}
+
+#[test]
+fn req_turn_003_combat_exit_does_not_regrant_priority() {
+    let mut w = world(2);
+    w.host.stack_in.push(Step::BeginningOfCombat);
+    w.host.end_on_resolution = true;
+    let (w, report, _) = run(w, |w, c| {
+        let a = w.host.p(0);
+        run_turn(&mut w.host, &mut w.ts, &TurnBasedRegistry::standard(), a, c)
+    });
+    assert_eq!(
+        w.ts.heartbeat()
+            .passes()
+            .iter()
+            .filter(|p| p.step == Some(Step::BeginningOfCombat))
+            .count(),
+        2
+    );
+    assert!(
+        !report
+            .segments
+            .iter()
+            .any(|s| s.segment == Segment::Step(Step::DeclareAttackers))
+    );
+    assert!(
+        report
+            .segments
+            .iter()
+            .any(|s| s.segment == Segment::Step(Step::End))
+    );
 }

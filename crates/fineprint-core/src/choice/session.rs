@@ -75,6 +75,7 @@ pub struct ChoiceContext<'a> {
     /// Sandbox settlement and test hook (F95): answer every unrecorded ask with its `default_on_timeout` instead of
     /// suspending, so a unit test can drive a long procedure in one run.
     auto_default: bool,
+    pub(crate) plan: Option<crate::turn::TurnScheduler>,
 }
 
 impl<'a> ChoiceContext<'a> {
@@ -88,6 +89,7 @@ impl<'a> ChoiceContext<'a> {
             #[cfg(feature = "simulation")]
             inline: None,
             auto_default: false,
+            plan: None,
         }
     }
 

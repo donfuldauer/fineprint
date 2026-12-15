@@ -179,6 +179,7 @@ struct TurnSkip {
 pub struct TurnScheduler {
     /// The player who takes the first normal turn.
     starting_player: PlayerId,
+    interrupted: bool,
     /// The player of the last NORMAL turn decided (taken, skipped or dropped).
     last_normal: Option<PlayerId>,
     /// The extra-turn stack; the LAST entry is taken first (CR 500.7).
@@ -240,6 +241,7 @@ impl TurnScheduler {
     pub fn new(starting_player: PlayerId) -> TurnScheduler {
         TurnScheduler {
             starting_player,
+            interrupted: false,
             last_normal: None,
             extra_turns: Vec::new(),
             turn_skips: Vec::new(),
@@ -857,6 +859,7 @@ impl TurnScheduler {
         if self.last_item.is_none() || self.turn_over || self.plan.is_empty() {
             return;
         }
+        self.interrupted = true;
         match self.phase_in_progress() {
             Some(Phase::Ending) => {
                 self.plan.truncate(1);
@@ -951,6 +954,7 @@ impl TurnScheduler {
         if self.turn_over || self.phase_in_progress() != Some(Phase::Combat) {
             return false;
         }
+        self.interrupted = true;
         self.plan[0].segments.clear();
         true
     }
@@ -1449,7 +1453,9 @@ pub(crate) fn resume_turn<H: TurnHost + ?Sized>(
     else {
         return Err(procedure_error("missing suspended segment"));
     };
-    super::steps::resume_segment(host, state, registry, segment, choice, choices)?;
+    choices.in_plan(scheduler, |c| {
+        super::steps::resume_segment(host, state, registry, segment, choice, c)
+    })?;
     if segment == Segment::Step(Step::DeclareAttackers) && !host.attackers_declared() {
         scheduler.skip_blockers_and_damage();
     }
@@ -1484,7 +1490,9 @@ fn finish_plan<H: TurnHost + ?Sized>(
                 host.expire_effects(ExpiryPoint::BeginPhase(p))?;
             }
             PlanItem::Segment(s) => {
-                segments.push(run_segment(host, state, registry, s, choices)?);
+                segments.push(
+                    choices.in_plan(scheduler, |c| run_segment(host, state, registry, s, c))?,
+                );
                 // CR 508.8.
                 if s == Segment::Step(Step::DeclareAttackers) && !host.attackers_declared() {
                     scheduler.skip_blockers_and_damage();
@@ -1501,4 +1509,43 @@ fn finish_plan<H: TurnHost + ?Sized>(
         active_player: player,
         segments,
     })
+}
+
+impl ChoiceContext<'_> {
+    // CR 500.7–500.10. Lend the actual driver plan to the segment, including
+    // nested resolutions. Restore it even when a decision suspends (forks).
+    fn in_plan<T>(
+        &mut self,
+        plan: &mut TurnScheduler,
+        f: impl FnOnce(&mut Self) -> Result<T, Interrupt>,
+    ) -> Result<T, Interrupt> {
+        let placeholder = TurnScheduler::new(plan.starting_player);
+        plan.interrupted = false;
+        let previous = self.plan.replace(std::mem::replace(plan, placeholder));
+        let result = f(self);
+        *plan = std::mem::replace(&mut self.plan, previous)
+            .ok_or_else(|| procedure_error("lost turn plan"))?;
+        result
+    }
+
+    /// Edit the current plan during resolution (REQ-TURN-003, CR 725.1, CR 725.2).
+    ///
+    /// # Errors
+    /// Outside the sequencer, or if the requested procedure interrupts.
+    pub fn edit_turn<T>(
+        &mut self,
+        f: impl FnOnce(&mut TurnScheduler, &mut Self) -> Result<T, Interrupt>,
+    ) -> Result<T, Interrupt> {
+        let mut plan = self
+            .plan
+            .take()
+            .ok_or_else(|| procedure_error("not in a turn"))?;
+        let result = f(&mut plan, self);
+        self.plan = Some(plan);
+        result
+    }
+
+    pub(super) fn segment_ended(&self) -> bool {
+        self.plan.as_ref().is_some_and(|plan| plan.interrupted)
+    }
 }

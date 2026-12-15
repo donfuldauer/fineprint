@@ -68,15 +68,6 @@ const UNTAP_CR: &str = "CR 502.3";
 /// The CR reference of the cleanup discard request.
 const DISCARD_CR: &str = "CR 514.1";
 
-/// The five phases of a turn, in order (CR 500.1).
-const PHASES: [Phase; 5] = [
-    Phase::Beginning,
-    Phase::PrecombatMain,
-    Phase::Combat,
-    Phase::PostcombatMain,
-    Phase::Ending,
-];
-
 /// One unit the sequencer runs: a step, or a main phase (a main phase has no steps, CR 505.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Segment {
@@ -600,18 +591,12 @@ pub fn run_turn<H: TurnHost + ?Sized>(
 ) -> Result<TurnReport, Interrupt> {
     // Gate 06-turn R9: a new turn starts with its CR 103.8a skip unconsumed.
     state.first_turn_draw_skip_used = false;
-    host.begin_turn(active)?;
-    let mut segments = Vec::new();
-    // CR 500.1: "A turn consists of five phases, in this order ... Each of these phases takes
-    // place every turn, even if nothing happens during the phase."
-    for phase in PHASES {
-        segments.extend(run_phase(host, state, registry, phase, choices)?);
-    }
-    state.previous_active = Some(active);
-    Ok(TurnReport {
-        active_player: active,
-        segments,
-    })
+    // CR 500.1. A caller supplying the active seat requests a single normal plan.
+    let mut scheduler = super::TurnScheduler::new(active);
+    let turn = scheduler
+        .next_turn(&[active], &|_| true, false)
+        .ok_or_else(|| procedure_error("missing normal turn".to_owned()))?;
+    super::run_planned_turn(host, state, registry, &mut scheduler, &turn, choices)
 }
 
 /// Runs one phase of the current turn (REQ-TURN-002): [`TurnHost::begin_phase`], the
@@ -1013,7 +998,7 @@ fn cleanup<H: TurnHost + ?Sized>(
         host.empty_mana_pools()?;
         // With no player in the game no pass cycle can complete, so CR 514.3a never starts
         // another cleanup step: the step ends here (F47).
-        if !needs_priority || nobody_left {
+        if !needs_priority || nobody_left || choices.segment_ended() {
             return Ok(SegmentReport {
                 segment,
                 heartbeat_ran,

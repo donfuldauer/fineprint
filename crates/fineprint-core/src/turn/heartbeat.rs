@@ -647,6 +647,13 @@ pub(super) fn continue_heartbeat<H: HeartbeatHost + ?Sized>(
     mut settle: bool,
 ) -> Result<HeartbeatOutcome, Interrupt> {
     loop {
+        // CR 725.1c, CR 725.2c. Ending has already settled SBAs without
+        // placing triggers. Do not start another settle or priority grant.
+        if choices.segment_ended() {
+            state.passed.clear();
+            set_priority(host, None)?;
+            return Ok(HeartbeatOutcome::StepEnds);
+        }
         // Steps 1 and 2 (CR 117.5).
         if settle {
             settle_before_priority(host, choices)?;
