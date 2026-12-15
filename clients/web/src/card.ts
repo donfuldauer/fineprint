@@ -222,13 +222,12 @@ export function card(c: CardView, pack: Pack): HTMLButtonElement {
       inspect();
     }
   });
-  // A newly drawn card can already be under the pointer when a land
-  // leaves the hand. Recover on motion even without a fresh enter event.
+  // An automatic turn can redraw a hand under a stationary pointer.
+  // Only open a mouse preview on motion, even if the card is already hovered.
   function hover(e: PointerEvent) {
     if (e.pointerType === "mouse" && !e.buttons && owner !== tile && !dismissed.has(tile))
       show();
   }
-  tile.addEventListener("pointerenter", hover);
   tile.addEventListener("pointermove", hover);
   // Assistive technology may move focus without a preceding key event.
   // Ignore pointer focus and the browser returning focus after inspection.
