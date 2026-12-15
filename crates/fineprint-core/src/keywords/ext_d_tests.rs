@@ -4,7 +4,7 @@
 
 //! Tests for keyword family ext_d (REQ-DSL-014; REQ-DOC-001 for the CR citations): the keyword
 //! macros of CR 702.137 to 702.171. Per macro: registration against the interface table (id,
-//! CR heading name and rule, cr_rules present in `cr-cache/rules.txt`, params, multiplicity),
+//! vocabulary name and CR heading, cr_rules present in `cr-cache/rules.txt`, params, multiplicity),
 //! the expansion shape, the parameter errors and the multiplicity of two equal instances. Then
 //! the family surface and seeded property tests (determinism, no panic on hostile params).
 //! Synthetic data only (R5: no card data).
@@ -33,7 +33,7 @@ const CARD: &str = "test.ext_d_2_2";
 struct Row {
     /// The vocab id.
     id: &'static str,
-    /// The CR heading name.
+    /// The vocabulary name.
     name: &'static str,
     /// The CR heading rule.
     cr_ref: &'static str,
@@ -498,9 +498,29 @@ fn contract(id: &str) {
                     "{id}: {r} is not in cr-cache/rules.txt"
                 );
             }
-            let heading = format!("{}. {}", m.cr_ref, m.name);
+            // Pin the complete source heading where the vocabulary uses a distinct name.
+            // The interface table above independently checks the exported name.
+            let source_digest = match id {
+                "REMADE" => {
+                    Some("8b1bed816e1f560479221a391f08a314f59ac79b65aa105b9f09dff663be89c8")
+                }
+                "ARM_REINFORCEMENTS" => {
+                    Some("79d84bdbaa6ea852a10327250eed6e7a2d6aaa81af022469671e8f4d03061bb7")
+                }
+                _ => None,
+            };
+            let prefix = format!("{}. ", m.cr_ref);
+            let heading = format!("{prefix}{}", m.name);
             assert!(
-                text.lines().any(|l| l.trim_end() == heading),
+                text.lines().map(str::trim_end).any(|line| {
+                    line.starts_with(&prefix)
+                        && match source_digest {
+                            Some(pin) => {
+                                fineprint_base::hash::sha256(line.as_bytes()).to_hex() == pin
+                            }
+                            None => line == heading,
+                        }
+                }),
                 "{id}: heading {heading:?}"
             );
         }
