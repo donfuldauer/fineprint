@@ -32,7 +32,30 @@ fn play(
     card.card_def_id = "test.action_probe".into();
     let face = &mut card.faces[0];
     face.mana_cost = Some(ManaCostDSL::parse("{0}").unwrap());
-    face.abilities=vec![serde_json::from_value(json!({"kind":"ACTIVATED","abilityId":"probe","cost":[{"cost":"PAY_MANA","mana":"{0}"}],"effect":effect})).unwrap()];
+    let cost = if name == "MONSTROSITY" { "{X}" } else { "{0}" };
+    face.abilities=vec![serde_json::from_value(json!({"kind":"ACTIVATED","abilityId":"probe","cost":[{"cost":"PAY_MANA","mana":cost}],"effect":effect})).unwrap()];
+
+    if name == "MONSTROSITY" {
+        face.card_types = vec!["Artifact".into()];
+        face.power = None;
+        face.toughness = None;
+        face.subtypes.clear();
+        face.abilities.push(serde_json::from_value(json!({
+            "kind":"ACTIVATED","abilityId":"supply","isManaAbility":true,
+            "cost":[{"cost":"TAP_SOURCE"}],
+            "effect":[{"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,"params":{"mana":"{G}{G}"}}]
+        })).unwrap());
+    }
+    if name == "SURVEIL" {
+        face.abilities.push(
+            serde_json::from_value(json!({
+                "kind":"TRIGGERED","abilityId":"completion",
+                "trigger":{"mode":"EVENT","event":{"kind":"SURVEIL"}},
+                "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]
+            }))
+            .unwrap(),
+        );
+    }
     let mut config = cfg();
     config.format.deck.max_copies = 6;
     config.decks = vec![deck(&[(&card.card_def_id, 6)]); 2];
@@ -61,12 +84,17 @@ fn play(
                     activated = true;
                     actions
                         .iter()
-                        .find(|a| matches!(a, R::Activate { .. }))
+                        .find(|a| matches!(a, R::Activate { ability_id,.. } if ability_id=="probe"))
                         .unwrap()
                         .clone()
                 }
             }
-            P::SelectObjectsFromZone { .. } | P::OrderCards { .. } | P::ChooseModes { .. }
+            P::ChooseCostsAndX {
+                x_range: Some(_), ..
+            }
+            | P::SelectObjectsFromZone { .. }
+            | P::OrderCards { .. }
+            | P::ChooseModes { .. }
                 if activated =>
             {
                 let opponent = other(SEATS, req.chooser);
@@ -158,7 +186,7 @@ fn req_dsl_014_live_bolster() {
     }
 }
 
-/// REQ-DSL-014, CR 701.25a
+/// REQ-DSL-014, CR 701.25a, CR 701.25d, CR 603.3
 #[test]
 fn req_dsl_014_live_surveil() {
     for active in SEATS {
@@ -190,6 +218,15 @@ fn req_dsl_014_live_surveil() {
             }
         });
         assert_eq!(order.len(), 2);
+        assert_eq!(
+            state
+                .players
+                .iter()
+                .find(|p| p.player_id == player_wire(active))
+                .unwrap()
+                .life,
+            21
+        );
         let who = player_wire(active);
         assert_eq!(state.zones.graveyards[&who].len(), 1);
         assert_eq!(
@@ -231,5 +268,24 @@ fn req_dsl_014_live_villainous() {
                 .life,
             26
         );
+    }
+}
+
+/// REQ-DSL-014, CR 701.37a, CR 701.37c
+#[test]
+fn req_dsl_014_live_monstrosity() {
+    for active in SEATS {
+        let state = play(active, "MONSTROSITY", json!({"n":"X"}), 1, |req| {
+            assert_eq!(req.chooser, active);
+            let mut response = scripted_answer(req);
+            let R::ConfigureCosts { x, .. } = &mut response else {
+                panic!("{req:?}")
+            };
+            *x = Some(2);
+            response
+        });
+        let permanent = &state.zones.battlefield[0];
+        assert_eq!(permanent.counters.get("+1/+1"), Some(&2), "{permanent:?}");
+        assert!(permanent.designations.contains_key("Monstrous"));
     }
 }
