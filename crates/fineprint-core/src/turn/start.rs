@@ -44,6 +44,14 @@ pub struct StartReport {
 
 /// The game-side operations the game start needs (the seam of this module).
 pub trait GameStartHost {
+    /// Variant setup after choosing the starting player and before shuffling.
+    ///
+    /// # Errors
+    /// Any interrupt of the host.
+    fn before_shuffle(&mut self, _choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        Ok(())
+    }
+
     /// Apply any host checkpoint for this decision before deriving the menu.
     fn before_decision(&mut self, _request: u64) {}
 
@@ -440,6 +448,7 @@ fn deal<H: GameStartHost + ?Sized>(
     };
     let starting = crate::format::thg::primary(host.game(), starting);
     host.set_starting_player(starting)?;
+    host.before_shuffle(choices)?;
 
     // CR 103.3: each player shuffles their deck, in stored turn order.
     for &p in &stored {

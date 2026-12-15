@@ -10,12 +10,14 @@
 //! carried here and never hardcoded. Ban lists and card facts are supplied by the caller
 //! through [`BanListSource`] and [`CardCatalog`]; no card data lives in this crate.
 
+pub(crate) mod ante;
 pub mod archenemy;
 mod commander;
 pub mod community;
 pub(crate) mod digital_1;
 pub(crate) mod digital_2;
 pub mod planechase;
+pub(crate) mod vanguard_conspiracy;
 pub use commander::{brawl, commander};
 mod banlist;
 mod config;
@@ -47,6 +49,9 @@ pub const ALL_PRESET_IDS: &[&str] = &[
     "two-headed-giant",
     "planechase",
     "archenemy",
+    "vanguard",
+    "conspiracy",
+    "ante",
 ];
 
 pub use presets::{PRESET_BANLIST_VERSION, PRESET_IDS, multiplayer, preset};

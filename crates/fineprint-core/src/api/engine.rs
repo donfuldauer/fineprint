@@ -399,6 +399,22 @@ impl Session {
                     supplements.insert(owner, order);
                 }
             }
+            for entry in &deck.sideboard {
+                let Some(def) = origin
+                    .cards
+                    .get(&entry.card_def_id)
+                    .filter(|d| crate::format::vanguard_conspiracy::supplementary(d))
+                else {
+                    continue;
+                };
+                for _ in 0..entry.count {
+                    let card = game.issue_card_id().map_err(internal)?;
+                    defs.insert(card, def.clone());
+                    zones
+                        .add_outside_card(owner, crate::zones::OutsidePool::Sideboard, card)
+                        .map_err(internal)?;
+                }
+            }
             for entry in &deck.main {
                 let def = origin
                     .cards
@@ -1579,7 +1595,9 @@ impl IRulesEngine for RulesEngine {
     ) -> Result<OmniscientGameState, ApiError> {
         let s = self.session(session)?;
         let knowledge = &s.live.play.knowledge;
-        omniscient_state(&s.view_source(session, knowledge)).map_err(internal)
+        let mut view = omniscient_state(&s.view_source(session, knowledge)).map_err(internal)?;
+        view.zones.ante = s.live.ante_view();
+        Ok(view)
     }
 
     fn get_player_view(
@@ -1592,10 +1610,13 @@ impl IRulesEngine for RulesEngine {
             s.check_player(p)?;
         }
         let knowledge = &s.live.play.knowledge;
-        project_view(&s.view_source(session, knowledge), viewer).map_err(|e| match e {
-            ViewError::UnknownPlayer(_) => ApiError::UnknownPlayer,
-            other => internal(other),
-        })
+        let mut view =
+            project_view(&s.view_source(session, knowledge), viewer).map_err(|e| match e {
+                ViewError::UnknownPlayer(_) => ApiError::UnknownPlayer,
+                other => internal(other),
+            })?;
+        view.zones.ante = s.live.ante_view();
+        Ok(view)
     }
 }
 

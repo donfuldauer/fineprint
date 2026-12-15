@@ -334,6 +334,18 @@ impl Zones {
         Arc::make_mut(&mut self.cards).remove(&record.card);
     }
 
+    // CR 905.4a. An agenda reveal is not a zone change.
+    pub(crate) fn reveal_command(&mut self, id: ObjectId) {
+        if let Some(record) = Arc::make_mut(&mut self.objects).get_mut(&id)
+            && record.zone == ZoneId::Command
+            && record.face_down
+        {
+            record.face_down = false;
+            self.layer_change
+                .mark(crate::layers::Invalidation::ZoneChange);
+        }
+    }
+
     fn record(&self, id: ObjectId) -> Result<ObjectRecord, ZoneError> {
         self.objects
             .get(&id)

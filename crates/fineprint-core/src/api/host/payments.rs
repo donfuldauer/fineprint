@@ -727,10 +727,17 @@ impl World {
                 self.object(id)
                     .is_some_and(|obj| eval_predicate_object(self, &ctx, pred, &obj) == Ok(true))
             })
-            && a.base
-                .functions_in
-                .as_ref()
-                .is_none_or(|zs| zs.contains(&Zone::Battlefield));
+            && a.base.functions_in.as_ref().is_none_or(|zs| {
+                zs.contains(&if self
+                    .zones
+                    .object(id)
+                    .is_some_and(|o| o.zone == ZoneId::Command)
+                {
+                    Zone::Command
+                } else {
+                    Zone::Battlefield
+                })
+            });
         ActivationFacts {
             controller: self.live_controller(id).unwrap_or(p),
             timing: a.timing,

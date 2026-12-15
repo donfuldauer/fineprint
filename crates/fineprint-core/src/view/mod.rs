@@ -77,11 +77,11 @@ pub use events::{
 pub use events::{RulesTraceInput, TraceLayerStepView, TraceReplacementChoiceView};
 pub use ids::{card_wire, effect_wire, hand_slot_wire, object_wire, player_wire};
 pub use schema::{
-    AbilityDescriptorView, CombatStateView, DesignationValueView, EvaluatedCharacteristicsView,
-    HandEntryView, HiddenCardView, LibraryView, MAX_VIEW_BYTES, MAX_VIEW_DEPTH, ManaPoolEntryView,
-    MemoryChoiceView, ObjectEntryView, OmniscientGameState, OmniscientZonesView,
-    PlayerDesignationsView, PlayerView, RedactedGameStateView, RedactedZonesView, StatusView,
-    TurnInfoView,
+    AbilityDescriptorView, AnteCardView, CombatStateView, DesignationValueView,
+    EvaluatedCharacteristicsView, HandEntryView, HiddenCardView, LibraryView, MAX_VIEW_BYTES,
+    MAX_VIEW_DEPTH, ManaPoolEntryView, MemoryChoiceView, ObjectEntryView, OmniscientGameState,
+    OmniscientZonesView, PlayerDesignationsView, PlayerView, RedactedGameStateView,
+    RedactedZonesView, StatusView, TurnInfoView,
 };
 
 /// Who a view is for (REQ-NET-002).

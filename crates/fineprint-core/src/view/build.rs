@@ -277,7 +277,26 @@ impl<'a> Builder<'a> {
                         .play
                         .map_or(DEFAULT_LAND_PLAYS, |play| play.rules.land_plays_allowed(p)),
                     max_hand_size: self.src.play.map_or(DEFAULT_MAX_HAND_SIZE, |play| {
-                        play.rules.max_hand_size(p).unwrap_or(i64::MAX)
+                        let modifier = self
+                            .src
+                            .zones
+                            .contents(ZoneId::Command)
+                            .into_iter()
+                            .find_map(|id| {
+                                let record = self.src.zones.object(id)?;
+                                let def = self.def_of(record.card)?;
+                                if record.owner == p
+                                    && def.layout == fineprint_dsl::card::LayoutBehavior::Vanguard
+                                {
+                                    def.faces.first()?.hand_modifier
+                                } else {
+                                    None
+                                }
+                            })
+                            .unwrap_or_default();
+                        play.rules
+                            .hand_limit_from(p, DEFAULT_MAX_HAND_SIZE.saturating_add(modifier))
+                            .unwrap_or(i64::MAX)
                     }),
                     hand_count: count(self.src.zones.len(ZoneId::Hand(p))),
                     library_count: count(self.src.zones.len(ZoneId::Library(p))),
@@ -702,6 +721,7 @@ impl<'a> Builder<'a> {
             libraries,
             graveyards,
             exile: self.entries(&zv.exile, audience),
+            ante: Vec::new(),
             command: self.entries(&zv.command, audience),
         }
     }
@@ -825,6 +845,7 @@ pub(super) fn omniscient(src: &ViewSource<'_>) -> OmniscientGameState {
             libraries,
             graveyards,
             exile: b.all_entries(ZoneId::Exile),
+            ante: Vec::new(),
             command: b.all_entries(ZoneId::Command),
         },
     }

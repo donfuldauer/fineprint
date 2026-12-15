@@ -225,7 +225,12 @@ impl RuleSet {
     /// A final value below 0 is 0.
     #[must_use]
     pub fn max_hand_size(&self, player: PlayerId) -> Option<i64> {
-        let mut size = Some(DEFAULT_MAX_HAND_SIZE);
+        self.hand_limit_from(player, DEFAULT_MAX_HAND_SIZE)
+    }
+
+    // CR 902.5b. The vanguard modifies the base before continuous limits apply.
+    pub(crate) fn hand_limit_from(&self, player: PlayerId, base: i64) -> Option<i64> {
+        let mut size = Some(base);
         for entry in self.applying(RuleKind::MaxHandSize, player) {
             match hand_size_step(&entry.modification) {
                 Some(HandSizeStep::Set(n)) => size = Some(n),

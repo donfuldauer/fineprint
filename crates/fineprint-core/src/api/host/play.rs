@@ -36,6 +36,7 @@ pub(crate) struct Intervention {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
     pub(in crate::api) variants: super::variants::Supplements,
+    pub(crate) ante: crate::format::ante::Ante,
     pub(crate) command: Command,
     pub(super) digital: super::digital::Digital,
     pub(super) seats_at_turn_start: Vec<PlayerId>,
@@ -114,6 +115,7 @@ pub(crate) struct Play {
 }
 impl Play {
     pub(super) fn encode(&self, permanents: &crate::permanent::Permanents, out: &mut Vec<u8>) {
+        self.ante.encode(out);
         self.command.encode(out);
         self.variants.encode(out);
         self.digital.encode(out);
@@ -1117,13 +1119,38 @@ impl ActionHost for World {
                 only_if_met: true,
             });
         }
-        for object in self.permanents.ids() {
-            let Some(perm) = self.permanents.get(object) else {
-                continue;
+        for object in self
+            .permanents
+            .ids()
+            .into_iter()
+            .chain(self.zones.contents(ZoneId::Command))
+        {
+            let perm = self.permanents.get(object);
+            let zone = if let Some(perm) = perm {
+                if self.live_controller(object) != Some(p) || perm.status().face_down {
+                    continue;
+                }
+                Zone::Battlefield
+            } else {
+                let Some(record) = self.zones.object(object) else {
+                    continue;
+                };
+                if record.controller != p
+                    || record.face_down
+                    || !self.defs.get(&record.card).is_some_and(|d| {
+                        matches!(
+                            d.layout,
+                            fineprint_dsl::card::LayoutBehavior::Vanguard
+                                | fineprint_dsl::card::LayoutBehavior::Conspiracy
+                                | fineprint_dsl::card::LayoutBehavior::Planar
+                                | fineprint_dsl::card::LayoutBehavior::Scheme
+                        )
+                    })
+                {
+                    continue;
+                }
+                Zone::Command
             };
-            if self.live_controller(object) != Some(p) || perm.status().face_down {
-                continue;
-            }
             for a in self
                 .active_faces(object)
                 .into_iter()
@@ -1144,8 +1171,9 @@ impl ActionHost for World {
                     continue;
                 }
                 let tap = a.cost.contains(&CostAST::TapSource);
-                if tap && perm.status().tapped
-                    || a.cost.contains(&CostAST::UntapSource) && !perm.status().tapped
+                if tap && perm.is_none_or(|perm| perm.status().tapped)
+                    || a.cost.contains(&CostAST::UntapSource)
+                        && perm.is_none_or(|perm| !perm.status().tapped)
                 {
                     continue;
                 }
@@ -1155,7 +1183,7 @@ impl ActionHost for World {
                 out.push(AbilityCandidate {
                     object,
                     ability_id: a.base.ability_id.clone(),
-                    zone: Zone::Battlefield,
+                    zone,
                     timing: facts.timing,
                     limits: facts.limits,
                     uses_this_turn: facts.uses_this_turn,
@@ -1238,6 +1266,16 @@ impl World {
                 available: true,
             });
         }
+        for object in self.zones.contents(ZoneId::Command) {
+            if self.agenda(object, p) {
+                out.push(SpecialCandidate {
+                    kind: "TURN_CONSPIRACY_FACE_UP".into(),
+                    object,
+                    could_begin_to_cast: false,
+                    available: true,
+                });
+            }
+        }
         for object in self.zones.contents(ZoneId::Hand(p)) {
             for kind in ["FORETELL", "PLOT", "SUSPEND"] {
                 if !self.payable_routes(p, object, kind).is_empty() {
@@ -1275,6 +1313,9 @@ impl World {
         action_kind: &str,
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
+        if action_kind == "TURN_CONSPIRACY_FACE_UP" {
+            return self.turn_agenda(id, p);
+        }
         let Some(route) = self.pay_special(p, id, action_kind, choices)? else {
             return Ok(());
         };

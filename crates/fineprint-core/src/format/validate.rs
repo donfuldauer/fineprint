@@ -197,6 +197,14 @@ pub fn validate_deck(
         ));
         return finish(all);
     }
+    if !super::vanguard_conspiracy::valid(deck, format, catalog) {
+        all.push(issue(
+            DeckIssueCode::NotLegal,
+            IssueSeverity::Error,
+            None,
+            "invalid supplementary or ante card for this format".into(),
+        ));
+    }
     if let Err(code) = super::commander::validate(deck, format, catalog) {
         all.push(issue(
             code,

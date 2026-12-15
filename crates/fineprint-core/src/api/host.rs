@@ -28,6 +28,7 @@ use fineprint_dsl::expr::ObjectSelectorAST;
 use fineprint_dsl::vocab::RulesVocabulary;
 
 mod action_native;
+mod casual;
 mod combat;
 mod commander;
 mod digital;
@@ -476,6 +477,15 @@ impl Transactional for World {
 }
 
 impl GameStartHost for World {
+    fn before_shuffle(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        self.setup_variants(choices)
+    }
+    // CR 902.5, 902.5a. Recompute the same size for every mulligan.
+    fn starting_hand_size(&self, p: PlayerId) -> u32 {
+        self.format
+            .starting_hand_size
+            .saturating_add_signed(self.vanguard_modifiers(p).0)
+    }
     fn before_decision(&mut self, request: u64) {
         self.restore_edit(request);
         if let Err(e) = self.apply_nested_losses(request) {
@@ -577,6 +587,8 @@ impl GameStartHost for World {
     }
 
     fn set_player_life(&mut self, player: PlayerId, life: i64) -> Result<(), Interrupt> {
+        // CR 902.4.
+        let life = life.saturating_add(self.vanguard_modifiers(player).1);
         let mut p = self
             .game
             .player_mut(player)
@@ -1186,7 +1198,7 @@ impl TurnHost for World {
         }
         self.play
             .rules
-            .max_hand_size(player)
+            .hand_limit_from(player, 7 + i64::from(self.vanguard_modifiers(player).0))
             .and_then(|n| u64::try_from(n).ok())
     }
 

@@ -170,8 +170,10 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
             // outside the expansion registry (api/host/play.rs: pregame_action).
             if matches!(
                 k.keyword.as_str(),
-                "BEGIN_ON_BATTLEFIELD" | "REVEAL_FROM_OPENING_HAND"
-            ) {
+                "BEGIN_ON_BATTLEFIELD" | "REVEAL_FROM_OPENING_HAND" | "ANTE_ONLY"
+            ) || (d.layout == LayoutBehavior::Conspiracy
+                && matches!(k.keyword.as_str(), "HIDDEN_AGENDA" | "DOUBLE_AGENDA"))
+            {
                 if k.params.as_ref().is_some_and(|p| !p.is_empty()) {
                     return Err("opening action takes no parameters".into());
                 }
