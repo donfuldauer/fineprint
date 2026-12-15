@@ -1190,3 +1190,24 @@ every client, with compatible decks and no change to default duel setup.
 Consumers affected: shared bindings, .NET and TypeScript models, demo-db,
 CLI, C, .NET and web clients. Existing JSON payloads remain valid. Old hosts
 may ignore the new pack metadata. No engine rules are changed.
+
+## CR-061 — Per-effect damage allocations and linked token creation (#334)
+Requested by: #334   Kind: additive   Status: open
+
+Change: add CastState::division_groups(&self, req: &CastRequest, proposal:
+&Proposal) -> Vec<(Option<usize>, u64)> defaulting to the existing single
+slot and total hooks. Add CopyState::division_slots(&self, id: ObjectId)
+-> Vec<usize> defaulting to empty (legacy all-recipient behavior).
+Proposal.division retains its existing type, concatenating the groups in
+instruction order, one share per chosen target per occurrence. The slot
+sizes delimit the groups. Each uses its own existing division prompt.
+Add TokenHost::remember_tokens(&mut self, source: Option<ObjectId>, key:
+&str, tokens: Vec<ObjectId>) -> Result<(), ChoiceError> defaulting to an
+unsupported-operation error. Accept a nonempty string rememberAs in
+CREATE_TOKEN modifiers and CREATE_COPY_TOKEN except to link resulting IDs.
+
+Why: REQ-CAST-001, REQ-CAST-003 and REQ-DSL-010 require independent
+allocations for overlapping effects and remembering actual created objects.
+
+Consumers affected: casting, copy, trigger and token hosts and canonical
+proposal hashing. Single-division answers and saves remain unchanged.
