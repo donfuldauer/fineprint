@@ -27,6 +27,22 @@ fn vector() -> (Engine, Value, Value) {
 }
 
 #[test]
+fn req_nfr_002_demo_bot_accepts_the_match_seed_and_resets_on_policy_change() {
+    let (mut engine, cfg, _) = vector();
+    let id = engine.call("createMatch", json!([cfg, u64::MAX])).unwrap();
+    for (method, seed) in [
+        ("botStep", 1),
+        ("demoBotStep", 1),
+        ("demoBotStep", u64::MAX),
+    ] {
+        engine.call(method, json!([id, seed])).unwrap();
+        let (actual_seed, policy) = engine.bots.values().next().unwrap();
+        assert_eq!(*actual_seed, seed);
+        assert_eq!(matches!(policy, Bot::Demo(_)), method == "demoBotStep");
+    }
+}
+
+#[test]
 fn req_nfr_002_lifecycle_and_replay() {
     let (mut engine, cfg, cards) = vector();
     let first = &cards[0]["cardDefId"];
