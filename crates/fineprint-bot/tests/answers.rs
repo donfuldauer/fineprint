@@ -532,3 +532,84 @@ fn demo_plays_lands_before_spells_and_pays_in_the_window() {
         assert!(q.validate(&retry).is_ok());
     }
 }
+
+// REQ-LOOP-001, REQ-NET-003, CR 733.2b. Sample each legal endpoint
+// exactly once in the domain even when labels and menu entries repeat.
+#[test]
+fn shortcut_sparse_prefixes_are_uniform_and_replayable() {
+    use ChoiceOption::{Number, Yes};
+    let legacy = request(
+        P::ShortcutResponse {
+            sequence: vec!["pass".into(); 4],
+        },
+        1,
+        1,
+    );
+    let mut q = legacy.clone();
+    q.options = ChoiceOptions::Enumerated(vec![
+        Yes,
+        Number(3),
+        Number(1),
+        Number(3),
+        Number(-1),
+        Number(4),
+    ]);
+    let mut a = RandomLegal::new(42);
+    let mut b = RandomLegal::new(42);
+    let mut counts = BTreeMap::new();
+    for _ in 0..3000 {
+        let answer = a.answer(&q).unwrap();
+        assert_eq!(Some(&answer), b.answer(&q).as_ref());
+        q.validate(&answer).unwrap();
+        *counts.entry(answer).or_insert(0) += 1;
+    }
+    assert_eq!(counts.len(), 3);
+    for answer in [
+        R::Accept,
+        R::Shorten { at_index: 1 },
+        R::Shorten { at_index: 3 },
+    ] {
+        assert!((850..1150).contains(&counts[&answer]));
+    }
+    q.options = ChoiceOptions::Enumerated(vec![Yes, Number(0), Number(1), Number(2), Number(3)]);
+    for _ in 0..100 {
+        assert_eq!(a.answer(&q), b.answer(&legacy));
+    }
+    q.options = ChoiceOptions::Enumerated(vec![Yes]);
+    for sequence in [labels(), vec![]] {
+        q.payload = P::ShortcutResponse { sequence };
+        assert_eq!(a.answer(&q), Some(R::Accept));
+    }
+}
+
+// REQ-TEST-001, CR 702.194a. Teamwork may not pick a count-valid but
+// underpowered subset. A malformed timeout choice still fails closed.
+#[test]
+fn teamwork_uses_validated_fallback() {
+    let [a, b] = [21, 22].map(ObjectId::new);
+    let mut q = request(
+        P::SelectObjectsFromZone {
+            candidates: vec![a, b],
+        },
+        1,
+        2,
+    );
+    q.options = ChoiceOptions::Validator(ValidatorContract {
+        min: 1,
+        max: 2,
+        rule: ValidatorRule::TotalPower {
+            minimum: 3,
+            powers: vec![(a, 3), (b, -1)],
+        },
+    });
+    let mut bot = RandomLegal::new(42);
+    for seat in [1, 2] {
+        q.chooser = PlayerId::new(seat);
+        q.default_on_timeout = R::SubmitObjectSelection { objects: vec![a] };
+        assert_eq!(bot.answer(&q), Some(q.default_on_timeout.clone()));
+        q.default_on_timeout = R::SubmitObjectSelection {
+            objects: vec![a, b],
+        };
+        assert_eq!(bot.answer(&q), None);
+    }
+}

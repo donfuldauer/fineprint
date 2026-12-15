@@ -435,14 +435,10 @@ pub(super) fn negotiate(
         if let ChoicePayload::ShortcutResponse { sequence } = &mut payload {
             sequence.truncate(usize::try_from(round.current_end()).unwrap_or(n));
         }
-        let response = ch.ask(request(
-            w,
-            ch,
-            player,
-            payload,
-            ChoiceResponse::Shorten { at_index: 0 },
-            "CR 733.2b",
-        ))?;
+        let (options, fallback) = shortcut_menu(&round, player);
+        let mut offer = request(w, ch, player, payload, fallback, "CR 733.2b");
+        offer.options = options;
+        let response = ch.ask(offer)?;
         let answer = ShortcutResponse::try_from(&response).map_err(err)?;
         round.respond(player, answer).map_err(err)?;
     }
@@ -454,4 +450,77 @@ pub(super) fn negotiate(
         });
     }
     Ok(())
+}
+
+// CR 733.2b. Earlier responders may already have removed every step
+// belonging to the next player. In that case only acceptance is legal.
+fn shortcut_menu(
+    round: &crate::loops::ShortcutRound,
+    player: PlayerId,
+) -> (ChoiceOptions, ChoiceResponse) {
+    use crate::choice::ChoiceOption;
+    let mut options = vec![ChoiceOption::Yes];
+    let mut fallback = ChoiceResponse::Accept;
+    for at_index in 0..round.current_end() {
+        if round
+            .proposal()
+            .step_at(at_index)
+            .is_some_and(|step| step.player == player)
+        {
+            if options.len() == 1 {
+                fallback = ChoiceResponse::Shorten { at_index };
+            }
+            // Scenario shortcuts are bounded to 256 steps at setup.
+            options.push(ChoiceOption::Number(
+                i64::try_from(at_index).expect("bounded shortcut"),
+            ));
+        }
+    }
+    (ChoiceOptions::Enumerated(options), fallback)
+}
+
+// REQ-TEST-001, REQ-LOOP-001, CR 733.2b.
+#[test]
+fn scenario_shortcut_offers_only_remaining_responder_steps() {
+    use crate::choice::ChoiceOption::{Number, Yes};
+    use crate::loops::{
+        ShortcutItem, ShortcutResponse, ShortcutRound, ShortcutStep, propose_shortcut,
+    };
+    let [a, b, c] = [1, 2, 3].map(PlayerId::new);
+    let items = [a, b, c, a, b]
+        .into_iter()
+        .map(|player| {
+            ShortcutItem::Step(ShortcutStep {
+                player,
+                choice: "PASS_PRIORITY".into(),
+            })
+        })
+        .collect();
+    let mut round =
+        ShortcutRound::new(propose_shortcut(a, items, None).unwrap(), vec![a, b, c]).unwrap();
+    let (menu, default) = shortcut_menu(&round, b);
+    assert_eq!(
+        menu,
+        ChoiceOptions::Enumerated(vec![Yes, Number(1), Number(4)])
+    );
+    assert_eq!(default, ChoiceResponse::Shorten { at_index: 1 });
+    assert!(
+        round
+            .respond(b, ShortcutResponse::Shorten { at_index: 0 })
+            .is_err()
+    );
+    assert_eq!(round.next_responder(), Some(b));
+    assert_eq!(round.current_end(), 5);
+    round
+        .respond(b, ShortcutResponse::try_from(&default).unwrap())
+        .unwrap();
+    assert_eq!(round.next_responder(), Some(c));
+    let (menu, default) = shortcut_menu(&round, c);
+    assert_eq!(menu, ChoiceOptions::Enumerated(vec![Yes]));
+    assert_eq!(default, ChoiceResponse::Accept);
+    round
+        .respond(c, ShortcutResponse::try_from(&default).unwrap())
+        .unwrap();
+    assert_eq!(round.current_end(), 1);
+    assert!(round.next_responder().is_none());
 }

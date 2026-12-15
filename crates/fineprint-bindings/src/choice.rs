@@ -49,6 +49,10 @@ fn options(o: &ChoiceOptions) -> Value {
                     total,
                     recipients: r,
                 } => json!({"division":{"total":total,"recipients":recipients(r)}}),
+                V::TotalPower { minimum, powers } => json!({"totalPower":{
+                    "minimum":minimum,
+                    "powers":powers.iter().map(|(id,power)|(id.get(),*power)).collect::<Vec<_>>()
+                }}),
                 V::Subset { candidates } => json!({"subset":ids(candidates)}),
                 V::CardName { max_bytes } => json!({"cardName":{"maxBytes":max_bytes}}),
                 V::Payload => json!("payload"),
@@ -143,4 +147,22 @@ pub(super) fn request(q: &PendingChoiceRequest) -> Value {
         "reason":{"cr":q.reason.cr,"source":q.reason.source.map(|o|o.get())},
         "min":q.min,"max":q.max,"hidden":q.hidden,"revealTo":q.reveal_to.iter().map(|p|p.get()).collect::<Vec<_>>(),
         "defaultOnTimeout":q.default_on_timeout,"options":options(&q.options),"payload":payload})
+}
+
+// REQ-NET-003, CR 702.194a. Numeric wire IDs retain their signed power.
+#[test]
+fn teamwork_power_menu() {
+    use fineprint_core::choice::ValidatorContract;
+    let menu = ChoiceOptions::Validator(ValidatorContract {
+        min: 1,
+        max: 2,
+        rule: V::TotalPower {
+            minimum: 3,
+            powers: vec![(ObjectId::new(21), 4), (ObjectId::new(22), -1)],
+        },
+    });
+    assert_eq!(
+        options(&menu),
+        json!({"validator":{"min":1,"max":2,"rule":{"totalPower":{"minimum":3,"powers":[[21,4],[22,-1]]}}}})
+    );
 }

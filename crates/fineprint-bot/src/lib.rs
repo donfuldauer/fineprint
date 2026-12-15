@@ -27,6 +27,7 @@ use sample::{divide, indices, range, subset, with_extras};
 /// modes, ordered lists where order matters). For explicit payments the finite domain
 /// uses each listed ability at most once, in activation order. A naming request needs
 /// a client catalog, or uses its validated timeout name as a singleton.
+/// Teamwork uses the engine's validated power-constrained default.
 #[derive(Clone, Debug)]
 pub struct RandomLegal {
     rng: Pcg64Dxsm,
@@ -238,6 +239,10 @@ impl RandomLegal {
             P::ChooseReplacementEffect { effects, .. } => R::SelectReplacement {
                 index: u32::try_from(rng.next_bounded(effects.len() as u64)?).ok()?,
             },
+            // CR 702.194a. A count-valid subset need not supply enough power.
+            P::SelectObjectsFromZone { .. } if matches!(&q.options, ChoiceOptions::Validator(c) if matches!(c.rule, ValidatorRule::TotalPower { .. })) => {
+                q.default_on_timeout.clone()
+            }
             P::SelectObjectsFromZone { candidates } => R::SubmitObjectSelection {
                 objects: subset(rng, candidates, min, max)?,
             },
@@ -299,6 +304,19 @@ impl RandomLegal {
             P::ChooseUntapSet { permanents } => R::SubmitSet {
                 objects: subset(rng, permanents, min, max)?,
             },
+            // CR 733.2b. Walk the sequence once so duplicate or reordered
+            // menu entries cannot bias the draw. Accept is the final slot,
+            // matching the legacy draw for a fully offered sequence.
+            P::ShortcutResponse { sequence }
+                if matches!(q.options, ChoiceOptions::Enumerated(_)) =>
+            {
+                let legal: Vec<_> = (0..sequence.len() as u64)
+                    .map(|at_index| R::Shorten { at_index })
+                    .chain([R::Accept])
+                    .filter(|answer| q.validate(answer).is_ok())
+                    .collect();
+                rng.choose(&legal)?.clone()
+            }
             P::ShortcutResponse { sequence } => {
                 let at_index = range(rng, 0, sequence.len() as u64)?;
                 if at_index == sequence.len() as u64 {
