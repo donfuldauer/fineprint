@@ -941,3 +941,119 @@ fn req_api_002_host_mana_preview_matches_activation() {
         .unwrap();
     assert_eq!(world.mana_pool(p).units(), choices[0].produced);
 }
+
+#[cfg(test)]
+mod keyword_tests {
+    use super::*;
+    use crate::resolve::ResolveState;
+    use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
+    use fineprint_dsl::effect::Instruction;
+    fn setup(name: &str) -> (World, ObjectId) {
+        let (mut w, id) = super::super::host_tests::world(2, 0);
+        let card = w.zones.object(id).unwrap().card;
+        let f = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+        let mut keyword = KeywordInstanceAST::new(AbilityBase::new("a0"), name);
+        let mut params = BTreeMap::from([(
+            "cost".into(),
+            serde_json::json!([{"cost":"PAY_MANA","mana":"{1}"}]),
+        )]);
+        if name == "IMPENDING" {
+            params.insert("n".into(), serde_json::json!(2));
+        }
+        if name == "GIFT" {
+            params = BTreeMap::from([("kind".into(), serde_json::json!("CARD"))]);
+            f.card_types = vec!["Instant".into()];
+        }
+        keyword.params = Some(params);
+        f.abilities = vec![AbilityAST::Keyword(keyword)];
+        (w, id)
+    }
+    fn req(id: ObjectId, mode: &str) -> CastRequest {
+        CastRequest {
+            caster: PlayerId::new(1),
+            object: id,
+            kind: CastKind::Spell {
+                cast_mode: mode.into(),
+                face_index: 0,
+            },
+        }
+    }
+    #[test]
+    fn req_cast_001_req_core_007_per_instance_history() {
+        let (mut w, id) = setup("KICKER");
+        let card = w.zones.object(id).unwrap().card;
+        let f = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+        let AbilityAST::Keyword(mut other) = f.abilities[0].clone() else {
+            unreachable!()
+        };
+        other.base.ability_id = "a1".into();
+        f.abilities.push(AbilityAST::Keyword(other));
+        let request = req(id, "NORMAL");
+        let mut prop = Proposal::default();
+        prop.costs.additional = vec![0, 1];
+        let h = w.base_history(&request, id, &prop);
+        assert_eq!(keywords::paid_times(&h, "kicker"), 2);
+        assert_eq!(w.additional_cost_bases(&request, id, &prop).len(), 2);
+        w.memories.get_mut_or_default(id).set_spell_history(h);
+        assert_eq!(
+            eval_value(
+                &w,
+                &context(request.caster, id),
+                &ValueExpressionAST::Memory("costPaid.kicker".into())
+            ),
+            Ok(2)
+        );
+    }
+    #[test]
+    fn req_cast_002_req_dsl_014_delayed_at_entry() {
+        for name in ["DASH", "BLITZ", "WARP"] {
+            let (mut w, id) = setup(name);
+            let mut h = SpellHistory::default();
+            keywords::record_spell_history(&mut h, Some(name), &[]);
+            let p = PlayerId::new(1);
+            w.cost_entry(id, p, &h).unwrap();
+            assert!(w.play.delayed_costs.contains_key(&id));
+            assert!(w.play.waiting.is_empty());
+            w.phase_triggers(fineprint_dsl::ability::StepId::End);
+            assert_eq!(w.play.waiting.len(), 1);
+            assert!(w.play.delayed_costs.is_empty());
+        }
+    }
+    #[test]
+    fn req_cast_002_gift_bound_before_resolution() {
+        let (mut w, id) = setup("GIFT");
+        let request = req(id, "NORMAL");
+        let stack = w.put_on_stack(&request);
+        w.memories
+            .get_mut_or_default(stack)
+            .set_choice("gift", crate::memory::ChoiceValue::Player(PlayerId::new(2)));
+        w.finish_entry(&request, stack, &Proposal::default())
+            .unwrap();
+        assert!(matches!(
+            w.stack_entry(stack).unwrap().instructions.first(),
+            Some(Instruction::Draw { .. })
+        ));
+    }
+    #[test]
+    fn req_cast_002_req_layer_001_impending() {
+        let (mut w, id) = setup("IMPENDING");
+        let mut h = SpellHistory::default();
+        keywords::record_spell_history(&mut h, Some("IMPENDING"), &[]);
+        w.cost_entry(id, PlayerId::new(1), &h).unwrap();
+        assert_eq!(w.events.markers().counter(id, "time"), 2);
+        assert!(
+            !w.object(id)
+                .unwrap()
+                .characteristics
+                .card_types
+                .contains("Creature")
+        );
+        w.execute_one(GameEvent::RemoveCounters {
+            target: CounterTarget::Object(id),
+            kind: "time".into(),
+            amount: 2,
+        })
+        .unwrap();
+        assert!(!w.play.cost_layers.contains_key(&id));
+    }
+}

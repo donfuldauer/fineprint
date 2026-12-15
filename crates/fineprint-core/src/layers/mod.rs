@@ -172,6 +172,7 @@ mod error;
 mod facedown;
 mod lockin;
 mod ordering;
+pub(crate) mod overload;
 mod pipeline;
 pub(crate) use pipeline::intrinsic_mana;
 mod post;

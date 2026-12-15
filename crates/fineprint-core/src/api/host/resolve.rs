@@ -100,6 +100,21 @@ impl World {
                 }
             }
         }
+        if let CastKind::Spell { cast_mode, .. } = &req.kind
+            && cast_mode == "BESTOW"
+        {
+            out.slots.push(TargetSlotAST {
+                slot: 0,
+                min: 1,
+                max: 1,
+                selector: ObjectSelectorAST::Filter(fineprint_dsl::expr::SelectorFilter {
+                    zones: Some(vec![Zone::Battlefield]),
+                    count: None,
+                    ordering: None,
+                    predicate: Some(Box::new(PredicateAST::IsCreature)),
+                }),
+            });
+        }
         out
     }
     pub(super) fn candidates(&self, ctx: &EvalContext, slot: &TargetSlotAST) -> Vec<ChoiceTarget> {
@@ -253,7 +268,43 @@ impl World {
         proposal: &Proposal,
     ) -> Result<(), Interrupt> {
         self.check_action()?;
-        let script = self.script(req).select(&proposal.modes);
+        let mut script = self.script(req).select(&proposal.modes);
+        if let CastKind::Spell { cast_mode, .. } = &req.kind
+            && matches!(cast_mode.as_str(), "OVERLOAD" | "BESTOW")
+        {
+            self.cost_layer(id, req.caster, cast_mode)?;
+            if cast_mode == "OVERLOAD" {
+                script.effect =
+                    crate::layers::overload::instructions(&script.effect, &script.slots)
+                        .map_err(failure)?;
+                script.slots.clear();
+            }
+        }
+        // CR 702.174j. A promised gift is the first instruction on the same spell.
+        if let Some(crate::memory::ChoiceValue::Player(player)) =
+            self.memories.get(id).and_then(|m| m.choice("gift"))
+            && let Some(face) = self.request_face(req)
+            && (has_type(face, "Instant") || has_type(face, "Sorcery"))
+        {
+            for a in &face.abilities {
+                if let AbilityAST::Keyword(k) = a
+                    && k.keyword == "GIFT"
+                {
+                    let args = crate::keywords::KeywordArgs::new(k);
+                    let kind = args
+                        .raw("kind")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| failure("gift kind".into()))?;
+                    let mut effect = crate::keywords::gift_effect(&args, kind)
+                        .map_err(|e| failure(e.to_string()))?;
+                    if let Instruction::NativeEffect(n) = &mut effect {
+                        n.params
+                            .insert("player".into(), serde_json::Value::from(player.get()));
+                    }
+                    script.effect.insert(0, effect);
+                }
+            }
+        }
         if let Some(h) = self.memories.get(id).and_then(|m| m.spell_history())
             && let Some(entry) = self.play.stack.iter_mut().find(|e| e.id == id)
             && let EntryKind::Spell(facts) = &mut entry.kind
@@ -324,6 +375,9 @@ impl World {
                 let mut facts = spell_facts(face);
                 facts.adventure = face.face_kind == fineprint_dsl::card::FaceKind::Adventure;
                 facts.omen = face.face_kind == fineprint_dsl::card::FaceKind::Omen;
+                if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="BESTOW") {
+                    facts.permanent = Some(PermanentSpellKind::BestowedAura);
+                }
                 if face_index == 1 {
                     self.play.play_back = Some(req.object);
                 }
@@ -358,6 +412,94 @@ impl World {
             instructions: vec![],
         });
         Ok(id)
+    }
+
+    // CR 702.96c, 702.103b, 702.176a. Keep these effects in the common layer
+    // pipeline so later modifications and inspection see the same characteristics.
+    pub(super) fn cost_layer(
+        &mut self,
+        id: ObjectId,
+        controller: PlayerId,
+        mode: &str,
+    ) -> Result<(), Interrupt> {
+        use crate::layers::{Affected, ContinuousEffect, EffectOrigin, LayerModification};
+        use fineprint_dsl::ability::Layer;
+        let base = Board::of(self)
+            .base(id)
+            .ok_or_else(|| failure("missing cost effect source".into()))?
+            .characteristics;
+        let (layer, modification) = match mode {
+            "OVERLOAD" => (
+                Layer::L3,
+                LayerModification::SetText(crate::layers::overload::text(&base.rules_text)),
+            ),
+            "IMPENDING" | "BESTOW" => {
+                let mut types = base.card_types;
+                types.remove("Creature");
+                let subtypes = if mode == "BESTOW" {
+                    types.insert("Enchantment".into());
+                    Some(["Aura".into()].into())
+                } else {
+                    None
+                };
+                (
+                    Layer::L4,
+                    LayerModification::SetTypes {
+                        supertypes: None,
+                        card_types: Some(types),
+                        subtypes,
+                    },
+                )
+            }
+            _ => return Err(failure("unsupported cost effect".into())),
+        };
+        if self.game.timestamps().object_timestamp(id).is_none() {
+            self.game
+                .stamp_object(id, crate::layers::StampReason::EntersZone)
+                .map_err(|e| failure(e.to_string()))?;
+        }
+        let timestamp = self
+            .game
+            .timestamps()
+            .object_timestamp(id)
+            .ok_or_else(|| failure("unstamped spell".into()))?;
+        let effect = self
+            .game
+            .register_effect(
+                ContinuousEffect {
+                    source: Some(id),
+                    controller,
+                    timestamp,
+                    layer,
+                    is_cda: false,
+                    origin: EffectOrigin::Resolved,
+                    affected: Affected::Objects([id].into()),
+                    modification,
+                },
+                None,
+            )
+            .map_err(|e| failure(e.to_string()))?;
+        self.play.cost_layers.insert(id, (mode.into(), effect));
+        Ok(())
+    }
+    pub(super) fn expire_cost_layers(&mut self) {
+        let mut expired = vec![];
+        for (&id, (name, effect)) in &self.play.cost_layers {
+            if self.zones.object(id).is_none()
+                || name == "BESTOW"
+                    && self
+                        .permanents
+                        .get(id)
+                        .is_some_and(|p| p.attached_to().is_none())
+                || name == "IMPENDING" && self.events.markers().counter(id, "time") == 0
+            {
+                self.game.remove_effect(*effect);
+                expired.push(id);
+            }
+        }
+        for id in expired {
+            self.play.cost_layers.remove(&id);
+        }
     }
     pub(super) fn pop_entry(&mut self, id: ObjectId) {
         if let Some(e) = self.play.stack.iter().find(|e| e.id == id)
@@ -416,6 +558,9 @@ impl CastState for World {
         modes: &[u32],
         costs: &CostChoice,
     ) -> Vec<TargetSlotSpec> {
+        if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="OVERLOAD") {
+            return vec![];
+        }
         let mut ctx = context(req.caster, req.object);
         ctx.x = costs.x.and_then(|n| i64::try_from(n).ok());
         self.script(req)
@@ -512,6 +657,20 @@ impl ResolveState for World {
             return Ok(());
         }
         let mut ctx = context(e.controller, e.source.unwrap_or(e.id));
+        if let Some(crate::memory::ChoiceValue::Player(player)) =
+            self.memories.get(e.id).and_then(|m| m.choice("gift"))
+        {
+            ctx.chosen
+                .insert("gift".into(), interp::ChosenValue::Player(*player));
+            if index == 0
+                && matches!(
+                    &e.instructions[index],
+                    Instruction::CreatePredefinedToken { .. }
+                )
+            {
+                ctx.controller = *player;
+            }
+        }
         ctx.x = self
             .memory(e.id)
             .and_then(|m| m.spell_history())
@@ -564,6 +723,35 @@ impl ResolveState for World {
                 "equipPlaneswalker".into(),
                 crate::interp::ChosenValue::Number(1),
             );
+        }
+        if let EntryKind::Triggered(t) = &e.kind
+            && t.origin == crate::triggers::TriggerOrigin::Delayed
+            && let Some(crate::triggers::EventField::Object(object)) =
+                t.bindings.get("$warpPermanent")
+            && matches!(
+                e.instructions[index],
+                Instruction::Move {
+                    to_zone: Zone::Exile,
+                    ..
+                }
+            )
+        {
+            if self.permanents.get(*object).is_some() {
+                let new = self.move_card(*object, ZoneKind::Exile, None, ZoneChangeCause::Exile)?;
+                if let Some(record) = self.zones.object(new)
+                    && record.zone == ZoneId::Exile
+                {
+                    self.play.exiled.insert(
+                        new,
+                        (
+                            record.owner,
+                            self.game.turn().turn_number(),
+                            "WARPED".into(),
+                        ),
+                    );
+                }
+            }
+            return Ok(());
         }
         self.instruction(choices, &ctx, &e.instructions[index])
     }
@@ -621,6 +809,11 @@ impl ResolveState for World {
         let Some(entry) = self.stack_entry(id) else {
             return false;
         };
+        let history = self
+            .memories
+            .get(id)
+            .and_then(|m| m.spell_history())
+            .cloned();
         match self.move_card(
             id,
             ZoneKind::Battlefield,
@@ -650,6 +843,13 @@ impl ResolveState for World {
                     }
                     markers.resolve_permanent_copy(record.card);
                 }
+                if let Some(h) = history
+                    && self.permanents.get(new).is_some()
+                    && let Err(e) = self.cost_entry(new, entry.controller, &h)
+                {
+                    self.play.error = Some(e);
+                    return false;
+                }
                 if let Some(target) = mode.attach_to {
                     let target = match target {
                         ChoiceTarget::Object(o) => crate::permanent::AttachTarget::Permanent(o),
@@ -662,6 +862,19 @@ impl ResolveState for World {
                         self.play.error = Some(err);
                         return false;
                     }
+                }
+                if mode.attach_to.is_some()
+                    && matches!(
+                        entry.kind,
+                        EntryKind::Spell(SpellFacts {
+                            permanent: Some(PermanentSpellKind::BestowedAura),
+                            ..
+                        })
+                    )
+                    && let Err(e) = self.cost_layer(new, entry.controller, "BESTOW")
+                {
+                    self.play.error = Some(e);
+                    return false;
                 }
                 if let Some(n) = self.face(new).and_then(|f| f.loyalty)
                     && n > 0

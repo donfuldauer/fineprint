@@ -320,6 +320,7 @@ impl World {
     pub(super) fn observe_batches(&mut self, before: &World) -> Result<(), Interrupt> {
         // Recompile when a source or one of the supported graveyard counts can change.
         // Match timestamps come from entry order, never the order of inspection.
+        self.expire_cost_layers();
         let mut refresh = false;
         for batch in self.events.log().batches().iter().skip(self.play.cursor) {
             for event in &batch.events {
@@ -488,7 +489,132 @@ impl World {
         }
         Ok(())
     }
+
+    // CR 608.3g. Create the delayed ability during permanent resolution.
+    pub(super) fn cost_entry(
+        &mut self,
+        id: ObjectId,
+        controller: PlayerId,
+        history: &crate::memory::SpellHistory,
+    ) -> Result<(), Interrupt> {
+        let Some(f) = self.face(id) else {
+            return Ok(());
+        };
+        let abilities = f.abilities.clone();
+        for a in &abilities {
+            let AbilityAST::Keyword(k) = a else { continue };
+            if !crate::keywords::was_cast_with(history, &k.keyword.to_ascii_lowercase()) {
+                continue;
+            }
+            let args = crate::keywords::KeywordArgs::new(k);
+            if matches!(k.keyword.as_str(), "IMPENDING" | "ESCAPE") {
+                let counters = if k.keyword == "IMPENDING" {
+                    args.count("n")
+                        .ok()
+                        .flatten()
+                        .map(|n| ("time".into(), n as i64))
+                } else {
+                    crate::keywords::escape_counters(&args).map_err(|e| failure(e.to_string()))?
+                };
+                if let Some((kind, amount)) = counters {
+                    self.execute_one(GameEvent::AddCounters {
+                        target: crate::events::CounterTarget::Object(id),
+                        kind,
+                        amount,
+                    })?;
+                }
+            }
+            if k.keyword == "IMPENDING" && self.events.markers().counter(id, "time") > 0 {
+                self.cost_layer(id, controller, "IMPENDING")?;
+            }
+            if !matches!(k.keyword.as_str(), "DASH" | "BLITZ" | "WARP") {
+                continue;
+            }
+            let expansion = crate::keywords::KeywordRegistry::with_costs()
+                .expand(k)
+                .map_err(|e| failure(e.to_string()))?;
+            for t in expansion.triggered() {
+                if let [
+                    fineprint_dsl::effect::Instruction::CreateDelayedTrigger {
+                        trigger,
+                        effect,
+                        ..
+                    },
+                ] = t.effect.as_slice()
+                {
+                    let mut delayed = t.clone();
+                    delayed.trigger = trigger.clone();
+                    delayed.base.condition = None;
+                    delayed.intervening_if = None;
+                    delayed.effect = effect.clone();
+                    self.play.delayed_costs.insert(id, (controller, delayed));
+                }
+            }
+        }
+        Ok(())
+    }
+    fn end_cost_triggers(&mut self) {
+        for (source, (controller, a)) in std::mem::take(&mut self.play.delayed_costs) {
+            let waiting = WaitingTrigger {
+                controller,
+                source,
+                ability_id: a.base.ability_id.clone(),
+                look_back: None,
+                event_indices: vec![],
+                bindings: ["$warpPermanent", "$dashPermanent", "$blitzPermanent"]
+                    .map(|k| (k.into(), EventField::Object(source)))
+                    .into(),
+            };
+            self.play.waiting.push((
+                PendingTrigger::from_waiting(waiting, &a, TriggerOrigin::Delayed),
+                a,
+            ));
+        }
+    }
     pub(super) fn phase_triggers(&mut self, at: StepId) {
+        if at == StepId::End {
+            self.end_cost_triggers();
+            let impending = self
+                .play
+                .cost_layers
+                .iter()
+                .filter(|(_, (kind, _))| kind == "IMPENDING")
+                .map(|(&id, _)| id)
+                .collect::<Vec<_>>();
+            for source in impending {
+                if let Some(perm) = self.permanents.get(source)
+                    && self.active_player() == Some(perm.controller())
+                    && let Some(f) = self.face(source)
+                {
+                    let controller = perm.controller();
+                    let mut queue = vec![];
+                    for a in &f.abilities {
+                        if let AbilityAST::Keyword(k) = a
+                            && k.keyword == "IMPENDING"
+                            && let Ok(e) = crate::keywords::KeywordRegistry::with_costs().expand(k)
+                        {
+                            for t in e.triggered() {
+                                let mut a = t.clone();
+                                a.intervening_if = None;
+                                let w = WaitingTrigger {
+                                    controller,
+                                    source,
+                                    ability_id: a.base.ability_id.clone(),
+                                    look_back: None,
+                                    event_indices: vec![],
+                                    bindings: BTreeMap::new(),
+                                };
+                                queue.push((
+                                    PendingTrigger::from_waiting(w, &a, TriggerOrigin::Event),
+                                    a,
+                                ));
+                            }
+                        }
+                    }
+                    self.play.waiting.extend(queue);
+                }
+            }
+        }
         let Some(active) = self.active_player() else {
             return;
         };

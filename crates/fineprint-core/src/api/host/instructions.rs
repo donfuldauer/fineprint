@@ -166,6 +166,9 @@ impl World {
             | Destroy { .. }
             | Sacrifice { .. }
             | CounterSpell { .. } => effects::execute_damage_instruction(self, choices, ctx, i)?,
+            CreatePredefinedToken { .. } => {
+                effects::execute_token_instruction(self, choices, ctx, i)?
+            }
             CreateToken { token, .. } => {
                 self.play.hooks.token_id = match token {
                     fineprint_dsl::effect::TokenSource::Def(id) => Some(id.clone()),
