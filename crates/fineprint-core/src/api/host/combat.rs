@@ -45,6 +45,7 @@ pub(super) struct Combat {
     defender: Option<PlayerId>,
     declared: bool,
     walkers: BTreeSet<ObjectId>,
+    bands: Vec<BTreeSet<ObjectId>>,
     first: Option<DamageStart>,
     rules: RuleSet,
     triggers: Vec<TriggerEvent>,
@@ -345,6 +346,9 @@ impl World {
             })
             .collect();
         let mut txn = Transactions::new(self.clone());
+        if combat::check_declaration(self, &declaration).is_ok() {
+            txn.state_mut().announce_bands(choices, &declaration)?;
+        }
         match combat::declare_attackers(&mut txn, choices, &declaration)? {
             AttackOutcome::Declared { .. } => {
                 *self = txn
@@ -358,6 +362,129 @@ impl World {
             }
             .into()),
         }
+    }
+
+    // CR 702.22c-k. The same "bands with other" quality selector is
+    // applied to the holder and to each other creature in the group.
+    fn banding_right(&self, group: &BTreeSet<ObjectId>, declaration: bool) -> bool {
+        let Ok(rules) = self.live_rules() else {
+            return false;
+        };
+        let mut ordinary = BTreeSet::new();
+        for entry in rules.entries(RuleKind::DamageAssignment) {
+            let params = &entry.modification.params;
+            for &id in group {
+                if !self.combat_selects(entry, "objects", id) {
+                    continue;
+                }
+                match params.get("assignment").and_then(serde_json::Value::as_str) {
+                    Some("BANDING") => {
+                        ordinary.insert(id);
+                    }
+                    Some("BANDS_WITH_OTHER") => {
+                        let Some(q) = params
+                            .get("quality")
+                            .and_then(serde_json::Value::as_str)
+                            .and_then(|v| serde_json::from_str::<ObjectSelectorAST>(v).ok())
+                        else {
+                            continue;
+                        };
+                        let mut ctx = EvalContext::new(entry.controller);
+                        ctx.source = entry.source;
+                        if let Ok(selection) = select_objects(self, &ctx, &q) {
+                            let matches =
+                                group.iter().filter(|o| selection.items.contains(o)).count();
+                            if selection.items.contains(&id)
+                                && if declaration {
+                                    matches == group.len()
+                                } else {
+                                    matches >= 2
+                                }
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        !ordinary.is_empty() && (!declaration || ordinary.len() + 1 >= group.len())
+    }
+
+    // CR 508.1e and 702.22c-f. No card can be selected twice, bounding
+    // the number of optional prompts by the original attack count.
+    fn announce_bands(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        declaration: &Declaration,
+    ) -> Result<(), Interrupt> {
+        let mut remaining: BTreeSet<_> = declaration.keys().copied().collect();
+        while !remaining.is_empty()
+            && self
+                .play
+                .combat
+                .rules
+                .entries(RuleKind::DamageAssignment)
+                .iter()
+                .any(|e| {
+                    matches!(
+                        e.modification
+                            .params
+                            .get("assignment")
+                            .and_then(serde_json::Value::as_str),
+                        Some("BANDING" | "BANDS_WITH_OTHER")
+                    ) && remaining
+                        .iter()
+                        .any(|&id| self.combat_selects(e, "objects", id))
+                })
+        {
+            let candidates: Vec<_> = remaining.iter().copied().collect();
+            let max = candidates.len() as u64;
+            let request_id = choices.next_request_id();
+            let answer = choices.ask(PendingChoiceRequest {
+                request_id,
+                chooser: self.attacking_player(),
+                choice_type: ChoiceType::SelectObjectsFromZone,
+                reason: ChoiceReason {
+                    cr: "CR 508.1e".into(),
+                    source: None,
+                },
+                min: 0,
+                max,
+                hidden: false,
+                reveal_to: vec![],
+                default_on_timeout: ChoiceResponse::SubmitObjectSelection { objects: vec![] },
+                options: ChoiceOptions::Validator(ValidatorContract {
+                    min: 0,
+                    max,
+                    rule: ValidatorRule::Subset {
+                        candidates: candidates.clone(),
+                    },
+                }),
+                payload: ChoicePayload::SelectObjectsFromZone { candidates },
+            })?;
+            let ChoiceResponse::SubmitObjectSelection { objects } = answer else {
+                return Err(failure("expected a band".into()));
+            };
+            let Some(first) = objects.first() else { break };
+            let target = declaration.get(first);
+            let band: BTreeSet<_> = objects.iter().copied().collect();
+            if !band.is_subset(&remaining)
+                || band.len() != objects.len()
+                || band.iter().any(|id| declaration.get(id) != target)
+                || !self.banding_right(&band, true)
+            {
+                return Err(ChoiceError::Invalid {
+                    request_id,
+                    explanation: "illegal attacking band".into(),
+                }
+                .into());
+            }
+            remaining.retain(|id| !band.contains(id));
+            self.play.combat.bands.push(band);
+        }
+        Ok(())
     }
 
     fn block_step(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
@@ -461,6 +588,10 @@ impl Combat {
         self.declared.encode_canonical(out);
         permanents.encode_defenders(out);
         self.walkers.encode_canonical(out);
+        if !self.bands.is_empty() {
+            out.extend_from_slice(b"BANDS");
+            self.bands.encode_canonical(out);
+        }
         self.first.is_some().encode_canonical(out);
         if let Some(start) = &self.first {
             start.two_steps.encode_canonical(out);
@@ -535,8 +666,30 @@ impl AttackHost for World {
             .collect()
     }
 
-    fn goaded_by(&self, _creature: ObjectId) -> BTreeSet<PlayerId> {
-        BTreeSet::new()
+    fn goaded_by(&self, creature: ObjectId) -> BTreeSet<PlayerId> {
+        use crate::state::DesignationValue;
+        let Some(p) = self.permanents.get(creature) else {
+            return BTreeSet::new();
+        };
+        self.game
+            .turn_order()
+            .iter()
+            .copied()
+            .filter(|player| {
+                p.designation(&format!("goadedBy:{}", player.get()))
+                    .is_some()
+                    || match p.designation("goadedBy") {
+                        Some(DesignationValue::Text(name)) => {
+                            name == &format!("p{}", player.get())
+                                || name == &format!("PLAYER_{}", player.get())
+                        }
+                        Some(DesignationValue::Int(i)) => {
+                            u64::try_from(*i).ok() == Some(player.get())
+                        }
+                        _ => false,
+                    }
+            })
+            .collect()
     }
 
     fn attacker_matches(&self, entry: &RuleEntry, creature: ObjectId) -> bool {
@@ -646,6 +799,23 @@ impl BlockHost for World {
 }
 
 impl BlockState for World {
+    fn attacking_band(&self, attacker: ObjectId) -> BTreeSet<ObjectId> {
+        self.play
+            .combat
+            .bands
+            .iter()
+            .find(|band| band.contains(&attacker))
+            .map_or_else(
+                || BTreeSet::from([attacker]),
+                |band| {
+                    let live = BlockHost::attackers(self);
+                    band.iter()
+                        .copied()
+                        .filter(|id| live.contains(id))
+                        .collect()
+                },
+            )
+    }
     fn set_blocking(&mut self, blocker: ObjectId, attackers: &BTreeSet<ObjectId>) {
         let ids: Vec<_> = attackers
             .iter()
@@ -780,15 +950,15 @@ impl DamageHost for World {
             .unwrap_or_default()
     }
     fn banding_chooser(&self, attacker: ObjectId) -> Option<PlayerId> {
-        self.blockers_of(attacker).into_iter().find_map(|id| {
-            let card = self.combat_object(id)?;
-            card.controller.filter(|_| has(&card, "BANDING"))
-        })
+        let blockers = self.blockers_of(attacker);
+        if blockers.is_empty() || !self.banding_right(&blockers, false) {
+            return None;
+        }
+        self.combat_defender(attacker)
     }
     fn blocks_banding(&self, blocker: ObjectId) -> bool {
-        self.blocking(blocker)
-            .into_iter()
-            .any(|id| self.combat_object(id).is_some_and(|c| has(&c, "BANDING")))
+        let attackers = self.blocking(blocker);
+        !attackers.is_empty() && self.banding_right(&attackers, false)
     }
 }
 
@@ -947,6 +1117,61 @@ mod tests {
         ChoiceResponse::SubmitAttackers {
             attacks: vec![(id, ChoiceTarget::Player(P2))],
         }
+    }
+
+    #[test]
+    fn req_turn_002_dsl_014_band_is_blocked_together() {
+        let (mut w, a, b) = board(&["BANDING"], &[]);
+        let card = w.game.issue_card_id().expect("card");
+        Arc::make_mut(&mut w.defs).insert(card, defs().remove(0));
+        let c = w
+            .zones
+            .create_object(
+                &mut w.ids,
+                card,
+                P1,
+                MoveRequest::new(ZoneKind::Battlefield),
+            )
+            .expect("create");
+        w.permanents.enter(c, P1, 1).expect("enter");
+        let mut s = ChoiceSession::start(w, run).expect("start");
+        s.submit(
+            s.pending().expect("attack").request_id,
+            ChoiceResponse::SubmitAttackers {
+                attacks: vec![(a, ChoiceTarget::Player(P2)), (c, ChoiceTarget::Player(P2))],
+            },
+        )
+        .expect("attack");
+        let id = s.pending().expect("band").request_id;
+        assert!(
+            s.submit(
+                id,
+                ChoiceResponse::SubmitObjectSelection { objects: vec![c] }
+            )
+            .is_err()
+        );
+        s.submit(
+            id,
+            ChoiceResponse::SubmitObjectSelection {
+                objects: vec![a, c],
+            },
+        )
+        .expect("band");
+        s.submit(
+            s.pending().expect("block").request_id,
+            ChoiceResponse::SubmitBlockers {
+                blocks: vec![(b, vec![c])],
+            },
+        )
+        .expect("block");
+        let req = s.pending().expect("assign");
+        assert_eq!(req.chooser, P1);
+        s.submit_default(req.request_id).expect("assign damage");
+        let Status::Done { state, .. } = s.status() else {
+            panic!("incomplete")
+        };
+        assert_eq!(state.blocking(b), BTreeSet::from([a, c]));
+        assert!(state.is_blocked(a) && state.is_blocked(c));
     }
 
     #[test]
