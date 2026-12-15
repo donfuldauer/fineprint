@@ -72,7 +72,7 @@ const NOT_IMPLEMENTED: [&str; 6] = [
 /// The public engine API (REQ-API-002, SRS 13.2), a synchronous state-transition library
 /// (REQ-API-001): no I/O, no clock, no environment access. Every call is a deterministic
 /// function of the engine's state and its arguments (R3); a call that returns an error changes
-/// nothing.
+/// nothing except for the sticky marker on attempted sandbox commands.
 pub trait IRulesEngine {
     /// `getEngineInfo`: the engine version, rules baseline, DSL schema version, PRNG algorithm,
     /// extensions, and rules parity and card coverage reported separately (REQ-ARCH-000).
@@ -877,15 +877,10 @@ impl RulesEngine {
         let mut edits = wire.edits.into_iter().peekable();
         let mut answers = wire.answers.into_iter();
         loop {
-            while edits
-                .next_if(|(at, _)| *at == session.answers.len())
-                .map(|(_, json)| {
-                    let request = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-                    session.edit(&request, json).map_err(|e| e.to_string())
-                })
-                .transpose()?
-                .is_some()
-            {}
+            while let Some((_, json)) = edits.next_if(|(at, _)| *at == session.answers.len()) {
+                let request = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+                session.edit(&request, json).map_err(|e| e.to_string())?;
+            }
             let Some(answer) = answers.next() else { break };
             session
                 .answer(ChoiceResponse::from(answer))

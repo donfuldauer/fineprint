@@ -40,7 +40,7 @@ impl Views<'_> {
 impl TriggerEnv for Views<'_> {
     fn registrations(&self, v: StateView) -> Vec<TriggerRegistration> {
         let w = self.at(v);
-        let mut regs = Vec::new();
+        let mut regs = w.play.injected.clone();
         for source in w.permanents.ids() {
             let Some(perm) = w.permanents.get(source) else {
                 continue;
@@ -177,6 +177,14 @@ impl World {
         })
     }
     fn triggered(&self, id: ObjectId, name: &str) -> Option<TriggeredAbilityAST> {
+        if let Some(r) = self
+            .play
+            .injected
+            .iter()
+            .find(|r| r.source == id && r.ability.base.ability_id == name)
+        {
+            return Some(r.ability.clone());
+        }
         self.face(id)?.abilities.iter().find_map(|a| match a {
             AbilityAST::Triggered(a) if a.base.ability_id == name => Some(a.clone()),
             _ => None,

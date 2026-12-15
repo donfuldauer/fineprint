@@ -146,6 +146,11 @@ impl ObjectWorld for Board<'_> {
         let def = self.defs.get(&record.card)?;
         let permanent = self.permanents.get(id);
         let status = LayoutStatus {
+            face_up: if permanent.is_some_and(|p| p.transformed) {
+                crate::layouts::FaceUp::Back
+            } else {
+                crate::layouts::FaceUp::Front
+            },
             flipped: permanent.is_some_and(|p| p.status().flipped),
             ..LayoutStatus::default()
         };
@@ -153,9 +158,13 @@ impl ObjectWorld for Board<'_> {
         let query = LayoutQuery::new(kind).with_status(status);
         // The play host currently casts the ordinary main face or left half.
         // Some layout selectors require that choice even for the default play.
-        let characteristics = base_characteristics(def, &query, self.vocab?)
-            .ok()
-            .or_else(|| crate::support::smoke::characteristics(def, kind).ok())?;
+        let characteristics = if let Some(p) = permanent.filter(|p| !p.components.is_empty()) {
+            crate::sandbox::combined(p, self.defs, query, self.vocab?)?
+        } else {
+            base_characteristics(def, &query, self.vocab?)
+                .ok()
+                .or_else(|| crate::support::smoke::characteristics(def, kind).ok())?
+        };
         let controller = match permanent {
             Some(p) => Some(p.controller()),
             None => record.rules_controller(),

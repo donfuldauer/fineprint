@@ -370,7 +370,7 @@ fn objects_of<H: EffectHost>(
 }
 
 /// The zone kind of a DSL zone; `None` for ante and outside the game (not zones here).
-fn zone_kind(zone: Zone) -> Option<ZoneKind> {
+pub(crate) fn zone_kind(zone: Zone) -> Option<ZoneKind> {
     Some(match zone {
         Zone::Library => ZoneKind::Library,
         Zone::Hand => ZoneKind::Hand,

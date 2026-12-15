@@ -238,7 +238,7 @@ fn words(m: &Modification, key: &str) -> Result<Option<BTreeSet<String>>, String
 }
 
 // CR 613.1c-f, 613.4: the registry also checks that each op belongs to its declared layer.
-fn compile(
+pub(crate) fn compile(
     board: &Board<'_>,
     ctx: &EvalContext,
     text: &TextTokenStream,

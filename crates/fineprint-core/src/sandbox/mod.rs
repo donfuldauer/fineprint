@@ -23,8 +23,7 @@
 //! **Host seam.** The executor works on any [`SandboxHost`]: a component set that can snapshot,
 //! restore, apply one command and settle. [`StateSandboxHost`] is the reference host over the
 //! engine's public components (game state, zones, permanents, memory, events, knowledge, mana
-//! pools). Wiring the executor into the `IRulesEngine` facade, the replay header and the views is
-//! a follow-up (contract change CR-024); this module makes the flag available through
+//! pools). The facade records every decision tick and exposes the sticky flag through
 //! [`SandboxMode::sandboxed`].
 //!
 //! **Not CR procedures.** Sandbox commands are engine-level tooling outside the rules (SRS 2.5:
@@ -450,4 +449,38 @@ impl<S: Clone> SandboxMode<S> {
             spawned,
         })
     }
+}
+
+pub(crate) fn combined(
+    permanent: &crate::permanent::Permanent,
+    defs: &std::collections::BTreeMap<
+        fineprint_base::ids::CardId,
+        fineprint_dsl::card::CardDefinitionDSL,
+    >,
+    query: crate::layouts::LayoutQuery,
+    vocab: &fineprint_dsl::vocab::RulesVocabulary,
+) -> Option<crate::objects::Characteristics> {
+    use crate::layouts::{MeldedPair, MergedComponent, MergedPermanent};
+    let parts = &permanent.components;
+    if permanent.melded {
+        return MeldedPair::new(defs.get(parts.first()?)?, defs.get(parts.get(1)?)?)
+            .ok()?
+            .characteristics(vocab)
+            .ok();
+    }
+    let components = parts
+        .iter()
+        .map(|card| {
+            Some(MergedComponent {
+                def: defs.get(card)?,
+                query,
+                is_token: false,
+                face_up: !permanent.status().face_down,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    MergedPermanent::new(components, true)
+        .ok()?
+        .base_characteristics(vocab)
+        .ok()
 }

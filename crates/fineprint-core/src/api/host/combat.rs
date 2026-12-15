@@ -29,8 +29,8 @@ use crate::events::{CounterTarget, DamageTarget, EventBatch, GameEvent, Step};
 use crate::interp::{EvalContext, resolve_players, select_objects};
 use crate::keywords::{KeywordFacts, KeywordRegistry};
 use crate::layers::{
-    EffectOrigin, Evaluated, PlayerAffected, PostLayerEffects, PostLayerEnvironment, RuleEffect,
-    RuleEntry, RuleSet, build_rule_set, evaluate, literal_of,
+    EffectOrigin, Evaluated, PlayerAffected, PostLayerEnvironment, RuleEffect, RuleEntry, RuleSet,
+    build_rule_set, evaluate, literal_of,
 };
 use crate::permanent::{AttackState as Attacking, AttackTarget};
 use crate::sba::SbaEnvironment;
@@ -124,7 +124,7 @@ impl World {
 
     /// Rebuild from the layer-evaluated board at every declaration and priority window.
     pub(super) fn live_rules(&self) -> Result<RuleSet, Interrupt> {
-        let mut effects = PostLayerEffects::new();
+        let mut effects = self.play.injected_layers.clone();
         let mut registry = None;
         for id in self.permanents.ids() {
             let Some(card) = self.combat_object(id) else {
@@ -322,6 +322,8 @@ impl World {
             return Ok(());
         }
         let id = choices.next_request_id();
+        self.restore_edit(id.get());
+        let options = combat::attack_options(self);
         let answer = ask_declaration(
             choices,
             self.attacking_player(),
@@ -364,6 +366,8 @@ impl World {
         let blocks = if options.blockers.is_empty() {
             Vec::new()
         } else {
+            self.restore_edit(id.get());
+            let options = combat::block_options(self);
             let answer = ask_declaration(
                 choices,
                 self.defending_player(),

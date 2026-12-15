@@ -28,6 +28,8 @@ use fineprint_dsl::mana::ManaCostDSL;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
+    pub(super) injected_layers: crate::layers::PostLayerEffects,
+    pub(super) injected: Vec<crate::triggers::TriggerRegistration>,
     pub(super) suppress_triggers: bool,
     pub(crate) checkpoints: BTreeMap<u64, Arc<World>>,
     pub(crate) resume: Option<Arc<(World, Vec<ChoiceResponse>)>>,
@@ -99,7 +101,16 @@ impl World {
             .object(id)
             .map(|o| o.card)
             .or_else(|| self.lki.get(id).map(|r| r.card()))?;
-        self.defs.get(&card)?.faces.first()
+        let p = self.permanents.get(id);
+        let card = p
+            .and_then(|p| p.components.first().copied())
+            .unwrap_or(card);
+        let faces = &self.defs.get(&card)?.faces;
+        if p.is_some_and(|p| p.transformed || p.melded) {
+            faces.get(1).or_else(|| faces.first())
+        } else {
+            faces.first()
+        }
     }
 
     pub(super) fn check_action(&mut self) -> Result<(), Interrupt> {
