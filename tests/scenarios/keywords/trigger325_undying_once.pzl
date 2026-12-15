@@ -1,0 +1,145 @@
+{
+  "pzlVersion": 1,
+  "title": "Previous counter prevents undying",
+  "requirements": [
+    "REQ-DSL-014",
+    "REQ-LAYER-001",
+    "REQ-TEST-001"
+  ],
+  "cr": [
+    "603.10a",
+    "400.7e",
+    "702.93a"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.trigger325_undying": "f067b70759190712529ac2fe81c86d34241b67467edc18ac3978f5a2b3b2501e",
+      "test.trigger325_large": "6450342b237fb6113d2421379575139e065f6eb05ec21672a18fcde84862b7d5"
+    }
+  },
+  "prngSeed": 115,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "a",
+      "card": "test.trigger325_undying",
+      "owner": "p1",
+      "counters": {
+        "+1/+1": 1
+      }
+    },
+    {
+      "id": "b",
+      "card": "test.trigger325_large",
+      "owner": "p2"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "COMBAT",
+    "step": "DECLARE_ATTACKERS"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "DECLARE_ATTACKERS",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "SUBMIT_ATTACKERS",
+        "attacks": [
+          [
+            "a",
+            {
+              "player": "p2"
+            }
+          ]
+        ]
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "DECLARE_BLOCKERS",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "SUBMIT_BLOCKERS",
+        "blocks": [
+          [
+            "b",
+            [
+              "a"
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "owner": "p1",
+      "contents": [
+        "a"
+      ]
+    },
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [],
+      "order": "any"
+    }
+  ]
+}
