@@ -32,8 +32,8 @@ use crate::events::{GameEvent, Outcome, Phase, Step};
 use crate::format::RULES_BASELINE;
 use crate::knowledge::{HandView, Knowledge, ObjectView, PlayerZonesView, ZonesView};
 use crate::layers::{
-    DEFAULT_LAND_PLAYS, DEFAULT_MAX_HAND_SIZE, Evaluated, LayerModification, MatchContext,
-    ObjectBase, OrderItem, evaluate, evaluate_all, evaluate_with_order, keyword_id, literal_of,
+    DEFAULT_LAND_PLAYS, DEFAULT_MAX_HAND_SIZE, Evaluated, LayerCache, LayerModification,
+    MatchContext, ObjectBase, OrderItem, evaluate, evaluate_with_order, keyword_id, literal_of,
 };
 use crate::layouts::{LayoutQuery, LayoutStatus, base_characteristics};
 use crate::mana::{ManaPool, ManaType};
@@ -51,6 +51,14 @@ struct Board<'a> {
 }
 
 impl ObjectWorld for Board<'_> {
+    fn layer_inputs(&self) -> Option<crate::layers::LayerInputs<'_>> {
+        Some((
+            self.src.zones,
+            self.src.permanents,
+            self.src.events?.markers(),
+        ))
+    }
+
     fn objects(&self) -> Vec<ObjectId> {
         self.src.zones.all_object_ids()
     }
@@ -160,13 +168,15 @@ impl<'a> Builder<'a> {
             let env = GameEnvironment::new(src.game, &board);
             let effects = src.game.effects();
             // REQ-LAYER-001: one layer-major pass; one object at a time if a base is missing.
-            evaluate_all(effects, &env).unwrap_or_else(|_| {
-                src.zones
-                    .all_object_ids()
-                    .into_iter()
-                    .filter_map(|id| evaluate(effects, &env, id).ok().map(|e| (id, e)))
-                    .collect()
-            })
+            LayerCache::new()
+                .evaluate_all(effects, &env)
+                .unwrap_or_else(|_| {
+                    src.zones
+                        .all_object_ids()
+                        .into_iter()
+                        .filter_map(|id| evaluate(effects, &env, id).ok().map(|e| (id, e)))
+                        .collect()
+                })
         };
         Builder {
             src,

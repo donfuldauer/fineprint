@@ -38,10 +38,10 @@
 //! | [`GameState::player_mut`] writes, [`GameState::add_player`], [`GameState::set_turn_order`], [`GameState::set_active_player`], [`GameState::set_priority_player`], [`GameState::set_turn_number`] | [`Invalidation::PlayerValue`] (what an [`ObjectWorld`] may read for selectors and characteristic-defining values) |
 //!
 //! Changes to the [`ObjectWorld`] (zones, control, counters, attachments, status, designations)
-//! are declared by the world's owner with [`Invalidation::ZoneChange`],
+//! are tracked on the live containers exposed through [`ObjectWorld::layer_inputs`] with [`Invalidation::ZoneChange`],
 //! [`Invalidation::ControlChange`], [`Invalidation::CounterChange`],
 //! [`Invalidation::Attachment`], [`Invalidation::Status`] and [`Invalidation::Designation`];
-//! those mutation points live outside the game state (a follow-up unit).
+//! custom worlds that omit the containers must declare these invalidations explicitly.
 //!
 //! [`LayerCache`]: crate::layers::LayerCache
 //! [`Invalidation`]: crate::layers::Invalidation
@@ -74,6 +74,12 @@ use crate::layers::{
 /// be a pure function of the caller's state (REQ-CORE-001). The defaults match
 /// [`LayerEnvironment`]'s.
 pub trait ObjectWorld {
+    /// Live containers whose mutations invalidate cached evaluations. Other environments
+    /// must declare their own invalidations.
+    fn layer_inputs(&self) -> Option<crate::layers::LayerInputs<'_>> {
+        None
+    }
+
     /// Every object to evaluate, ascending [`ObjectId`].
     fn objects(&self) -> Vec<ObjectId>;
 
@@ -222,6 +228,10 @@ impl GameEnvironment<'_> {
 struct SourceEnvironment<'e, 'a>(&'e GameEnvironment<'a>);
 
 impl LayerEnvironment for SourceEnvironment<'_, '_> {
+    fn layer_inputs(&self) -> Option<crate::layers::LayerInputs<'_>> {
+        self.0.layer_inputs()
+    }
+
     fn objects(&self) -> Vec<ObjectId> {
         self.0.objects()
     }
@@ -275,6 +285,10 @@ impl LayerEnvironment for SourceEnvironment<'_, '_> {
 }
 
 impl LayerEnvironment for GameEnvironment<'_> {
+    fn layer_inputs(&self) -> Option<crate::layers::LayerInputs<'_>> {
+        self.world.layer_inputs()
+    }
+
     fn objects(&self) -> Vec<ObjectId> {
         self.world.objects()
     }

@@ -8,8 +8,8 @@
 //!
 //! The cache is an optimisation only: a value it returns is always equal to a fresh
 //! [`evaluate`](super::evaluate) of the same registry and environment, provided the caller
-//! declares every environment change with [`LayerCache::invalidate`]. It is not a rules
-//! procedure and changes no rules behaviour.
+//! declares changes outside the effect registry and live layer inputs with
+//! [`LayerCache::invalidate`]. It is not a rules procedure and changes no rules behaviour.
 //!
 //! **What is cached.** Finished [`Evaluated`] values (characteristics and controller after
 //! layer 7d), one per object, keyed by the cache's current [`StateVersion`] and the
@@ -22,8 +22,10 @@
 //! safely be confined to that object's entry. Changes to the [`ContinuousEffects`] registry are
 //! detected by the cache itself: it keeps a snapshot of the registry it last evaluated against
 //! and invalidates with [`Invalidation::EffectRegistration`] when the registry passed in
-//! differs. Everything else the cache cannot observe through the pure
-//! [`LayerEnvironment`] methods, and the caller declares it with [`LayerCache::invalidate`]
+//! differs. Live containers register their last mutation through copy-on-write stamps.
+//! The next evaluation synchronizes each changed container with [`LayerCache::invalidate`]
+//! before any cache lookup. Multiple changes between reads may coalesce. Other changes
+//! (including player values and timestamp writes) still require [`LayerCache::invalidate`]
 //! (see [`Invalidation`] for the SRS 6.5 inputs each cause covers).
 //!
 //! **Expected evaluation cost.** Let `E` be the number of registered effects, `N` the number
@@ -92,7 +94,10 @@
 //! **Determinism** (REQ-CORE-001). Only `BTreeMap` and `Option`; no floats, clock, I/O, threads,
 //! global state or environment reads. The mode is chosen at compile time with `cfg!`.
 
+use crate::memory::CharacteristicsProvider;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use fineprint_base::encode::{CanonicalEncode, put_bytes, put_len, put_variant};
 use fineprint_base::hash::{Digest, sha256};
@@ -194,14 +199,87 @@ pub struct CacheStats {
     pub hits: u64,
     /// Evaluations computed afresh, failed ones included.
     pub misses: u64,
-    /// Invalidations, declared or detected registry changes.
+    /// Invalidations, declared or detected by the cache.
     pub invalidations: u64,
+}
+
+/// The live inputs tracked by the cache, independent of the effect registry.
+pub type LayerInputs<'a> = (
+    &'a crate::zones::Zones,
+    &'a crate::permanent::Permanents,
+    &'a crate::events::ObjectMarkers,
+);
+
+/// Derived, never hashed or serialized. A cache holds the observed allocation alive.
+/// Copy-on-write thus separates snapshots even when their mutation counts coincide.
+/// Unobserved writes to a uniquely held stamp need no new allocation.
+#[derive(Clone)]
+pub(crate) struct LayerChange(Arc<Invalidation>);
+
+impl Default for LayerChange {
+    fn default() -> Self {
+        Self(Arc::new(Invalidation::ZoneChange))
+    }
+}
+impl LayerChange {
+    pub(crate) fn mark(&mut self, cause: Invalidation) {
+        *Arc::make_mut(&mut self.0) = cause;
+    }
+}
+// Neither value equality nor diagnostic dumps of game state depend on cache history.
+impl PartialEq for LayerChange {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for LayerChange {}
+impl std::fmt::Debug for LayerChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LayerChange")
+    }
+}
+
+/// Reuse the same layer result when a live event reads both controller and characteristics.
+pub(crate) struct CachedProvider<'a> {
+    cache: RefCell<LayerCache>,
+    effects: &'a ContinuousEffects,
+    env: &'a dyn LayerEnvironment,
+}
+impl<'a> CachedProvider<'a> {
+    pub(crate) fn new(effects: &'a ContinuousEffects, env: &'a dyn LayerEnvironment) -> Self {
+        Self {
+            effects,
+            env,
+            cache: RefCell::default(),
+        }
+    }
+    fn evaluated(&self, id: ObjectId) -> Option<Evaluated> {
+        self.cache
+            .borrow_mut()
+            .evaluate(self.effects, self.env, id)
+            .ok()
+    }
+}
+impl CharacteristicsProvider for CachedProvider<'_> {
+    fn characteristics(&self, id: ObjectId) -> Option<Characteristics> {
+        Some(self.evaluated(id)?.characteristics)
+    }
+    fn controller(&self, id: ObjectId) -> Option<fineprint_base::ids::PlayerId> {
+        self.evaluated(id)?.controller
+    }
+    fn counters(&self, id: ObjectId) -> BTreeMap<String, i64> {
+        super::LayeredProvider::new(self.effects, self.env).counters(id)
+    }
+    fn attached_here(&self, id: ObjectId) -> Vec<ObjectId> {
+        self.env.attached_here(id)
+    }
 }
 
 /// A cache of evaluated characteristics keyed by `(StateVersion, ObjectId)` (REQ-LAYER-005,
 /// SRS 6.5). See the module documentation for the invalidation contract and the costs.
 #[derive(Clone, Debug, Default)]
 pub struct LayerCache {
+    observed: Option<[LayerChange; 3]>,
     version: StateVersion,
     entries: BTreeMap<(StateVersion, ObjectId), Evaluated>,
     /// The registry of the last evaluation; `None` before the first.
@@ -265,6 +343,7 @@ impl LayerCache {
         env: &dyn LayerEnvironment,
         id: ObjectId,
     ) -> Result<Evaluated, LayerError> {
+        self.sync_inputs(env);
         self.sync_registry(effects);
         self.lookup_or_evaluate(effects, env, id)
     }
@@ -289,6 +368,7 @@ impl LayerCache {
         effects: &ContinuousEffects,
         env: &dyn LayerEnvironment,
     ) -> Result<BTreeMap<ObjectId, Evaluated>, LayerError> {
+        self.sync_inputs(env);
         self.sync_registry(effects);
         // REQ-CORE-001: ascending ids, never the environment's order, so the first error is the
         // one of the uncached `evaluate_all`.
@@ -320,6 +400,34 @@ impl LayerCache {
             out.insert(id, evaluated);
         }
         Ok(out)
+    }
+
+    // Each changed container reports its last cause. Coalescing writes is safe because
+    // every cause invalidates the whole board. A change of tracking mode also flushes it.
+    fn sync_inputs(&mut self, env: &dyn LayerEnvironment) {
+        let inputs = env
+            .layer_inputs()
+            .map(|(z, p, m)| [&z.layer_change, &p.layer_change, &m.layer_change]);
+        match (&self.observed, inputs) {
+            (Some(old), Some(new)) => {
+                let changed =
+                    std::array::from_fn::<_, 3, _>(|i| !Arc::ptr_eq(&old[i].0, &new[i].0));
+                if !changed.contains(&true) {
+                    return;
+                }
+                for (dirty, stamp) in changed.into_iter().zip(new) {
+                    if dirty {
+                        self.invalidate(*stamp.0);
+                    }
+                }
+            }
+            (None, None) => return,
+            _ if self.snapshot.is_some() => {
+                self.invalidate(Invalidation::ZoneChange);
+            }
+            _ => {}
+        }
+        self.observed = inputs.map(|values| values.map(Clone::clone));
     }
 
     /// Invalidates for a registry that differs from the snapshot and takes a new snapshot.

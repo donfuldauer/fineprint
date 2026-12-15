@@ -48,6 +48,7 @@ use super::types::{ExecutedBatch, Phase, Step};
 /// `CharacteristicsProvider`'s own counters are never consulted.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ObjectMarkers {
+    pub(crate) layer_change: crate::layers::LayerChange,
     counters: Arc<BTreeMap<ObjectId, BTreeMap<String, i64>>>,
     damage: Arc<BTreeMap<ObjectId, i64>>,
     tokens: Arc<BTreeSet<CardId>>,
@@ -58,22 +59,26 @@ pub struct ObjectMarkers {
 impl ObjectMarkers {
     /// CR 707.10: called on creation of a spell copy, using its own stand-in.
     pub fn mark_spell_copy(&mut self, card: CardId) {
+        self.layer_change.mark(crate::layers::Invalidation::Status);
         Arc::make_mut(&mut self.status).insert(card, CopyStatus::Spell);
     }
 
     /// CR 707.12: called on creation of a card copy.
     pub fn mark_card_copy(&mut self, card: CardId) {
+        self.layer_change.mark(crate::layers::Invalidation::Status);
         Arc::make_mut(&mut self.status).insert(card, CopyStatus::Card);
     }
 
     /// CR 723.3c: scope the exception to this residency and prepared permanent.
     pub fn mark_prepared_copy(&mut self, card: CardId, exile: ObjectId, source: ObjectId) {
+        self.layer_change.mark(crate::layers::Invalidation::Status);
         Arc::make_mut(&mut self.status).insert(card, CopyStatus::Prepared { exile, source });
     }
 
     /// CR 707.10f: only a spell copy entering as a permanent on resolution
     /// becomes a token. Other departures still need the copy SBA.
     pub fn resolve_permanent_copy(&mut self, card: CardId) {
+        self.layer_change.mark(crate::layers::Invalidation::Status);
         if self.is_spell_copy(card) {
             self.retire_copy(card);
             self.mark_token(card);
@@ -108,6 +113,7 @@ impl ObjectMarkers {
     }
 
     pub(crate) fn retire_copy(&mut self, card: CardId) {
+        self.layer_change.mark(crate::layers::Invalidation::Status);
         if self.status.contains_key(&card) {
             Arc::make_mut(&mut self.status).remove(&card);
         }
@@ -138,6 +144,7 @@ impl ObjectMarkers {
     /// Removes all damage marked on every permanent, including phased-out permanents (the
     /// cleanup step, CR 514.2).
     pub fn clear_all_damage(&mut self) {
+        self.layer_change.mark(crate::layers::Invalidation::Status);
         // CR 514.2
         if !self.damage.is_empty() {
             self.damage = Arc::new(BTreeMap::new());
@@ -159,6 +166,8 @@ impl ObjectMarkers {
 
     /// Sets the count of `kind` on `id`; 0 or less removes the entry.
     pub(super) fn set_counter(&mut self, id: ObjectId, kind: &str, amount: i64) {
+        self.layer_change
+            .mark(crate::layers::Invalidation::CounterChange);
         let counters = Arc::make_mut(&mut self.counters);
         let entry = counters.entry(id).or_default();
         if amount <= 0 {
@@ -173,22 +182,27 @@ impl ObjectMarkers {
 
     /// Sets the damage marked on `id` (at least 1).
     pub(crate) fn set_damage(&mut self, id: ObjectId, amount: i64) {
+        self.layer_change.mark(crate::layers::Invalidation::Status);
         Arc::make_mut(&mut self.damage).insert(id, amount);
     }
 
     /// Marks `card` as a token.
     pub(crate) fn mark_token(&mut self, card: CardId) {
+        self.layer_change.mark(crate::layers::Invalidation::Status);
         Arc::make_mut(&mut self.tokens).insert(card);
     }
 
     /// Records that `id` is a copy of `copied`.
     pub(super) fn set_copy(&mut self, id: ObjectId, copied: ObjectId) {
+        self.layer_change.mark(crate::layers::Invalidation::Status);
         Arc::make_mut(&mut self.copies).insert(id, copied);
     }
 
     /// Forgets every marker of `id`: it changed zones (CR 122.2, CR 400.7). Token marks are
     /// per card and stay.
     pub(super) fn forget(&mut self, id: ObjectId) {
+        self.layer_change
+            .mark(crate::layers::Invalidation::ZoneChange);
         if self.counters.contains_key(&id) {
             Arc::make_mut(&mut self.counters).remove(&id);
         }
