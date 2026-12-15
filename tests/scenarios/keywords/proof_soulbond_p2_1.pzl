@@ -1,6 +1,6 @@
 {
   "pzlVersion": 1,
-  "title": "Pair with the existing creature on entry (p2)",
+  "title": "Select the second of two eligible Soulbond partners on entry (p2)",
   "requirements": [
     "REQ-TEST-001",
     "REQ-CAST-001",
@@ -47,6 +47,11 @@
     {
       "id": "land0",
       "card": "test.basic_forest_control",
+      "owner": "p2"
+    },
+    {
+      "id": "unselected",
+      "card": "test.vanilla_colorless_2_2",
       "owner": "p2"
     },
     {
@@ -163,6 +168,7 @@
       "zone": "battlefield",
       "contents": [
         "land0",
+        "unselected",
         "partner",
         "spell"
       ],
@@ -183,13 +189,19 @@
       "kind": "designation",
       "target": "partner",
       "key": "PAIRED",
-      "equals": "2:5"
+      "equals": "2:6"
     },
     {
       "kind": "designation",
       "target": "spell",
       "key": "PAIRED",
-      "equals": "2:3"
+      "equals": "2:4"
+    },
+    {
+      "kind": "designation",
+      "target": "unselected",
+      "key": "PAIRED",
+      "equals": null
     }
   ]
 }
