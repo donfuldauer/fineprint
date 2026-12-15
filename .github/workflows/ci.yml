@@ -700,7 +700,7 @@ jobs:
           cargo run --release --locked -p xtask -- golden check --cards target/golden/cards target/golden/*.fpreplay
           cargo run --release --locked -p xtask -- golden check --cards target/golden/matrix/cards target/golden/matrix
           cargo build --release --locked -p fineprint-ffi
-          cmake -S tests/golden -B target/golden-driver -DFP_LIB_DIR:PATH=target/release
+          cmake -S tests/golden -B target/golden-driver -DFP_LIB_DIR=target/release
           cmake --build target/golden-driver --config Release
           dotnet build tests/golden/Golden.csproj -c Release -o target/golden-dotnet
           caller=target/golden-driver/check-golden
