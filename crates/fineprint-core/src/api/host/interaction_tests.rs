@@ -927,6 +927,66 @@ fn req_api_002_announced_damage_is_not_redistributed() {
     });
 }
 
+/// REQ-API-002, REQ-DSL-010. CR 601.2d, 608.2b.
+/// Losing a recipient never reallocates its share or asks for a second split.
+#[test]
+fn req_api_002_overlapping_divisions_keep_independent_shares() {
+    use crate::casting::{CastKind, CastRequest, CastState, Proposal};
+    use crate::choice::ChoiceTarget;
+    let (mut w, first) = world(3, 1);
+    own_turn(&mut w);
+    let object = GameStartHost::hand(&w, P1)[0];
+    let face = face_mut(&mut w, object);
+    face.card_types = vec!["Instant".into()];
+    face.abilities.push(serde_json::from_value(json!({
+        "kind":"SPELL","abilityId":"divide","targets":[{"slot":0,"min":1,"max":2,"selector":{"zones":["BATTLEFIELD"]}},{"slot":1,"min":1,"max":1,"selector":{"zones":["BATTLEFIELD"]}}],
+        "effect":[{"op":"DEAL_DAMAGE","source":{"ref":"SELF"},"recipients":{"ref":"TARGET","slot":0},"divided":true,"amount":{"LITERAL":3}},{"op":"DEAL_DAMAGE","source":{"ref":"SELF"},"recipients":{"ref":"TARGET","slot":1},"divided":true,"amount":{"LITERAL":4}}]
+    })).unwrap());
+    with_choices(w, |w, c| {
+        w.instruction(
+            c,
+            &environment::context(P1, first),
+            &Instruction::CreatePredefinedToken {
+                kind: "d".into(),
+                count: None,
+            },
+        )
+        .unwrap();
+        let second = w
+            .permanents
+            .ids()
+            .into_iter()
+            .find(|&t| t != first)
+            .unwrap();
+        let req = CastRequest {
+            caster: P1,
+            object,
+            kind: CastKind::Spell {
+                face_index: 0,
+                cast_mode: "NORMAL".into(),
+            },
+        };
+        let targets = [first, second].map(ChoiceTarget::Object);
+        let proposal = Proposal {
+            targets: vec![targets.to_vec(), vec![targets[0]]],
+            division: Some(vec![(targets[0], 1), (targets[1], 2), (targets[0], 4)]),
+            ..Default::default()
+        };
+        assert!(w.spell_supported(P1, object, w.face(object).unwrap()));
+        assert_eq!(
+            w.division_groups(&req, &proposal),
+            vec![(Some(0), 3), (Some(1), 4)]
+        );
+        let id = w.put_on_stack(&req);
+        w.finish_entry(&req, id, &proposal).unwrap();
+        w.permanents.set_phased_out(second, true).unwrap();
+        w.resolve_top(c).unwrap();
+        assert_eq!(w.events.markers().damage(first), 5);
+        assert_eq!(w.events.markers().damage(second), 0);
+        assert!(w.stack_is_empty());
+    });
+}
+
 /// REQ-API-002, REQ-DSL-010. CR 118.12a, 701.6a. Both payment
 /// choices are real even with a payable nonmana cost.
 #[test]
@@ -1066,5 +1126,51 @@ fn req_layer_001_token_copy_face_down_profile() {
         assert!(view.characteristics.mana_cost.is_none());
         assert!(view.characteristics.abilities.is_empty());
         assert_eq!((view.power, view.toughness), (Some(2), Some(2)));
+    });
+}
+
+/// REQ-DSL-010. Replacing an existing link with an empty creation clears it.
+#[test]
+fn req_dsl_010_link_created_tokens() {
+    let (w, id) = world(3, 0);
+    with_choices(w, |w, c| {
+        let mut ctx = environment::context(P1, id);
+        let mut create = Instruction::CreateToken {
+            token: fineprint_dsl::effect::TokenSource::Inline(
+                [("cardTypes".into(), json!(["Artifact"]))].into(),
+            ),
+            count: ValueExpressionAST::Literal(2),
+            modifiers: Some([("rememberAs".into(), json!("made"))].into()),
+            controller: None,
+        };
+        w.instruction(c, &ctx, &create).unwrap();
+        w.install_links(&mut ctx);
+        let made: Vec<_> = w
+            .permanents
+            .ids()
+            .into_iter()
+            .filter(|&o| o != id)
+            .map(Referent::Object)
+            .collect();
+        assert_eq!(made.len(), 2);
+        assert_eq!(ctx.linked["made"], made);
+        if let Instruction::CreateToken { count, .. } = &mut create {
+            *count = ValueExpressionAST::Literal(0);
+        }
+        w.instruction(c, &ctx, &create).unwrap();
+        w.install_links(&mut ctx);
+        assert!(ctx.linked["made"].is_empty());
+        w.instruction(
+            c,
+            &ctx,
+            &Instruction::CreateCopyToken {
+                of: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
+                except: Some([("rememberAs".into(), json!("made"))].into()),
+            },
+        )
+        .unwrap();
+        w.install_links(&mut ctx);
+        assert_eq!(ctx.linked["made"].len(), 1);
+        assert!(!made.contains(&ctx.linked["made"][0]));
     });
 }
