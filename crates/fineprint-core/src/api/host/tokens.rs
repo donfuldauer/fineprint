@@ -63,7 +63,6 @@ impl World {
 
 fn token_abilities(i: usize, text: &str) -> Vec<AbilityAST> {
     use fineprint_dsl::ability::{ActivatedAbilityAST, CostAST};
-    use fineprint_dsl::expr::{PlayerSelectorAST, ReferenceAST};
     use fineprint_dsl::mana::ManaCostDSL;
     let base = AbilityBase::new(format!("token{i}"));
     let player = PlayerSelectorAST::Ref(ReferenceAST::Controller);
@@ -98,6 +97,7 @@ fn token_abilities(i: usize, text: &str) -> Vec<AbilityAST> {
         let symbols: &[&str] = match effect {
             "Add one mana of any color." => &["W", "U", "B", "R", "G"],
             "Add {R} or {G}." => &["R", "G"],
+            "Add {C}. This mana can’t be spent to cast a nonartifact spell." => &["C"],
             _ => &[],
         };
         if let Some(cost) = &cost
@@ -113,6 +113,11 @@ fn token_abilities(i: usize, text: &str) -> Vec<AbilityAST> {
                     native
                         .params
                         .insert("mana".into(), format!("{{{symbol}}}").into());
+                    if *symbol == "C" {
+                        native
+                            .params
+                            .insert("exceptNonartifactSpells".into(), true.into());
+                    }
                     AbilityAST::Activated(ActivatedAbilityAST {
                         base,
                         cost: cost.clone(),
@@ -127,26 +132,19 @@ fn token_abilities(i: usize, text: &str) -> Vec<AbilityAST> {
                 })
                 .collect();
         }
-        let effect = match effect {
-            "Transform this token." => Some(Instruction::Transform { objects: this }),
-            "Draw a card." => Some(Instruction::Draw { player, count: one }),
-            "You gain 3 life." => Some(Instruction::GainLife {
-                player,
-                amount: ValueExpressionAST::Literal(3),
-            }),
-            _ => None,
-        };
-        if let (Some(cost), Some(effect)) = (cost, effect) {
+        if let Some(cost) = cost
+            && let Some((timing, targets, effect)) = token_effect(effect, player, this, one)
+        {
             return vec![AbilityAST::Activated(ActivatedAbilityAST {
                 base,
                 cost,
-                timing: None,
+                timing,
                 limits: None,
                 activate_only_if: None,
                 is_loyalty: None,
-                targets: None,
+                targets,
                 modes: None,
-                effect: vec![effect],
+                effect,
             })];
         }
     }
@@ -154,6 +152,76 @@ fn token_abilities(i: usize, text: &str) -> Vec<AbilityAST> {
         base,
         text.to_ascii_uppercase().replace(' ', "_"),
     ))]
+}
+
+use fineprint_dsl::ability::{ActivationTiming, TargetSlotAST};
+use fineprint_dsl::expr::{PlayerSelectorAST, PredicateAST, ReferenceAST, SelectorFilter, Zone};
+
+type TokenEffect = (
+    Option<ActivationTiming>,
+    Option<Vec<TargetSlotAST>>,
+    Vec<Instruction>,
+);
+
+fn token_effect(
+    text: &str,
+    player: PlayerSelectorAST,
+    this: ObjectSelectorAST,
+    one: ValueExpressionAST,
+) -> Option<TokenEffect> {
+    let (text, timing) = text
+        .strip_suffix(" Activate only as a sorcery.")
+        .map_or((text, None), |t| (t, Some(ActivationTiming::Sorcery)));
+    let mut targets = None;
+    let effect = match text {
+        "Transform this token." => vec![Instruction::Transform { objects: this }],
+        "Draw a card." => vec![Instruction::Draw { player, count: one }],
+        "You gain 3 life." => vec![Instruction::GainLife {
+            player,
+            amount: ValueExpressionAST::Literal(3),
+        }],
+        "Scry 1, then draw a card." => {
+            let mut k = KeywordInstanceAST::new(AbilityBase::new("look"), "SCRY");
+            k.params = Some([("n".into(), 1.into())].into());
+            let mut steps = crate::keywords::expand_action(&k).ok()?;
+            steps.push(Instruction::Draw { player, count: one });
+            steps
+        }
+        "Target creature you control explores." | "Put a +1/+1 counter on target creature." => {
+            let explore = text.starts_with("Target");
+            let pred = if explore {
+                PredicateAST::And(vec![
+                    PredicateAST::IsCreature,
+                    PredicateAST::ControlledBy { player },
+                ])
+            } else {
+                PredicateAST::IsCreature
+            };
+            targets = Some(vec![TargetSlotAST {
+                slot: 0,
+                min: 1,
+                max: 1,
+                selector: ObjectSelectorAST::Filter(SelectorFilter {
+                    zones: Some(vec![Zone::Battlefield]),
+                    count: None,
+                    ordering: None,
+                    predicate: Some(Box::new(pred)),
+                }),
+            }]);
+            let objects = ObjectSelectorAST::Ref(ReferenceAST::Target { slot: 0 });
+            vec![if explore {
+                Instruction::Explore { objects }
+            } else {
+                Instruction::PutCounters {
+                    objects,
+                    kind: "+1/+1".into(),
+                    count: one,
+                }
+            }]
+        }
+        _ => return None,
+    };
+    Some((timing, targets, effect))
 }
 
 fn inline(f: &TokenFaceSpec) -> CardFaceDSL {
