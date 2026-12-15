@@ -59,7 +59,20 @@ impl SpellTrial {
             game_over: None,
         };
         world.prepare_trial(control, face_index)?;
-        let mut session = ChoiceSession::start(world, resolve_top).map_err(|e| e.to_string())?;
+        // Each choice replay needs its own turn plan, just as in live resolution.
+        let mut session = ChoiceSession::start(world, |world, choices| {
+            let active = world
+                .game
+                .turn()
+                .active_player()
+                .ok_or_else(|| failure("missing trial active player".into()))?;
+            let mut plan = TurnScheduler::new(active);
+            plan.next_turn(world.game.turn_order(), &|_| true, false)
+                .ok_or_else(|| failure("missing trial turn".into()))?;
+            choices.plan = Some(plan);
+            resolve_top(world, choices)
+        })
+        .map_err(|e| e.to_string())?;
         for _ in 0..64 {
             let Some(request) = session.pending() else {
                 break;

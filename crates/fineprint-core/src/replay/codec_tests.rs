@@ -717,6 +717,14 @@ fn req_dsl_015_native_invocation_replay() {
             .rejected
             .is_empty()
     );
+    assert_eq!(
+        engine
+            .engine()
+            .card_definition(&cards[0].card_def_id)
+            .unwrap()
+            .support_status,
+        fineprint_dsl::card::SupportStatus::AutoParsed
+    );
     let mut conf = config(TimeoutPolicy::AutoPass);
     conf.format.allow_engine_undo = true;
     let id = engine.create_match(conf, 37).unwrap();
@@ -813,7 +821,7 @@ fn req_ing_013_native_share() {
         );
         let detail = report.native_usage.unwrap();
         assert_eq!(detail.definitions_scanned, n as u64);
-        assert_eq!(detail.by_key["test.add_mana@1"], 1);
+        assert_eq!(detail.by_key["native.mana.add@1"], 1);
         assert_eq!(report.native_cards, 1);
         assert_eq!(detail.meets_target, n > 200);
     }
