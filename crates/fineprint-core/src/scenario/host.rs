@@ -65,7 +65,7 @@ use crate::events::{
     Phase, Step, ZoneChangeCause,
 };
 use crate::layers::{
-    ContinuousEffects, LayerEnvironment, LayeredProvider, MatchContext, ObjectBase, StampReason,
+    CachedProvider, ContinuousEffects, LayerEnvironment, MatchContext, ObjectBase, StampReason,
     evaluate,
 };
 use crate::layouts::{LayoutQuery, LayoutStatus, base_characteristics};
@@ -156,6 +156,10 @@ impl<'a> Board<'a> {
 }
 
 impl ObjectWorld for Board<'_> {
+    fn layer_inputs(&self) -> Option<crate::layers::LayerInputs<'_>> {
+        Some((self.zones, self.permanents, self.events.markers()))
+    }
+
     fn objects(&self) -> Vec<ObjectId> {
         self.zones.all_object_ids()
     }
@@ -266,7 +270,7 @@ impl World {
         let snap = self.clone();
         let board = Board::of(&snap);
         let env = GameEnvironment::new(&snap.game, &board);
-        let provider = LayeredProvider::new(snap.game.effects(), &env);
+        let provider = CachedProvider::new(snap.game.effects(), &env);
         let mut ctx = EventContext {
             game: &mut self.game,
             zones: &mut self.zones,
@@ -623,7 +627,7 @@ impl HeartbeatHost for World {
         let snap = self.clone();
         let board = Board::of(&snap);
         let env = GameEnvironment::new(&snap.game, &board);
-        let provider = LayeredProvider::new(snap.game.effects(), &env);
+        let provider = CachedProvider::new(snap.game.effects(), &env);
         let registry = SbaRegistry::standard();
         let effects = snap.game.effects().clone();
         let defs = Arc::clone(&self.defs);

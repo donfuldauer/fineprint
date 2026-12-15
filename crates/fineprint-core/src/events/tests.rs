@@ -25,6 +25,7 @@ use crate::zones::{MoveRequest, Moved, Position, ZoneError, ZoneId, ZoneKind, Zo
 // Simultaneous graveyard entry ordered by the owner (#208 FP-154, CR 404.3).
 mod graveyard_order;
 // LKI with layer-evaluated characteristics (#184 FP-145, CR 608.2h).
+mod layer_cache;
 mod lki_layers;
 // The state-based destruction cause (#209 FP-155, CR 701.8b, CR 122.1c).
 mod state_based_destroy;

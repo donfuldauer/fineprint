@@ -117,6 +117,12 @@ pub struct MatchContext<'a> {
 /// The game as the layer system reads it; supplied by the caller. Every method must be a pure
 /// function of the caller's state (REQ-CORE-001).
 pub trait LayerEnvironment {
+    /// Live containers whose mutations invalidate cached evaluations. Other environments
+    /// must declare their own invalidations.
+    fn layer_inputs(&self) -> Option<crate::layers::LayerInputs<'_>> {
+        None
+    }
+
     /// Every object to evaluate, ascending [`ObjectId`].
     fn objects(&self) -> Vec<ObjectId>;
 

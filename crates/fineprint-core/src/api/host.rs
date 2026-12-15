@@ -52,7 +52,8 @@ use crate::events::{
 };
 use crate::format::{FirstTurnDrawRule, FormatConfig};
 use crate::layers::{
-    ContinuousEffects, LayerEnvironment, LayeredProvider, MatchContext, ObjectBase,
+    CachedProvider as LayeredProvider, ContinuousEffects, LayerEnvironment, MatchContext,
+    ObjectBase,
 };
 use crate::layouts::{LayoutQuery, LayoutStatus, base_characteristics};
 use crate::memory::{LkiStore, MemoryTable};
@@ -176,6 +177,10 @@ pub(crate) fn modal_query(
 }
 
 impl ObjectWorld for Board<'_> {
+    fn layer_inputs(&self) -> Option<crate::layers::LayerInputs<'_>> {
+        Some((self.zones, self.permanents, self.events.markers()))
+    }
+
     fn objects(&self) -> Vec<ObjectId> {
         self.zones.all_object_ids()
     }

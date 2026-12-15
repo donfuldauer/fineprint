@@ -89,10 +89,17 @@ impl ObjectWorld for World {
 
     fn matches(&self, selector: &ObjectSelectorAST, ctx: &MatchContext<'_>) -> bool {
         match selector {
-            ObjectSelectorAST::Filter(f) => f
-                .predicate
-                .as_ref()
-                .is_some_and(|q| holds(q, ctx.candidate_view)),
+            ObjectSelectorAST::Filter(f) => {
+                f.predicate.as_ref().is_some_and(|q| match q.as_ref() {
+                    PredicateAST::And(parts) => parts.iter().all(|part| match part {
+                        PredicateAST::ControlledBy { .. } => {
+                            ctx.candidate_view.controller == Some(ctx.effect_controller)
+                        }
+                        q => holds(q, ctx.candidate_view),
+                    }),
+                    _ => holds(q, ctx.candidate_view),
+                })
+            }
             ObjectSelectorAST::Ref(_) => false,
         }
     }
@@ -672,4 +679,65 @@ fn d7_cache_with_documented_invalidations_equals_full_recompute() {
     s.stamp_resolved_effect().unwrap();
     s.prng_mut().next_u64();
     same_as_full(&mut cache, &s, &world);
+}
+
+// REQ-LAYER-001: the same COUNT sees a stolen creature and then an animated object.
+#[test]
+fn req_layer_001_live_cda_count_uses_evaluated_control_and_types() {
+    use fineprint_dsl::expr::{PlayerSelectorAST, ReferenceAST};
+    let mut source = creature(vec![]);
+    source.power = Some(ValueExpressionAST::Count(Box::new(selector(
+        PredicateAST::And(vec![
+            PredicateAST::IsCreature,
+            PredicateAST::ControlledBy {
+                player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
+            },
+        ]),
+    ))));
+    let mut artifact = creature(vec![]);
+    artifact.card_types = ["Artifact".to_owned()].into();
+    let world = World::default()
+        .with(o(1), source)
+        .with(o(2), creature(vec![]))
+        .with(o(3), artifact);
+    let mut game = GameState::new(1, 2, 20).unwrap();
+    let mut cache = LayerCache::new();
+    let mut check = |s: &GameState, expected| {
+        let env = GameEnvironment::new(s, &world);
+        let cached = cache.evaluate_all(s.effects(), &env).unwrap();
+        assert_eq!(cached, evaluate_all(s.effects(), &env).unwrap());
+        assert_eq!(
+            cached[&o(1)].characteristics.power,
+            Some(ValueExpressionAST::Literal(expected))
+        );
+    };
+    check(&game, 2);
+    let ts = game.stamp_resolved_effect().unwrap();
+    game.register_effect(
+        resolved_effect(
+            ts,
+            Layer::L2,
+            only(&[2]),
+            LayerModification::SetController(p(2)),
+        ),
+        None,
+    )
+    .unwrap();
+    check(&game, 1);
+    let ts = game.stamp_resolved_effect().unwrap();
+    game.register_effect(
+        resolved_effect(
+            ts,
+            Layer::L4,
+            only(&[3]),
+            LayerModification::AddTypes {
+                supertypes: Default::default(),
+                card_types: ["Creature".to_owned()].into(),
+                subtypes: Default::default(),
+            },
+        ),
+        None,
+    )
+    .unwrap();
+    check(&game, 2);
 }

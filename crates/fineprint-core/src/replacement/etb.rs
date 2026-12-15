@@ -571,6 +571,15 @@ impl LayerEnvironment for Projected<'_> {
         self.inner.eval_value(expr, object)
     }
 
+    fn eval_value_with_view(
+        &self,
+        expr: &ValueExpressionAST,
+        object: ObjectId,
+        view: &crate::layers::EvaluatedView<'_>,
+    ) -> Option<i64> {
+        self.inner.eval_value_with_view(expr, object, view)
+    }
+
     fn generating_ability_exists(
         &self,
         effect: EffectId,

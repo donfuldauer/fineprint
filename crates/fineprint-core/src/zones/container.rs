@@ -55,6 +55,7 @@ struct PlayerZones {
 /// abilities in a later stack/ability unit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Zones {
+    pub(crate) layer_change: crate::layers::LayerChange,
     config: ZonesConfig,
     players: Arc<BTreeMap<PlayerId, PlayerZones>>,
     /// Unordered; ascending ObjectId.
@@ -107,6 +108,7 @@ impl Zones {
             .map(|&p| (p, PlayerZones::default()))
             .collect();
         Zones {
+            layer_change: Default::default(),
             config,
             players: Arc::new(players),
             battlefield: Arc::default(),
@@ -169,6 +171,8 @@ impl Zones {
 
     /// Removes `id` from the container of `zone` (not from the record index).
     fn detach(&mut self, id: ObjectId, zone: ZoneId) {
+        self.layer_change
+            .mark(crate::layers::Invalidation::ZoneChange);
         match zone {
             ZoneId::Library(p) | ZoneId::Hand(p) | ZoneId::Graveyard(p) => {
                 let players = Arc::make_mut(&mut self.players);
@@ -199,6 +203,8 @@ impl Zones {
 
     /// Puts `id` into the container of `zone` at `position` (ordered zones only).
     fn attach(&mut self, id: ObjectId, zone: ZoneId, position: Position) {
+        self.layer_change
+            .mark(crate::layers::Invalidation::ZoneChange);
         match zone {
             ZoneId::Library(p) | ZoneId::Hand(p) | ZoneId::Graveyard(p) => {
                 let players = Arc::make_mut(&mut self.players);
@@ -452,6 +458,8 @@ impl Zones {
     }
 
     fn insert_outside(&mut self, owner: PlayerId, pool: OutsidePool, card: CardId) {
+        self.layer_change
+            .mark(crate::layers::Invalidation::ZoneChange);
         let players = Arc::make_mut(&mut self.players);
         if let Some(pz) = players.get_mut(&owner) {
             Arc::make_mut(&mut pz.outside)
@@ -559,6 +567,8 @@ impl Zones {
         self.require_player(controller)?;
         if let Some(r) = Arc::make_mut(&mut self.objects).get_mut(&id) {
             r.controller = controller;
+            self.layer_change
+                .mark(crate::layers::Invalidation::ControlChange);
         }
         Ok(())
     }
@@ -595,6 +605,8 @@ impl Zones {
         let players = Arc::make_mut(&mut self.players);
         if let Some(pz) = players.get_mut(&player) {
             pz.graveyard = Arc::new(new_top_first);
+            self.layer_change
+                .mark(crate::layers::Invalidation::ZoneChange);
         }
         Ok(())
     }

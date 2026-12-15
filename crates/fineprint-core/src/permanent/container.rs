@@ -25,6 +25,7 @@ use crate::state::DesignationValue;
 /// REQ-API-004).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Permanents {
+    pub(crate) layer_change: crate::layers::LayerChange,
     pub(super) permanents: BTreeMap<ObjectId, Permanent>,
     // Not a field of Permanent: removing the attacker must not erase this association.
     defenders: BTreeMap<ObjectId, PlayerId>,
@@ -38,9 +39,12 @@ impl Permanents {
     }
 
     pub(crate) fn get_mut(&mut self, id: ObjectId) -> Result<&mut Permanent, PermanentError> {
-        self.permanents
+        let p = self
+            .permanents
             .get_mut(&id)
-            .ok_or(PermanentError::UnknownObject(id))
+            .ok_or(PermanentError::UnknownObject(id))?;
+        self.layer_change.mark(crate::layers::Invalidation::Status);
+        Ok(p)
     }
 
     /// Records that object `id` entered the battlefield under `controller`'s control on turn
@@ -61,6 +65,8 @@ impl Permanents {
         }
         // Even a reconstructed battlefield reusing a departed id starts fresh.
         self.defenders.remove(&id);
+        self.layer_change
+            .mark(crate::layers::Invalidation::ZoneChange);
         // CR 110.1, CR 110.2, CR 110.5b: a new permanent with default status.
         self.permanents
             .insert(id, Permanent::new(id, controller, turn));
@@ -92,6 +98,8 @@ impl Permanents {
             other.combat.blocking.remove(&id);
         }
         self.redirect_attackers_of(id);
+        self.layer_change
+            .mark(crate::layers::Invalidation::ZoneChange);
         Ok(removed)
     }
 
@@ -208,6 +216,8 @@ impl Permanents {
         value: DesignationValue,
     ) -> Result<(), PermanentError> {
         self.get_mut(id)?.designations.insert(key.to_owned(), value);
+        self.layer_change
+            .mark(crate::layers::Invalidation::Designation);
         Ok(())
     }
 
@@ -221,7 +231,10 @@ impl Permanents {
         id: ObjectId,
         key: &str,
     ) -> Result<Option<DesignationValue>, PermanentError> {
-        Ok(self.get_mut(id)?.designations.remove(key))
+        let old = self.get_mut(id)?.designations.remove(key);
+        self.layer_change
+            .mark(crate::layers::Invalidation::Designation);
+        Ok(old)
     }
 
     /// Gives control of permanent `id` to `new_controller` on turn `turn` (CR 613.1b, the
@@ -248,7 +261,10 @@ impl Permanents {
         permanent.controller = new_controller;
         permanent.controlled_since = turn;
         // CR 506.4: a permanent whose controller changes is removed from combat.
-        self.remove_from_combat(id)
+        self.remove_from_combat(id)?;
+        self.layer_change
+            .mark(crate::layers::Invalidation::ControlChange);
+        Ok(())
     }
 
     /// Attaches permanent `id` to `target`, replacing any previous link; attaching to the
@@ -284,6 +300,8 @@ impl Permanents {
         // CR 701.3b: attaching to the current target is no change; the assignment is then
         // idempotent.
         self.get_mut(id)?.attached_to = Some(target);
+        self.layer_change
+            .mark(crate::layers::Invalidation::Attachment);
         Ok(())
     }
 
@@ -310,7 +328,10 @@ impl Permanents {
     ///
     /// [`PermanentError::UnknownObject`] if `id` is not held.
     pub fn detach(&mut self, id: ObjectId) -> Result<Option<AttachTarget>, PermanentError> {
-        Ok(self.get_mut(id)?.attached_to.take())
+        let old = self.get_mut(id)?.attached_to.take();
+        self.layer_change
+            .mark(crate::layers::Invalidation::Attachment);
+        Ok(old)
     }
 
     /// What permanent `id` is attached to; `None` if it is unattached or not held.
@@ -443,6 +464,7 @@ impl Permanents {
         let retained = self.defenders.remove(&id);
         if let Some(permanent) = self.permanents.get_mut(&id) {
             permanent.combat = CombatState::default();
+            self.layer_change.mark(crate::layers::Invalidation::Status);
         } else if retained.is_none() {
             return Err(PermanentError::UnknownObject(id));
         }
@@ -453,6 +475,7 @@ impl Permanents {
     /// CR 509.1g).
     pub fn clear_all_combat(&mut self) {
         self.defenders.clear();
+        self.layer_change.mark(crate::layers::Invalidation::Status);
         for permanent in self.permanents.values_mut() {
             permanent.combat = CombatState::default();
         }
