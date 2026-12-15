@@ -84,6 +84,41 @@ test("REQ-NFR-003 · every advertised format offers each seat its own private ac
       }
     }
     expect(seen.size).toEqual(n);
+    // Only click the table's controls, including every private handoff. The same
+    // seeded deal gives both seats a land in each of the demo's supported formats.
+    const controllers = await page.evaluate((n) => {
+      for (let step = 0; step < 64; step++) {
+        const next = document.querySelector(".handoff button.primary");
+        if (next) {
+          if (document.querySelector(".hand,.card,.decision,dialog"))
+            throw new Error("Private view survived the handoff");
+          next.click();
+        }
+        const viewer = document.querySelector("main").dataset.viewer;
+        const [hand, extra] = document.querySelectorAll(".hand");
+        if (!hand || extra || hand.dataset.hand !== viewer)
+          throw new Error("Expected only the active player's hand");
+        const controllers = Array.from(document.querySelectorAll(".side"))
+          .filter((side) =>
+            [...side.querySelectorAll(":scope > .cards .card small")].some(
+              (text) => /\bLand\b/.test(text.textContent),
+            ),
+          )
+          .map((side) => side.dataset.seat);
+        if (controllers.length === n) return controllers;
+        const actions = document.querySelectorAll(".decision button");
+        const land = [...actions].find((b) => /^Play /.test(b.textContent));
+        const pass = document.querySelector(".decision button.primary");
+        if (!land && !pass) throw new Error("Expected a playable action");
+        (land ?? pass).click();
+        const error = document.querySelector(".error:not(:empty)");
+        if (error) throw new Error(error.textContent);
+      }
+      throw new Error(
+        "Not all seats played a land within the opening decision budget",
+      );
+    }, n);
+    expect(new Set(controllers), format).toEqual(seen);
     await page.reload();
     await expect(page.locator("main.lobby")).toBeVisible();
   }
