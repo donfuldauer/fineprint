@@ -187,8 +187,13 @@ fn resolve_slots(
                 .source
                 .and_then(|id| env.memory(id))
                 .and_then(|m| m.choice(key));
-            match remembered {
-                Some(ChoiceValue::Player(p)) => push_player(env, &mut out, *p),
+            match (remembered, ctx.linked.get(key)) {
+                (Some(ChoiceValue::Player(p)), _) => push_player(env, &mut out, *p),
+                (_, Some(list)) if !list.is_empty() => {
+                    for referent in list {
+                        push_referent(env, &mut out, *referent);
+                    }
+                }
                 _ => unresolved(&mut out),
             }
         }

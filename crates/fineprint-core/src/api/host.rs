@@ -35,6 +35,8 @@ pub(crate) use layouts::room_base;
 mod control_host;
 mod environment;
 mod flow;
+#[cfg(test)]
+mod flow_tests;
 mod instructions;
 mod payments;
 mod play;
