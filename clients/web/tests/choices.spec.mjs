@@ -250,17 +250,23 @@ test("REQ-NFR-003 · companion selection uses private labels only for its seat",
   }
 });
 
-async function showChoice(page, request) {
-  await page.evaluate((request) => {
+async function showChoice(page, request, { authorized, canMulligan = false } = {}) {
+  await page.evaluate(({ request, authorized, canMulligan }) => {
     window.answer = null;
+    window.authorized = authorized;
+    window.checkedAnswer = null;
+    const legal = authorized === undefined ? undefined : (answer) => {
+      window.checkedAnswer = answer;
+      return window.authorized;
+    };
     const view = {
       zones: { battlefield: [], stack: [], command: [], exile: [], hands: {}, graveyards: {} },
     };
     document.body.replaceChildren(Controls.decision(
       { chooser: 2, min: 1, max: 1, reason: { source: null }, ...request },
-      view, (value) => { window.answer = value; },
+      view, (value) => { window.answer = value; }, undefined, undefined, legal, canMulligan,
     ));
-  }, request);
+  }, { request, authorized, canMulligan });
 }
 
 // REQ-LOOP-001, REQ-NET-003, CR 733.2b.
@@ -293,12 +299,12 @@ test("shortcut endpoints keep their absolute indices", async ({ page }) => {
 // REQ-NET-003, REQ-TEST-001, CR 702.194a.
 test("Teamwork checks signed combined power before sending", async ({ page }) => {
   await page.addScriptTag({ path: "target/control/choices.js" });
-  const show = (minimum, powers) => showChoice(page, {
+  const show = (minimum, powers, authorized) => showChoice(page, {
     choiceType: "SELECT_OBJECTS_FROM_ZONE",
     min: 1, max: 3, payload: { candidates: [21, 22, 23] },
     options: { validator: { rule: { totalPower: { minimum, powers } } } },
-  });
-  await show(3, [[21, 3], [22, -1], [23, 1]]);
+  }, { authorized });
+  await show(3, [[21, 3], [22, -1], [23, 1]], false);
   await expect(page.locator(".hint")).toContainText("total power at least 3");
   const select = page.getByRole("button", { name: "Select", exact: true });
   await page.getByText("Card #21 · Power 3").click();
@@ -307,12 +313,23 @@ test("Teamwork checks signed combined power before sending", async ({ page }) =>
   await select.click();
   await expect(page.getByRole("alert")).toContainText("at least 3");
   expect(await page.evaluate(() => window.answer)).toBeNull();
+  expect(await page.evaluate(() => window.checkedAnswer)).toEqual({
+    submitObjectSelection: { objects: [21, 22] },
+  });
   await page.getByText("Card #23 · Power 1").click();
+  await expect(page.locator("small")).toContainText("Total power 3");
+  // The displayed total alone cannot authorize this selection.
+  await select.click();
+  expect(await page.evaluate(() => window.answer)).toBeNull();
+  expect(await page.evaluate(() => window.checkedAnswer)).toEqual({
+    submitObjectSelection: { objects: [21, 22, 23] },
+  });
+  await page.evaluate(() => { window.authorized = true; });
   await select.click();
   expect(await page.evaluate(() => window.answer)).toEqual({
     submitObjectSelection: { objects: [21, 22, 23] },
   });
-  await show(1, [[21, 9007199254740992n], [22, 1], [23, -9007199254740992n]]);
+  await show(1, [[21, 9007199254740992n], [22, 1], [23, -9007199254740992n]], true);
   for (const button of await page.locator(".option").all()) await button.click();
   await expect(page.locator("small")).toContainText("Total power 1");
   await select.click();
@@ -356,4 +373,22 @@ test("REQ-API-002 REQ-NFR-003 · Table controls require confirmation after comba
       submitAttackers: { attacks: holdBack ? [] : [[1, { player: 2 }], [3, { player: 2 }]] },
     });
   }
+});
+
+test("REQ-API-002 REQ-NET-003 · mulligan availability follows advice for the current request", async ({ page }) => {
+  await page.addScriptTag({ path: "target/control/choices.js" });
+  const request = {
+    choiceType: "MULLIGAN_DECISION",
+    payload: { hand: [4, 5], mulligansTaken: 2, toBottom: 1 },
+  };
+  const take = page.getByRole("button", { name: "Take mulligan" });
+  await showChoice(page, request, { canMulligan: true });
+  await take.click();
+  expect(await page.evaluate(() => window.answer)).toBe("takeMulligan");
+
+  await showChoice(page, { ...request, payload: { ...request.payload, mulligansTaken: 0, toBottom: 0 } },
+    { canMulligan: false });
+  await expect(take).toHaveCount(0);
+  await page.getByRole("button", { name: "Keep hand" }).click();
+  expect(await page.evaluate(() => window.answer)).toEqual({ keepHand: { bottom: [] } });
 });
