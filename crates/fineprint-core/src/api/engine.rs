@@ -298,6 +298,8 @@ type Chunk = ChoiceSession<World, (), Procedure>;
 
 /// Derived output for export only. Never part of the game hash or save file.
 struct Journal {
+    // Definitions used by a now-rewound timeline still matter to strict replay.
+    rewound: BTreeMap<String, String>,
     actions: Vec<ReplayAction>,
     hashes: Vec<String>,
 }
@@ -1005,6 +1007,7 @@ impl IRulesEngine for RulesEngine {
             .defs
             .values()
             .map(|d| (d.card_def_id.clone(), d.definition_hash.clone()))
+            .chain(journal.rewound.clone())
             .collect();
         let sandboxed = self
             .get_omniscient_state(session)
@@ -1185,6 +1188,7 @@ impl IRulesEngine for RulesEngine {
         };
         let mut session = Session::open(origin)?;
         session.journal = Some(Journal {
+            rewound: BTreeMap::new(),
             actions: Vec::new(),
             hashes: vec![session.checkpoint()],
         });

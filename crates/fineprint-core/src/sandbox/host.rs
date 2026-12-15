@@ -250,14 +250,19 @@ impl StateSandboxHost {
     /// support policy. Unsupported and partial cards require explicit Warn policy;
     /// their warning badges follow the physical cards through zone changes and rewinds.
     #[must_use]
-    pub fn with_card_policy(
+    pub fn with_card_policy(self, engine: &crate::api::RulesEngine, policy: CardPolicy) -> Self {
+        self.with_cards(engine.cards.values(), policy)
+    }
+
+    pub(crate) fn with_cards<'a>(
         mut self,
-        engine: &crate::api::RulesEngine,
+        cards: impl IntoIterator<Item = &'a fineprint_dsl::card::CardDefinitionDSL>,
         policy: CardPolicy,
     ) -> Self {
         self.definitions.clear();
         let mut statuses = BTreeMap::new();
-        for (id, def) in &engine.cards {
+        for def in cards {
+            let id = &def.card_def_id;
             if def.digital_only && !policy.allow_digital_only {
                 continue;
             }
