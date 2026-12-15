@@ -1129,3 +1129,25 @@ multiplayer session, including after restoring the pending decision.
 Consumers affected: session serialization, load validation and fork roots.
 Existing two-player saves retain identical bytes. Older strict readers reject
 saves with nonterminal departures. No public replay action changes.
+
+## CR-057 — PayState choices inside mana activation and payment methods (#334)
+Requested by: #334   Kind: additive   Status: open
+
+Change: add default `PayState::activate_mana_with_choices(&mut self, ctx:
+&mut ChoiceContext<'_>, player: PlayerId, source: ObjectId, ability_id:
+&str, output: usize) -> Result<Result<ManaActivation, PayError>, Interrupt>`
+delegating to `activate_mana_ability_with_output`. Add default
+`PayState::apply_payment_method_with_choices(&mut self, ctx: &mut
+ChoiceContext<'_>, player: PlayerId, stack_object: ObjectId, offer:
+&PaymentMethodOffer, objects: &[ObjectId], remaining: &ManaComponent)
+-> Result<Result<ManaComponent, PayError>, Interrupt>` delegating to
+`apply_payment_method`.
+
+Why: REQ-CAST-001, REQ-EVENT-001, REQ-CORE-005. Replacement effects
+on a mana ability or a payment method can require an affected player's
+choice. Suspend at that choice once. Preserve its outcome when computing
+durable dependencies and committing the activation in its nested checkpoint.
+
+Consumers affected: casting, activation, live payment adapter. Existing
+hosts retain deterministic defaults. Choice envelopes and saved answers
+do not change.
