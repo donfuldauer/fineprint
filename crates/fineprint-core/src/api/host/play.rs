@@ -59,6 +59,7 @@ pub(crate) struct Play {
     pub(super) costs: CostStages,
     // Zones stores card-backed spells. This list orders both spells and cardless abilities.
     pub(super) stack: Vec<StackEntry>,
+    pub(super) nested_cost: Option<(ObjectId, Vec<CostAST>)>,
     pub(super) proposals: BTreeMap<ObjectId, casting::Proposal>,
     pub(super) slots: BTreeMap<ObjectId, Vec<TargetSlotAST>>,
     pub(super) cost_layers: BTreeMap<ObjectId, (String, fineprint_base::ids::EffectId)>,
@@ -570,7 +571,11 @@ impl World {
             .map(|i| order[i as usize].clone())
             .collect())
     }
-    fn cast(&mut self, req: &CastRequest, ctx: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+    pub(super) fn cast(
+        &mut self,
+        req: &CastRequest,
+        ctx: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
         let prepared = self.prepared_cast_source(req.object, req.caster);
         let mut txn = Transactions::new(self.clone());
         let cp = txn.checkpoint();

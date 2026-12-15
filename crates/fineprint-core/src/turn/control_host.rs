@@ -8,6 +8,13 @@ use crate::turn::{EndTurnHost, PlayerControl, RestartHost};
 use std::collections::BTreeSet;
 
 impl crate::native::NativeHost for World {
+    fn cast_copy_of_card(
+        &mut self,
+        call: &crate::native::NativeCall<'_>,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<crate::native::NativeOutput, Interrupt> {
+        self.cast_card_copy(call, choices)
+    }
     fn player_control_mut(&mut self) -> Option<&mut PlayerControl> {
         Some(&mut self.play.control)
     }

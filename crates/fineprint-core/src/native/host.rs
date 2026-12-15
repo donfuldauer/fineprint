@@ -40,6 +40,16 @@ pub struct NativeOutput {
 /// [`EffectHost::emit`] runs the replacement bus) plus optional procedure seams. Every seam
 /// defaults to `None`, so a host that offers none needs only `impl NativeHost for X {}`.
 pub trait NativeHost: EffectHost {
+    /// CR 707.12: a copy that is cast, rather than placed directly on the stack.
+    fn cast_copy_of_card(
+        &mut self,
+        _call: &NativeCall<'_>,
+        _choices: &mut ChoiceContext<'_>,
+    ) -> Result<NativeOutput, Interrupt> {
+        Err(Interrupt::Error(crate::choice::ChoiceError::Procedure(
+            "card copy casting unavailable".into(),
+        )))
+    }
     /// The player-controlling effects (REQ-TURN-003), if this host has them.
     fn player_control_mut(&mut self) -> Option<&mut PlayerControl> {
         None

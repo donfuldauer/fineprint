@@ -85,6 +85,7 @@ fn req_dsl_015_builtin_holds_exactly_the_frozen_natives() {
     assert_eq!(
         r.keys().cloned().collect::<Vec<_>>(),
         vec![
+            NativeKey::new("native.copy.cast_copy_of_card", 1),
             NativeKey::new(CONTROL_PLAYER_ID, 1),
             NativeKey::new("native.turn.end_combat", 1),
             NativeKey::new("native.turn.end_turn", 1),

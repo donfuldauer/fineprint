@@ -333,6 +333,11 @@ impl World {
         request: &CastRequest,
         alternative: Option<u32>,
     ) -> Vec<CostAST> {
+        if let Some((id, nodes)) = &self.play.nested_cost
+            && *id == request.object
+        {
+            return nodes.clone();
+        }
         match &request.kind {
             CastKind::Ability { ability_id } => self
                 .activation(request.object, ability_id)
@@ -397,7 +402,13 @@ impl ActivateState for World {
         });
         costs.retain(|c| !matches!(c, CostAST::PayMana { .. }));
         if mana.is_none()
-            && (matches!(req.kind, CastKind::Ability { .. }) || prop.costs.alternative.is_some())
+            && (matches!(req.kind, CastKind::Ability { .. })
+                || prop.costs.alternative.is_some()
+                || self
+                    .play
+                    .nested_cost
+                    .as_ref()
+                    .is_some_and(|(id, _)| *id == req.object))
         {
             return CostBasis::free(costs);
         }

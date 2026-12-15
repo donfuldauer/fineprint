@@ -17,7 +17,7 @@ use fineprint_dsl::effect::{DurationAST, Instruction, TapAction};
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Hooks {
-    current: Option<EvalContext>,
+    pub(super) current: Option<EvalContext>,
     pub(super) token_id: Option<String>,
     shields: Vec<(EffectId, ExpiryHook)>,
     pub(super) continuous: Vec<(EffectId, ExpiryHook)>,
@@ -35,7 +35,10 @@ pub(super) fn supported(i: &Instruction) -> bool {
     }
     matches!(
         i,
-        Draw { .. }
+        CopySpellOrAbility { .. }
+            | ChangeTargets { .. }
+            | CastFrom { .. }
+            | Draw { .. }
             | Attach { .. }
             | Goad { .. }
             | CreateContinuousEffect { .. }
@@ -88,6 +91,9 @@ impl World {
             self.play.hooks.current = Some(ctx.clone());
         }
         match i {
+            CopySpellOrAbility { .. } | ChangeTargets { .. } | CastFrom { .. } => {
+                self.stack_instruction(choices, ctx, i)?
+            }
             NativeEffect(ast) => {
                 let report = crate::native::NativeRegistry::builtin().invoke(
                     self,
