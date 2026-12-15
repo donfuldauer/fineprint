@@ -23,7 +23,9 @@ impl RulesEngine {
             && !s.origin.cards.contains_key(card_def_id)
             && let Some(def) = self.cards.get(card_def_id)
         {
-            Arc::make_mut(&mut s.origin.cards).insert(card_def_id.clone(), def.clone());
+            let catalog = Arc::make_mut(&mut s.origin.cards);
+            catalog.insert(card_def_id.clone(), def.clone());
+            World::include_tokens(catalog, &self.cards);
         }
         let mut step = s
             .edit(request, json.clone())
@@ -69,9 +71,7 @@ impl Session {
         self.sandbox.latch();
         let mut mode = self.sandbox.clone();
         let mut next = self.live.clone();
-        if let SandboxCommand::SpawnCard { card_def_id, .. } = &request.command {
-            next.play.spawn = self.origin.cards.get(card_def_id).cloned();
-        }
+        next.catalog = Arc::clone(&self.origin.cards);
         let logged = self.live.events.log().len();
         mode.execute(&mut next, request).map_err(rejected)?;
         // Re-execution must reach exactly the same suspension before installing
@@ -100,6 +100,14 @@ impl Session {
             }
             Some(chunk)
         };
+        if rewind && let Some(journal) = &mut self.journal {
+            journal.rewound.extend(
+                self.live
+                    .defs
+                    .values()
+                    .map(|d| (d.card_def_id.clone(), d.definition_hash.clone())),
+            );
+        }
         self.excluded = None;
         self.chunk = chunk;
         self.tap = tap;

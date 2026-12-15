@@ -46,11 +46,44 @@ impl World {
                 .map(|(&p, &v)| (p, u32::try_from(v).unwrap_or_default()))
                 .collect(),
         });
-        let spawn = self.play.spawn.take();
-        if let Some(def) = &spawn {
-            let mut engine = crate::api::RulesEngine::new();
-            engine.cards.insert(def.card_def_id.clone(), def.clone());
-            host = host.with_card_policy(&engine, self.format.card_policy.clone());
+        let spawn = if let SandboxCommand::SpawnCard { card_def_id, .. } = command {
+            let def = self
+                .catalog
+                .get(card_def_id)
+                .ok_or_else(|| reject("unknown definition"))?;
+            host = host.with_cards([def], self.format.card_policy.clone());
+            Some(def.clone())
+        } else {
+            None
+        };
+        if let SandboxCommand::MutatePermanent { object, mutations } = command {
+            use crate::sandbox::PermanentMutation;
+            let definition = |id| {
+                self.zones
+                    .object(id)
+                    .and_then(|o| self.defs.get(&o.card))
+                    .ok_or_else(|| reject("missing component"))
+            };
+            for mutation in mutations {
+                match mutation {
+                    PermanentMutation::Meld { partner } => {
+                        crate::layouts::MeldedPair::new(
+                            definition(*object)?,
+                            definition(*partner)?,
+                        )
+                        .map_err(reject)?;
+                    }
+                    PermanentMutation::SetTransformed(true)
+                        if definition(*object)?.layout
+                            != fineprint_dsl::card::LayoutBehavior::DfcNonmodal =>
+                    {
+                        return Err(reject(
+                            "transformation requires a nonmodal double-faced permanent",
+                        ));
+                    }
+                    _ => {}
+                }
+            }
         }
         let applied = host.apply(command)?;
         let c = host.components().clone();
@@ -75,6 +108,11 @@ impl World {
             self.game
                 .stamp_object(id, crate::layers::StampReason::EntersZone)
                 .map_err(reject)?;
+        }
+        if matches!(
+            command,
+            SandboxCommand::MutatePermanent { .. } | SandboxCommand::SpawnCard { .. }
+        ) {
             self.game = crate::layers::statics::rebuild(&Board::of(self).static_inputs(), false)
                 .map_err(reject)?;
         }
