@@ -1263,6 +1263,13 @@ host actions, trigger dispatch, client deck packs and replay. Existing
 presets and submission wire shapes stay unchanged. Older engines reject
 the new format IDs and event names.
 
+### CR-064 event encoding clarification
+The supplementary events are values of the existing event filter
+`variant`. CHAOS_ENSUES uses ROLLED_DIE, and SCHEME_SET and
+PHENOMENON_ENCOUNTERED use DESIGNATION_GAINED for the face-up
+designation. This preserves the closed EventKind set. Add Planeswalk to
+SourcelessKind and SourcelessAbility for the inherent roll trigger.
+
 ## CR-059 — Announced sacrifice choices for Offering and Emerge (#329)
 Requested by: #329   Kind: additive   Status: open
 
