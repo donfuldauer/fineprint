@@ -1403,3 +1403,51 @@ fn req_api_002_activation_from_named_zones() {
         }
     }
 }
+
+/// REQ-API-002, REQ-CAST-001. CR 118.12a. Optional payments use
+/// the selected half of a hybrid symbol and can still be declined.
+#[test]
+fn req_api_002_optional_hybrid_payment() {
+    use crate::choice::{ChoiceSession, Status};
+    use fineprint_dsl::ability::CostAST;
+    let (mut w, source) = world(1, 0);
+    w.mana_pool_mut(P1)
+        .add(crate::mana::ManaUnit::new(ManaType::Blue, source));
+    let cost = [CostAST::PayMana {
+        mana: fineprint_dsl::mana::ManaCostDSL::parse("{W/U}").unwrap(),
+    }];
+    for pay in [false, true] {
+        let mut session = ChoiceSession::start(w.clone(), |w, c| {
+            w.pay_unless_cost(c, P1, &cost, Some(source))
+        })
+        .unwrap();
+        let id = session.pending().unwrap().request_id;
+        session
+            .submit(
+                id,
+                ChoiceResponse::ConfigureCosts {
+                    alternative: None,
+                    additional: vec![],
+                    x: None,
+                    symbol_options: vec![1],
+                    harmonize: None,
+                },
+            )
+            .unwrap();
+        let id = session.pending().unwrap().request_id;
+        let response = if pay {
+            ChoiceResponse::PayCosts {
+                auto_pay: true,
+                methods: vec![],
+                mana_abilities: vec![],
+            }
+        } else {
+            ChoiceResponse::DeclineOptionalPayment
+        };
+        session.submit(id, response).unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("expected completion")
+        };
+        assert_eq!(state.mana_pool(P1).is_empty(), pay);
+    }
+}

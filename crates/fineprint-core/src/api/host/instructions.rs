@@ -788,16 +788,16 @@ impl EffectHost for World {
         let Some(source) = source else {
             return Ok(false);
         };
-        let mut extra = vec![];
-        for item in items {
-            match item {
-                CostAST::PayMana { mana } => extra.push(
-                    CostBasis::from_mana_cost(Some(mana), None, &[], vec![])
-                        .map_err(|e| failure(format!("payment: {e:?}")))?,
-                ),
-                _ => extra.push(CostBasis::free(vec![item.clone()])),
-            }
-        }
+        // CR 118.12a. Resolve hybrid and Phyrexian choices before
+        // asking the player whether to pay the optional cost.
+        let answers = super::symbols::ask_symbols(
+            choices,
+            p,
+            source,
+            super::symbols::labels(items, false),
+            "CR 118.12a",
+        )?;
+        let extra = super::symbols::bases(items.to_vec(), None, &mut answers.iter());
         let cost = determine_total_cost(
             &CostBasis::free(vec![]),
             &extra,
