@@ -162,11 +162,11 @@ const TABLE: [Row; 25] = [
         kinds: &[K::S],
         redundant: false,
     },
-    // CR 702.49a: Ninjutsu [cost] (702.49d not modelled).
+    // CR 702.49a, 702.49d: Ninjutsu [cost] and its commander variant (CR-073).
     Row {
         id: "NINJUTSU",
         cr_ref: "702.49",
-        params: &[("cost", true)],
+        params: &[("cost", true), ("commander", false)],
         kinds: &[K::A],
         redundant: false,
     },
@@ -347,8 +347,8 @@ fn valid_value(name: &str, variant: u8) -> Value {
         ("n", _) => json!(5),
         ("quality", 0) => quality_a(),
         ("quality", _) => quality_b(),
-        ("megamorph", 0) => json!(true),
-        ("megamorph", _) => json!(false),
+        ("megamorph" | "commander", 0) => json!(true),
+        ("megamorph" | "commander", _) => json!(false),
         ("ability", 0) => activated_a(),
         ("ability", _) => activated_b(),
         _ => panic!("no fixture for parameter {name}"),
@@ -377,6 +377,15 @@ fn wrong_values(param: &str) -> Vec<Value> {
             json!({"cost": "TEST_NOT_A_COST"}),
         ],
         "quality" => vec![json!(3), json!("IS_CREATURE"), Value::Null, json!(true)],
+        "commander" => vec![
+            json!("false"),
+            json!("true"),
+            json!(0),
+            json!(1),
+            Value::Null,
+            json!({}),
+            json!([true]),
+        ],
         "megamorph" => vec![json!("true"), json!(1), Value::Null, json!({})],
         "ability" => vec![
             json!(3),
@@ -879,7 +888,7 @@ fn check_params(id: &str) {
         let want_kind = match param {
             "n" => Some(ParamKind::Count),
             "cost" => Some(ParamKind::Cost),
-            "megamorph" => Some(ParamKind::Flag),
+            "megamorph" | "commander" => Some(ParamKind::Flag),
             _ => None,
         };
         if let Some(k) = want_kind {
@@ -1332,6 +1341,27 @@ fn req_dsl_014_ninjutsu_semantics() {
     let id = "NINJUTSU";
     assert!(!expand_req(id).activated().is_empty(), "{id}: ACTIVATED");
     assert_carries_cost(id, &[]);
+}
+
+/// REQ-DSL-014 (CR 702.49a, 702.49d). Commander ninjutsu extends activation
+/// to the command zone while retaining the same costs and resolution.
+#[test]
+fn req_dsl_014_ninjutsu_commander_activation_zones() {
+    let id = "NINJUTSU";
+    let ordinary = expand_req(id);
+    let flagged = |value: bool| expand_with(id, &[("cost", cost_a()), ("commander", json!(value))]);
+    assert_eq!(flagged(false), ordinary);
+    assert_carries_cost(id, &[("commander", json!(true))]);
+
+    let mut expected = ej(&ordinary);
+    assert_eq!(kinds(&ordinary), [K::A]);
+    assert_eq!(expected[0]["functionsIn"], json!(["HAND"]));
+    assert!(has_value(
+        &expected[0]["cost"],
+        &json!({"cost":"REVEAL","selector":{"ref":"SELF"}})
+    ));
+    expected[0]["functionsIn"] = json!(["HAND", "COMMAND"]);
+    assert_eq!(ej(&flagged(true)), expected);
 }
 
 /// REQ-DSL-014 (CR 702.50a): epic represents two spell abilities: only SPELL abilities, no
