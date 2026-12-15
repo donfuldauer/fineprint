@@ -2662,3 +2662,27 @@ fn life(player: u64, delta: i64) -> GameEvent {
         delta,
     }
 }
+
+// REQ-OBJ-002, REQ-CORE-002. Both component cards reappear with new object ids.
+#[test]
+fn req_obj_002_component_departure_preserves_both_card_identities() {
+    for melded in [true, false] {
+        let mut w = World::new();
+        let host = w.create(1, 1, ZoneKind::Battlefield);
+        let part = w.create(2, 1, ZoneKind::Battlefield);
+        w.zones.fold_component(part).unwrap();
+        w.permanents.leave(part).unwrap();
+        let pmt = w.permanents.get_mut(host).unwrap();
+        pmt.components = vec![c(1), c(2)];
+        pmt.melded = melded;
+        w.exec(zc(host, ZoneKind::Graveyard)).unwrap().unwrap();
+        let first = w.zones.object_of_card(c(1)).unwrap();
+        let second = w.zones.object_of_card(c(2)).unwrap();
+        assert_ne!(first, second);
+        for id in [first, second] {
+            assert_ne!(id, host);
+            assert_ne!(id, part);
+            assert_eq!(w.zones.object(id).unwrap().zone, ZoneId::Graveyard(p(1)));
+        }
+    }
+}

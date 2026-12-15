@@ -148,6 +148,7 @@ impl CanonicalEncode for CombatState {
 pub struct Permanent {
     pub(crate) transformed: bool,
     pub(crate) melded: bool,
+    pub(crate) hidden_parts: BTreeSet<fineprint_base::ids::CardId>,
     pub(crate) components: Vec<fineprint_base::ids::CardId>,
     pub(super) id: ObjectId,
     pub(super) controller: PlayerId,
@@ -159,12 +160,21 @@ pub struct Permanent {
 }
 
 impl Permanent {
+    // CR 731.2e: topmost component determines the merged status without a turn event.
+    pub(crate) fn sync_top_face(&mut self) {
+        self.status.face_down = self
+            .components
+            .first()
+            .is_some_and(|c| self.hidden_parts.contains(c));
+    }
+
     /// A permanent with default status and combat state, no designations and no attachment,
     /// controlled by `controller` since `turn` (CR 110.2, CR 110.5b).
     pub(super) fn new(id: ObjectId, controller: PlayerId, turn: u64) -> Permanent {
         Permanent {
             transformed: false,
             melded: false,
+            hidden_parts: BTreeSet::new(),
             components: Vec::new(),
             id,
             controller,
@@ -250,7 +260,14 @@ impl CanonicalEncode for Permanent {
         if self.transformed || !self.components.is_empty() {
             self.transformed.encode_canonical(out);
             self.melded.encode_canonical(out);
+            if !self.hidden_parts.is_empty() {
+                out.extend_from_slice(&u32::MAX.to_le_bytes());
+                out.extend_from_slice(&u64::MAX.to_le_bytes());
+            }
             self.components.encode_canonical(out);
+            if !self.hidden_parts.is_empty() {
+                self.hidden_parts.encode_canonical(out);
+            }
         }
     }
 }

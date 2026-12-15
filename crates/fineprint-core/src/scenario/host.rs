@@ -1406,10 +1406,7 @@ impl StateHost {
                     .insert("protector".into(), json!(w.player_name(p)));
             }
             if let Ok(e) = evaluate(w.game.effects(), &env, id) {
-                o.characteristics.insert(
-                    name,
-                    characteristics(w, &e, w.zones.object(id).map(|r| r.zone.kind())),
-                );
+                o.characteristics.insert(name, characteristics(w, &e, id));
             }
         }
         // Events: the journal, the passes, the step end.
@@ -1502,8 +1499,18 @@ fn designation_json(value: &DesignationValue) -> Value {
 fn characteristics(
     w: &World,
     e: &crate::layers::Evaluated,
-    zone: Option<ZoneKind>,
+    id: ObjectId,
 ) -> ObservedCharacteristics {
+    let zone = w.zones.object(id).map(|r| r.zone.kind());
+    let melded = w.permanents.get(id).filter(|p| p.melded).and_then(|p| {
+        crate::layouts::MeldedPair::new(
+            w.defs.get(p.components.first()?)?,
+            w.defs.get(p.components.get(1)?)?,
+        )
+        .ok()?
+        .mana_value(false, RulesVocabulary::bundled().ok()?)
+        .ok()
+    });
     let c = &e.characteristics;
     let on_battlefield = zone == Some(ZoneKind::Battlefield);
     let pt = c.pt_applies(on_battlefield);
@@ -1543,7 +1550,7 @@ fn characteristics(
         colors,
         abilities,
         controller: e.controller.map(|p| w.player_name(p)),
-        mana_value: Some(e.mana_value(ctx)),
+        mana_value: Some(melded.unwrap_or_else(|| e.mana_value(ctx))),
     }
 }
 
