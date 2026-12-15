@@ -167,7 +167,9 @@ impl ObjectWorld for Board<'_> {
         };
         let kind = record.zone.kind();
         let query = LayoutQuery::new(kind).with_status(status);
-        let characteristics = if let Some(p) = permanent.filter(|p| !p.components.is_empty()) {
+        let characteristics = if self.events.markers().is_prepare_spell(record.card) {
+            crate::layouts::prepare_spell_characteristics(def, self.vocab?).ok()?
+        } else if let Some(p) = permanent.filter(|p| !p.components.is_empty()) {
             crate::sandbox::combined(p, self.defs, query, self.vocab?)?
         } else if self.smoke_layout {
             smoke::characteristics(def, kind).ok()?
@@ -1169,7 +1171,7 @@ impl StateHost {
         };
         let mut world = World {
             smoke_action,
-            smoke_layout: setup.format == smoke::FORMAT,
+            smoke_layout: setup.format == smoke::FORMAT || setup.format == "LIVE",
             trial_control: self
                 .trial_control
                 .or_else(|| trial.is_some().then_some(false)),
