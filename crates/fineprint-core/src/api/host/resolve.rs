@@ -545,7 +545,7 @@ impl CastState for World {
         })
     }
     fn cost_spec(&self, req: &CastRequest, _: &[u32]) -> CostSpec {
-        let x = self.cost_nodes(req).iter().any(|cost| match cost {
+        let x = self.cost_nodes(req, None).iter().any(|cost| match cost {
             fineprint_dsl::ability::CostAST::PayMana { mana } => {
                 mana.symbols().contains(&ManaSymbol::Variable(Variable::X))
             }
@@ -823,6 +823,68 @@ impl ResolveState for World {
         self.play.equip_walkers.remove(&id);
         self.pop_entry(id);
     }
+    fn finish_spell(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        id: ObjectId,
+        to: SpellDestination,
+    ) -> Result<(), Interrupt> {
+        use crate::replacement::{
+            Action, BusEventKind, EventMatcher, Modification, ReplacementEffect,
+        };
+        let history = self.memories.get(id).and_then(|m| m.spell_history());
+        let buyback = to == SpellDestination::Hand
+            && history.is_some_and(|h| crate::keywords::was_cast_with(h, "buyback"));
+        let exile = history.is_some_and(|h| {
+            ["harmonize", "flashback"]
+                .iter()
+                .any(|name| crate::keywords::was_cast_with(h, name))
+        });
+        if !buyback && !exile {
+            self.move_spell(id, to);
+            return self.check_action();
+        }
+        // CR 702.27a. Buyback is only operative on successful resolution.
+        // Any-time leave replacements are gathered by emit on the same batch.
+        let mut temporary = None;
+        if buyback {
+            let mut matcher = EventMatcher::new(BusEventKind::ZoneChange);
+            matcher.affected_object = Some(id);
+            matcher.from = Some(ZoneKind::Stack);
+            matcher.to = Some(ZoneKind::Graveyard);
+            let effect = self
+                .game
+                .issue_effect_id()
+                .map_err(|e| failure(e.to_string()))?;
+            self.replacements
+                .add(
+                    ReplacementEffect::new(
+                        effect,
+                        matcher,
+                        Action::Modify(Modification::SetDestination(ZoneKind::Hand)),
+                    )
+                    .with_source(id),
+                )
+                .map_err(|e| failure(e.to_string()))?;
+            temporary = Some(effect);
+        }
+        let result = crate::effects::EffectHost::emit(
+            self,
+            choices,
+            EventBatch::from_events(vec![GameEvent::ZoneChange {
+                object: id,
+                request: MoveRequest::new(ZoneKind::Graveyard),
+                cause: ZoneChangeCause::Other,
+            }]),
+        );
+        if let Some(effect) = temporary {
+            self.replacements.remove(effect);
+        }
+        result?;
+        self.pop_entry(id);
+        Ok(())
+    }
+
     fn move_spell(&mut self, id: ObjectId, to: SpellDestination) {
         let zone = match to {
             SpellDestination::Graveyard => ZoneKind::Graveyard,
@@ -878,6 +940,18 @@ impl ResolveState for World {
             .get(id)
             .and_then(|m| m.spell_history())
             .cloned();
+        let controller = self.play.entry.controller.unwrap_or(entry.controller);
+        let counters = match history
+            .as_ref()
+            .map(|h| self.cost_entry_counters(id, controller, h))
+            .transpose()
+        {
+            Ok(counters) => counters.unwrap_or_default(),
+            Err(e) => {
+                self.play.error = Some(e);
+                return false;
+            }
+        };
         match self.move_card(
             id,
             ZoneKind::Battlefield,
@@ -909,7 +983,7 @@ impl ResolveState for World {
                 }
                 if let Some(h) = history
                     && self.permanents.get(new).is_some()
-                    && let Err(e) = self.cost_entry(new, entry.controller, &h)
+                    && let Err(e) = self.cost_entry(new, controller, &h, counters)
                 {
                     self.play.error = Some(e);
                     return false;
