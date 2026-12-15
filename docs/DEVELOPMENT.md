@@ -294,6 +294,12 @@ triggered abilities on the resolution stack. A session save replays this state f
 definitions and accepted responses. The scripts in `api/play_tests.rs` cover a complete game,
 explicit targets, pregame choices, plot, hidden information and restoration.
 
+The two-seat tests in `tests/spec_api_stack.rs` cast an Aura targeting a player,
+then answer it with `COPY_SPELL_OR_ABILITY` or `CHANGE_TARGETS`. They save and
+restore each pending target choice. The same tests cover `CAST_FROM` with
+free and alternative costs and `native.copy.cast_copy_of_card`. A direct
+Aura entry chooses an attachment without triggering targeting abilities.
+
 The demo gameplay tests in `api/effects_tests.rs` cover attachment and reattachment,
 named and inline token creation, divided damage, token copies, amass, incubation,
 proliferation, Saga chapter triggers and modal face selection. Damage shares
@@ -318,7 +324,7 @@ definition may therefore require additional work before all of its abilities fun
 | Area | Forms still outside the adapter |
 | --- | --- |
 | Damage and counters | Several independent divisions on one stack object |
-| Tokens and copies | Role enchantment effects and complex predefined token ability text, `COPY_SPELL_OR_ABILITY`, `CHANGE_TARGETS`, `CAST_FROM` |
+| Tokens and copies | Role enchantment effects and complex predefined token ability text |
 | Layouts and control | `TRANSFORM`, `CONVERT`, `TURN_FACE_UP`, `TURN_FACE_DOWN`, `PHASE_OUT`, `GAIN_CONTROL`, `EXCHANGE_CONTROL`, `GOAD`, `MELD`, `MUTATE_MERGE`, `MANIFEST`, `CLOAK` |
 | Designations and keyword actions | `SET_DESIGNATION`, `VENTURE`, `RING_TEMPTS`, `INCREASE_SPEED`, `EMPOWER_JACE`, `EXPLORE`, `CONNIVE`, `DISCOVER`, `BLIGHT`, `WATERBEND` |
 | Persistent effects and triggers | `CREATE_CONTINUOUS_EFFECT`, `CREATE_DELAYED_TRIGGER`, `REFLEXIVE_TRIGGER`, and predicate-dependent expiry |
@@ -331,8 +337,8 @@ hybrid or Phyrexian symbol choices, alternate reduction orders, additional or al
 spell cost choices beyond plot and foretell, or payment methods such as convoke, improvise
 and delve. The affordability preview considers one output per mana source. Multiple
 outputs on the same source can require floating the desired mana first. Plot and foretell
-use mana already in the pool. The host supports modal double-faced spells and lands. Other alternate faces,
-Aura casting and general special actions still need host integration. Synthetic pregame markers are
+use mana already in the pool. The host supports modal double-faced spells and lands. Other alternate faces
+and general special actions still need host integration. Synthetic pregame markers are
 `BEGIN_ON_BATTLEFIELD` and `REVEAL_FROM_OPENING_HAND`.
 
 ## Wire protocol and redacted views (#80 FP-078)

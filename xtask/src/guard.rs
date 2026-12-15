@@ -701,9 +701,11 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             matches!(kind, "PlayPermission" | "AdditionalLandPlay")
         }
         ("actions/generate.rs", "check_cast") => {
-            matches!(kind, "Prohibition" | "CastPermission" | "TimingPermission")
+            matches!(kind, "CastPermission" | "TimingPermission")
         }
-        ("actions/generate.rs", "check_activate" | "check_special_kind") => kind == "Prohibition",
+        ("actions/generate.rs", "cast_prohibition" | "check_activate" | "check_special_kind") => {
+            kind == "Prohibition"
+        }
         ("layers/post/rules.rs", "cost_stages") => matches!(
             kind,
             "AltCostGrant"
