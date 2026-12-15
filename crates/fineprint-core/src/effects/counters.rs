@@ -302,7 +302,9 @@ fn first_present<H: EffectHost>(
     Ok(r.items
         .first()
         .copied()
-        .filter(|id| host.zones().object(*id).is_some()))
+        // CR 122.5, 702.26b. A phased-out target retains its zone
+        // record, but cannot be the source or destination of a move.
+        .filter(|id| host.zones().object(*id).is_some() && host.object(*id).is_some()))
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -303,8 +303,21 @@ fn inline_spec(map: &BTreeMap<String, Value>) -> Result<TokenSpec, Interrupt> {
                 has_types = true;
             }
             "subtypes" => face.subtypes = strings_of(WHAT, key, v)?,
-            "power" => face.power = Some(int_of(WHAT, key, v)?),
-            "toughness" => face.toughness = Some(int_of(WHAT, key, v)?),
+            "power" | "toughness" => {
+                // Keyword expansions may supply a typed, literal value.
+                // Keep the same integer bound and reject extra members.
+                let value = v
+                    .as_object()
+                    .filter(|obj| obj.len() == 1)
+                    .and_then(|obj| obj.get("LITERAL"))
+                    .unwrap_or(v);
+                let n = int_of(WHAT, key, value)?;
+                if key == "power" {
+                    face.power = Some(n)
+                } else {
+                    face.toughness = Some(n)
+                }
+            }
             "abilities" => face.abilities = strings_of(WHAT, key, v)?,
             other => return Err(unsupported(&format!("{WHAT} key `{other}`"))),
         }

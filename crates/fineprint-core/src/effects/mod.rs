@@ -86,6 +86,7 @@ pub use continuous::{
     hook_expires,
 };
 pub use counters::{ensure_counter_rules, execute_counter_instruction, resolve_rad_counters};
+pub(crate) use damage::announced_damage;
 pub use damage::{REGENERATION_SHIELD, execute_damage_instruction};
 pub(crate) use flow::ask_yes_no;
 pub use flow::{FlowHost, Remembered, VoteChoice, execute_flow_instruction};
@@ -515,7 +516,7 @@ pub(crate) fn choose_objects<H: EffectHost>(
 /// Asks the `DIVISION` choice (CR 601.2d, CR 608.2d): `total` divided among `recipients`, each
 /// at least 1. One recipient gets everything without a question. A `random` spec divides with
 /// the host's PRNG (R3). Requires `total >= recipients.len() >= 1`.
-fn choose_division<H: EffectHost>(
+pub(crate) fn choose_division<H: EffectHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,

@@ -262,6 +262,37 @@ fn host_err(e: crate::choice::ChoiceError) -> Interrupt {
 // DEAL_DAMAGE, FIGHT, BITE
 // ---------------------------------------------------------------------------------------------
 
+/// CR 601.2d, 608.2b: retain each announced share even if another
+/// recipient has become illegal. No new division is made on resolution.
+pub(crate) fn announced_damage<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    source: &ObjectSelectorAST,
+    shares: impl Iterator<Item = (ChoiceTarget, u64)>,
+) -> Result<(), Interrupt> {
+    let Some(src) = first_view(host, ctx, source)? else {
+        return Ok(());
+    };
+    let events = shares
+        .filter_map(|(t, n)| {
+            let target = match t {
+                ChoiceTarget::Object(id) if damageable(host, id) => DamageTarget::Object(id),
+                ChoiceTarget::Object(_) => return None,
+                ChoiceTarget::Player(p) => DamageTarget::Player(p),
+            };
+            Some(damage_event(
+                &src,
+                src.controller.unwrap_or(ctx.controller),
+                target,
+                i64::try_from(n).unwrap_or(i64::MAX),
+            ))
+        })
+        .collect();
+    emit_events(host, choices, events)?;
+    Ok(())
+}
+
 /// DEAL_DAMAGE (CR 120.1a, CR 120.2b, CR 120.4b, CR 120.8, CR 608.2f, CR 608.2h, CR 601.2d):
 /// the first selected source (its last known information once it left, CR 113.7a) deals
 /// `amount` to each legal recipient in one batch, or `amount` divided among them (each at least

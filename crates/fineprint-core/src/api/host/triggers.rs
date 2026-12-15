@@ -877,6 +877,37 @@ impl World {
                     self.play.flips.get(&source).copied().unwrap_or_default(),
                 );
             }
+            // CR 603.3d, 601.2d. The controller announces the division
+            // before anyone receives priority to respond to this trigger.
+            let mut ctx = EvalContext::new(t.controller);
+            ctx.source = t.source;
+            bind_fields(&mut ctx, &t.bindings);
+            if let Some((index, total)) = script.division(self, &ctx)
+                && let Some(targets) = s.targets.get(index)
+                && !targets.is_empty()
+            {
+                if total < targets.len() as u64 {
+                    return Err(failure("division needs one per recipient".into()));
+                }
+                let division = crate::effects::choose_division(
+                    self,
+                    choices,
+                    &ctx,
+                    None,
+                    t.controller,
+                    total,
+                    targets,
+                )?;
+                self.play.proposals.insert(
+                    id,
+                    crate::casting::Proposal {
+                        modes: s.modes.clone(),
+                        targets: s.targets.clone(),
+                        division: Some(division),
+                        ..Default::default()
+                    },
+                );
+            }
             self.play.stack.push(StackEntry {
                 id,
                 controller: t.controller,

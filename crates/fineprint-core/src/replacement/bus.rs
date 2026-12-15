@@ -919,7 +919,31 @@ impl Bus<'_, '_, '_> {
                 }
                 None => true,
             })
-            .filter(|e| self.matches(&e.matcher, event))
+            .filter(|e| {
+                // CR 614.8, 704.5g-h: lethal damage and deathtouch destroy.
+                // Shield counters, by contrast, only replace destruction by an effect.
+                use crate::events::ZoneChangeCause;
+                if e.description == crate::effects::REGENERATION_SHIELD
+                    && e.matcher.cause == Some(ZoneChangeCause::Destroy)
+                    && matches!(
+                        event,
+                        GameEvent::ZoneChange {
+                            cause: ZoneChangeCause::StateBasedDestroy,
+                            ..
+                        }
+                    )
+                {
+                    self.matches(
+                        &EventMatcher {
+                            cause: Some(ZoneChangeCause::StateBasedDestroy),
+                            ..e.matcher.clone()
+                        },
+                        event,
+                    )
+                } else {
+                    self.matches(&e.matcher, event)
+                }
+            })
             .filter(|e| {
                 self.registry.damage_sources.get(&e.id).is_none_or(|allowed|
                 matches!(event,GameEvent::Damage{source:Some(s),..} if allowed.contains(s))

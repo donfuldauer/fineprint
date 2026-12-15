@@ -198,6 +198,12 @@ pub trait CastState: Transactional {
     /// The amount to divide among the targets, if any (CR 601.2d); `None`: nothing to divide.
     fn division_total(&self, req: &CastRequest, proposal: &Proposal) -> Option<u64>;
 
+    /// The target group sharing the amount, as an index into proposal.targets
+    /// (CR 601.2d, CR-049). The default covers all distinct targets.
+    fn division_slot(&self, _req: &CastRequest, _proposal: &Proposal) -> Option<usize> {
+        None
+    }
+
     /// CR 601.2a / 602.2a: puts the spell or ability on the stack as the topmost object with a
     /// new `ObjectId` and the caster as its controller, and returns that id. The real host moves
     /// the card out of its zone. No legality check happens here. The move is reversible: a
@@ -452,8 +458,16 @@ fn run<S: CastState>(
     };
     if let Some(total) = state.division_total(req, &proposal) {
         let mut seen = BTreeSet::new();
-        let recipients: Vec<ChoiceTarget> = proposal
-            .targets
+        let groups = if let Some(i) = state.division_slot(req, &proposal) {
+            let group = proposal
+                .targets
+                .get(i)
+                .ok_or_else(|| procedure_error(format!("unknown division slot {i}")))?;
+            std::slice::from_ref(group)
+        } else {
+            proposal.targets.as_slice()
+        };
+        let recipients: Vec<ChoiceTarget> = groups
             .iter()
             .flatten()
             .copied()

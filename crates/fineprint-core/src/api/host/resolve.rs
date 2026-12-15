@@ -46,6 +46,27 @@ impl Script {
         }
         self
     }
+    // CR 601.2d, 603.3d. Only a division among targets is announced.
+    // Nontargeted recipient choices are made during resolution.
+    pub(super) fn division(&self, world: &World, ctx: &EvalContext) -> Option<(usize, u64)> {
+        self.effect.iter().find_map(|i| {
+            let Instruction::DealDamage {
+                recipients:
+                    fineprint_dsl::ability::EventSubject::Object(ObjectSelectorAST::Ref(
+                        ReferenceAST::Target { slot },
+                    )),
+                divided: Some(true),
+                amount,
+                ..
+            } = i
+            else {
+                return None;
+            };
+            let index = self.slots.iter().position(|s| s.slot == *slot)?;
+            let n = interp::eval_value(world, ctx, amount).ok()?;
+            Some((index, u64::try_from(n).unwrap_or_default()))
+        })
+    }
     fn supported(&self) -> bool {
         self.effect
             .iter()
@@ -589,8 +610,22 @@ impl CastState for World {
             })
             .collect()
     }
-    fn division_total(&self, _: &CastRequest, _: &Proposal) -> Option<u64> {
-        None
+    fn division_total(&self, req: &CastRequest, proposal: &Proposal) -> Option<u64> {
+        // CR 601.2d. Count X and the modes actually announced.
+        let mut ctx = context(req.caster, req.object);
+        ctx.x = proposal.costs.x.and_then(|x| i64::try_from(x).ok());
+        self.script(req)
+            .select(&proposal.modes)
+            .division(self, &ctx)
+            .map(|(_, n)| n)
+    }
+    fn division_slot(&self, req: &CastRequest, proposal: &Proposal) -> Option<usize> {
+        let mut ctx = context(req.caster, req.object);
+        ctx.x = proposal.costs.x.and_then(|x| i64::try_from(x).ok());
+        self.script(req)
+            .select(&proposal.modes)
+            .division(self, &ctx)
+            .map(|(idx, _)| idx)
     }
     fn put_on_stack(&mut self, req: &CastRequest) -> ObjectId {
         self.create_entry(req).unwrap_or_else(|e| {
@@ -774,6 +809,29 @@ impl ResolveState for World {
                 ChoiceTarget::Player(p) => Referent::Player(p),
                 ChoiceTarget::Object(o) => Referent::Object(o),
             });
+        }
+        if let Instruction::DealDamage {
+            source,
+            recipients:
+                fineprint_dsl::ability::EventSubject::Object(ObjectSelectorAST::Ref(
+                    ReferenceAST::Target { slot },
+                )),
+            divided: Some(true),
+            ..
+        } = &e.instructions[index]
+            && let Some(shares) = self
+                .play
+                .proposals
+                .get(&e.id)
+                .and_then(|p| p.division.clone())
+        {
+            let legal = shares.into_iter().filter(|(target, _)| {
+                check
+                    .legal
+                    .iter()
+                    .any(|r| r.slot == *slot && r.target == *target)
+            });
+            return crate::effects::announced_damage(self, choices, &ctx, source, legal);
         }
         // CR 702.21a. The trigger refers to its original spell or ability.
         // Ability objects are cardless and so cannot be found by a zones query.

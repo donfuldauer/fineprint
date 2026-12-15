@@ -295,7 +295,13 @@ definitions and accepted responses. The scripts in `api/play_tests.rs` cover a c
 explicit targets, pregame choices, plot, hidden information and restoration.
 
 The demo gameplay tests in `api/effects_tests.rs` cover attachment and reattachment,
-named and inline token creation, Saga chapter triggers and modal face selection.
+named and inline token creation, divided damage, token copies, amass, incubation,
+proliferation, Saga chapter triggers and modal face selection. Damage shares
+belong to the announced target group. An illegal target loses its share on
+resolution. Regeneration can replace destruction from lethal damage as well
+as a destroy instruction. Counter movement, proliferation and token creation
+use the replacement bus. The token vocabulary supplies characteristics and
+the live adapter compiles a subset of its activated abilities.
 A chapter is a self-referencing `COUNTERS_PUT` trigger with a positive integer in
 `filters.chapter`. Each chapter triggers when the lore count first crosses its
 number from below, including multiple crossings in one event. Register named
@@ -311,8 +317,8 @@ definition may therefore require additional work before all of its abilities fun
 
 | Area | Forms still outside the adapter |
 | --- | --- |
-| Damage and counters | Divided `DEAL_DAMAGE`, `COUNTER_SPELL` with `unless`, `REGENERATE`, `MOVE_COUNTERS`, `PROLIFERATE` |
-| Tokens and copies | `CREATE_PREDEFINED_TOKEN`, `CREATE_COPY_TOKEN`, `POPULATE`, `AMASS`, `INCUBATE`, `COPY_SPELL_OR_ABILITY`, `CHANGE_TARGETS`, `CAST_FROM` |
+| Damage and counters | Several independent divisions on one stack object |
+| Tokens and copies | Role enchantment effects and complex predefined token ability text, `COPY_SPELL_OR_ABILITY`, `CHANGE_TARGETS`, `CAST_FROM` |
 | Layouts and control | `TRANSFORM`, `CONVERT`, `TURN_FACE_UP`, `TURN_FACE_DOWN`, `PHASE_OUT`, `GAIN_CONTROL`, `EXCHANGE_CONTROL`, `GOAD`, `MELD`, `MUTATE_MERGE`, `MANIFEST`, `CLOAK` |
 | Designations and keyword actions | `SET_DESIGNATION`, `VENTURE`, `RING_TEMPTS`, `INCREASE_SPEED`, `EMPOWER_JACE`, `EXPLORE`, `CONNIVE`, `DISCOVER`, `BLIGHT`, `WATERBEND` |
 | Persistent effects and triggers | `CREATE_CONTINUOUS_EFFECT`, `CREATE_DELAYED_TRIGGER`, `REFLEXIVE_TRIGGER`, and predicate-dependent expiry |

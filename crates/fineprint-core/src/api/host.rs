@@ -718,6 +718,21 @@ impl HeartbeatHost for World {
                 }
             }
         }
+        // CR 701.19a, 704.5g-h. Only consumed regeneration shields
+        // remove damage and take their permanent out of combat.
+        if out.is_ok() {
+            use crate::effects::EffectHost;
+            for id in snap.replacements.ids() {
+                if let Some(shield) = snap.replacements.get(id)
+                    && shield.description == crate::effects::REGENERATION_SHIELD
+                    && self.replacements.get(id).is_none()
+                    && let Some(object) = shield.matcher.affected_object
+                    && let Err(e) = self.clear_damage_and_remove_from_combat(object)
+                {
+                    self.play.error = Some(Interrupt::Error(e));
+                }
+            }
+        }
         self.sba_env.illegal_aura_targets = old_aura;
         self.sba_env.illegal_equipment_targets = old_equip;
         if out.is_ok()

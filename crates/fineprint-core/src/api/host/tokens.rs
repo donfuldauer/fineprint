@@ -6,9 +6,9 @@
 //! executor assigns fresh objects and submits creation and modifier batches.
 use super::*;
 use crate::effects::{TokenFaceSpec, TokenHost, TokenSpec};
-use crate::layers::CopyException;
+use crate::layers::{CopiableValues, CopyException, EffectOrigin, copiable_values};
 use fineprint_dsl::ability::{AbilityAST, AbilityBase, KeywordInstanceAST};
-use fineprint_dsl::card::{ColorBitmask, LayoutBehavior};
+use fineprint_dsl::card::{CardFaceDSL, ColorBitmask, FaceKind, LayoutBehavior};
 use fineprint_dsl::effect::{Instruction, TokenSource};
 use fineprint_dsl::expr::ValueExpressionAST;
 
@@ -61,8 +61,102 @@ impl World {
     }
 }
 
-fn inline(f: &TokenFaceSpec) -> Result<CardDefinitionDSL, ChoiceError> {
-    let error = |e: String| ChoiceError::Procedure(format!("invalid token: {e}"));
+fn token_abilities(i: usize, text: &str) -> Vec<AbilityAST> {
+    use fineprint_dsl::ability::{ActivatedAbilityAST, CostAST};
+    use fineprint_dsl::expr::{PlayerSelectorAST, ReferenceAST};
+    use fineprint_dsl::mana::ManaCostDSL;
+    let base = AbilityBase::new(format!("token{i}"));
+    let player = PlayerSelectorAST::Ref(ReferenceAST::Controller);
+    let this = ObjectSelectorAST::Ref(ReferenceAST::SelfRef);
+    let one = ValueExpressionAST::Literal(1);
+    // CR 111.10. Compile the vocabulary's activation syntax, including
+    // the transforming front face of the CR 701.53a token.
+    if let Some((price, effect)) = text.split_once(": ") {
+        let cost = price
+            .split(", ")
+            .map(|term| {
+                Some(match term {
+                    "{T}" => CostAST::TapSource,
+                    "Sacrifice this token" => CostAST::Sacrifice {
+                        selector: this.clone(),
+                        count: one.clone(),
+                    },
+                    "Discard a card" => CostAST::Discard {
+                        selector: serde_json::from_value(serde_json::json!({"zones":["HAND"]}))
+                            .ok()?,
+                        count: one.clone(),
+                        random: None,
+                    },
+                    _ => CostAST::PayMana {
+                        mana: ManaCostDSL::parse(term).ok()?,
+                    },
+                })
+            })
+            .collect::<Option<Vec<_>>>();
+        // CR 605.1a. Expose each colour choice as a distinct production
+        // vector on the same permanent, with the same activation costs.
+        let symbols: &[&str] = match effect {
+            "Add one mana of any color." => &["W", "U", "B", "R", "G"],
+            "Add {R} or {G}." => &["R", "G"],
+            _ => &[],
+        };
+        if let Some(cost) = &cost
+            && !symbols.is_empty()
+        {
+            return symbols
+                .iter()
+                .map(|symbol| {
+                    let mut base = AbilityBase::new(format!("token{i}:{symbol}"));
+                    base.is_mana_ability = Some(true);
+                    let mut native =
+                        fineprint_dsl::effect::NativeEffectAST::new("native.mana.add", 1);
+                    native
+                        .params
+                        .insert("mana".into(), format!("{{{symbol}}}").into());
+                    AbilityAST::Activated(ActivatedAbilityAST {
+                        base,
+                        cost: cost.clone(),
+                        timing: None,
+                        limits: None,
+                        activate_only_if: None,
+                        is_loyalty: None,
+                        targets: None,
+                        modes: None,
+                        effect: vec![Instruction::NativeEffect(native)],
+                    })
+                })
+                .collect();
+        }
+        let effect = match effect {
+            "Transform this token." => Some(Instruction::Transform { objects: this }),
+            "Draw a card." => Some(Instruction::Draw { player, count: one }),
+            "You gain 3 life." => Some(Instruction::GainLife {
+                player,
+                amount: ValueExpressionAST::Literal(3),
+            }),
+            _ => None,
+        };
+        if let (Some(cost), Some(effect)) = (cost, effect) {
+            return vec![AbilityAST::Activated(ActivatedAbilityAST {
+                base,
+                cost,
+                timing: None,
+                limits: None,
+                activate_only_if: None,
+                is_loyalty: None,
+                targets: None,
+                modes: None,
+                effect: vec![effect],
+            })];
+        }
+    }
+    vec![AbilityAST::Keyword(KeywordInstanceAST::new(
+        base,
+        text.to_ascii_uppercase().replace(' ', "_"),
+    ))]
+}
+
+fn inline(f: &TokenFaceSpec) -> CardFaceDSL {
     let colors = f.colors.iter().fold(0, |mask, color| {
         mask | match color.as_str() {
             "white" => 1,
@@ -73,27 +167,68 @@ fn inline(f: &TokenFaceSpec) -> Result<CardDefinitionDSL, ChoiceError> {
             _ => 0,
         }
     });
-    let colors = ColorBitmask::new(colors).ok_or_else(|| error("color".into()))?;
-    let abilities = f
-        .abilities
-        .iter()
-        .enumerate()
-        .map(|(i, s)| {
-            AbilityAST::Keyword(KeywordInstanceAST::new(
-                AbilityBase::new(format!("keyword{i}")),
-                s.to_ascii_uppercase().replace(' ', "_"),
-            ))
-        })
-        .collect::<Vec<_>>();
+    CardFaceDSL {
+        face_kind: FaceKind::Main,
+        name: f.name.clone(),
+        mana_cost: None,
+        color_indicator: ColorBitmask::new(colors),
+        card_types: f.card_types.clone(),
+        supertypes: f.supertypes.clone(),
+        subtypes: f.subtypes.clone(),
+        text: Default::default(),
+        abilities: f
+            .abilities
+            .iter()
+            .enumerate()
+            .flat_map(|(i, s)| token_abilities(i, s))
+            .collect(),
+        power: f.power.map(ValueExpressionAST::Literal),
+        toughness: f.toughness.map(ValueExpressionAST::Literal),
+        loyalty: None,
+        defense: None,
+        hand_modifier: None,
+        life_modifier: None,
+    }
+}
+
+fn copy_face(v: &CopiableValues) -> CardFaceDSL {
+    let c = &v.characteristics;
+    CardFaceDSL {
+        face_kind: FaceKind::Main,
+        name: c.names.first().cloned().unwrap_or_default(),
+        mana_cost: c.mana_cost.clone(),
+        color_indicator: c.color_indicator,
+        card_types: c.card_types.iter().cloned().collect(),
+        supertypes: c.supertypes.iter().cloned().collect(),
+        subtypes: c.subtypes.iter().cloned().collect(),
+        text: c.rules_text.clone(),
+        abilities: c.abilities.clone(),
+        power: c.power.clone(),
+        toughness: c.toughness.clone(),
+        loyalty: c.loyalty,
+        defense: c.defense,
+        hand_modifier: c.hand_modifier,
+        life_modifier: c.life_modifier,
+    }
+}
+
+fn definition(
+    front: CardFaceDSL,
+    back: Option<CardFaceDSL>,
+) -> Result<CardDefinitionDSL, ChoiceError> {
+    let error = |e: String| ChoiceError::Procedure(format!("invalid token: {e}"));
+    let colors = front.color_indicator.unwrap_or(ColorBitmask::NONE);
     let mut def:CardDefinitionDSL=serde_json::from_value(serde_json::json!({
         "cardDefId":"inline","definitionHash":"","dslVersion":fineprint_dsl::card::DSL_VERSION,
         "source":{"oracleTextHash":"0".repeat(64),"origin":"PARSER","rulesBaseline":crate::format::RULES_BASELINE},
         "supportStatus":"AUTO_PARSED","layout":"TOKEN","colorIdentity":colors,"digitalOnly":false,"legalities":{},
-        "faces":[{"faceKind":"MAIN","name":f.name,"colorIndicator":colors,"cardTypes":f.card_types,
-            "supertypes":f.supertypes,"subtypes":f.subtypes,"text":[],"abilities":abilities}]
+        "faces":[front]
     })).map_err(|e|error(e.to_string()))?;
-    def.faces[0].power = f.power.map(ValueExpressionAST::Literal);
-    def.faces[0].toughness = f.toughness.map(ValueExpressionAST::Literal);
+    if let Some(mut other) = back {
+        other.face_kind = FaceKind::Back;
+        def.layout = LayoutBehavior::DfcNonmodal;
+        def.faces.push(other);
+    }
     def.card_def_id = format!(
         "inline.{}",
         def.compute_hash().map_err(|e| error(e.to_string()))?
@@ -147,8 +282,98 @@ impl TokenHost for World {
                 .get(id)
                 .cloned()
                 .ok_or_else(|| ChoiceError::Procedure("unknown token".into()))?,
-            None => inline(&spec.front)?,
+            None => definition(inline(&spec.front), spec.back.as_ref().map(inline))?,
         };
+        self.issue_token(def)
+    }
+    fn copy_token_card(
+        &mut self,
+        source: ObjectId,
+        exceptions: &[CopyException],
+    ) -> Result<Option<CardId>, ChoiceError> {
+        let Some(record) = self.zones.object(source) else {
+            return Ok(None);
+        };
+        // CR 707.2, 707.9. Freeze layer one only. Never clone the hidden
+        // definition, counters or physical status of the original object.
+        let snapshot = |world: &World| {
+            let board = Board::of(world);
+            let env = GameEnvironment::new(&world.game, &board);
+            let values = copiable_values(world.game.effects(), &env, source)
+                .map_err(|e| ChoiceError::Procedure(e.to_string()))?;
+            Ok::<_, ChoiceError>(values.copy_with(&values.characteristics, exceptions))
+        };
+        let values = snapshot(self)?;
+        let mut front = copy_face(&values);
+        let mut back = None;
+        let mut transformed = false;
+        // CR 707.8a: a copy of a transforming permanent copies both faces.
+        if let Some(perm) = self.permanents.get(source)
+            && !perm.status().face_down
+            && self
+                .defs
+                .get(&record.card)
+                .is_some_and(|d| d.layout == LayoutBehavior::DfcNonmodal)
+        {
+            transformed = perm.transformed;
+            let mut other = self.clone();
+            other
+                .permanents
+                .get_mut(source)
+                .map_err(|e| ChoiceError::Procedure(e.to_string()))?
+                .transformed = !transformed;
+            let mut other_face = copy_face(&snapshot(&other)?);
+            if transformed {
+                std::mem::swap(&mut front, &mut other_face)
+            }
+            back = Some(other_face);
+        }
+        let fixed = back.is_none().then_some(values);
+        let card = self.issue_token(definition(front, back)?)?;
+        self.play
+            .hooks
+            .token_copies
+            .insert(card, (fixed, transformed));
+        Ok(Some(card))
+    }
+    fn grant_subtype(&mut self, id: ObjectId, subtype: &str) -> Result<(), ChoiceError> {
+        use crate::layers::{Affected, ContinuousEffect, LayerModification};
+        use fineprint_dsl::ability::Layer;
+        // CR 701.47a: an existing Army becomes the amass subtype in
+        // addition to its other types. This is not a copiable value.
+        let Some(p) = self.permanents.get(id) else {
+            return Ok(());
+        };
+        let controller = p.controller();
+        let timestamp = self
+            .game
+            .stamp_resolved_effect()
+            .map_err(|e| ChoiceError::Procedure(e.to_string()))?;
+        self.game
+            .register_effect(
+                ContinuousEffect {
+                    source: None,
+                    controller,
+                    timestamp,
+                    layer: Layer::L4,
+                    is_cda: false,
+                    origin: EffectOrigin::Resolved,
+                    affected: Affected::Objects([id].into()),
+                    modification: LayerModification::AddTypes {
+                        supertypes: Default::default(),
+                        card_types: Default::default(),
+                        subtypes: [subtype.into()].into(),
+                    },
+                },
+                None,
+            )
+            .map_err(|e| ChoiceError::Procedure(e.to_string()))?;
+        Ok(())
+    }
+}
+
+impl World {
+    fn issue_token(&mut self, def: CardDefinitionDSL) -> Result<CardId, ChoiceError> {
         let card = self
             .game
             .issue_card_id()
@@ -156,16 +381,37 @@ impl TokenHost for World {
         Arc::make_mut(&mut self.defs).insert(card, def);
         Ok(card)
     }
-    fn copy_token_card(
-        &mut self,
-        _: ObjectId,
-        _: &[CopyException],
-    ) -> Result<Option<CardId>, ChoiceError> {
-        Err(ChoiceError::Procedure("copy token unavailable".into()))
-    }
-    fn grant_subtype(&mut self, _: ObjectId, _: &str) -> Result<(), ChoiceError> {
-        Err(ChoiceError::Procedure(
-            "token subtype grant unavailable".into(),
-        ))
+
+    // CR 707.2. Apply the frozen layer-one values (including explicit color
+    // changes and mana value provenance) only to actual created objects.
+    pub(super) fn finish_token_copies(&mut self) -> Result<(), Interrupt> {
+        for (card, (fixed, transformed)) in std::mem::take(&mut self.play.hooks.token_copies) {
+            let Some(id) = self.zones.object_of_card(card) else {
+                continue;
+            };
+            let Ok(p) = self.permanents.get_mut(id) else {
+                continue;
+            };
+            p.transformed = transformed;
+            let controller = p.controller();
+            if let Some(values) = fixed {
+                let timestamp = self
+                    .game
+                    .stamp_resolved_effect()
+                    .map_err(|e| failure(e.to_string()))?;
+                let effect = crate::layers::copiable_effect(
+                    &values,
+                    None,
+                    controller,
+                    EffectOrigin::Resolved,
+                    timestamp,
+                    [id].into(),
+                );
+                self.game
+                    .register_effect(effect, None)
+                    .map_err(|e| failure(e.to_string()))?;
+            }
+        }
+        Ok(())
     }
 }

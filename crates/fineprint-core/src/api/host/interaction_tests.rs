@@ -659,3 +659,412 @@ fn req_dsl_014_action_recruit_discard() {
         );
     });
 }
+
+/// REQ-API-002, REQ-EVENT-001. CR 701.19a-c, 704.5f-h.
+#[test]
+fn req_api_002_regeneration_only_replaces_destruction() {
+    for (lethal, forbidden, zero) in [
+        (false, false, false),
+        (false, true, false),
+        (true, false, false),
+        (true, false, true),
+    ] {
+        let (mut w, id) = world(3, 0);
+        if zero {
+            face_mut(&mut w, id).toughness = Some(ValueExpressionAST::Literal(0));
+        }
+        w.permanents.set_tapped(id, false).unwrap();
+        w.permanents
+            .set_attack(id, AttackState::Attacking(Some(AttackTarget::Player(P2))))
+            .unwrap();
+        with_choices(w, |w, c| {
+            let ctx = environment::context(P1, id);
+            let objects = ObjectSelectorAST::Ref(ReferenceAST::SelfRef);
+            w.events
+                .markers_mut()
+                .set_damage(id, if lethal { 2 } else { 1 });
+            w.instruction(
+                c,
+                &ctx,
+                &Instruction::Regenerate {
+                    objects: objects.clone(),
+                },
+            )
+            .unwrap();
+            assert!(!w.object(id).unwrap().tapped);
+            assert_eq!(w.defending_player(id), Some(P2));
+            assert!(w.events.markers().damage(id) > 0);
+            if lethal {
+                w.sba_pass(c).unwrap();
+            } else {
+                w.instruction(
+                    c,
+                    &ctx,
+                    &Instruction::Destroy {
+                        objects,
+                        no_regeneration: Some(forbidden),
+                    },
+                )
+                .unwrap();
+            }
+            if forbidden || zero {
+                assert!(w.permanents.get(id).is_none());
+                return;
+            }
+            assert!(w.object(id).unwrap().tapped);
+            assert_eq!(w.events.markers().damage(id), 0);
+            assert!(!w.object(id).unwrap().attacking);
+            assert!(w.replacements.is_empty());
+            w.sba_pass(c).unwrap();
+            assert!(w.permanents.get(id).is_some());
+        });
+    }
+}
+
+/// REQ-SUB-001, REQ-LAYER-001. CR 707.2, 701.36a, 701.47a.
+/// An existing Army gets the added subtype, but its copies do not.
+#[test]
+fn req_sub_001_copy_tokens_and_amass() {
+    let (mut w, id) = world(3, 0);
+    face_mut(&mut w, id).subtypes = vec!["Army".into()];
+    with_choices(w, |w, c| {
+        let ctx = environment::context(P1, id);
+        w.instruction(
+            c,
+            &ctx,
+            &Instruction::Amass {
+                n: ValueExpressionAST::Literal(2),
+            },
+        )
+        .unwrap();
+        assert!(
+            w.object(id)
+                .unwrap()
+                .characteristics
+                .subtypes
+                .contains("Zombie")
+        );
+        assert_eq!(w.events.markers().counter(id, "+1/+1"), 2);
+        let copy = Instruction::CreateCopyToken {
+            of: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
+            except: Some(
+                [
+                    ("power".into(), json!(5)),
+                    ("colors".into(), json!(["red"])),
+                ]
+                .into(),
+            ),
+        };
+        w.instruction(c, &ctx, &copy).unwrap();
+        w.instruction(c, &ctx, &Instruction::Populate).unwrap();
+        assert_eq!(w.permanents.ids().len(), 3);
+        for token in w.permanents.ids().into_iter().filter(|&t| t != id) {
+            let view = w.object(token).unwrap();
+            assert!(!view.tapped);
+            assert!(w.events.markers().counters(token).is_empty());
+            assert_eq!(view.characteristics.subtypes, ["Army".into()].into());
+            assert_eq!(view.characteristics.colors.bits(), 8);
+            assert_eq!(
+                view.characteristics.power,
+                Some(ValueExpressionAST::Literal(5))
+            );
+        }
+    });
+}
+
+/// REQ-SUB-001, REQ-SUB-002. CR 701.53a, 111.10, 122.5, 701.34a.
+/// A rejected answer leaves the request and state intact. Replay must
+/// repeat the same choices from either controller.
+#[test]
+fn req_sub_002_live_move_and_proliferate() {
+    use crate::choice::{ChoiceSession, Status};
+    for player in [P1, P2] {
+        let (w, source) = world(3, 0);
+        let (w, incubator) = with_choices(w, |w, c| {
+            let mut ctx = environment::context(player, source);
+            w.instruction(
+                c,
+                &ctx,
+                &Instruction::Incubate {
+                    n: ValueExpressionAST::Literal(2),
+                },
+            )
+            .unwrap();
+            let id = w
+                .permanents
+                .ids()
+                .into_iter()
+                .find(|&t| t != source)
+                .unwrap();
+            assert_eq!(w.object(id).unwrap().controller, Some(player));
+            assert!(w.activation(id, "token0").is_some());
+            let def = &w.defs[&w.zones.object(id).unwrap().card];
+            assert_eq!(def.faces.len(), 2);
+            assert!(def.faces[1].card_types.contains(&"Creature".into()));
+            let from = ObjectSelectorAST::Ref(ReferenceAST::Target { slot: 0 });
+            ctx.targets.push(Some(Referent::Object(id)));
+            let dest = ObjectSelectorAST::Ref(ReferenceAST::SelfRef);
+            for (to, phased) in [(from.clone(), false), (dest.clone(), true), (dest, false)] {
+                w.permanents.set_phased_out(source, phased).unwrap();
+                assert_eq!(w.events.markers().counter(id, "+1/+1"), 2);
+                w.instruction(
+                    c,
+                    &ctx,
+                    &Instruction::MoveCounters {
+                        from: from.clone(),
+                        to,
+                        kind: "+1/+1".into(),
+                        count: ValueExpressionAST::Literal(1),
+                    },
+                )
+                .unwrap();
+            }
+            assert_eq!(w.events.markers().counter(id, "+1/+1"), 1);
+            assert_eq!(w.events.markers().counter(source, "+1/+1"), 1);
+            w.instruction(
+                c,
+                &ctx,
+                &Instruction::PutCounters {
+                    objects: from,
+                    kind: "charge".into(),
+                    count: ValueExpressionAST::Literal(3),
+                },
+            )
+            .unwrap();
+            (w.clone(), id)
+        });
+        let run = |world: &mut World, c: &mut ChoiceContext<'_>| {
+            world.instruction(
+                c,
+                &environment::context(player, source),
+                &Instruction::Proliferate { choice: None },
+            )
+        };
+        let mut session = ChoiceSession::start(w.clone(), run).unwrap();
+        let request = session.pending().unwrap().clone();
+        assert_eq!(request.chooser, player);
+        let before = session.state_hash();
+        assert!(
+            session
+                .submit(request.request_id, ChoiceResponse::PassPriority)
+                .is_err()
+        );
+        assert_eq!(before, session.state_hash());
+        assert_eq!(session.pending(), Some(&request));
+        session
+            .submit(
+                request.request_id,
+                ChoiceResponse::SubmitObjectSelection {
+                    objects: vec![incubator],
+                },
+            )
+            .unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("unresolved proliferation")
+        };
+        assert_eq!(state.events.markers().counter(incubator, "charge"), 4);
+        assert_eq!(state.events.markers().counter(incubator, "+1/+1"), 2);
+        assert_eq!(state.events.markers().counter(source, "+1/+1"), 1);
+        let replay = ChoiceSession::replay(w, run, session.answers()).unwrap();
+        assert_eq!(replay.state_hash(), session.state_hash());
+    }
+}
+
+/// REQ-API-002, REQ-DSL-010. CR 601.2d, 608.2b.
+/// Losing a recipient never reallocates its share or asks for a second split.
+#[test]
+fn req_api_002_announced_damage_is_not_redistributed() {
+    use crate::casting::{CastKind, CastRequest, CastState, Proposal};
+    use crate::choice::ChoiceTarget;
+    let (mut w, first) = world(3, 1);
+    own_turn(&mut w);
+    let object = GameStartHost::hand(&w, P1)[0];
+    let face = face_mut(&mut w, object);
+    face.card_types = vec!["Instant".into()];
+    face.abilities.push(serde_json::from_value(json!({
+        "kind":"SPELL","abilityId":"divide","targets":[{"slot":0,"min":1,"max":2,"selector":{"zones":["BATTLEFIELD"]}}],
+        "effect":[{"op":"DEAL_DAMAGE","source":{"ref":"SELF"},"recipients":{"ref":"TARGET","slot":0},"divided":true,"amount":{"LITERAL":3}}]
+    })).unwrap());
+    with_choices(w, |w, c| {
+        w.instruction(
+            c,
+            &environment::context(P1, first),
+            &Instruction::CreatePredefinedToken {
+                kind: "d".into(),
+                count: None,
+            },
+        )
+        .unwrap();
+        let second = w
+            .permanents
+            .ids()
+            .into_iter()
+            .find(|&t| t != first)
+            .unwrap();
+        let req = CastRequest {
+            caster: P1,
+            object,
+            kind: CastKind::Spell {
+                face_index: 0,
+                cast_mode: "NORMAL".into(),
+            },
+        };
+        let targets = [first, second].map(ChoiceTarget::Object);
+        let proposal = Proposal {
+            targets: vec![targets.to_vec()],
+            division: Some(vec![(targets[0], 1), (targets[1], 2)]),
+            ..Default::default()
+        };
+        assert!(w.spell_supported(P1, object, w.face(object).unwrap()));
+        assert_eq!(w.division_total(&req, &proposal), Some(3));
+        let id = w.put_on_stack(&req);
+        w.finish_entry(&req, id, &proposal).unwrap();
+        w.permanents.set_phased_out(second, true).unwrap();
+        w.resolve_top(c).unwrap();
+        assert_eq!(w.events.markers().damage(first), 1);
+        assert_eq!(w.events.markers().damage(second), 0);
+        assert!(w.stack_is_empty());
+    });
+}
+
+/// REQ-API-002, REQ-DSL-010. CR 118.12a, 701.6a. Both payment
+/// choices are real even with a payable nonmana cost.
+#[test]
+fn req_api_002_counter_unless_paid() {
+    use crate::casting::{CastKind, CastRequest, CastState};
+    use crate::choice::{ChoiceSession, Status};
+    use fineprint_dsl::ability::CostAST;
+    let (mut w, source) = world(3, 1);
+    own_turn(&mut w);
+    let object = GameStartHost::hand(&w, P1)[0];
+    let spell = w.put_on_stack(&CastRequest {
+        caster: P1,
+        object,
+        kind: CastKind::Spell {
+            face_index: 0,
+            cast_mode: "NORMAL".into(),
+        },
+    });
+    let mut ctx = environment::context(P2, source);
+    ctx.targets.push(Some(Referent::Object(spell)));
+    let counter = Instruction::CounterSpell {
+        objects: ObjectSelectorAST::Ref(ReferenceAST::Target { slot: 0 }),
+        unless: Some(vec![CostAST::PayLife {
+            amount: ValueExpressionAST::Literal(2),
+        }]),
+    };
+    for pay in [false, true] {
+        let mut session =
+            ChoiceSession::start(w.clone(), |w, c| w.instruction(c, &ctx, &counter)).unwrap();
+        let request = session.pending().unwrap();
+        assert_eq!(request.chooser, P1);
+        let answer = if pay {
+            ChoiceResponse::PayCosts {
+                auto_pay: true,
+                methods: vec![],
+                mana_abilities: vec![],
+            }
+        } else {
+            ChoiceResponse::DeclineOptionalPayment
+        };
+        session.submit(request.request_id, answer).unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("unresolved payment")
+        };
+        assert_eq!(state.zones.object(spell).is_some(), pay);
+        assert_eq!(state.stack_is_empty(), !pay);
+        assert_eq!(
+            state.player_stat(P1, &PlayerStat::Life),
+            Some(if pay { 18 } else { 20 })
+        );
+    }
+}
+
+/// REQ-SUB-001, REQ-DSL-010. CR 111.10. Each mana option carries the
+/// full activation cost. Inline literals from keyword expansions work too.
+#[test]
+fn req_sub_001_live_token_mana_choices() {
+    use fineprint_dsl::ability::{AbilityAST, CostAST};
+    let (w, source) = world(3, 0);
+    with_choices(w, |w, c| {
+        let ctx = environment::context(P1, source);
+        for (letter, n, tap, sacrifice) in [
+            ("a", 5, true, true),
+            ("c", 5, false, true),
+            ("x", 2, true, false),
+        ] {
+            w.instruction(
+                c,
+                &ctx,
+                &Instruction::CreatePredefinedToken {
+                    kind: letter.into(),
+                    count: None,
+                },
+            )
+            .unwrap();
+            let token = w.permanents.ids().into_iter().max().unwrap();
+            let abilities = &w.face(token).unwrap().abilities;
+            assert_eq!(abilities.len(), n);
+            for ability in abilities {
+                let AbilityAST::Activated(a) = ability else {
+                    panic!("expected activation")
+                };
+                assert_eq!(a.base.is_mana_ability, Some(true));
+                assert_eq!(a.cost.contains(&CostAST::TapSource), tap);
+                assert_eq!(
+                    a.cost
+                        .iter()
+                        .any(|cost| matches!(cost, CostAST::Sacrifice { .. })),
+                    sacrifice
+                );
+                assert!(
+                    matches!(&a.effect[..],[Instruction::NativeEffect(e)] if e.mana_production().is_some())
+                );
+            }
+        }
+        let inline=serde_json::from_value(json!({"op":"CREATE_TOKEN","inline":{"cardTypes":["Creature"],"power":{"LITERAL":1},"toughness":{"LITERAL":2}},"count":{"LITERAL":1}})).unwrap();
+        w.instruction(c, &ctx, &inline).unwrap();
+        let token = w.permanents.ids().into_iter().max().unwrap();
+        let view = w.object(token).unwrap();
+        assert_eq!((view.power, view.toughness), (Some(1), Some(2)));
+    });
+}
+
+/// REQ-LAYER-001, REQ-SUB-001. CR 707.2. The hidden definition of a
+/// face-down original cannot contribute its name, cost or abilities.
+#[test]
+fn req_layer_001_token_copy_face_down_profile() {
+    let (mut w, id) = world(3, 0);
+    w.permanents.set_face_down(id, true).unwrap();
+    let ts = w
+        .game
+        .stamp_object(id, crate::layers::StampReason::TurnedFaceUpOrDown)
+        .unwrap();
+    let layer = crate::layers::face_down_effect(
+        &crate::layouts::FaceDownProfile::default_2_2(),
+        None,
+        P1,
+        crate::layers::EffectOrigin::Resolved,
+        ts,
+        id,
+    );
+    w.game.register_effect(layer, None).unwrap();
+    with_choices(w, |w, c| {
+        w.instruction(
+            c,
+            &environment::context(P1, id),
+            &Instruction::CreateCopyToken {
+                of: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
+                except: None,
+            },
+        )
+        .unwrap();
+        let token = w.permanents.ids().into_iter().find(|t| *t != id).unwrap();
+        let view = w.object(token).unwrap();
+        assert!(!view.face_down);
+        assert!(view.characteristics.names.is_empty());
+        assert!(view.characteristics.mana_cost.is_none());
+        assert!(view.characteristics.abilities.is_empty());
+        assert_eq!((view.power, view.toughness), (Some(2), Some(2)));
+    });
+}

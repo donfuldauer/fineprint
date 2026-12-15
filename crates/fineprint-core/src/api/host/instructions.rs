@@ -7,7 +7,6 @@ use super::*;
 use crate::effects::{
     self, EffectHost, ExileReturn, ExpiryHook, PlayPermission, Prohibited, TurnEvent,
 };
-use crate::events::CounterTarget;
 use crate::interp::{self, EvalContext, InterpEnv};
 use crate::knowledge::Knowledge;
 use crate::replacement::{BusReport, process_batch};
@@ -20,6 +19,7 @@ pub(super) struct Hooks {
     pub(super) current: Option<EvalContext>,
     pub(super) flow: super::flow::Flow,
     pub(super) token_id: Option<String>,
+    pub(super) token_copies: BTreeMap<CardId, (Option<crate::layers::CopiableValues>, bool)>,
     shields: Vec<(EffectId, ExpiryHook)>,
     returns: Vec<(ExileReturn, ExpiryHook)>,
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
@@ -82,6 +82,11 @@ pub(super) fn supported(i: &Instruction) -> bool {
             | Goad { .. }
             | CreateContinuousEffect { .. }
             | CreateToken { .. }
+            | CreatePredefinedToken { .. }
+            | CreateCopyToken { .. }
+            | Populate
+            | Amass { .. }
+            | Incubate { .. }
             | Mill { .. }
             | Discard { .. }
             | Move { .. }
@@ -92,21 +97,21 @@ pub(super) fn supported(i: &Instruction) -> bool {
             | PutOnTopOrBottom { .. }
             | ExileUntil { .. }
             | PlayPermissionGrant { .. }
-            | DealDamage {
-                divided: None | Some(false),
-                ..
-            }
+            | DealDamage { .. }
             | Fight { .. }
             | Bite { .. }
             | GainLife { .. }
             | LoseLife { .. }
             | SetLife { .. }
             | Prevent { .. }
+            | Regenerate { .. }
             | Destroy { .. }
             | Sacrifice { .. }
             | CounterSpell { .. }
             | PutCounters { .. }
             | RemoveCounters { .. }
+            | MoveCounters { .. }
+            | Proliferate { .. }
             | TapOrUntap { .. }
     )
 }
@@ -243,12 +248,15 @@ impl World {
             | LoseLife { .. }
             | SetLife { .. }
             | Prevent { .. }
+            | Regenerate { .. }
             | Destroy { .. }
             | Sacrifice { .. }
             | CounterSpell { .. } => effects::execute_damage_instruction(self, choices, ctx, i)?,
-            CreatePredefinedToken { .. } => {
-                effects::execute_token_instruction(self, choices, ctx, i)?
-            }
+            CreatePredefinedToken { .. }
+            | CreateCopyToken { .. }
+            | Populate
+            | Amass { .. }
+            | Incubate { .. } => effects::execute_token_instruction(self, choices, ctx, i)?,
             CreateToken { token, .. } => {
                 self.play.hooks.token_id = match token {
                     fineprint_dsl::effect::TokenSource::Def(id) => Some(id.clone()),
@@ -351,43 +359,10 @@ impl World {
                     .collect();
                 self.emit(choices, EventBatch::from_events(batch))?;
             }
-            PutCounters {
-                objects,
-                kind,
-                count,
-            }
-            | RemoveCounters {
-                objects,
-                kind,
-                count,
-            } => {
-                let amount = interp::eval_value(self, ctx, count)
-                    .map_err(|e| failure(e.to_string()))?
-                    .max(0);
-                let ids = interp::select_objects(self, ctx, objects)
-                    .map_err(|e| failure(e.to_string()))?
-                    .items;
-                let batch = ids
-                    .into_iter()
-                    .map(|id| {
-                        let target = CounterTarget::Object(id);
-                        if matches!(i, PutCounters { .. }) {
-                            GameEvent::AddCounters {
-                                target,
-                                kind: kind.clone(),
-                                amount,
-                            }
-                        } else {
-                            GameEvent::RemoveCounters {
-                                target,
-                                kind: kind.clone(),
-                                amount,
-                            }
-                        }
-                    })
-                    .collect();
-                self.emit(choices, EventBatch::from_events(batch))?;
-            }
+            PutCounters { .. }
+            | RemoveCounters { .. }
+            | MoveCounters { .. }
+            | Proliferate { .. } => effects::execute_counter_instruction(self, choices, ctx, i)?,
             _ => return Err(unsupported("effect instruction")),
         }
         self.expire_flow(None)?;
@@ -662,6 +637,7 @@ impl EffectHost for World {
                 self.execute_one(GameEvent::Attach { attachment, target })?;
             }
         }
+        self.finish_token_copies()?;
         self.apply_damaged_counters(&before)?;
         self.observe_batches(&before)?;
         self.play.stack.retain(|e| {
@@ -720,8 +696,15 @@ impl EffectHost for World {
         }
         Ok(())
     }
-    fn clear_damage_and_remove_from_combat(&mut self, _: ObjectId) -> Result<(), ChoiceError> {
-        Err(ChoiceError::Procedure("regeneration unavailable".into()))
+    fn clear_damage_and_remove_from_combat(&mut self, id: ObjectId) -> Result<(), ChoiceError> {
+        // CR 701.19a: the replacement itself submitted the tap event.
+        if self.permanents.get(id).is_some() {
+            self.permanents
+                .remove_from_combat(id)
+                .map_err(|e| ChoiceError::Procedure(e.to_string()))?;
+            self.events.markers_mut().heal(id);
+        }
+        Ok(())
     }
     fn pay_unless_cost(
         &mut self,

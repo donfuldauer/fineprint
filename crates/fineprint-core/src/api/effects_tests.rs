@@ -533,3 +533,157 @@ fn req_api_002_flow_choices_across_seats() {
     assert_eq!(v.players[1].life, 22);
     g.restore();
 }
+
+/// REQ-API-001, REQ-API-002, REQ-SUB-001, REQ-SUB-002. A triggered
+/// token sequence suspends at proliferation and resumes in a new engine.
+#[test]
+fn req_sub_001_triggered_token_sequence() {
+    let mut d = builder();
+    d.faces[0].abilities[0]=serde_json::from_value(json!({
+        "kind":"TRIGGERED","abilityId":"make","trigger":{"mode":"EVENT","event":{"kind":"ENTERS","subject":{"ref":"SELF"}}},
+        "effect":[
+            {"op":"CREATE_PREDEFINED_TOKEN","kind":"d"},
+            {"op":"POPULATE"},
+            {"op":"AMASS","n":{"LITERAL":2}},
+            {"op":"INCUBATE","n":{"LITERAL":1}},
+            {"op":"PROLIFERATE"}
+        ]
+    })).expect("trigger");
+    let mut g = Game::new(vec![(d, 5)], vec![]);
+    g.cast(0);
+    for _ in 0..30 {
+        let r = g.engine.get_pending_choice(g.id).unwrap().unwrap();
+        if let ChoicePayload::SelectObjectsFromZone { candidates } = r.payload {
+            assert_eq!(r.chooser, P1);
+            assert_eq!(candidates.len(), 2);
+            g.invalid(Answer::SubmitObjectSelection {
+                objects: vec![candidates[0]; 2],
+            });
+            g.restore();
+            g.submit(Answer::SubmitObjectSelection {
+                objects: candidates,
+            });
+            let board = g.view().zones.battlefield;
+            assert_eq!(board.len(), 5);
+            let mut counters = board
+                .iter()
+                .filter_map(|o| o.counters.get("+1/+1").copied())
+                .collect::<Vec<_>>();
+            counters.sort_unstable();
+            assert_eq!(counters, [2, 3]);
+            g.restore();
+            return;
+        }
+        g.step();
+    }
+    panic!("missing proliferation request")
+}
+
+/// REQ-API-001, REQ-DSL-010. CR 601.2d. Pay costs only after assigning
+/// damage. Invalid allocations and a restore preserve the pending choice.
+#[test]
+fn req_api_001_divide_before_payment() {
+    let mut d = free(defs().remove(0));
+    d.faces[0].abilities.push(serde_json::from_value(json!({
+        "kind":"ACTIVATED","abilityId":"split","cost":[{"cost":"PAY_LIFE","amount":{"LITERAL":1}}],
+        "targets":[{"slot":0,"min":1,"max":1,"selector":{"zones":["BATTLEFIELD"]}},{"slot":1,"min":2,"max":2,"selector":{"zones":["BATTLEFIELD"]}}],
+        "effect":[{"op":"DEAL_DAMAGE","source":{"ref":"SELF"},"recipients":{"ref":"TARGET","slot":1},"amount":{"LITERAL":3},"divided":true}]
+    })).expect("activation"));
+    let mut g = Game::new(vec![(d, 5)], vec![]);
+    for n in 1..=3 {
+        g.cast(0);
+        g.until(|v| v.zones.battlefield.len() == n);
+    }
+    let action = g.offered(|a| matches!(a,Answer::Activate{ability_id,..} if ability_id=="split"));
+    g.submit(action);
+    let req = g.engine.get_pending_choice(g.id).unwrap().unwrap();
+    let ChoicePayload::ChooseTargets { slots, .. } = req.payload else {
+        panic!("choose targets")
+    };
+    let targets = slots[1].legal[0..2].to_vec();
+    assert_eq!(targets.len(), 2);
+    g.submit(Answer::SelectTargets {
+        targets: vec![vec![slots[0].legal[2]], targets.clone()],
+    });
+    let req = g.engine.get_pending_choice(g.id).unwrap().unwrap();
+    assert!(matches!(
+        req.payload,
+        ChoicePayload::DivideValue { total: 3, .. }
+    ));
+    g.invalid(Answer::SubmitDivision {
+        assignments: vec![(targets[0], 3), (targets[1], 0)],
+    });
+    g.restore();
+    g.submit(Answer::SubmitDivision {
+        assignments: vec![(targets[0], 1), (targets[1], 2)],
+    });
+    g.restore();
+    g.until(|v| v.zones.battlefield.len() == 2);
+    assert_eq!(
+        g.view()
+            .zones
+            .battlefield
+            .iter()
+            .map(|o| o.marked_damage)
+            .sum::<i64>(),
+        1
+    );
+    g.restore();
+}
+
+/// REQ-API-001, REQ-SUB-001, REQ-SUB-002, REQ-EVENT-001, REQ-TEST-001.
+/// CR 122.5, 701.19a, 707.2. Copying an activated source preserves its
+/// ability but neither its damage, combat status nor its counters.
+#[test]
+fn req_api_001_activate_move_regenerate_and_copy() {
+    let mut d = free(defs().remove(0));
+    d.faces[0].abilities.push(serde_json::from_value(json!({
+        "kind":"ACTIVATED","abilityId":"renew","cost":[{"cost":"PAY_LIFE","amount":{"LITERAL":1}}],
+        "targets":[{"slot":0,"min":1,"max":1,"selector":{"zones":["BATTLEFIELD"]}}],
+        "effect":[
+            {"op":"PUT_COUNTERS","objects":{"ref":"SELF"},"kind":"charge","count":{"LITERAL":2}},
+            {"op":"MOVE_COUNTERS","from":{"ref":"SELF"},"to":{"ref":"TARGET","slot":0},"kind":"charge","count":{"LITERAL":1}},
+            {"op":"REGENERATE","objects":{"ref":"SELF"}},
+            {"op":"DEAL_DAMAGE","source":{"ref":"SELF"},"recipients":{"ref":"SELF"},"amount":{"LITERAL":1}},
+            {"op":"DESTROY","objects":{"ref":"SELF"}},
+            {"op":"CREATE_COPY_TOKEN","of":{"ref":"SELF"}}
+        ]
+    })).expect("activation"));
+    let mut g = Game::new(vec![(d, 5)], vec![]);
+    for n in 1..=2 {
+        g.cast(0);
+        g.until(|v| v.zones.battlefield.len() == n);
+    }
+    let action = g.offered(|a| matches!(a,Answer::Activate{ability_id,..} if ability_id=="renew"));
+    let Answer::Activate { object, .. } = action else {
+        panic!("activate")
+    };
+    g.submit(action);
+    let req = g.engine.get_pending_choice(g.id).unwrap().unwrap();
+    let ChoicePayload::ChooseTargets { slots, .. } = req.payload else {
+        panic!("targets")
+    };
+    let target = slots[0]
+        .legal
+        .iter()
+        .copied()
+        .find(|t| *t != ChoiceTarget::Object(object))
+        .unwrap();
+    g.submit(Answer::SelectTargets {
+        targets: vec![vec![target]],
+    });
+    g.until(|v| v.zones.battlefield.len() == 3);
+    let board = g.view().zones.battlefield;
+    assert_eq!(
+        board
+            .iter()
+            .filter(|o| o.counters.get("charge") == Some(&1))
+            .count(),
+        2
+    );
+    assert_eq!(board.iter().filter(|o| o.status.tapped).count(), 1);
+    assert!(board.iter().all(|o| o.marked_damage == 0));
+    let copy = board.iter().find(|o| o.counters.is_empty()).unwrap();
+    assert!(!copy.status.tapped);
+    g.restore();
+}
