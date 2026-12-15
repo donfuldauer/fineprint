@@ -58,12 +58,15 @@ try
     if (options.TryGetValue("--human", out var selected))
     {
         if (selected == "all") humans.UnionWith(players);
-        else foreach (var seat in selected.Split(','))
+        else
+        {
+            foreach (var seat in selected.Split(','))
             {
                 if (!int.TryParse(seat, out var index) || index < 1 || index > players.Length)
                     throw new ArgumentException($"Choose seat numbers from 1 to {players.Length}.");
                 humans.Add(players[index - 1]);
             }
+        }
     }
     if (humans.Count > 1 && (Console.IsInputRedirected || Console.IsOutputRedirected))
         throw new InvalidOperationException("Private seat handoff requires an interactive terminal.");
