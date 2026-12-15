@@ -705,6 +705,42 @@ impl<S: PayState + CostHost> PayState for LoyaltyMerge<S> {
         self.inner.activate_mana_ability(player, source, ability_id)
     }
 
+    fn mana_output_count(&self, player: PlayerId, source: ObjectId, ability_id: &str) -> usize {
+        self.inner.mana_output_count(player, source, ability_id)
+    }
+    fn last_activation_removed(&self, player: PlayerId) -> Option<Vec<usize>> {
+        self.inner.last_activation_removed(player)
+    }
+    fn activate_mana_with_choices(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        source: ObjectId,
+        ability_id: &str,
+        output: usize,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        self.inner
+            .activate_mana_with_choices(ctx, player, source, ability_id, output)
+    }
+    fn apply_payment_method_with_choices(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        stack_object: ObjectId,
+        offer: &PaymentMethodOffer,
+        objects: &[ObjectId],
+        remaining: &ManaComponent,
+    ) -> Result<Result<ManaComponent, PayError>, Interrupt> {
+        self.inner.apply_payment_method_with_choices(
+            ctx,
+            player,
+            stack_object,
+            offer,
+            objects,
+            remaining,
+        )
+    }
+
     fn cost_is_late(&self, player: PlayerId, item: &CostAST) -> bool {
         self.inner.cost_is_late(player, item)
     }

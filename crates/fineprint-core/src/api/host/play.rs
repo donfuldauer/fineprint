@@ -41,6 +41,12 @@ pub(crate) struct Play {
     pub(super) involved: BTreeMap<PlayerId, u64>,
     pub(super) drawn: BTreeSet<PlayerId>,
     pub(super) departed: BTreeSet<PlayerId>,
+    pub(super) grave_count: i64,
+    pub(super) prowl: BTreeMap<PlayerId, BTreeSet<String>>,
+    pub(super) freerunning: BTreeSet<PlayerId>,
+    pub(super) discarded: BTreeSet<ObjectId>,
+    pub(super) upkeep_control: BTreeMap<ObjectId, PlayerId>,
+    pub(super) suspend_haste: BTreeMap<ObjectId, (PlayerId, fineprint_base::ids::EffectId)>,
     pub(super) phased_under: BTreeMap<ObjectId, PlayerId>,
     pub(super) previous_casts: BTreeMap<PlayerId, i64>,
     pub(super) face_down_effects: BTreeMap<ObjectId, fineprint_base::ids::EffectId>,
@@ -278,6 +284,7 @@ impl World {
         }
         let a = self.activation(object, id)?;
         if a.base.is_mana_ability != Some(true)
+            || a.is_loyalty == Some(true)
             || !matches!(
                 a.cost.as_slice(),
                 [CostAST::TapSource]
@@ -357,7 +364,7 @@ impl World {
                 let name = format!("intrinsic:{s}");
                 if !perm.status().tapped
                     && (!has_type(face, "Creature")
-                        || keyword(face, "haste")
+                        || self.has_live_haste(id)
                         || perm.controlled_continuously_since_start_of(
                             self.play.turns.get(&p).copied().unwrap_or_default(),
                         ))
@@ -397,7 +404,7 @@ impl World {
     pub(super) fn available_pool(&self, p: PlayerId, exclude: Option<ObjectId>) -> ManaPool {
         let mut pool = self.mana_pool(p).clone();
         let mut largest = BTreeMap::new();
-        for (id, a) in self.mana_abilities(p) {
+        for (id, a) in self.available_mana_abilities(p) {
             if Some(id) != exclude
                 && let Some(units) = self.production(id, &a)
             {
@@ -498,7 +505,7 @@ impl World {
             }
             ChoiceResponse::Activate { object, ability_id } => {
                 if self.production(*object, ability_id).is_some() {
-                    self.activate_mana_ability(p, *object, ability_id)
+                    self.activate_mana_with_choices(choices, p, *object, ability_id, 0)?
                         .map_err(|e| failure(format!("mana: {e:?}")))?;
                 } else {
                     let req = CastRequest {
@@ -815,7 +822,22 @@ impl ActionHost for World {
             })
         });
         let mut out = vec![];
-        for (object, zone, permission) in hand.chain(grants) {
+        let discarded = self
+            .play
+            .discarded
+            .iter()
+            .copied()
+            .filter(|&object| {
+                self.zones
+                    .object(object)
+                    .is_some_and(|o| o.zone == ZoneId::Graveyard(p))
+                    && self.cost_rules(object, 0).iter().any(|r| {
+                        r.kind == fineprint_dsl::ability::RuleKind::PlayPermission
+                            && r.params.get("keyword").is_some_and(|k| k == "MAYHEM")
+                    })
+            })
+            .map(|object| (object, Zone::Graveyard, Some("MAYHEM".to_owned())));
+        for (object, zone, permission) in hand.chain(grants).chain(discarded) {
             for face_index in 0..=1 {
                 if self
                     .face_at(object, face_index)
@@ -866,6 +888,11 @@ impl ActionHost for World {
         }
         for object in self.zones.contents(ZoneId::Graveyard(p)) {
             for rule in self.cost_rules(object, 0) {
+                if rule.kind == fineprint_dsl::ability::RuleKind::PlayPermission
+                    && rule.params.get("keyword").is_some_and(|k| k == "MAYHEM")
+                {
+                    origins.push((object, Zone::Graveyard, "NORMAL", Some("MAYHEM".into())));
+                }
                 if rule.kind == fineprint_dsl::ability::RuleKind::CastPermission
                     && rule
                         .params
