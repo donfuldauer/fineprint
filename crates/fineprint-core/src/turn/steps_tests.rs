@@ -165,6 +165,8 @@ fn objs(range: std::ops::Range<u64>) -> Vec<ObjectId> {
 
 fn trig(controller: PlayerId, id: &str) -> PendingTrigger {
     PendingTrigger {
+        snapshot: None,
+        occurrences: Vec::new(),
         origin: TriggerOrigin::Event,
         controller,
         source: None,

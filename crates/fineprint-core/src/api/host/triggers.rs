@@ -189,7 +189,12 @@ impl World {
             return true;
         };
         let Some(source) = t.source else { return false };
-        let Some(ability) = self.triggered(source, &t.ability_id) else {
+        let Some(ability) = t
+            .snapshot
+            .as_deref()
+            .cloned()
+            .or_else(|| self.triggered(source, &t.ability_id))
+        else {
             return false;
         };
         let reg = TriggerRegistration {
@@ -760,10 +765,16 @@ impl World {
             self.observe_batches(&self.clone())?;
         }
         let mut states = std::mem::take(&mut self.play.state_triggers);
-        let waiting = states.check(&Views {
-            before: self,
-            after: self,
-        });
+        let mut memory = self.memories.clone();
+        let waiting = states.check_with_memory(
+            &Views {
+                before: self,
+                after: self,
+            },
+            &mut memory,
+            self.turn_number(),
+        );
+        self.memories = memory;
         self.play.state_triggers = states;
         self.enqueue(waiting, TriggerOrigin::State);
         if self.play.waiting.is_empty() {
@@ -778,7 +789,11 @@ impl World {
         )?;
         for s in &placement.stacked {
             let t = &s.trigger;
-            let Some((_, a)) = pending.iter().find(|(p, _)| p == t) else {
+            let Some(a) = t
+                .snapshot
+                .as_deref()
+                .or_else(|| pending.iter().find(|(p, _)| p == t).map(|(_, a)| a))
+            else {
                 return Err(failure("missing waiting trigger".into()));
             };
             let id = self.ids.issue().map_err(|e| failure(e.to_string()))?;

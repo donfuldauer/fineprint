@@ -923,6 +923,8 @@ pub fn expected_trigger(
         bindings.insert((*k).to_owned(), EventField::Player(*p));
     }
     PendingTrigger {
+        snapshot: None,
+        occurrences: Vec::new(),
         origin: TriggerOrigin::Sourceless(ability),
         controller,
         source: None,

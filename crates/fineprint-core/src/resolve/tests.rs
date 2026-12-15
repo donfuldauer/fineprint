@@ -364,6 +364,8 @@ fn instructions(n: usize) -> Vec<Instruction> {
 
 fn trigger(controller: PlayerId, source: Option<ObjectId>, optional: bool) -> PendingTrigger {
     PendingTrigger {
+        snapshot: None,
+        occurrences: Vec::new(),
         origin: TriggerOrigin::Event,
         controller,
         source,

@@ -386,6 +386,8 @@ pub fn sba_outcome(performed: bool, findings: Vec<SbaFinding>, lost: Vec<PlayerI
 /// A synthetic pending trigger controlled by `controller` (no targets, no modes).
 pub fn pending_trigger(controller: PlayerId, n: u64) -> PendingTrigger {
     PendingTrigger {
+        snapshot: None,
+        occurrences: Vec::new(),
         origin: TriggerOrigin::Event,
         controller,
         source: Some(oid(900 + n)),

@@ -1010,6 +1010,8 @@ fn req_event_002_from_waiting_copies_ability_fields() {
     assert_eq!(
         p,
         PendingTrigger {
+            snapshot: Some(Box::new(a.clone())),
+            occurrences: Vec::new(),
             origin: TriggerOrigin::State,
             controller: P2,
             source: Some(oid(5)),
@@ -1304,4 +1306,54 @@ fn req_event_002_modes_small_set_stays_enumerated() {
         other => panic!("expected Enumerated, got {other:?}"),
     }
     assert_eq!(d.placement().stacked[0].modes, vec![0, 2]);
+}
+
+#[test]
+fn req_event_002_target_constraints_across_slots() {
+    use fineprint_core::choice::ChoiceTarget;
+    use fineprint_core::triggers::{PlacementEnv, StackedTrigger};
+    struct Required(u64);
+    impl PlacementEnv for Required {
+        fn legal_targets(
+            &self,
+            _: &PendingTrigger,
+            _: Option<usize>,
+            _: usize,
+            _: &[StackedTrigger],
+        ) -> Vec<ChoiceTarget> {
+            vec![obj(1), obj(2)]
+        }
+        fn target_combination_legal(
+            &self,
+            _: &PendingTrigger,
+            _: &[usize],
+            ts: &[Vec<ChoiceTarget>],
+            _: &[StackedTrigger],
+        ) -> bool {
+            ts.iter().flatten().any(|&t| t == obj(self.0))
+        }
+    }
+    let waiting = [targeted(
+        pt(3, P1, "test.pair"),
+        vec![slot(0, 1, 1), slot(1, 1, 1)],
+    )];
+    let default = drive_default(&Required(2), &[P1], &waiting);
+    assert_eq!(
+        default.placement().stacked[0].targets,
+        vec![vec![obj(1)], vec![obj(2)]]
+    );
+    let both = vec![vec![obj(2)], vec![obj(2)]];
+    let repeated = drive(&Required(2), &[P1], &waiting, &[targets(both.clone())]);
+    assert_eq!(repeated.placement().stacked[0].targets, both);
+    let impossible = drive(&Required(3), &[P1], &waiting, &[]);
+    assert_eq!(removed_ids(impossible.placement()), ["test.pair"]);
+    let mut session = ChoiceSession::start(Blank, |_: &mut Blank, ctx: &mut ChoiceContext<'_>| {
+        place_triggers(&Required(2), ctx, &[P1], waiting.to_vec())
+    })
+    .unwrap();
+    let id = session.pending().unwrap().request_id;
+    assert!(matches!(
+        session.submit(id, targets(vec![vec![obj(1)], vec![obj(1)]])),
+        Err(ChoiceError::Invalid { .. })
+    ));
 }
