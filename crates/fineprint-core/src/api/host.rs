@@ -30,6 +30,7 @@ use fineprint_dsl::vocab::RulesVocabulary;
 mod action_native;
 mod combat;
 mod commander;
+mod variants;
 pub(super) use commander::Command;
 mod layouts;
 mod loop_state;
@@ -349,6 +350,8 @@ impl World {
         let (losers, remaining): (Vec<PlayerId>, Vec<PlayerId>) =
             order.iter().partition(|&&p| self.has_lost(p));
         if remaining.len() > 1
+            && !(crate::format::archenemy::enabled(&self.format)
+                && losers.iter().any(|p| p.get() == 1))
             && !(crate::format::thg::enabled(&self.format)
                 && remaining.len() == 2
                 && crate::format::thg::partner(&self.game, remaining[0]) == Some(remaining[1]))
@@ -570,7 +573,13 @@ impl GameStartHost for World {
             .game
             .player_mut(player)
             .ok_or_else(|| failure("unknown player".to_owned()))?;
-        p.set_life(life);
+        p.set_life(
+            if crate::format::archenemy::enabled(&self.format) && player.get() == 1 {
+                40
+            } else {
+                life
+            },
+        );
         Ok(())
     }
 
@@ -700,7 +709,7 @@ impl HeartbeatHost for World {
                 self.play.involved.insert(player, step);
             }
         }
-        let returned = self.command_returns(choices)?;
+        let returned = self.variant_sba()? | self.command_returns(choices)?;
         self.refresh_dungeons();
         self.refresh_chapters();
         let snap = self.clone();
@@ -972,6 +981,7 @@ impl TurnHost for World {
         if self.game_over.is_some() {
             return Ok(());
         }
+        self.planar_turn(active)?;
         self.play.seats_at_turn_start = self
             .game
             .turn_order()
@@ -1010,7 +1020,8 @@ impl TurnHost for World {
         if self.game_over.is_some() {
             return Ok(());
         }
-        self.execute_one(GameEvent::PhaseBegins { phase })
+        self.execute_one(GameEvent::PhaseBegins { phase })?;
+        self.scheme_phase(phase)
     }
 
     fn begin_step(&mut self, step: Step) -> Result<(), Interrupt> {

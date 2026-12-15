@@ -263,7 +263,11 @@ pub fn validate_deck(
         }
     }
     // Step 4.
-    let ids: BTreeSet<&String> = main.keys().chain(side.keys()).collect();
+    let ids: BTreeSet<&String> = main
+        .keys()
+        .chain(side.keys())
+        .chain(deck.command_zone.iter())
+        .collect();
     let policy = &format.card_policy;
     for id in ids {
         let id = id.as_str();
@@ -285,6 +289,22 @@ pub fn validate_deck(
                 Some(Legality::Restricted) => restricted = true,
                 Some(Legality::Legal) | None => {}
             }
+        }
+        if (main.contains_key(id) || side.contains_key(id))
+            && catalog.definition(id).is_some_and(|c| {
+                matches!(
+                    c.layout,
+                    fineprint_dsl::card::LayoutBehavior::Planar
+                        | fineprint_dsl::card::LayoutBehavior::Scheme
+                )
+            })
+        {
+            all.push(issue(
+                DeckIssueCode::NotLegal,
+                IssueSeverity::Error,
+                Some(id),
+                "supplementary card in regular deck".into(),
+            ));
         }
         let facts = catalog.card_facts(id);
         let total = main

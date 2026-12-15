@@ -1,0 +1,382 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Supplementary cards and command objects (REQ-OBJ-002, REQ-SBA-001, REQ-EVENT-002).
+use super::*;
+use crate::resolve::EntryKind;
+use crate::triggers::{EventField, SourcelessAbility, SourcelessKind, TriggerEvent, TriggerOrigin};
+use fineprint_dsl::ability::{EventKind, FilterValue};
+
+#[derive(Default, Clone, Debug)]
+pub(crate) struct Supplements {
+    pub(in crate::api) decks: BTreeMap<PlayerId, Vec<CardId>>,
+    pub(super) plane: Option<ObjectId>,
+    pub(super) controller: Option<PlayerId>,
+    pub(super) rolls: u32,
+    schemes: Vec<ObjectId>,
+}
+impl Supplements {
+    pub(super) fn is_active(&self, id: ObjectId) -> bool {
+        self.plane == Some(id) || self.schemes.contains(&id)
+    }
+    pub(super) fn encode(&self, out: &mut Vec<u8>) {
+        if self.decks.is_empty() {
+            return;
+        }
+        out.extend_from_slice(b"supplement");
+        self.decks.encode_canonical(out);
+        self.controller.encode_canonical(out);
+        self.plane.encode_canonical(out);
+        self.schemes.encode_canonical(out);
+        self.rolls.encode_canonical(out);
+    }
+}
+
+fn occurrence(kind: EventKind, p: PlayerId, id: ObjectId, label: &str) -> TriggerEvent {
+    TriggerEvent::new(vec![kind])
+        .with_player(p)
+        .with_object(Some(id), Some(id))
+        .with_field(
+            "variant",
+            EventField::Value(FilterValue::Name(label.into())),
+        )
+}
+
+impl World {
+    // CR 901.4, 901.7a, 904.4. The hidden portion is a private
+    // sequence of physical cards; only the current public object is addressable.
+    fn reveal_supplement(&mut self, p: PlayerId) -> Result<Option<ObjectId>, Interrupt> {
+        let Some(card) = self.play.variants.decks.get_mut(&p).and_then(Vec::pop) else {
+            return Ok(None);
+        };
+        let id = self
+            .zones
+            .create_object(&mut self.ids, card, p, MoveRequest::new(ZoneKind::Command))
+            .map_err(|e| failure(e.to_string()))?;
+        self.game
+            .stamp_object(id, crate::layers::StampReason::EntersZone)
+            .map_err(|e| failure(e.to_string()))?;
+        Ok(Some(id))
+    }
+    fn bottom_supplement(&mut self, id: ObjectId) -> Result<(), Interrupt> {
+        let Some(o) = self.zones.object(id) else {
+            return Ok(());
+        };
+        if let Some(deck) = self.play.variants.decks.get_mut(&o.owner) {
+            deck.insert(0, o.card);
+        }
+        self.zones
+            .fold_component(id)
+            .map_err(|e| failure(e.to_string()))
+    }
+    // CR 901.5-6. The initial reveal produces no triggers.
+    pub(super) fn planar_turn(&mut self, p: PlayerId) -> Result<(), Interrupt> {
+        if !crate::format::planechase::enabled(&self.format) {
+            return Ok(());
+        }
+        self.play.variants.rolls = 0;
+        self.play.variants.controller = Some(p);
+        if self.play.variants.plane.is_none() {
+            self.planeswalk(true)?
+        }
+        Ok(())
+    }
+    fn phenomenon(&self, id: ObjectId) -> bool {
+        self.face(id)
+            .is_some_and(|f| super::play::has_type(f, "Phenomenon"))
+    }
+    // CR 901.11, 704.6f. Pass both views for the look-back matcher.
+    pub(super) fn planeswalk(&mut self, initial: bool) -> Result<(), Interrupt> {
+        let Some(p) = self.play.variants.controller else {
+            return Ok(());
+        };
+        let before = self.clone();
+        let old = self.play.variants.plane.take();
+        if let Some(id) = old {
+            self.bottom_supplement(id)?;
+        }
+        for _ in 0..3 {
+            let Some(id) = self.reveal_supplement(p)? else {
+                return Ok(());
+            };
+            if initial && self.phenomenon(id) {
+                self.bottom_supplement(id)?;
+                continue;
+            }
+            self.play.variants.plane = Some(id);
+            if !initial {
+                let ev = TriggerEvent::new(vec![EventKind::Planeswalked])
+                    .with_object(old, Some(id))
+                    .with_player(p);
+                self.observe(&before, &[ev])?;
+                if self.phenomenon(id) {
+                    self.detect_events(&[occurrence(
+                        EventKind::DesignationGained,
+                        p,
+                        id,
+                        "PHENOMENON_ENCOUNTERED",
+                    )])?;
+                }
+            }
+            return Ok(());
+        }
+        Err(failure("invalid starting planar deck".into()))
+    }
+    // CR 901.8-9. Count actions, independently of the symbol rolled.
+    pub(super) fn roll_planar(&mut self, p: PlayerId, id: ObjectId) -> Result<(), Interrupt> {
+        self.play.variants.rolls = self.play.variants.rolls.saturating_add(1);
+        let symbol = match self.game.prng_mut().next_bounded(6) {
+            Some(0) => {
+                let mut sources = crate::triggers::SourcelessTriggers::new();
+                sources.register(p, SourcelessKind::Planeswalk);
+                self.play
+                    .inherent
+                    .extend(sources.fire(p, p, SourcelessAbility::Planeswalk));
+                "PLANESWALKER"
+            }
+            Some(1) => "CHAOS_ENSUES",
+            _ => "BLANK",
+        };
+        self.detect_events(&[occurrence(EventKind::RolledDie, p, id, symbol)])
+    }
+    // CR 904.9. A turn-based action before the first main-phase priority.
+    pub(super) fn scheme_phase(&mut self, phase: Phase) -> Result<(), Interrupt> {
+        if phase != Phase::PrecombatMain || !crate::format::archenemy::enabled(&self.format) {
+            return Ok(());
+        }
+        let p = PlayerId::new(1);
+        if self.game.turn().active_player() != Some(p) {
+            return Ok(());
+        }
+        if let Some(id) = self.reveal_supplement(p)? {
+            self.play.variants.schemes.push(id);
+            self.detect_events(&[occurrence(
+                EventKind::DesignationGained,
+                p,
+                id,
+                "SCHEME_SET",
+            )])?;
+        }
+        Ok(())
+    }
+    fn unresolved(&self, id: ObjectId) -> bool {
+        self.play.waiting.iter().any(|(t, _)| t.source == Some(id))
+            || self
+                .play
+                .stack
+                .iter()
+                .any(|e| matches!(&e.kind,EntryKind::Triggered(t) if t.source==Some(id)))
+    }
+    // CR 704.6e-f, 904.10-11. Every pending scheme trigger holds
+    // every non-ongoing scheme up until the last one leaves the stack.
+    pub(super) fn variant_sba(&mut self) -> Result<bool, Interrupt> {
+        if let Some(id) = self.play.variants.plane
+            && self.phenomenon(id)
+            && !self.unresolved(id)
+        {
+            self.planeswalk(false)?;
+            return Ok(true);
+        }
+        if self.play.variants.schemes.is_empty()
+            || self
+                .play
+                .variants
+                .schemes
+                .iter()
+                .any(|&id| self.unresolved(id))
+        {
+            return Ok(false);
+        }
+        let mut changed = false;
+        for id in std::mem::take(&mut self.play.variants.schemes) {
+            if self
+                .face(id)
+                .is_some_and(|f| f.supertypes.iter().any(|s| s == "Ongoing"))
+            {
+                self.play.variants.schemes.push(id);
+            } else {
+                self.bottom_supplement(id)?;
+                changed = true;
+            }
+        }
+        Ok(changed)
+    }
+    // CR 901.6, 901.10. Transfer surviving phenomenon abilities before
+    // ordinary departure cleanup, and invalidate rolls on a departing plane.
+    pub(super) fn planar_departure(
+        &mut self,
+        p: PlayerId,
+        next: Option<PlayerId>,
+    ) -> Result<(), Interrupt> {
+        if !crate::format::planechase::enabled(&self.format) {
+            return Ok(());
+        }
+        self.play.variants.decks.remove(&p);
+        if self.play.variants.controller == Some(p) {
+            self.play.variants.controller = next;
+        }
+        let Some(id) = self.play.variants.plane else {
+            return Ok(());
+        };
+        let Some(controller) = self.play.variants.controller else {
+            return Ok(());
+        };
+        if self.phenomenon(id) {
+            for entry in &mut self.play.stack {
+                if let EntryKind::Triggered(t) = &mut entry.kind
+                    && t.source == Some(id)
+                {
+                    entry.controller = controller;
+                    t.controller = controller;
+                }
+            }
+            for (t, _) in &mut self.play.waiting {
+                if t.source == Some(id) {
+                    t.controller = controller;
+                }
+            }
+        }
+        if self.zones.object(id).is_some_and(|o| o.owner == p) {
+            let walk = TriggerOrigin::Sourceless(SourcelessAbility::Planeswalk);
+            self.play.inherent.retain(|t| t.origin != walk);
+            self.play
+                .stack
+                .retain(|e| !matches!(&e.kind,EntryKind::Triggered(t) if t.origin==walk));
+            self.planeswalk(false)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::host::host_tests::{with_choices, world};
+    use crate::api::test_support::{P1, P2, defs};
+    use fineprint_dsl::card::LayoutBehavior;
+    use serde_json::json;
+
+    fn supplementary(
+        w: &mut World,
+        p: PlayerId,
+        kind: &str,
+        event: Option<&str>,
+        ongoing: bool,
+    ) -> CardId {
+        let mut def = defs().remove(0);
+        def.layout = if kind == "Scheme" {
+            LayoutBehavior::Scheme
+        } else {
+            LayoutBehavior::Planar
+        };
+        let f = &mut def.faces[0];
+        f.card_types = vec![kind.into()];
+        f.supertypes = if ongoing {
+            vec!["Ongoing".into()]
+        } else {
+            vec![]
+        };
+        f.power = None;
+        f.toughness = None;
+        f.subtypes.clear();
+        f.abilities.clear();
+        if let Some(event_kind) = event {
+            let e = if event_kind == "PLANESWALKED" {
+                json!({"kind":event_kind,"subject":{"ref":"SELF"}})
+            } else {
+                json!({"kind":"DESIGNATION_GAINED","subject":{"ref":"SELF"},"filters":{"variant":event_kind}})
+            };
+            f.abilities.push(serde_json::from_value(json!({"kind":"TRIGGERED","abilityId":"gain","trigger":{"mode":"EVENT","event":e},"effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]})).unwrap());
+        }
+        let c = w.game.issue_card_id().unwrap();
+        Arc::make_mut(&mut w.defs).insert(c, def);
+        w.play.variants.decks.entry(p).or_default().push(c);
+        c
+    }
+
+    // CR 901.5, 901.11 and 704.6f. Outgoing trigger retains its printed instructions.
+    #[test]
+    fn req_obj_002_event_002_sba_001_planeswalk() {
+        let (mut w, _) = world(2, 0);
+        w.format = Arc::new(crate::format::planechase::preset());
+        supplementary(&mut w, P1, "Plane", Some("PLANESWALKED"), false);
+        supplementary(&mut w, P1, "Phenomenon", None, false);
+        supplementary(&mut w, P2, "Plane", None, false);
+        supplementary(
+            &mut w,
+            P2,
+            "Phenomenon",
+            Some("PHENOMENON_ENCOUNTERED"),
+            false,
+        );
+        w.planar_turn(P1).unwrap();
+        let old = w.play.variants.plane.unwrap();
+        assert!(!w.phenomenon(old));
+        assert!(w.play.waiting.is_empty());
+        assert!(!w.payable_routes(P1, old, "ROLL_PLANAR_DIE").is_empty());
+        w.planar_turn(P2).unwrap();
+        w.planeswalk(false).unwrap();
+        assert!(w.zones.object(old).is_none());
+        assert_eq!(w.play.waiting.len(), 2);
+        assert!(w.play.waiting.iter().all(|(t, _)| t.controller == P2));
+        assert!(!w.variant_sba().unwrap());
+        with_choices(w, |w, c| {
+            // Place the two triggers separately here to isolate each lifetime.
+            let encounter = w
+                .play
+                .waiting
+                .iter()
+                .position(|(t, _)| t.source != Some(old))
+                .unwrap();
+            let away = w.play.waiting.remove(1 - encounter);
+            w.place_triggers(&[P2, P1], c).unwrap();
+            assert!(!w.variant_sba().unwrap());
+            w.resolve_top(c).unwrap();
+            assert!(w.variant_sba().unwrap());
+            assert!(!w.phenomenon(w.play.variants.plane.unwrap()));
+            w.play.waiting.push(away);
+            w.place_triggers(&[P2, P1], c).unwrap();
+            w.resolve_top(c).unwrap();
+            assert_eq!(w.game.player(P2).unwrap().life(), 22);
+        });
+    }
+    // CR 904.9, 904.10 and 704.6e.
+    #[test]
+    fn req_obj_002_sba_001_schemes() {
+        let (mut w, _) = world(2, 0);
+        w.format = Arc::new(crate::format::archenemy::preset());
+        w.game.set_active_player(Some(P1)).unwrap();
+        supplementary(&mut w, P1, "Scheme", Some("SCHEME_SET"), false);
+        supplementary(&mut w, P1, "Scheme", None, true);
+        w.scheme_phase(Phase::PrecombatMain).unwrap();
+        assert!(!w.variant_sba().unwrap());
+        w.scheme_phase(Phase::PrecombatMain).unwrap();
+        assert_eq!(w.play.waiting.len(), 1);
+        assert!(!w.variant_sba().unwrap());
+        with_choices(w, |w, c| {
+            w.place_triggers(&[P1, P2], c).unwrap();
+            assert!(!w.variant_sba().unwrap());
+            w.resolve_top(c).unwrap();
+            assert!(w.variant_sba().unwrap());
+            assert_eq!(w.zones.contents(ZoneId::Command).len(), 1);
+            assert_eq!(w.play.variants.decks[&P1].len(), 1);
+            assert_eq!(w.game.player(P1).unwrap().life(), 21);
+        });
+    }
+    // CR 901.6, 901.10.
+    #[test]
+    fn req_obj_002_planes_on_departure() {
+        let (mut w, _) = world(2, 0);
+        w.format = Arc::new(crate::format::planechase::preset());
+        supplementary(&mut w, P1, "Plane", None, false);
+        let replacement = supplementary(&mut w, P2, "Plane", None, false);
+        w.planar_turn(P1).unwrap();
+        w.lose_seat(P1).unwrap();
+        assert_eq!(w.play.variants.controller, Some(P2));
+        assert_eq!(
+            w.zones.object(w.play.variants.plane.unwrap()).unwrap().card,
+            replacement
+        );
+    }
+}

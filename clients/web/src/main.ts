@@ -240,7 +240,9 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
                 (i + 1) +
                 (formats[mode.selectedIndex].formatId === "two-headed-giant"
                   ? " · Team " + (Math.floor(i / 2) + 1)
-                  : ""),
+                  : formats[mode.selectedIndex].formatId === "archenemy"
+                    ? i === 0 ? " · Archenemy" : " · Coalition"
+                    : ""),
             ),
             who,
           ),
@@ -287,7 +289,16 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
           throw new Error("Enter an unsigned 64-bit seed.");
         // The packaged synthetic decks have no accompanying external ban list.
         const format = { ...formats[mode.selectedIndex], banlistRef: null };
-        const decks = choices.map(({ deck }) => pool[deck].deck);
+        const decks = choices.map(({ deck }, i) => {
+          const selected = pool[deck].deck;
+          if (format.formatId !== "archenemy") return selected;
+          // The first seat holds the scheme deck even after a main deck swap.
+          const schemes = pool.find((x) => x.deck.commandZone?.length);
+          return {
+            ...selected,
+            commandZone: i === 0 ? schemes?.deck.commandZone : [],
+          };
+        });
         decks.forEach((deck, i) => {
           const result = engine.validateDeck(deck, format);
           if (!result.valid)

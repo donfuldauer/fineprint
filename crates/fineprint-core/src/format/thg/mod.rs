@@ -25,7 +25,9 @@ pub fn preset() -> FormatConfig {
 }
 
 pub(crate) fn enabled(format: &FormatConfig) -> bool {
-    format.players.teams == Some(2) && format.players.shared_team_turns
+    !super::archenemy::enabled(format)
+        && format.players.teams == Some(2)
+        && format.players.shared_team_turns
 }
 pub(crate) fn install(game: &mut GameState) {
     for id in game.turn_order().to_vec() {

@@ -35,6 +35,7 @@ pub(crate) struct Intervention {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
+    pub(in crate::api) variants: super::variants::Supplements,
     pub(crate) command: Command,
     pub(super) seats_at_turn_start: Vec<PlayerId>,
     pub(crate) nested_departures: Vec<(u64, PlayerId)>,
@@ -111,6 +112,7 @@ pub(crate) struct Play {
 impl Play {
     pub(super) fn encode(&self, permanents: &crate::permanent::Permanents, out: &mut Vec<u8>) {
         self.command.encode(out);
+        self.variants.encode(out);
         self.combat.encode(permanents, out);
         self.knowledge.encode_canonical(out);
         self.back_faces.encode_canonical(out);
@@ -1213,6 +1215,16 @@ impl World {
     }
     fn specials(&self, p: PlayerId) -> Vec<SpecialCandidate> {
         let mut out = vec![];
+        if let Some(object) = self.play.variants.plane
+            && !self.payable_routes(p, object, "ROLL_PLANAR_DIE").is_empty()
+        {
+            out.push(SpecialCandidate {
+                kind: "ROLL_PLANAR_DIE".into(),
+                object,
+                could_begin_to_cast: false,
+                available: true,
+            });
+        }
         for object in self.zones.contents(ZoneId::Hand(p)) {
             for kind in ["FORETELL", "PLOT", "SUSPEND"] {
                 if !self.payable_routes(p, object, kind).is_empty() {
@@ -1253,6 +1265,9 @@ impl World {
         let Some(route) = self.pay_special(p, id, action_kind, choices)? else {
             return Ok(());
         };
+        if action_kind == "ROLL_PLANAR_DIE" {
+            return self.roll_planar(p, id);
+        }
         if action_kind == "TURN_FACE_UP" {
             self.execute_one(GameEvent::TurnFaceUp { object: id })?;
             if route.mega {

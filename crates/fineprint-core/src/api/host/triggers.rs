@@ -119,8 +119,9 @@ impl TriggerEnv for Views<'_> {
                 for ability in combat_triggers(w, source) {
                     let active = ability.base.functions_in.as_ref().map_or_else(
                         || {
-                            zone == ZoneId::Stack
-                                && super::trigger_keywords::on_cast(&ability.effect)
+                            w.play.variants.is_active(source)
+                                || zone == ZoneId::Stack
+                                    && super::trigger_keywords::on_cast(&ability.effect)
                         },
                         |zones| {
                             zones
@@ -131,7 +132,9 @@ impl TriggerEnv for Views<'_> {
                     if active && ability.effect.iter().all(super::instructions::supported) {
                         regs.push(TriggerRegistration {
                             source,
-                            controller: if zone == ZoneId::Stack {
+                            controller: if w.play.variants.plane == Some(source) {
+                                w.play.variants.controller.unwrap_or(o.owner)
+                            } else if zone == ZoneId::Stack {
                                 o.controller
                             } else {
                                 o.owner
@@ -383,7 +386,11 @@ impl World {
         let snap = self.clone();
         self.observe(&snap, events)
     }
-    fn observe(&mut self, before: &World, events: &[TriggerEvent]) -> Result<(), Interrupt> {
+    pub(super) fn observe(
+        &mut self,
+        before: &World,
+        events: &[TriggerEvent],
+    ) -> Result<(), Interrupt> {
         for event in events {
             if event
                 .kinds

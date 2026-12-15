@@ -166,6 +166,7 @@ impl World {
             {
                 self.play.inherent.push(trigger);
             }
+            self.planar_departure(p, next.first().copied())?;
             self.play.control.player_left(p);
             self.play.pools.remove(&p);
             let owned: Vec<_> = self

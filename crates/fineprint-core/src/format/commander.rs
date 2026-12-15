@@ -140,6 +140,9 @@ pub(super) fn validate(
     cat: &dyn CardCatalog,
 ) -> Result<(), Error> {
     let invalid = Error::InvalidCommander;
+    if super::planechase::enabled(f) || super::archenemy::enabled(f) {
+        return super::planechase::validate(d, f, cat);
+    }
     if !f.commander.as_ref().is_some_and(|x| x.enabled) {
         return if d.command_zone.is_empty() {
             Ok(())

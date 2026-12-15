@@ -376,7 +376,29 @@ impl Session {
         let mut ids = IdGenerator::new();
         let mut defs = BTreeMap::new();
         let mut command = super::host::Command::default();
+        let mut supplements = BTreeMap::new();
         for (&owner, deck) in players.iter().zip(&origin.decks) {
+            if crate::format::planechase::enabled(&origin.format)
+                || crate::format::archenemy::enabled(&origin.format)
+            {
+                let mut order = Vec::new();
+                for id in &deck.command_zone {
+                    let card = game.issue_card_id().map_err(internal)?;
+                    defs.insert(
+                        card,
+                        origin
+                            .cards
+                            .get(id)
+                            .ok_or_else(|| ApiError::UnknownCard(id.clone()))?
+                            .clone(),
+                    );
+                    order.push(card);
+                }
+                if !order.is_empty() {
+                    game.prng_mut().shuffle(&mut order);
+                    supplements.insert(owner, order);
+                }
+            }
             for entry in &deck.main {
                 let def = origin
                     .cards
@@ -439,6 +461,10 @@ impl Session {
             game_over: None,
         };
         world.play.command = command;
+        world.play.variants.decks = supplements;
+        if crate::format::archenemy::enabled(&world.format) {
+            world.start.starting_player = Some(players[0]);
+        }
         Self::from_world(origin, world, None)
     }
 
@@ -878,6 +904,14 @@ fn check_config(
         return Err(ApiError::UnsupportedPlayerCount);
     }
     if !format.players.seat_ranges.is_empty() && format.players.seat_ranges.len() != decks.len() {
+        return Err(ApiError::InvalidFormat);
+    }
+    if crate::format::archenemy::enabled(format)
+        && decks
+            .iter()
+            .enumerate()
+            .any(|(i, d)| (i == 0) == d.command_zone.is_empty())
+    {
         return Err(ApiError::InvalidFormat);
     }
     if let Some(p) = starting_player
@@ -1387,6 +1421,11 @@ impl IRulesEngine for RulesEngine {
         )?;
         let mut cards = BTreeMap::new();
         for deck in &config.decks {
+            for key in &deck.command_zone {
+                if let Some(card) = self.cards.get(key) {
+                    cards.insert(key.clone(), card.clone());
+                }
+            }
             for entry in deck.main.iter().chain(&deck.sideboard) {
                 if let Some(def) = self.cards.get(&entry.card_def_id) {
                     cards.insert(entry.card_def_id.clone(), def.clone());

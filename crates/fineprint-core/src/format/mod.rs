@@ -10,8 +10,10 @@
 //! carried here and never hardcoded. Ban lists and card facts are supplied by the caller
 //! through [`BanListSource`] and [`CardCatalog`]; no card data lives in this crate.
 
+pub mod archenemy;
 mod commander;
 pub mod community;
+pub mod planechase;
 pub use commander::{brawl, commander};
 mod banlist;
 mod config;
@@ -40,6 +42,8 @@ pub const ALL_PRESET_IDS: &[&str] = &[
     "brawl",
     "oathbreaker",
     "two-headed-giant",
+    "planechase",
+    "archenemy",
 ];
 
 pub use presets::{PRESET_BANLIST_VERSION, PRESET_IDS, multiplayer, preset};

@@ -56,6 +56,13 @@ impl Route {
 
 impl World {
     fn action_routes(&self, p: PlayerId, id: ObjectId, kind: &str) -> Vec<Route> {
+        if kind == "ROLL_PLANAR_DIE" && self.play.variants.plane == Some(id) {
+            return ManaCostDSL::parse(&format!("{{{}}}", self.play.variants.rolls))
+                .ok()
+                .map(|m| Route::mana(kind, m))
+                .into_iter()
+                .collect();
+        }
         let Some(face) = self.face(id) else {
             return vec![];
         };

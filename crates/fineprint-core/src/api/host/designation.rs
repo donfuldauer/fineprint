@@ -436,6 +436,7 @@ impl World {
             return Ok(());
         };
         match ability {
+            Planeswalk => self.planeswalk(false)?,
             MonarchEndStep => resolve_monarch_end_step(self, choices, p)?,
             InitiativeUpkeep | InitiativeTaken => {
                 resolve_initiative_venture(self, choices, &crate::interp::EvalContext::new(p), p)?

@@ -115,8 +115,51 @@ fn mode_decks(
         json!({"name":if oath{"Navigator's watch"}else{"Captain's expedition"},"description":format!("{size} cards · {}",if oath{"Navigator and Heat Arc in command"}else{"Captain in command"}),"deck":{"main":main,"sideboard":[],"commandZone":command}})
     };
     let group = [&duel[0], &duel[1], &duel[0], &duel[1]];
-    Ok(json!({"multiplayer":group,"two-headed-giant":group,
- "commander":vec![singleton(100,false);4],"brawl":vec![singleton(60,false);4],"oathbreaker":vec![singleton(60,true);4]}))
+    let mut planar = Vec::new();
+    let mut schemes = Vec::new();
+    for n in 0..20 {
+        let mut def = template.clone();
+        let planar_card = n < 10;
+        let id = format!("test.frontier_{n:02}");
+        let (ty, kind, variant) = match n {
+            0..=7 => ("Plane", "ROLLED_DIE", "CHAOS_ENSUES"),
+            8..=9 => ("Phenomenon", "DESIGNATION_GAINED", "PHENOMENON_ENCOUNTERED"),
+            _ => ("Scheme", "DESIGNATION_GAINED", "SCHEME_SET"),
+        };
+        let amount = 1 + n % 3;
+        let f = &mut def.faces[0];
+        f.name = id.clone();
+        f.card_types = vec![ty.into()];
+        f.power = None;
+        f.toughness = None;
+        f.subtypes.clear();
+        f.mana_cost = None;
+        f.abilities=vec![serde_json::from_value(json!({"kind":"TRIGGERED","abilityId":"restore","functionsIn":["COMMAND"],
+         "trigger":{"mode":"EVENT","event":{"kind":kind,"subject":{"ref":"SELF"},"filters":{"variant":variant}}},
+         "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":amount}}]})).map_err(|e|e.to_string())?];
+        def.layout = if planar_card {
+            planar.push(id.clone());
+            fineprint_dsl::card::LayoutBehavior::Planar
+        } else {
+            schemes.extend([id.clone(), id.clone()]);
+            fineprint_dsl::card::LayoutBehavior::Scheme
+        };
+        def.card_def_id = id.clone();
+        let def = def.seal().map_err(|e| e.to_string())?;
+        run_smoke(&def).map_err(|e| format!("{id}: {e}"))?;
+        build.definitions.insert(id.clone(), def);
+        cards.insert(id,json!({"name":format!("Frontier {ty} {n}"),"description":format!("{variant} · Gain {amount} life."),"cost":"","types":[ty],"keywords":[]}));
+    }
+    let mut plane_tables = serde_json::to_value(group).map_err(|e| e.to_string())?;
+    let mut scheme_tables = plane_tables.clone();
+    for seat in 0..group.len() {
+        plane_tables[seat]["deck"]["commandZone"] = json!(planar);
+    }
+    scheme_tables[0]["deck"]["commandZone"] = json!(schemes);
+    Ok(
+        json!({"planechase":plane_tables,"archenemy":scheme_tables,"multiplayer":group,"two-headed-giant":group,
+ "commander":vec![singleton(100,false);4],"brawl":vec![singleton(60,false);4],"oathbreaker":vec![singleton(60,true);4]}),
+    )
 }
 
 fn build(decks: &str, labels: &str) -> Result<Demo, String> {
