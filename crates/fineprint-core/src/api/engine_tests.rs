@@ -288,7 +288,7 @@ fn req_api_002_create_match_refusals() {
         Err(ApiError::UnsupportedPlayerCount)
     );
     three.format.players.max = 3;
-    assert!(e.create_match(three.clone(), 1).is_ok());
+    assert!(engine().create_match(three.clone(), 1).is_ok());
     three.format.players.seat_ranges = vec![Some(1)];
     assert_eq!(e.create_match(three, 1), Err(ApiError::InvalidFormat));
     let mut multiplayer_only = config(TimeoutPolicy::AutoPass);
