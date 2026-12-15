@@ -110,6 +110,7 @@ impl World {
             };
             if let Some(record) = self.zones.object(dead) {
                 let owner = record.owner;
+                let card = record.card;
                 let plan = self.plan_entry(c, dead, owner)?;
                 let before = self.clone();
                 let event = GameEvent::ZoneChange {
@@ -120,7 +121,6 @@ impl World {
                     },
                     cause: ZoneChangeCause::Other,
                 };
-                let card = record.card;
                 self.with_context(|ctx| ctx.execute(EventInstance::new(event)))
                     .map_err(|e| failure(e.to_string()))?;
                 let new = self
