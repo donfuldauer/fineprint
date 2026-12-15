@@ -43,6 +43,7 @@ mod resolve;
 mod sagas;
 mod sandbox;
 pub(crate) mod smoke;
+mod stack;
 mod tokens;
 mod triggers;
 use super::types::{GameOver, GameOverReason};

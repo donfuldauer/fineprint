@@ -59,6 +59,7 @@ pub(crate) struct Play {
     pub(super) costs: CostStages,
     // Zones stores card-backed spells. This list orders both spells and cardless abilities.
     pub(super) stack: Vec<StackEntry>,
+    pub(super) proposals: BTreeMap<ObjectId, casting::Proposal>,
     pub(super) slots: BTreeMap<ObjectId, Vec<TargetSlotAST>>,
     pub(super) cost_layers: BTreeMap<ObjectId, (String, fineprint_base::ids::EffectId)>,
     pub(super) delayed_costs: BTreeMap<ObjectId, (PlayerId, TriggeredAbilityAST)>,
@@ -95,6 +96,24 @@ impl Play {
         (self.stack.len() as u64).encode_canonical(out);
         for entry in &self.stack {
             entry.id.encode_canonical(out);
+            if let Some(p) = self.proposals.get(&entry.id)
+                && (!p.modes.is_empty()
+                    || p.division.is_some()
+                    || p.costs != casting::CostChoice::default())
+            {
+                out.extend_from_slice(b"proposal");
+                p.modes.encode_canonical(out);
+                p.costs.x.encode_canonical(out);
+                p.costs.alternative.encode_canonical(out);
+                p.costs.harmonize.encode_canonical(out);
+                p.costs.symbol_options.encode_canonical(out);
+                p.costs.additional.encode_canonical(out);
+                (p.division.as_ref().map_or(0, Vec::len) as u64).encode_canonical(out);
+                for (target, amount) in p.division.iter().flatten() {
+                    target.encode_canonical(out);
+                    amount.encode_canonical(out);
+                }
+            }
             entry.source.encode_canonical(out);
             entry.controller.encode_canonical(out);
             (entry.targets.len() as u64).encode_canonical(out);
