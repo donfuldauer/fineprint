@@ -511,7 +511,132 @@ impl StateHost for World {
         if response != action {
             return Ok(false);
         }
-        self.perform(p, &response, c)?;
-        Ok(!self.play.reversed)
+        self.cast_nested(c, p, card, Some(vec![]))?;
+        Ok(!self.play.reversed && self.zones.object(card).is_none())
+    }
+}
+
+impl World {
+    // CR 701.71a, CR 111.4. The abilities belong to the token itself.
+    fn jace_token(&mut self) -> Result<CardId, Interrupt> {
+        use crate::effects::{TokenFaceSpec, TokenHost, TokenSpec};
+        use fineprint_dsl::ability::{
+            AbilityAST, AbilityBase, ActivatedAbilityAST, ActivationTiming, KeywordInstanceAST,
+        };
+        use fineprint_dsl::expr::{PlayerSelectorAST, ReferenceAST, ValueExpressionAST::Literal};
+        let card = self.register_token_card(&TokenSpec {
+            front: TokenFaceSpec {
+                name: "Jace Token".into(),
+                colors: vec!["blue".into()],
+                card_types: vec!["Planeswalker".into()],
+                subtypes: vec!["Jace".into()],
+                supertypes: vec![],
+                abilities: vec![],
+                power: None,
+                toughness: None,
+            },
+            back: None,
+        })?;
+        let loyalty = |name: &str, cost, effect| {
+            AbilityAST::Activated(ActivatedAbilityAST {
+                base: AbilityBase::new(name),
+                cost: vec![CostAST::Loyalty {
+                    delta: Literal(cost),
+                }],
+                timing: Some(ActivationTiming::Sorcery),
+                limits: None,
+                activate_only_if: None,
+                is_loyalty: Some(true),
+                targets: None,
+                modes: None,
+                effect,
+            })
+        };
+        let mut action = KeywordInstanceAST::new(AbilityBase::new("look"), "SURVEIL");
+        action.params = Some(BTreeMap::from([("n".into(), serde_json::json!(1))]));
+        let mut surveil = crate::keywords::expand_action(&action).map_err(err)?;
+        // With a single card there is no reordering choice. If not moved to
+        // the graveyard it stays on top (CR 701.25a).
+        if matches!(
+            surveil.last(),
+            Some(fineprint_dsl::effect::Instruction::PutOnTopOrBottom { .. })
+        ) {
+            surveil.pop();
+        }
+        let mut d = self
+            .defs
+            .get(&card)
+            .cloned()
+            .ok_or_else(|| err("missing token"))?;
+        let face = d
+            .faces
+            .first_mut()
+            .ok_or_else(|| err("missing token face"))?;
+        face.loyalty = Some(0);
+        face.abilities = vec![
+            loyalty("surveil", -1, surveil),
+            loyalty(
+                "draw",
+                -3,
+                vec![fineprint_dsl::effect::Instruction::Draw {
+                    player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
+                    count: Literal(1),
+                }],
+            ),
+        ];
+        d.card_def_id = format!("inline.{}", d.compute_hash().map_err(err)?);
+        Arc::make_mut(&mut self.defs).insert(card, d.seal().map_err(err)?);
+        Ok(card)
+    }
+
+    fn jace_tokens(&self, p: PlayerId) -> Vec<ObjectId> {
+        self.permanents
+            .ids()
+            .into_iter()
+            .filter(|&id| {
+                self.live_controller(id) == Some(p)
+                    && self.object(id).is_some_and(|v| {
+                        v.is_token
+                            && v.characteristics.card_types.contains("Planeswalker")
+                            && v.characteristics.subtypes.contains("Jace")
+                    })
+            })
+            .collect()
+    }
+
+    pub(super) fn empower_jace(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        n: &fineprint_dsl::expr::ValueExpressionAST,
+    ) -> Result<(), Interrupt> {
+        let p = ctx.controller;
+        let mut tokens = self.jace_tokens(p);
+        if tokens.is_empty() {
+            let card = self.jace_token()?;
+            self.emit(
+                c,
+                EventBatch::from_events(vec![GameEvent::CreateToken {
+                    owner: p,
+                    card,
+                    controller: Some(p),
+                }]),
+            )?;
+            tokens = self.jace_tokens(p);
+        }
+        if let Some(id) = crate::designations::choose_object(c, ctx, p, tokens, "CR 701.71a")? {
+            let amount = crate::interp::eval_value(self, ctx, n).map_err(err)?;
+            if amount > 0 {
+                self.emit(
+                    c,
+                    EventBatch::from_events(vec![GameEvent::AddCounters {
+                        target: crate::events::CounterTarget::Object(id),
+                        kind: "loyalty".into(),
+                        amount,
+                    }]),
+                )?;
+            }
+        }
+        Ok(())
     }
 }

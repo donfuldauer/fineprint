@@ -53,7 +53,8 @@ pub(super) fn supported(i: &Instruction) -> bool {
     }
     matches!(
         i,
-        SetDesignation { .. }
+        EmpowerJace { .. }
+            | SetDesignation { .. }
             | Venture
             | RingTempts
             | IncreaseSpeed { .. }
@@ -142,6 +143,7 @@ impl World {
             self.play.hooks.current = Some(ctx.clone());
         }
         match i {
+            EmpowerJace { n } => self.empower_jace(choices, ctx, n)?,
             SetDesignation { .. } | Venture | RingTempts | IncreaseSpeed { .. } => {
                 crate::designations::execute_designation_instruction(self, choices, ctx, i)?;
                 self.check_action()?;

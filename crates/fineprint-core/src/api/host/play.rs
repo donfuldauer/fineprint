@@ -1127,7 +1127,7 @@ impl World {
         face_index: u32,
     ) -> Option<ManaCostDSL> {
         match mode {
-            "PLOT" | "DISCOVER" => ManaCostDSL::parse("{0}").ok(),
+            "PLOT" => ManaCostDSL::parse("{0}").ok(),
             "AIRBEND" => ManaCostDSL::parse("{2}").ok(),
             "WARPED" => self.face_at(object, face_index)?.mana_cost.clone(),
             name if crate::keywords::cost_kind(name).is_some() => self.special_cost(object, mode),

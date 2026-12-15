@@ -460,7 +460,7 @@ fn choose_string(
 
 /// Asks `chooser` to pick one of `candidates` (distinct, ascending) and returns it; never asks
 /// for one candidate. `None` for no candidate (CR 609.3).
-fn choose_object(
+pub(crate) fn choose_object(
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
     chooser: PlayerId,
@@ -497,6 +497,6 @@ fn choose_object(
         {
             Ok(Some(objects[0]))
         }
-        _ => Err(failure("expected exactly one of the candidate creatures")),
+        _ => Err(failure("expected exactly one of the candidate objects")),
     }
 }
