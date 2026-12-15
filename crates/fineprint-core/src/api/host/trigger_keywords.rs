@@ -339,7 +339,25 @@ impl World {
         let mut rest = vec![];
         let mut hit = None;
         for id in self.zones.contents(ZoneId::Library(p)) {
-            let new = self.move_card(id, ZoneKind::Exile, None, ZoneChangeCause::Exile)?;
+            let Some(card) = self.zones.object(id).map(|o| o.card) else {
+                continue;
+            };
+            crate::effects::EffectHost::emit(
+                self,
+                c,
+                EventBatch::from_events(vec![GameEvent::ZoneChange {
+                    object: id,
+                    request: MoveRequest::new(ZoneKind::Exile),
+                    cause: ZoneChangeCause::Exile,
+                }]),
+            )?;
+            let Some(new) = self.zones.object_of_card(card).filter(|id| {
+                self.zones
+                    .object(*id)
+                    .is_some_and(|o| o.zone == ZoneId::Exile)
+            }) else {
+                continue;
+            };
             rest.push(new);
             if self.object(new).is_some_and(|o| {
                 !o.characteristics.card_types.contains("Land") && o.mana_value < limit
@@ -350,12 +368,14 @@ impl World {
         }
         // CR 702.85b. This window exists even when there is no hit. Only
         // explicit permissions for these exiled cards create actions.
-        for _ in 0..rest.len() {
+        let mut reversed = std::collections::BTreeSet::new();
+        loop {
             let actions: Vec<_> = rest
                 .iter()
                 .copied()
                 .filter(|&id| {
-                    self.zones.object(id).is_some()
+                    !reversed.contains(&id)
+                        && self.zones.object(id).is_some()
                         && self.cost_rules(id, 0).iter().any(|r| {
                             r.kind == fineprint_dsl::ability::RuleKind::CastPermission
                                 && r.params.get("asYouCascade").is_some_and(|v| v == true)
@@ -406,15 +426,32 @@ impl World {
             if answer == ChoiceResponse::PassPriority {
                 break;
             }
-            self.perform(p, &answer, c)?;
-            self.play.reversed = false;
+            // CR 734.1. A reversed action leaves the card in exile. Retire
+            // just that action, preserving the rest of the casting window.
+            let previous = std::mem::take(&mut self.play.reversed);
+            let result = self.perform(p, &answer, c);
+            let rolled_back = std::mem::replace(&mut self.play.reversed, previous);
+            result?;
+            if rolled_back && let ChoiceResponse::InitiateCast { object, .. } = answer {
+                reversed.insert(object);
+            }
         }
         if let Some(new) = hit.filter(|id| self.zones.object(*id).is_some()) {
             for face_index in 0..=1 {
                 let Some(face) = self.face_at(new, face_index) else {
                     continue;
                 };
-                if super::play::has_type(face, "Land")
+                // CR 702.85a, 712.8c. The selected face must qualify as
+                // a spell, independently of the card that stopped the exile.
+                use crate::objects::{ManaValueContext, ManaValueSubject, mana_value};
+                let value = mana_value(
+                    &ManaValueSubject::Plain {
+                        mana_cost: face.mana_cost.as_ref(),
+                    },
+                    ManaValueContext::OnStack(Default::default()),
+                );
+                if value >= limit
+                    || super::play::has_type(face, "Land")
                     || !self.spell_supported(p, new, face)
                     || face.face_kind == fineprint_dsl::card::FaceKind::PrepareSpell
                 {
@@ -1354,6 +1391,84 @@ mod tests {
         assert_eq!(state.zones.contents(ZoneId::Library(P1))[0], library[2]);
         assert_eq!(state.zones.contents(ZoneId::Library(P1)).len(), 2);
         assert!(state.zones.contents(ZoneId::Exile).is_empty());
+    }
+
+    #[test]
+    // CR 702.85a, 614.6. A skipped exile cannot authorize casting.
+    fn req_event_001_cascade_skipped_exile_leaves_library_intact() {
+        use crate::replacement::{Action, BusEventKind, EventMatcher, ReplacementEffect};
+        let (mut w, source) = world(1, 0);
+        let library = w.zones.contents(ZoneId::Library(P1));
+        let card = w.zones.object(library[0]).unwrap().card;
+        Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0].mana_cost =
+            Some(fineprint_dsl::mana::ManaCostDSL::parse("{1}").unwrap());
+        let mut matcher = EventMatcher::new(BusEventKind::ZoneChange);
+        matcher.from = Some(ZoneKind::Library);
+        matcher.to = Some(ZoneKind::Exile);
+        w.replacements
+            .add(ReplacementEffect::new(
+                w.game.issue_effect_id().unwrap(),
+                matcher,
+                Action::Skip,
+            ))
+            .unwrap();
+        with_choices(w, |w, c| {
+            w.cascade(c, P1, source).unwrap();
+            assert_eq!(w.zones.contents(ZoneId::Library(P1)), library);
+        });
+    }
+
+    #[test]
+    // CR 702.85a, 712.8c. Declining the front face must not offer the expensive back.
+    fn req_dsl_014_cascade_offers_only_qualifying_spell_faces() {
+        let (mut w, source) = world(1, 0);
+        let id = w.library(P1)[0];
+        let card = w.zones.object(id).unwrap().card;
+        let d = Arc::make_mut(&mut w.defs).get_mut(&card).unwrap();
+        d.layout = fineprint_dsl::card::LayoutBehavior::DfcModal;
+        let mut back = d.faces[0].clone();
+        d.faces[0].mana_cost = Some(fineprint_dsl::mana::ManaCostDSL::parse("{1}").unwrap());
+        back.mana_cost = Some(fineprint_dsl::mana::ManaCostDSL::parse("{5}").unwrap());
+        d.faces.push(back);
+        let mut run = ChoiceSession::start(w, move |w, c| w.cascade(c, P1, source)).unwrap();
+        let request = run.pending().unwrap().request_id;
+        run.submit(request, ChoiceResponse::No).unwrap();
+        assert!(matches!(run.status(), Status::Done { .. }));
+    }
+
+    #[test]
+    // CR 702.85b, 734.1. A failed payment retires only that permission.
+    fn req_dsl_014_cascade_reversed_action_preserves_other_offers() {
+        let (mut w, source) = world(2, 0);
+        for id in w.zones.contents(ZoneId::Library(P1)) {
+            let card = w.zones.object(id).unwrap().card;
+            let f = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+            f.abilities.push(serde_json::from_value(json!({
+                "kind":"STATIC","abilityId":"cast.window","effects":[
+                    {"type":"RULE","kind":"CAST_PERMISSION","action":"CAST","from":["EXILE"],"asYouCascade":true}
+                ]
+            })).unwrap());
+        }
+        let mut run = ChoiceSession::start(w, move |w, c| w.cascade(c, P1, source)).unwrap();
+        let first = run.pending().unwrap();
+        let ChoicePayload::PriorityAction { actions, .. } = &first.payload else {
+            panic!("expected permission")
+        };
+        assert_eq!(actions.len(), 2);
+        let second = actions[1].clone();
+        let request = first.request_id;
+        let answer = actions[0].clone();
+        run.submit(request, answer).unwrap();
+        for _ in 0..8 {
+            let next = run.pending().unwrap();
+            if let ChoicePayload::PriorityAction { actions, .. } = &next.payload {
+                assert_eq!(actions, &[second]);
+                return;
+            }
+            let id = next.request_id;
+            run.submit_default(id).unwrap();
+        }
+        panic!("missing second opportunity")
     }
 
     fn creatures() -> World {
