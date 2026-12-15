@@ -1644,10 +1644,10 @@ pub fn assert_detected(o: &Oracle, view: &Value, key: &str, value: Value) {
 // facade games
 // ---------------------------------------------------------------------------------------------
 
-/// The tiny two-player format: the `standard` preset with starting hand 3, 6-8 card decks, no
+/// The tiny two-player format: the `core-duel` preset with starting hand 3, 6-8 card decks, no
 /// ban list, the given timeout policy.
 pub fn tiny_format(policy: TimeoutPolicy) -> FormatConfig {
-    let mut f = preset("core-duel").expect("standard preset");
+    let mut f = preset("core-duel").expect("core-duel preset");
     f.format_id = "test.tiny".to_string();
     f.starting_hand_size = 3;
     f.deck.min_main = 6;

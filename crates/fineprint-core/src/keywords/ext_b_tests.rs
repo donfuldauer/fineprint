@@ -1002,7 +1002,7 @@ fn req_dsl_014_level_up_expansion_shape() {
     );
 }
 
-/// REQ-DSL-014; CR 702.92a: living weapon creates a 0/0 black LifePaid Germ token and attaches
+/// REQ-DSL-014; CR 702.92a: living weapon creates a 0/0 black Augmented Germ token and attaches
 /// this Equipment to it.
 #[test]
 fn req_dsl_014_living_weapon_expansion_shape() {
@@ -1013,7 +1013,7 @@ fn req_dsl_014_living_weapon_expansion_shape() {
     assert_eq!(
         at(token, "/inline"),
         &json!({"cardTypes": ["Creature"], "colors": ["black"], "power": 0,
-            "subtypes": ["LifePaid", "Germ"], "toughness": 0})
+            "subtypes": ["Augmented", "Germ"], "toughness": 0})
     );
     assert_eq!(at(&w, "/0/effect/1/op"), "ATTACH");
     assert_eq!(

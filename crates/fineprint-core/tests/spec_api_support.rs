@@ -186,10 +186,10 @@ pub fn deck(list: &[(&str, u32)]) -> DeckSubmission {
     }
 }
 
-/// The tiny two-player format: a clone of the `standard` preset with starting hand 3, minimum
+/// The tiny two-player format: a clone of the `core-duel` preset with starting hand 3, minimum
 /// deck 6, no ban list, and the given timeout policy.
 pub fn tiny_format(policy: TimeoutPolicy) -> FormatConfig {
-    let mut f = preset("core-duel").expect("standard preset");
+    let mut f = preset("core-duel").expect("core-duel preset");
     f.format_id = "test.tiny".to_string();
     f.starting_hand_size = HAND_SIZE;
     f.deck.min_main = DECK_SIZE;

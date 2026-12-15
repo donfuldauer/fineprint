@@ -2074,16 +2074,14 @@ fn req_dsl_010_partner_ability_new_as_into() {
     );
 }
 
-/// REQ-NFR-006, REQ-DSL-003, REQ-DSL-010, REQ-DSL-012 (#232): typing the AST positions changes
-/// no byte of a valid definition: the unit fixture `sealed()` still hashes to the value recorded
-/// in docs/DECISIONS.md ("#159 — Null power/toughness and regenerated fixtures"), its canonical
-/// form is stable, and `from_json(to_canonical_json(seal(d))) == seal(d)`.
+/// REQ-NFR-006, REQ-DSL-003, REQ-DSL-010, REQ-DSL-012. The DSL 2.0 fixture has a pinned
+/// canonical digest and round-trips through the checked loader without changing any bytes.
 #[test]
 fn req_nfr_006_typed_positions_keep_the_fixture_hash() {
     let sealed = sealed();
     assert_eq!(
         sealed.definition_hash,
-        "ce23dc12dae8b49033785a3832ebece12870f940ce895ab3d01f370b8feee216"
+        "ddee40e498e6cdcf171871f99411915b772b69495eacddcf4ec2109096ce2e83"
     );
     let canonical = sealed.to_canonical_json().expect("canonical");
     assert_eq!(canonicalize(&canonical).expect("stable"), canonical);

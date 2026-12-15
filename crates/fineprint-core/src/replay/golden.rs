@@ -14,7 +14,7 @@
 //!
 //! The cards are sorted by `cardDefId`; each seat's deck holds [`SCRIPTED_DECK_SIZE`] cards
 //! taken round-robin from eligible layouts in that order (the same deck for both seats). The format is the
-//! `standard` preset with `deck.minMain` = [`SCRIPTED_DECK_SIZE`], `deck.maxCopies` = the
+//! `core-duel` preset with `deck.minMain` = [`SCRIPTED_DECK_SIZE`], `deck.maxCopies` = the
 //! copies the round-robin needs (at least 1), `startingHandSize` 3, no ban list and the
 //! `AUTO_PASS_THEN_DEFAULT_CHOICE` timeout policy; the starting player is drawn by the match
 //! PRNG. Every decision is answered by `submit_timeout` of its chooser (a pass at priority, the
@@ -107,7 +107,7 @@ fn scripted_deck(defs: &[CardDefinitionDSL]) -> Result<(DeckSubmission, u32), Re
 fn scripted_format(max_copies: u32) -> Result<FormatConfig, ReplayError> {
     let mut format = preset("core-duel").ok_or_else(|| {
         ReplayError::Api(ApiError::Internal(
-            "the standard preset is missing".to_owned(),
+            "the core-duel preset is missing".to_owned(),
         ))
     })?;
     format.deck.min_main = SCRIPTED_DECK_SIZE;
