@@ -39,7 +39,7 @@ const G: u8 = 16;
 
 /// Hand-written expectations: (cardDefId, mana value, face colors, color identity), first face (the modal back is checked separately).
 /// Lands have no cost and no color; a colored mana land's identity is its produced color.
-const EXPECTED: [(&str, u32, u8, u8); 113] = [
+const EXPECTED: [(&str, u32, u8, u8); 116] = [
     ("test.payment_bestow", 2, 0, 0),
     ("test.payment_blitz", 2, 0, 0),
     ("test.payment_dash", 2, 0, 0),
@@ -57,6 +57,9 @@ const EXPECTED: [(&str, u32, u8, u8); 113] = [
     ("test.sba_dungeon", 2, 0, 0),
     ("test.sba_equipment", 2, 0, 0),
     ("test.sba_legend", 2, 0, 0),
+    ("test.leader_2_2", 0, 0, 0),
+    ("test.leader_21_2", 0, 0, 0),
+    ("test.return_units", 2, 0, 0),
     ("test.sba_role", 2, 0, 0),
     ("test.sba_saga", 2, 0, 0),
     ("test.sba_speed", 2, 0, 0),
