@@ -34,6 +34,7 @@ pub(crate) use layouts::room_base;
 #[path = "../turn/control_host.rs"]
 mod control_host;
 mod environment;
+mod flow;
 mod instructions;
 mod payments;
 mod play;

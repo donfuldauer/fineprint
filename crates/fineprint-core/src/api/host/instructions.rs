@@ -17,17 +17,35 @@ use fineprint_dsl::effect::{DurationAST, Instruction, TapAction};
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Hooks {
-    current: Option<EvalContext>,
+    pub(super) current: Option<EvalContext>,
+    pub(super) flow: super::flow::Flow,
     pub(super) token_id: Option<String>,
     shields: Vec<(EffectId, ExpiryHook)>,
-    pub(super) continuous: Vec<(EffectId, ExpiryHook)>,
-    pub(super) rules: Vec<(crate::layers::RuleEffect, ExpiryHook)>,
     returns: Vec<(ExileReturn, ExpiryHook)>,
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
 }
 
 pub(super) fn supported(i: &Instruction) -> bool {
     use Instruction::*;
+    let valid = |body: &[Instruction]| body.iter().all(supported);
+    match i {
+        If {
+            then, otherwise, ..
+        } => return valid(then) && otherwise.as_deref().is_none_or(valid),
+        ForEach { body, .. }
+        | Repeat { body, .. }
+        | RepeatWhile { body, .. }
+        | May { body, .. }
+        | Unless { body, .. } => return valid(body),
+        ChooseMode { modes, .. } => return modes.iter().all(|m| valid(&m.effect)),
+        Vote { .. } | Remember { .. } => return true,
+        CreateDelayedTrigger { effect, .. } => return valid(effect),
+        ReflexiveTrigger {
+            if_action_taken,
+            effect,
+        } => return valid(if_action_taken) && valid(effect),
+        _ => {}
+    }
     if let NativeEffect(ast) = i {
         return crate::native::NativeRegistry::builtin()
             .check_instruction(ast)
@@ -76,8 +94,20 @@ impl World {
         ctx: &EvalContext,
         i: &Instruction,
     ) -> Result<(), Interrupt> {
+        let mut local = ctx.clone();
+        self.install_links(&mut local);
+        let old = self.play.hooks.current.replace(local.clone());
+        let result = self.dispatch(choices, &local, i);
+        self.play.hooks.current = old;
+        result
+    }
+    fn dispatch(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        i: &Instruction,
+    ) -> Result<(), Interrupt> {
         use Instruction::*;
-        self.play.hooks.current = Some(ctx.clone());
         if let SearchLibrary { player, .. } = i {
             let players = interp::resolve_players(self, ctx, player)
                 .map_err(|e| failure(e.to_string()))?
@@ -179,10 +209,21 @@ impl World {
                 self.play.hooks.token_id = None;
                 result?;
             }
-            CreateContinuousEffect {
-                effects, duration, ..
-            } => {
-                self.resolved_parts(ctx, effects, duration)?;
+            CreateContinuousEffect { .. }
+            | CreateDelayedTrigger { .. }
+            | ReflexiveTrigger { .. } => {
+                effects::execute_continuous_instruction(self, choices, ctx, i)?;
+            }
+            If { .. }
+            | ForEach { .. }
+            | Repeat { .. }
+            | RepeatWhile { .. }
+            | May { .. }
+            | Unless { .. }
+            | ChooseMode { .. }
+            | Vote { .. }
+            | Remember { .. } => {
+                effects::execute_flow_instruction(self, choices, ctx, i)?;
             }
             Goad { objects } => {
                 // CR 701.15: each goader is independent and repetition is redundant.
@@ -283,7 +324,7 @@ impl World {
             }
             _ => return Err(unsupported("effect instruction")),
         }
-        self.play.hooks.current = None;
+        self.expire_flow(None)?;
         self.check_action()
     }
     // CR 701.3a-b. The executor maintains both sides of the attachment,
@@ -433,16 +474,8 @@ impl World {
                     .clear_designation(id, &format!("goadedBy:{}", player.get()));
             }
         }
+        self.expire_flow(Some(&event))?;
         let expired = |h: &ExpiryHook| effects::hook_expires(h, &event);
-        self.play.hooks.rules.retain(|(_, hook)| !expired(hook));
-        self.play.hooks.continuous.retain(|(id, hook)| {
-            if expired(hook) {
-                self.game.remove_effect(*id);
-                false
-            } else {
-                true
-            }
-        });
         self.play.hooks.grants.retain(|(_, h)| !expired(h));
         self.play.hooks.shields.retain(|(id, h)| {
             if expired(h) {
@@ -607,7 +640,9 @@ impl EffectHost for World {
     }
     fn expire_effect(&mut self, e: EffectId, d: &DurationAST) -> Result<(), ChoiceError> {
         let hook = self.hook(d)?;
-        self.play.hooks.shields.push((e, hook));
+        if !self.expire_flow_effect(e, &hook)? {
+            self.play.hooks.shields.push((e, hook));
+        }
         Ok(())
     }
     fn clear_damage_and_remove_from_combat(&mut self, _: ObjectId) -> Result<(), ChoiceError> {
