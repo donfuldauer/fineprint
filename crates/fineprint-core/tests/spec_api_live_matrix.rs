@@ -598,3 +598,16 @@ fn req_dsl_015_copy() {
         |v, idx| assert_eq!(v["players"][idx]["handCount"], 5),
     );
 }
+
+#[test]
+fn req_dsl_010_merge_onto_token() {
+    verify(
+        json!([
+            token(),
+            {"op":"MUTATE_MERGE","objects":{"zones":["HAND"],"pred":"IS_CREATURE","count":one()},"onto":board()}
+        ]),
+        20,
+        1,
+        |v, i| assert_eq!(v["players"][i]["handCount"], 4),
+    );
+}
