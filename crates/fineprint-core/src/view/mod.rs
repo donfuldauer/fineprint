@@ -134,6 +134,7 @@ impl std::error::Error for ViewError {}
 /// trusted side and only the results of [`project_view`] go to clients.
 #[derive(Clone)]
 pub struct ViewSource<'a> {
+    planar: Option<(fineprint_base::ids::ObjectId, PlayerId)>,
     stack: &'a [crate::resolve::StackEntry],
     command_damage: Option<&'a BTreeMap<PlayerId, BTreeMap<CardId, i64>>>,
     control: Option<&'a crate::turn::PlayerControl>,
@@ -193,6 +194,7 @@ impl<'a> ViewSource<'a> {
             defs,
             events: None,
             stack: &[],
+            planar: None,
             command_damage: None,
             control: None,
             play: None,
@@ -205,6 +207,13 @@ impl<'a> ViewSource<'a> {
         }
     }
 
+    pub(crate) fn with_planar(
+        mut self,
+        planar: Option<(fineprint_base::ids::ObjectId, PlayerId)>,
+    ) -> Self {
+        self.planar = planar;
+        self
+    }
     pub(crate) fn with_stack(mut self, stack: &'a [crate::resolve::StackEntry]) -> Self {
         self.stack = stack;
         self

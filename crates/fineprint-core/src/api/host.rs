@@ -146,6 +146,7 @@ pub(super) struct World {
 
 /// The objects as the layer system and LKI read them.
 pub(super) struct Board<'a> {
+    planar: Option<(ObjectId, PlayerId)>,
     game: &'a GameState,
     zones: &'a Zones,
     permanents: &'a Permanents,
@@ -159,6 +160,7 @@ pub(super) struct Board<'a> {
 impl<'a> Board<'a> {
     pub(super) fn of(w: &'a World) -> Board<'a> {
         Board {
+            planar: w.play.variants.planar(),
             game: &w.game,
             zones: &w.zones,
             permanents: &w.permanents,
@@ -249,6 +251,11 @@ impl ObjectWorld for Board<'_> {
                     .copied()
                     .unwrap_or_else(|| p.controller()),
             ),
+            None if kind == ZoneKind::Command => self
+                .planar
+                .filter(|&(plane, _)| plane == id)
+                .map(|(_, p)| p)
+                .or(Some(record.owner)),
             None => record.rules_controller(),
         };
         Some(ObjectBase {
@@ -762,6 +769,7 @@ impl HeartbeatHost for World {
             &dyn SbaEnvironment,
         )| {
             let after = Board {
+                planar: snap.play.variants.planar(),
                 game: ctx.game,
                 zones: ctx.zones,
                 permanents: ctx.permanents,

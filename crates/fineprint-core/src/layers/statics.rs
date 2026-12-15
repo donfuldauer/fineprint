@@ -465,18 +465,41 @@ pub(crate) fn rebuild(board: &Board<'_>, strict: bool) -> Result<GameState, Stri
     for text_pass in [true, false] {
         let before = game.clone();
         let env = GameEnvironment::new(&before, board.world);
-        for source in board.permanents.ids() {
-            let Some(permanent) = board.permanents.get(source) else {
-                continue;
-            };
-            if permanent.status().phased_out {
+        // CR 901.7, 904.8. Only public supplementary objects function from command.
+        let commands = board
+            .zones
+            .contents(crate::zones::ZoneId::Command)
+            .into_iter()
+            .filter(|&id| {
+                !strict
+                    && board.zones.object(id).is_some_and(|o| !o.face_down)
+                    && board.world.base(id).is_some_and(|b| {
+                        b.characteristics.card_types.iter().any(|ty| {
+                            matches!(
+                                ty.as_str(),
+                                "Plane" | "Phenomenon" | "Scheme" | "Vanguard" | "Conspiracy"
+                            )
+                        })
+                    })
+            });
+        for source in board.permanents.ids().into_iter().chain(commands) {
+            let permanent = board.permanents.get(source);
+            if permanent.is_some_and(|p| p.status().phased_out) {
                 continue;
             }
             let base = board
                 .world
                 .base(source)
                 .ok_or_else(|| unsupported("STATIC source layout"))?;
-            let mut ctx = EvalContext::new(permanent.controller());
+            let source_zone = if permanent.is_some() {
+                Zone::Battlefield
+            } else {
+                Zone::Command
+            };
+            let Some(controller) = permanent.map(|p| p.controller()).or(base.controller) else {
+                continue;
+            };
+            let mut ctx = EvalContext::new(controller);
             ctx.source = Some(source);
             for ability in &base.characteristics.abilities {
                 let AbilityAST::Static(a) = ability else {
@@ -488,7 +511,7 @@ pub(crate) fn rebuild(board: &Board<'_>, strict: bool) -> Result<GameState, Stri
                     && a.base
                         .functions_in
                         .as_deref()
-                        .is_none_or(|z| z == [Zone::Battlefield])
+                        .is_none_or(|z| z == [source_zone])
                     && a.effects
                         .iter()
                         .any(|part| graveyard_selector(part).is_some());
@@ -502,7 +525,7 @@ pub(crate) fn rebuild(board: &Board<'_>, strict: bool) -> Result<GameState, Stri
                     || a.base
                         .functions_in
                         .as_deref()
-                        .is_some_and(|z| z != [Zone::Battlefield])
+                        .is_some_and(|z| z != [source_zone])
                     || a.effects.is_empty()
                 {
                     return Err(unsupported("STATIC condition, zone or empty effects"));

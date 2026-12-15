@@ -107,6 +107,42 @@ impl SpellTrial {
                     .insert(card, leader.card_def_id.clone());
             }
         }
+        // CR 901.4, 904.4. In exact setups the first plane is already
+        // exposed. The remaining supplemental cards are in top-first order.
+        let planar = crate::format::planechase::enabled(&world.format);
+        if planar || crate::format::archenemy::enabled(&world.format) {
+            for id in world.zones.contents(ZoneId::Command) {
+                let Some(o) = world.zones.object(id).copied() else {
+                    continue;
+                };
+                let Some(def) = world.defs.get(&o.card) else {
+                    continue;
+                };
+                if !matches!(
+                    def.layout,
+                    fineprint_dsl::card::LayoutBehavior::Planar
+                        | fineprint_dsl::card::LayoutBehavior::Scheme
+                ) {
+                    continue;
+                }
+                let deck = world.play.variants.decks.entry(o.owner).or_default();
+                if planar && world.play.variants.plane.is_none() {
+                    world.play.variants.plane = Some(id);
+                    world.play.variants.controller = Some(active);
+                } else {
+                    deck.insert(0, o.card);
+                    world
+                        .zones
+                        .fold_component(id)
+                        .map_err(|e| failure(e.to_string()))?;
+                }
+            }
+            if planar {
+                world.planar_turn(active)?
+            } else if segment == Segment::PrecombatMain {
+                world.scheme_phase(Phase::PrecombatMain)?
+            }
+        }
         let result = (|| {
             if !world.zones.is_empty(ZoneId::Stack) {
                 return Err(unsupported("LIVE requires pre-cast inputs in hand"));

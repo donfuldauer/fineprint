@@ -142,6 +142,12 @@ impl TriggerEnv for Views<'_> {
                     let active = ability.base.functions_in.as_ref().map_or_else(
                         || {
                             w.play.variants.is_active(source)
+                                || zone == ZoneId::Command
+                                    && w.face(source).is_some_and(|f| {
+                                        f.card_types.iter().any(|t| {
+                                            matches!(t.as_str(), "Vanguard" | "Conspiracy")
+                                        })
+                                    })
                                 || zone == ZoneId::Stack
                                     && super::trigger_keywords::on_cast(&ability.effect)
                         },

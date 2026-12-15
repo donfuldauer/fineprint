@@ -17,6 +17,9 @@ pub(crate) struct Supplements {
     schemes: Vec<ObjectId>,
 }
 impl Supplements {
+    pub(in crate::api) fn planar(&self) -> Option<(ObjectId, PlayerId)> {
+        self.plane.zip(self.controller)
+    }
     pub(super) fn is_active(&self, id: ObjectId) -> bool {
         self.plane == Some(id) || self.schemes.contains(&id)
     }
@@ -46,6 +49,11 @@ fn occurrence(kind: EventKind, p: PlayerId, id: ObjectId, label: &str) -> Trigge
 impl World {
     // CR 901.4, 901.7a, 904.4. The hidden portion is a private
     // sequence of physical cards; only the current public object is addressable.
+    fn refresh_supplements(&mut self) -> Result<(), Interrupt> {
+        self.game = crate::layers::statics::rebuild(&Board::of(self).static_inputs(), false)
+            .map_err(|e| unsupported(&e))?;
+        Ok(())
+    }
     fn reveal_supplement(&mut self, p: PlayerId) -> Result<Option<ObjectId>, Interrupt> {
         let Some(card) = self.play.variants.decks.get_mut(&p).and_then(Vec::pop) else {
             return Ok(None);
@@ -79,6 +87,8 @@ impl World {
         self.play.variants.controller = Some(p);
         if self.play.variants.plane.is_none() {
             self.planeswalk(true)?
+        } else {
+            self.refresh_supplements()?;
         }
         Ok(())
     }
@@ -105,6 +115,7 @@ impl World {
                 continue;
             }
             self.play.variants.plane = Some(id);
+            self.refresh_supplements()?;
             if !initial {
                 let ev = TriggerEvent::new(vec![EventKind::Planeswalked])
                     .with_object(old, Some(id))
@@ -151,6 +162,7 @@ impl World {
         }
         if let Some(id) = self.reveal_supplement(p)? {
             self.play.variants.schemes.push(id);
+            self.refresh_supplements()?;
             self.detect_events(&[occurrence(
                 EventKind::DesignationGained,
                 p,
@@ -199,6 +211,9 @@ impl World {
                 self.bottom_supplement(id)?;
                 changed = true;
             }
+        }
+        if changed {
+            self.refresh_supplements()?;
         }
         Ok(changed)
     }

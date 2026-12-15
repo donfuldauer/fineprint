@@ -578,6 +578,7 @@ impl Session {
             knowledge,
             &w.defs,
         )
+        .with_planar(w.play.variants.planar())
         .with_stack(w.stack_entries())
         .with_command_damage(&w.play.command.damage)
         .with_control(&w.play.control)

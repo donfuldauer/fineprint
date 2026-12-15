@@ -105,6 +105,12 @@ impl ObjectWorld for Board<'_> {
         };
         let controller = match permanent {
             Some(p) => Some(p.controller()),
+            None if kind == ZoneKind::Command => self
+                .src
+                .planar
+                .filter(|&(plane, _)| plane == id)
+                .map(|(_, p)| p)
+                .or(Some(record.owner)),
             None => record.rules_controller(),
         };
         Some(ObjectBase {
@@ -440,7 +446,11 @@ impl<'a> Builder<'a> {
         let record = *src.zones.object(id)?;
         let permanent = src.permanents.get(id);
         let on_battlefield = record.zone.kind() == ZoneKind::Battlefield;
-        let controller = permanent.map_or(record.controller, |p| p.controller());
+        let controller = src
+            .planar
+            .filter(|&(plane, _)| plane == id)
+            .map(|(_, p)| p)
+            .unwrap_or_else(|| permanent.map_or(record.controller, |p| p.controller()));
         let status = permanent.map_or(
             StatusView {
                 face_down: record.face_down,
