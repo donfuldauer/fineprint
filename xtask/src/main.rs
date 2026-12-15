@@ -23,11 +23,12 @@ mod pzl;
 
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask <command>\n  parser-coverage <cache-dir>\n  coverage [--input <llvm-cov-summary.json>]\n  guard <headers|card-data|card-branch|all>\n  cr <fetch|index|check> [options]\n  pzl [--cards <dir>] <path.pzl|dir>...\n  demo-db [--games <count>] [--seed <first>]\n  bench <criterion-dir> <output.json> [baseline.json [--gate]]\n  golden record [--cards <dir>] --out <dir> <seed>...\n  golden check [--cards <dir>] [--runs <n>] <path.fpreplay|dir>...";
+const USAGE: &str = "usage: cargo xtask <command>\n  fuzz <seed> <games> <output-dir>\n  parser-coverage <cache-dir>\n  coverage [--input <llvm-cov-summary.json>]\n  guard <headers|card-data|card-branch|all>\n  cr <fetch|index|check> [options]\n  pzl [--cards <dir>] <path.pzl|dir>...\n  demo-db [--games <count>] [--seed <first>]\n  bench <criterion-dir> <output.json> [baseline.json [--gate]]\n  golden record [--cards <dir>] --out <dir> <seed>...\n  golden check [--cards <dir>] [--runs <n>] <path.fpreplay|dir>...";
 
 /// Dispatch a command line (without the program name) and return the exit code.
 fn dispatch(args: &[String]) -> u8 {
     match args.split_first() {
+        Some((cmd, rest)) if cmd == "fuzz" => demo_db::fuzz::run(rest),
         Some((cmd, rest)) if cmd == "demo-db" => demo_db::run(rest),
         Some((cmd, rest)) if cmd == "parser-coverage" => coverage_report::run(rest),
         Some((cmd, rest)) if cmd == "coverage" => coverage::run(rest),
