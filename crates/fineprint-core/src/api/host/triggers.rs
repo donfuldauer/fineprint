@@ -287,14 +287,9 @@ impl World {
         self.queue_snapshots(pending);
     }
     fn enqueue(&mut self, waiting: Vec<WaitingTrigger>, origin: TriggerOrigin) {
-        for mut t in waiting {
+        for t in waiting {
             if let Some(a) = self.triggered(t.source, &t.ability_id) {
-                // CR 702.40a. Store the count before priority can change it.
-                if super::trigger_keywords::storm(&a.effect) {
-                    t.bindings.insert(
-                        "$storm".into(),
-                        EventField::Value(fineprint_dsl::ability::FilterValue::Int(
-                            self.play.cast.len().saturating_sub(1) as i64,
+                self.play.cast.len().saturating_sub(1) as i64,
                         )),
                     );
                 }
@@ -371,12 +366,17 @@ impl World {
         self.fire_delayed(before, &waiting);
         // CR 603.10a. Snapshot a departing source's ability before the
         // simultaneous zone changes remove its registration.
-        for t in waiting {
+        for mut t in waiting {
             if let Some(a) = before
                 .triggered(t.source, &t.ability_id)
                 .or_else(|| self.triggered(t.source, &t.ability_id))
             {
-                self.play
+                // CR 702.40a. Store the count before priority can change it.
+                if super::trigger_keywords::storm(&a.effect) {
+                    t.bindings.insert(
+                        "$storm".into(),
+                        EventField::Value(fineprint_dsl::ability::FilterValue::Int(
+                            self.play
                     .waiting
                     .push((PendingTrigger::from_waiting(t, &a, TriggerOrigin::Event), a));
             }
