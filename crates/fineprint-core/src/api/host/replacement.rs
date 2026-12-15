@@ -202,6 +202,7 @@ fn select<'a>(
 #[derive(Clone, Debug, Default)]
 pub(super) struct Entry {
     pub(super) controller: Option<PlayerId>,
+    pub(super) loyalty_reduction: i64,
     copy: Option<ObjectId>,
     values: Vec<(String, String)>,
     counters: Vec<(String, i64)>,
@@ -271,6 +272,9 @@ impl World {
                                 | "DEVOUR"
                                 | "TRIBUTE"
                                 | "RIOT"
+                                | "RAVENOUS"
+                                | "READ_AHEAD"
+                                | "COMPLEATED"
                         )
                         && let Ok(e) = crate::keywords::KeywordRegistry::with_all().expand(k)
                     {
@@ -709,6 +713,61 @@ impl World {
         Ok(selected.len() as i64)
     }
 
+    fn choose_chapter(
+        &self,
+        c: &mut ChoiceContext<'_>,
+        source: ObjectId,
+        p: PlayerId,
+    ) -> Result<i64, Interrupt> {
+        let last = self
+            .face(source)
+            .into_iter()
+            .flat_map(|f| &f.abilities)
+            .filter_map(|a| match a {
+                AbilityAST::Triggered(t) => super::sagas::chapter(t),
+                _ => None,
+            })
+            .max()
+            .ok_or_else(|| failure("missing chapter".into()))?;
+        if last == 1 {
+            return Ok(1);
+        }
+        let default = ChoiceResponse::SubmitChoiceValue {
+            value: ChoiceValue::Number(1),
+        };
+        let request = PendingChoiceRequest {
+            request_id: c.next_request_id(),
+            chooser: p,
+            choice_type: default.choice_type(),
+            reason: ChoiceReason {
+                cr: "CR 702.155b".into(),
+                source: Some(source),
+            },
+            min: 1,
+            max: last as u64,
+            hidden: false,
+            reveal_to: vec![],
+            default_on_timeout: default,
+            options: ChoiceOptions::Validator(ValidatorContract {
+                min: 1,
+                max: last as u64,
+                rule: ValidatorRule::IntegerRange,
+            }),
+            payload: ChoicePayload::ChooseOptionOrValue {
+                option_type: "NUMBER".into(),
+                allowed: AllowedValues::Range,
+            },
+        };
+        let response = c.ask(request.clone())?;
+        request.validate(&response).map_err(failure)?;
+        match response {
+            ChoiceResponse::SubmitChoiceValue {
+                value: ChoiceValue::Number(n),
+            } => Ok(n),
+            _ => Err(failure("expected chapter number".into())),
+        }
+    }
+
     // CR 614.12 and CR 616.1b–g. Recompute eligibility after each
     // replacement using the projected controller and copiable values.
     pub(super) fn plan_entry(
@@ -809,6 +868,33 @@ impl World {
                         }
                         if matches!(set.get("copyFrom"),Some(Field::Name(n)) if n=="SOURCE") {
                             plan.copy = Some(rule.source);
+                        }
+                        if let (Some(Field::Name(kind)), Some(Field::Name(from))) =
+                            (set.get("counterKind"), set.get("counterCountFrom"))
+                        {
+                            let n = match from.as_str() {
+                                "X" => self
+                                    .memories
+                                    .get(object)
+                                    .and_then(|m| m.spell_history())
+                                    .and_then(|h| h.x_value)
+                                    .unwrap_or_default(),
+                                "CHOSEN_CHAPTER" => self.choose_chapter(c, template, controller)?,
+                                _ => return Err(unsupported("unknown counter source")),
+                            };
+                            if n > 0 {
+                                plan.counters.push((kind.clone(), n));
+                            }
+                        }
+                        if let (Some(Field::Int(n)), Some(Field::Name(key))) = (
+                            set.get("counterReductionPerSymbol"),
+                            set.get("perSymbolMemory"),
+                        ) && let Some(crate::memory::ChoiceValue::Number(count)) =
+                            self.memories.get(object).and_then(|m| m.choice(key))
+                        {
+                            plan.loyalty_reduction = plan
+                                .loyalty_reduction
+                                .saturating_add(n.saturating_mul(*count));
                         }
                         if let (Some(Field::Name(kind)), Some(Field::Int(amount))) = (
                             set.get("counterKind"),

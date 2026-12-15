@@ -47,10 +47,32 @@ fn combat_triggers(world: &World, id: ObjectId) -> Vec<TriggeredAbilityAST> {
                     .get_or_insert_with(crate::keywords::KeywordRegistry::with_all)
                     .expand(k)
                 {
-                    out.extend(exp.triggered().into_iter().cloned());
+                    // The payment adapter installs these one-shot effects as
+                    // the permanent resolves. Registering the generated
+                    // enters wrapper too schedules a second copy.
+                    out.extend(exp.triggered().into_iter().filter(|t| {
+                        !(matches!(k.keyword.as_str(),"DASH"|"BLITZ"|"WARP")
+                            && matches!(t.effect.as_slice(),[fineprint_dsl::effect::Instruction::CreateDelayedTrigger{..}]))
+                    }).cloned());
                 }
             }
             _ => {}
+        }
+    }
+    // Abilities granted to a creature trigger under its current controller.
+    if world.permanents.get(id).is_some()
+        && !world
+            .permanents
+            .attachments_of(crate::permanent::AttachTarget::Permanent(id))
+            .is_empty()
+        && let Some(view) = world.combat_object(id)
+    {
+        for a in &view.characteristics.abilities {
+            if let AbilityAST::Triggered(t) = a
+                && !out.contains(t)
+            {
+                out.push(t.clone());
+            }
         }
     }
     out
@@ -223,6 +245,10 @@ impl TriggerEnv for Views<'_> {
             return false;
         }
         let mut ctx = context(r.controller, r.source);
+        ctx.x = match fields.get("$entryX") {
+            Some(EventField::Value(fineprint_dsl::ability::FilterValue::Int(n))) => Some(*n),
+            _ => w.play.entry_x.get(&r.source).copied(),
+        };
         bind_fields(&mut ctx, fields);
         w.object(r.source)
             .or_else(|| w.lki(r.source))
@@ -446,6 +472,12 @@ impl World {
                 .triggered(t.source, &t.ability_id)
                 .or_else(|| self.triggered(t.source, &t.ability_id))
             {
+                if let Some(&x) = self.play.entry_x.get(&t.source) {
+                    t.bindings.insert(
+                        "$entryX".into(),
+                        EventField::Value(fineprint_dsl::ability::FilterValue::Int(x)),
+                    );
+                }
                 // CR 702.40a. Store the count before priority can change it.
                 if super::trigger_keywords::gravestorm(&a.effect) {
                     t.bindings.insert(
@@ -522,6 +554,18 @@ impl World {
                     }
                     if m.old != m.new {
                         self.play.upkeep_control.remove(&m.old);
+                        self.play.entry_x.remove(&m.old);
+                        self.play.read_ahead.remove(&m.old);
+                        if m.to == ZoneId::Battlefield
+                            && m.from == ZoneId::Stack
+                            && let Some(x) = before
+                                .memories
+                                .get(m.old)
+                                .and_then(|m| m.spell_history())
+                                .and_then(|h| h.x_value)
+                        {
+                            self.play.entry_x.insert(m.new, x);
+                        }
                         if let Some((controller, effect)) = self.play.suspend_haste.remove(&m.old) {
                             self.game.remove_effect(effect);
                             if m.from == ZoneId::Stack
@@ -608,6 +652,13 @@ impl World {
                     }
                     _ => None,
                 };
+                if let Some(id) = entered
+                    && self
+                        .face(id)
+                        .is_some_and(|f| super::play::keyword(f, "READ_AHEAD"))
+                {
+                    self.play.read_ahead.insert(id);
+                }
                 if let Some(event) = entered.and_then(|id| self.entry_lore(id)) {
                     entries.push(event);
                 }
@@ -1071,6 +1122,11 @@ impl World {
             // before anyone receives priority to respond to this trigger.
             let mut ctx = EvalContext::new(t.controller);
             ctx.source = t.source;
+            if let Some(EventField::Value(fineprint_dsl::ability::FilterValue::Int(x))) =
+                t.bindings.get("$entryX")
+            {
+                ctx.x = Some(*x);
+            }
             bind_fields(&mut ctx, &t.bindings);
             let mut division = Vec::new();
             for (index, total) in script.divisions(self, &ctx) {

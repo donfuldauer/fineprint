@@ -1235,3 +1235,83 @@ fn req_sub_001_predefined_activation_timing_and_restrictions() {
         }
     });
 }
+
+/// REQ-SUB-001. An Aura token needs a legal creature and attaches on entry.
+#[test]
+fn req_sub_001_role_entry_selection_and_layer() {
+    for letter in ["j", "k", "m", "n", "p", "q", "r"] {
+        let (mut w, id) = world(3, 0);
+        face_mut(&mut w, id).card_types = vec!["Land".into()];
+        with_choices(w, move |w, c| {
+            let create = Instruction::CreatePredefinedToken {
+                kind: letter.into(),
+                count: None,
+            };
+            let ctx = environment::context(P1, id);
+            w.instruction(c, &ctx, &create).unwrap();
+            assert_eq!(w.permanents.ids(), vec![id]);
+            let face = face_mut(w, id);
+            face.card_types = vec!["Creature".into()];
+            face.power = Some(ValueExpressionAST::Literal(2));
+            face.toughness = Some(ValueExpressionAST::Literal(2));
+            w.instruction(c, &ctx, &create).unwrap();
+            let aura = w.permanents.ids().into_iter().find(|o| *o != id).unwrap();
+            assert_eq!(
+                w.permanents.attached_to(aura),
+                Some(crate::permanent::AttachTarget::Permanent(id))
+            );
+            let n = match letter {
+                "j" => 1,
+                "r" => 2,
+                _ => 3,
+            };
+            let creature = w.object(id).unwrap();
+            assert_eq!(
+                (creature.power, creature.toughness),
+                (Some(n), Some(n)),
+                "{letter}"
+            );
+        });
+    }
+}
+
+/// REQ-API-002. The permission follows the actual exiled object and expires at cleanup.
+#[test]
+fn req_api_002_play_new_exile_until_cleanup() {
+    use crate::casting::{CastKind, CastRequest, CastState, Proposal};
+    use fineprint_dsl::ability::AbilityAST;
+    let (mut w, id) = world(3, 0);
+    own_turn(&mut w);
+    with_choices(w, |w, c| {
+        let top = w.zones.contents(ZoneId::Library(P1))[0];
+        face_mut(w, top).card_types = vec!["Land".into()];
+        w.instruction(
+            c,
+            &environment::context(P1, id),
+            &Instruction::CreatePredefinedToken {
+                kind: "t".into(),
+                count: None,
+            },
+        )
+        .unwrap();
+        let token = w.permanents.ids().into_iter().max().unwrap();
+        let AbilityAST::Activated(a) = &w.face(token).unwrap().abilities[0] else {
+            panic!("expected activation")
+        };
+        let req = CastRequest {
+            caster: P1,
+            object: token,
+            kind: CastKind::Ability {
+                ability_id: a.base.ability_id.clone(),
+            },
+        };
+        let stack = w.put_on_stack(&req);
+        w.finish_entry(&req, stack, &Proposal::default()).unwrap();
+        w.resolve_top(c).unwrap();
+        let exiled = w.zones.contents(ZoneId::Exile)[0];
+        assert!(w.land_candidates(P1).iter().any(|v| v.object == exiled));
+        assert!(!w.land_candidates(P2).iter().any(|v| v.object == exiled));
+        w.end_of_turn_cleanup().unwrap();
+        assert!(!w.land_candidates(P1).iter().any(|v| v.object == exiled));
+    });
+}

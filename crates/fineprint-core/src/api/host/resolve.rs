@@ -1213,6 +1213,51 @@ impl ResolveState for World {
                 },
             );
         }
+        // Track only the new identities that actually reached the requested zone.
+        // A redirected move never confers permission on an unrelated card.
+        let newly_moved = |step: &Instruction| {
+            matches!(step,
+                Instruction::PlayPermissionGrant{objects:ObjectSelectorAST::Ref(ReferenceAST::Bound{var}),..}
+                |Instruction::TapOrUntap{objects:ObjectSelectorAST::Ref(ReferenceAST::Bound{var}),..}
+                if var=="$newlyMoved"
+            )
+        };
+        if newly_moved(&e.instructions[index]) {
+            ctx.source = Some(e.id);
+            self.install_links(&mut ctx);
+            let objects = ctx.linked.remove("$newlyMoved").unwrap_or_default();
+            ctx.source = e.source;
+            ctx.bindings.insert("$newlyMoved".into(), objects);
+        }
+        if e.instructions.get(index + 1).is_some_and(newly_moved)
+            && let Instruction::SearchLibrary { to_zone, .. } | Instruction::Move { to_zone, .. } =
+                &e.instructions[index]
+        {
+            let cards: Vec<_> = self
+                .zones
+                .contents(ZoneId::Library(e.controller))
+                .into_iter()
+                .filter_map(|id| self.zones.object(id).map(|o| o.card))
+                .collect();
+            self.instruction(choices, &ctx, &e.instructions[index])?;
+            let moved = cards
+                .into_iter()
+                .filter_map(|card| self.zones.object_of_card(card))
+                .filter(|&id| {
+                    self.zones
+                        .object(id)
+                        .is_some_and(|o| super::environment::zone(o.zone.kind()) == *to_zone)
+                })
+                .collect();
+            return crate::effects::FlowHost::remember(
+                self,
+                Some(e.id),
+                "$newlyMoved",
+                fineprint_dsl::effect::MemoryStore::Memory,
+                crate::effects::Remembered::Objects(moved),
+            )
+            .map_err(Interrupt::Error);
+        }
         self.instruction(choices, &ctx, &e.instructions[index])
     }
     fn remove_ability(&mut self, id: ObjectId) {
@@ -1362,7 +1407,10 @@ impl ResolveState for World {
                     self.play.error = Some(e);
                     return false;
                 }
-                if let Some(n) = self.face(new).and_then(|f| f.loyalty)
+                if let Some(n) = self
+                    .face(new)
+                    .and_then(|f| f.loyalty)
+                    .map(|n| n.saturating_sub(self.play.entry.loyalty_reduction))
                     && n > 0
                     && let Err(err) = self.execute_one(GameEvent::AddCounters {
                         target: crate::events::CounterTarget::Object(new),

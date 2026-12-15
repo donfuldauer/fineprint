@@ -170,7 +170,11 @@ impl InterpEnv for StaticEnv<'_> {
             .into_iter()
             .filter(|&id| {
                 self.0.zones.object(id).is_some_and(|o| {
-                    zone == Zone::Graveyard && o.zone.kind() == ZoneKind::Graveyard
+                    matches!(
+                        (zone, o.zone.kind()),
+                        (Zone::Graveyard, ZoneKind::Graveyard)
+                            | (Zone::Battlefield, ZoneKind::Battlefield)
+                    )
                 })
             })
             .collect()
@@ -239,7 +243,13 @@ fn pt(
         Some(PtValue::Int(n)) => return Ok(*n),
         Some(PtValue::Expr(ValueExpressionAST::Literal(n))) => return Ok(*n),
         Some(PtValue::Expr(ValueExpressionAST::Count(s))) => {
-            ValueExpressionAST::Count(Box::new(selector(s, Zone::Graveyard, text)?))
+            let zone = if matches!(s.as_ref(),ObjectSelectorAST::Filter(f) if f.zones.as_deref()==Some(&[Zone::Battlefield]))
+            {
+                Zone::Battlefield
+            } else {
+                Zone::Graveyard
+            };
+            ValueExpressionAST::Count(Box::new(selector(s, zone, text)?))
         }
         _ => return Err(unsupported("STATIC P/T value")),
     };

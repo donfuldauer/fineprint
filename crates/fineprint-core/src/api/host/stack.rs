@@ -595,25 +595,45 @@ impl World {
         use crate::choice::*;
         let mut events = Vec::new();
         for instance in batch.events() {
-            if let GameEvent::ZoneChange {
-                object, request, ..
-            } = instance.event()
-                && request.to == ZoneKind::Battlefield
-                && let Some(record) = self.zones.object(*object)
-                && record.zone.kind() != ZoneKind::Stack
-                && let Some(face) = self.face(*object)
+            let entering = match instance.event() {
+                GameEvent::ZoneChange {
+                    object, request, ..
+                } if request.to == ZoneKind::Battlefield => self
+                    .zones
+                    .object(*object)
+                    .filter(|o| o.zone != ZoneId::Stack)
+                    .and_then(|o| {
+                        Some((
+                            o.card,
+                            request.controller.unwrap_or(o.owner),
+                            Some(*object),
+                            self.face(*object)?,
+                        ))
+                    }),
+                GameEvent::CreateToken {
+                    card,
+                    owner,
+                    controller,
+                } => self
+                    .defs
+                    .get(card)
+                    .and_then(|d| d.faces.first())
+                    .map(|f| (*card, controller.unwrap_or(*owner), None, f)),
+                _ => None,
+            };
+            if let Some((card, chooser, source, face)) = entering
                 && face.subtypes.iter().any(|s| s == "Aura")
             {
-                let chooser = request.controller.unwrap_or(record.owner);
-                let ctx = super::environment::context(chooser, *object);
+                let mut ctx = EvalContext::new(chooser);
+                ctx.source = source;
                 let mut legal = self.enchant_candidates(&ctx, face);
                 legal.retain(|t|{
                     let host=match t{
-                        ChoiceTarget::Object(o) if *o!=*object && !batch.events().iter().any(|ev|matches!(ev.event(),GameEvent::ZoneChange{object,..} if object==o))=>AttachTarget::Permanent(*o),
+                        ChoiceTarget::Object(o) if Some(*o)!=source && !batch.events().iter().any(|ev|matches!(ev.event(),GameEvent::ZoneChange{object,..} if object==o))=>AttachTarget::Permanent(*o),
                         ChoiceTarget::Player(p)=>AttachTarget::Player(*p),
                         _=>return false
                     };
-                    self.attachment_rules_allow(*object,host)&&self.sba_env.aura_can_enchant(*object,host)
+                    source.is_none_or(|id|self.attachment_rules_allow(id,host)&&self.sba_env.aura_can_enchant(id,host))
                 });
                 let Some(&first) = legal.first() else {
                     continue;
@@ -627,7 +647,7 @@ impl World {
                         choice_type: ChoiceType::ChooseTargets,
                         reason: ChoiceReason {
                             cr: "CR 303.4f".into(),
-                            source: Some(*object),
+                            source,
                         },
                         min: 1,
                         max: 1,
@@ -659,7 +679,7 @@ impl World {
                     targets[0][0]
                 };
                 attachments.push((
-                    record.card,
+                    card,
                     match selected {
                         ChoiceTarget::Object(o) => AttachTarget::Permanent(o),
                         ChoiceTarget::Player(p) => AttachTarget::Player(p),
