@@ -1,0 +1,58 @@
+{
+  "cardDefId": "test.combat_gear",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.combat_gear",
+      "cardTypes": [
+        "Artifact"
+      ],
+      "subtypes": [
+        "Equipment"
+      ],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "manaCost": "{2}",
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "textSpan": [
+            0,
+            0
+          ],
+          "kind": "KEYWORD",
+          "keyword": "EQUIP",
+          "params": {
+            "planeswalker": true,
+            "cost": [
+              {
+                "cost": "PAY_MANA",
+                "mana": "{1}"
+              }
+            ]
+          }
+        }
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "607689d3fbcb3d9c32d42ed83f8130c7247efc93c16ba9aa9ed8331080aa2a04"
+}
