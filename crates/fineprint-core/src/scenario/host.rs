@@ -755,6 +755,7 @@ impl HeartbeatHost for World {
         }
         .resolve(control)
         .map_err(interrupt)?;
+        self.defs = trial.defs;
         self.game = trial.game;
         self.zones = trial.zones;
         self.ids = trial.ids;
