@@ -462,3 +462,74 @@ fn req_api_002_modal_land() {
     g.submit(mana);
     assert!(g.view().zones.battlefield[0].status.tapped);
 }
+
+/// REQ-DSL-010, REQ-API-001/002. A synthetic enters trigger asks both
+/// seats in turn order. A restored engine must resume at each nested choice.
+#[test]
+fn req_api_002_flow_choices_across_seats() {
+    let mut d = builder();
+    let seat = json!({"ref":"BOUND","var":"$seat"});
+    let controller = json!({"ref":"CONTROLLER"});
+    let gain = json!({"op":"GAIN_LIFE","player":controller,"amount":{"MEMORY":"votes"}});
+    let first = json!({"pred":"COMPARE","cmp":"EQ","lhs":{"MEMORY":"round"},"rhs":{"LITERAL":1}});
+    d.faces[0].abilities[0]=serde_json::from_value(json!({
+        "kind":"TRIGGERED","abilityId":"flow",
+        "trigger":{"mode":"EVENT","event":{"kind":"ENTERS","subject":{"ref":"SELF"}}},
+        "effect":[
+           {"op":"REMEMBER","into":"MEMORY","key":"round","value":{"LITERAL":1}},
+           {"op":"IF","cond":first,"then":[
+              {"op":"REPEAT_WHILE","cond":first,"maxIter":1,"body":[
+                 {"op":"REMEMBER","into":"MEMORY","key":"round","value":{"LITERAL":2}}
+              ]}
+           ]},
+           {"op":"FOR_EACH","iterator":{"players":"ALL_PLAYERS"},"bind":"$seat","body":[
+              {"op":"MAY","player":seat,"body":[
+                 {"op":"REPEAT","times":{"MEMORY":"round"},"body":[
+                    {"op":"GAIN_LIFE","player":seat,"amount":{"LITERAL":1}}
+                 ]}
+              ]}
+           ]},
+           {"op":"VOTE","voters":{"players":"ALL_PLAYERS"},"choice":{"chooser":controller,"kind":"YES_NO"},"store":"votes"},
+           {"op":"CHOOSE_MODE","chooser":controller,"min":1,"max":1,"modes":[
+              {"id":"single","effect":[gain]},
+              {"id":"double","effect":[gain,gain]}
+           ]},
+           {"op":"UNLESS","payer":controller,"cost":[{"cost":"PAY_LIFE","amount":{"LITERAL":1}}],"body":[gain]}
+        ]
+    })).expect("trigger");
+    let mut g = Game::new(vec![(d, 12)], vec![]);
+    g.cast(0);
+    for _ in 0..50 {
+        let request = g
+            .engine
+            .get_pending_choice(g.id)
+            .expect("pending")
+            .expect("request");
+        if matches!(request.payload, ChoicePayload::ChooseOptionalTrigger { .. }) {
+            break;
+        }
+        g.step();
+    }
+    for (player, answer) in [
+        (P1, Answer::No),
+        (P2, Answer::Yes),
+        (P1, Answer::Yes),
+        (P2, Answer::No),
+        (P1, Answer::SelectModes { modes: vec![1] }),
+        (P1, Answer::DeclineOptionalPayment),
+    ] {
+        let request = g
+            .engine
+            .get_pending_choice(g.id)
+            .expect("pending")
+            .expect("request");
+        assert_eq!(request.chooser, player);
+        g.invalid(Answer::PassPriority);
+        g.restore();
+        g.submit(answer);
+    }
+    let v = g.view();
+    assert_eq!(v.players[0].life, 26);
+    assert_eq!(v.players[1].life, 22);
+    g.restore();
+}
