@@ -217,6 +217,13 @@ impl World {
                 && let Some(player) = self.combat_object(object).and_then(|e| e.controller)
                 && player != permanent.controller()
             {
+                // CR 800.4c. Do not briefly give control to a departed seat
+                // when the last temporary control effect expires.
+                if self.has_lost(player) {
+                    self.play.hooks.flow.base_controllers.remove(&object);
+                    self.move_card(object, ZoneKind::Exile, None, ZoneChangeCause::Exile)?;
+                    continue;
+                }
                 self.permanents
                     .set_controller(object, player, self.game.turn().turn_number())
                     .map_err(|e| failure(format!("control: {e:?}")))?;

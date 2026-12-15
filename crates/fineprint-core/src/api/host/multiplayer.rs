@@ -161,11 +161,9 @@ impl World {
                 .copied()
                 .filter(|&x| !self.has_lost(x))
                 .collect();
-            if let Some(trigger) =
-                crate::designations::player::transfer_on_exit(self, p, &next, |_| true)
-            {
-                self.play.inherent.push(trigger);
-            }
+            // CR 727.4. World::record already queues the inherent trigger
+            // when the successor takes the initiative.
+            crate::designations::player::transfer_on_exit(self, p, &next, |_| true);
             self.planar_departure(p, next.first().copied())?;
             self.play.control.player_left(p);
             self.play.pools.remove(&p);
@@ -251,6 +249,7 @@ mod tests {
         w.lose_seat(P2).expect("exit");
         assert_eq!(w.monarch(), Some(P1));
         assert_eq!(w.initiative(), Some(P1));
+        assert_eq!(w.play.inherent.len(), 1);
         assert!(!w.influence(P1, third));
         w.lose_seat(P1).expect("active exit");
         assert_eq!(w.monarch(), Some(third));
