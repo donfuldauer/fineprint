@@ -80,6 +80,14 @@ impl ObjectWorld for Board<'_> {
             .is_some_and(|e| e.markers().is_prepare_spell(record.card))
         {
             crate::layouts::prepare_spell_characteristics(def, self.vocab?).ok()?
+        } else if def.layout == fineprint_dsl::card::LayoutBehavior::Room {
+            crate::api::room_base(
+                def,
+                kind,
+                self.src.back_faces.is_some_and(|s| s.contains(&id)),
+                permanent,
+                self.vocab?,
+            )?
         } else if let Some(p) = permanent.filter(|p| !p.components.is_empty()) {
             crate::sandbox::combined(p, self.src.defs, query, self.vocab?)?
         } else {

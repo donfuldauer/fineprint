@@ -48,8 +48,11 @@ impl TriggerEnv for Views<'_> {
             if perm.status().phased_out {
                 continue;
             }
-            let Some(f) = w.face(source) else { continue };
-            for a in &f.abilities {
+            for a in w
+                .active_faces(source)
+                .into_iter()
+                .flat_map(|f| &f.abilities)
+            {
                 if let AbilityAST::Triggered(a) = a
                     && a.effect.iter().all(super::instructions::supported)
                 {
@@ -185,10 +188,13 @@ impl World {
         {
             return Some(r.ability.clone());
         }
-        self.face(id)?.abilities.iter().find_map(|a| match a {
-            AbilityAST::Triggered(a) if a.base.ability_id == name => Some(a.clone()),
-            _ => None,
-        })
+        self.active_faces(id)
+            .into_iter()
+            .flat_map(|f| &f.abilities)
+            .find_map(|a| match a {
+                AbilityAST::Triggered(a) if a.base.ability_id == name => Some(a.clone()),
+                _ => None,
+            })
     }
     fn enqueue(&mut self, waiting: Vec<WaitingTrigger>, origin: TriggerOrigin) {
         for t in waiting {

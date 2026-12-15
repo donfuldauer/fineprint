@@ -28,6 +28,8 @@ use fineprint_dsl::expr::ObjectSelectorAST;
 use fineprint_dsl::vocab::RulesVocabulary;
 
 mod combat;
+mod layouts;
+pub(crate) use layouts::room_base;
 #[path = "../turn/control_host.rs"]
 mod control_host;
 mod environment;
@@ -152,6 +154,14 @@ pub(crate) fn modal_query(
     back: bool,
 ) -> LayoutQuery {
     use crate::layouts::{CastChoice, FaceUp};
+    if back && query.zone == ZoneKind::Stack {
+        use fineprint_dsl::card::LayoutBehavior;
+        match def.layout {
+            LayoutBehavior::Adventurer => query.cast = CastChoice::Adventure,
+            LayoutBehavior::Omen => query.cast = CastChoice::Omen,
+            _ => (),
+        }
+    }
     if def.layout == fineprint_dsl::card::LayoutBehavior::DfcModal {
         let face = if back { FaceUp::Back } else { FaceUp::Front };
         match query.zone {
@@ -189,6 +199,14 @@ impl ObjectWorld for Board<'_> {
         );
         let characteristics = if self.events.markers().is_prepare_spell(record.card) {
             crate::layouts::prepare_spell_characteristics(def, self.vocab?).ok()?
+        } else if def.layout == fineprint_dsl::card::LayoutBehavior::Room {
+            crate::api::room_base(
+                def,
+                kind,
+                self.back_faces.contains(&id),
+                permanent,
+                self.vocab?,
+            )?
         } else if let Some(p) = permanent.filter(|p| !p.components.is_empty()) {
             crate::sandbox::combined(p, self.defs, query, self.vocab?)?
         } else {

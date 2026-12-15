@@ -144,7 +144,11 @@ impl World {
     pub(super) fn spell_supported(&self, p: PlayerId, object: ObjectId, f: &CardFaceDSL) -> bool {
         let face_index = u32::from(matches!(
             f.face_kind,
-            fineprint_dsl::card::FaceKind::Back | fineprint_dsl::card::FaceKind::PrepareSpell
+            fineprint_dsl::card::FaceKind::Back
+                | fineprint_dsl::card::FaceKind::PrepareSpell
+                | fineprint_dsl::card::FaceKind::Adventure
+                | fineprint_dsl::card::FaceKind::Omen
+                | fineprint_dsl::card::FaceKind::RightHalf
         ));
         if f.subtypes.iter().any(|s| s == "Aura") {
             // Aura entry is performed by the permanent resolver. Accept only
@@ -264,7 +268,9 @@ impl World {
                 let face = self
                     .request_face(req)
                     .ok_or_else(|| failure("unknown spell".into()))?;
-                let facts = spell_facts(face);
+                let mut facts = spell_facts(face);
+                facts.adventure = face.face_kind == fineprint_dsl::card::FaceKind::Adventure;
+                facts.omen = face.face_kind == fineprint_dsl::card::FaceKind::Omen;
                 if face_index == 1 {
                     self.play.play_back = Some(req.object);
                 }
@@ -461,8 +467,31 @@ impl ResolveState for World {
             SpellDestination::Hand => ZoneKind::Hand,
             SpellDestination::ShuffleIntoLibrary => ZoneKind::Library,
         };
-        if let Err(err) = self.move_card(id, zone, None, ZoneChangeCause::Other) {
-            self.play.error = Some(err);
+        let entry = self.stack_entry(id);
+        match self.move_card(id, zone, None, ZoneChangeCause::Other) {
+            Err(err) => self.play.error = Some(err),
+            Ok(new) => {
+                if let Some(entry) = entry {
+                    // CR 716.3d, 721.3d: only the successful final route grants permission or shuffles.
+                    if to == SpellDestination::Exile
+                        && matches!(entry.kind,EntryKind::Spell(ref s) if s.adventure)
+                        && self
+                            .zones
+                            .object(new)
+                            .is_some_and(|r| r.zone == ZoneId::Exile)
+                    {
+                        self.play
+                            .exiled
+                            .insert(new, (entry.controller, 0, "ADVENTURE".into()));
+                    }
+                    if to == SpellDestination::ShuffleIntoLibrary
+                        && let Err(e) =
+                            crate::effects::EffectHost::shuffle_library(self, entry.owner)
+                    {
+                        self.play.error = Some(Interrupt::Error(e));
+                    }
+                }
+            }
         }
         self.pop_entry(id);
     }
@@ -477,6 +506,18 @@ impl ResolveState for World {
             ZoneChangeCause::Other,
         ) {
             Ok(new) => {
+                use crate::objects::SplitHalf;
+                if self.room_half(new, SplitHalf::Left).is_some() {
+                    let half = if self.play.back_faces.contains(&new) {
+                        SplitHalf::Right
+                    } else {
+                        SplitHalf::Left
+                    };
+                    if let Err(err) = self.unlock_door(new, half) {
+                        self.play.error = Some(err);
+                        return false;
+                    }
+                }
                 // CR 707.10f: only a successful permanent resolution converts the copy.
                 if let Some(record) = self.zones.object(new)
                     && record.zone == crate::zones::ZoneId::Battlefield
