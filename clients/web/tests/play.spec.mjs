@@ -458,7 +458,7 @@ test("REQ-CAST-001 · cancel targeting above a bot spell, then recast and pay", 
   await expect(button(/^Cancel/)).toHaveCount(0);
 });
 
-test("REQ-API-002 REQ-API-005 · auto-pass only empty priority and return to manual play", async ({
+test("REQ-API-002 REQ-API-005 · auto-pass empty priority and return to manual play", async ({
   page,
 }) => {
   await lobby(page);

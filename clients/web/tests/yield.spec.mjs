@@ -20,7 +20,7 @@ async function freezeTimers(page) {
   await page.clock.pauseAt(new Date("2025-01-01T01:00:00Z"));
 }
 
-test("REQ-API-005 · distinguish empty, mixed and activation-only priority", async ({ page }) => {
+test("REQ-API-005 · skip empty and mana-only priority but stop at mixed actions", async ({ page }) => {
   const { empty, abilities, hold, answer } = controls(page);
   await page.goto("/");
   await page.getByRole("button", { name: "Start game" }).click();
@@ -47,31 +47,36 @@ test("REQ-API-005 · distinguish empty, mixed and activation-only priority", asy
   await answer("Pay selected").click();
   await answer("Auto-pay").click();
 
-  // The old empty-only option stops when the land untaps on the next upkeep.
+  // The first option alone crosses turn 3's mana-only upkeep but stops
+  // at a land play alongside the same untapped source.
+  const land = answer(/^Play Red Source/);
+  await expect(land).toBeVisible();
   await expect(activation).toBeVisible();
   await expect(page.locator(".phase")).toContainText("Turn 3");
-  await expect(page.locator(".phase")).toContainText("Upkeep");
+  await expect(page.locator(".phase")).toContainText("Precombat Main");
   await expect(empty).toBeChecked();
   await expect(abilities).not.toBeChecked();
   await expect(hold).toHaveCount(0);
 
+  // The second land leaves two mana activations and no payable spells.
   await freezeTimers(page);
-  await abilities.evaluate((box) => box.click());
+  await land.evaluate((button) => button.click());
+  await expect(activation).toHaveCount(2);
   await expect(hold).toBeVisible();
   await hold.evaluate((button) => button.click());
   await page.clock.fastForward(60_000);
   await expect(empty).not.toBeChecked();
   await expect(abilities).not.toBeChecked();
-  await expect(page.locator(".phase")).toContainText("Upkeep");
-  await expect(activation).toBeVisible();
+  await expect(page.locator(".phase")).toContainText("Precombat Main");
+  await expect(activation).toHaveCount(2);
 
-  await page.clock.resume();
-  await abilities.check();
-  await expect(answer(/^Play Red Source/)).toBeVisible();
-  await expect(activation).toBeVisible();
-  await expect(page.locator(".phase")).toContainText("Turn 3");
+  // The broader ability preference can still advance independently.
+  await abilities.evaluate((box) => box.click());
+  await expect(hold).toBeVisible();
   await expect(abilities).toBeChecked();
   await expect(empty).not.toBeChecked();
+  await page.clock.resume();
+  await expect(page.locator(".phase")).not.toContainText("Precombat Main");
 });
 
 test("REQ-NET-003 REQ-API-005 · hold from a private handoff resets only the passing seat", async ({ page }) => {
