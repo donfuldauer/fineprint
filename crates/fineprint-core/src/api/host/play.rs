@@ -45,6 +45,7 @@ pub(crate) struct Play {
     pub(crate) ante: crate::format::ante::Ante,
     pub(crate) command: Command,
     pub(super) digital: super::digital::Digital,
+    pub(in crate::api) lessons: BTreeMap<PlayerId, Vec<String>>,
     pub(crate) companion_options: BTreeMap<PlayerId, BTreeMap<ObjectId, String>>,
     pub(super) companions: BTreeMap<PlayerId, (ObjectId, CardId)>,
     pub(super) seats_at_turn_start: Vec<PlayerId>,
@@ -180,6 +181,10 @@ impl Play {
             self.discarded.encode_canonical(out);
             self.upkeep_control.encode_canonical(out);
             self.suspend_haste.encode_canonical(out);
+        }
+        if !self.lessons.is_empty() {
+            out.extend_from_slice(b"outside-lessons");
+            self.lessons.encode_canonical(out);
         }
         if !self.companion_options.is_empty() {
             out.extend_from_slice(b"companion-options");

@@ -329,3 +329,292 @@ fn req_dsl_014_live_monstrosity() {
         );
     }
 }
+
+/// REQ-DSL-015, REQ-NET-003, REQ-CORE-004, CR 701.48a.
+#[test]
+fn req_dsl_015_live_learn_sideboards() {
+    use fineprint_core::choice::{AllowedValues, ChoiceValue};
+    let mut probe = def(GREEN_2_2);
+    probe.faces[0].mana_cost = Some(ManaCostDSL::parse("{0}").unwrap());
+    probe.faces[0].abilities = vec![
+        serde_json::from_value(json!({
+            "kind":"ACTIVATED","abilityId":"study",
+            "cost":[{"cost":"PAY_MANA","mana":"{0}"}],
+            "effect":[{"op":"NATIVE_EFFECT","id":"native.action.learn","version":1,"params":{}}]
+        }))
+        .unwrap(),
+    ];
+    let lesson = |source: &str| {
+        let mut d = def(source);
+        let f = &mut d.faces[0];
+        f.card_types = vec!["Sorcery".into()];
+        f.subtypes = vec!["Lesson".into()];
+        f.power = None;
+        f.toughness = None;
+        if source == BLUE_1_3 {
+            f.abilities = vec![
+                serde_json::from_value(json!({
+                    "kind":"KEYWORD","abilityId":"dual","keyword":"COMPANION",
+                    "params":{"condition":"test.condition.even_mana_values"}
+                }))
+                .unwrap(),
+            ];
+        }
+        d.seal().unwrap()
+    };
+    let db = vec![
+        probe.seal().unwrap(),
+        lesson(RED_3_1),
+        lesson(BLUE_1_3),
+        lesson(BLACK_2_1),
+        def(WHITE_1_1),
+    ];
+    let pick = |s: &str| R::SubmitChoiceValue {
+        value: ChoiceValue::Text(s.to_owned()),
+    };
+    for active in SEATS {
+        let mut config = cfg();
+        config.format.deck_lists_open = true;
+        config.format.deck.max_copies = 6;
+        config.format.deck.max_sideboard = 4;
+        config.starting_player = Some(active);
+        config.decks = SEATS
+            .iter()
+            .map(|p| {
+                let mut d = deck(&[(ID_GREEN_2_2, 6)]);
+                d.sideboard = if *p == active {
+                    deck(&[(ID_RED_3_1, 2), (ID_BLUE_1_3, 1), (ID_WHITE_1_1, 1)])
+                } else {
+                    deck(&[(ID_BLACK_2_1, 1)])
+                }
+                .main;
+                d
+            })
+            .collect();
+        let mut e = RulesEngine::new();
+        let registration = e.register_card_definitions(db.clone());
+        assert!(registration.rejected.is_empty(), "{registration:?}");
+        let mut bad = config.clone();
+        bad.decks[0].sideboard = deck(&[(ID_GREEN_2_2, 1)]).main;
+        assert!(e.create_match(bad, 27).is_err());
+        let mut oversized = config.clone();
+        oversized.format.deck.max_copies = u32::MAX;
+        oversized.format.deck.max_sideboard = u32::MAX;
+        oversized.decks[0].sideboard = deck(&[(ID_RED_3_1, u32::MAX)]).main;
+        let Err(fineprint_core::api::ApiError::InvalidDeck(report)) = e.create_match(oversized, 27)
+        else {
+            panic!("unbounded sideboard")
+        };
+        assert!(report.errors[0].message.contains("engine supports at most"));
+        let s = start(&mut e, config.clone(), 27);
+        let dual = active == SEATS[1];
+        let mut companion_offered = false;
+        let other = other(SEATS, active);
+        let mut resolving = false;
+        let mut attempts = 0;
+        let mut lessons = 0;
+        let mut selected = vec![];
+        let owner = player_wire(active);
+        for _ in 0..150 {
+            let req = pending(&e, s).unwrap();
+            let state = e.get_omniscient_state(s).unwrap();
+            let reply = match &req.payload {
+                P::PregameAction { eligible } => {
+                    assert_eq!(req.chooser, active);
+                    companion_offered = true;
+                    R::SubmitPregame {
+                        objects: if dual { eligible.clone() } else { vec![] },
+                    }
+                }
+                P::PriorityAction { actions, .. }
+                    if state.zones.stack.is_empty() && req.chooser == active =>
+                {
+                    if resolving {
+                        resolving = false;
+                        attempts += 1;
+                        assert_eq!(lessons, attempts.min(4));
+                        assert_eq!(state.zones.hands[&owner].len(), 2 + selected.len());
+                        for viewer in [Viewer::Player(other), Viewer::Spectator] {
+                            let their = e.get_player_view(s, viewer).unwrap();
+                            let ids = their.zones.hands[&owner]
+                                .iter()
+                                .filter_map(|entry| match entry {
+                                    HandEntryView::Hidden(h) => h.card_def_id.as_deref(),
+                                    _ => panic!(),
+                                })
+                                .collect::<Vec<_>>();
+                            if viewer == Viewer::Spectator {
+                                assert!(ids.is_empty());
+                                continue;
+                            }
+                            assert_eq!(ids.len(), selected.len());
+                            for id in &selected {
+                                assert!(ids.contains(id));
+                            }
+                        }
+                        if attempts == 5 {
+                            break;
+                        }
+                    }
+                    if state.zones.battlefield.is_empty() {
+                        actions
+                            .iter()
+                            .find(|a| matches!(a, R::InitiateCast { .. }))
+                            .cloned()
+                            .unwrap_or(R::PassPriority)
+                    } else {
+                        if attempts == 0 {
+                            check_lesson_forks(&mut e, s, active);
+                        }
+                        resolving = true;
+                        actions
+                            .iter()
+                            .find(|a| matches!(a,R::Activate{ability_id,..} if ability_id=="study"))
+                            .unwrap()
+                            .clone()
+                    }
+                }
+                P::SelectObjectsFromZone { .. } if resolving => {
+                    R::SubmitObjectSelection { objects: vec![] }
+                }
+                P::ChooseOptionOrValue {
+                    allowed: AllowedValues::Texts(values),
+                    ..
+                } if resolving => {
+                    assert!(req.hidden);
+                    assert_eq!(req.chooser, active);
+                    assert_eq!(values.len(), 4 - selected.len());
+                    assert_eq!(
+                        values.iter().any(|s| s.contains("(companion)")),
+                        dual && attempts <= 1
+                    );
+                    assert!(
+                        values
+                            .iter()
+                            .all(|s| !s.contains(ID_BLACK_2_1) && !s.contains(ID_WHITE_1_1))
+                    );
+                    for viewer in [Viewer::Player(other), Viewer::Spectator] {
+                        let public =
+                            serde_json::to_string(&e.get_player_view(s, viewer).unwrap()).unwrap();
+                        assert!(!public.contains(ID_BLACK_2_1));
+                        if !selected.contains(&ID_RED_3_1) {
+                            assert!(!public.contains(ID_RED_3_1));
+                        }
+                    }
+                    let before = bytes(&e, s);
+                    for who in SEATS {
+                        let wrong = if who == active {
+                            pick(ID_BLACK_2_1)
+                        } else {
+                            req.default_on_timeout.clone()
+                        };
+                        assert!(respond(&mut e, s, who, req.request_id, wrong).is_err());
+                        assert_eq!(bytes(&e, s), before);
+                    }
+                    let mut restored = RulesEngine::new();
+                    let r = restored.deserialize_state(&before).unwrap();
+                    assert_eq!(pending(&restored, r), Some(req.clone()));
+                    let log = e.export_replay_log(s).unwrap();
+                    let mut replay = RulesEngine::new();
+                    let result = replay.load_replay_log(&log, &db, None).unwrap();
+                    assert_eq!(pending(&replay, result.session.unwrap()), Some(req.clone()));
+                    lessons += 1;
+                    if attempts == 0 {
+                        req.default_on_timeout.clone()
+                    } else {
+                        let id = if attempts == 1 {
+                            ID_BLUE_1_3
+                        } else {
+                            ID_RED_3_1
+                        };
+                        selected.push(id);
+                        pick(values.iter().find(|v| v.contains(id)).unwrap())
+                    }
+                }
+                _ => scripted_answer(&req),
+            };
+            respond(&mut e, s, req.chooser, req.request_id, reply).unwrap();
+        }
+        assert_eq!(attempts, 5);
+        assert!(companion_offered);
+        let log = e.export_replay_log(s).unwrap();
+        let result = RulesEngine::new().load_replay_log(&log, &db, None).unwrap();
+        assert_eq!(
+            result.state_hash,
+            Some(e.get_omniscient_state(s).unwrap().state_hash)
+        );
+        let fresh = start(&mut e, config, 27);
+        assert!(matches!(
+            pending(&e, fresh).unwrap().payload,
+            P::PregameAction { .. }
+        ));
+    }
+}
+
+/// REQ-API-004. A search can use its own submitted cards, never the opponent's.
+fn check_lesson_forks(
+    e: &mut RulesEngine,
+    s: fineprint_core::api::MatchSessionId,
+    active: PlayerId,
+) {
+    use fineprint_core::choice::{AllowedValues, ChoiceValue};
+    let owner = player_wire(active);
+    let pick = |s: &str| R::SubmitChoiceValue {
+        value: ChoiceValue::Text(s.to_owned()),
+    };
+    let before = bytes(e, s);
+    let sample = |viewer| fineprint_core::api::ForkOptions {
+        determinize_for: Some(viewer),
+        ..Default::default()
+    };
+    for viewer in SEATS {
+        let branch = e.fork_match(s, sample(viewer)).unwrap();
+        let saved = bytes(e, branch);
+        let private = if viewer == active {
+            ID_BLACK_2_1
+        } else {
+            ID_RED_3_1
+        };
+        assert!(
+            !saved
+                .windows(private.len())
+                .any(|w| w == private.as_bytes())
+        );
+        if viewer != active {
+            continue;
+        }
+        let branch = e.deserialize_state(&saved).unwrap();
+        let mut started = false;
+        let mut offered = false;
+        for _ in 0..20 {
+            let q = pending(e, branch).unwrap();
+            let answer = match &q.payload {
+                P::PriorityAction { actions, .. } if !started => {
+                    started = true;
+                    actions
+                        .iter()
+                        .find(|a| matches!(a,R::Activate{ability_id,..} if ability_id=="study"))
+                        .unwrap()
+                        .clone()
+                }
+                P::ChooseOptionOrValue {
+                    allowed: AllowedValues::Texts(v),
+                    ..
+                } => {
+                    assert_eq!(v.len(), 4);
+                    offered = true;
+                    pick(v.iter().find(|s| s.contains(ID_RED_3_1)).unwrap())
+                }
+                P::PriorityAction { .. } if offered => break,
+                _ => scripted_answer(&q),
+            };
+            respond(e, branch, q.chooser, q.request_id, answer).unwrap();
+        }
+        assert!(offered);
+        assert_eq!(
+            e.get_omniscient_state(branch).unwrap().zones.hands[&owner].len(),
+            3
+        );
+    }
+    assert_eq!(bytes(e, s), before);
+}

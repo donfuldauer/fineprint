@@ -222,12 +222,21 @@ impl RulesEngine {
         if world.scheduler.is_some() {
             world.play.suspended = chunk.and_then(Chunk::pending).map(|r| r.choice_type);
         }
-        let mut cards = world
+        let mut cards: BTreeMap<_, _> = world
             .defs
             .keys()
             .filter_map(|&card| world.printed_card(card))
             .map(|d| (d.card_def_id.clone(), d.clone()))
             .collect();
+        // Hand visibility does not confer access to another player's sideboard.
+        world.play.lessons.retain(|&owner, _| owner == viewer);
+        for name in world.play.lessons.values().flatten() {
+            let def = live
+                .catalog
+                .get(name)
+                .ok_or_else(|| ApiError::UnknownCard(name.clone()))?;
+            cards.insert(name.clone(), def.clone());
+        }
         World::include_tokens(&mut cards, &self.cards);
         world.catalog = Arc::new(cards);
         continuation(chunk, world, viewer, &hidden)

@@ -565,6 +565,28 @@ impl Session {
         world.play.command = command;
         for (&owner, deck) in players.iter().zip(&origin.decks) {
             world.register_companions(owner, deck).map_err(internal)?;
+            // CR 701.48a. Retain one private slot per copy, without advancing
+            // the public card sequence by a secret number of candidates.
+            if World::lessons_allowed(&origin.format) {
+                let mut lessons = Vec::new();
+                for entry in &deck.sideboard {
+                    if origin.cards.get(&entry.card_def_id).is_some_and(|def| {
+                        !crate::format::vanguard_conspiracy::supplementary(def)
+                            && def
+                                .faces
+                                .first()
+                                .is_some_and(|face| face.subtypes.iter().any(|s| s == "Lesson"))
+                    }) {
+                        lessons.extend(std::iter::repeat_n(
+                            entry.card_def_id.clone(),
+                            entry.count as usize,
+                        ));
+                    }
+                }
+                if !lessons.is_empty() {
+                    world.play.lessons.insert(owner, lessons);
+                }
+            }
         }
         world.play.variants.decks = supplements;
         if crate::format::archenemy::enabled(&world.format) {
@@ -1083,16 +1105,21 @@ impl BanListSource for BanLists<'_> {
     }
 }
 
-/// The deck error of a main deck larger than [`MAX_LIBRARY_CARDS`].
-fn too_large(total: u64) -> DeckValidationResult {
+/// The deck error of a deck component larger than [`MAX_LIBRARY_CARDS`].
+fn too_large(total: u64, sideboard: bool) -> DeckValidationResult {
+    let (code, component) = if sideboard {
+        (DeckIssueCode::SideboardTooLarge, "sideboard")
+    } else {
+        (DeckIssueCode::MainTooLarge, "main deck")
+    };
     DeckValidationResult {
         valid: false,
         errors: vec![DeckIssue {
-            code: DeckIssueCode::MainTooLarge,
+            code,
             severity: IssueSeverity::Error,
             card_def_id: None,
             message: format!(
-                "main deck has {total} cards, the engine supports at most {MAX_LIBRARY_CARDS}"
+                "{component} has {total} cards, the engine supports at most {MAX_LIBRARY_CARDS}"
             ),
         }],
         warnings: Vec::new(),
@@ -1150,7 +1177,14 @@ fn check_config(
             .iter()
             .fold(0u64, |a, e| a.saturating_add(u64::from(e.count)));
         if total > MAX_LIBRARY_CARDS {
-            return Err(ApiError::InvalidDeck(too_large(total)));
+            return Err(ApiError::InvalidDeck(too_large(total, false)));
+        }
+        let sideboard = deck
+            .sideboard
+            .iter()
+            .fold(0u64, |sum, e| sum.saturating_add(u64::from(e.count)));
+        if sideboard > MAX_LIBRARY_CARDS {
+            return Err(ApiError::InvalidDeck(too_large(sideboard, true)));
         }
     }
     Ok(())
