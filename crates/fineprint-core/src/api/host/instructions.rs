@@ -363,7 +363,6 @@ impl World {
             | RemoveCounters { .. }
             | MoveCounters { .. }
             | Proliferate { .. } => effects::execute_counter_instruction(self, choices, ctx, i)?,
-            _ => return Err(unsupported("effect instruction")),
         }
         self.expire_flow(None)?;
         self.check_action()
