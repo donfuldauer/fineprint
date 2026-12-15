@@ -58,8 +58,9 @@ itself is the set of GitHub issues labelled `work-unit` (milestones M1-M3). Proc
 | `fineprint-dsl` | `crates/fineprint-dsl` | rules crate: DSL types and runtime | base, serde, serde_json, serde_json_canonicalizer (FP-010) |
 | `fineprint-core` | `crates/fineprint-core` | rules crate: the rules engine | base, dsl, serde, rmp-serde (FP-017) |
 | `fineprint-ingest` | `crates/fineprint-ingest` | offline card toolchain | base, dsl, core (execute smoke and behavioral tests with the engine, REQ-ING-008) |
-| `fineprint-ffi` | `crates/fineprint-ffi` | C ABI; the only crate allowed unsafe code | core |
-| `fineprint-wasm` | `crates/fineprint-wasm` | WebAssembly binding | core |
+| `fineprint-ffi` | `crates/fineprint-ffi` | C ABI; the only crate allowed unsafe code | bindings |
+| `fineprint-bindings` | `crates/fineprint-bindings` | Shared language binding protocol | base, dsl, core, bot |
+| `fineprint-wasm` | `crates/fineprint-wasm` | WebAssembly binding | bindings |
 | `fineprint-bot` | `crates/fineprint-bot` | reference bots | base (PCG), core, dsl (tests only) |
 | `fineprint-cli` | `clients/cli` | terminal client (library stub now) | core, ingest, bot |
 | `xtask` | `xtask` | repository automation (binary) | core (only for `cargo xtask pzl`, which runs scenarios on the engine: docs/DECISIONS.md "#51 FP-049 — The runner command lives in xtask", and `cargo xtask golden`, which records and replays games on the engine: #83 FP-081) |
@@ -835,10 +836,66 @@ Lands later:
   `cargo xtask golden` landed with #83 FP-081; the golden corpus and its CI jobs land with
   #106 FP-104.
 - Benchmarks beyond the layer recompute benchmark (#36 FP-035): land with #120 FP-118. Fuzzer: lands with #119 FP-117.
-- C ABI header check (cbindgen): lands with #102 FP-100.
 - `dotnet test` for FinePrint.Core: lands with #103 FP-101.
 - `wasm-pack test` / wasm-bindgen + npm: lands with #104 FP-102.
 - Parser-coverage measurement from the CI cache: lands with #101 FP-099.
+
+## C ABI (#102 FP-100)
+
+Build with `cargo build --locked -p fineprint-ffi`. The shared library is
+`libfineprint_ffi.so`, `libfineprint_ffi.dylib` or `fineprint_ffi.dll`.
+The same build produces a static library. C11 and C++ callers include
+`include/fineprint.h`. Keep all calls on a given engine serialized.
+
+```c
+#include "fineprint.h"
+#include <stdio.h>
+
+int main(void) {
+    FpEngine *engine = fp_engine_new();
+    if (!engine) return 1;
+    const uint8_t args[] = "[]";
+    FpResult result = fp_get_engine_info(engine, FP_JSON, args, sizeof(args) - 1);
+    fwrite(result.data, 1, result.len, result.code == FP_OK ? stdout : stderr);
+    fp_buffer_free(result.data, result.len);
+    fp_engine_free(engine);
+    return result.code != FP_OK;
+}
+```
+
+The named functions and `fp_call` take a positional array, encoded as UTF-8 JSON
+(`FP_JSON`) or MessagePack (`FP_MSGPACK`). Method names in `fp_call` use the spelling in
+SRS §13.2. For example, `fp_get_player_view` takes `[sessionId, playerId]` or
+`[sessionId, "SPECTATOR"]` with a numeric session ID. Preserve full unsigned 64-bit
+integers for seeds and IDs. Session IDs belong to their originating engine. Use the
+trusted host API only on the host, delivering redacted views and the chooser's own
+requests to individual clients. An engine method rejected by the host returns
+`FP_ENGINE_ERROR` and its diagnostic, including any unsupported-operation reason.
+
+Input pointers remain owned by the caller and are borrowed for the call only.
+Each result contains exactly `len` bytes with no trailing terminator. Success
+returns the requested encoding. Error messages are always UTF-8. Free each result
+once, even on errors, with `fp_buffer_free(result.data, result.len)`. The same
+function frees the optional input storage returned by `fp_buffer_alloc`.
+`fp_engine_free` drops all sessions and leaves outstanding buffers valid. After
+`FP_INTERNAL`, discard the engine. A call accepts up to 256 MiB of input.
+Use `fp_import` for raw database, saved-state or replay bytes, and `fp_export`
+for a raw saved state or replay. These avoid large arrays of integer byte values.
+
+Regenerate the header from the repository root with cbindgen 0.29.4. The C
+transcript runner takes a file generated from the Rust engine and compares every
+step of a synthetic game. On Linux, run the following after building the library.
+
+```sh
+cargo install --locked --version 0.29.4 cbindgen
+cbindgen --config crates/fineprint-ffi/cbindgen.toml --crate fineprint-ffi --output include/fineprint.h
+git diff --exit-code -- include/fineprint.h
+cargo run --locked -p fineprint-ffi --example ffi_vectors -- target/debug/ffi-vectors.tsv
+cc -std=c11 -Wall -Wextra -Wpedantic -Werror -fsanitize=address -fno-omit-frame-pointer \
+  -Iinclude crates/fineprint-ffi/tests/abi.c -Ltarget/debug -lfineprint_ffi \
+  -Wl,-rpath,"$PWD/target/debug" -o target/debug/ffi-caller
+target/debug/ffi-caller target/debug/ffi-vectors.tsv
+```
 
 ## CI
 
@@ -889,6 +946,7 @@ workflow sets `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=line-tables-onl
 | `pzl (ubuntu-latest)` | `cargo xtask pzl tests/scenarios` (the sample scenarios; #51 FP-049). Skips its steps on documentation-only pull requests like `test`. NOT a required status check yet |
 | `differential (ubuntu-latest)` | `cargo test --workspace --locked --features fineprint-core/full-recompute`, then `spec_layers_cache_diff` (layer-result `*.digest` files) and `spec_layers_cache_diff_state` (`GameState::state_hash` `*.statehash` files) in both modes with an absolute `FINEPRINT_DIFF_DIR` (`target/differential/cached` and `target/differential/full`), then a step that fails unless both directories hold the same files with identical bytes and at least 7 `*.statehash` files (REQ-LAYER-005; the cached-mode suite is the `test` job). On a pull request, only when `differential` (above) |
 | `bench (ubuntu-latest)` | `cargo bench --locked -p fineprint-core --bench layers_recompute -- --noplot`; Criterion writes to `$RUNNER_TEMP/criterion` (`CRITERION_HOME`, outside the cached `target`, so no earlier result is published); the summary step fails unless all four groups have results, writes their median table to the job summary, and that directory is uploaded as an artifact (actions/upload-artifact v4.6.2) for the trend (REQ-NFR-009). NOT a required status check |
+| `c-abi` | Regenerate the header and run the C transcript with AddressSanitizer on Linux, plus native C runs on Windows and macOS for code changes |
 | `req-coverage` | `python3 -m unittest discover -s scripts/tests -v` runs the scanner regression suite before `python3 scripts/req_coverage.py` (whole plan, `GH_TOKEN` from `github.token`, permissions `contents: read`, `issues: read`) |
 | `main-status` | `main` only (skipped on pull requests): opens, comments on or closes the `ci:main-broken` issue from the other jobs' results (permission `issues: write`). NOT a required status check |
 | `cr` (workflow `.github/workflows/cr.yml`) | `cargo xtask cr fetch` (pull requests; `--force` on the weekly schedule and `workflow_dispatch`), then `cargo xtask cr check`, then `cargo run --locked -p fineprint-ingest -- vocab --cr cr-cache/rules.txt --check` (runs even if the citation check failed), then `cargo test --locked -p fineprint-ingest --test spec_ingest_vocab` with `FINEPRINT_REQUIRE_CR_CACHE=1` (step `env:`; the real-CR test fails instead of skipping when `cr-cache/rules.txt` is missing; also runs even if an earlier check failed), then `cargo test --locked -p fineprint-core --lib keywords::` and the `spec_keywords_*` tests of `fineprint-core` (FP-074; the keyword macro tests) with the same `FINEPRINT_REQUIRE_CR_CACHE=1` step `env:` (their rule-exists checks skip without the cache in the CI test jobs and fail here; also runs even if an earlier check failed); `cr-cache/` cached with actions/cache. Runs on pull requests touching `docs/SRS.md`, `docs/cr-citations.json`, `xtask/src/cr/**`, `crates/fineprint-dsl/data/vocab.json`, `crates/fineprint-dsl/src/vocab/**`, `crates/fineprint-ingest/src/vocab/**`, `**/*.rs` or the workflow, and weekly (Monday). NOT a required status check (it depends on the network) |
@@ -925,6 +983,7 @@ not attributed to any crate. `xtask coverage` runs the same flags as the CI job
 | `fineprint-core` | 90% |
 | `fineprint-ingest` | 75% |
 | `fineprint-ffi` | 75% |
+| `fineprint-bindings` | 75% |
 | `fineprint-wasm` | 75% |
 | `fineprint-bot` | 75% |
 | `fineprint-cli` | 75% |

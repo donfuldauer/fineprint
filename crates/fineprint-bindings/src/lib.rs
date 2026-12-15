@@ -1,0 +1,394 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Shared in-process dispatch for the native and WebAssembly bindings.
+// non-rules crate: REQ-CORE-006 applies to the rules crates only
+#![allow(clippy::disallowed_types)]
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
+mod choice;
+
+use fineprint_base::ids::{ObjectId, PlayerId};
+use fineprint_bot::RandomLegal;
+use fineprint_core::{
+    api::{
+        ApiError, CardDatabaseArtifact, GameOver, IRulesEngine, MatchConfig, MatchSessionId,
+        PlayerAction, RulesEngine, StepResult, UNSUPPORTED, Viewer,
+    },
+    choice::{ChoiceResponse, RequestId},
+    events::{DamageTarget, GameEvent},
+    format::{DeckSubmission, FormatConfig, PRESET_IDS, preset},
+    replay::{ReplayLog, ReplayRecorder, load_replay_log},
+};
+use fineprint_dsl::card::CardDefinitionDSL;
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+fn decode<T: DeserializeOwned>(v: Value) -> Result<T, String> {
+    serde_json::from_value(v).map_err(err)
+}
+fn player(v: &Value) -> Result<PlayerId, String> {
+    if let Some(n) = v
+        .as_str()
+        .and_then(|s| s.strip_prefix("PLAYER_"))
+        .and_then(|s| s.parse().ok())
+    {
+        return Ok(PlayerId::new(n));
+    }
+    v.as_u64()
+        .map(PlayerId::new)
+        .ok_or_else(|| "invalid player id".to_owned())
+}
+fn viewer(v: &Value) -> Result<Viewer, String> {
+    if v == "SPECTATOR" {
+        Ok(Viewer::Spectator)
+    } else {
+        player(v).map(Viewer::Player)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Config {
+    format: FormatConfig,
+    decks: Vec<DeckSubmission>,
+    starting_player: Option<Value>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Action {
+    request_id: u64,
+    response: ChoiceResponse,
+}
+fn action(v: Value) -> Result<PlayerAction, String> {
+    let a: Action = decode(v)?;
+    Ok(PlayerAction::Respond {
+        request_id: RequestId::new(a.request_id),
+        response: a.response,
+    })
+}
+fn over(g: &GameOver) -> Value {
+    json!({"winners":g.winners.iter().map(|p|p.get()).collect::<Vec<_>>(),
+        "losers":g.losers.iter().map(|p|p.get()).collect::<Vec<_>>(),"reason":format!("{:?}",g.reason)})
+}
+
+// The binding never dumps debug representations of private engine events.
+// A notification contains public fields only, with no private source identifiers.
+fn event(e: &GameEvent) -> Value {
+    match e {
+        GameEvent::Damage {
+            amount,
+            combat,
+            target,
+            ..
+        } => {
+            json!({"type":"DAMAGE","amount":amount,"combat":combat,"player":match target {DamageTarget::Player(p)=>Some(p.get()), _=>None}})
+        }
+        GameEvent::LifeChange { player, delta } => {
+            json!({"type":"LIFE_CHANGE","player":player.get(),"delta":delta})
+        }
+        GameEvent::Draw { player } => json!({"type":"DRAW","player":player.get()}),
+        GameEvent::TurnBegins { player } => json!({"type":"TURN_BEGINS","player":player.get()}),
+        GameEvent::PhaseBegins { phase } => {
+            json!({"type":"PHASE_BEGINS","phase":format!("{phase:?}")})
+        }
+        GameEvent::StepBegins { step } => json!({"type":"STEP_BEGINS","step":format!("{step:?}")}),
+        GameEvent::Tap { .. } => json!({"type":"TAP"}),
+        GameEvent::Untap { .. } => json!({"type":"UNTAP"}),
+        GameEvent::CreateToken { .. } => json!({"type":"CREATE_TOKEN"}),
+        GameEvent::ZoneChange { .. } => json!({"type":"ZONE_CHANGE"}),
+        _ => json!({"type":"STATE_CHANGE"}),
+    }
+}
+fn step(s: StepResult) -> Value {
+    json!({"events":s.events.iter().map(|e|event(e.instance.event())).collect::<Vec<_>>(),
+        "pending":s.pending.as_ref().map(choice::request),"gameOver":s.game_over.as_ref().map(over)})
+}
+
+fn cost(value: &Value) -> Result<fineprint_core::mana::ManaComponent, String> {
+    let fields = value.as_object().ok_or("expected cost object")?;
+    let mut result = fineprint_core::mana::ManaComponent::default();
+    for (key, value) in fields {
+        let slot = match key.as_str() {
+            "generic" => &mut result.generic,
+            "white" => &mut result.white,
+            "blue" => &mut result.blue,
+            "black" => &mut result.black,
+            "red" => &mut result.red,
+            "green" => &mut result.green,
+            "colorless" => &mut result.colorless,
+            "snow" => &mut result.snow,
+            _ => return Err(format!("invalid mana component {key}")),
+        };
+        *slot = value.as_u64().ok_or("expected nonnegative integer")?;
+    }
+    Ok(result)
+}
+fn solution(s: &fineprint_core::mana::AutoTapSolution) -> Value {
+    json!({
+        "activations":s.activations.iter().map(|a|json!({"index":a.index,"source":a.source.get(),"abilityId":a.ability_id,"output":a.output})).collect::<Vec<_>>(),
+        "produced":s.produced.iter().map(|u|json!({"manaType":u.mana_type.as_str(),"source":u.source.get(),"sourceIsSnow":u.source_is_snow,"restrictions":u.restrictions.iter().map(|r|r.tags()).collect::<Vec<_>>(),"riders":u.riders.iter().map(|r|&r.id).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+        "plan":{"spent":s.plan.spent,"ridersFired":s.plan.riders_fired.iter().map(|(i,r)|(*i,r.iter().map(|r|&r.id).collect::<Vec<_>>())).collect::<Vec<_>>()},
+    })
+}
+
+/// An isolated binding instance. Its methods run synchronously. Session ids have
+/// meaning only within the instance that produced them.
+pub struct Engine {
+    inner: ReplayRecorder<RulesEngine>,
+    bots: BTreeMap<MatchSessionId, (u64, RandomLegal)>,
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Engine {
+    /// Construct an empty engine, with no registered database or sessions.
+    pub fn new() -> Self {
+        Self {
+            inner: ReplayRecorder::new(RulesEngine::new()),
+            bots: BTreeMap::new(),
+        }
+    }
+
+    /// Direct binary input for registration and state restoration. Never interpret file
+    /// bytes as text or convert them through floating point values.
+    pub fn bytes(&mut self, method: &str, bytes: &[u8]) -> Result<Value, String> {
+        match method {
+            "registerCardDatabase" => Ok(json!(
+                self.inner
+                    .register_card_database(CardDatabaseArtifact::from_bytes(bytes)?)
+            )),
+            "deserializeState" => self
+                .inner
+                .deserialize_state(bytes)
+                .map(|id| json!(id.0))
+                .map_err(err),
+            "loadReplayLog" => self.load(bytes, None),
+            _ => Err("unknown binary method".into()),
+        }
+    }
+
+    /// Direct binary output for state and replay files.
+    pub fn export(&self, method: &str, session: u64) -> Result<Vec<u8>, String> {
+        let id = MatchSessionId(session);
+        match method {
+            "serializeState" => self.inner.serialize_state(id).map_err(err),
+            "exportReplayLog" => self
+                .inner
+                .export_replay_log(id)
+                .and_then(|l| l.encode())
+                .map_err(err),
+            _ => Err("unknown export method".into()),
+        }
+    }
+
+    /// Replay all checkpoints or a prefix, reporting mismatches without silently
+    /// substituting a different definition for an unregistered card.
+    pub fn load(&mut self, bytes: &[u8], limit: Option<usize>) -> Result<Value, String> {
+        let log = ReplayLog::decode(bytes).map_err(err)?;
+        let cards: Vec<_> = log
+            .header
+            .definition_hashes
+            .keys()
+            .filter_map(|id| self.inner.engine().card_definition(id).cloned())
+            .collect();
+        let loaded = load_replay_log(&mut self.inner, &log, &cards, limit).map_err(err)?;
+        Ok(
+            json!({"session":loaded.session.map(|s|s.0),"stateHash":loaded.state_hash,
+            "appliedActions":loaded.applied_actions,"drift":loaded.drift.entries.iter().map(ToString::to_string).collect::<Vec<_>>() }),
+        )
+    }
+
+    fn bot_step(&mut self, id: MatchSessionId, seed: u64) -> Result<Value, String> {
+        let q = self
+            .inner
+            .get_pending_choice(id)
+            .map_err(err)?
+            .ok_or("no pending choice")?;
+        let state = self
+            .bots
+            .entry(id)
+            .or_insert_with(|| (seed, RandomLegal::new(seed)));
+        if state.0 != seed {
+            *state = (seed, RandomLegal::new(seed));
+        }
+        for _ in 0..512 {
+            let response = state.1.answer(&q).ok_or("no legal answer")?;
+            let a = PlayerAction::Respond {
+                request_id: q.request_id,
+                response,
+            };
+            match self.inner.submit_action(id, q.chooser, a) {
+                Ok(s) => return Ok(step(s)),
+                Err(ApiError::IllegalResponse(m)) if !m.starts_with(UNSUPPORTED) => continue,
+                Err(e) => return Err(err(e)),
+            }
+        }
+        Err("bot submission budget exceeded".into())
+    }
+
+    /// Dispatch an SRS 13.2 method using a positional argument array.
+    /// This is a trusted host interface. Only send a player their own view and
+    /// requests for which they are the chooser, never raw sessions or step results.
+    pub fn call(&mut self, method: &str, args: Value) -> Result<Value, String> {
+        let a = args
+            .as_array()
+            .ok_or("expected positional arguments")?
+            .as_slice();
+        let session = |v: &Value| v.as_u64().map(MatchSessionId).ok_or("invalid session id");
+        let e = &mut self.inner;
+        match (method, a) {
+            ("getEngineInfo", []) => Ok(json!(e.engine_info())),
+            ("getFormats", []) => Ok(json!(
+                PRESET_IDS
+                    .iter()
+                    .filter_map(|n| preset(n))
+                    .collect::<Vec<_>>()
+            )),
+            ("registerBanList", [list]) => {
+                e.register_ban_list(decode(list.clone())?);
+                Ok(Value::Null)
+            }
+            ("registerCardDatabase" | "deserializeState" | "loadReplayLog", [bytes]) => {
+                self.bytes(method, &decode::<Vec<u8>>(bytes.clone())?)
+            }
+            ("serializeState" | "exportReplayLog", [s]) => {
+                self.export(method, session(s)?.0).map(|b| json!(b))
+            }
+            ("loadReplayLog", [bytes, n]) => {
+                self.load(&decode::<Vec<u8>>(bytes.clone())?, decode(n.clone())?)
+            }
+            ("registerCardDefinitions", [Value::Array(cards)]) => {
+                let defs = cards
+                    .iter()
+                    .map(|card| {
+                        CardDefinitionDSL::from_json(&serde_json::to_vec(card).map_err(err)?)
+                            .map_err(err)
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                Ok(json!(e.register_card_definitions(defs)))
+            }
+            ("getCardDefinition", [Value::String(id)]) => Ok(json!(e.engine().card_definition(id))),
+            ("registerCardOverrides", [changes]) => e
+                .register_card_overrides(decode(changes.clone())?)
+                .map(|r| json!(r))
+                .map_err(err),
+            ("getCardSupportReport", [] | [_]) => {
+                let filter = a.first().filter(|v| !v.is_null());
+                if let Some(f) = filter
+                    && (!f.is_object()
+                        || f.as_object()
+                            .is_some_and(|x| x.keys().any(|k| k != "cardDefId" && k != "status")))
+                {
+                    return Err("invalid support filter".into());
+                }
+                let mut report = json!(e.engine().get_card_support_report());
+                if let (Some(list), Some(f)) =
+                    (report.as_array_mut(), filter.and_then(Value::as_object))
+                {
+                    list.retain(|row| f.iter().all(|(key, v)| row.get(key) == Some(v)));
+                }
+                Ok(report)
+            }
+            ("validateDeck", [deck, format]) => Ok(json!(
+                e.validate_deck(&decode(deck.clone())?, &decode(format.clone())?)
+            )),
+            ("createMatch", [cfg, seed]) => {
+                let cfg: Config = decode(cfg.clone())?;
+                let config = MatchConfig {
+                    format: cfg.format,
+                    decks: cfg.decks,
+                    starting_player: cfg.starting_player.as_ref().map(player).transpose()?,
+                };
+                e.create_match(config, decode(seed.clone())?)
+                    .map(|s| json!(s.0))
+                    .map_err(err)
+            }
+            ("forkMatch", [s] | [s, Value::Null]) => {
+                let bytes = e.serialize_state(session(s)?).map_err(err)?;
+                self.bytes("deserializeState", &bytes)
+            }
+            ("forkMatch", [s, Value::Object(opts)]) if opts.is_empty() => {
+                self.call("forkMatch", json!([s]))
+            }
+            ("getPlayerView", [s, p]) => e
+                .get_player_view(session(s)?, viewer(p)?)
+                .map(|v| json!(v))
+                .map_err(err),
+            ("getOmniscientState", [s]) => e
+                .get_omniscient_state(session(s)?)
+                .map(|v| json!(v))
+                .map_err(err),
+            ("getPendingChoice", [s]) => e
+                .get_pending_choice(session(s)?)
+                .map(|q| json!(q.as_ref().map(choice::request)))
+                .map_err(err),
+            ("getGameOver", [s]) => e
+                .engine()
+                .game_over(session(s)?)
+                .map(|g| json!(g.as_ref().map(over)))
+                .map_err(err),
+            ("getPlayers", [s]) => e
+                .engine()
+                .players(session(s)?)
+                .map(|ps| json!(ps.iter().map(|p| p.get()).collect::<Vec<_>>()))
+                .map_err(err),
+            ("submitAction", [s, p, act]) => e
+                .submit_action(session(s)?, player(p)?, action(act.clone())?)
+                .map(step)
+                .map_err(err),
+            ("submitTimeout", [s, p]) => e
+                .submit_timeout(session(s)?, player(p)?)
+                .map(step)
+                .map_err(err),
+            ("concede", [s, p]) => e.concede(session(s)?, player(p)?).map(step).map_err(err),
+            ("setPlayerYields", [s, p, y]) => e
+                .set_player_yields(session(s)?, player(p)?, decode(y.clone())?)
+                .map(|_| Value::Null)
+                .map_err(err),
+            ("botStep", [s, seed]) => self.bot_step(session(s)?, decode(seed.clone())?),
+            ("inspectObject", [s, o] | [s, o, _]) => {
+                let object = o
+                    .as_u64()
+                    .or_else(|| o.as_str()?.strip_prefix("OBJ_")?.parse().ok())
+                    .ok_or("invalid object id")?;
+                let who = a
+                    .get(2)
+                    .map(viewer)
+                    .transpose()?
+                    .unwrap_or(Viewer::Spectator);
+                e.engine()
+                    .inspect_object(session(s)?, ObjectId::new(object), who)
+                    .map(|v| json!(v))
+                    .map_err(err)
+            }
+            ("explainLegality", [s, p, answer]) => e
+                .engine()
+                .explain_legality(session(s)?, player(p)?, &action(answer.clone())?)
+                .map(|v| json!(v))
+                .map_err(err),
+            ("previewAutoTap", [s, p, mana]) => e
+                .engine()
+                .preview_auto_tap(session(s)?, player(p)?, &cost(mana)?)
+                .map(|plans| Value::Array(plans.iter().map(solution).collect()))
+                .map_err(err),
+            ("executeSandboxCommand" | "proposeShortcut" | "forkMatch", _) => {
+                Err(format!("{UNSUPPORTED}{method}"))
+            }
+            _ => Err(format!("unknown method or invalid argument list: {method}")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -327,3 +327,33 @@ impl<E: IRulesEngine> IRulesEngine for ReplayRecorder<E> {
         self.inner.get_player_view(session, viewer)
     }
 }
+
+impl ReplayRecorder<crate::api::RulesEngine> {
+    /// Apply overrides before creating matches, keeping replay header hashes in sync.
+    /// Rejecting updates after recording starts avoids changing the pinned database.
+    pub fn register_card_overrides(
+        &mut self,
+        changes: Vec<crate::support::CardOverride>,
+    ) -> Result<RegistrationReport, ReplayError> {
+        if !self.recordings.is_empty() {
+            return Err(ReplayError::Malformed(
+                "register overrides before starting a match".into(),
+            ));
+        }
+        let report = self.inner.register_card_overrides(changes);
+        for id in &report.accepted {
+            if let Some(def) = self.inner.card_definition(id) {
+                self.definitions
+                    .insert(id.clone(), def.definition_hash.clone());
+            }
+        }
+        Ok(report)
+    }
+}
+
+impl ReplayRecorder<crate::api::RulesEngine> {
+    /// Forward a host-supplied versioned ban list to deck validation.
+    pub fn register_ban_list(&mut self, list: crate::format::BanList) {
+        self.inner.register_ban_list(list);
+    }
+}

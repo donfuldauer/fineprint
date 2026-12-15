@@ -1,0 +1,94 @@
+{
+  "test.aura_plus_0_3": {
+    "name": "Mist Veil",
+    "description": "Enchant a creature for +0/+3."
+  },
+  "test.aura_plus_2_2": {
+    "name": "Sun Mantle",
+    "description": "Enchant a creature for +2/+2."
+  },
+  "test.basic_forest_control": {
+    "name": "Green Source",
+    "description": "Tap for green mana."
+  },
+  "test.basic_island": {
+    "name": "Blue Source",
+    "description": "Tap for blue mana."
+  },
+  "test.basic_mountain": {
+    "name": "Red Source",
+    "description": "Tap for red mana."
+  },
+  "test.basic_plains": {
+    "name": "White Source",
+    "description": "Tap for white mana."
+  },
+  "test.burn_3_any_target": {
+    "name": "Heat Arc",
+    "description": "3 damage to a creature, planeswalker or player."
+  },
+  "test.counter_or_draw": {
+    "name": "Tide Shift",
+    "description": "Choose to draw a card or counter a creature spell."
+  },
+  "test.draw_two": {
+    "name": "Deep Study",
+    "description": "Draw two cards."
+  },
+  "test.drone_builder": {
+    "name": "Drone Builder",
+    "description": "On entry, create a 1/1 Drone."
+  },
+  "test.drone_token": {
+    "name": "Drone",
+    "description": "A colorless 1/1 token."
+  },
+  "test.equipment_plus_1_1": {
+    "name": "Steel Harness",
+    "description": "Equip {1} for +1/+1."
+  },
+  "test.first_strike_2_1": {
+    "name": "Duelist",
+    "description": "First strike"
+  },
+  "test.flier_2_2": {
+    "name": "Sky Patrol",
+    "description": "Flying"
+  },
+  "test.haste_2_1": {
+    "name": "Sprinter",
+    "description": "Haste"
+  },
+  "test.lore_draw": {
+    "name": "Tide Journal",
+    "description": "Tap to add lore. Draw a card at chapters I and II."
+  },
+  "test.modal_guard": {
+    "name": "Ember Guard",
+    "description": "A small attacker with a defensive reverse face."
+  },
+  "test.trample_3_3": {
+    "name": "Breaker",
+    "description": "Trample"
+  },
+  "test.vanilla_blue_1_3": {
+    "name": "Sentinel",
+    "description": "A defensive creature."
+  },
+  "test.vanilla_green_2_2": {
+    "name": "Trail Guard",
+    "description": "A balanced ground creature."
+  },
+  "test.vanilla_green_4_4": {
+    "name": "Grove Giant",
+    "description": "A large ground creature."
+  },
+  "test.vanilla_red_3_1": {
+    "name": "Vanguard",
+    "description": "A fragile attacker with high power."
+  },
+  "test.vanilla_white_1_1": {
+    "name": "Scout",
+    "description": "An inexpensive attacker."
+  }
+}

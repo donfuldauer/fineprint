@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
   "crates/fineprint-base",
+  "crates/fineprint-bindings",
   "crates/fineprint-dsl",
   "crates/fineprint-core",
   "crates/fineprint-ingest",
@@ -23,6 +24,7 @@ publish = false
 
 [workspace.dependencies]
 fineprint-base = { path = "crates/fineprint-base" }
+fineprint-bindings = { path = "crates/fineprint-bindings" }
 fineprint-dsl = { path = "crates/fineprint-dsl" }
 fineprint-core = { path = "crates/fineprint-core" }
 fineprint-ingest = { path = "crates/fineprint-ingest" }
