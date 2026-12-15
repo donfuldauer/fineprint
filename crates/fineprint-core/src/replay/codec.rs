@@ -241,6 +241,15 @@ pub(super) fn validate(log: &ReplayLog) -> Result<(), ReplayError> {
     crate::native::NativeRegistry::validate_records(&log.native_records)
         .map_err(ReplayError::Native)?;
     let malformed = |m: String| Err(ReplayError::Malformed(m));
+    if let Some(at) = log.sandbox_latch_at
+        && (!log.header.sandboxed
+            || at > log.actions.len()
+            || log.actions[..at]
+                .iter()
+                .any(|action| matches!(action, ReplayAction::Sandbox { .. })))
+    {
+        return malformed("inconsistent sandbox latch".into());
+    }
     if log.actions.len() > MAX_ACTIONS {
         return malformed(format!(
             "{} actions exceed the limit of {MAX_ACTIONS}",

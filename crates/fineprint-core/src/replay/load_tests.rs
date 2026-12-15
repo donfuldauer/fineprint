@@ -270,7 +270,11 @@ fn req_api_005_drift_entries() {
     assert!(untouched(&engine));
     // The exact pinned database, plus an extra definition the log does not name: no drift.
     let mut engine = RulesEngine::new();
-    let r = load_replay_log(&mut engine, &log, &defs(), None).expect("replays");
+    let mut db = defs();
+    let mut extra = db[0].clone();
+    extra.card_def_id = "test.extra".into();
+    db.push(extra.seal().unwrap());
+    let r = load_replay_log(&mut engine, &log, &db, None).expect("replays");
     assert!(r.drift.is_empty());
     assert_eq!(r.drift.to_string(), "no drift");
     assert_eq!(r.state_hash.as_deref(), Some(log.final_state_hash()));
@@ -294,6 +298,7 @@ fn req_api_005_database_rejected() {
         }
         other => panic!("{other:?}"),
     }
+    assert!(untouched(&engine));
 }
 
 /// REQ-API-005: a tampered checkpoint is `Diverged` at its index; a tampered action is
@@ -315,6 +320,7 @@ fn req_api_005_divergence_and_rejection() {
                 actual: log.state_hashes[at].clone(),
             })
         );
+        assert!(untouched(&engine));
     }
     // A checkpoint beyond `up_to` is not checked.
     let mut l = log.clone();
@@ -388,4 +394,60 @@ fn req_api_005_divergence_and_rejection() {
         Err(ReplayError::Malformed(_))
     ));
     assert!(untouched(&engine));
+}
+
+// REQ-API-005. Both instantiated cards and sideboard-only validation inputs are pinned.
+#[test]
+fn req_api_005_incomplete_pins_are_transactional() {
+    let (_, _, log) = recorded(4, 13);
+    for missing in [GREEN, BLUE] {
+        let mut bad = log.clone();
+        assert!(bad.header.definition_hashes.remove(missing).is_some());
+        for prefix in [Some(0), None] {
+            let mut engine = RulesEngine::new();
+            assert!(matches!(
+                engine.load_replay_log(&bad, &defs(), prefix),
+                Err(ReplayError::Malformed(_))
+            ));
+            assert!(untouched(&engine));
+            assert_eq!(
+                engine
+                    .load_replay_log(&log, &defs(), prefix)
+                    .unwrap()
+                    .session,
+                Some(MatchSessionId(1))
+            );
+        }
+    }
+}
+
+// REQ-API-005. CR 201.4, 702.106a. Additional names can change a pending default.
+#[test]
+fn req_api_005_prefix_pins_name_catalog() {
+    use super::test_support::{config, engine};
+    let mut cfg = config(crate::format::TimeoutPolicy::AutoPass);
+    cfg.format.format_id = "conspiracy".into();
+    cfg.decks[1].sideboard.clear();
+    let mut e = engine();
+    let id = e.create_match(cfg, 11).unwrap();
+    let log = e.export_replay_log(id).unwrap();
+    assert!(log.header.definition_hashes.contains_key(BLUE));
+    let mut db = defs();
+    let mut extra = db[0].clone();
+    extra.card_def_id = "test.extra".into();
+    extra.faces[0].name = "A".into();
+    db.push(extra.seal().unwrap());
+    let mut fresh = RulesEngine::new();
+    assert!(matches!(
+        fresh.load_replay_log(&log, &db, Some(0)),
+        Err(ReplayError::Malformed(_))
+    ));
+    assert!(untouched(&fresh));
+    assert!(
+        fresh
+            .load_replay_log(&log, &defs(), Some(0))
+            .unwrap()
+            .session
+            .is_some()
+    );
 }

@@ -301,7 +301,10 @@ pub trait IRulesEngine {
         database: &[CardDefinitionDSL],
         up_to_action_index: Option<usize>,
     ) -> Result<ReplayLoadResult, ReplayError> {
-        crate::replay::load_replay_log(self, log, database, up_to_action_index)
+        let _ = (log, database, up_to_action_index);
+        Err(ReplayError::Api(ApiError::Internal(
+            "engine does not implement transactional replay loading".into(),
+        )))
     }
 }
 
@@ -1400,9 +1403,50 @@ mod sandbox;
 mod fork;
 pub use fork::ForkOptions;
 
+impl RulesEngine {
+    /// A rejected sandbox command can permanently mark a session without
+    /// adding an action. Restore only that flag at the recorded boundary.
+    pub(crate) fn replay_sandbox_latch(&mut self, id: MatchSessionId) -> Result<(), ReplayError> {
+        let s = self.session_mut(id).map_err(ReplayError::Api)?;
+        if s.sandbox.sandboxed() || s.shortcut.is_some() || s.terminal.is_some() {
+            return Err(ReplayError::Malformed("invalid sandbox latch".into()));
+        }
+        let journal = s.journal.as_mut().ok_or(ReplayError::NotRecorded)?;
+        journal.sandbox_latch_at = Some(journal.actions.len());
+        s.sandbox.latch();
+        Ok(())
+    }
+}
+
 impl IRulesEngine for RulesEngine {
     fn replay_checkpoint(&self, session: MatchSessionId) -> Result<Option<String>, ApiError> {
         Ok(Some(self.session(session)?.match_checkpoint()))
+    }
+
+    fn load_replay_log(
+        &mut self,
+        log: &ReplayLog,
+        database: &[CardDefinitionDSL],
+        up_to_action_index: Option<usize>,
+    ) -> Result<ReplayLoadResult, ReplayError> {
+        // Stage registration and playback separately from every live session.
+        // This includes verification evidence and allocation of the next id.
+        let mut stage = Self {
+            cards: self.cards.clone(),
+            evidence: self.evidence.clone(),
+            ban_lists: self.ban_lists.clone(),
+            last_session: self.last_session,
+            ..Self::default()
+        };
+        let result = crate::replay::stage_replay(&mut stage, log, database, up_to_action_index)?;
+        if let Some(id) = result.session {
+            let session = stage.sessions.remove(&id).ok_or(ReplayError::NotRecorded)?;
+            self.sessions.insert(id, session);
+            self.last_session = stage.last_session;
+            self.cards = stage.cards;
+            self.evidence = stage.evidence;
+        }
+        Ok(result)
     }
 
     fn fork_match(
@@ -1436,13 +1480,36 @@ impl IRulesEngine for RulesEngine {
             .ok_or(ReplayError::NotRecorded)?;
         let journal = s.journal.as_ref().ok_or(ReplayError::NotRecorded)?;
         let info = self.engine_info();
-        // The world retains the definition of each instantiated CardId, even
-        // after a token ceases to exist. Unused sideboard entries stay out.
+        // Pin deck validation inputs and the catalog used by Hidden Agenda
+        // (CR 201.4, 702.106a) even when those cards never enter a zone.
+        let submitted = s
+            .origin
+            .decks
+            .iter()
+            .flat_map(|deck| {
+                deck.command_zone.iter().chain(
+                    deck.main
+                        .iter()
+                        .chain(&deck.sideboard)
+                        .map(|entry| &entry.card_def_id),
+                )
+            })
+            .filter_map(|key| s.origin.cards.get(key));
+        let names = s
+            .origin
+            .cards
+            .values()
+            .filter(|_| s.origin.format.format_id == "conspiracy");
         let definition_hashes = s
             .live
             .defs
             .values()
             .map(|d| (d.card_def_id.clone(), d.definition_hash.clone()))
+            .chain(
+                submitted
+                    .chain(names)
+                    .map(|d| (d.card_def_id.clone(), d.definition_hash.clone())),
+            )
             .chain(journal.rewound.clone())
             .collect();
         let sandboxed = self

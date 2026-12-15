@@ -51,6 +51,8 @@ pub struct ReplayRecorder<E: IRulesEngine> {
     /// `cardDefId -> definitionHash` of every definition registered through the recorder.
     definitions: BTreeMap<String, String>,
     recordings: BTreeMap<MatchSessionId, Recording>,
+    /// The inner engine journals sessions it loaded transactionally.
+    loaded: std::collections::BTreeSet<MatchSessionId>,
 }
 
 impl<E: IRulesEngine> ReplayRecorder<E> {
@@ -61,6 +63,7 @@ impl<E: IRulesEngine> ReplayRecorder<E> {
             inner: engine,
             definitions: BTreeMap::new(),
             recordings: BTreeMap::new(),
+            loaded: Default::default(),
         }
     }
 
@@ -99,6 +102,9 @@ impl<E: IRulesEngine> ReplayRecorder<E> {
     /// read failed during the recording or now; [`ReplayError::Malformed`] when the format
     /// cannot be hashed.
     pub fn export_replay_log(&self, session: MatchSessionId) -> Result<ReplayLog, ReplayError> {
+        if self.loaded.contains(&session) {
+            return self.inner.export_replay_log(session);
+        }
         let rec = self
             .recordings
             .get(&session)
@@ -203,6 +209,26 @@ fn submitted(defs: &[CardDefinitionDSL]) -> Vec<(String, String, bool)> {
 impl<E: IRulesEngine> IRulesEngine for ReplayRecorder<E> {
     fn replay_checkpoint(&self, session: MatchSessionId) -> Result<Option<String>, ApiError> {
         self.inner.replay_checkpoint(session)
+    }
+
+    fn load_replay_log(
+        &mut self,
+        log: &ReplayLog,
+        database: &[CardDefinitionDSL],
+        up_to_action_index: Option<usize>,
+    ) -> Result<super::ReplayLoadResult, ReplayError> {
+        let result = self
+            .inner
+            .load_replay_log(log, database, up_to_action_index)?;
+        if let Some(id) = result.session {
+            self.loaded.insert(id);
+            for def in database {
+                self.definitions
+                    .entry(def.card_def_id.clone())
+                    .or_insert_with(|| def.definition_hash.clone());
+            }
+        }
+        Ok(result)
     }
 
     fn fork_match(

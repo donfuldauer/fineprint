@@ -64,6 +64,7 @@ mod test_support;
 
 pub use golden::{GoldenReport, check_golden, record_scripted_game};
 pub use load::load_replay_log;
+pub(crate) use load::stage_replay;
 pub use recorder::ReplayRecorder;
 pub use types::{
     DriftEntry, DriftReport, ReplayAction, ReplayError, ReplayHeader, ReplayLoadResult, ReplayLog,

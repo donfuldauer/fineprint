@@ -158,7 +158,7 @@ fn req_api_005_recorder_records_accepted_calls_only() {
 }
 
 /// REQ-API-005: the header equals `engine_info()`, the format and its hash, the seed, decks and
-/// starting player; the definition map covers the main decks only.
+/// starting player; the definition map includes sideboard-only validation inputs.
 #[test]
 fn req_api_005_recorder_header() {
     let mut rec = recorder();
@@ -182,11 +182,11 @@ fn req_api_005_recorder_header() {
     assert_eq!(log.starting_player, Some(P1));
     let expected: BTreeMap<String, String> = defs()
         .into_iter()
-        .filter(|d| d.card_def_id == GREEN || d.card_def_id == RED)
+        .filter(|d| matches!(d.card_def_id.as_str(), GREEN | RED | BLUE))
         .map(|d| (d.card_def_id, d.definition_hash))
         .collect();
     assert_eq!(log.header.definition_hashes, expected);
-    assert!(!log.header.definition_hashes.contains_key(BLUE));
+    assert!(log.header.definition_hashes.contains_key(BLUE));
     assert_eq!(log.state_hashes.len(), log.actions.len() + 1);
 }
 
@@ -228,7 +228,7 @@ fn req_api_005_recorder_definitions() {
     let mut rec = ReplayRecorder::with_definitions(engine(), &defs());
     let id = rec.create_match(cfg.clone(), 1).expect("match");
     let log = rec.export_replay_log(id).expect("export");
-    assert_eq!(log.header.definition_hashes.len(), 2);
+    assert_eq!(log.header.definition_hashes.len(), 3);
     // Through register_card_database, with a refused changed duplicate after the original.
     let mut rec = ReplayRecorder::new(RulesEngine::new());
     let mut cards = defs();
@@ -283,7 +283,7 @@ fn req_api_005_trait_roundtrip_and_drift() {
         e.get_omniscient_state(id).unwrap().state_hash,
         log.final_state_hash()
     );
-    assert!(!log.header.definition_hashes.contains_key(BLUE));
+    assert!(log.header.definition_hashes.contains_key(BLUE));
     let payload = e.serialize_state(id).unwrap();
     let restored = e.deserialize_state(&payload).unwrap();
     assert_eq!(e.export_replay_log(restored), Err(ReplayError::NotRecorded));

@@ -37,13 +37,25 @@ use crate::api::{IRulesEngine, MatchConfig, MatchSessionId, PlayerAction};
 /// overrides and tests. A fresh engine given only matching hashes and definitions
 /// rejects those cards with [`ReplayError::DatabaseRejected`].
 ///
-/// A replay that fails after the match was created leaves its half-replayed session in the
-/// engine: the engine API has no call to delete a session.
+/// Both registration and playback are transactional. Only a successful load
+/// commits the registry and session. Every required definition through the
+/// requested prefix must have a matching pin, including deck validation inputs
+/// and the Conspiracy name catalog.
 ///
 /// # Errors
 /// As listed above.
 pub fn load_replay_log<E: IRulesEngine + ?Sized>(
     engine: &mut E,
+    log: &ReplayLog,
+    database: &[CardDefinitionDSL],
+    up_to_action_index: Option<usize>,
+) -> Result<ReplayLoadResult, ReplayError> {
+    engine.load_replay_log(log, database, up_to_action_index)
+}
+
+/// Runs only on the staged registry and fresh session table.
+pub(crate) fn stage_replay(
+    engine: &mut crate::api::RulesEngine,
     log: &ReplayLog,
     database: &[CardDefinitionDSL],
     up_to_action_index: Option<usize>,
@@ -76,6 +88,9 @@ pub fn load_replay_log<E: IRulesEngine + ?Sized>(
     let session = engine
         .create_match(config, log.seed)
         .map_err(ReplayError::Api)?;
+    if log.sandbox_latch_at == Some(0) {
+        engine.replay_sandbox_latch(session)?;
+    }
     let mut hash = checkpoint(engine, session, log, 0)?;
     for (index, action) in log.actions.iter().take(n).enumerate() {
         let applied = match action {
@@ -101,15 +116,25 @@ pub fn load_replay_log<E: IRulesEngine + ?Sized>(
             ReplayAction::Timeout { player } => engine.submit_timeout(session, *player),
         };
         applied.map_err(|error| ReplayError::ActionRejected { index, error })?;
+        if log.sandbox_latch_at == Some(index + 1) {
+            engine.replay_sandbox_latch(session)?;
+        }
         hash = checkpoint(engine, session, log, index + 1)?;
     }
+    let actual = engine.export_replay_log(session)?;
+    for (id, hash) in &actual.header.definition_hashes {
+        if log.header.definition_hashes.get(id) != Some(hash) {
+            return Err(ReplayError::Malformed(format!(
+                "missing or incorrect replay pin for {id}"
+            )));
+        }
+    }
     if n == len {
-        match engine.export_replay_log(session) {
-            Ok(actual) if actual.native_records != log.native_records => {
-                return Err(ReplayError::Malformed("native journal mismatch".into()));
-            }
-            Err(error) if !log.native_records.is_empty() => return Err(error),
-            _ => {}
+        if actual.header.sandboxed != log.header.sandboxed {
+            return Err(ReplayError::Malformed("sandbox status mismatch".into()));
+        }
+        if actual.native_records != log.native_records {
+            return Err(ReplayError::Malformed("native journal mismatch".into()));
         }
     }
     Ok(ReplayLoadResult {
