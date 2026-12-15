@@ -1628,6 +1628,25 @@ a pending name choice or a sandbox flag.
 Consumers affected: Rust engine and recorder, v1 replay constructors and
 codec, bindings that consume replay errors. No new action variant.
 
+## CR-078 — Teamwork power requirement (#219)
+Requested by: #219   Kind: additive   Status: open
+
+Change: add ValidatorRule::TotalPower { minimum: i64, powers: Vec<(ObjectId, i64)> }
+(canonical tag 9 followed by fields in declaration order) for a
+SelectObjectsFromZone request. Keep count bounds, candidate list and
+SubmitObjectSelection unchanged. List each candidate and its signed power
+exactly once in ascending ID order. Require distinct candidates within the
+count bounds whose powers sum to at least minimum, using wide arithmetic.
+In the chooser's JSON options.validator.rule use
+`{"totalPower":{"minimum":3,"powers":[[21,3],[22,1]]}}` with numeric fields.
+
+Why: CR 702.194a requires the Teamwork cost to tap creatures with sufficient
+combined power. A chooser must be able to validate the cost before submitting.
+
+Consumers affected: the engine, bot, bindings and web choice form. Existing
+validator tags and encodings are unchanged. Exhaustive readers must support
+the new rule for Teamwork. No response or saved answer format changes.
+
 ## CR-079 — Public face-down departure disclosures (#219, #125)
 Requested by: #219   Kind: additive   Status: open
 
@@ -1646,3 +1665,34 @@ redacts vanished objects and cannot carry a definition.
 
 Consumers affected: exhaustive event matches and strict wire decoders.
 Existing event variants, save and replay encodings are unchanged.
+
+## CR-080 — Outstanding triggers from abandoned schemes (#219, #136)
+Requested by: #219   Kind: additive   Status: open
+
+Change: preserve a sorted set of abandoned scheme source object IDs
+while they have waiting or stacked triggers. Append the bytes
+`ABANDONED-SCHEMES` and the canonical set at the end of Supplements
+encoding only for a nonempty set, including if the deck map is empty.
+No public schema change. Empty-set hashes are unchanged.
+
+Why: REQ-OBJ-002 and REQ-SBA-001 require delaying all non-ongoing
+scheme returns until every pending scheme trigger clears (CR 704.6e).
+
+Consumers affected: live world transaction hashes with pending triggers
+from abandoned schemes. Derived state is reconstructed during replay.
+
+## CR-081 — Typed mutation trigger (#219)
+Requested by: #219   Kind: additive   Status: open
+
+Change: append `EventKind::Mutated` with wire spelling `MUTATED` to
+the closed DSL event vocabulary. Match the resulting merged permanent
+as subject, with the event controller taken from that permanent. Emit
+only after a successful mutating creature spell merge (CR 702.140d).
+Existing event identifiers and spellings do not change.
+
+Why: REQ-EVENT-002 and REQ-DSL-006 require mutation trigger detection
+without an entry event or a card identity check.
+
+Consumers affected: exhaustive event matches and version-pinned DSL
+consumers reading definitions using the new event. Existing definitions
+retain their wire encodings.
