@@ -140,7 +140,6 @@ impl RulesEngine {
         world.play.domain.clear();
         world.play.checkpoints.clear();
         world.play.resume = None;
-        world.play.spawn = None;
         if world.scheduler.is_some() {
             world.play.suspended = parent
                 .chunk
