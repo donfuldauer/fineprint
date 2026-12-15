@@ -1,0 +1,101 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+   If a copy of the MPL was not distributed with this file, You can obtain one at
+   https://mozilla.org/MPL/2.0/. */
+.stack-panel {
+  display: grid;
+  gap: 0.42rem;
+  min-width: 0;
+}
+.stack-entry {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.8rem;
+  padding: 0.38rem 0.65rem;
+  background: linear-gradient(110deg, #332c1c, #172720 55%);
+  border: 1px solid #cba7686b;
+  border-left: 3px solid #f6cd89;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.stack-panel:has(.stack-entry ~ .stack-entry) .stack-entry {
+  margin-right: 28px;
+}
+.stack-entry .card {
+  --w: 78px;
+  --art-h: 40px;
+  flex: none;
+}
+.stack-entry .card :is(b, .flags, .stats, .cost) {
+  display: none;
+}
+.stack-origin {
+  flex: 1 1 8rem;
+}
+.stack-origin small {
+  color: #d6c7ab;
+}
+.stack-origin .stack-summary {
+  display: block;
+  text-align: left;
+}
+.stack-targets {
+  flex: 1 1 9rem;
+  display: flex;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  color: #beccc4;
+}
+.stack-targets span {
+  color: #ffe3aa;
+  border-radius: 6px;
+  padding: 0.25rem 0.5rem;
+  background: #0c1917;
+  border: 1px solid #efca8533;
+}
+.stack-targets span::before {
+  content: "→ ";
+}
+.stack-targets span.related {
+  color: #1b201d;
+  background: #ffda94;
+}
+.mat .stack-target {
+  outline: 2px solid #ffcf78;
+  outline-offset: 1px;
+}
+.mat .stack-related {
+  box-shadow: 0 0 0 3px #ffdc8f, 0 0 20px #ffc65b78;
+}
+.stack-links {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  pointer-events: none;
+  overflow: visible;
+}
+.stack-arrow {
+  fill: none;
+  stroke: #ffd388;
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  filter: drop-shadow(0 1px 2px #0a150f);
+}
+.stack-arrow.related {
+  stroke-width: 3.5;
+}
+.stack-arrow.unrelated {
+  opacity: 0.12;
+}
+@media (max-width: 540px) {
+  .stack-entry {
+    gap: 0.35rem 0.55rem;
+  }
+  .stack-targets {
+    flex: 1 1 100%;
+  }
+}
