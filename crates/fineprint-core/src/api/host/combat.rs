@@ -970,6 +970,20 @@ mod tests {
         let Status::Done { state, .. } = session.status() else {
             panic!("damage pending")
         };
+        let events = crate::api::domain::collect(state, 0, state.play.domain.clone(), Vec::new());
+        let attack = events
+            .iter()
+            .position(|e| matches!(e, Domain::AttackDeclared { .. }))
+            .expect("attack");
+        let block = events
+            .iter()
+            .position(|e| matches!(e, Domain::BlockDeclared { .. }))
+            .expect("block");
+        let damage = events
+            .iter()
+            .position(|e| matches!(e, Domain::DamageDealt { combat: true, .. }))
+            .expect("damage");
+        assert!(attack < block && block < damage);
         assert_eq!(state.events.markers().damage(a), 2);
         assert_eq!(state.events.markers().damage(b), 2);
         assert_eq!(state.game.player(P2).expect("P2").life(), 20);

@@ -265,7 +265,9 @@ fn req_api_005_recorder_definitions() {
 #[test]
 fn req_api_005_trait_roundtrip_and_drift() {
     let mut native = engine();
-    let id = native.create_match(config(TimeoutPolicy::AutoPass), 10).unwrap();
+    let id = native
+        .create_match(config(TimeoutPolicy::AutoPass), 10)
+        .unwrap();
     let first = native.get_pending_choice(id).unwrap().unwrap().chooser;
     native.submit_timeout(id, first).unwrap();
     play(&mut native, id, 6);
@@ -273,8 +275,14 @@ fn req_api_005_trait_roundtrip_and_drift() {
     e.concede(id, P2).unwrap();
     let log = e.export_replay_log(id).unwrap();
     assert_eq!(log.actions[0], ReplayAction::Timeout { player: first });
-    assert_eq!(log.actions.last(), Some(&ReplayAction::Concede { player: P2 }));
-    assert_eq!(e.get_omniscient_state(id).unwrap().state_hash, log.final_state_hash());
+    assert_eq!(
+        log.actions.last(),
+        Some(&ReplayAction::Concede { player: P2 })
+    );
+    assert_eq!(
+        e.get_omniscient_state(id).unwrap().state_hash,
+        log.final_state_hash()
+    );
     assert!(!log.header.definition_hashes.contains_key(BLUE));
     let payload = e.serialize_state(id).unwrap();
     let restored = e.deserialize_state(&payload).unwrap();

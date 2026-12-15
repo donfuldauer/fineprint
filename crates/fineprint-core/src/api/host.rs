@@ -573,12 +573,42 @@ impl HeartbeatHost for World {
             .stack
             .last()
             .ok_or_else(|| unsupported("no stack object"))?;
-        let event = Domain::StackResolved {
-            controller: top.controller,
-            object: top.id,
+        let controller = top.controller;
+        let trigger = match &top.kind {
+            crate::resolve::EntryKind::Triggered(t) => {
+                t.source.map(|id| (id, t.ability_id.clone()))
+            }
+            _ => None,
         };
-        crate::resolve::resolve_top(self, choices)?;
-        self.publish(event);
+        match crate::resolve::resolve_top(self, choices)? {
+            crate::resolve::ResolveOutcome::Resolved { object, .. } => {
+                self.publish(Domain::StackResolved { controller, object })
+            }
+            crate::resolve::ResolveOutcome::DidNotResolve { reason, .. } => {
+                use crate::resolve::NoResolveReason;
+                use crate::view::TriggerRemovedReason;
+                let reason = match reason {
+                    NoResolveReason::InterveningIfFalse => {
+                        Some(TriggerRemovedReason::InterveningIfFalse)
+                    }
+                    NoResolveReason::AllTargetsIllegal => {
+                        Some(TriggerRemovedReason::NoLegalTargets)
+                    }
+                    NoResolveReason::OptionalDeclined => None,
+                };
+                if let (Some((source, ability_id)), Some(reason)) = (trigger, reason) {
+                    self.publish(Domain::TriggerRemoved {
+                        controller,
+                        source,
+                        ability_id,
+                        reason,
+                    });
+                }
+            }
+            crate::resolve::ResolveOutcome::EmptyStack => {
+                return Err(unsupported("no stack object"));
+            }
+        }
         self.check_action()
     }
 

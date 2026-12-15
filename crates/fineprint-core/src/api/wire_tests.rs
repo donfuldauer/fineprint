@@ -338,3 +338,31 @@ fn req_api_002_serialization_is_byte_stable() {
     let wire = SessionWire::from_bytes(&first).expect("decodes");
     assert_eq!(wire.to_bytes().expect("encodes"), first);
 }
+
+/// CR-029 retains both v1 member spellings and replay-only required nullable fields.
+#[test]
+fn req_api_005_legacy_answer_fields_are_strict() {
+    use super::wire::ResponseWire;
+    use serde_json::{from_value, json};
+    let answer = ChoiceResponse::PlayLand {
+        object: ObjectId::new(12),
+        face_index: 1,
+    };
+    let session = json!({"playLand":{"object":12,"face_index":1}});
+    let replay = json!({"playLand":{"object":12,"faceIndex":1}});
+    assert_eq!(json!(AnswerWire::from(&answer)), session);
+    assert_eq!(json!(ResponseWire::from(&answer)), replay);
+    assert!(from_value::<ResponseWire>(session).is_err());
+    assert!(from_value::<AnswerWire>(replay).is_err());
+    assert!(
+        from_value::<AnswerWire>(json!({"configureCosts":{"additional":[],"symbol_options":[]}}))
+            .is_ok()
+    );
+    let mut value = json!({"configureCosts":{"additional":[],"symbolOptions":[],"alternative":null,"x":null,"harmonize":null}});
+    assert!(from_value::<ResponseWire>(value.clone()).is_ok());
+    value["configureCosts"]
+        .as_object_mut()
+        .expect("object")
+        .remove("harmonize");
+    assert!(from_value::<ResponseWire>(value).is_err());
+}
