@@ -326,3 +326,99 @@ impl World {
         Ok(())
     }
 }
+
+impl World {
+    /// CR 701.35a, 701.43a. Resolve object references while the original
+    /// target and binding context exists, then use the regular duration host.
+    pub(super) fn action_parts(
+        &mut self,
+        ctx: &EvalContext,
+        parts: &[fineprint_dsl::ability::StaticEffect],
+        duration: &fineprint_dsl::effect::DurationAST,
+    ) -> Result<Vec<fineprint_dsl::ability::StaticEffect>, Interrupt> {
+        use fineprint_dsl::ability::{RuleKind, StaticEffect, StepId};
+        use fineprint_dsl::effect::DurationAST;
+        let mut out = Vec::new();
+        for part in parts {
+            if let StaticEffect::Char(c) = part
+                && c.modification.op == "ADD_ABILITIES"
+            {
+                let params = &c.modification.params;
+                let items = params
+                    .get("abilities")
+                    .and_then(|v| v.as_array())
+                    .filter(|a| !a.is_empty() && params.len() == 1)
+                    .ok_or_else(invalid)?;
+                for ability in items {
+                    let mut single = c.clone();
+                    single.modification.op = "ADD_ABILITY".into();
+                    single.modification.params =
+                        BTreeMap::from([("ability".into(), ability.clone())]);
+                    out.push(StaticEffect::Char(single));
+                }
+                continue;
+            }
+            let StaticEffect::Rule(r) = part else {
+                out.push(part.clone());
+                continue;
+            };
+            let key = match r.kind {
+                RuleKind::Prohibition
+                    if r.params.get("action").and_then(|a| a.as_str()) == Some("ACTIVATE") =>
+                {
+                    Some("sources")
+                }
+                RuleKind::AttackRestriction
+                    if matches!(duration, DurationAST::UntilYourNextTurn) =>
+                {
+                    Some("attackers")
+                }
+                RuleKind::BlockRestriction
+                    if matches!(duration, DurationAST::UntilYourNextTurn) =>
+                {
+                    Some("blockers")
+                }
+                RuleKind::UntapRule
+                    if r.params.get("untaps") == Some(&false.into())
+                        && matches!(duration,DurationAST::Until{step:StepId::Upkeep,whose} if interp::resolve_players(self,ctx,whose).is_ok_and(|p|p.items==[ctx.controller])) =>
+                {
+                    Some("objects")
+                }
+                _ => None,
+            };
+            let Some((key, raw)) = key.and_then(|k| r.params.get(k).map(|v| (k, v))) else {
+                out.push(part.clone());
+                continue;
+            };
+            let selector = serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
+            for id in interp::select_objects(self, ctx, &selector)
+                .map_err(|_| invalid())?
+                .items
+            {
+                if key == "objects" {
+                    if self.permanents.get(id).is_some() {
+                        self.permanents
+                            .set_designation(
+                                id,
+                                &format!("exertedBy:{}", ctx.controller.get()),
+                                crate::state::DesignationValue::Flag,
+                            )
+                            .map_err(|_| invalid())?;
+                    }
+                    continue;
+                }
+                let mut single = r.clone();
+                single.params.insert(
+                    if key == "sources" {
+                        "object".into()
+                    } else {
+                        format!("bound:{key}")
+                    },
+                    id.get().into(),
+                );
+                out.push(StaticEffect::Rule(single));
+            }
+        }
+        Ok(out)
+    }
+}

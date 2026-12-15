@@ -451,11 +451,9 @@ fn req_dsl_014_action_heal_exert_detain() {
             }
         }
         assert_eq!(w.events.markers().damage(source), 0);
-        assert_eq!(w.play.hooks.rules.len(), 3);
-        assert_eq!(
-            w.play.hooks.rules[2].0.modification.params["object"],
-            source.get()
-        );
+        let rules = w.play.hooks.flow.post.rule_effects().collect::<Vec<_>>();
+        assert_eq!(rules.len(), 3);
+        assert_eq!(rules[2].1.modification.params["object"], source.get());
         assert!(w.untap_options(P1).forced.is_empty());
         w.untap(P2, &[], c).expect("other untap");
         assert!(w.untap_options(P1).forced.is_empty());

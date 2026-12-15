@@ -734,7 +734,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/combat.rs", "candidates") => kind == "HasteAsThough",
         ("api/host/combat.rs", "banding_right" | "announce_bands") => kind == "DamageAssignment",
         // Bind source and recipient metadata, without consulting a RuleSet.
-        ("api/host/combat.rs", "resolved_parts") => matches!(
+        ("api/host/action_native.rs", "action_parts") => matches!(
             kind,
             "UntapRule" | "Prohibition" | "AttackRestriction" | "BlockRestriction"
         ),
