@@ -490,19 +490,25 @@ impl World {
         Ok(())
     }
 
-    // CR 608.3g. Create the delayed ability during permanent resolution.
-    pub(super) fn cost_entry(
+    // CR 614.12. Project keyword entry replacements against the spell before
+    // the zone change. The chosen counters belong to the new object.
+    pub(super) fn cost_entry_counters(
         &mut self,
         id: ObjectId,
         controller: PlayerId,
         history: &crate::memory::SpellHistory,
-    ) -> Result<(), Interrupt> {
-        let Some(f) = self.face(id) else {
-            return Ok(());
+    ) -> Result<BTreeMap<String, i64>, Interrupt> {
+        use crate::replacement::{
+            EtbAction, EtbContext, EtbEffect, EtbEffects, EtbEntry, EtbScope, resolve_entering,
         };
-        let abilities = f.abilities.clone();
-        for a in &abilities {
-            let AbilityAST::Keyword(k) = a else { continue };
+        let mut effects = EtbEffects::new();
+        let Some(face) = self.face(id) else {
+            return Ok(BTreeMap::new());
+        };
+        for a in face.abilities.clone() {
+            let AbilityAST::Keyword(ref k) = a else {
+                continue;
+            };
             if !crate::keywords::was_cast_with(history, &k.keyword.to_ascii_lowercase()) {
                 continue;
             }
@@ -517,12 +523,73 @@ impl World {
                     crate::keywords::escape_counters(&args).map_err(|e| failure(e.to_string()))?
                 };
                 if let Some((kind, amount)) = counters {
-                    self.execute_one(GameEvent::AddCounters {
-                        target: crate::events::CounterTarget::Object(id),
-                        kind,
-                        amount,
-                    })?;
+                    let effect = self
+                        .game
+                        .issue_effect_id()
+                        .map_err(|e| failure(e.to_string()))?;
+                    effects
+                        .add(
+                            EtbEffect::new(effect, EtbAction::EntersWithCounters { kind, amount })
+                                .with_source(id)
+                                .with_scope(EtbScope::ThisPermanent),
+                        )
+                        .map_err(|e| failure(e.to_string()))?;
                 }
+            }
+        }
+        if effects.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let board = Board::of(self);
+        let env = GameEnvironment::new(&self.game, &board);
+        let ctx = EtbContext {
+            env: &env,
+            continuous: self.game.effects(),
+            effects: &effects,
+        };
+        let entry = EtbEntry {
+            object: id,
+            controller,
+            own_statics: vec![],
+        };
+        // Only additive counter replacements occur here. Their order has
+        // no effect on the resulting totals.
+        let mut resolved = resolve_entering(
+            &ctx,
+            &[entry],
+            &BTreeMap::new(),
+            &mut ChoiceContext::auto_default(),
+        )?;
+        Ok(resolved
+            .pop()
+            .ok_or_else(|| failure("missing entry projection".into()))?
+            .projected
+            .counters)
+    }
+
+    // CR 608.3g. Create the delayed ability during permanent resolution.
+    pub(super) fn cost_entry(
+        &mut self,
+        id: ObjectId,
+        controller: PlayerId,
+        history: &crate::memory::SpellHistory,
+        counters: BTreeMap<String, i64>,
+    ) -> Result<(), Interrupt> {
+        for (kind, amount) in counters {
+            self.execute_one(GameEvent::AddCounters {
+                target: crate::events::CounterTarget::Object(id),
+                kind,
+                amount,
+            })?;
+        }
+        let Some(f) = self.face(id) else {
+            return Ok(());
+        };
+        let abilities = f.abilities.clone();
+        for a in &abilities {
+            let AbilityAST::Keyword(k) = a else { continue };
+            if !crate::keywords::was_cast_with(history, &k.keyword.to_ascii_lowercase()) {
+                continue;
             }
             if k.keyword == "IMPENDING" && self.events.markers().counter(id, "time") > 0 {
                 self.cost_layer(id, controller, "IMPENDING")?;
@@ -550,6 +617,43 @@ impl World {
                     self.play.delayed_costs.insert(id, (controller, delayed));
                 }
             }
+        }
+        Ok(())
+    }
+
+    // CR 702.35a-b. Only the actual discard replacement creates this trigger.
+    pub(super) fn madness_trigger(
+        &mut self,
+        source: ObjectId,
+        controller: PlayerId,
+    ) -> Result<(), Interrupt> {
+        let Some(keyword) = self.face(source).and_then(|f| {
+            f.abilities.iter().find_map(|a| match a {
+                AbilityAST::Keyword(k) if k.keyword == "MADNESS" => Some(k),
+                _ => None,
+            })
+        }) else {
+            return Ok(());
+        };
+        let expansion = crate::keywords::KeywordRegistry::with_costs()
+            .expand(keyword)
+            .map_err(|e| failure(e.to_string()))?;
+        for a in expansion.triggered() {
+            let w = WaitingTrigger {
+                source,
+                controller,
+                ability_id: a.base.ability_id.clone(),
+                look_back: None,
+                event_indices: vec![],
+                bindings: BTreeMap::from([(
+                    "$discardedToExile".into(),
+                    EventField::Object(source),
+                )]),
+            };
+            self.play.waiting.push((
+                PendingTrigger::from_waiting(w, a, TriggerOrigin::Event),
+                a.clone(),
+            ));
         }
         Ok(())
     }
