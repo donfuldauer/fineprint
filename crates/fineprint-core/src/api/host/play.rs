@@ -35,6 +35,7 @@ pub(crate) struct Intervention {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
+    pub(crate) command: Command,
     pub(super) seats_at_turn_start: Vec<PlayerId>,
     pub(crate) nested_departures: Vec<(u64, PlayerId)>,
     pub(super) involved: BTreeMap<PlayerId, u64>,
@@ -101,6 +102,7 @@ pub(crate) struct Play {
 }
 impl Play {
     pub(super) fn encode(&self, permanents: &crate::permanent::Permanents, out: &mut Vec<u8>) {
+        self.command.encode(out);
         self.combat.encode(permanents, out);
         self.knowledge.encode_canonical(out);
         self.back_faces.encode_canonical(out);
@@ -425,6 +427,11 @@ impl World {
             .object(object)
             .ok_or_else(|| failure("missing card".into()))?
             .card;
+        let to = if self.play.command.signatures.contains_key(&card) && to != ZoneKind::Stack {
+            ZoneKind::Command
+        } else {
+            to
+        };
         self.execute_one(GameEvent::ZoneChange {
             object,
             request: MoveRequest {
@@ -833,6 +840,11 @@ impl ActionHost for World {
             .map(|o| (o, Zone::Hand, "NORMAL", None))
             .collect();
         let registry = crate::keywords::KeywordRegistry::with_all();
+        for id in self.zones.contents(ZoneId::Command) {
+            if self.can_cast_command(id, p) {
+                origins.push((id, Zone::Command, "NORMAL", Some("COMMAND".into())))
+            }
+        }
         // CR 601.2b, 702.180a. An alternative with a zone restriction grants
         // permission only from that zone.
         for object in self.zones.contents(ZoneId::Hand(p)) {

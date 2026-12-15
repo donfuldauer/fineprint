@@ -63,6 +63,7 @@ fn passing_tests_control_tournament_admission() {
     f.deck.min_main = 1;
     f.card_policy = CardPolicy::tournament();
     let deck = DeckSubmission {
+        command_zone: Vec::new(),
         main: vec![DeckEntry {
             card_def_id: d.card_def_id.clone(),
             count: 1,
@@ -294,6 +295,7 @@ fn restored_session_needs_evidence() {
     format.starting_hand_size = 2;
     format.card_policy = CardPolicy::tournament();
     let deck = DeckSubmission {
+        command_zone: Vec::new(),
         main: vec![DeckEntry {
             card_def_id: d.card_def_id,
             count: 4,

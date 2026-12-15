@@ -493,6 +493,13 @@ impl World {
     }
 
     fn create_entry(&mut self, req: &CastRequest) -> Result<ObjectId, Interrupt> {
+        if matches!(req.kind, CastKind::Spell { .. })
+            && let Some(o) = self.zones.object(req.object)
+            && o.zone == ZoneId::Command
+            && self.can_cast_command(req.object, req.caster)
+        {
+            self.play.command.announcing.insert(req.object, o.card);
+        }
         let owner = self
             .zones
             .object(req.object)
@@ -526,6 +533,9 @@ impl World {
                         ZoneChangeCause::Other,
                     )?
                 };
+                if let Some(card) = self.play.command.announcing.get(&req.object).copied() {
+                    self.play.command.on_stack.insert(id, (req.object, card));
+                }
                 (id, id, EntryKind::Spell(facts))
             }
             CastKind::Ability { .. } => (

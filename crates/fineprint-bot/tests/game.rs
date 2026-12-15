@@ -55,6 +55,7 @@ fn start(
 ) -> (RulesEngine, MatchSessionId) {
     let mut engine = RulesEngine::new();
     let deck = DeckSubmission {
+        command_zone: Vec::new(),
         main: cards
             .iter()
             .map(|card| DeckEntry {

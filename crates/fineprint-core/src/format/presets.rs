@@ -18,6 +18,13 @@ pub const PRESET_BANLIST_VERSION: &str = "2026-11-10";
 /// The preset for `id`, or `None` when `id` is not in [`PRESET_IDS`]. Uses the casual card
 /// policy.
 pub fn preset(id: &str) -> Option<FormatConfig> {
+    match id {
+        "commander" => return Some(super::commander()),
+        "brawl" => return Some(super::brawl()),
+        "oathbreaker" => return Some(super::community::oathbreaker()),
+        "multiplayer" => return Some(multiplayer()),
+        _ => (),
+    }
     if !PRESET_IDS.contains(&id) {
         return None;
     }

@@ -28,6 +28,9 @@ pub struct DeckEntry {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeckSubmission {
+    /// Ids of cards already counted in main. For community decks, list leader/signature pairs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command_zone: Vec<String>,
     /// Main deck.
     pub main: Vec<DeckEntry>,
     /// Sideboard.
@@ -48,6 +51,10 @@ pub enum IssueSeverity {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum DeckIssueCode {
+    /// Invalid command-zone selection.
+    InvalidCommander,
+    /// Outside the permitted color identity.
+    ColorIdentity,
     /// `format.check()` failed.
     InvalidFormatConfig,
     /// An entry with count 0.
@@ -82,6 +89,8 @@ impl DeckIssueCode {
     /// The wire string of this code.
     pub fn as_str(self) -> &'static str {
         match self {
+            DeckIssueCode::InvalidCommander => "INVALID_COMMANDER",
+            DeckIssueCode::ColorIdentity => "COLOR_IDENTITY",
             DeckIssueCode::InvalidFormatConfig => "INVALID_FORMAT_CONFIG",
             DeckIssueCode::InvalidCount => "INVALID_COUNT",
             DeckIssueCode::MainTooSmall => "MAIN_TOO_SMALL",
@@ -187,6 +196,14 @@ pub fn validate_deck(
             "format configuration failed its self-check".to_string(),
         ));
         return finish(all);
+    }
+    if let Err(code) = super::commander::validate(deck, format, catalog) {
+        all.push(issue(
+            code,
+            IssueSeverity::Error,
+            None,
+            "invalid command zone or color identity".into(),
+        ));
     }
     // Step 1.
     let main = merge(&deck.main, &mut all);

@@ -68,7 +68,7 @@ pub struct DeckRules {
     pub max_copies: u32,
     /// Whether basic lands are exempt from the copy limit.
     pub basic_land_exempt: bool,
-    /// Stored only; not enforced by `validate_deck` (commanders are deferred, REQ-FMT-002).
+    /// Enforce deck color identity when commanders are enabled.
     pub enforce_color_identity: bool,
 }
 
@@ -127,6 +127,9 @@ pub enum FirstTurnDrawRule {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CommanderRules {
+    /// Published community extension.
+    #[serde(rename = "nonCR", default, skip_serializing_if = "std::ops::Not::not")]
+    pub non_cr: bool,
     /// Whether the commander variant is on.
     pub enabled: bool,
     /// Commander damage that loses the game.

@@ -1252,11 +1252,30 @@ impl World {
                 source_controller,
                 target,
                 amount,
-                ..
+                combat,
             } = *event.instance.event()
             else {
                 continue;
             };
+            if combat
+                && amount > 0
+                && let (Some(id), DamageTarget::Player(p)) = (source, target)
+                && before.is_commander(id)
+            {
+                for card in before.parts(id) {
+                    if before.play.command.leaders.contains_key(&card) {
+                        let dealt = self
+                            .play
+                            .command
+                            .damage
+                            .entry(p)
+                            .or_default()
+                            .entry(card)
+                            .or_default();
+                        *dealt = dealt.saturating_add(amount);
+                    }
+                }
+            }
             let key = source
                 .and_then(|id| {
                     before

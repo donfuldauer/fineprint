@@ -222,11 +222,11 @@ fn presets_match_table() {
 fn unknown_preset_ids() {
     for id in [
         "",
-        "commander",
+        "Commander",
         "Standard",
         "STANDARD",
         "standard ",
-        "brawl",
+        "Brawl",
     ] {
         assert!(preset(id).is_none(), "{id:?}");
     }

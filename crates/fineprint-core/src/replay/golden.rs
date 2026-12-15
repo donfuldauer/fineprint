@@ -93,6 +93,7 @@ fn scripted_deck(defs: &[CardDefinitionDSL]) -> Result<(DeckSubmission, u32), Re
         ReplayError::CardDefinition("no main-deck eligible card definitions".to_owned())
     })?;
     let deck = DeckSubmission {
+        command_zone: Vec::new(),
         main: counts
             .into_iter()
             .map(|(card_def_id, count)| DeckEntry { card_def_id, count })

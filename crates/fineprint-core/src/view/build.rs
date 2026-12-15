@@ -275,7 +275,14 @@ impl<'a> Builder<'a> {
                     }),
                     hand_count: count(self.src.zones.len(ZoneId::Hand(p))),
                     library_count: count(self.src.zones.len(ZoneId::Library(p))),
-                    commander_damage_taken: BTreeMap::new(),
+                    commander_damage_taken: self
+                        .src
+                        .command_damage
+                        .and_then(|m| m.get(&p))
+                        .into_iter()
+                        .flatten()
+                        .map(|(card, n)| (format!("CARD_{}", card.get()), *n))
+                        .collect(),
                 }
             })
             .collect()

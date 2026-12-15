@@ -355,8 +355,12 @@ fn internal(e: impl fmt::Display) -> ApiError {
 impl Session {
     /// Builds the world of `origin` and runs it up to the first decision.
     fn open(origin: Origin) -> Result<Session, ApiError> {
-        let mut game = GameState::new(origin.seed, origin.decks.len(), origin.format.starting_life)
-            .map_err(internal)?;
+        let life = if origin.format.format_id == "brawl" && origin.decks.len() > 2 {
+            30
+        } else {
+            origin.format.starting_life
+        };
+        let mut game = GameState::new(origin.seed, origin.decks.len(), life).map_err(internal)?;
         let players = game.turn_order().to_vec();
         let mut zones = Zones::new(
             &players,
@@ -366,18 +370,24 @@ impl Session {
         );
         let mut ids = IdGenerator::new();
         let mut defs = BTreeMap::new();
+        let mut command = super::host::Command::default();
         for (&owner, deck) in players.iter().zip(&origin.decks) {
             for entry in &deck.main {
                 let def = origin
                     .cards
                     .get(&entry.card_def_id)
                     .ok_or_else(|| ApiError::UnknownCard(entry.card_def_id.clone()))?;
-                for _ in 0..entry.count {
+                for copy in 0..entry.count {
                     let card = game.issue_card_id().map_err(internal)?;
                     defs.insert(card, def.clone());
-                    let request = MoveRequest {
-                        position: Position::Bottom,
-                        ..MoveRequest::new(ZoneKind::Library)
+                    let request = if copy == 0 && deck.command_zone.contains(&entry.card_def_id) {
+                        command.select(owner, card, deck, &entry.card_def_id, &origin.format);
+                        MoveRequest::new(ZoneKind::Command)
+                    } else {
+                        MoveRequest {
+                            position: Position::Bottom,
+                            ..MoveRequest::new(ZoneKind::Library)
+                        }
                     };
                     let id = zones
                         .create_object(&mut ids, card, owner, request)
@@ -400,7 +410,7 @@ impl Session {
                     .map_err(internal)?;
             }
         }
-        let world = World {
+        let mut world = World {
             catalog: Arc::clone(&origin.cards),
             vocabulary: fineprint_dsl::vocab::RulesVocabulary::bundled().map_err(internal)?,
             game,
@@ -423,6 +433,7 @@ impl Session {
             play: Default::default(),
             game_over: None,
         };
+        world.play.command = command;
         Self::from_world(origin, world, None)
     }
 
@@ -537,6 +548,7 @@ impl Session {
             &w.defs,
         )
         .with_stack(w.stack_entries())
+        .with_command_damage(&w.play.command.damage)
         .with_control(&w.play.control)
         .with_events(&w.events)
         .with_play_state(&w.play.pools, &w.play.lands, &w.play.rules)
@@ -803,6 +815,9 @@ fn is_basic_land(def: &CardDefinitionDSL) -> bool {
 }
 
 impl CardCatalog for Catalog<'_> {
+    fn definition(&self, id: &str) -> Option<&CardDefinitionDSL> {
+        self.0.get(id)
+    }
     fn card_facts(&self, card_def_id: &str) -> Option<CardFacts> {
         self.0.get(card_def_id).map(|def| CardFacts {
             support_status: def.support_status,

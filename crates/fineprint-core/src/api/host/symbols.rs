@@ -295,6 +295,11 @@ impl World {
             let power = self.object(id).and_then(|o| o.power).unwrap_or(0);
             mana.generic = mana.generic.saturating_sub(power.max(0) as u64);
         }
+        if matches!(req.kind, CastKind::Spell { .. })
+            && let ManaPart::Payable(mana) = &mut basis.mana
+        {
+            mana.generic = mana.generic.saturating_add(self.command_tax(req.object));
+        }
         let mut extra: Vec<_> = parts.collect();
         extra.extend(bases(
             self.extra_nodes(req, &prop.modes, &prop.costs),

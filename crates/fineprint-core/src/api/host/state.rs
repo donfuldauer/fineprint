@@ -121,7 +121,7 @@ impl World {
         Ok(())
     }
 
-    fn parts(&self, id: ObjectId) -> Vec<CardId> {
+    pub(super) fn parts(&self, id: ObjectId) -> Vec<CardId> {
         let Some(record) = self.zones.object(id) else {
             return vec![];
         };

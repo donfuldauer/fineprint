@@ -29,6 +29,8 @@ use fineprint_dsl::vocab::RulesVocabulary;
 
 mod action_native;
 mod combat;
+mod commander;
+pub(super) use commander::Command;
 mod layouts;
 mod loop_state;
 mod multiplayer;
@@ -692,6 +694,7 @@ impl HeartbeatHost for World {
                 self.play.involved.insert(player, step);
             }
         }
+        let returned = self.command_returns(choices)?;
         self.refresh_dungeons();
         self.refresh_chapters();
         let snap = self.clone();
@@ -770,6 +773,11 @@ impl HeartbeatHost for World {
                 choices,
             )
         };
+        let mut out = out;
+        if let Ok(result) = &mut out {
+            result.performed |= returned;
+            self.command_losses(result);
+        }
         self.sba_env.cannot_lose.clear();
         if out.is_ok() {
             use crate::designations::{DesignationChange, DesignationHost};

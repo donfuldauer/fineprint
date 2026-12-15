@@ -73,7 +73,7 @@ impl Rule {
     }
 }
 
-fn ask(
+pub(super) fn ask(
     c: &mut ChoiceContext<'_>,
     p: PlayerId,
     source: ObjectId,
@@ -328,6 +328,7 @@ impl World {
         let Some(object) = self.zones.object(id) else {
             return Ok(Some(request));
         };
+        let mut offered = false;
         let rules = self.rules_for(EventKind::ZoneChange);
         let mut used = BTreeSet::new();
         let mut declined = BTreeSet::new();
@@ -336,6 +337,10 @@ impl World {
             .get(id)
             .map_or(object.owner, |p| p.controller());
         loop {
+            if !offered {
+                request = self.command_redirect(choices, id, request)?;
+                offered = true;
+            }
             let event = GameEvent::ZoneChange {
                 object: id,
                 request,
@@ -415,6 +420,7 @@ impl World {
                 let to = crate::effects::zone_kind(*to)
                     .ok_or_else(|| failure("unsupported destination".into()))?;
                 if request.to != to {
+                    offered = false;
                     declined.clear();
                 }
                 request = MoveRequest::new(to);

@@ -167,6 +167,7 @@ pub fn entries(list: &[(&str, u32)]) -> Vec<DeckEntry> {
 
 pub fn deck(main: &[(&str, u32)], side: &[(&str, u32)]) -> DeckSubmission {
     DeckSubmission {
+        command_zone: Vec::new(),
         main: entries(main),
         sideboard: entries(side),
     }

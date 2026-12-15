@@ -1,0 +1,367 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+//! Physical leaders, command-zone casts, optional returns and damage (REQ-FMT-002).
+use super::*;
+use crate::choice::ChoicePayload;
+use crate::format::{DeckSubmission, FormatConfig, community};
+#[derive(Default, Debug, Clone)]
+pub(crate) struct Command {
+    pub(super) leaders: BTreeMap<CardId, PlayerId>,
+    pub(super) signatures: BTreeMap<CardId, String>,
+    pub(super) casts: BTreeMap<CardId, u64>,
+    pub(super) announcing: BTreeMap<ObjectId, CardId>,
+    pub(super) on_stack: BTreeMap<ObjectId, (ObjectId, CardId)>,
+    checked: BTreeMap<CardId, ObjectId>,
+    pub(crate) damage: BTreeMap<PlayerId, BTreeMap<CardId, i64>>,
+}
+impl Command {
+    pub(in crate::api) fn select(
+        &mut self,
+        p: PlayerId,
+        c: CardId,
+        d: &DeckSubmission,
+        id: &str,
+        f: &FormatConfig,
+    ) {
+        if community::active(f)
+            && let Some(pair) = d.command_zone.chunks_exact(2).find(|x| x[1] == id)
+        {
+            self.signatures.insert(c, pair[0].clone());
+        } else {
+            self.leaders.insert(c, p);
+        }
+    }
+    pub(super) fn encode(&self, out: &mut Vec<u8>) {
+        if self.leaders.is_empty() {
+            return;
+        }
+        out.extend_from_slice(b"command-zone");
+        self.leaders.encode_canonical(out);
+        self.signatures.encode_canonical(out);
+        self.casts.encode_canonical(out);
+        self.checked.encode_canonical(out);
+        self.damage.encode_canonical(out);
+    }
+}
+impl World {
+    pub(super) fn is_commander(&self, id: ObjectId) -> bool {
+        !self.play.command.leaders.is_empty()
+            && self
+                .parts(id)
+                .iter()
+                .any(|c| self.play.command.leaders.contains_key(c))
+    }
+    pub(super) fn can_cast_command(&self, id: ObjectId, p: PlayerId) -> bool {
+        let Some(o) = self.zones.object(id) else {
+            return false;
+        };
+        if o.owner != p || o.zone != ZoneId::Command {
+            return false;
+        }
+        let command = &self.play.command;
+        if command.leaders.get(&o.card) == Some(&p) {
+            return true;
+        }
+        let Some(key) = command.signatures.get(&o.card) else {
+            return false;
+        };
+        self.zones
+            .contents(ZoneId::Battlefield)
+            .into_iter()
+            .any(|obj| {
+                self.live_controller(obj) == Some(p)
+                    && self.parts(obj).into_iter().any(|c| {
+                        command.leaders.get(&c) == Some(&p)
+                            && self.defs.get(&c).is_some_and(|d| &d.card_def_id == key)
+                    })
+            })
+    }
+    pub(super) fn command_tax(&self, id: ObjectId) -> u64 {
+        let command = &self.play.command;
+        let card = command.announcing.get(&id).copied().or_else(|| {
+            self.zones
+                .object(id)
+                .filter(|o| o.zone == ZoneId::Command)
+                .map(|o| o.card)
+        });
+        let n = card
+            .and_then(|c| command.casts.get(&c))
+            .copied()
+            .unwrap_or_default();
+        n.saturating_mul(
+            self.format
+                .commander
+                .as_ref()
+                .map_or(0, |cfg| u64::from(cfg.tax_per_cast)),
+        )
+    }
+    fn choose_command(
+        choices: &mut ChoiceContext<'_>,
+        id: ObjectId,
+        p: PlayerId,
+    ) -> Result<bool, Interrupt> {
+        Ok(replacement::ask(
+            choices,
+            p,
+            id,
+            ChoicePayload::ChooseOptionalTrigger {
+                description: "Return this card to the command zone?".into(),
+            },
+            ChoiceResponse::No,
+        )? == ChoiceResponse::Yes)
+    }
+    pub(super) fn command_redirect(
+        &self,
+        c: &mut ChoiceContext<'_>,
+        id: ObjectId,
+        m: MoveRequest,
+    ) -> Result<MoveRequest, Interrupt> {
+        let Some(o) = self.zones.object(id) else {
+            return Ok(m);
+        };
+        if self.play.command.signatures.contains_key(&o.card) && m.to != ZoneKind::Stack {
+            return Ok(MoveRequest::new(ZoneKind::Command));
+        }
+        if self.parts(id).len() == 1
+            && self.is_commander(id)
+            && (matches!(m.to, ZoneKind::Hand | ZoneKind::Library)
+                || community::active(&self.format)
+                    && matches!(m.to, ZoneKind::Graveyard | ZoneKind::Exile))
+            && Self::choose_command(c, id, o.owner)?
+        {
+            return Ok(MoveRequest::new(ZoneKind::Command));
+        }
+        Ok(m)
+    }
+    pub(super) fn command_returns(&mut self, c: &mut ChoiceContext<'_>) -> Result<bool, Interrupt> {
+        if self.play.command.leaders.is_empty() {
+            return Ok(false);
+        }
+        let mut moved = false;
+        let mut order = self.game.turn_order().to_vec();
+        if let Some(i) = order
+            .iter()
+            .position(|p| Some(*p) == self.game.turn().active_player())
+        {
+            order.rotate_left(i)
+        }
+        for p in order {
+            if self.has_lost(p) {
+                continue;
+            }
+            for (card, owner) in self.play.command.leaders.clone() {
+                if owner != p {
+                    continue;
+                }
+                let Some(id) = self.zones.object_of_card(card) else {
+                    continue;
+                };
+                if self.play.command.checked.get(&card) == Some(&id) {
+                    continue;
+                }
+                let Some(o) = self.zones.object(id) else {
+                    continue;
+                };
+                if matches!(o.zone.kind(), ZoneKind::Graveyard | ZoneKind::Exile) {
+                    self.play.command.checked.insert(card, id);
+                    if Self::choose_command(c, id, owner)? {
+                        self.move_card(id, ZoneKind::Command, None, ZoneChangeCause::Other)?;
+                        moved = true;
+                    }
+                }
+            }
+        }
+        Ok(moved)
+    }
+    pub(super) fn command_losses(&mut self, out: &mut SbaOutcome) {
+        let Some(limit) = self
+            .format
+            .commander
+            .as_ref()
+            .filter(|s| s.enabled && s.damage_threshold != 0)
+            .map(|s| i64::from(s.damage_threshold))
+        else {
+            return;
+        };
+        for (&p, damage) in &self.play.command.damage {
+            if !self.has_lost(p)
+                && !self.sba_env.cannot_lose.contains(&p)
+                && damage.values().any(|&n| n >= limit)
+                && let Some(mut s) = self.game.player_mut(p)
+            {
+                s.set_designation(LOST_THE_GAME, crate::state::DesignationValue::Flag);
+                out.lost_players.push(p);
+                out.performed = true;
+            }
+        }
+        out.lost_players.sort_unstable();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::host_tests::{with_choices, world};
+    use super::*;
+    use crate::api::{
+        IRulesEngine, PlayerAction, RulesEngine,
+        test_support::{GREEN, P1, P2, RED, config, defs, mixed_deck, scripted},
+    };
+    use crate::choice::{ChoiceSession, Status};
+    use crate::format::{self, TimeoutPolicy};
+    use fineprint_dsl::card::ColorBitmask;
+
+    #[test]
+    fn req_fmt_002_005_command_cast() {
+        for mut f in [
+            format::commander(),
+            format::brawl(),
+            community::oathbreaker(),
+        ] {
+            let oath = community::active(&f);
+            let mut e = RulesEngine::new();
+            let mut cards = defs();
+            for c in &mut cards {
+                c.color_identity = ColorBitmask::NONE;
+            }
+            let face = &mut cards[0].faces[0];
+            face.supertypes = vec!["Legendary".into()];
+            face.mana_cost = Some(fineprint_dsl::mana::ManaCostDSL::parse("{0}").unwrap());
+            if oath {
+                face.card_types = vec!["Planeswalker".into()];
+                face.subtypes.clear();
+                face.power = None;
+                face.toughness = None;
+                face.loyalty = Some(3);
+                let sig = &mut cards[1].faces[0];
+                sig.card_types = vec!["Instant".into()];
+                sig.subtypes.clear();
+                sig.power = None;
+                sig.toughness = None;
+                sig.mana_cost = Some(fineprint_dsl::mana::ManaCostDSL::parse("{0}").unwrap());
+            }
+            let r =
+                e.register_card_definitions(cards.into_iter().map(|d| d.seal().unwrap()).collect());
+            assert!(r.rejected.is_empty(), "{r:?}");
+            let mut cfg = config(TimeoutPolicy::AutoPass);
+            f.deck.min_main = 5;
+            f.deck.max_main = Some(5);
+            f.starting_hand_size = 1;
+            cfg.starting_player = Some(P1);
+            cfg.format = f;
+            let mut deck = mixed_deck();
+            assert!(!e.validate_deck(&deck, &cfg.format).valid);
+            deck.command_zone = vec![GREEN.into()];
+            if oath {
+                deck.command_zone.push(RED.into());
+            }
+            let result = e.validate_deck(&deck, &cfg.format);
+            assert!(result.valid, "{result:?}");
+            cfg.decks = vec![deck; 2];
+            let mut session = e.create_match(cfg, 7).unwrap();
+            let mut casts = 0;
+            for _ in 0..48 {
+                let Some(req) = e.get_pending_choice(session).unwrap() else {
+                    break;
+                };
+                let mut action = scripted(&e, session).unwrap().1;
+                if req.chooser == P1
+                    && let ChoicePayload::PriorityAction { actions, .. } = &req.payload
+                {
+                    let offers: Vec<_> = actions
+                        .iter()
+                        .filter(|a| matches!(a, ChoiceResponse::InitiateCast { .. }))
+                        .collect();
+                    if let Some(a) = offers.first() {
+                        assert_eq!(offers.len(), 1);
+                        let saved = e.serialize_state(session).unwrap();
+                        session = e.deserialize_state(&saved).unwrap();
+                        assert_eq!(e.get_pending_choice(session).unwrap().unwrap(), req);
+                        action = PlayerAction::Respond {
+                            request_id: req.request_id,
+                            response: (*a).clone(),
+                        };
+                        casts += 1;
+                    }
+                }
+                e.submit_action(session, req.chooser, action).unwrap();
+                if casts == if oath { 2 } else { 1 } {
+                    break;
+                }
+            }
+            assert_eq!(casts, if oath { 2 } else { 1 });
+        }
+    }
+
+    #[test]
+    fn req_fmt_002_003_command_damage() {
+        let (mut w, id) = world(2, 0);
+        let card = w.zones.object(id).unwrap().card;
+        w.format = Arc::new(format::commander());
+        w.play.command.leaders.insert(card, P1);
+        w.game.player_mut(P2).unwrap().set_life(40);
+        with_choices(w, |w, c| {
+            for combat in [false, true] {
+                let old = w.clone();
+                w.execute_one(GameEvent::Damage {
+                    source: Some(id),
+                    source_controller: Some(P1),
+                    target: crate::events::DamageTarget::Player(P2),
+                    amount: if combat { 21 } else { 1 },
+                    combat,
+                })
+                .unwrap();
+                w.apply_damaged_counters(&old).unwrap();
+                assert_eq!(w.play.command.damage.contains_key(&P2), combat);
+            }
+            assert_eq!(w.play.command.damage[&P2][&card], 21);
+            let result = w.sba_pass(c).unwrap();
+            assert!(result.lost_players.contains(&P2));
+        });
+    }
+
+    #[test]
+    fn req_fmt_002_command_returns() {
+        for kind in [
+            ZoneKind::Graveyard,
+            ZoneKind::Exile,
+            ZoneKind::Hand,
+            ZoneKind::Library,
+        ] {
+            let (mut w, id) = world(2, 0);
+            let card = w.zones.object(id).unwrap().card;
+            w.format = Arc::new(format::commander());
+            w.play.command.leaders.insert(card, P1);
+            for answer in [ChoiceResponse::Yes, ChoiceResponse::No] {
+                let session = ChoiceSession::replay(
+                    w.clone(),
+                    |w: &mut World, c: &mut ChoiceContext<'_>| {
+                        let request = w.command_redirect(c, id, MoveRequest::new(kind))?;
+                        let new = w.move_card(id, request.to, None, ZoneChangeCause::Other)?;
+                        if matches!(kind, ZoneKind::Graveyard | ZoneKind::Exile) {
+                            assert_ne!(new, id);
+                            w.command_returns(c)?;
+                            assert!(!w.command_returns(c)?);
+                        }
+                        Ok::<_, Interrupt>(())
+                    },
+                    std::slice::from_ref(&answer),
+                )
+                .unwrap();
+                let Status::Done { state, .. } = session.status() else {
+                    panic!("extra choice")
+                };
+                let new = state.zones.object_of_card(card).unwrap();
+                assert!(state.is_commander(new));
+                assert_eq!(
+                    state.zones.object(new).unwrap().zone.kind(),
+                    if answer == ChoiceResponse::Yes {
+                        ZoneKind::Command
+                    } else {
+                        kind
+                    }
+                );
+            }
+        }
+    }
+}

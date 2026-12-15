@@ -174,6 +174,7 @@ pub const HAND_SIZE: u32 = 3;
 
 pub fn deck(list: &[(&str, u32)]) -> DeckSubmission {
     DeckSubmission {
+        command_zone: Vec::new(),
         main: list
             .iter()
             .map(|(id, n)| DeckEntry {

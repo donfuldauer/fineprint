@@ -135,6 +135,7 @@ impl std::error::Error for ViewError {}
 #[derive(Clone)]
 pub struct ViewSource<'a> {
     stack: &'a [crate::resolve::StackEntry],
+    command_damage: Option<&'a BTreeMap<PlayerId, BTreeMap<CardId, i64>>>,
     control: Option<&'a crate::turn::PlayerControl>,
     game: &'a GameState,
     zones: &'a Zones,
@@ -192,6 +193,7 @@ impl<'a> ViewSource<'a> {
             defs,
             events: None,
             stack: &[],
+            command_damage: None,
             control: None,
             play: None,
             back_faces: None,
@@ -229,6 +231,13 @@ impl<'a> ViewSource<'a> {
         self
     }
 
+    pub(crate) fn with_command_damage(
+        mut self,
+        d: &'a BTreeMap<PlayerId, BTreeMap<CardId, i64>>,
+    ) -> Self {
+        self.command_damage = Some(d);
+        self
+    }
     /// The host's mana pools, land plays this turn, and evaluated rule modifiers.
     /// In a tracked game an absent player entry denotes an empty pool or zero plays.
     #[must_use]

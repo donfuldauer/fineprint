@@ -341,7 +341,11 @@ pub(crate) fn run_from_cursor<H: GameStartHost + ?Sized>(
     while !deciding.is_empty() {
         while let Some(&p) = deciding.first() {
             let taken_p = taken.get(&p).copied().unwrap_or(0);
-            let c = mulligan_to_bottom(taken_p, player_count, free_first);
+            let c = if host.format().format_id == "brawl" {
+                taken_p.saturating_sub(1)
+            } else {
+                mulligan_to_bottom(taken_p, player_count, free_first)
+            };
             let size = u64::from(host.starting_hand_size(p));
             let hand = host.hand(p);
             let hand_len = u64::try_from(hand.len()).unwrap_or(u64::MAX);

@@ -1014,6 +1014,11 @@ impl PayState for World {
         Ok(after)
     }
     fn record_cast(&mut self, p: PlayerId, id: ObjectId, h: SpellHistory) {
+        if let Some((old, card)) = self.play.command.on_stack.remove(&id) {
+            self.play.command.announcing.remove(&old);
+            let n = self.play.command.casts.entry(card).or_default();
+            *n = n.saturating_add(1);
+        }
         // Only fixed vocabulary crosses the boundary. History also contains
         // host-defined labels and payment method names.
         let cost_kinds = h

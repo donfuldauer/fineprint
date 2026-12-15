@@ -10,6 +10,9 @@
 //! carried here and never hardcoded. Ban lists and card facts are supplied by the caller
 //! through [`BanListSource`] and [`CardCatalog`]; no card data lives in this crate.
 
+mod commander;
+pub mod community;
+pub use commander::{brawl, commander};
 mod banlist;
 mod config;
 mod presets;

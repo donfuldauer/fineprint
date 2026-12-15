@@ -1661,6 +1661,7 @@ pub fn tiny_format(policy: TimeoutPolicy) -> FormatConfig {
 
 pub fn deck(list: &[(String, u32)]) -> DeckSubmission {
     DeckSubmission {
+        command_zone: Vec::new(),
         main: list
             .iter()
             .map(|(id, n)| DeckEntry {
