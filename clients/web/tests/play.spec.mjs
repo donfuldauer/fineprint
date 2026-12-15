@@ -508,6 +508,8 @@ test("REQ-NET-003 REQ-API-002 · auto-pass belongs to one private seat", async (
   await expect(option).not.toBeChecked();
   await page.getByRole("button", { name: "Keep hand" }).click();
   // Player 1's empty upkeep priority passes privately. Player 2 must still act.
+  await expect(page.locator(".handoff h2")).toHaveText("Pass to Player 2");
+  expect(await openSeat(page)).toBe("PLAYER_2");
   await expect(page.getByRole("button", { name: "Pass priority" })).toBeVisible();
   await expect(page.locator(".hand")).toHaveAttribute("data-hand", "PLAYER_2");
   await expect(option).not.toBeChecked();
