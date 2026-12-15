@@ -1489,3 +1489,39 @@ identify that card. REQ-OBJ-002 and REQ-CORE-004 apply.
 
 Consumers affected: strict clients reading Conspiracy views should accept
 the optional field. No new response variants or action schema changes.
+
+## CR-073 — Keyword activation variants and contributor bindings (#329, #322)
+
+REQ-DSL-014, REQ-EVENT-002. Additive vocabulary within the existing
+keyword, rule and event maps. No new fields on the enclosing DSL nodes,
+choice or replay messages. CR-045 covers standalone typed cost forms.
+
+* Extend the NINJUTSU keyword macro with optional boolean parameter
+  `commander`. Absent or false keeps the hand-only expansion. True extends
+  the generated activated ability's `functionsIn` to HAND and COMMAND and
+  permits the source reveal from either zone (CR 702.49a–d). The permission
+  is for activation alone. Existing keyword registries reject the unknown
+  parameter, so omit it for ordinary instances. Reject nonboolean values.
+* For PAYMENT_METHOD rules use `method` CREW or SADDLE and `action`
+  FORBID or SUBSTITUTE. SUBSTITUTE requires `characteristic` TOUGHNESS.
+  The optional `creatures` object selector limits the contributors affected
+  within the rule's player scope. FORBID wins. Absent applicable rules,
+  use current signed power (CR 107.1b, 702.122a–d, 702.171a,c).
+  These conventions require a supporting runtime. Older engines that
+  treat rule maps as opaque must not be sent definitions relying on them.
+* Existing ACTIVATED and RESOLVED events for these abilities carry
+  `keyword` (CREW or SADDLE), `contributors` (the object ids tapped for
+  that activation in ascending order) and `totalPower` (the signed sum
+  used to pay). Subject is the ability source. Countering the activation
+  leaves payment intact and emits no RESOLVED event. No new event kind.
+
+Consumers are the macro registry, activation menu and cost payment,
+trigger matching and binding, resolver and support tooling. Existing
+definitions need no migration. Exercise both zones and variant rejection,
+insufficient and substituted totals, two independent activations and a
+countered activation with synthetic fixtures.
+
+SRS §8.2 citation correction for the next edit. CR 400.7j concerns finding
+an object moved to a public zone. Tapping does not move a creature.
+Use CR 702.122b–e and 702.171c for contributors per activation, CR 608.2h
+for current or last known information and CR 608.2i for historical queries.
