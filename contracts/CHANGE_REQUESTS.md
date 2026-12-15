@@ -908,3 +908,18 @@ component identities to clients.
 
 Why: merging two objects currently loses the lower component's orientation.
 Consumers: merge, layer evaluation, state hashing, player view, scenario host.
+
+## CR-038 — Combat declarations and grouped trigger bindings (#115, #317, #318)
+
+Requested by FP-113 and FP-185/186. Additive for callers except exhaustive event-field matches.
+
+* After attack selection, use SELECT_OBJECTS_FROM_ZONE for each optional band before
+  paying attack costs. Empty selection finishes. Add a default BlockState hook returning
+  the attacked band for a blocked attacker (by default just that attacker). Expand only
+  after legal declaration and costs. Encode announced bands in combat state when present.
+* Add EventField::Objects for ONE_OR_MORE object bindings. A single-object match in
+  ordinary mode retains EventField::Object. Track the first transition to blocked in
+  each combat separately from subsequent blocker pairs.
+
+Consumers are the live host, combat solver, trigger interpreter, scenario runner and replay.
+Existing client answer schemas and no-band match formats are unchanged.
