@@ -180,8 +180,8 @@ impl World {
     }
 
     pub(super) fn reveal_mana(&self, id: ObjectId, name: &str) -> Option<i64> {
-        let [fineprint_dsl::effect::Instruction::NativeEffect(n)] =
-            self.activation(id, name)?.effect.as_slice()
+        let ability = self.activation(id, name)?;
+        let [fineprint_dsl::effect::Instruction::NativeEffect(n)] = ability.effect.as_slice()
         else {
             return None;
         };
@@ -353,7 +353,7 @@ impl ActivateState for World {
         if let CastKind::Ability { ability_id } = &req.kind
             && let Some(a) = self.activation(id, ability_id)
         {
-            return self.facts(req.caster, id, a);
+            return self.facts(req.caster, id, &a);
         }
         ActivationFacts {
             controller: req.caster,

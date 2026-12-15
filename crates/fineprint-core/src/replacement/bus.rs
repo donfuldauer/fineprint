@@ -920,6 +920,11 @@ impl Bus<'_, '_, '_> {
                 None => true,
             })
             .filter(|e| self.matches(&e.matcher, event))
+            .filter(|e| {
+                self.registry.damage_sources.get(&e.id).is_none_or(|allowed|
+                matches!(event,GameEvent::Damage{source:Some(s),..} if allowed.contains(s))
+            )
+            })
             .collect()
     }
 

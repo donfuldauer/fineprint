@@ -20,6 +20,8 @@ pub(super) struct Hooks {
     current: Option<EvalContext>,
     pub(super) token_id: Option<String>,
     shields: Vec<(EffectId, ExpiryHook)>,
+    pub(super) continuous: Vec<(EffectId, ExpiryHook)>,
+    pub(super) rules: Vec<(crate::layers::RuleEffect, ExpiryHook)>,
     returns: Vec<(ExileReturn, ExpiryHook)>,
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
 }
@@ -36,6 +38,7 @@ pub(super) fn supported(i: &Instruction) -> bool {
         Draw { .. }
             | Attach { .. }
             | Goad { .. }
+            | CreateContinuousEffect { .. }
             | CreateToken { .. }
             | Mill { .. }
             | Discard { .. }
@@ -172,6 +175,11 @@ impl World {
                 self.play.hooks.token_id = None;
                 result?;
             }
+            CreateContinuousEffect {
+                effects, duration, ..
+            } => {
+                self.resolved_parts(ctx, effects, duration)?;
+            }
             Goad { objects } => {
                 // CR 701.15: each goader is independent and repetition is redundant.
                 for id in interp::select_objects(self, ctx, objects)
@@ -286,15 +294,64 @@ impl World {
         };
         let s = &source.characteristics;
         let types = &dest.characteristics.card_types;
+        if !self.attachment_rules_allow(id, host) {
+            return false;
+        }
         if s.card_types.contains("Creature") || s.card_types.contains("Battle") {
             return false;
         }
         if s.subtypes.contains("Aura") {
             return types.contains("Creature") && self.sba_env.aura_can_enchant(id, host);
         }
-        ((s.subtypes.contains("Equipment") && types.contains("Creature"))
+        let equip_walker = types.contains("Planeswalker")
+            && self.play.hooks.current.as_ref().is_some_and(|ctx| {
+                ctx.source == Some(id)
+                    && ctx.chosen.contains_key("equipPlaneswalker")
+                    && dest.controller == Some(ctx.controller)
+            });
+        ((s.subtypes.contains("Equipment") && (types.contains("Creature") || equip_walker))
             || (s.subtypes.contains("Fortification") && types.contains("Land")))
             && self.sba_env.equipment_can_attach(id, host)
+    }
+
+    // CR 702.5c, 702.16c-d. Re-evaluate each restriction on attachment
+    // and again before the ordinary type-based attachment checks in SBAs.
+    pub(super) fn attachment_rules_allow(&self, id: ObjectId, host: AttachTarget) -> bool {
+        let Ok(rules) = self.live_rules() else {
+            return false;
+        };
+        rules
+            .entries(fineprint_dsl::ability::RuleKind::SbaRule)
+            .iter()
+            .all(|r| {
+                let params = &r.modification.params;
+                match params.get("rule").and_then(serde_json::Value::as_str) {
+                    Some("PROTECTION") => {
+                        let AttachTarget::Permanent(target) = host else {
+                            return true;
+                        };
+                        !self.combat_selects(r, "host", target)
+                            || params.contains_key("attachments")
+                                && !self.combat_selects(r, "attachments", id)
+                    }
+                    Some("ENCHANT") if self.combat_selects(r, "attachment", id) => match host {
+                        AttachTarget::Permanent(target) => self.combat_selects(r, "object", target),
+                        AttachTarget::Player(player) => params.get("player").is_some_and(|v| {
+                            v.as_bool() == Some(true)
+                                || serde_json::from_value(v.clone()).is_ok_and(|s| {
+                                    crate::layers::PostLayerEnvironment::matches_player(
+                                        self,
+                                        &s,
+                                        r.controller,
+                                        r.source,
+                                        player,
+                                    )
+                                })
+                        }),
+                    },
+                    _ => true,
+                }
+            })
     }
 
     fn hook(&self, d: &DurationAST) -> Result<ExpiryHook, ChoiceError> {
@@ -315,6 +372,15 @@ impl World {
             }
         }
         let expired = |h: &ExpiryHook| effects::hook_expires(h, &event);
+        self.play.hooks.rules.retain(|(_, hook)| !expired(hook));
+        self.play.hooks.continuous.retain(|(id, hook)| {
+            if expired(hook) {
+                self.game.remove_effect(*id);
+                false
+            } else {
+                true
+            }
+        });
         self.play.hooks.grants.retain(|(_, h)| !expired(h));
         self.play.hooks.shields.retain(|(id, h)| {
             if expired(h) {
@@ -400,12 +466,16 @@ impl EffectHost for World {
         let batch = self.apply_live_replacements(choices, batch)?;
         let before = self.clone();
         let mut registry = self.replacements.clone();
+        let protection = self.protection_effects(&batch, &mut registry)?;
         let report = self
             .with_context(|ctx| process_batch(ctx, &mut registry, &batch, false, choices))
             .map_err(|e| match e {
                 BusInterrupt::Pending(r) => Interrupt::Pending(r),
                 BusInterrupt::Error(e) => failure(format!("replacement: {e}")),
             })?;
+        for id in protection {
+            registry.remove(id);
+        }
         self.replacements = registry;
         self.apply_damaged_counters(&before)?;
         self.observe_batches(&before)?;

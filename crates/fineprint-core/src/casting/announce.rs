@@ -635,7 +635,7 @@ fn filter_admits<S: CastState>(
 /// Whether `target` is a legal target for this cast as far as the `TARGETING_RULE` entries say
 /// (CR 101.2, 702.11e): no applicable `PROHIBIT` entry remains after `IGNORE_HEXPROOF`
 /// permissions suppress the hexproof ones. The result is independent of entry order.
-fn targeting_allows<S: CastState>(
+pub(crate) fn targeting_allows<S: CastState>(
     state: &S,
     req: &CastRequest,
     stack_object: ObjectId,

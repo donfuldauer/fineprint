@@ -661,6 +661,8 @@ impl ReplacementEffect {
 /// effect ascending, including the remaining shield).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReplacementRegistry {
+    // Transient filter for effects installed on a single proposed damage batch.
+    pub(crate) damage_sources: BTreeMap<EffectId, std::collections::BTreeSet<ObjectId>>,
     effects: BTreeMap<EffectId, ReplacementEffect>,
 }
 
@@ -691,6 +693,7 @@ impl ReplacementRegistry {
 
     /// Removes and returns the effect `id`, if registered.
     pub fn remove(&mut self, id: EffectId) -> Option<ReplacementEffect> {
+        self.damage_sources.remove(&id);
         self.effects.remove(&id)
     }
 

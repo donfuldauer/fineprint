@@ -387,6 +387,16 @@ pub fn detect_with_pre_event_memory(
                 }
                 // CR 603.2c: EACH triggers per occurrence; ONE_OR_MORE once per batch.
                 if er.matcher.batch == Some(DslEventBatch::OneOrMore) {
+                    // CR 509.3c: a new blocker on an already blocked attacker
+                    // is still a pair occurrence, but no new transition.
+                    if er.matcher.kind == fineprint_dsl::ability::EventKind::BecomesBlocked
+                        && matches!(
+                            event.fields.get("alreadyBlocked"),
+                            Some(EventField::Value(FilterValue::Bool(true)))
+                        )
+                    {
+                        continue;
+                    }
                     let key = (er.reg.source, er.reg.ability.base.ability_id.as_str());
                     if let Some(&c) = grouped.get(&key) {
                         let indices = &mut candidates[c].indices;
@@ -431,7 +441,28 @@ pub fn detect_with_pre_event_memory(
         let reg = cand.reg.reg;
         let ability = &reg.ability;
         let ability_id = &ability.base.ability_id;
-        let binds = bindings(cand.reg.matcher, &events[cand.indices[0]], cand.view);
+        let mut binds = bindings(cand.reg.matcher, &events[cand.indices[0]], cand.view);
+        // CR 603.2c: one triggering with every matched object in batch order.
+        if cand.indices.len() > 1 && !binds.is_empty() {
+            let mut lists: BTreeMap<String, Vec<ObjectId>> = BTreeMap::new();
+            for &index in &cand.indices {
+                for (name, value) in bindings(cand.reg.matcher, &events[index], cand.view) {
+                    // The reserved subject is scalar and retains the first match's
+                    // pre/post-event identity. Collect the named occurrence fields.
+                    if cand.reg.matcher.bind.as_ref().and_then(|b| b.get("object")) == Some(&name) {
+                        continue;
+                    }
+                    if let EventField::Object(id) = value {
+                        lists.entry(name).or_default().push(id);
+                    }
+                }
+            }
+            for (name, objects) in lists {
+                if objects.len() > 1 {
+                    binds.insert(name, EventField::Objects(objects));
+                }
+            }
+        }
         // CR 603.4: the intervening "if" condition is checked when the event occurs.
         if let Some(pred) = &ability.intervening_if
             && !env.condition_holds(cand.view, reg, pred, &binds)

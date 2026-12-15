@@ -16982,3 +16982,19 @@ back, so nobody observes an intermediate arrangement.
 **Alternatives.** Asking the SBA planner before replacements would include prevented
 departures and miss newly redirected arrivals. Running a second preflight would duplicate
 the work of the batch executor.
+
+## FP-068 follow-up (#315) — Evergreen keyword consumers
+
+**Decision** — Pass B binds each protected object and expands a protection player selector to concrete source player IDs. Cast and resolution checks share the targeting filter. Quality selectors run against the spell or ability source. The attachment checks apply the enchant and protection restrictions at attachment and on each SBA pass. Equip planeswalker uses the generated activation's identity to grant an attachment-only exception. Ordinary Equipment rules apply again on the next SBA pass. Keyword prevention is a per-batch replacement effect with an explicit damage-source set.
+
+**Rationale** — A player selector can name multiple players and changes as controllers change. A resolved permanent grant of creature status for equip would incorrectly survive the attaching action. The replacement bus must arbitrate prevention alongside other effects. Printed haste and trample still use keyword facts where required by existing hosts. Haste-as-though rules and banding assignment rules use post-layer selectors.
+
+**Alternatives** — Hardcoded checks of a printed keyword miss layered changes and cannot distinguish protection qualities. Preventing damage outside the bus loses replacement ordering.
+
+## FP-185 and FP-186 (#317, #318) — Bands and live combat
+
+**Decision** — Announce an optional band with the existing object-selection choice after validating attackers and before paying costs. Keep declared membership for combat, intersect it with attackers still in combat and expand blocking assignments after declaration costs. Bind every matching named object field in a grouped event, retaining the existing scalar subject and player identities. Freeze resolved rule targets while the target slots are available. The combat damage procedure assigns forced single-recipient damage before requesting divisions and includes the controller as excess recipient of unblocked trample over planeswalkers.
+
+**Rationale** — A band does not increase a blocker's declared capacity. Damage from another simultaneous attacker counts toward lethal even when that attacker has a larger object ID. Grouped blocker events must preserve the list that a resolving trigger counts.
+
+**Alternatives** — Adding band IDs to every attack reply changes ordinary replay bytes. Rebuilding bands from current keywords loses announcements when abilities change.
