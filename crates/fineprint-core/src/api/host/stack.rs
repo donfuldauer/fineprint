@@ -82,46 +82,38 @@ impl CopyState for World {
             }
         }
     }
+    fn division_slots(&self, id: ObjectId) -> Vec<usize> {
+        let Some(slots) = self.play.slots.get(&id) else {
+            return Vec::new();
+        };
+        self.play
+            .stack
+            .iter()
+            .find(|e| e.id == id)
+            .into_iter()
+            .flat_map(|e| &e.instructions)
+            .filter_map(|i| super::resolve::divided_slot(i, slots))
+            .collect()
+    }
     fn retarget(&mut self, id: ObjectId, targets: &[Vec<ChoiceTarget>]) {
+        let mut slots = self.division_slots(id);
         if let Some(p) = self.play.proposals.get_mut(&id) {
             if let Some(d) = &mut p.division {
-                // CR 115.7f. Shares belong to positions in the divided slot.
-                let divided = self
-                    .play
-                    .stack
-                    .iter()
-                    .find(|e| e.id == id)
-                    .and_then(|e| {
-                        e.instructions.iter().find_map(|i| {
-                            let Instruction::DealDamage {
-                                divided: Some(true),
-                                recipients:
-                                    fineprint_dsl::ability::EventSubject::Object(
-                                        ObjectSelectorAST::Ref(
-                                            fineprint_dsl::expr::ReferenceAST::Target { slot },
-                                        ),
-                                    ),
-                                ..
-                            } = i
-                            else {
-                                return None;
-                            };
-                            self.play
-                                .slots
-                                .get(&id)?
-                                .iter()
-                                .position(|s| s.slot == *slot)
-                        })
-                    })
-                    .or_else(|| {
+                // CR 115.7f. Shares belong to positions within each divided occurrence.
+                if slots.is_empty() {
+                    slots.extend(
                         p.targets
                             .iter()
-                            .position(|ts| ts.iter().eq(d.iter().map(|(t, _)| t)))
-                    });
-                if let Some(chosen) = divided.and_then(|index| targets.get(index)) {
-                    for ((recipient, _), t) in d.iter_mut().zip(chosen) {
-                        *recipient = *t;
-                    }
+                            .position(|ts| ts.iter().eq(d.iter().map(|(t, _)| t))),
+                    );
+                }
+                for ((recipient, _), t) in d.iter_mut().zip(
+                    slots
+                        .into_iter()
+                        .filter_map(|slot| targets.get(slot))
+                        .flatten(),
+                ) {
+                    *recipient = *t;
                 }
             }
             p.targets = targets.to_vec();

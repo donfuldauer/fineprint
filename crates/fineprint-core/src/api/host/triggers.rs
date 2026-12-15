@@ -1040,14 +1040,15 @@ impl World {
             let mut ctx = EvalContext::new(t.controller);
             ctx.source = t.source;
             bind_fields(&mut ctx, &t.bindings);
-            if let Some((index, total)) = script.division(self, &ctx)
-                && let Some(targets) = s.targets.get(index)
-                && !targets.is_empty()
-            {
+            let mut division = Vec::new();
+            for (index, total) in script.divisions(self, &ctx) {
+                let Some(targets) = s.targets.get(index).filter(|ts| !ts.is_empty()) else {
+                    continue;
+                };
                 if total < targets.len() as u64 {
                     return Err(failure("division needs one per recipient".into()));
                 }
-                let division = crate::effects::choose_division(
+                division.extend(crate::effects::choose_division(
                     self,
                     choices,
                     &ctx,
@@ -1055,7 +1056,9 @@ impl World {
                     t.controller,
                     total,
                     targets,
-                )?;
+                )?);
+            }
+            if !division.is_empty() {
                 self.play.proposals.insert(
                     id,
                     crate::casting::Proposal {

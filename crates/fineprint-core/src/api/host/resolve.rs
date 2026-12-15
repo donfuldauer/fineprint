@@ -42,6 +42,21 @@ pub(super) struct Script {
     pub(super) effect: Vec<Instruction>,
 }
 
+pub(super) fn divided_slot(i: &Instruction, slots: &[TargetSlotAST]) -> Option<usize> {
+    let Instruction::DealDamage {
+        recipients:
+            fineprint_dsl::ability::EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Target {
+                slot,
+            })),
+        divided: Some(true),
+        ..
+    } = i
+    else {
+        return None;
+    };
+    slots.iter().position(|s| s.slot == *slot)
+}
+
 impl Script {
     pub(super) fn select(mut self, indices: &[u32]) -> Self {
         if let Some(set) = self.modes.take() {
@@ -56,24 +71,21 @@ impl Script {
     }
     // CR 601.2d, 603.3d. Only a division among targets is announced.
     // Nontargeted recipient choices are made during resolution.
-    pub(super) fn division(&self, world: &World, ctx: &EvalContext) -> Option<(usize, u64)> {
-        self.effect.iter().find_map(|i| {
-            let Instruction::DealDamage {
-                recipients:
-                    fineprint_dsl::ability::EventSubject::Object(ObjectSelectorAST::Ref(
-                        ReferenceAST::Target { slot },
-                    )),
-                divided: Some(true),
-                amount,
-                ..
-            } = i
-            else {
-                return None;
-            };
-            let index = self.slots.iter().position(|s| s.slot == *slot)?;
-            let n = interp::eval_value(world, ctx, amount).ok()?;
-            Some((index, u64::try_from(n).unwrap_or_default()))
-        })
+    pub(super) fn divisions(&self, world: &World, ctx: &EvalContext) -> Vec<(usize, u64)> {
+        self.effect
+            .iter()
+            .filter_map(|i| {
+                let index = divided_slot(i, &self.slots)?;
+                let Instruction::DealDamage { amount, .. } = i else {
+                    return None;
+                };
+                let n = interp::eval_value(world, ctx, amount)
+                    .ok()
+                    .and_then(|n| u64::try_from(n).ok())
+                    .unwrap_or_default();
+                Some((index, n))
+            })
+            .collect()
     }
     fn supported(&self) -> bool {
         self.effect
@@ -826,21 +838,22 @@ impl CastState for World {
             .collect()
     }
     fn division_total(&self, req: &CastRequest, proposal: &Proposal) -> Option<u64> {
-        // CR 601.2d. Count X and the modes actually announced.
-        let mut ctx = context(req.caster, req.object);
-        ctx.x = proposal.costs.x.and_then(|x| i64::try_from(x).ok());
-        self.script(req)
-            .select(&proposal.modes)
-            .division(self, &ctx)
-            .map(|(_, n)| n)
+        self.division_groups(req, proposal).first().map(|(_, n)| *n)
     }
     fn division_slot(&self, req: &CastRequest, proposal: &Proposal) -> Option<usize> {
+        self.division_groups(req, proposal)
+            .first()
+            .and_then(|(slot, _)| *slot)
+    }
+    fn division_groups(&self, req: &CastRequest, proposal: &Proposal) -> Vec<(Option<usize>, u64)> {
         let mut ctx = context(req.caster, req.object);
         ctx.x = proposal.costs.x.and_then(|x| i64::try_from(x).ok());
         self.script(req)
             .select(&proposal.modes)
-            .division(self, &ctx)
-            .map(|(idx, _)| idx)
+            .divisions(self, &ctx)
+            .into_iter()
+            .map(|(slot, n)| (Some(slot), n))
+            .collect()
     }
     fn put_on_stack(&mut self, req: &CastRequest) -> ObjectId {
         self.create_entry(req).unwrap_or_else(|e| {
@@ -1045,18 +1058,28 @@ impl ResolveState for World {
             divided: Some(true),
             ..
         } = &e.instructions[index]
-            && let Some(shares) = self
-                .play
-                .proposals
-                .get(&e.id)
-                .and_then(|p| p.division.clone())
+            && let Some(proposal) = self.play.proposals.get(&e.id)
+            && let Some(shares) = &proposal.division
+            && let Some(slots) = self.play.slots.get(&e.id)
         {
-            let legal = shares.into_iter().filter(|(target, _)| {
-                check
-                    .legal
-                    .iter()
-                    .any(|r| r.slot == *slot && r.target == *target)
-            });
+            let size = |i: &Instruction| {
+                divided_slot(i, slots)
+                    .and_then(|idx| proposal.targets.get(idx))
+                    .map_or(0, Vec::len)
+            };
+            let start: usize = e.instructions[..index].iter().map(size).sum();
+            let legal = shares
+                .iter()
+                .skip(start)
+                .take(size(&e.instructions[index]))
+                .copied()
+                .filter(|(target, _)| {
+                    check
+                        .legal
+                        .iter()
+                        .any(|r| r.slot == *slot && r.target == *target)
+                })
+                .collect::<Vec<_>>();
             return crate::effects::announced_damage(self, choices, &ctx, source, legal);
         }
         // CR 702.21a. The trigger refers to its original spell or ability.

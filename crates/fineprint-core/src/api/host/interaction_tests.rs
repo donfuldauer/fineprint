@@ -927,6 +927,66 @@ fn req_api_002_announced_damage_is_not_redistributed() {
     });
 }
 
+/// REQ-API-002, REQ-DSL-010. CR 601.2d, 608.2b.
+/// Losing a recipient never reallocates its share or asks for a second split.
+#[test]
+fn req_api_002_overlapping_divisions_keep_independent_shares() {
+    use crate::casting::{CastKind, CastRequest, CastState, Proposal};
+    use crate::choice::ChoiceTarget;
+    let (mut w, first) = world(3, 1);
+    own_turn(&mut w);
+    let object = GameStartHost::hand(&w, P1)[0];
+    let face = face_mut(&mut w, object);
+    face.card_types = vec!["Instant".into()];
+    face.abilities.push(serde_json::from_value(json!({
+        "kind":"SPELL","abilityId":"divide","targets":[{"slot":0,"min":1,"max":2,"selector":{"zones":["BATTLEFIELD"]}},{"slot":1,"min":1,"max":1,"selector":{"zones":["BATTLEFIELD"]}}],
+        "effect":[{"op":"DEAL_DAMAGE","source":{"ref":"SELF"},"recipients":{"ref":"TARGET","slot":0},"divided":true,"amount":{"LITERAL":3}},{"op":"DEAL_DAMAGE","source":{"ref":"SELF"},"recipients":{"ref":"TARGET","slot":1},"divided":true,"amount":{"LITERAL":4}}]
+    })).unwrap());
+    with_choices(w, |w, c| {
+        w.instruction(
+            c,
+            &environment::context(P1, first),
+            &Instruction::CreatePredefinedToken {
+                kind: "d".into(),
+                count: None,
+            },
+        )
+        .unwrap();
+        let second = w
+            .permanents
+            .ids()
+            .into_iter()
+            .find(|&t| t != first)
+            .unwrap();
+        let req = CastRequest {
+            caster: P1,
+            object,
+            kind: CastKind::Spell {
+                face_index: 0,
+                cast_mode: "NORMAL".into(),
+            },
+        };
+        let targets = [first, second].map(ChoiceTarget::Object);
+        let proposal = Proposal {
+            targets: vec![targets.to_vec(), vec![targets[0]]],
+            division: Some(vec![(targets[0], 1), (targets[1], 2), (targets[0], 4)]),
+            ..Default::default()
+        };
+        assert!(w.spell_supported(P1, object, w.face(object).unwrap()));
+        assert_eq!(
+            w.division_groups(&req, &proposal),
+            vec![(Some(0), 3), (Some(1), 4)]
+        );
+        let id = w.put_on_stack(&req);
+        w.finish_entry(&req, id, &proposal).unwrap();
+        w.permanents.set_phased_out(second, true).unwrap();
+        w.resolve_top(c).unwrap();
+        assert_eq!(w.events.markers().damage(first), 5);
+        assert_eq!(w.events.markers().damage(second), 0);
+        assert!(w.stack_is_empty());
+    });
+}
+
 /// REQ-API-002, REQ-DSL-010. CR 118.12a, 701.6a. Both payment
 /// choices are real even with a payable nonmana cost.
 #[test]

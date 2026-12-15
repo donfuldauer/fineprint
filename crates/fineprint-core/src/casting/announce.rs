@@ -204,6 +204,14 @@ pub trait CastState: Transactional {
         None
     }
 
+    /// Divisions in instruction order. Each occurrence allocates independently.
+    fn division_groups(&self, req: &CastRequest, proposal: &Proposal) -> Vec<(Option<usize>, u64)> {
+        self.division_total(req, proposal)
+            .map(|n| (self.division_slot(req, proposal), n))
+            .into_iter()
+            .collect()
+    }
+
     /// CR 601.2a / 602.2a: puts the spell or ability on the stack as the topmost object with a
     /// new `ObjectId` and the caster as its controller, and returns that id. The real host moves
     /// the card out of its zone. No legality check happens here. The move is reversible: a
@@ -456,9 +464,9 @@ fn run<S: CastState>(
         targets,
         division: None,
     };
-    if let Some(total) = state.division_total(req, &proposal) {
+    for (slot, total) in state.division_groups(req, &proposal) {
         let mut seen = BTreeSet::new();
-        let groups = if let Some(i) = state.division_slot(req, &proposal) {
+        let groups = if let Some(i) = slot {
             let group = proposal
                 .targets
                 .get(i)
@@ -483,7 +491,10 @@ fn run<S: CastState>(
                     },
                 )));
             }
-            proposal.division = Some(ask_division(ctx, req, stack_object, total, &recipients)?);
+            proposal
+                .division
+                .get_or_insert_with(Vec::new)
+                .extend(ask_division(ctx, req, stack_object, total, &recipients)?);
         }
     }
 
