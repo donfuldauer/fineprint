@@ -805,3 +805,24 @@ submitAction response schema.
 The loops protocol lacked a match entry point. Consumers include facade
 implementors, the replay recorder, replay codec and loaders, native and browser
 bindings, and clients matching all replay actions.
+
+## CR-032 — Scheduled turn effects and controlled choice routing (#275, #276, #277, #278)
+
+Requested by FP-177–180. Additive for existing callers. REQ-TURN-002, REQ-TURN-003,
+REQ-CORE-004, REQ-DSL-009, REQ-DSL-013.
+
+Add scoped access to the installed TurnScheduler in ChoiceContext during a segment,
+including a way to execute a turn effect with mutable access to both scheduler and choices.
+Add scheduler entry points for DSL skips and choice-aware turn selection. Route regular and
+planned turns through the same driver and stop priority after a turn or combat termination.
+Add authenticated ChoiceSession submission, controlled session construction and routed
+pending requests. Keep legacy unscoped sessions available for trusted replay. Add
+Knowledge::project_controlled for the union of in-game visibility, excluding outside cards.
+Expose end-turn support through an optional NativeHost hook and register version 1 natives
+for extra turns, phases and steps, skips, ending the turn and ending combat alongside the
+existing restart and player control natives.
+
+The scheduler lives outside the host during a turn. Resolvers need access to the actual
+mutable plan, and a controlled player must remain the subject of their controller's decisions.
+Consumers include the priority heartbeat, replacement bus, match facade, native registry,
+view builders and interactive clients. No new response variant or event tag is required.
