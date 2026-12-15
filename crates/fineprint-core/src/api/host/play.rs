@@ -801,7 +801,7 @@ impl ActionHost for World {
                 {
                     return None;
                 }
-                if has_type(f, "Land") || !self.spell_supported(p, object, f) {
+                if has_type(f, "Land") {
                     return None;
                 }
                 let req = CastRequest {
@@ -812,12 +812,11 @@ impl ActionHost for World {
                         cast_mode: mode.into(),
                     },
                 };
-                if mode == "BESTOW"
-                    && self.script(&req).slots.iter().any(|s| {
-                        self.candidates(&super::environment::context(p, object), s)
-                            .is_empty()
-                    })
-                {
+                let supported = match mode {
+                    "OVERLOAD" | "BESTOW" => self.can_announce(&req),
+                    _ => self.spell_supported(p, object, f),
+                };
+                if !supported {
                     return None;
                 }
                 if !self.affordable(&req, &pool) {
