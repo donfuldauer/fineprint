@@ -492,20 +492,75 @@ export function decision(
       break;
     }
     case "DECLARE_BLOCKERS": {
-      note("Tap your blockers to assign or remove blocks. Confirm with Declare blockers.");
-      const blocks = q.payload.blockers.map(([id, ids, cap]) => {
-        note(object(id));
-        const read = subset(form, ids, object, 0, cap, undefined, (control) => {
-          if (cap > 0) {
-            control.dataset.direct = "block";
-            control.dataset.object = "OBJ_" + id;
-          }
-        });
-        return (): [Integer, Integer[]] => [id, read()];
+      const { blockers } = q.payload;
+      const hint = el("p", "block-status");
+      hint.setAttribute("role", "status");
+      const matrix = el("div", "block-matrix");
+      const history: Integer[][][] = [];
+      let selected: Integer[][] = blockers.map(() => []);
+      const undo = button("Undo block", () => {
+        const previous = history.pop();
+        if (previous) {
+          selected = previous;
+          show();
+        }
       });
+      const clear = button("No blocks", () => edit(blockers.map(() => [])));
+      function edit(next: Integer[][]) {
+        history.push(selected);
+        if (history.length > 80) history.shift();
+        selected = next;
+        show();
+      }
+      const groups = blockers.map(([id, ids, cap], index) => {
+        const capacity = el("small", "block-capacity");
+        const list = el("div", "selection");
+        const group = el("div", "block-group",
+          el("div", "block-heading", el("b", "", object(id)), capacity), list);
+        group.setAttribute("role", "group");
+        group.setAttribute("aria-label", object(id));
+        matrix.append(group);
+        const controls = ids.map(attacker => {
+          const control = button(object(attacker), () => {
+            const current = selected[index];
+            const next = selected.slice();
+            if (current.includes(attacker))
+              next[index] = current.filter(value => value !== attacker);
+            else if (BigInt(cap) === 1n) next[index] = [attacker];
+            else if (current.length < cap) next[index] = [...current, attacker];
+            else return;
+            edit(next);
+          }, "option");
+          control.dataset.direct = "block";
+          control.dataset.object = "OBJ_" + id;
+          control.dataset.attacker = "OBJ_" + attacker;
+          list.append(control);
+          return control;
+        });
+        return () => {
+          const current = selected[index];
+          capacity.textContent = current.length + " / " + cap;
+          controls.forEach((control, i) => {
+            const order = current.indexOf(ids[i]);
+            control.setAttribute("aria-pressed", String(order >= 0));
+            control.dataset.order = order >= 0 ? String(order + 1) : "";
+            control.disabled = order < 0 && BigInt(cap) !== 1n && current.length >= cap;
+          });
+        };
+      });
+      function show() {
+        groups.forEach(group => group());
+        clear.disabled = !selected.some(ids => ids.length);
+        undo.disabled = !history.length;
+        form.dispatchEvent(new Event("blockedit"));
+      }
+      note("Drag a blocker to an attacker, or tap both in either order. Confirm to finish.");
+      form.append(hint, el("div", "block-tools", undo, clear), options, matrix);
+      show();
       confirm("Declare blockers", () => ({
         submitBlockers: {
-          blocks: blocks.map((read) => read()).filter(([, ids]) => ids.length),
+          blocks: blockers.flatMap(([id], i): [Integer, Integer[]][] =>
+            selected[i].length ? [[id, selected[i]]] : []),
         },
       }));
       break;
@@ -645,6 +700,7 @@ export function decision(
     default:
       q satisfies never;
   }
-  form.append(options, error);
+  if (!options.parentElement) form.append(options);
+  form.append(error);
   return form;
 }

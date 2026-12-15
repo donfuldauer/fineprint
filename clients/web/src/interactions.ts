@@ -2,6 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
+import { connectDraft } from "./blocking";
 import { clearCardPreview } from "./card";
 import { button, el, seat, title } from "./ui";
 
@@ -170,6 +171,10 @@ function cardDrops(field: HTMLElement, signal: AbortSignal) {
 export function connectBoard(mat: HTMLElement, form: HTMLFormElement, cancel?: Control) {
   const scope = new AbortController();
   const { signal } = scope;
+  if (form.dataset.choice === "DECLARE_BLOCKERS") {
+    connectDraft(mat, form, signal);
+    return () => scope.abort();
+  }
   const options = new Map<string, Control[]>();
   for (const control of form.querySelectorAll<Control>("button[data-direct]")) {
     const key = control.dataset.object ?? control.dataset.player;
@@ -194,8 +199,8 @@ export function connectBoard(mat: HTMLElement, form: HTMLFormElement, cancel?: C
     if (!actions.length && !attacker) continue;
     const subject = person ? seat(person) : tile.querySelector("b")?.textContent ?? "Card";
     const kind = attacker ? "attack" : actions[0].dataset.direct!;
-    if ((attacker || kind === "block") && !field.contains(tile)) continue;
-    const label = actions.length > 1 && kind !== "block" ? "Choose" : title(kind);
+    if (attacker && !field.contains(tile)) continue;
+    const label = actions.length > 1 ? "Choose" : title(kind);
     const badge = el("span", "action-badge", label);
     tile.classList.add(kind === "target" ? "targetable" : "playable");
     tile.append(badge);
@@ -216,7 +221,7 @@ export function connectBoard(mat: HTMLElement, form: HTMLFormElement, cancel?: C
     }
     if (actions.length > 1 || (attacker && attacker.length > 2))
       tile.setAttribute("aria-haspopup", "dialog");
-    if (kind === "target" || kind === "mana" || kind === "block" || attacker) {
+    if (kind === "target" || kind === "mana" || attacker) {
       selections.push(() => {
         const selected = attacker ? attacker.selectedIndex > 0 :
           actions.some((c) => c.getAttribute("aria-pressed") === "true");

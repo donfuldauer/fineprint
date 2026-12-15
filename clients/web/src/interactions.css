@@ -108,3 +108,90 @@
   color: var(--gold);
   font-weight: 750;
 }
+
+/* Draft blocking uses the same two endpoints for drag and keyboard selection. */
+.mat .card.block-candidate {
+  --accent: #8ed9fc;
+  cursor: pointer;
+  user-select: none;
+}
+.mat .card.block-candidate[data-draft-blocking] {
+  cursor: grab;
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent), 0 2px 8px #80ccff35;
+}
+.mat .card.block-candidate.selected {
+  --accent: #8eecd3;
+  border-color: var(--accent);
+}
+.mat .card.block-compatible {
+  outline: 2px solid #90ffdc;
+  outline-offset: 2px;
+  box-shadow: 0 0 16px #64deb983;
+}
+.mat .card.block-pick,
+.mat .card.block-over {
+  outline: 3px solid #ffdf91;
+  outline-offset: 2px;
+  box-shadow: 0 0 18px #ffcf6277;
+}
+.mat .card.block-candidate:focus-visible {
+  outline: 2px dashed #fff;
+  outline-offset: 3px;
+}
+body:has(.block-pick) .card-preview {
+  display: none;
+}
+.block-tools, .block-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  justify-content: space-between;
+}
+.block-tools button {
+  flex: 1;
+  font-size: 0.84rem;
+  padding: 0.5rem 0.35rem;
+}
+.block-tools button:disabled,
+.block-matrix button:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+.block-status {
+  font-size: 0.84rem;
+  color: #a5e2ff;
+  margin: 0;
+}
+.block-matrix {
+  max-height: min(24dvh, 14rem);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding-inline: 0.15rem 0.4rem;
+  font-size: 0.8rem;
+}
+.block-heading {
+  margin-bottom: 0.22rem;
+  color: #c9d9d5;
+}
+.block-capacity {
+  flex: none;
+  color: #a5e2ff;
+}
+.block-group + .block-group {
+  margin-top: 0.5rem;
+}
+.block-group .selection {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+.block-group .option {
+  padding: 0.3rem 0.5rem;
+  border-radius: 7px;
+  font-size: 0.82rem;
+  flex: auto;
+}
+.decision[data-choice="DECLARE_BLOCKERS"] .actions {
+  margin-top: 0;
+}
