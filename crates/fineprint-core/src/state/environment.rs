@@ -16,14 +16,12 @@
 //!   the state's links ([`GameState::effect_generator`]): an effect without a link is not
 //!   modelled and exists; a linked effect exists iff its source has an ability equal to the
 //!   linked one ([`GeneratingAbility`], identity by value). The source's abilities are those of
-//!   `source_view` when the layer system gives it (the source is the object being evaluated, or
-//!   the entering permanent's projection). Otherwise they are those of the source as evaluated
-//!   through the layers ([`crate::layers::evaluate`] of the state's effects without the effect
-//!   asked about, which never depends on itself), one level deep: inside that evaluation the
-//!   existence of an effect whose source is yet another object is judged on the world's base of
-//!   that object. Full cross-object (layer-major) evaluation is
-//!   #186 (docs/DECISIONS.md "#183 FP-144 — Ability identity by value" and "#183 FP-144 —
-//!   Existence on another source"). A source the world does not know has no abilities.
+//!   the current layer-major view, including when the source is another object. Only when
+//!   no view is supplied (for instance a source without a base) does the one-level
+//!   evaluation fallback run. It omits the effect in question and uses base abilities if
+//!   a nested source view is unavailable.
+//! - characteristic-defining expressions receive the board after layers 1–6 via
+//!   [`ObjectWorld::eval_value_with_view`], including entering-permanent projections.
 //!
 //! **Layer cache invalidation** (REQ-LAYER-005, D7). The state holds no [`LayerCache`]; a caller
 //! that caches evaluations through a [`GameEnvironment`] declares, after each mutation of the
@@ -110,6 +108,45 @@ pub trait ObjectWorld {
     fn eval_value(&self, expr: &ValueExpressionAST, object: ObjectId) -> Option<i64> {
         let _ = object;
         literal_of(expr)
+    }
+
+    /// Evaluate a characteristic-defining expression at the start of layer 7a. Battlefield
+    /// counts match the current controller and candidate characteristics, never a recursive
+    /// layer-7 evaluation. Other expressions keep the world's ordinary value semantics.
+    fn eval_value_with_view(
+        &self,
+        expr: &ValueExpressionAST,
+        object: ObjectId,
+        view: &crate::layers::EvaluatedView<'_>,
+    ) -> Option<i64> {
+        use fineprint_dsl::expr::Zone;
+        if let ValueExpressionAST::Count(selector) = expr
+            && let ObjectSelectorAST::Filter(filter) = selector.as_ref()
+            && filter.zones.as_deref().unwrap_or(&[Zone::Battlefield]) == [Zone::Battlefield]
+            && filter.count.is_none()
+            && filter.ordering.is_none()
+        {
+            let effect_controller = view.get(object)?.controller?;
+            let count = view
+                .objects()
+                .into_iter()
+                .filter(|&candidate| {
+                    view.get(candidate).is_some_and(|candidate_view| {
+                        self.matches(
+                            selector,
+                            &MatchContext {
+                                source: Some(object),
+                                effect_controller,
+                                candidate,
+                                candidate_view,
+                            },
+                        )
+                    })
+                })
+                .count();
+            return i64::try_from(count).ok();
+        }
+        self.eval_value(expr, object)
     }
 }
 
@@ -217,6 +254,15 @@ impl LayerEnvironment for SourceEnvironment<'_, '_> {
         self.0.eval_value(expr, object)
     }
 
+    fn eval_value_with_view(
+        &self,
+        expr: &ValueExpressionAST,
+        object: ObjectId,
+        view: &crate::layers::EvaluatedView<'_>,
+    ) -> Option<i64> {
+        self.0.eval_value_with_view(expr, object, view)
+    }
+
     /// CR 613.8a: as the game environment, but another source is judged on its base.
     fn generating_ability_exists(
         &self,
@@ -262,6 +308,15 @@ impl LayerEnvironment for GameEnvironment<'_> {
 
     fn eval_value(&self, expr: &ValueExpressionAST, object: ObjectId) -> Option<i64> {
         self.world.eval_value(expr, object)
+    }
+
+    fn eval_value_with_view(
+        &self,
+        expr: &ValueExpressionAST,
+        object: ObjectId,
+        view: &crate::layers::EvaluatedView<'_>,
+    ) -> Option<i64> {
+        self.world.eval_value_with_view(expr, object, view)
     }
 
     /// CR 613.8a, 611.3, 113.6: the effect exists while its source has its generating ability.
