@@ -77,7 +77,18 @@ impl SpellTrial {
                     ChoiceType::PriorityAction
                 }
             });
-            advance(&mut world, choices)
+            // Keep the same live world across turns. A later action may rely on
+            // earlier exile permissions, delayed triggers or the previous turn's
+            // history. Every choice still suspends through the same session.
+            advance(&mut world, choices)?;
+            while world.game_over.is_none() {
+                let turn = world.game.turn().turn_number();
+                advance(&mut world, choices)?;
+                if world.game.turn().turn_number() == turn {
+                    break;
+                }
+            }
+            Ok(())
         })();
         // A pending choice is an observable state too. ChoiceSession re-executes
         // from the original exact setup whenever a new answer is submitted.

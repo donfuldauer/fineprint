@@ -168,8 +168,12 @@ impl World {
         out.dedup();
         out
     }
-    fn can_announce(&self, req: &CastRequest) -> bool {
+    pub(super) fn can_announce(&self, req: &CastRequest) -> bool {
         let script = self.script(req);
+        // CR 702.96c replaces target with each, including when the set is empty.
+        if matches!(&req.kind, CastKind::Spell { cast_mode, .. } if cast_mode == "OVERLOAD") {
+            return script.supported();
+        }
         let ctx = context(req.caster, req.object);
         let fill = |slot: &TargetSlotAST| slot.min as usize <= self.candidates(&ctx, slot).len();
         script.supported()
