@@ -82,6 +82,7 @@ fn play(
     let seed = 42;
     let mut bot = DemoBot::new(!seed);
     let seats = config.decks.len();
+    let spread = config.format.players.attack_multiple_players;
     let session = checked(engine.create_match(config, seed))?;
     let mut answered = BTreeSet::new();
     let mut departed = false;
@@ -107,7 +108,17 @@ fn play(
         }
         // A planar roll is a special action. Exercise the first available
         // roll for each seat before resuming the ordinary client policy.
-        let roll = match &q.payload {
+        let special = match &q.payload {
+            ChoicePayload::DeclareAttackers { attackers, .. } if spread => {
+                let attacks = attackers
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, (id, legal))| {
+                        legal.iter().cycle().nth(i).map(|target| (*id, *target))
+                    })
+                    .collect();
+                Some(R::SubmitAttackers { attacks })
+            }
             ChoicePayload::PriorityAction { actions, .. } if !rolled.contains(&q.chooser) => {
                 actions
                     .iter()
@@ -116,10 +127,10 @@ fn play(
             }
             _ => None,
         };
-        if roll.is_some() {
+        if matches!(special, Some(R::SpecialAction { .. })) {
             rolled.insert(q.chooser);
         }
-        let response = roll
+        let response = special
             .or_else(|| {
                 (0..32)
                     .filter_map(|_| bot.answer(&q))
@@ -169,13 +180,25 @@ pub(super) fn record(out: &Path) -> Result<(), String> {
     let (build, pack) = crate::demo_db::golden_pack()?;
     let dir = out.join("cards");
     checked(fs::create_dir_all(&dir))?;
+    let haste = build
+        .definitions
+        .get("test.haste_2_1")
+        .ok_or("missing haste template")?
+        .faces[0]
+        .abilities
+        .clone();
     let mut cards = Vec::new();
     for (i, mut def) in build.definitions.into_values().enumerate() {
-        // Keep variant text, decks and rule settings intact. Increase the
-        // power of vanilla creatures in this separate synthetic corpus to
-        // bound the length of interactive replays on slower WASM runners.
+        // Keep variant text, decks and rule settings intact. Use free,
+        // hasty attackers in this separate synthetic corpus to bound the
+        // length of interactive replays on slower WASM runners. Keep the
+        // commander's colored cost for identity and command-zone casting.
         let face = &mut def.faces[0];
         if face.abilities.is_empty() && face.power.is_some() {
+            if def.card_def_id != "test.expedition_00" {
+                face.mana_cost = Some(checked(fineprint_dsl::mana::ManaCostDSL::parse("{0}"))?);
+            }
+            face.abilities.clone_from(&haste);
             face.power = Some(checked(serde_json::from_value(json!({"LITERAL":50})))?);
             def = checked(def.seal())?;
         }

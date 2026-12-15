@@ -6,6 +6,7 @@
 //!
 //! ```text
 //! cargo xtask golden corpus --out <dir>
+//! cargo xtask golden matrix --out <dir>
 //! cargo xtask golden record [--cards <dir>] --out <dir> <seed>...
 //! cargo xtask golden check  [--cards <dir>] [--runs <n>] <path.fpreplay|dir>...
 //! ```
