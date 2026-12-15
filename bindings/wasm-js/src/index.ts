@@ -421,6 +421,24 @@ export interface DemoStackEntry {
   targets: (string | null)[];
 }
 
+export interface ChoiceAdvice {
+  passWindow: "empty" | "mana" | "abilities" | null;
+  payment: Answer | null;
+  canMulligan: boolean;
+}
+
+const adviceForChoice = Symbol();
+
+/** Read-only suggestions for the answering seat's current request. */
+export function choiceAdvice(
+  engine: RulesEngine,
+  session: Integer,
+  chooser: Integer,
+  requestId: Integer,
+): ChoiceAdvice {
+  return engine[adviceForChoice](session, chooser, requestId);
+}
+
 const stackForDemo = Symbol();
 
 /** Local demo adapter. STACK_n references are valid only within this result. */
@@ -431,6 +449,9 @@ export function demoStack(engine: RulesEngine, session: Integer, viewer: Viewer)
 /** Trusted in-process host. Only expose views to the named viewer and requests to their chooser. */
 export class RulesEngine {
   #raw = new WasmEngine();
+  [adviceForChoice](session: Integer, chooser: Integer, requestId: Integer): ChoiceAdvice {
+    return this.#call("choiceAdvice", session, chooser, requestId);
+  }
   [stackForDemo](session: Integer, viewer: Viewer): DemoStackEntry[] {
     return this.#call("demoStack", session, viewer);
   }

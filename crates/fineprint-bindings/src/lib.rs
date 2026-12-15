@@ -407,6 +407,18 @@ impl Engine {
                 .get_domain_events(session(s)?, viewer(p)?)
                 .map(|v| json!(v))
                 .map_err(err),
+            ("choiceAdvice", [s, p, request]) => {
+                let request = RequestId::new(request.as_u64().ok_or("invalid request id")?);
+                let advice = e
+                    .engine()
+                    .choice_advice(session(s)?, player(p)?, request)
+                    .map_err(err)?;
+                Ok(json!({
+                    "passWindow": advice.pass_window.map(|window| window.as_str()),
+                    "payment": advice.payment,
+                    "canMulligan": advice.can_mulligan,
+                }))
+            }
             ("demoStack", [s, p]) => e.engine().demo_stack(session(s)?, viewer(p)?).map_err(err),
             ("getPlayerView", [s, p]) => e
                 .get_player_view(session(s)?, viewer(p)?)

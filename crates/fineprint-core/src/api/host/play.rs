@@ -378,6 +378,12 @@ impl World {
             .find(|a| a.base.ability_id == id)
     }
 
+    // Only for an already offered activation. Other mana abilities may
+    // require additional costs or a choice of output.
+    pub(in crate::api) fn intrinsic_tap(&self, object: ObjectId, id: &str) -> bool {
+        id.starts_with("intrinsic:") && self.production(object, id).is_some()
+    }
+
     // Intrinsic land abilities and fixed-output mana instructions resolve immediately.
     pub(super) fn production(&self, object: ObjectId, id: &str) -> Option<Vec<ManaType>> {
         let f = self.face(object)?;
