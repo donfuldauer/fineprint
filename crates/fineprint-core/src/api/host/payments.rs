@@ -192,7 +192,9 @@ impl World {
             .into_iter()
             .filter(|&id| {
                 self.permanents.get(id).is_some_and(|o| {
-                    o.controller() == p && !o.status().tapped && !o.status().phased_out
+                    self.live_controller(id) == Some(p)
+                        && !o.status().tapped
+                        && !o.status().phased_out
                 }) && self
                     .object(id)
                     .is_some_and(|o| o.characteristics.card_types.contains(typ))
@@ -283,7 +285,7 @@ impl World {
     /// Preview the same adjusted cost used at payment. In particular, a second
     /// mana cost cannot reuse the first payment's mana, and reductions apply
     /// before deciding whether a spell should appear in the priority menu.
-    pub(super) fn affordable(&self, req: &CastRequest, pool: &ManaPool) -> bool {
+    pub(super) fn affordable(&self, req: &CastRequest) -> bool {
         let spec = self.keyword_cost_spec(req);
         let harmonize = spec
             .harmonize_candidates
@@ -304,7 +306,7 @@ impl World {
                 },
                 ..Proposal::default()
             };
-            self.affordable_proposal(req, pool, &proposal)
+            self.affordable_proposal(req, &proposal)
         })
     }
     // CR 702.41a-b, 601.2f. Compute after placement for the locked cost and
@@ -347,7 +349,7 @@ impl World {
         }
         stages
     }
-    fn affordable_proposal(&self, req: &CastRequest, pool: &ManaPool, proposal: &Proposal) -> bool {
+    fn affordable_proposal(&self, req: &CastRequest, proposal: &Proposal) -> bool {
         let basis = self.cost_basis(req, req.object, proposal);
         let extra = self.additional_cost_bases(req, req.object, proposal);
         let stages = self.spell_stages(req, req.object);
@@ -363,17 +365,30 @@ impl World {
             CastKind::Spell { .. } => "spell",
             CastKind::Ability { .. } => "ability",
         };
-        let can_pay = |m: &ManaComponent| {
-            crate::mana::plan_payment(pool, m, &SpendPurpose::new([purpose])).is_some()
+        let mut used = std::collections::BTreeSet::new();
+        used.extend(proposal.costs.harmonize);
+        if matches!(req.kind, CastKind::Ability { .. })
+            && self.cost_nodes(req, None).contains(&CostAST::TapSource)
+        {
+            used.insert(req.object);
+        }
+        let purpose = SpendPurpose::new([purpose]);
+        let pool = self.mana_pool(req.caster);
+        if crate::mana::plan_payment(pool, cost, &purpose).is_some() {
+            return true;
+        }
+        let mut sources = self.mana_sources(req.caster);
+        sources.retain(|s| !used.contains(&s.source));
+        let can_pay = |m: &ManaComponent, sources: &[ManaSource]| {
+            !crate::mana::preview_auto_tap(pool, sources, m, &purpose, 1).is_empty()
         };
-        if can_pay(cost) {
+        if can_pay(cost, &sources) {
             return true;
         }
         if !matches!(req.kind, CastKind::Spell { .. }) {
             return false;
         }
         let mut reduced = *cost;
-        let mut used = std::collections::BTreeSet::new();
         for (m, offer) in self.methods_for(req.caster, req.object) {
             for id in offer.eligible {
                 if !used.contains(&id)
@@ -381,7 +396,8 @@ impl World {
                 {
                     used.insert(id);
                     reduced = next;
-                    if can_pay(&reduced) {
+                    sources.retain(|s| s.source != id);
+                    if can_pay(&reduced, &sources) {
                         return true;
                     }
                 }
@@ -416,7 +432,7 @@ impl World {
                 .as_ref()
                 .is_none_or(|zs| zs.contains(&Zone::Battlefield));
         ActivationFacts {
-            controller: perm.map_or(p, |v| v.controller()),
+            controller: self.live_controller(id).unwrap_or(p),
             timing: a.timing,
             limits,
             uses_this_turn: self.play.used_turn.get(&key).copied().unwrap_or_default(),
@@ -666,6 +682,8 @@ impl PayState for World {
             .into_iter()
             .filter_map(|(id, name)| {
                 let units = self.production(id, &name)?;
+                // All choices for one source consume the same activation opportunity,
+                // including colors offered by sacrificing a single permanent.
                 let mut entry = ManaSource::new(id, &name, vec![ManaOutput::new(&units)]).taps();
                 entry.source_is_snow = self
                     .face(id)
@@ -689,11 +707,24 @@ impl PayState for World {
         }
         let mut units = self.production(id, name).ok_or(PayError::Unpayable)?;
         let reveal = self.reveal_mana(id, name);
-        self.execute_one(GameEvent::Tap { object: id })
-            .map_err(|_| PayError::Unpayable)?;
+        let ability = self.activation(id, name);
+        let costs = ability
+            .as_ref()
+            .map_or_else(|| vec![CostAST::TapSource], |a| a.cost.clone());
+        let cost_kinds = costs
+            .iter()
+            .map(|c| {
+                if matches!(c, CostAST::TapSource) {
+                    "TAP".into()
+                } else {
+                    c.name().into()
+                }
+            })
+            .collect();
         let snow = self
             .face(id)
             .is_some_and(|f| f.supertypes.iter().any(|s| s == "Snow"));
+        pay_cost_node(self, p, id, &CostAST::Composite { costs })?;
         if let Some(life) = reveal {
             let players = self.players();
             let mut n = 0;
@@ -730,7 +761,7 @@ impl PayState for World {
                 .add(if snow { unit.snow() } else { unit });
         }
         // CR-041. Record actual activations, never previews or intrinsic lands.
-        if let Some(ability) = self.activation(id, name) {
+        if let Some(ability) = ability {
             for effect in &ability.effect {
                 if let fineprint_dsl::effect::Instruction::NativeEffect(call) = effect {
                     let mut record = crate::native::NativeRecord::from_ast(call);
@@ -749,7 +780,7 @@ impl PayState for World {
         self.publish(Domain::CostPaid {
             player: p,
             source: id,
-            cost_kinds: vec!["TAP".into()],
+            cost_kinds,
             objects: vec![id],
         });
         self.publish(Domain::AbilityActivated {
@@ -1325,7 +1356,7 @@ mod keyword_tests {
         );
         f.abilities.push(AbilityAST::Keyword(other));
         let request = req(id, "DASH");
-        assert!(w.affordable(&request, w.mana_pool(request.caster)));
+        assert!(w.affordable(&request));
         let mut proposal = Proposal::default();
         for (index, generic) in [(0, 1), (1, 0)] {
             proposal.costs.alternative = Some(index);

@@ -294,8 +294,7 @@ impl World {
                         cast_mode: "NORMAL".into(),
                     },
                 };
-                self.affordable(&req, &self.available_pool(caster, None))
-                    .then(|| (face.name.clone(), req))
+                self.affordable(&req).then(|| (face.name.clone(), req))
             })
             .collect();
         let selected = match options.as_slice() {

@@ -264,7 +264,25 @@ impl World {
         }
         let a = self.activation(object, id)?;
         if a.base.is_mana_ability != Some(true)
-            || a.cost != [CostAST::TapSource]
+            || !matches!(
+                a.cost.as_slice(),
+                [CostAST::TapSource]
+                    | [
+                        CostAST::TapSource,
+                        CostAST::Sacrifice {
+                            selector: ObjectSelectorAST::Ref(
+                                fineprint_dsl::expr::ReferenceAST::SelfRef
+                            ),
+                            count: fineprint_dsl::expr::ValueExpressionAST::Literal(1)
+                        }
+                    ]
+                    | [CostAST::Sacrifice {
+                        selector: ObjectSelectorAST::Ref(
+                            fineprint_dsl::expr::ReferenceAST::SelfRef
+                        ),
+                        count: fineprint_dsl::expr::ValueExpressionAST::Literal(1)
+                    }]
+            )
             || a.targets.is_some()
             || a.modes.is_some()
         {
@@ -317,18 +335,20 @@ impl World {
             let Some(face) = self.face(id) else { continue };
             if self.live_controller(id) != Some(p)
                 || perm.status().face_down
-                || perm.status().tapped
-                || (has_type(face, "Creature")
-                    && !keyword(face, "haste")
-                    && !perm.controlled_continuously_since_start_of(
-                        self.play.turns.get(&p).copied().unwrap_or_default(),
-                    ))
+                || perm.status().phased_out
             {
                 continue;
             }
             for s in &face.subtypes {
                 let name = format!("intrinsic:{s}");
-                if self.production(id, &name).is_some() {
+                if !perm.status().tapped
+                    && (!has_type(face, "Creature")
+                        || keyword(face, "haste")
+                        || perm.controlled_continuously_since_start_of(
+                            self.play.turns.get(&p).copied().unwrap_or_default(),
+                        ))
+                    && self.production(id, &name).is_some()
+                {
                     out.push((id, name));
                 }
             }
@@ -337,7 +357,8 @@ impl World {
                     continue;
                 };
                 let name = &a.base.ability_id;
-                if self.production(id, name).is_some()
+                if (!perm.status().tapped || !a.cost.contains(&CostAST::TapSource))
+                    && self.production(id, name).is_some()
                     && casting::check_activation(
                         &CastRequest {
                             caster: p,
@@ -361,12 +382,19 @@ impl World {
 
     pub(super) fn available_pool(&self, p: PlayerId, exclude: Option<ObjectId>) -> ManaPool {
         let mut pool = self.mana_pool(p).clone();
-        let mut seen = BTreeSet::new();
+        let mut largest = BTreeMap::new();
         for (id, a) in self.mana_abilities(p) {
-            if Some(id) == exclude || !seen.insert(id) {
-                continue;
+            if Some(id) != exclude
+                && let Some(units) = self.production(id, &a)
+            {
+                let best = largest.entry(id).or_insert_with(Vec::new);
+                if units.len() > best.len() {
+                    *best = units;
+                }
             }
-            for t in self.production(id, &a).unwrap_or_default() {
+        }
+        for (id, units) in largest {
+            for t in units {
                 pool.add(ManaUnit::new(t, id));
             }
         }
@@ -787,7 +815,6 @@ impl ActionHost for World {
         out
     }
     fn cast_candidates(&self, p: PlayerId) -> Vec<CastCandidate> {
-        let pool = self.available_pool(p, None);
         let mut origins: Vec<_> = self
             .zones
             .contents(ZoneId::Hand(p))
@@ -923,7 +950,7 @@ impl ActionHost for World {
                 if !supported {
                     return None;
                 }
-                if !self.affordable(&req, &pool) {
+                if !self.affordable(&req) {
                     return None;
                 }
                 Some(CastCandidate {
@@ -944,6 +971,9 @@ impl ActionHost for World {
         for (object, ability_id) in self.mana_abilities(p) {
             out.push(AbilityCandidate {
                 object,
+                requires_tap_symbol: self
+                    .activation(object, &ability_id)
+                    .is_none_or(|a| a.cost.contains(&CostAST::TapSource)),
                 ability_id,
                 zone: Zone::Battlefield,
                 timing: None,
@@ -951,7 +981,6 @@ impl ActionHost for World {
                 uses_this_turn: 0,
                 uses_this_game: 0,
                 is_mana_ability: true,
-                requires_tap_symbol: true,
                 summoning_sick: false,
                 only_if_met: true,
             });
@@ -988,7 +1017,7 @@ impl ActionHost for World {
                 {
                     continue;
                 }
-                if !self.affordable(&req, &self.available_pool(p, tap.then_some(object))) {
+                if !self.affordable(&req) {
                     continue;
                 }
                 out.push(AbilityCandidate {

@@ -1248,6 +1248,9 @@ pub(super) fn procedure(tap: Tap) -> Procedure {
 mod host_tests;
 
 #[cfg(test)]
+mod symbols_tests;
+
+#[cfg(test)]
 mod interaction_tests;
 
 #[cfg(test)]
