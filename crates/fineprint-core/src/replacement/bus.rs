@@ -1560,6 +1560,57 @@ fn modify(event: &mut GameEvent, m: Modification) -> bool {
     true
 }
 
+/// CR 616.1. Turn boundaries are proposed before they exist. Share the
+/// replacement bus's chooser and validation with the scheduler so consuming a
+/// SKIP never executes the event that would have begun the skipped interval.
+pub(crate) fn choose_replacement(
+    choices: &mut ChoiceContext<'_>,
+    event: &GameEvent,
+    chooser: PlayerId,
+    effects: Vec<String>,
+) -> Result<usize, BusInterrupt> {
+    let count = effects.len();
+    if count == 1 {
+        return Ok(0);
+    }
+    let options = (0..effects.len())
+        .map(|i| ChoiceOption::Number(i64::try_from(i).unwrap_or(i64::MAX)))
+        .collect();
+    // CR 616.1
+    let request = PendingChoiceRequest {
+        request_id: choices.next_request_id(),
+        chooser,
+        choice_type: ChoiceType::ChooseReplacementEffect,
+        reason: ChoiceReason {
+            cr: "CR 616.1".to_owned(),
+            source: affected_object(event),
+        },
+        min: 1,
+        max: 1,
+        hidden: false,
+        reveal_to: Vec::new(),
+        default_on_timeout: ChoiceResponse::SelectReplacement { index: 0 },
+        options: ChoiceOptions::Enumerated(options),
+        payload: ChoicePayload::ChooseReplacementEffect {
+            event: BusEventKind::of(event).name().to_owned(),
+            effects,
+        },
+    };
+    match choices.ask(request)? {
+        ChoiceResponse::SelectReplacement { index } => usize::try_from(index)
+            .ok()
+            .and_then(|i| (i < count).then_some(i))
+            .ok_or_else(|| {
+                BusInterrupt::Error(BusError::Choice(ChoiceError::Procedure(format!(
+                    "replacement index {index} is out of range"
+                ))))
+            }),
+        other => Err(BusInterrupt::Error(BusError::Choice(
+            ChoiceError::Procedure(format!("unexpected answer {}", other.wire_name())),
+        ))),
+    }
+}
+
 #[cfg(test)]
 mod evaluated_chooser_tests {
     // Unit tests of the replacement chooser with the layer-evaluated controller: REQ-REPL-*
@@ -2243,56 +2294,5 @@ mod evaluated_chooser_tests {
             stale.output.expect("bus failed");
             assert_eq!(calls.get(), 0);
         }
-    }
-}
-
-/// CR 616.1. Turn boundaries are proposed before they exist. Share the
-/// replacement bus's chooser and validation with the scheduler so consuming a
-/// SKIP never executes the event that would have begun the skipped interval.
-pub(crate) fn choose_replacement(
-    choices: &mut ChoiceContext<'_>,
-    event: &GameEvent,
-    chooser: PlayerId,
-    effects: Vec<String>,
-) -> Result<usize, BusInterrupt> {
-    let count = effects.len();
-    if count == 1 {
-        return Ok(0);
-    }
-    let options = (0..effects.len())
-        .map(|i| ChoiceOption::Number(i64::try_from(i).unwrap_or(i64::MAX)))
-        .collect();
-    // CR 616.1
-    let request = PendingChoiceRequest {
-        request_id: choices.next_request_id(),
-        chooser,
-        choice_type: ChoiceType::ChooseReplacementEffect,
-        reason: ChoiceReason {
-            cr: "CR 616.1".to_owned(),
-            source: affected_object(event),
-        },
-        min: 1,
-        max: 1,
-        hidden: false,
-        reveal_to: Vec::new(),
-        default_on_timeout: ChoiceResponse::SelectReplacement { index: 0 },
-        options: ChoiceOptions::Enumerated(options),
-        payload: ChoicePayload::ChooseReplacementEffect {
-            event: BusEventKind::of(event).name().to_owned(),
-            effects,
-        },
-    };
-    match choices.ask(request)? {
-        ChoiceResponse::SelectReplacement { index } => usize::try_from(index)
-            .ok()
-            .and_then(|i| (i < count).then_some(i))
-            .ok_or_else(|| {
-                BusInterrupt::Error(BusError::Choice(ChoiceError::Procedure(format!(
-                    "replacement index {index} is out of range"
-                ))))
-            }),
-        other => Err(BusInterrupt::Error(BusError::Choice(
-            ChoiceError::Procedure(format!("unexpected answer {}", other.wire_name())),
-        ))),
     }
 }
