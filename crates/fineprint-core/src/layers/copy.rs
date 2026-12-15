@@ -220,13 +220,21 @@ fn type_part_target(part: TypePart) -> CdaTarget {
     }
 }
 
-/// The characteristics a characteristic-defining ability defines: a `STATIC` ability with a
+/// The characteristics a keyword or static CDA defines. A `STATIC` ability with a
 /// `CHAR` effect marked `isCDA: true` defines the characteristic of its layer (4: the
 /// type-line parts of
 /// [`fineprint_dsl::ability::CharacteristicEffect::defined_type_parts`], all three for an
 /// absent or malformed `defines`; 5: colors, 7a: power and toughness). Reads ability data only,
 /// never card identity (R4).
 fn cda_targets(ability: &AbilityAST) -> BTreeSet<CdaTarget> {
+    // CR 707.9d: keyword CDAs define color (devoid) or creature subtypes (changeling).
+    if let AbilityAST::Keyword(k) = ability {
+        return match k.keyword.as_str() {
+            "DEVOID" => BTreeSet::from([CdaTarget::Colors]),
+            "CHANGELING" => BTreeSet::from([CdaTarget::Subtypes]),
+            _ => BTreeSet::new(),
+        };
+    }
     let mut out = BTreeSet::new();
     let AbilityAST::Static(ability) = ability else {
         return out;
