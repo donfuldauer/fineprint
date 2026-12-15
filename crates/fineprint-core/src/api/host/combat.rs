@@ -120,8 +120,11 @@ impl World {
     ) -> impl Iterator<Item = (ObjectId, Evaluated)> + '_ {
         self.permanents.ids().into_iter().filter_map(move |id| {
             let card = self.combat_object(id)?;
-            (card.controller == Some(owner) && card.characteristics.card_types.contains("Creature"))
-                .then_some((id, card))
+            (card
+                .controller
+                .is_some_and(|p| crate::format::thg::members(&self.game, owner).any(|q| p == q))
+                && card.characteristics.card_types.contains("Creature"))
+            .then_some((id, card))
         })
     }
 
@@ -403,7 +406,8 @@ impl World {
             .take(order.len().saturating_sub(1))
             .copied()
             .filter(|&p| {
-                self.influence(active, p)
+                crate::format::thg::partner(&self.game, active) != Some(p)
+                    && self.influence(active, p)
                     && self
                         .play
                         .combat
@@ -487,6 +491,9 @@ impl World {
             Step::DeclareBlockers => {
                 self.play.combat.rules = self.live_rules()?;
                 for seat in self.defending_seats() {
+                    if crate::format::thg::primary(&self.game, seat) != seat {
+                        continue;
+                    }
                     self.play.combat.defender = Some(seat);
                     if !BlockHost::attackers(self).is_empty() {
                         self.block_step(choices)?;
@@ -838,7 +845,7 @@ impl AttackHost for World {
                             .play
                             .combat
                             .rules
-                            .applying(RuleKind::HasteAsThough, active)
+                            .applying(RuleKind::HasteAsThough, card.controller.unwrap_or(active))
                             .any(|e| self.combat_selects(e, "objects", id)),
                     controlled_since_turn_began: p.controlled_continuously_since_start_of(turn),
                     has_defender: key.defender,
@@ -999,7 +1006,11 @@ impl BlockHost for World {
     fn attackers(&self) -> Vec<ObjectId> {
         DamageHost::attackers(self)
             .into_iter()
-            .filter(|id| self.combat_defender(*id) == Some(self.defending_player()))
+            .filter(|id| {
+                self.combat_defender(*id).is_some_and(|p| {
+                    crate::format::thg::primary(&self.game, p) == self.defending_player()
+                })
+            })
             .collect()
     }
     fn blocker_matches(&self, entry: &RuleEntry, blocker: ObjectId) -> bool {
@@ -1566,6 +1577,67 @@ mod tests {
         }
     }
 
+    #[test]
+    fn req_turn_002_thg_combined_attack_and_block() {
+        use crate::zones::{Zones, ZonesConfig};
+        let (mut w, _) = world(0, 0);
+        let third = w.game.add_player(20).expect("third player");
+        let fourth = w.game.add_player(20).unwrap();
+        crate::format::thg::install(&mut w.game);
+        w.zones = Zones::new(w.game.turn_order(), ZonesConfig::default());
+        w.permanents = crate::permanent::Permanents::new();
+        w.game.set_active_player(Some(P1)).expect("active");
+        w.game.set_turn_number(3);
+        w.play.turns.insert(P1, 3);
+        let mut create = |controller| {
+            let card = w.game.issue_card_id().expect("card");
+            Arc::make_mut(&mut w.defs).insert(card, defs().remove(0));
+            let id = w
+                .zones
+                .create_object(
+                    &mut w.ids,
+                    card,
+                    controller,
+                    MoveRequest::new(ZoneKind::Battlefield),
+                )
+                .expect("permanent");
+            w.permanents.enter(id, controller, 1).expect("enter");
+            id
+        };
+        let a = create(P1);
+
+        let b = create(P2);
+        let blocker = create(fourth);
+        let mut session = ChoiceSession::start(w, run).unwrap();
+        let id = session.pending().unwrap().request_id;
+        session
+            .submit(
+                id,
+                ChoiceResponse::SubmitAttackers {
+                    attacks: vec![
+                        (a, ChoiceTarget::Player(third)),
+                        (b, ChoiceTarget::Player(fourth)),
+                    ],
+                },
+            )
+            .unwrap();
+        let q = session.pending().unwrap();
+        assert_eq!(q.chooser, third);
+        session
+            .submit(
+                q.request_id,
+                ChoiceResponse::SubmitBlockers {
+                    blocks: vec![(blocker, vec![a])],
+                },
+            )
+            .unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("combat incomplete")
+        };
+        assert_eq!(state.events.markers().damage(blocker), 2);
+        assert_eq!(state.game.player(third).unwrap().life(), 18);
+        assert_eq!(state.game.player(fourth).unwrap().life(), 18);
+    }
     #[test]
     fn req_api_001_002_each_defender_controls_only_its_own_blocks() {
         use crate::zones::{Zones, ZonesConfig};

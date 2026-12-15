@@ -23,6 +23,7 @@ pub fn preset(id: &str) -> Option<FormatConfig> {
         "brawl" => return Some(super::brawl()),
         "oathbreaker" => return Some(super::community::oathbreaker()),
         "multiplayer" => return Some(multiplayer()),
+        "two-headed-giant" => return Some(super::thg::preset()),
         _ => (),
     }
     if !PRESET_IDS.contains(&id) {

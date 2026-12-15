@@ -329,6 +329,23 @@ pub struct SbaRegistry {
 }
 
 impl SbaRegistry {
+    pub(crate) fn team_losses(&mut self) {
+        for entry in &mut self.entries {
+            match entry.id {
+                "704.5a" => {
+                    entry.id = "704.6a";
+                    entry.cr_ref = "CR 704.6a";
+                }
+                "704.5c" => {
+                    entry.id = "704.6b";
+                    entry.cr_ref = "CR 704.6b";
+                    entry.gate = VariantGate::All;
+                    entry.predicate = team_poison;
+                }
+                _ => {}
+            }
+        }
+    }
     /// CR 801.12. Apply the world rule in the affected controller's scope.
     pub(crate) fn scope_worlds(&mut self, pairs: BTreeSet<(PlayerId, PlayerId)>) {
         if let Some(entry) = self.entries.iter_mut().find(|e| e.id == "704.5k") {
@@ -639,6 +656,12 @@ fn ten_or_more_poison(view: &SbaView<'_>) -> Vec<SbaSubject> {
         .collect()
 }
 
+fn team_poison(view: &SbaView<'_>) -> Vec<SbaSubject> {
+    view.remaining_players()
+        .filter(|p| p.counter("poison") >= 15 && !view.env.cannot_lose(p.id()))
+        .map(|p| SbaSubject::Player(p.id()))
+        .collect()
+}
 // CR 704.5d, CR 111.7
 fn token_off_battlefield(view: &SbaView<'_>) -> Vec<SbaSubject> {
     let markers = view.events.markers();

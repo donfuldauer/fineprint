@@ -348,7 +348,11 @@ impl World {
         let order = self.game.turn_order().to_vec();
         let (losers, remaining): (Vec<PlayerId>, Vec<PlayerId>) =
             order.iter().partition(|&&p| self.has_lost(p));
-        if remaining.len() > 1 {
+        if remaining.len() > 1
+            && !(crate::format::thg::enabled(&self.format)
+                && remaining.len() == 2
+                && crate::format::thg::partner(&self.game, remaining[0]) == Some(remaining[1]))
+        {
             return;
         }
         let mut winners = remaining;
@@ -371,8 +375,10 @@ impl World {
     /// Ends the game outside a run: `loser` loses (CR 104.3a for a concession; a timeout under
     /// the game-loss policy alike) and, in a game of two, the other player wins at once.
     pub(super) fn end_by_loss(&mut self, loser: PlayerId, reason: GameOverReason) {
-        if let Some(mut p) = self.game.player_mut(loser) {
-            p.set_designation(LOST_THE_GAME, crate::state::DesignationValue::Flag);
+        for loser in crate::format::thg::members(&self.game, loser) {
+            if let Some(mut p) = self.game.player_mut(loser) {
+                p.set_designation(LOST_THE_GAME, crate::state::DesignationValue::Flag);
+            }
         }
         // Nobody holds priority after the game ended; a failure leaves the old value, which
         // nothing reads any more.
@@ -729,6 +735,15 @@ impl HeartbeatHost for World {
             }
         }
         self.sba_env.cannot_lose = snap.loss_immunity()?;
+        if crate::format::thg::enabled(&self.format) {
+            self.sba_env.variant = crate::sba::GameVariant::TwoHeadedGiant;
+            registry.team_losses();
+            for seat in self.sba_env.cannot_lose.clone() {
+                self.sba_env
+                    .cannot_lose
+                    .extend(crate::format::thg::partner(&self.game, seat));
+            }
+        }
         let view_env = self.sba_env.clone();
         let mut post = |ctx: &EventContext<'_>,
                         view: &mut dyn FnMut(
@@ -816,7 +831,16 @@ impl HeartbeatHost for World {
             self.play.error = Some(e);
         }
         if out.as_ref().is_ok_and(|o| !o.lost_players.is_empty()) {
-            if self.game.player_count() > 2
+            if crate::format::thg::enabled(&self.format) {
+                for p in snap.game.turn_order().iter().copied() {
+                    if self.has_lost(p)
+                        && let Some(mate) = crate::format::thg::partner(&self.game, p)
+                        && let Some(mut player) = self.game.player_mut(mate)
+                    {
+                        player.set_designation(LOST_THE_GAME, crate::state::DesignationValue::Flag);
+                    }
+                }
+            } else if self.game.player_count() > 2
                 && let Err(e) = self.departures()
             {
                 self.play.error = Some(e);
@@ -955,14 +979,16 @@ impl TurnHost for World {
             .copied()
             .filter(|&p| !self.has_lost(p))
             .collect();
-        self.play.control.begin_turn(active);
-        self.fire_hooks(crate::effects::TurnEvent::TurnBegins {
-            player: active,
-            turn: self.game.turn().turn_number(),
-        })?;
-        self.play
-            .turns
-            .insert(active, self.game.turn().turn_number());
+        for active in crate::format::thg::members(&self.game, active) {
+            self.play.control.begin_turn(active);
+            self.fire_hooks(crate::effects::TurnEvent::TurnBegins {
+                player: active,
+                turn: self.game.turn().turn_number(),
+            })?;
+            self.play
+                .turns
+                .insert(active, self.game.turn().turn_number());
+        }
         self.play.lands.clear();
         self.play.previous_casts.clear();
         for (p, _) in &self.play.cast {
@@ -976,7 +1002,11 @@ impl TurnHost for World {
         self.play.died.clear();
         self.play.used_turn.clear();
         self.play.loyalty.clear();
-        self.execute_one(GameEvent::TurnBegins { player: active })
+        self.execute(
+            crate::format::thg::members(&self.game, active)
+                .map(|player| GameEvent::TurnBegins { player })
+                .collect(),
+        )
     }
 
     fn begin_phase(&mut self, phase: Phase) -> Result<(), Interrupt> {
@@ -1278,7 +1308,13 @@ pub(super) fn advance(w: &mut World, choices: &mut ChoiceContext<'_>) -> Result<
         w.scheduler = Some(scheduler);
         return result.map(|_| ());
     }
-    let order = w.game.turn_order().to_vec();
+    let order: Vec<_> = w
+        .game
+        .turn_order()
+        .iter()
+        .copied()
+        .filter(|&p| crate::format::thg::primary(&w.game, p) == p)
+        .collect();
     let mut dropped = vec![];
     let planned = {
         let view: &World = w;

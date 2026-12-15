@@ -763,7 +763,9 @@ pub fn run_segment<H: TurnHost + ?Sized>(
         }
         Step::Draw => {
             // CR 504.1, CR 703.4d (a skipped first draw step returned above, CR 103.8).
-            host.draw_card(active, choices)?;
+            for p in crate::format::thg::members(host.game(), active) {
+                host.draw_card(p, choices)?;
+            }
             run_registry(host, registry, segment, active, choices)?;
             // CR 504.2.
             heartbeat(host, state, choices)?;
@@ -806,11 +808,23 @@ fn run_untap<H: TurnHost + ?Sized>(
     choices: &mut ChoiceContext<'_>,
 ) -> Result<(), Interrupt> {
     // CR 502.1: first, phasing.
-    host.apply_phasing(active)?;
+    for p in crate::format::thg::members(host.game(), active) {
+        host.apply_phasing(p)?;
+    }
     // CR 502.2, CR 732.2: second, the day/night check against the previous turn.
     host.check_day_night(state.previous_active)?;
     // CR 502.3: third, the active player determines which permanents untap, then untaps them
     // all simultaneously.
+    for p in crate::format::thg::members(host.game(), active) {
+        untap_player(host, p, choices)?;
+    }
+    Ok(())
+}
+fn untap_player<H: TurnHost + ?Sized>(
+    host: &mut H,
+    active: PlayerId,
+    choices: &mut ChoiceContext<'_>,
+) -> Result<(), Interrupt> {
     let options = host.untap_options(active);
     if options.choosable.is_empty() {
         // No decision: the host's forced list, as given; nothing to untap, no call
@@ -991,7 +1005,9 @@ fn cleanup<H: TurnHost + ?Sized>(
         }
         entered = false;
         // CR 514.1, CR 703.4n.
-        cleanup_discard(host, active, choices)?;
+        for p in crate::format::thg::members(host.game(), active) {
+            cleanup_discard(host, p, choices)?;
+        }
         // CR 514.2, CR 703.4p: always, even if nothing was discarded.
         host.end_of_turn_cleanup()?;
         run_registry(host, registry, segment, active, choices)?;

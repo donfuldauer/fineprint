@@ -1155,3 +1155,82 @@ fn req_fmt_001_003_api_002_turn_001_002_multiplayer() {
         assert_eq!(over.losers.len(), 3);
     }
 }
+
+/// REQ-TURN-002, REQ-SBA-001. Exercise a complete four-seat game and both partners' views.
+#[test]
+fn req_turn_002_thg_team_turns_and_privacy() {
+    let mut cfg = config(TimeoutPolicy::AutoPass);
+    let mut f = crate::format::preset("two-headed-giant").unwrap();
+    f.deck = cfg.format.deck;
+    f.starting_hand_size = 3;
+    f.timeout_policy = TimeoutPolicy::AutoPass;
+    cfg.format = f;
+    cfg.starting_player = Some(P2);
+    cfg.decks.extend([deck_of(BLUE, 5), deck_of(WHITE, 5)]);
+    let mut e = engine();
+    let id = e.create_match(cfg, 42).unwrap();
+    let p3 = PlayerId::new(3);
+    let p4 = PlayerId::new(4);
+    for p in [P1, P2, p3, p4, P1, P2, p3, p4] {
+        let q = e.get_pending_choice(id).unwrap().unwrap();
+        assert_eq!(q.chooser, p);
+        e.submit_timeout(id, p).unwrap();
+    }
+    for v in [
+        Viewer::Player(P1),
+        Viewer::Player(P2),
+        Viewer::Player(p3),
+        Viewer::Player(p4),
+        Viewer::Spectator,
+    ] {
+        let view = e.get_player_view(id, v).unwrap();
+        for seat in [P1, P2, p3, p4] {
+            let visible = matches!(v,Viewer::Player(p) if (p.get()<=2)==(seat.get()<=2));
+            assert!(
+                view.zones.hands[&crate::view::player_wire(seat)]
+                    .iter()
+                    .all(|h| matches!(h, crate::view::HandEntryView::Visible(_)) == visible)
+            );
+        }
+        assert!(view.players.iter().all(|s| s.life == 30));
+    }
+    let saved = e.serialize_state(id).unwrap();
+    let resume = e.deserialize_state(&saved).unwrap();
+    let second = e.deserialize_state(&saved).unwrap();
+    let over = e.concede(second, P2).unwrap().game_over.unwrap();
+    assert_eq!((over.winners, over.losers), (vec![p3, p4], vec![P1, P2]));
+    let mut drew = false;
+    for _ in 0..130 {
+        let view = e.get_player_view(id, Viewer::Spectator).unwrap();
+        let hands = view
+            .players
+            .iter()
+            .map(|s| s.hand_count)
+            .collect::<Vec<_>>();
+        if view.turn_info.turn_number == 1 {
+            assert_eq!(hands, [3, 3, 3, 3]);
+        }
+        if view.turn_info.turn_number == 2 && hands[2] == 4 {
+            assert_eq!(hands, [3, 3, 4, 4]);
+            drew = true;
+            break;
+        }
+        let q = e.get_pending_choice(id).unwrap().unwrap();
+        e.submit_timeout(id, q.chooser).unwrap();
+        e.submit_timeout(resume, q.chooser).unwrap();
+    }
+    assert!(drew);
+    let result = play_out(&mut e, id);
+    assert_eq!(result, play_out(&mut e, resume));
+    assert_eq!(
+        result
+            .last()
+            .unwrap()
+            .game_over
+            .as_ref()
+            .unwrap()
+            .winners
+            .len(),
+        2
+    );
+}

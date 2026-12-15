@@ -361,6 +361,9 @@ impl Session {
             origin.format.starting_life
         };
         let mut game = GameState::new(origin.seed, origin.decks.len(), life).map_err(internal)?;
+        if crate::format::thg::enabled(&origin.format) {
+            crate::format::thg::install(&mut game);
+        }
         let players = game.turn_order().to_vec();
         let mut zones = Zones::new(
             &players,
@@ -661,12 +664,13 @@ impl Session {
         if self.is_over() || self.live.eliminated(player) {
             return Err(ApiError::GameOver);
         }
-        if self
-            .players
-            .iter()
-            .filter(|&&p| !self.live.eliminated(p))
-            .count()
-            <= 2
+        if crate::format::thg::enabled(&self.live.format)
+            || self
+                .players
+                .iter()
+                .filter(|&&p| !self.live.eliminated(p))
+                .count()
+                <= 2
         {
             return Ok(self.end(terminal));
         }
@@ -864,7 +868,8 @@ fn check_config(
 ) -> Result<(), ApiError> {
     format.check().map_err(|_| ApiError::InvalidFormat)?;
     let seats = u32::try_from(decks.len()).unwrap_or(u32::MAX);
-    if !(SUPPORTED_SEATS..=MAX_SEATS).contains(&decks.len())
+    if (crate::format::thg::enabled(format) && seats != 4)
+        || !(SUPPORTED_SEATS..=MAX_SEATS).contains(&decks.len())
         || seats < format.players.min
         || seats > format.players.max
     {

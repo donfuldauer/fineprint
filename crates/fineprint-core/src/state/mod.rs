@@ -173,6 +173,17 @@ impl GameState {
     /// is copied, when this method is called. The guard exposes field setters only, never
     /// `&mut PlayerState`, so the stored player's id always equals its key.
     pub fn player_mut(&mut self, id: PlayerId) -> Option<PlayerMut<'_>> {
+        if let Some(mate) = crate::format::thg::partner(self, id) {
+            let (mut first, mut second) = (None, None);
+            for (&seat, p) in &mut self.players {
+                if seat == id {
+                    first = Some(Arc::make_mut(p))
+                } else if seat == mate {
+                    second = Some(Arc::make_mut(p))
+                }
+            }
+            return Some(PlayerMut::team(first?, second?));
+        }
         self.players
             .get_mut(&id)
             .map(|p| PlayerMut::new(Arc::make_mut(p)))

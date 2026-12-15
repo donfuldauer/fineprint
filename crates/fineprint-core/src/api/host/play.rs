@@ -796,7 +796,13 @@ impl ActionHost for World {
     fn timing(&self, player: PlayerId) -> TimingContext {
         TimingContext {
             player,
-            active_player: self.game.turn().active_player(),
+            active_player: self.game.turn().active_player().map(|active| {
+                if crate::format::thg::partner(&self.game, active) == Some(player) {
+                    player
+                } else {
+                    active
+                }
+            }),
             phase: self.events.phase(),
             step: self.events.step(),
             stack_empty: self.stack_is_empty(),

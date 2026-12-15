@@ -355,3 +355,36 @@ fn req_api_002_multi_chapter() {
         }
     });
 }
+
+/// REQ-SBA-001. Life and poison are shared, other counters belong to their recipient.
+#[test]
+fn req_sba_001_thg_shared_thresholds() {
+    for poison in [true, false] {
+        let (mut w, _) = world(0, 0);
+        w.game.add_player(30).unwrap();
+        w.game.add_player(30).unwrap();
+        w.format = Arc::new(crate::format::thg::preset());
+        crate::format::thg::install(&mut w.game);
+        with_choices(w, move |w, c| {
+            let mut p = w.game.player_mut(P2).unwrap();
+            p.set_life(1);
+            p.set_counter("poison", 14);
+            p.set_counter("energy", 1);
+            let mate = w.game.player(P1).unwrap();
+            assert_eq!(
+                (mate.life(), mate.counter("poison"), mate.counter("energy")),
+                (1, 14, 0)
+            );
+            w.sba_pass(c).unwrap();
+            assert!(w.game_over.is_none());
+            let mut p = w.game.player_mut(P1).unwrap();
+            if poison {
+                p.set_counter("poison", 15);
+            } else {
+                p.set_life(0);
+            }
+            w.sba_pass(c).unwrap();
+            assert_eq!(w.game_over.as_ref().unwrap().losers, [P1, P2]);
+        });
+    }
+}

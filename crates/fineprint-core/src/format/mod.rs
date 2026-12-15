@@ -16,6 +16,7 @@ pub use commander::{brawl, commander};
 mod banlist;
 mod config;
 mod presets;
+pub mod thg;
 mod validate;
 
 #[cfg(test)]

@@ -749,7 +749,7 @@ pub(super) fn project(
     let (zv, audience, viewer_id) = match viewer {
         Viewer::Player(p) => {
             // REQ-CORE-004: the projection V(S, P) decides what the viewer can see.
-            let zv = src
+            let mut zv = src
                 .knowledge
                 .project_controlled(
                     src.zones,
@@ -759,6 +759,17 @@ pub(super) fn project(
                 .map_err(|_| ViewError::UnknownPlayer(p))?;
             if src.game.player(p).is_none() {
                 return Err(ViewError::UnknownPlayer(p));
+            }
+            if let Some(mate) = crate::format::thg::partner(src.game, p)
+                && let Some(player) = zv.players.get_mut(&mate)
+            {
+                let partner = src
+                    .knowledge
+                    .project(src.zones, mate)
+                    .map_err(|_| ViewError::UnknownPlayer(mate))?;
+                if let Some(own) = partner.players.get(&mate) {
+                    player.hand = own.hand.clone();
+                }
             }
             (zv, Audience::Player(p), Some(player_wire(p)))
         }

@@ -438,6 +438,7 @@ fn deal<H: GameStartHost + ?Sized>(
             }
         }
     };
+    let starting = crate::format::thg::primary(host.game(), starting);
     host.set_starting_player(starting)?;
 
     // CR 103.3: each player shuffles their deck, in stored turn order.
