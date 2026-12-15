@@ -1453,3 +1453,21 @@ hook shared with CR-067. Reuse PREGAME_ACTION with bounds 0..1 and SPECIAL_ACTIO
 Why: REQ-NET-003 and CR 103.2b require an informed choice before shuffling while protecting
 unrevealed sideboard identities. CR 702.139 makes the selected companion public.
 Consumers affected: game-start hosts, state view builders, replay and client view consumers.
+
+## CR-071 — Hand activation for augment (#139)
+Requested by: #139   Kind: additive   Status: open
+
+Change: register native.action.augment at version 1 with empty parameters.
+An activated ability functioning in HAND with this effect reveals its
+source on activation. Its sole target is a creature bearing the HOST
+keyword marker. On resolution, join its source card underneath the
+host as a component. Mark the resulting permanent augmented until it
+changes zones. Restrict these cards and actions to preset unset.
+
+Why: REQ-OBJ-002 requires opt-in layout handling. The execution convention
+uses the external Unstable mechanics guide and the existing target,
+payment and activation protocols.
+
+Consumers affected: native registry, deck validation, live action
+generation, target checks and combined permanent tracking. Engines
+without this extension reject the new native id.
