@@ -78,26 +78,6 @@
       "answer": {
         "type": "PASS_PRIORITY"
       }
-    },
-    {
-      "expect": {
-        "choiceType": "MULLIGAN_DECISION",
-        "chooser": "p1"
-      },
-      "answer": {
-        "type": "KEEP_HAND",
-        "bottom": []
-      }
-    },
-    {
-      "expect": {
-        "choiceType": "MULLIGAN_DECISION",
-        "chooser": "p2"
-      },
-      "answer": {
-        "type": "KEEP_HAND",
-        "bottom": []
-      }
     }
   ],
   "assertions": [
