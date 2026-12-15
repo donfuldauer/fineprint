@@ -854,3 +854,27 @@ attachment link adds an UNATTACHED event naming attachment and host.
 These inputs let the regression suite exercise real procedures with no scripted
 timeouts or post-setup state mutations. Existing formats retain single-heartbeat
 execution. Consumers are the scenario decoder, StateHost and xtask pzl.
+
+## CR-037 — Live replacement field bindings (#113)
+
+FP-111. REQ-EVENT-001, REQ-EVENT-002, REQ-DSL-009. Additive interpretation of
+the existing filter and MODIFY_EVENT fields. No event discriminants change.
+
+* A zone destination filter HAND_OR_LIBRARY accepts either. The affected player's
+  optional command-zone redirect uses overrides614_5. Declining it suppresses it
+  for the current event shape. A destination change permits a new decision.
+* For ENTERS, controller CONTROLLER installs the source controller, copyFrom
+  SOURCE copies the replacement source, and counterKind plus amount stages
+  counters. The controller filter OPPONENT reads the projected controller.
+  COUNTERS_PUT multiply scales the resulting counter event.
+* DRAWN filters.player CONTROLLER scopes a replacement to its controller.
+  drawSelection LAND_OR_NONLAND chooses the category before revealing to a
+  matching card. dredge takes the positive mill count and requires that many
+  cards in the library. Replaced draws do not generate DRAWN events.
+* Competing replacements use SELECT_REPLACEMENT in stable source and ability
+  order. A selected optional effect requests YES or NO before it is consumed.
+  Text choices use SUBMIT_CHOICE_VALUE.
+
+These bindings allow a single synthetic ability definition to drive live play,
+replay and scenario tests. Consumers include the match host and the replacement
+and trigger adapters.
