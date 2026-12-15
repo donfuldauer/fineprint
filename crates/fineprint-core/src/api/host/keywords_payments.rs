@@ -585,3 +585,221 @@ impl World {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::host::host_tests::world;
+    use crate::api::test_support::{P1, P2};
+    use crate::permanent::{AttackState, AttackTarget};
+    use fineprint_dsl::card::CardFaceDSL;
+    use serde_json::{Value, json};
+
+    fn face(w: &mut World, id: ObjectId) -> &mut CardFaceDSL {
+        let card = w.zones.object(id).unwrap().card;
+        &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0]
+    }
+
+    fn grant(w: &mut World, id: ObjectId, key: &str, params: Value) -> ChoiceResponse {
+        face(w, id).abilities = vec![
+            serde_json::from_value(
+                json!({"kind":"KEYWORD","abilityId":"pay","keyword":key,"params":params}),
+            )
+            .unwrap(),
+        ];
+        ChoiceResponse::Activate {
+            object: id,
+            ability_id: "pay.k0".into(),
+        }
+    }
+
+    fn creature(w: &mut World, id: ObjectId, power: i64) {
+        let f = face(w, id);
+        f.card_types = vec!["Creature".into()];
+        f.power = Some(V::Literal(power));
+        f.toughness = Some(V::Literal(4));
+        f.abilities.clear();
+    }
+
+    fn begin(w: &mut World, phase: Phase) {
+        w.game.set_active_player(Some(P1)).unwrap();
+        w.game.set_turn_number(1);
+        w.begin_turn(P1).unwrap();
+        w.begin_phase(phase).unwrap();
+    }
+
+    // REQ-DSL-014, REQ-EVENT-002. CR 702.122a–e, 702.171a–c, 107.1b.
+    #[test]
+    fn req_dsl_014_crew_saddle_threshold_selection_and_expiry() {
+        for key in ["CREW", "SADDLE"] {
+            let (mut w, source) = world(0, 3);
+            begin(&mut w, Phase::PrecombatMain);
+            face(&mut w, source).card_types = vec!["Artifact".into()];
+            let action = grant(&mut w, source, key, json!({"n":3}));
+            let mut ids = vec![];
+            for (id, n) in w.hand(P1).into_iter().zip([2, 1, -1]) {
+                creature(&mut w, id, n);
+                ids.push(
+                    w.move_card(id, ZoneKind::Battlefield, Some(P1), ZoneChangeCause::Other)
+                        .unwrap(),
+                );
+            }
+            w.permanents.set_tapped(ids[1], true).unwrap();
+            assert!(!w.priority_actions(P1).contains(&action));
+            w.permanents.set_tapped(ids[1], false).unwrap();
+            assert!(w.priority_actions(P1).contains(&action), "{key}");
+            assert!(!w.priority_actions(P2).contains(&action));
+            let mut session =
+                ChoiceSession::start(w.clone(), |w, c| w.take_action(P1, &action, c)).unwrap();
+            let r = session.pending().unwrap();
+            assert_eq!(
+                r.default_on_timeout,
+                ChoiceResponse::SubmitObjectSelection {
+                    objects: ids[..2].to_vec()
+                }
+            );
+            let request = r.request_id;
+            let mut insufficient =
+                ChoiceSession::start(w, |w, c| w.take_action(P1, &action, c)).unwrap();
+            insufficient
+                .submit(
+                    request,
+                    ChoiceResponse::SubmitObjectSelection {
+                        objects: ids.clone(),
+                    },
+                )
+                .unwrap();
+            let Status::Done { state, .. } = insufficient.status() else {
+                panic!("rollback")
+            };
+            assert!(state.play.stack.is_empty());
+            assert!(!state.object(ids[0]).unwrap().tapped);
+            session.submit_default(request).unwrap();
+            let Status::Done { state, .. } = session.status() else {
+                panic!("payment")
+            };
+            let mut w = state.clone();
+            assert!(w.object(ids[0]).unwrap().tapped && w.object(ids[1]).unwrap().tapped);
+            assert!(!w.object(ids[2]).unwrap().tapped);
+            let event = w.contributor_event(
+                w.play.stack.last().unwrap().id,
+                TriggerEvent::new(vec![EventKind::Activated]),
+            );
+            assert_eq!(
+                event.fields.get("contributors"),
+                Some(&EventField::Objects(ids[..2].to_vec()))
+            );
+            w.resolve_top(&mut ChoiceContext::auto_default()).unwrap();
+            let active = |w: &World| {
+                if key == "SADDLE" {
+                    w.permanents
+                        .get(source)
+                        .unwrap()
+                        .designation("saddled")
+                        .is_some()
+                } else {
+                    w.object(source)
+                        .unwrap()
+                        .characteristics
+                        .card_types
+                        .contains("Creature")
+                }
+            };
+            assert!(active(&w));
+            w.end_of_turn_cleanup().unwrap();
+            assert!(!active(&w));
+        }
+    }
+
+    // REQ-DSL-014. CR 702.49a–d, 508.4a, 508.4d.
+    #[test]
+    fn req_dsl_014_ninjutsu_pays_only_with_an_unblocked_attacker() {
+        for command in [false, true] {
+            let (mut w, attacker) = world(0, 1);
+            begin(&mut w, Phase::Combat);
+            let mut source = w.hand(P1)[0];
+            if command {
+                source = w
+                    .move_card(source, ZoneKind::Command, None, ZoneChangeCause::Other)
+                    .unwrap();
+            }
+            let card = w.zones.object(source).unwrap().card;
+            creature(&mut w, attacker, 1);
+            creature(&mut w, source, 3);
+            let action = grant(
+                &mut w,
+                source,
+                "NINJUTSU",
+                json!({"commander":command,"cost":{"cost":"PAY_MANA","mana":"{0}"}}),
+            );
+            let target = AttackTarget::Player(P2);
+            w.permanents
+                .set_attack(attacker, AttackState::Attacking(Some(target)))
+                .unwrap();
+            assert!(!w.priority_actions(P1).contains(&action));
+            w.begin_step(Step::DeclareBlockers).unwrap();
+            w.permanents.set_blocked(attacker, true).unwrap();
+            assert!(!w.priority_actions(P1).contains(&action));
+            w.permanents.set_blocked(attacker, false).unwrap();
+            assert!(w.priority_actions(P1).contains(&action), "{command}");
+            let mut ctx = ChoiceContext::auto_default();
+            w.take_action(P1, &action, &mut ctx).unwrap();
+            assert!(w.permanents.get(attacker).is_none());
+            assert!(w.zones.object(source).is_some());
+            w.resolve_top(&mut ctx).unwrap();
+            let entrant = w.zones.object_of_card(card).unwrap();
+            assert!(w.object(entrant).unwrap().tapped);
+            assert_eq!(w.sneak_target(entrant), Some(target));
+        }
+    }
+
+    // REQ-DSL-014. CR 702.60a–b, 201.2a, 401.4. Only a card sharing
+    // the name may be cast. The other cards have a private ordering.
+    #[test]
+    fn req_dsl_014_ripple_matches_name_and_orders_remainder() {
+        let (mut w, source) = world(4, 0);
+        begin(&mut w, Phase::PrecombatMain);
+        let cards = w.library(P1);
+        for id in &cards {
+            let f = face(&mut w, *id);
+            f.card_types = vec!["Instant".into()];
+            f.abilities.clear();
+        }
+        face(&mut w, cards[0]).name = "test.different".into();
+        face(&mut w, cards[2]).name = "test.third".into();
+        let mut session = ChoiceSession::start(w, move |w, c| w.ripple(c, P1, source, 3)).unwrap();
+        let req = session.pending().unwrap();
+        assert_eq!(
+            req.payload,
+            ChoicePayload::SelectObjectsFromZone {
+                candidates: vec![cards[1]]
+            }
+        );
+        session
+            .submit(
+                req.request_id,
+                ChoiceResponse::SubmitObjectSelection {
+                    objects: vec![cards[1]],
+                },
+            )
+            .unwrap();
+        let order = session.pending().unwrap();
+        assert_eq!(order.choice_type, ChoiceType::OrderCards);
+        assert!(order.hidden);
+        session
+            .submit(
+                order.request_id,
+                ChoiceResponse::SubmitOrdering {
+                    top: vec![],
+                    bottom: vec![cards[2], cards[0]],
+                    graveyard: vec![],
+                },
+            )
+            .unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("order")
+        };
+        assert_eq!(state.library(P1), vec![cards[3], cards[2], cards[0]]);
+        assert_eq!(state.play.stack.len(), 1);
+    }
+}
