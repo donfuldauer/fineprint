@@ -1072,9 +1072,10 @@ and rechecks legality on resolution under CR 608.2b.
 
 Existing implementors remain source compatible. No choice schema changes.
 
-## CR-052 — Host rule parameters and live queries (#121, #334)
+## CR-052 — RuleModification: host rule parameters and live queries
+Requested by: #121 FP-119 and #334   Kind: additive   Status: open
 
-REQ-DSL-008/009/013, REQ-TURN-003, REQ-EVENT-001. Additive interpretation
+Change: define the interpretation
 of the existing RuleModification params map at the SRS §14.4.3 owners.
 Use the existing players selector and uppercase action convention.
 Unknown parameter sets confer no new behavior. No new discriminants.
@@ -1102,10 +1103,19 @@ These parameters do not change keyword-specific payloads.
 CR-052 adapter signatures (additive defaults). TurnHost::skip_draw_step
 (&self, active: PlayerId) -> Result<bool, Interrupt> defaults to Ok(false).
 SbaEnvironment::cannot_lose(&self, player: PlayerId) -> bool defaults to
-false, backed by a per-pass set on StoredSbaEnvironment. To keep damage
+false, backed by the per-pass set `StoredSbaEnvironment.cannot_lose: BTreeSet<PlayerId>`. To keep damage
 and derived life changes distinct, CharacteristicsProvider::prohibits_life_change
 (&self, player: PlayerId, delta: i64) -> bool defaults to false. Query the
 same pre-batch view when life loss is a consequence of damage.
+
+Why: REQ-DSL-008, REQ-DSL-009, REQ-DSL-013, REQ-TURN-003 and REQ-EVENT-001
+require the designated procedures to consult the live rule set. Indexing
+a rule alone leaves those procedures unable to apply it.
+
+Consumers affected: fineprint-core layers, API host, turn sequencer,
+SBA registry, events, memory, casting, activation, payment and resolution,
+Rust callers constructing StoredSbaEnvironment, DSL authors, and the
+xtask query guard. Existing wire fields and bindings remain unchanged.
 
 ## CR-051 — ModeAST optional additional cost (#334, #219)
 Requested by: #334   Kind: additive   Status: open
