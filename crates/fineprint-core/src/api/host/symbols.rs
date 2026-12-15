@@ -111,7 +111,11 @@ pub(super) fn bases(
 
 // Budget untrusted proposal products like the mode legality probe. Try all
 // final options first too, so long strings of identical hybrids can use either color.
-pub(super) fn any_assignment(slots: &[Vec<String>], mut check: impl FnMut(&[u32]) -> bool) -> bool {
+pub(super) fn any_assignment(
+    slots: &[Vec<String>],
+    costs: usize,
+    mut check: impl FnMut(&[u32]) -> bool,
+) -> bool {
     let mut digits = vec![0; slots.len()];
     if check(&digits) {
         return true;
@@ -123,12 +127,28 @@ pub(super) fn any_assignment(slots: &[Vec<String>], mut check: impl FnMut(&[u32]
     if check(&last) {
         return true;
     }
+    // Identical choices in the announced mana cost are interchangeable.
+    // Visit each multiset once, so e.g. fourteen identical hybrids take
+    // fifteen probes instead of 16384. Reduction stages are order-sensitive.
+    let mut previous = BTreeMap::new();
+    let predecessor: Vec<_> = slots
+        .iter()
+        .take(costs)
+        .enumerate()
+        .map(|(i, slot)| previous.insert(slot, i))
+        .collect();
     for _ in 0..4096 {
         let Some(i) = (0..digits.len()).rev().find(|&i| digits[i] < last[i]) else {
             break;
         };
         digits[i] += 1;
-        digits[i + 1..].fill(0);
+        for j in i + 1..digits.len() {
+            digits[j] = predecessor
+                .get(j)
+                .copied()
+                .flatten()
+                .map_or(0, |k| digits[k]);
+        }
         if digits == last {
             break;
         }

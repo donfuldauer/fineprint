@@ -186,7 +186,7 @@ impl World {
             .into_iter()
             .filter(|route| {
                 let slots = super::symbols::labels(&route.costs, false);
-                super::symbols::any_assignment(&slots, |answers| {
+                super::symbols::any_assignment(&slots, slots.len(), |answers| {
                     let Some(cost) = route.lock(Some(0), answers) else {
                         return false;
                     };

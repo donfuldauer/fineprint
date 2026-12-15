@@ -418,12 +418,7 @@ impl World {
             })
             .collect()
     }
-    fn substitute(
-        &self,
-        method: Method,
-        object: ObjectId,
-        cost: &ManaComponent,
-    ) -> Result<ManaComponent, PayError> {
+    fn method_use(&self, method: Method, object: ObjectId) -> Result<MethodUse, PayError> {
         let mut colors = vec![];
         if method == Method::Convoke {
             let bits = self
@@ -447,21 +442,34 @@ impl World {
                 }
             }
         }
-        let pays = colors
-            .iter()
-            .copied()
-            .find(|&c| cost.colored(c) > 0)
-            .map_or(Pays::Generic, Pays::Color);
-        keywords::apply_method(
-            method,
-            &[MethodUse {
-                object,
-                colors,
-                pays,
-            }],
-            cost,
-        )
-        .map_err(|_| PayError::Unpayable)
+        Ok(MethodUse {
+            object,
+            colors,
+            pays: Pays::Generic,
+        })
+    }
+
+    // CR 702.51a. Match colored slots before generic. A dual-color creature
+    // already used for one color can move if another creature covers its slot.
+    // Each augmenting path visits at most five colors, irrespective of cost.
+    fn assign_convoke(uses: &mut [MethodUse], color: Color, seen: &mut Vec<Color>) -> bool {
+        if seen.contains(&color) {
+            return false;
+        }
+        seen.push(color);
+        for i in 0..uses.len() {
+            if !uses[i].colors.contains(&color) {
+                continue;
+            }
+            if let Pays::Color(old) = uses[i].pays
+                && !Self::assign_convoke(uses, old, seen)
+            {
+                continue;
+            }
+            uses[i].pays = Pays::Color(color);
+            return true;
+        }
+        false
     }
 
     pub(super) fn reveal_mana(&self, id: ObjectId, name: &str) -> Option<i64> {
@@ -631,7 +639,7 @@ impl World {
         let n = slots.len();
         slots.extend(super::symbols::reduction_labels(stages));
         let mut order = Self::reduction_steps(stages);
-        super::symbols::any_assignment(&slots, |answers| {
+        super::symbols::any_assignment(&slots, n, |answers| {
             proposal.costs.symbol_options = answers[..n].to_vec();
             super::symbols::set_halves(&mut order, &answers[n..]);
             let (base, extra) = self.announced_bases(req, proposal);
@@ -762,11 +770,22 @@ impl World {
             }
             for (i, &(m, id)) in substitutions.iter().enumerate().skip(start).rev() {
                 if !selected.iter().any(|&(_, used)| used == id)
-                    && let Ok(next) = self.substitute(m, id, &remaining)
+                    && let Ok(mut use_) = self.method_use(m, id)
                 {
-                    let mut next_selected = selected.clone();
-                    next_selected.push((m, id));
-                    pending.push((i + 1, next, next_selected));
+                    // Search every legal contribution, including using a dual
+                    // creature for a color the remaining sources cannot make.
+                    for pays in std::iter::once(Pays::Generic)
+                        .chain(use_.colors.iter().rev().copied().map(Pays::Color))
+                    {
+                        use_.pays = pays;
+                        if let Ok(next) =
+                            keywords::apply_method(m, std::slice::from_ref(&use_), &remaining)
+                        {
+                            let mut next_selected = selected.clone();
+                            next_selected.push((m, id));
+                            pending.push((i + 1, next, next_selected));
+                        }
+                    }
                 }
             }
         }
@@ -1555,13 +1574,49 @@ impl World {
             .find(|(_, o)| o.label == offer.label)
             .ok_or(PayError::Unpayable)?;
         let mut seen = std::collections::BTreeSet::new();
-        let mut after = *remaining;
+        let mut uses = Vec::new();
         for &object in objects {
             if !seen.insert(object) || !live.eligible.contains(&object) {
                 return Err(PayError::Unpayable);
             }
-            after = self.substitute(method, object, &after)?;
+            uses.push(self.method_use(method, object)?);
         }
+        if method == Method::Convoke {
+            let purpose = self.purpose(p, id);
+            // Cover deficits first so a floating white mana and a white-blue
+            // creature can pay white-blue. Fill other colored slots next.
+            let mut covered = Vec::new();
+            for color in [
+                Color::White,
+                Color::Blue,
+                Color::Black,
+                Color::Red,
+                Color::Green,
+            ] {
+                let available = self
+                    .mana_pool(p)
+                    .units()
+                    .iter()
+                    .filter(|u| u.mana_type.color() == Some(color) && u.allowed_for(&purpose))
+                    .count() as u64;
+                let need = remaining.colored(color);
+                for _ in 0..need.saturating_sub(available) {
+                    if !Self::assign_convoke(&mut uses, color, &mut Vec::new()) {
+                        break;
+                    }
+                }
+                covered.push((color, need.min(available)));
+            }
+            for (color, n) in covered {
+                for _ in 0..n {
+                    if !Self::assign_convoke(&mut uses, color, &mut Vec::new()) {
+                        break;
+                    }
+                }
+            }
+        }
+        let after =
+            keywords::apply_method(method, &uses, remaining).map_err(|_| PayError::Unpayable)?;
         let action = if method == Method::Delve {
             CostAction::Exile {
                 zone: Zone::Graveyard,
@@ -1843,6 +1898,7 @@ mod keyword_tests {
             },
         }
     }
+    /// REQ-DSL-014. CR 702.33f.
     #[test]
     fn req_cast_001_req_core_007_per_instance_history() {
         let (mut w, id) = setup("KICKER");
@@ -1871,6 +1927,7 @@ mod keyword_tests {
     }
     /// CR 702.56b, 702.78b. Only a paid keyword instance may see
     /// its own count even if the card has the same keyword twice.
+    /// REQ-DSL-014. CR 702.56b, 702.78b.
     #[test]
     fn req_dsl_014_instance_replicate_conspire() {
         let mana = Some(BTreeMap::from([(
@@ -1915,6 +1972,7 @@ mod keyword_tests {
     }
     /// REQ-DSL-014. The discard cannot be declined, paid twice or
     /// applied to the ordinary cast from hand.
+    /// REQ-DSL-014. CR 702.133a.
     #[test]
     fn req_dsl_014_action_jump_start_cost() {
         let (mut w, id) = setup("JUMP_START");
@@ -1943,6 +2001,7 @@ mod keyword_tests {
             );
         }
     }
+    /// REQ-DSL-014. CR 702.109a.
     #[test]
     fn req_cast_001_alternative_cost_per_instance() {
         let (mut w, id) = setup("DASH");
@@ -1970,6 +2029,7 @@ mod keyword_tests {
             assert!(history.costs_paid.contains(&format!("alternative.{index}")));
         }
     }
+    /// REQ-DSL-014. CR 702.109a, 702.152a, 702.185a.
     #[test]
     fn req_cast_002_req_dsl_014_delayed_at_entry() {
         for name in ["DASH", "BLITZ", "WARP"] {
@@ -1985,6 +2045,7 @@ mod keyword_tests {
             assert!(w.play.delayed_costs.is_empty());
         }
     }
+    /// REQ-DSL-014. CR 702.174a.
     #[test]
     fn req_cast_002_gift_bound_before_resolution() {
         let (mut w, id) = setup("GIFT");
@@ -2000,6 +2061,7 @@ mod keyword_tests {
             Some(Instruction::Draw { .. })
         ));
     }
+    /// REQ-DSL-014. CR 702.176a.
     #[test]
     fn req_cast_002_req_layer_001_impending() {
         let (mut w, id) = setup("IMPENDING");

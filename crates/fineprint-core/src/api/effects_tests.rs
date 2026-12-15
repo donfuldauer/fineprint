@@ -169,6 +169,7 @@ impl Game {
 
 /// REQ-API-001, REQ-API-002. Token references survive a fresh-engine restore
 /// before creation, and an individual token receives a distinct object and card.
+/// REQ-API-002. CR 701.7a, 111.3.
 #[test]
 fn req_api_001_demo_token() {
     let mut g = Game::new(vec![(builder(), 5)], vec![token()]);
@@ -196,6 +197,7 @@ fn req_api_001_demo_token() {
 }
 
 /// REQ-API-002. Inline creation applies count, enters-tapped and counter modifiers.
+/// REQ-API-002. CR 701.7a, 111.3.
 #[test]
 fn req_api_002_inline_tokens() {
     let mut d = builder();
@@ -223,6 +225,7 @@ fn req_api_002_inline_tokens() {
 
 /// REQ-API-001. Second chapter may be reached by the ordinary turn action
 /// or by activating the permanent. Both routes defer sacrifice until resolution.
+/// REQ-API-002. CR 715.2b, 715.3c, 715.4.
 #[test]
 fn req_api_001_demo_chapters() {
     for activate in [true, false] {
@@ -263,6 +266,7 @@ fn req_api_001_demo_chapters() {
 
 /// REQ-API-002. An equipment activation can move the same permanent between
 /// two creatures. Invalid choices are atomic and departure removes the link.
+/// REQ-API-002. CR 702.6a.
 #[test]
 fn req_api_002_equipment() {
     let mut equip = free(card(include_bytes!(
@@ -363,6 +367,7 @@ fn req_api_002_equipment() {
 
 /// REQ-API-002. Modal faces have independent costs, spell and land actions,
 /// and the chosen characteristics survive replay while the object is in play.
+/// REQ-API-002. CR 712.8b, 712.8c, 712.10.
 #[test]
 fn req_api_002_modal_face() {
     let mut d = modal();
@@ -425,6 +430,7 @@ fn req_api_002_modal_face() {
     g.restore();
 }
 
+/// REQ-API-002. CR 712.9.
 #[test]
 fn req_api_002_modal_land() {
     let mut d = modal();
@@ -536,6 +542,7 @@ fn req_api_002_flow_choices_across_seats() {
 
 /// REQ-API-001, REQ-API-002, REQ-SUB-001, REQ-SUB-002. A triggered
 /// token sequence suspends at proliferation and resumes in a new engine.
+/// REQ-API-002. CR 701.7a.
 #[test]
 fn req_sub_001_triggered_token_sequence() {
     let mut d = builder();
@@ -595,6 +602,7 @@ fn req_api_001_divide_before_payment() {
         g.until(|v| v.zones.battlefield.len() == n);
     }
     let action = g.offered(|a| matches!(a,Answer::Activate{ability_id,..} if ability_id=="split"));
+    let life = g.view().players[0].life;
     g.submit(action);
     let req = g.engine.get_pending_choice(g.id).unwrap().unwrap();
     let ChoicePayload::ChooseTargets { slots, .. } = req.payload else {
@@ -610,14 +618,18 @@ fn req_api_001_divide_before_payment() {
         req.payload,
         ChoicePayload::DivideValue { total: 3, .. }
     ));
+    assert_eq!(g.view().players[0].life, life);
     g.invalid(Answer::SubmitDivision {
         assignments: vec![(targets[0], 3), (targets[1], 0)],
     });
     g.restore();
+    assert_eq!(g.view().players[0].life, life);
     g.submit(Answer::SubmitDivision {
         assignments: vec![(targets[0], 1), (targets[1], 2)],
     });
+    assert_eq!(g.view().players[0].life, life - 1);
     g.restore();
+    assert_eq!(g.view().players[0].life, life - 1);
     g.until(|v| v.zones.battlefield.len() == 2);
     assert_eq!(
         g.view()

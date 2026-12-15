@@ -624,3 +624,126 @@ fn req_cast_001_optional_life_both_seats() {
         }
     }
 }
+
+/// REQ-API-002, REQ-CAST-001. CR 702.51a. Both the menu and actual
+/// payment must permit the only valid assignment in either object order.
+#[test]
+fn req_cast_001_convoke_reassigns_dual_color() {
+    use crate::choice::{ChoiceSession, Status};
+    use fineprint_dsl::card::ColorBitmask;
+    for reverse in [false, true] {
+        let (mut w, a) = world(1, 1);
+        main_phase(&mut w);
+        let req = spell(&mut w, "{W}{U}");
+        face(&mut w, req.object).abilities = vec![
+            serde_json::from_value(json!({
+                "kind":"KEYWORD","abilityId":"assist","keyword":"CONVOKE"
+            }))
+            .unwrap(),
+        ];
+        let lib = w.zones.contents(ZoneId::Library(P))[0];
+        let card = w.zones.object(lib).unwrap().card;
+        w.execute_one(GameEvent::ZoneChange {
+            object: lib,
+            request: MoveRequest::new(ZoneKind::Battlefield),
+            cause: ZoneChangeCause::Other,
+        })
+        .unwrap();
+        let b = w.zones.object_of_card(card).unwrap();
+        for id in [a, b] {
+            let f = face(&mut w, id);
+            f.card_types = vec!["Creature".into()];
+            f.abilities.clear();
+            f.color_indicator = Some(ColorBitmask::WHITE);
+            f.mana_cost = None;
+            w.permanents.set_tapped(id, false).unwrap();
+        }
+        assert!(!w.affordable(&req));
+        face(&mut w, if reverse { b } else { a }).color_indicator = ColorBitmask::new(3);
+        assert!(w.affordable(&req));
+        let run = |w: &mut World, c: &mut ChoiceContext<'_>| w.cast(&req, c);
+        let mut session = ChoiceSession::start(w, run).unwrap();
+        let id = session.pending().unwrap().request_id;
+        session
+            .submit(
+                id,
+                ChoiceResponse::PayCosts {
+                    auto_pay: false,
+                    methods: vec![(0, vec![a, b])],
+                    mana_abilities: vec![],
+                },
+            )
+            .unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("unpaid")
+        };
+        assert!(!state.stack_is_empty());
+        assert!(
+            [a, b]
+                .iter()
+                .all(|&o| state.permanents.get(o).unwrap().status().tapped)
+        );
+    }
+}
+
+/// REQ-CAST-001, REQ-EVENT-001. CR 118.3, 118.11, 701.21a. A legal
+/// replaced sacrifice counts. An opponent cannot use the same source.
+#[test]
+fn req_cast_001_skipped_sacrifice_still_pays() {
+    let (mut w, id) = world(1, 1);
+    main_phase(&mut w);
+    let f = face(&mut w, id);
+    f.card_types = vec!["Artifact".into()];
+    f.abilities = vec![serde_json::from_value(json!({
+        "kind":"ACTIVATED","abilityId":"one","isManaAbility":true,
+        "cost":[{"cost":"SACRIFICE","selector":{"ref":"SELF"},"count":{"LITERAL":1}}],
+        "effect":[{"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,"params":{"mana":"{U}"}}]
+    })).unwrap()];
+    let fineprint_dsl::ability::AbilityAST::Replacement(skip) = serde_json::from_value(json!({
+        "kind":"REPLACEMENT","abilityId":"skip",
+        "match":{"event":"ZONE_CHANGE","affected":{"ref":"SELF"},"filters":{"to":"GRAVEYARD"}},
+        "replaceWith":[{"op":"SKIP"}]
+    }))
+    .unwrap() else {
+        unreachable!()
+    };
+    w.play.injected_replacements.push((id, P, skip));
+    let opponent = PlayerId::new(2);
+    assert!(w.activate_mana_ability(opponent, id, "one").is_err());
+    assert!(w.mana_pool(opponent).is_empty());
+    assert!(w.mana_pool(P).is_empty());
+    w.activate_mana_ability(P, id, "one").unwrap();
+    assert_eq!(
+        w.mana_pool(P).units(),
+        &[crate::mana::ManaUnit::new(ManaType::Blue, id)]
+    );
+    assert!(w.permanents.get(id).is_some());
+}
+
+/// REQ-CAST-001, REQ-DSL-014. CR 601.2b. Repeated identical choices
+/// are interchangeable in both normal announcement and suspend preview.
+#[test]
+fn req_cast_001_fourteen_hybrids_with_one_white() {
+    use crate::mana::ManaUnit;
+    let (mut w, source) = world(1, 1);
+    main_phase(&mut w);
+    let hybrid = "{W/U}".repeat(14);
+    let req = spell(&mut w, &hybrid);
+    face(&mut w, req.object).abilities = vec![
+        serde_json::from_value(json!({
+            "kind":"KEYWORD","abilityId":"delay","keyword":"SUSPEND",
+            "params":{"n":2,"cost":{"cost":"PAY_MANA","mana":hybrid}}
+        }))
+        .unwrap(),
+    ];
+    for _ in 0..13 {
+        w.mana_pool_mut(P)
+            .add(ManaUnit::new(ManaType::Blue, source));
+    }
+    assert!(!w.affordable(&req));
+    assert!(w.payable_routes(P, req.object, "SUSPEND").is_empty());
+    w.mana_pool_mut(P)
+        .add(ManaUnit::new(ManaType::White, source));
+    assert!(w.affordable(&req));
+    assert_eq!(w.payable_routes(P, req.object, "SUSPEND").len(), 1);
+}
