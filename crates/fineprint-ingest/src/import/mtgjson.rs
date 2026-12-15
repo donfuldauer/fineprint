@@ -106,19 +106,27 @@ fn str_kind(v: Option<&String>) -> &'static str {
     if v.is_some() { "string" } else { "absent" }
 }
 
-fn sorted_strings(v: Option<&Value>) -> Option<Vec<String>> {
+fn sorted_terms(v: Option<&Value>, field: &str, domains: &[String]) -> Option<Vec<String>> {
+    let mut terms = Vec::new();
     match v {
-        None | Some(Value::Null) => Some(Vec::new()),
+        None | Some(Value::Null) => (),
         Some(Value::Array(a)) => {
-            let mut l = a
-                .iter()
-                .map(|x| x.as_str().map(str::to_owned))
-                .collect::<Option<Vec<_>>>()?;
-            l.sort();
-            Some(l)
+            for entry in a {
+                let input = entry.as_str()?;
+                match field {
+                    "types" => terms.push(super::terms::card_type(input).to_owned()),
+                    "subtypes" if !input.trim().is_empty() => {
+                        // The primary import stores a multi-word subtype as lexical words.
+                        terms.extend(super::terms::type_line_subtypes(domains, input));
+                    }
+                    _ => terms.push(input.to_owned()),
+                }
+            }
+            terms.sort();
         }
-        Some(_) => None,
+        Some(_) => return None,
     }
+    Some(terms)
 }
 
 fn letters(v: Option<&Value>) -> Option<fineprint_dsl::card::ColorBitmask> {
@@ -181,18 +189,7 @@ fn compare_face(index: usize, face: &NormalizedFace, m: &Value, out: &mut Vec<Va
     ] {
         let mut ours = ours.clone();
         ours.sort();
-        let theirs = sorted_strings(m.get(field)).map(|mut words| {
-            for word in &mut words {
-                *word = match field {
-                    "types" => super::terms::card_type(word),
-                    "subtypes" => super::terms::subtype(&domains, word),
-                    _ => word,
-                }
-                .to_owned();
-            }
-            words.sort();
-            words
-        });
+        let theirs = sorted_terms(m.get(field), field, &domains);
         if theirs.as_ref() != Some(&ours) {
             out.push(json!({
                 "face": index,
@@ -349,4 +346,30 @@ pub fn cross_check(
         "onlyInMtgjson": { "count": only_mtgjson.len(), "sourceIds": only_mtgjson },
         "invalidEntries": atomic.invalid_entries,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::import::normalize::normalize_card;
+
+    // REQ-ING-001, REQ-ING-002: structured subtype boundaries and type-line
+    // whitespace must not cause a disagreement or hide a missing subtype.
+    #[test]
+    fn multi_word_subtype_compares_with_lexical_words() {
+        let record = normalize_card(&json!({
+            "oracle_id":"00000000-0000-4000-8000-000000000001",
+            "name":"Synthetic sample","layout":"normal","mana_cost":"{1}",
+            "type_line":"Creature — Time Lord Doctor"
+        }))
+        .unwrap();
+        let mut row = json!({"types":["Creature"],"subtypes":["Doctor", "Time Lord"]});
+        let mut differences = Vec::new();
+        compare_face(0, &record.faces[0], &row, &mut differences);
+        assert!(differences.is_empty(), "{differences:?}");
+        row["subtypes"] = json!(["Time Lord"]);
+        compare_face(0, &record.faces[0], &row, &mut differences);
+        assert_eq!(differences.len(), 1);
+        assert_eq!(differences[0]["field"], "subtypes");
+    }
 }
