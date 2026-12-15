@@ -184,6 +184,7 @@ struct H {
     lost: BTreeSet<ObjectId>,
     /// Calls of the cast hooks (must stay 0: no spell is cast).
     cast_hooks: u32,
+    selectable: bool,
     /// A cost item paid durably (library-touching, CR 734.1): it mills one card.
     durable_item: Option<CostAST>,
     /// A cost item that can't be paid.
@@ -212,6 +213,7 @@ impl H {
             lose_on_pay: Vec::new(),
             lost: BTreeSet::new(),
             cast_hooks: 0,
+            selectable: false,
             durable_item: None,
             unpayable_item: None,
             milled: 0,
@@ -329,7 +331,39 @@ impl PayState for H {
     }
 
     fn available_mana_abilities(&self, _player: PlayerId) -> Vec<(ObjectId, String)> {
+        if self.selectable && self.pool.units().is_empty() {
+            return vec![(o(500), "produce".into())];
+        }
         Vec::new()
+    }
+
+    fn mana_output_count(&self, player: PlayerId, source: ObjectId, ability_id: &str) -> usize {
+        assert_eq!((player, source, ability_id), (p(1), o(500), "produce"));
+        2
+    }
+
+    fn activate_mana_with_choices(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        source: ObjectId,
+        ability_id: &str,
+        output: usize,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        assert_eq!((player, source, ability_id), (p(1), o(500), "produce"));
+        if !crate::effects::ask_yes_no(
+            ctx,
+            &crate::interp::EvalContext::new(player),
+            player,
+            "CR 601.2g",
+        )? {
+            return Ok(Err(PayError::Unpayable));
+        }
+        self.pool.add(ManaUnit::new(
+            [ManaType::Red, ManaType::Blue][output],
+            source,
+        ));
+        Ok(Ok(ManaActivation::default()))
     }
 
     fn activate_mana_ability(
@@ -378,7 +412,41 @@ impl PayState for H {
         _stack_object: ObjectId,
         _cost: &LockedCost,
     ) -> Vec<PaymentMethodOffer> {
+        if self.selectable {
+            return vec![PaymentMethodOffer {
+                label: "tap".into(),
+                eligible: vec![o(22)],
+            }];
+        }
         Vec::new()
+    }
+
+    fn apply_payment_method_with_choices(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        stack_object: ObjectId,
+        offer: &PaymentMethodOffer,
+        objects: &[ObjectId],
+        remaining: &ManaComponent,
+    ) -> Result<Result<ManaComponent, PayError>, Interrupt> {
+        assert_eq!(
+            (player, stack_object, offer.label.as_str()),
+            (p(1), o(1), "tap")
+        );
+        assert_eq!(objects, &[o(22)]);
+        if !crate::effects::ask_yes_no(
+            ctx,
+            &crate::interp::EvalContext::new(player),
+            player,
+            "CR 601.2h",
+        )? {
+            return Ok(Err(PayError::Unpayable));
+        }
+        self.tapped.insert(objects[0]);
+        let mut after = *remaining;
+        after.generic -= 1;
+        Ok(Ok(after))
     }
 
     fn apply_payment_method(
@@ -1822,4 +1890,61 @@ fn req_turn_002_random_params_never_panic() {
             let _ = requirements_obeyed(&h, &d);
         }
     }
+}
+
+#[test]
+fn req_turn_002_attack_payment_forwards_nested_choices() {
+    // REQ-TURN-002, REQ-CAST-001, REQ-CORE-005, REQ-NET-003.
+    let mut h = H::two(&[1]).with_rules(&[fx(1, RuleKind::AttackCost).cost(vec![mana("{1}{U}")])]);
+    h.selectable = true;
+    let before = h.state_hash();
+    let procedure = |s: &mut H, ctx: &mut ChoiceContext<'_>| {
+        let mut txn = Transactions::new(s.clone());
+        let out = declare_attackers(&mut txn, ctx, &decl(&[(1, pl(2))]))?;
+        *s = txn.into_state().expect("closed");
+        Ok(out)
+    };
+    let output = |n| ChoiceResponse::SubmitChoiceValue {
+        value: crate::choice::ChoiceValue::Number(n),
+    };
+    let answers = [
+        ChoiceResponse::PayCosts {
+            auto_pay: false,
+            methods: vec![],
+            mana_abilities: vec![(o(500), "produce".into())],
+        },
+        output(1),
+        ChoiceResponse::Yes,
+        ChoiceResponse::PayCosts {
+            auto_pay: false,
+            methods: vec![(0, vec![o(22)])],
+            mana_abilities: vec![],
+        },
+        ChoiceResponse::Yes,
+    ];
+    let mut session = ChoiceSession::start(h.clone(), procedure).expect("start");
+    for (i, answer) in answers.iter().enumerate() {
+        let request = session.pending().expect("next choice").clone();
+        assert_eq!(request.chooser, p(1));
+        if i == 1 {
+            assert!(session.submit(request.request_id, output(2)).is_err());
+            assert_eq!(session.pending(), Some(&request));
+        }
+        assert_eq!(session.state_hash(), before);
+        session
+            .submit(request.request_id, answer.clone())
+            .expect("valid answer");
+    }
+    let replay = ChoiceSession::replay(h, procedure, &answers).expect("replay");
+    assert_eq!(session.state_hash(), replay.state_hash());
+    let Status::Done {
+        state,
+        output: AttackOutcome::Declared { .. },
+    } = session.status()
+    else {
+        panic!("attack failed")
+    };
+    assert!(state.pool.units().is_empty());
+    assert_eq!(state.tapped, [o(1), o(22)].into_iter().collect());
+    assert_eq!(state.cast_hooks, 0);
 }

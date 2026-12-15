@@ -202,6 +202,7 @@ struct H {
     lose_on_pay: Vec<ObjectId>,
     lost: BTreeSet<ObjectId>,
     cast_hooks: u32,
+    confirm_item: bool,
     calls: Calls,
 }
 
@@ -222,6 +223,7 @@ impl H {
             lose_on_pay: Vec::new(),
             lost: BTreeSet::new(),
             cast_hooks: 0,
+            confirm_item: false,
             calls: Calls::default(),
         }
     }
@@ -382,6 +384,26 @@ impl PayState for H {
             self.lost.insert(c);
         }
         Ok(ManaActivation::default())
+    }
+
+    fn pay_cost_item_with_choices(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        stack_object: ObjectId,
+        item: &CostAST,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        if self.confirm_item
+            && !crate::effects::ask_yes_no(
+                ctx,
+                &crate::interp::EvalContext::new(player),
+                player,
+                "CR 601.2h",
+            )?
+        {
+            return Ok(Err(PayError::Unpayable));
+        }
+        Ok(self.pay_cost_item(player, stack_object, item))
     }
 
     fn pay_life(&mut self, _player: PlayerId, _amount: u64) -> Result<(), PayError> {
@@ -2527,4 +2549,44 @@ fn req_turn_002_spec_random_params_never_panic_r12() {
             apply_blocks(&mut perms, &ids(&[11, 12]), &d).expect("apply");
         }
     }
+}
+
+#[test]
+fn req_turn_002_block_payment_forwards_item_choice() {
+    // REQ-TURN-002, REQ-CAST-001, REQ-CORE-005, REQ-NET-003.
+    let mut h = H::new(&[1], &[11])
+        .with_rules(&[fx(1, RuleKind::BlockCost).cost(vec![CostAST::TapSource])]);
+    h.confirm_item = true;
+    let before = h.state_hash();
+    let procedure = |s: &mut H, ctx: &mut ChoiceContext<'_>| {
+        let mut txn = Transactions::new(s.clone());
+        let out = declare_blockers(&mut txn, ctx, &decl(&[(1, &[11])]))?;
+        *s = txn.into_state().expect("closed");
+        Ok(out)
+    };
+    let mut session = ChoiceSession::start(h.clone(), procedure).expect("start");
+    let request = session.pending().expect("confirm item").clone();
+    assert_eq!(request.chooser, p(2));
+    assert_eq!(session.state_hash(), before);
+    session
+        .submit(request.request_id, ChoiceResponse::Yes)
+        .expect("confirm");
+    let Status::Done {
+        state,
+        output: BlockOutcome::Declared { .. },
+    } = session.status()
+    else {
+        panic!("block failed")
+    };
+    assert_eq!(state.paid, vec![(p(2), o(1), "TAP_SOURCE".to_owned())]);
+    assert_eq!(state.cast_hooks, 0);
+    let decline = ChoiceSession::replay(h, procedure, &[ChoiceResponse::No]).expect("decline");
+    assert!(matches!(
+        decline.status(),
+        Status::Done {
+            output: BlockOutcome::RolledBack(_),
+            ..
+        }
+    ));
+    assert_eq!(decline.state_hash(), before);
 }
