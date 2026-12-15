@@ -1384,3 +1384,25 @@ Why: REQ-FMT-004 requires optional digital mechanics independent of CR.
 
 Consumers affected: native registry, format discovery, deck validation, live
 host, client demo generation and replay. No existing default changes.
+
+## CR-067 — Optional Vanguard, Conspiracy and ante (#137, #138)
+Requested by: #137 and #138   Kind: additive   Status: open
+
+Change: expose vanguard, conspiracy and ante in preset discovery. The
+first two read one VANGUARD or selected CONSPIRACY layouts from sideboard
+using existing handModifier, lifeModifier and HIDDEN_AGENDA metadata.
+A default no-op GameStartHost::before_shuffle(&mut self, choices:
+&mut ChoiceContext<'_>) -> Result<(), Interrupt> allows private choices
+before dealing. Use the existing TURN_CONSPIRACY_FACE_UP special action.
+With FormatConfig.ante enabled, add zones.ante to redacted and omniscient
+views, an array of AnteCardView { objectId, cardId, cardDefId, ownerId }
+string records. Omit the array when empty. A separate public ante ledger
+retains physical cards, independent of normal departures. Ante-only cards
+use the ANTE_ONLY keyword marker and are refused outside ante.
+
+Why: REQ-OBJ-002 and REQ-ZONE-001 require optional command layouts, private
+agenda choices and an opt-in public ante zone without changing duel saves.
+
+Consumers affected: setup and validation, all mode menus, view serialization
+and live rules. No new response variants. Old strict readers reject the
+optional ante view and unknown format ids.
