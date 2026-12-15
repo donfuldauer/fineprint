@@ -1556,6 +1556,35 @@ mod tests {
         assert!(!state.sba_env.deathtouch.contains(&a));
     }
 
+    /// REQ-TURN-002, CR 302.6. A creature entering during the previous
+    /// player's turn can attack, one entering this turn must wait.
+    #[test]
+    fn req_turn_002_control_cutoff_uses_current_turn() {
+        use crate::turn::TurnHost;
+        let (mut w, _, b) = board(&[], &[]);
+        w.begin_turn(P2).expect("next turn");
+        let card = w.game.issue_card_id().expect("card");
+        Arc::make_mut(&mut w.defs).insert(card, defs().remove(0));
+        let id = w
+            .zones
+            .create_object(
+                &mut w.ids,
+                card,
+                P2,
+                MoveRequest::new(ZoneKind::Battlefield),
+            )
+            .expect("own turn");
+        w.permanents
+            .enter(id, P2, w.game.turn().turn_number())
+            .expect("new creature");
+        let eligible = combat::attack_options(&w)
+            .attackers
+            .into_iter()
+            .map(|(object, _)| object)
+            .collect::<Vec<_>>();
+        assert_eq!(eligible, vec![b]);
+    }
+
     #[test]
     fn req_api_002_default_pass_sickness_defender_and_haste() {
         for (keys, ready) in [
