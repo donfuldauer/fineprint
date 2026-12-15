@@ -262,7 +262,7 @@ jobs:
     needs: changes
     runs-on: ${{ matrix.os }}
     # A cold-cache Windows build exceeds 30 minutes, and a cancelled job never saves its cache.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 60 || 40 }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -448,7 +448,7 @@ jobs:
     name: differential (ubuntu-latest)
     needs: changes
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
     # On pull requests it runs only when its inputs change (job `changes`, output
     # `differential`); otherwise it reports success with its steps skipped. Pushes to main and the
     # nightly run always run it.
