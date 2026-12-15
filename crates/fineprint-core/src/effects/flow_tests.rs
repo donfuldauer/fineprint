@@ -965,3 +965,59 @@ fn remember_value_and_objects() {
     let (_, r) = fdirect(&h, &c, &remember_value("test.fail", lit(1)));
     assert_eq!(err_text(r), "test.remember failure");
 }
+
+/// REQ-DSL-014. CR 701.63a. An ability controlled by player one can
+/// instruct a permanent controlled by player two to endure.
+#[test]
+fn req_dsl_014_endure_asks_the_permanents_controller() {
+    use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
+    let mut h = CHost::new();
+    let id = h.creature(2);
+    let ctx = sctx(1, Some(id), &[]);
+    let mut k = KeywordInstanceAST::new(AbilityBase::new("endure"), "ENDURE");
+    k.params = Some(std::collections::BTreeMap::from([("n".into(), 2.into())]));
+    let ins = crate::keywords::expand_action(&k).expect("expansion");
+    let choice = frun(&h, &ctx, &ins[0], &[]).pending();
+    assert_eq!(choice.chooser, p(2));
+    let answers = [ChoiceResponse::SelectModes { modes: vec![0] }];
+    let done = frun(&h, &ctx, &ins[0], &answers).done();
+    assert_eq!(done.t.h.events.markers().counter(id, "+1/+1"), 2);
+    assert_resume(&h, &ctx, &ins[0], &answers);
+}
+
+/// REQ-DSL-014. Every opponent uses their own total and makes
+/// all their choices before the next player (CR 701.55c, 701.55d).
+#[test]
+fn req_dsl_014_action_each_opponent() {
+    use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
+    use serde_json::json;
+    let h = CHost::with_players(3, 3);
+    let ctx = sctx(1, None, &[]);
+    let expand = |name: &str, params: serde_json::Value| {
+        let mut k = KeywordInstanceAST::new(AbilityBase::new("test.action"), name);
+        k.params = Some(serde_json::from_value(params).unwrap());
+        crate::keywords::expand_action(&k).unwrap().remove(0)
+    };
+    let double = expand(
+        "DOUBLE",
+        json!({"what":"LIFE","player":{"ref":"EACH_OPPONENT"}}),
+    );
+    let out = frun(&h, &ctx, &double, &[]).done();
+    assert_eq!(out.t.h.life(1), 20);
+    assert_eq!(out.t.h.life(2), 40);
+    assert_eq!(out.t.h.life(3), 40);
+    let a = json!([{"op":"GAIN_LIFE","player":{"ref":"THAT_PLAYER"},"amount":{"LITERAL":1}}]);
+    let b = json!([{"op":"GAIN_LIFE","player":{"ref":"THAT_PLAYER"},"amount":{"LITERAL":2}}]);
+    let villain = expand(
+        "FACE_A_VILLAINOUS_CHOICE",
+        json!({"optionA":a,"optionB":b,"player":{"ref":"EACH_OPPONENT"},"n":2}),
+    );
+    let mut answers = vec![];
+    for (who, index) in [(3, 0), (3, 0), (2, 1), (2, 1)] {
+        assert_eq!(frun(&h, &ctx, &villain, &answers).pending().chooser, p(who));
+        answers.push(ChoiceResponse::SelectModes { modes: vec![index] });
+    }
+    let out = frun(&h, &ctx, &villain, &answers).done();
+    assert_eq!(out.t.h.life(2), 24);
+    assert_eq!(out.t.h.life(3), 22);
+}

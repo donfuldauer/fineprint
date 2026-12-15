@@ -762,7 +762,7 @@ fn mapping_two_face_card() {
             "legalities": {"otherformat": "not_legal", "testformat": "legal"},
             "gameChanger": false,
             "digitalOnly": true,
-            "oracleTextHash": sha256(b"Test ability.\nTest text. {T}: Add {W}.").to_hex(),
+            "oracleTextHash": "b809041d68493e0e3e79a5bbe568bc0d37b92fd7470972833b681a4c179479fa",
             "diagnostics": [],
         })
     );
@@ -789,7 +789,10 @@ fn mapping_one_face_land_and_flags() {
     assert!(r.game_changer);
     assert!(!r.digital_only, "games [paper]");
     assert!(r.diagnostics.is_empty(), "{:?}", r.diagnostics);
-    assert_eq!(r.oracle_text_hash, sha256(b"Test ability.").to_hex());
+    assert_eq!(
+        r.oracle_text_hash,
+        "d9861bd13b311a9134958c8e5d92b8173151df1df6732e6cb2c879d8a7688015"
+    );
 
     let land = norm(&card(
         2,

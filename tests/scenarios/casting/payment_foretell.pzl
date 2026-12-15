@@ -1,0 +1,122 @@
+{
+  "pzlVersion": 1,
+  "title": "Set aside a card using a special action for a later turn",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-CAST-001",
+    "REQ-DSL-014"
+  ],
+  "cr": [
+    "702.143a",
+    "702.143b"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.basic_forest_control": "3e84cd6dc07bf3beac9699a11eb0a4294af82bee7906f2d6c252cab39d9f32d0",
+      "test.payment_foretell": "c495584983b3dfc26c7e6a5f9e56eb660b64261fc990e0c83c7dddbc9dbbe0f9"
+    }
+  },
+  "prngSeed": 114,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "hand": [
+          {
+            "id": "spell",
+            "card": "test.payment_foretell"
+          }
+        ],
+        "graveyard": [],
+        "library": []
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20,
+      "zones": {
+        "library": []
+      }
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "land0",
+      "card": "test.basic_forest_control",
+      "owner": "p1"
+    },
+    {
+      "id": "land1",
+      "card": "test.basic_forest_control",
+      "owner": "p1"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "ACTIVATE",
+        "object": "land0",
+        "ability_id": "intrinsic:Forest"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "ACTIVATE",
+        "object": "land1",
+        "ability_id": "intrinsic:Forest"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "SPECIAL_ACTION",
+        "kind": "FORETELL",
+        "object": "spell"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "exile",
+      "contents": [
+        "spell"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "hand",
+      "contents": [],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    }
+  ]
+}

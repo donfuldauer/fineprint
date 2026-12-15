@@ -1,0 +1,55 @@
+{
+  "cardDefId": "test.pair_one",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.pair_one",
+      "cardTypes": [
+        "Creature"
+      ],
+      "subtypes": [],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "manaCost": "{2}",
+      "abilities": [],
+      "text": [],
+      "power": {
+        "LITERAL": 1
+      },
+      "toughness": {
+        "LITERAL": 1
+      }
+    },
+    {
+      "cardTypes": [
+        "Creature"
+      ],
+      "faceKind": "MELD_RESULT",
+      "subtypes": [],
+      "supertypes": [],
+      "abilities": [],
+      "text": [],
+      "power": {
+        "LITERAL": 6
+      },
+      "toughness": {
+        "LITERAL": 6
+      },
+      "name": "test.pair_one"
+    }
+  ],
+  "layout": "MELD",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "meldPartner": "test.pair_two",
+  "definitionHash": "d31b562ba01d3ccece6dc2bfec58360e548fc1a0bd3c3e676920b02cc5e08574"
+}

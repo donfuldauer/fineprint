@@ -3298,3 +3298,40 @@ fn req_layer_001_req_event_002_cr_603_10a_look_back_sees_granted_type() {
     }
     assert_eq!(seen, [Some((7, 7)), Some((5, 5))]);
 }
+
+#[test]
+fn req_event_002_draw_controller_is_player_not_drawn_object() {
+    let subject = EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Controller));
+    let env = FakeEnv::new()
+        .post(reg(
+            1,
+            1,
+            "own",
+            with_subject(matcher(EventKind::Drawn), subject.clone()),
+        ))
+        .post(reg(
+            2,
+            2,
+            "other",
+            with_subject(matcher(EventKind::Drawn), subject),
+        ))
+        .post(reg(
+            3,
+            2,
+            "creature",
+            with_subject(
+                matcher(EventKind::Drawn),
+                EventSubject::Object(creature_sel()),
+            ),
+        ))
+        .creature(StateView::PostEvent, 5);
+    let draw = TriggerEvent::new(vec![EventKind::Drawn])
+        .with_player(p(1))
+        .with_object(Some(o(4)), Some(o(5)));
+    let mut got: Vec<_> = run(&env, &[draw])
+        .into_iter()
+        .map(|t| t.ability_id)
+        .collect();
+    got.sort();
+    assert_eq!(got, ["creature", "own"]);
+}

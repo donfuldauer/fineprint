@@ -1107,3 +1107,74 @@ fn clone_is_independent() {
     assert_eq!(bytes(&original), bytes(&snapshot));
     assert_ne!(copy, original);
 }
+
+/// REQ-DSL-003, REQ-CORE-006: removal loses the target, not the defender.
+#[test]
+fn retained_defender_after_target_change_and_attacker_departure() {
+    let mut state = with(4);
+    state.set_controller(o(4), p(2), 3).unwrap();
+    state
+        .set_attack(
+            o(1),
+            AttackState::Attacking(Some(AttackTarget::Permanent(o(4)))),
+        )
+        .unwrap();
+    // The battle's protector can differ from its controller.
+    state.attack_permanent(o(2), o(4), p(3)).unwrap();
+    assert_eq!(state.defending_player(o(3)), None);
+    state.set_controller(o(4), p(4), 4).unwrap();
+    for n in [1, 2] {
+        assert_eq!(
+            perm(&state, n).combat().attack,
+            AttackState::Attacking(None)
+        );
+        assert_eq!(state.defending_player(o(n)), Some(p(n + 1)));
+        state.remove_from_combat(o(n)).unwrap();
+        state.leave(o(n)).unwrap();
+        assert_eq!(state.defending_player(o(n)), Some(p(n + 1)));
+    }
+    state.clear_combat(o(1)).unwrap();
+    assert_eq!(state.defending_player(o(1)), None);
+    state.clear_all_combat();
+    assert_eq!(state.defending_player(o(2)), None);
+}
+
+/// REQ-CORE-006: identities of past defenders are part of the value, even when
+/// neither attacker is still on the battlefield. Insertion order is irrelevant.
+#[test]
+fn retained_defender_encoding_and_reset() {
+    let build = |order: [u64; 2], defender| {
+        let mut state = with(3);
+        for n in order {
+            state.attack_permanent(o(n), o(3), defender).unwrap();
+            state.leave(o(n)).unwrap();
+        }
+        state
+    };
+    let first = build([1, 2], p(2));
+    assert_eq!(bytes(&first), bytes(&build([2, 1], p(2))));
+    for n in 3..64 {
+        let mut other = build([1, 2], p(n));
+        assert_ne!(bytes(&first), bytes(&other));
+        other.enter(o(1), p(1), 1).unwrap();
+        assert_eq!(other.defending_player(o(1)), None);
+        other.clear_all_combat();
+        assert_eq!(other.defending_player(o(2)), None);
+    }
+    let mut state = with(2);
+    state.attack_permanent(o(1), o(2), p(3)).unwrap();
+    state
+        .set_attack(
+            o(1),
+            AttackState::Attacking(Some(AttackTarget::Player(p(4)))),
+        )
+        .unwrap();
+    assert_eq!(state.defending_player(o(1)), Some(p(4)));
+    state
+        .set_attack(
+            o(1),
+            AttackState::Attacking(Some(AttackTarget::Permanent(o(9)))),
+        )
+        .unwrap();
+    assert_eq!(state.defending_player(o(1)), None);
+}

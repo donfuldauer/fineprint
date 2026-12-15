@@ -1,0 +1,79 @@
+{
+  "pzlVersion": 1,
+  "title": "Subtype CDA precedes subtype setter even when its timestamp is later",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-LAYER-002"
+  ],
+  "cr": [
+    "613.3",
+    "613.7"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.defines_elf": "f80cd472aded6262d787d7f722e0ff158a649f307450f2bdec6bfabee2c80e8a",
+      "test.set_creature_subtype": "31ea5395134b728e5c8df37d0e7adcaa99793448f0f6bf269bcd1b7b211b161b"
+    }
+  },
+  "prngSeed": 112,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "library": [],
+        "graveyard": []
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20,
+      "zones": {
+        "library": [],
+        "graveyard": []
+      }
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "defined",
+      "card": "test.defines_elf",
+      "owner": "p1",
+      "timestamp": 2
+    },
+    {
+      "id": "setter",
+      "card": "test.set_creature_subtype",
+      "owner": "p1",
+      "timestamp": 1
+    }
+  ],
+  "turn": {
+    "number": 3,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [],
+  "assertions": [
+    {
+      "kind": "characteristics",
+      "object": "defined",
+      "expect": {
+        "types": [
+          "Creature"
+        ],
+        "subtypes": [
+          "Goblin"
+        ],
+        "abilities": [
+          "STATIC"
+        ]
+      }
+    }
+  ]
+}

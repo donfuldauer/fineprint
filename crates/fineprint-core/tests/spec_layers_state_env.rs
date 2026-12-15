@@ -229,33 +229,33 @@ fn pr187_b_before_a_on_source_of_b() {
     }
 }
 
-// REQ-LAYER-002, CR 613.8a, CR 613.8b (T3, scenario PR #187), timestamp order B before A, the
-// order record on B's source: A applies, B does not apply, and B is not ordered after A by a
-// false dependency (the brief's T3 clause). Whether the record must show a CR 613.8a existence
-// dependency on B's own source is not asserted here: the order record of an existence
-// dependency on B's own source: #242.
+// REQ-LAYER-002, CR 613.8a-b: #242. A changes B's existence even on B's
+// source, where B would have selected nothing. Every object records that order.
 #[test]
 fn pr187_b_before_a_on_source_of_b_order_record() {
     let w = scenario_world();
     for a_first in [true, false] {
-        let (s, ida, idb) = scenario(Order::BThenA, true, BLink::Linked, a_first);
-        let ida = ida.unwrap();
-        let env = GameEnvironment::new(&s, &w);
-        let (_, record) = evaluate_with_order(s.effects(), &env, oid(S_B)).unwrap();
-        let a_steps = steps_of(&record, ida);
-        let b_steps = steps_of(&record, idb);
-        assert!(!a_steps.is_empty(), "A has a step: {:?}", record.steps);
-        assert!(a_steps.iter().all(|(_, st)| st.applied), "A applies");
-        assert!(!b_steps.is_empty(), "B has a step: {:?}", record.steps);
-        assert!(
-            b_steps.iter().all(|(_, st)| !st.applied),
-            "B does not apply"
-        );
-        for (_, st) in &b_steps {
-            assert!(
-                !matches!(st.selection, Selection::Dependency | Selection::Loop),
-                "B is not ordered after A by a false dependency"
-            );
+        for order in [Order::AThenB, Order::BThenA] {
+            let (s, ida, idb) = scenario(order, true, BLink::Linked, a_first);
+            let env = GameEnvironment::new(&s, &w);
+            for id in [S_A, S_B, T] {
+                let (state, record) = evaluate_with_order(s.effects(), &env, oid(id)).unwrap();
+                assert!(!has_marker(&state));
+                let a_steps = steps_of(&record, ida.unwrap());
+                let b_steps = steps_of(&record, idb);
+                assert_eq!(a_steps.len(), 1);
+                assert_eq!(b_steps.len(), 1);
+                assert!(a_steps[0].0 < b_steps[0].0);
+                assert!(a_steps[0].1.applied);
+                assert!(!b_steps[0].1.applied);
+                let why = if order == Order::BThenA {
+                    Selection::Dependency
+                } else {
+                    Selection::Timestamp
+                };
+                assert_eq!(a_steps[0].1.selection, why);
+                assert_eq!(b_steps[0].1.selection, why);
+            }
         }
     }
 }

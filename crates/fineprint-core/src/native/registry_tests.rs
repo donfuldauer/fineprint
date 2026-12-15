@@ -85,8 +85,33 @@ fn req_dsl_015_builtin_holds_exactly_the_frozen_natives() {
     assert_eq!(
         r.keys().cloned().collect::<Vec<_>>(),
         vec![
+            NativeKey::new("native.action.abandon", 1),
+            NativeKey::new("native.action.assemble", 1),
+            NativeKey::new("native.action.assemble_a_contraption", 1),
+            NativeKey::new("native.action.augment", 1),
+            NativeKey::new("native.action.behold", 1),
+            NativeKey::new("native.action.clash", 1),
+            NativeKey::new("native.action.heal", 1),
+            NativeKey::new("native.action.learn", 1),
+            NativeKey::new("native.action.open_an_attraction", 1),
+            NativeKey::new("native.action.planeswalk", 1),
+            NativeKey::new("native.action.roll_to_visit_your_attractions", 1),
+            NativeKey::new("native.action.set_in_motion", 1),
+            NativeKey::new("native.action.time_travel", 1),
+            NativeKey::new("native.copy.cast_copy_of_card", 1),
+            NativeKey::new("native.damage.remove_all", 1),
+            NativeKey::new("native.digital", 1),
+            NativeKey::new("native.mana.add", 1),
+            NativeKey::new("native.permanent.unattach", 1),
+            NativeKey::new("native.subgame.start", 1),
             NativeKey::new(CONTROL_PLAYER_ID, 1),
-            NativeKey::new(RESTART_GAME_ID, 1)
+            NativeKey::new("native.turn.end_combat", 1),
+            NativeKey::new("native.turn.end_turn", 1),
+            NativeKey::new("native.turn.extra_phase", 1),
+            NativeKey::new("native.turn.extra_step", 1),
+            NativeKey::new("native.turn.extra_turn", 1),
+            NativeKey::new(RESTART_GAME_ID, 1),
+            NativeKey::new("native.turn.skip", 1),
         ]
     );
     for k in r.keys() {

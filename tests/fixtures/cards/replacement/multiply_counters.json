@@ -1,0 +1,64 @@
+{
+  "cardDefId": "test.multiply_counters",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.multiply_counters",
+      "cardTypes": [
+        "Artifact"
+      ],
+      "subtypes": [],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "manaCost": "{2}",
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "textSpan": [
+            0,
+            0
+          ],
+          "kind": "REPLACEMENT",
+          "functionsIn": [
+            "BATTLEFIELD"
+          ],
+          "replaceWith": [
+            {
+              "op": "MODIFY_EVENT",
+              "set": {
+                "multiply": 2
+              }
+            }
+          ],
+          "match": {
+            "event": "COUNTERS_PUT",
+            "affected": {
+              "pred": "IS_CREATURE"
+            },
+            "filters": {}
+          }
+        }
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "ce1e8d087baeb6b8f1abb3e6c81a9165c72959dc56794795841c088225df29d6"
+}

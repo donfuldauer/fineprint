@@ -9,7 +9,10 @@ use fineprint_base::ids::{CardId, ObjectId, PlayerId};
 
 /// The kind of a zone (REQ-ZONE-001, CR 400.1). Outside the game is not a zone (CR 400.11) and
 /// has no kind; see [`OutsidePool`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(deny_unknown_fields)]
 pub enum ZoneKind {
     /// A player's library (CR 401): ordered, hidden, per player.
     Library,
@@ -85,7 +88,10 @@ impl ZoneKind {
 
 /// One specific zone: a per-player zone together with its player, or a shared zone
 /// (REQ-ZONE-001, CR 400.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(deny_unknown_fields)]
 pub enum ZoneId {
     /// The library of the player.
     Library(PlayerId),
@@ -150,7 +156,8 @@ impl ZoneId {
 
 /// Where an object goes in an ordered zone (REQ-ZONE-001, CR 400.5). Ignored for unordered
 /// zones.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum Position {
     /// On top (index 0).
     Top,
@@ -254,7 +261,7 @@ pub struct Moved {
     pub to: ZoneId,
 }
 
-/// Configuration of the zone container (REQ-ZONE-001). Stand-in for the format configuration.
+/// Configuration of the zone container (REQ-ZONE-001). Sourced from the match format.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ZonesConfig {
     /// Allow players to reorder their graveyards freely (REQ-ZONE-001 item 4, the CR 404.2

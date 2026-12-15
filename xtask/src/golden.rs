@@ -5,6 +5,8 @@
 //! `cargo xtask golden record|check`: the golden-replay harness (REQ-API-005).
 //!
 //! ```text
+//! cargo xtask golden corpus --out <dir>
+//! cargo xtask golden matrix --out <dir>
 //! cargo xtask golden record [--cards <dir>] --out <dir> <seed>...
 //! cargo xtask golden check  [--cards <dir>] [--runs <n>] <path.fpreplay|dir>...
 //! ```
@@ -25,6 +27,8 @@
 //! unreadable path, a path holding no `.fpreplay`, an unreadable or invalid card library, an
 //! unwritable `--out`).
 
+mod modes;
+
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -41,6 +45,22 @@ const DEFAULT_RUNS: usize = 10;
 /// Runs the `golden` command; returns the exit code.
 pub fn run(args: &[String]) -> u8 {
     match args.split_first() {
+        Some((cmd, [flag, out]))
+            if matches!(cmd.as_str(), "corpus" | "matrix") && flag == "--out" =>
+        {
+            let generate = if cmd == "corpus" {
+                corpus
+            } else {
+                modes::record
+            };
+            match generate(Path::new(out)) {
+                Ok(()) => 0,
+                Err(e) => {
+                    eprintln!("golden corpus: {e}");
+                    1
+                }
+            }
+        }
         Some((cmd, rest)) if cmd == "record" => record(rest),
         Some((cmd, rest)) if cmd == "check" => check(rest),
         _ => {
@@ -48,6 +68,112 @@ pub fn run(args: &[String]) -> u8 {
             2
         }
     }
+}
+
+/// REQ-CORE-006 / REQ-NFR-003 / REQ-TEST-001. Produce one shared input for all
+/// bindings. The logs contain the expected hash after every accepted decision.
+fn corpus(out: &Path) -> Result<(), String> {
+    use fineprint_bot::RandomLegal;
+    use fineprint_core::{
+        api::{IRulesEngine, MatchConfig, RulesEngine},
+        format::{DeckEntry, DeckSubmission, TimeoutPolicy, preset},
+        replay::ReplayRecorder,
+    };
+    use fineprint_dsl::card::CardDefinitionDSL;
+    use serde_json::{Value, json};
+    use std::fs;
+    let dir = out.join("cards");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut definitions = Vec::new();
+    let mut cards = Vec::new();
+    let mut main = Vec::new();
+    for (i, name) in ["demo/basic_plains", "creatures/vanilla_white_1_1"]
+        .iter()
+        .enumerate()
+    {
+        let bytes = fs::read(workspace_root().join(format!("tests/fixtures/cards/{name}.json")))
+            .map_err(|e| e.to_string())?;
+        let def = CardDefinitionDSL::from_json(&bytes).map_err(|e| e.to_string())?;
+        main.push(DeckEntry {
+            card_def_id: def.card_def_id.clone(),
+            count: 3,
+        });
+        definitions.push(def);
+        cards.push(serde_json::from_slice::<Value>(&bytes).map_err(|e| e.to_string())?);
+        fs::write(dir.join(format!("{i}.json")), bytes).map_err(|e| e.to_string())?;
+    }
+    let deck = DeckSubmission {
+        command_zone: Vec::new(),
+        main,
+        sideboard: Vec::new(),
+    };
+    let mut format = preset("standard").ok_or("missing format")?;
+    format.deck.min_main = 6;
+    format.starting_hand_size = 4;
+    format.banlist_ref = None;
+    format.timeout_policy = TimeoutPolicy::AutoPassThenDefaultChoice;
+    let config = MatchConfig {
+        format,
+        decks: vec![deck; 2],
+        starting_player: None,
+    };
+    let mut cases = Vec::new();
+    for (name, seed) in [
+        ("bot", 42_u64),
+        ("bot-max", u64::MAX),
+        ("timeout-concede", 7),
+        ("timeout-deckout", 11),
+    ] {
+        let mut engine = ReplayRecorder::new(RulesEngine::new());
+        if !engine
+            .register_card_definitions(definitions.clone())
+            .rejected
+            .is_empty()
+        {
+            return Err("synthetic definitions rejected".into());
+        }
+        let session = engine
+            .create_match(config.clone(), seed)
+            .map_err(|e| e.to_string())?;
+        if name.starts_with("bot") {
+            RandomLegal::new(!seed)
+                .play(&mut engine, session, 512)
+                .map_err(|e| format!("{name}: {e:?}"))?;
+        } else {
+            // Regression scripts exercise both the timeout and concession replay tags.
+            let mut ended = false;
+            for i in 0..512 {
+                let q = engine
+                    .get_pending_choice(session)
+                    .map_err(|e| e.to_string())?
+                    .ok_or("missing decision")?;
+                let step = if name == "timeout-concede" && i == 3 {
+                    engine.concede(session, q.chooser)
+                } else {
+                    engine.submit_timeout(session, q.chooser)
+                }
+                .map_err(|e| e.to_string())?;
+                if step.game_over.is_some() {
+                    ended = true;
+                    break;
+                }
+            }
+            if !ended {
+                return Err(format!("{name} exceeded decision budget"));
+            }
+        }
+        let log = engine
+            .export_replay_log(session)
+            .map_err(|e| e.to_string())?;
+        let bytes = log.encode().map_err(|e| e.to_string())?;
+        fs::write(out.join(format!("{name}.fpreplay")), bytes).map_err(|e| e.to_string())?;
+        cases.push(json!({"name":name,"actions":log.actions.len(),"hash":log.final_state_hash()}));
+    }
+    fs::write(
+        out.join("manifest.json"),
+        json!({"cards":cards,"cases":cases}).to_string(),
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// The parsed options of a subcommand.
@@ -484,6 +610,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(lib);
         let _ = std::fs::remove_dir_all(other);
         let _ = std::fs::remove_dir_all(out.parent().expect("parent"));
+    }
+
+    /// REQ-CORE-006, REQ-TEST-001, REQ-NFR-003: full manifest and rejection of drift.
+    #[test]
+    fn req_core_006_shared_corpus() {
+        let dir = temp("matrix");
+        let out = dir.to_str().unwrap();
+        assert_eq!(run(&s(&["corpus", "--out", out])), 0);
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+        let cases = manifest["cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 4);
+        let defs = library(Some(dir.join("cards"))).unwrap();
+        let cards: Vec<_> = defs.iter().map(Vec::as_slice).collect();
+        for case in cases {
+            let path = dir.join(format!("{}.fpreplay", case["name"].as_str().unwrap()));
+            let bytes = std::fs::read(path).unwrap();
+            let mut log = fineprint_core::replay::ReplayLog::decode(&bytes).unwrap();
+            assert_eq!(case["actions"], log.actions.len());
+            assert_eq!(case["hash"], log.final_state_hash());
+            assert!(!log.actions.is_empty());
+            log.state_hashes[1] = format!("0x{}", "0".repeat(64));
+            let corrupted = log.encode().unwrap();
+            assert!(matches!(
+                check_golden(&corrupted, &cards, 1),
+                Err(ReplayError::Diverged { applied: 1, .. })
+            ));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// REQ-API-005: the default card library is the repository's.

@@ -89,10 +89,17 @@ impl ObjectWorld for World {
 
     fn matches(&self, selector: &ObjectSelectorAST, ctx: &MatchContext<'_>) -> bool {
         match selector {
-            ObjectSelectorAST::Filter(f) => f
-                .predicate
-                .as_ref()
-                .is_some_and(|q| holds(q, ctx.candidate_view)),
+            ObjectSelectorAST::Filter(f) => {
+                f.predicate.as_ref().is_some_and(|q| match q.as_ref() {
+                    PredicateAST::And(parts) => parts.iter().all(|part| match part {
+                        PredicateAST::ControlledBy { .. } => {
+                            ctx.candidate_view.controller == Some(ctx.effect_controller)
+                        }
+                        q => holds(q, ctx.candidate_view),
+                    }),
+                    _ => holds(q, ctx.candidate_view),
+                })
+            }
             ObjectSelectorAST::Ref(_) => false,
         }
     }
@@ -190,11 +197,9 @@ fn s1_scene(a_older: bool, with_a: bool) -> (GameState, World, Option<EffectId>,
 // REQ-LAYER-002, REQ-LAYER-001: CR 613.8a, 613.8b, 611.3, 113.6, 613.7. Through the real game
 // state environment, in both timestamp orders: A removes every ability of sB, B's generating
 // ability included, so B (layer 6) does not exist after A and grants no marker; sB ends with no
-// abilities. B is never ordered after A by a dependency: with A older, A applies first by
-// timestamp and B does not apply; with B older, B comes first by timestamp and does not apply
-// (sB still has an ability, so B's selector does not match it), then A applies. CR 613.8a(b):
-// applying A changes B's existence, so B waits for A (CR 613.8b); either way the final result is
-// the one CR 613.8 gives: A applies, B does not apply, no marker.
+// abilities. CR 613.8a-b: A changes B's existence even where B's selector would not match.
+// A always comes first. If B has the earlier timestamp, both the advance of A and the
+// delay of B are recorded as a dependency (#242).
 #[test]
 fn s1_removed_generating_ability_both_orders() {
     for a_older in [true, false] {
@@ -203,19 +208,8 @@ fn s1_removed_generating_ability_both_orders() {
         let (ev, steps) = layer6(&s, &world, o(1));
         assert!(!has_marker(&ev), "a_older={a_older}");
         assert!(ev.characteristics.abilities.is_empty(), "a_older={a_older}");
-        let mut want = vec![
-            (OrderItem::Effect(a), Selection::Timestamp, true),
-            (OrderItem::Effect(b), Selection::Timestamp, false),
-        ];
-        if !a_older {
-            want.reverse();
-        }
+        let want = removal_order(a_older, a, b);
         assert_eq!(steps, want, "a_older={a_older}");
-        assert!(
-            steps
-                .iter()
-                .all(|(_, selection, _)| *selection != Selection::Dependency)
-        );
         // No object gets the marker: on another object the hook judges sB as the layers give
         // it (its ability removed by A), so B does not exist there either.
         let env = GameEnvironment::new(&s, &world);
@@ -226,16 +220,25 @@ fn s1_removed_generating_ability_both_orders() {
             let (ev, steps) = layer6(&s, &world, object);
             assert!(!has_marker(&ev), "a_older={a_older} {object:?}");
             assert!(ev.characteristics.abilities.is_empty());
-            assert!(
-                steps
-                    .iter()
-                    .all(|(item, _, applied)| *item != OrderItem::Effect(b) || !applied)
-            );
+            assert_eq!(steps, want, "a_older={a_older} {object:?}");
         }
         // Deterministic and stable through the wire.
         let back = GameState::deserialize(&s.serialize().unwrap()).unwrap();
         assert_eq!(layer6(&back, &world, o(1)), layer6(&s, &world, o(1)));
     }
+}
+
+// The same two steps are recorded across the entire affected board (#251).
+fn removal_order(a_older: bool, a: EffectId, b: EffectId) -> Vec<(OrderItem, Selection, bool)> {
+    let reason = if a_older {
+        Selection::Timestamp
+    } else {
+        Selection::Dependency
+    };
+    vec![
+        (OrderItem::Effect(a), reason, true),
+        (OrderItem::Effect(b), reason, false),
+    ]
 }
 
 // REQ-LAYER-002, REQ-LAYER-001: CR 613.8a, 613.8b, 611.3: A is the static effect of sA
@@ -266,11 +269,10 @@ fn s1_static_remover_removing_its_own_ability() {
             let (ev, steps) = layer6(&s, &world, object);
             assert!(!has_marker(&ev), "a_older={a_older} {object:?}");
             assert!(ev.characteristics.abilities.is_empty(), "{object:?}");
-            assert!(steps.contains(&(OrderItem::Effect(a), Selection::Timestamp, true)));
-            assert!(
-                steps
-                    .iter()
-                    .all(|(item, _, applied)| *item != OrderItem::Effect(b) || !applied)
+            assert_eq!(
+                steps,
+                removal_order(a_older, a, b),
+                "a_older={a_older} {object:?}"
             );
         }
     }
@@ -677,4 +679,65 @@ fn d7_cache_with_documented_invalidations_equals_full_recompute() {
     s.stamp_resolved_effect().unwrap();
     s.prng_mut().next_u64();
     same_as_full(&mut cache, &s, &world);
+}
+
+// REQ-LAYER-001: the same COUNT sees a stolen creature and then an animated object.
+#[test]
+fn req_layer_001_live_cda_count_uses_evaluated_control_and_types() {
+    use fineprint_dsl::expr::{PlayerSelectorAST, ReferenceAST};
+    let mut source = creature(vec![]);
+    source.power = Some(ValueExpressionAST::Count(Box::new(selector(
+        PredicateAST::And(vec![
+            PredicateAST::IsCreature,
+            PredicateAST::ControlledBy {
+                player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
+            },
+        ]),
+    ))));
+    let mut artifact = creature(vec![]);
+    artifact.card_types = ["Artifact".to_owned()].into();
+    let world = World::default()
+        .with(o(1), source)
+        .with(o(2), creature(vec![]))
+        .with(o(3), artifact);
+    let mut game = GameState::new(1, 2, 20).unwrap();
+    let mut cache = LayerCache::new();
+    let mut check = |s: &GameState, expected| {
+        let env = GameEnvironment::new(s, &world);
+        let cached = cache.evaluate_all(s.effects(), &env).unwrap();
+        assert_eq!(cached, evaluate_all(s.effects(), &env).unwrap());
+        assert_eq!(
+            cached[&o(1)].characteristics.power,
+            Some(ValueExpressionAST::Literal(expected))
+        );
+    };
+    check(&game, 2);
+    let ts = game.stamp_resolved_effect().unwrap();
+    game.register_effect(
+        resolved_effect(
+            ts,
+            Layer::L2,
+            only(&[2]),
+            LayerModification::SetController(p(2)),
+        ),
+        None,
+    )
+    .unwrap();
+    check(&game, 1);
+    let ts = game.stamp_resolved_effect().unwrap();
+    game.register_effect(
+        resolved_effect(
+            ts,
+            Layer::L4,
+            only(&[3]),
+            LayerModification::AddTypes {
+                supertypes: Default::default(),
+                card_types: ["Creature".to_owned()].into(),
+                subtypes: Default::default(),
+            },
+        ),
+        None,
+    )
+    .unwrap();
+    check(&game, 2);
 }

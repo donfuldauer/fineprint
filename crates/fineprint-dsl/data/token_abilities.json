@@ -1,0 +1,1338 @@
+{
+  "a": [
+    [
+      [
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0:W",
+          "isManaAbility": true,
+          "cost": [
+            {
+              "cost": "TAP_SOURCE"
+            },
+            {
+              "cost": "SACRIFICE",
+              "selector": {
+                "ref": "SELF"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ],
+          "effect": [
+            {
+              "op": "NATIVE_EFFECT",
+              "id": "native.mana.add",
+              "version": 1,
+              "params": {
+                "mana": "{W}"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0:U",
+          "isManaAbility": true,
+          "cost": [
+            {
+              "cost": "TAP_SOURCE"
+            },
+            {
+              "cost": "SACRIFICE",
+              "selector": {
+                "ref": "SELF"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ],
+          "effect": [
+            {
+              "op": "NATIVE_EFFECT",
+              "id": "native.mana.add",
+              "version": 1,
+              "params": {
+                "mana": "{U}"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0:B",
+          "isManaAbility": true,
+          "cost": [
+            {
+              "cost": "TAP_SOURCE"
+            },
+            {
+              "cost": "SACRIFICE",
+              "selector": {
+                "ref": "SELF"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ],
+          "effect": [
+            {
+              "op": "NATIVE_EFFECT",
+              "id": "native.mana.add",
+              "version": 1,
+              "params": {
+                "mana": "{B}"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0:R",
+          "isManaAbility": true,
+          "cost": [
+            {
+              "cost": "TAP_SOURCE"
+            },
+            {
+              "cost": "SACRIFICE",
+              "selector": {
+                "ref": "SELF"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ],
+          "effect": [
+            {
+              "op": "NATIVE_EFFECT",
+              "id": "native.mana.add",
+              "version": 1,
+              "params": {
+                "mana": "{R}"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0:G",
+          "isManaAbility": true,
+          "cost": [
+            {
+              "cost": "TAP_SOURCE"
+            },
+            {
+              "cost": "SACRIFICE",
+              "selector": {
+                "ref": "SELF"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ],
+          "effect": [
+            {
+              "op": "NATIVE_EFFECT",
+              "id": "native.mana.add",
+              "version": 1,
+              "params": {
+                "mana": "{G}"
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  ],
+  "b": [
+    [
+      [
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0",
+          "cost": [
+            {
+              "cost": "PAY_MANA",
+              "mana": "{2}"
+            },
+            {
+              "cost": "TAP_SOURCE"
+            },
+            {
+              "cost": "SACRIFICE",
+              "selector": {
+                "ref": "SELF"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ],
+          "effect": [
+            {
+              "op": "GAIN_LIFE",
+              "player": {
+                "ref": "CONTROLLER"
+              },
+              "amount": {
+                "LITERAL": 3
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  ],
+  "c": [
+    [
+      [
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0:W",
+          "isManaAbility": true,
+          "cost": [
+            {
+              "cost": "SACRIFICE",
+              "selector": {
+                "ref": "SELF"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ],
+          "effect": [
+            {
+              "op": "NATIVE_EFFECT",
+              "id": "native.mana.add",
+              "version": 1,
+              "params": {
+                "mana": "{W}"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0:U",
+          "isManaAbility": true,
+          "cost": [
+            {
+              "cost": "SACRIFICE",
+              "selector": {
+                "ref": "SELF"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ],
+          "effect": [
+            {
+              "op": "NATIVE_EFFECT",
+              "id": "native.mana.add",
+              "version": 1,
+              "params": {
+                "mana": "{U}"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0:B",
+          "isManaAbility": true,
+          "cost": [
+            {
+              "cost": "SACRIFICE",
+              "selector": {
+                "ref": "SELF"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ],
+          "effect": [
+            {
+              "op": "NATIVE_EFFECT",
+              "id": "native.mana.add",
+              "version": 1,
+              "params": {
+                "mana": "{B}"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0:R",
+          "isManaAbility": true,
+          "cost": [
+            {
+              "cost": "SACRIFICE",
+              "selector": {
+                "ref": "SELF"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ],
+          "effect": [
+            {
+              "op": "NATIVE_EFFECT",
+              "id": "native.mana.add",
+              "version": 1,
+              "params": {
+                "mana": "{R}"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0:G",
+          "isManaAbility": true,
+          "cost": [
+            {
+              "cost": "SACRIFICE",
+              "selector": {
+                "ref": "SELF"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ],
+          "effect": [
+            {
+              "op": "NATIVE_EFFECT",
+              "id": "native.mana.add",
+              "version": 1,
+              "params": {
+                "mana": "{G}"
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  ],
+  "d": [
+    []
+  ],
+  "e": [
+    [
+      [
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0",
+          "cost": [
+            {
+              "cost": "PAY_MANA",
+              "mana": "{2}"
+            },
+            {
+              "cost": "SACRIFICE",
+              "selector": {
+                "ref": "SELF"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ],
+          "effect": [
+            {
+              "op": "REMEMBER",
+              "key": "action.scry.looked",
+              "into": "MEMORY",
+              "objects": {
+                "zones": [
+                  "LIBRARY"
+                ],
+                "count": {
+                  "LITERAL": 1
+                },
+                "ordering": {
+                  "by": "ZONE_POSITION",
+                  "direction": "ASC"
+                },
+                "pred": "OWNED_BY",
+                "player": {
+                  "ref": "CONTROLLER"
+                }
+              }
+            },
+            {
+              "op": "LOOK_AT",
+              "objects": {
+                "zones": [
+                  "LIBRARY"
+                ],
+                "pred": "SAME_AS",
+                "ref": "REMEMBERED",
+                "key": "action.scry.looked"
+              },
+              "player": {
+                "ref": "CONTROLLER"
+              }
+            },
+            {
+              "op": "PUT_ON_TOP_OR_BOTTOM",
+              "objects": {
+                "zones": [
+                  "LIBRARY"
+                ],
+                "pred": "SAME_AS",
+                "ref": "REMEMBERED",
+                "key": "action.scry.looked"
+              },
+              "player": {
+                "ref": "CONTROLLER"
+              }
+            },
+            {
+              "op": "DRAW",
+              "player": {
+                "ref": "CONTROLLER"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  ],
+  "f": [
+    [
+      [
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0",
+          "cost": [
+            {
+              "cost": "PAY_MANA",
+              "mana": "{2}"
+            },
+            {
+              "cost": "SACRIFICE",
+              "selector": {
+                "ref": "SELF"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ],
+          "effect": [
+            {
+              "op": "DRAW",
+              "player": {
+                "ref": "CONTROLLER"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  ],
+  "g": [
+    [
+      [
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0",
+          "cost": [
+            {
+              "cost": "PAY_MANA",
+              "mana": "{1}"
+            },
+            {
+              "cost": "TAP_SOURCE"
+            },
+            {
+              "cost": "DISCARD",
+              "selector": {
+                "zones": [
+                  "HAND"
+                ]
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            },
+            {
+              "cost": "SACRIFICE",
+              "selector": {
+                "ref": "SELF"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ],
+          "effect": [
+            {
+              "op": "DRAW",
+              "player": {
+                "ref": "CONTROLLER"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  ],
+  "h": [
+    [
+      [
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0:C",
+          "isManaAbility": true,
+          "cost": [
+            {
+              "cost": "TAP_SOURCE"
+            }
+          ],
+          "effect": [
+            {
+              "op": "NATIVE_EFFECT",
+              "id": "native.mana.add",
+              "version": 1,
+              "params": {
+                "exceptNonartifactSpells": true,
+                "mana": "{C}"
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  ],
+  "i": [
+    [
+      [
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0",
+          "cost": [
+            {
+              "cost": "PAY_MANA",
+              "mana": "{2}"
+            }
+          ],
+          "effect": [
+            {
+              "op": "TRANSFORM",
+              "objects": {
+                "ref": "SELF"
+              }
+            }
+          ]
+        }
+      ]
+    ],
+    []
+  ],
+  "j": [
+    [
+      [
+        {
+          "kind": "KEYWORD",
+          "abilityId": "token0",
+          "keyword": "ENCHANT",
+          "params": {
+            "what": "CREATURE"
+          }
+        }
+      ],
+      [
+        {
+          "kind": "STATIC",
+          "abilityId": "token0",
+          "effects": [
+            {
+              "type": "CHAR",
+              "layer": "7b",
+              "affected": {
+                "ref": "ENCHANTED"
+              },
+              "modification": {
+                "op": "SET_BASE_PT",
+                "power": 1,
+                "toughness": 1
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  ],
+  "k": [
+    [
+      [
+        {
+          "kind": "KEYWORD",
+          "abilityId": "token0",
+          "keyword": "ENCHANT",
+          "params": {
+            "what": "CREATURE"
+          }
+        }
+      ],
+      [
+        {
+          "kind": "STATIC",
+          "abilityId": "token0",
+          "effects": [
+            {
+              "type": "CHAR",
+              "layer": "6",
+              "affected": {
+                "ref": "ENCHANTED"
+              },
+              "modification": {
+                "op": "ADD_ABILITIES",
+                "abilities": [
+                  {
+                    "abilityId": "grant.trample",
+                    "keyword": "TRAMPLE",
+                    "kind": "KEYWORD"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "CHAR",
+              "layer": "7c",
+              "affected": {
+                "ref": "ENCHANTED"
+              },
+              "modification": {
+                "op": "MODIFY_PT",
+                "power": 1,
+                "toughness": 1
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  ],
+  "m": [
+    [
+      [
+        {
+          "kind": "KEYWORD",
+          "abilityId": "token0",
+          "keyword": "ENCHANT",
+          "params": {
+            "what": "CREATURE"
+          }
+        }
+      ],
+      [
+        {
+          "kind": "STATIC",
+          "abilityId": "token0",
+          "effects": [
+            {
+              "type": "CHAR",
+              "layer": "6",
+              "affected": {
+                "ref": "ENCHANTED"
+              },
+              "modification": {
+                "op": "ADD_ABILITIES",
+                "abilities": [
+                  {
+                    "abilityId": "grant.ward",
+                    "keyword": "WARD",
+                    "kind": "KEYWORD",
+                    "params": {
+                      "cost": [
+                        {
+                          "cost": "PAY_MANA",
+                          "mana": "{1}"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "type": "CHAR",
+              "layer": "7c",
+              "affected": {
+                "ref": "ENCHANTED"
+              },
+              "modification": {
+                "op": "MODIFY_PT",
+                "power": 1,
+                "toughness": 1
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  ],
+  "n": [
+    [
+      [
+        {
+          "kind": "KEYWORD",
+          "abilityId": "token0",
+          "keyword": "ENCHANT",
+          "params": {
+            "what": "CREATURE"
+          }
+        }
+      ],
+      [
+        {
+          "kind": "STATIC",
+          "abilityId": "token0",
+          "effects": [
+            {
+              "type": "CHAR",
+              "layer": "6",
+              "affected": {
+                "ref": "ENCHANTED"
+              },
+              "modification": {
+                "op": "ADD_ABILITIES",
+                "abilities": [
+                  {
+                    "abilityId": "grant.look",
+                    "effect": [
+                      {
+                        "into": "MEMORY",
+                        "key": "action.scry.looked",
+                        "objects": {
+                          "count": {
+                            "LITERAL": 1
+                          },
+                          "ordering": {
+                            "by": "ZONE_POSITION",
+                            "direction": "ASC"
+                          },
+                          "player": {
+                            "ref": "CONTROLLER"
+                          },
+                          "pred": "OWNED_BY",
+                          "zones": [
+                            "LIBRARY"
+                          ]
+                        },
+                        "op": "REMEMBER"
+                      },
+                      {
+                        "objects": {
+                          "key": "action.scry.looked",
+                          "pred": "SAME_AS",
+                          "ref": "REMEMBERED",
+                          "zones": [
+                            "LIBRARY"
+                          ]
+                        },
+                        "op": "LOOK_AT",
+                        "player": {
+                          "ref": "CONTROLLER"
+                        }
+                      },
+                      {
+                        "objects": {
+                          "key": "action.scry.looked",
+                          "pred": "SAME_AS",
+                          "ref": "REMEMBERED",
+                          "zones": [
+                            "LIBRARY"
+                          ]
+                        },
+                        "op": "PUT_ON_TOP_OR_BOTTOM",
+                        "player": {
+                          "ref": "CONTROLLER"
+                        }
+                      }
+                    ],
+                    "kind": "TRIGGERED",
+                    "trigger": {
+                      "event": {
+                        "kind": "ATTACKS",
+                        "subject": {
+                          "ref": "SELF"
+                        }
+                      },
+                      "mode": "EVENT"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "type": "CHAR",
+              "layer": "7c",
+              "affected": {
+                "ref": "ENCHANTED"
+              },
+              "modification": {
+                "op": "MODIFY_PT",
+                "power": 1,
+                "toughness": 1
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  ],
+  "p": [
+    [
+      [
+        {
+          "kind": "KEYWORD",
+          "abilityId": "token0",
+          "keyword": "ENCHANT",
+          "params": {
+            "what": "CREATURE"
+          }
+        }
+      ],
+      [
+        {
+          "kind": "STATIC",
+          "abilityId": "token0",
+          "effects": [
+            {
+              "type": "CHAR",
+              "layer": "7c",
+              "affected": {
+                "ref": "ENCHANTED"
+              },
+              "modification": {
+                "op": "MODIFY_PT",
+                "power": {
+                  "COUNT": {
+                    "zones": [
+                      "BATTLEFIELD"
+                    ],
+                    "op": "AND",
+                    "conditions": [
+                      {
+                        "pred": "HAS_CARD_TYPE",
+                        "value": {
+                          "name": "Enchantment"
+                        }
+                      },
+                      {
+                        "pred": "CONTROLLED_BY",
+                        "player": {
+                          "ref": "CONTROLLER"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "toughness": {
+                  "COUNT": {
+                    "zones": [
+                      "BATTLEFIELD"
+                    ],
+                    "op": "AND",
+                    "conditions": [
+                      {
+                        "pred": "HAS_CARD_TYPE",
+                        "value": {
+                          "name": "Enchantment"
+                        }
+                      },
+                      {
+                        "pred": "CONTROLLED_BY",
+                        "player": {
+                          "ref": "CONTROLLER"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  ],
+  "q": [
+    [
+      [
+        {
+          "kind": "KEYWORD",
+          "abilityId": "token0",
+          "keyword": "ENCHANT",
+          "params": {
+            "what": "CREATURE"
+          }
+        }
+      ],
+      [
+        {
+          "kind": "STATIC",
+          "abilityId": "token0",
+          "effects": [
+            {
+              "type": "CHAR",
+              "layer": "7c",
+              "affected": {
+                "ref": "ENCHANTED"
+              },
+              "modification": {
+                "op": "MODIFY_PT",
+                "power": 1,
+                "toughness": 1
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": "TRIGGERED",
+          "abilityId": "token0",
+          "trigger": {
+            "mode": "EVENT",
+            "event": {
+              "kind": "DIES",
+              "subject": {
+                "ref": "SELF"
+              }
+            }
+          },
+          "effect": [
+            {
+              "op": "LOSE_LIFE",
+              "player": {
+                "ref": "EACH_OPPONENT"
+              },
+              "amount": {
+                "LITERAL": 1
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  ],
+  "r": [
+    [
+      [
+        {
+          "kind": "KEYWORD",
+          "abilityId": "token0",
+          "keyword": "ENCHANT",
+          "params": {
+            "what": "CREATURE"
+          }
+        }
+      ],
+      [
+        {
+          "kind": "STATIC",
+          "abilityId": "token0",
+          "effects": [
+            {
+              "type": "CHAR",
+              "layer": "6",
+              "affected": {
+                "ref": "ENCHANTED"
+              },
+              "modification": {
+                "op": "ADD_ABILITIES",
+                "abilities": [
+                  {
+                    "abilityId": "grant.grow",
+                    "effect": [
+                      {
+                        "count": {
+                          "LITERAL": 1
+                        },
+                        "kind": "+1/+1",
+                        "objects": {
+                          "ref": "SELF"
+                        },
+                        "op": "PUT_COUNTERS"
+                      }
+                    ],
+                    "interveningIf": {
+                      "cmp": "LE",
+                      "pred": "TOUGHNESS",
+                      "value": {
+                        "LITERAL": 3
+                      }
+                    },
+                    "kind": "TRIGGERED",
+                    "trigger": {
+                      "event": {
+                        "kind": "ATTACKS",
+                        "subject": {
+                          "ref": "SELF"
+                        }
+                      },
+                      "mode": "EVENT"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  ],
+  "s": [
+    [
+      [
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0",
+          "cost": [
+            {
+              "cost": "PAY_MANA",
+              "mana": "{1}"
+            },
+            {
+              "cost": "TAP_SOURCE"
+            },
+            {
+              "cost": "SACRIFICE",
+              "selector": {
+                "ref": "SELF"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ],
+          "timing": "SORCERY",
+          "targets": [
+            {
+              "slot": 0,
+              "selector": {
+                "zones": [
+                  "BATTLEFIELD"
+                ],
+                "op": "AND",
+                "conditions": [
+                  {
+                    "pred": "IS_CREATURE"
+                  },
+                  {
+                    "pred": "CONTROLLED_BY",
+                    "player": {
+                      "ref": "CONTROLLER"
+                    }
+                  }
+                ]
+              },
+              "min": 1,
+              "max": 1
+            }
+          ],
+          "effect": [
+            {
+              "op": "EXPLORE",
+              "objects": {
+                "ref": "TARGET",
+                "slot": 0
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  ],
+  "t": [
+    [
+      [
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0",
+          "cost": [
+            {
+              "cost": "TAP_SOURCE"
+            },
+            {
+              "cost": "SACRIFICE",
+              "selector": {
+                "ref": "SELF"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ],
+          "timing": "SORCERY",
+          "effect": [
+            {
+              "op": "MOVE",
+              "objects": {
+                "zones": [
+                  "LIBRARY"
+                ],
+                "count": {
+                  "LITERAL": 1
+                },
+                "ordering": {
+                  "by": "ZONE_POSITION",
+                  "direction": "ASC"
+                },
+                "pred": "OWNED_BY",
+                "player": {
+                  "ref": "CONTROLLER"
+                }
+              },
+              "toZone": "EXILE"
+            },
+            {
+              "op": "PLAY_PERMISSION_GRANT",
+              "objects": {
+                "ref": "BOUND",
+                "var": "$newlyMoved"
+              },
+              "duration": {
+                "kind": "UNTIL_END_OF_TURN"
+              },
+              "who": {
+                "ref": "CONTROLLER"
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  ],
+  "u": [
+    [
+      [
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0",
+          "cost": [
+            {
+              "cost": "PAY_MANA",
+              "mana": "{2}"
+            },
+            {
+              "cost": "TAP_SOURCE"
+            },
+            {
+              "cost": "SACRIFICE",
+              "selector": {
+                "ref": "SELF"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ],
+          "effect": [
+            {
+              "op": "SEARCH_LIBRARY",
+              "player": {
+                "ref": "CONTROLLER"
+              },
+              "selector": {
+                "zones": [
+                  "LIBRARY"
+                ],
+                "op": "AND",
+                "conditions": [
+                  {
+                    "pred": "IS_LAND"
+                  },
+                  {
+                    "pred": "HAS_SUPERTYPE",
+                    "value": {
+                      "name": "Basic"
+                    }
+                  }
+                ]
+              },
+              "count": {
+                "LITERAL": 1
+              },
+              "toZone": "BATTLEFIELD"
+            },
+            {
+              "op": "TAP_OR_UNTAP",
+              "objects": {
+                "ref": "BOUND",
+                "var": "$newlyMoved"
+              },
+              "action": "TAP"
+            },
+            {
+              "op": "SHUFFLE",
+              "player": {
+                "ref": "CONTROLLER"
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  ],
+  "v": [
+    [
+      [
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0",
+          "cost": [
+            {
+              "cost": "PAY_MANA",
+              "mana": "{1}"
+            },
+            {
+              "cost": "TAP_SOURCE"
+            },
+            {
+              "cost": "SACRIFICE",
+              "selector": {
+                "ref": "SELF"
+              },
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ],
+          "timing": "SORCERY",
+          "targets": [
+            {
+              "slot": 0,
+              "selector": {
+                "zones": [
+                  "BATTLEFIELD"
+                ],
+                "pred": "IS_CREATURE"
+              },
+              "min": 1,
+              "max": 1
+            }
+          ],
+          "effect": [
+            {
+              "op": "PUT_COUNTERS",
+              "objects": {
+                "ref": "TARGET",
+                "slot": 0
+              },
+              "kind": "+1/+1",
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  ],
+  "w": [
+    [
+      [
+        {
+          "kind": "KEYWORD",
+          "abilityId": "token0",
+          "keyword": "INDESTRUCTIBLE"
+        }
+      ],
+      [
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0:C",
+          "isManaAbility": true,
+          "cost": [
+            {
+              "cost": "TAP_SOURCE"
+            }
+          ],
+          "effect": [
+            {
+              "op": "NATIVE_EFFECT",
+              "id": "native.mana.add",
+              "version": 1,
+              "params": {
+                "exceptNonartifactSpells": true,
+                "mana": "{C}"
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  ],
+  "x": [
+    [
+      [
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0:R",
+          "isManaAbility": true,
+          "cost": [
+            {
+              "cost": "TAP_SOURCE"
+            }
+          ],
+          "effect": [
+            {
+              "op": "NATIVE_EFFECT",
+              "id": "native.mana.add",
+              "version": 1,
+              "params": {
+                "mana": "{R}"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "ACTIVATED",
+          "abilityId": "token0:G",
+          "isManaAbility": true,
+          "cost": [
+            {
+              "cost": "TAP_SOURCE"
+            }
+          ],
+          "effect": [
+            {
+              "op": "NATIVE_EFFECT",
+              "id": "native.mana.add",
+              "version": 1,
+              "params": {
+                "mana": "{G}"
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  ]
+}

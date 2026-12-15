@@ -1,0 +1,299 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Live flow with synthetic effects (REQ-DSL-010, REQ-API-002, REQ-EVENT-002).
+use super::super::test_support::{P1, P2};
+use super::host_tests::{with_choices, world};
+use super::*;
+use crate::choice::{ChoiceSession, Status};
+use crate::interp::{InterpEnv, PlayerStat};
+use fineprint_dsl::effect::{DurationAST, Instruction, MemoryStore, RememberSource, TapAction};
+use fineprint_dsl::expr::{PlayerSelectorAST, ReferenceAST, ValueExpressionAST};
+use serde_json::json;
+
+fn gain() -> Instruction {
+    serde_json::from_value(
+        json!({"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":2}}),
+    )
+    .expect("gain")
+}
+
+#[test]
+fn req_api_002_nested_may_replays_once_per_iteration() {
+    let (w, id) = world(3, 0);
+    let repeat = Instruction::Repeat {
+        times: ValueExpressionAST::Literal(2),
+        body: vec![Instruction::May {
+            player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
+            body: vec![gain()],
+        }],
+    };
+    assert!(instructions::supported(&repeat));
+    let mut session = ChoiceSession::start(w, move |w, c| {
+        w.instruction(c, &environment::context(P1, id), &repeat)
+    })
+    .expect("start");
+    for answer in [ChoiceResponse::Yes, ChoiceResponse::No] {
+        let request = session.pending().expect("option").request_id;
+        session.submit(request, answer).expect("submit");
+    }
+    let Status::Done { state, .. } = session.status() else {
+        panic!("unfinished")
+    };
+    assert_eq!(state.player_stat(P1, &PlayerStat::Life), Some(22));
+    assert!(state.play.hooks.current.is_none());
+}
+
+#[test]
+fn req_dsl_010_remembered_lists_follow_live_generations() {
+    let (w, id) = world(3, 0);
+    with_choices(w, |w, c| {
+        let ctx = environment::context(P1, id);
+        w.instruction(
+            c,
+            &ctx,
+            &Instruction::Remember {
+                key: "seen".into(),
+                into: MemoryStore::Linked,
+                source: RememberSource::Objects(
+                    serde_json::from_value(json!({"zones":["BATTLEFIELD"]})).expect("selector"),
+                ),
+            },
+        )
+        .expect("remember");
+        let untap = Instruction::TapOrUntap {
+            objects: ObjectSelectorAST::Ref(ReferenceAST::Remembered { key: "seen".into() }),
+            action: TapAction::Untap,
+        };
+        w.instruction(c, &ctx, &untap).expect("untap");
+        assert!(!w.object(id).expect("live").tapped);
+        w.move_card(id, ZoneKind::Graveyard, None, ZoneChangeCause::Other)
+            .expect("move");
+        let mut local = ctx.clone();
+        w.install_links(&mut local);
+        assert!(local.linked["seen"].is_empty());
+    });
+}
+
+#[test]
+fn req_event_002_delayed_and_reflexive_snapshots_outlive_source() {
+    let (mut w, id) = world(3, 0);
+    w.game.set_active_player(Some(P1)).expect("active");
+    w.game.set_turn_number(1);
+    w.begin_turn(P1).expect("turn");
+    with_choices(w, |w, c| {
+        let ctx = environment::context(P1, id);
+        let delayed = Instruction::CreateDelayedTrigger {
+            trigger: serde_json::from_value(
+                json!({"mode":"PHASE_STEP","step":"UPKEEP","whose":{"ref":"CONTROLLER"}}),
+            )
+            .expect("trigger"),
+            effect: vec![gain()],
+            captures: None,
+            one_shot: true,
+        };
+        w.instruction(c, &ctx, &delayed).expect("delayed");
+        let reflexive = Instruction::ReflexiveTrigger {
+            if_action_taken: vec![gain()],
+            effect: vec![gain()],
+        };
+        w.instruction(c, &ctx, &reflexive).expect("reflexive");
+        w.move_card(id, ZoneKind::Graveyard, None, ZoneChangeCause::Other)
+            .expect("move");
+        for life in [24, 26] {
+            assert_eq!(w.play.waiting.len(), 1);
+            assert!(w.play.waiting[0].0.snapshot.is_some());
+            w.place_triggers(&[P1, P2], c).expect("stack");
+            w.resolve_top(c).expect("resolve");
+            assert_eq!(w.player_stat(P1, &PlayerStat::Life), Some(life));
+            w.expire_effects(ExpiryPoint::BeginStep(Step::Upkeep))
+                .expect("upkeep");
+        }
+        assert!(w.play.waiting.is_empty());
+    });
+}
+
+#[test]
+fn req_api_002_control_reverts_at_cleanup() {
+    let (mut w, id) = world(3, 0);
+    w.play.hooks.current = Some(environment::context(P1, id));
+    w.change_controllers(&[(id, P2)], &DurationAST::UntilEndOfTurn, Some(id))
+        .expect("control");
+    assert_eq!(w.combat_object(id).and_then(|e| e.controller), Some(P2));
+    assert_eq!(w.permanents.get(id).expect("live").controller(), P2);
+    w.change_controllers(&[(id, P1)], &DurationAST::UntilEndOfCombat, Some(id))
+        .expect("second control");
+    assert_eq!(w.permanents.get(id).expect("live").controller(), P1);
+    w.fire_hooks(crate::effects::TurnEvent::CombatPhaseEnds)
+        .expect("combat ends");
+    assert_eq!(w.combat_object(id).and_then(|e| e.controller), Some(P2));
+    assert_eq!(w.permanents.get(id).expect("live").controller(), P2);
+    w.end_of_turn_cleanup().expect("cleanup");
+    assert_eq!(w.combat_object(id).and_then(|e| e.controller), Some(P1));
+    assert_eq!(w.permanents.get(id).expect("live").controller(), P1);
+}
+
+#[test]
+fn req_loop_001_nested_instruction_fault_restores_parent_context() {
+    let (w, id) = world(3, 0);
+    with_choices(w, |w, c| {
+        c.loops = Some(crate::loops::LoopDetector::new(
+            crate::loops::LoopConfig::new(2).expect("budget"),
+        ));
+        let repeat = Instruction::Repeat {
+            times: ValueExpressionAST::Literal(2),
+            body: vec![gain()],
+        };
+        let error = w
+            .instruction(c, &environment::context(P1, id), &repeat)
+            .expect_err("budget exceeded");
+        assert!(
+            matches!(error,Interrupt::Error(ChoiceError::Procedure(s)) if s.contains(crate::loops::STEP_BUDGET_EXCEEDED))
+        );
+        assert!(w.play.hooks.current.is_none());
+        assert!(w.play.loop_paused);
+        assert!(w.game_over.is_none());
+    });
+}
+
+#[test]
+fn req_layer_003_player_parts_observe_only_explicitly_unlocked_sets() {
+    for lock in [true, false] {
+        let (mut w, id) = world(3, 0);
+        w.game.set_active_player(Some(P1)).expect("active");
+        with_choices(w, |w, c| {
+            let i:Instruction=serde_json::from_value(json!({
+                "op":"CREATE_CONTINUOUS_EFFECT",
+                "effects":[{"type":"PLAYER","affected":{"ref":"ACTIVE_PLAYER"},"modification":{"op":"TEST_PLAYER_OP"}}],
+                "duration":{"kind":"UNTIL_END_OF_TURN"},"lockAffectedSet":lock
+            })).expect("player effect");
+            w.instruction(c, &environment::context(P1, id), &i)
+                .expect("resolve");
+            w.game.set_active_player(Some(P2)).expect("second");
+            let props = crate::layers::compute_player_properties(
+                &w.live_player_effects().expect("live"),
+                w,
+            );
+            assert_eq!(props.applied(P1).len(), usize::from(lock));
+            assert_eq!(props.applied(P2).len(), usize::from(!lock));
+            w.end_of_turn_cleanup().expect("cleanup");
+            assert!(w.live_player_effects().expect("live").is_empty());
+        });
+    }
+}
+
+#[test]
+fn req_event_002_reflexive_counts_performed_optional_actions() {
+    for (answer, count) in [(ChoiceResponse::No, 0), (ChoiceResponse::Yes, 2)] {
+        let (w, id) = world(3, 0);
+        let action = Instruction::ReflexiveTrigger {
+            if_action_taken: vec![Instruction::May {
+                player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
+                body: vec![Instruction::Repeat {
+                    times: ValueExpressionAST::Literal(2),
+                    body: vec![gain()],
+                }],
+            }],
+            effect: vec![gain()],
+        };
+        let mut session = ChoiceSession::start(w, move |w, c| {
+            w.instruction(c, &environment::context(P1, id), &action)
+        })
+        .expect("start");
+        session
+            .submit(session.pending().expect("decision").request_id, answer)
+            .expect("choose");
+        let Status::Done { state, .. } = session.status() else {
+            panic!("unfinished")
+        };
+        assert_eq!(state.play.waiting.len(), count);
+    }
+}
+
+#[test]
+fn req_dsl_010_repeat_while_is_never_silently_truncated() {
+    let (w, id) = world(3, 0);
+    with_choices(w, |w, c| {
+        let i: Instruction = serde_json::from_value(json!({
+            "op":"REPEAT_WHILE",
+            "cond":{"pred":"COMPARE","cmp":"EQ","lhs":{"LITERAL":1},"rhs":{"LITERAL":1}},
+            "maxIter":1,"body":[gain()]
+        }))
+        .expect("loop");
+        let fault = w
+            .instruction(c, &environment::context(P1, id), &i)
+            .expect_err("fault");
+        assert!(
+            matches!(fault,Interrupt::Error(ChoiceError::Procedure(m)) if m.contains("maxIter 1"))
+        );
+        assert!(w.play.hooks.current.is_none());
+    });
+}
+
+#[test]
+fn req_layer_003_resolved_group_rechecks_duration_but_keeps_affected_objects() {
+    let (w, id) = world(3, 0);
+    with_choices(w, |w, c| {
+        let ctx = environment::context(P1, id);
+        let effect:Instruction=serde_json::from_value(json!({
+            "op":"CREATE_CONTINUOUS_EFFECT",
+            "effects":[
+                {"type":"CHAR","layer":"7c","affected":{"ref":"SELF"},"modification":{"op":"MODIFY_PT","power":2,"toughness":1}},
+                {"type":"PLAYER","affected":{"ref":"CONTROLLER"},"modification":{"op":"TEST_PLAYER_OP"}}
+            ],
+            "duration":{"kind":"FOR_AS_LONG_AS","predicate":{"pred":"COMPARE","cmp":"EQ","lhs":{"MEMORY":"stop"},"rhs":{"LITERAL":0}}}
+        })).expect("group");
+        w.instruction(c, &ctx, &effect).expect("resolve");
+        let power = |w: &World| w.object(id).expect("creature").power;
+        assert_eq!(power(w), Some(4));
+        assert_eq!(w.play.hooks.flow.post.len(), 1);
+        let stop = Instruction::Remember {
+            key: "stop".into(),
+            into: MemoryStore::Memory,
+            source: RememberSource::Value(ValueExpressionAST::Literal(1)),
+        };
+        w.instruction(c, &ctx, &stop).expect("end");
+        assert_eq!(power(w), Some(2));
+        assert!(w.play.hooks.flow.post.is_empty());
+        w.instruction(c, &ctx, &effect).expect("already ended");
+        assert_eq!(power(w), Some(2));
+        assert!(w.play.hooks.flow.post.is_empty());
+    });
+}
+
+/// REQ-LOOP-001, REQ-DSL-010, REQ-TEST-001. Replaying earlier answers
+/// must neither consume the budget twice nor reset it on every prompt.
+#[test]
+fn req_loop_001_replayed_may_counts_each_instruction_once() {
+    for n in [2, 3] {
+        let (w, id) = world(3, 0);
+        let repeat = Instruction::Repeat {
+            times: ValueExpressionAST::Literal(n),
+            body: vec![Instruction::May {
+                player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
+                body: vec![gain()],
+            }],
+        };
+        let mut session = ChoiceSession::start(w, move |w, c| {
+            c.loops = Some(crate::loops::LoopDetector::new(
+                crate::loops::LoopConfig::new(3).expect("budget"),
+            ));
+            w.instruction(c, &environment::context(P1, id), &repeat)
+        })
+        .expect("start");
+        let first = session.pending().expect("first May").request_id;
+        session.submit(first, ChoiceResponse::No).expect("decline");
+        let second = session.pending().expect("second May").request_id;
+        let result = session.submit(second, ChoiceResponse::No);
+        if n == 2 {
+            result.expect("exactly three instructions");
+            assert!(session.pending().is_none());
+        } else {
+            assert!(
+                matches!(result,Err(ChoiceError::Procedure(s)) if s.contains(crate::loops::STEP_BUDGET_EXCEEDED))
+            );
+            assert_eq!(session.pending().expect("rolled back").request_id, second);
+        }
+    }
+}

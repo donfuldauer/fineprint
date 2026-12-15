@@ -1,0 +1,118 @@
+{
+  "pzlVersion": 1,
+  "title": "Simultaneous departure passes both roles beyond an eliminated seat",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-SUB-003"
+  ],
+  "cr": [
+    "726.4",
+    "727.4",
+    "800.4j"
+  ],
+  "format": "LIVE:multiplayer",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {}
+  },
+  "prngSeed": 130,
+  "players": [
+    {
+      "id": "p1",
+      "life": 0,
+      "designations": {
+        "monarch": true
+      }
+    },
+    {
+      "id": "p2",
+      "life": 0,
+      "designations": {
+        "initiative": true
+      }
+    },
+    {
+      "id": "p3",
+      "life": 20
+    },
+    {
+      "id": "p4",
+      "life": 20
+    }
+  ],
+  "battlefield": [],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [],
+  "assertions": [
+    {
+      "kind": "designation",
+      "target": "p1",
+      "key": "monarch",
+      "equals": false
+    },
+    {
+      "kind": "designation",
+      "target": "p2",
+      "key": "monarch",
+      "equals": false
+    },
+    {
+      "kind": "designation",
+      "target": "p3",
+      "key": "monarch",
+      "equals": true
+    },
+    {
+      "kind": "designation",
+      "target": "p4",
+      "key": "monarch",
+      "equals": false
+    },
+    {
+      "kind": "designation",
+      "target": "p1",
+      "key": "initiative",
+      "equals": false
+    },
+    {
+      "kind": "designation",
+      "target": "p2",
+      "key": "initiative",
+      "equals": false
+    },
+    {
+      "kind": "designation",
+      "target": "p3",
+      "key": "initiative",
+      "equals": true
+    },
+    {
+      "kind": "designation",
+      "target": "p4",
+      "key": "initiative",
+      "equals": false
+    },
+    {
+      "kind": "pendingChoice",
+      "chooser": "p3",
+      "choiceType": "PRIORITY_ACTION"
+    },
+    {
+      "kind": "result",
+      "status": "IN_PROGRESS",
+      "losers": [
+        "p1",
+        "p2"
+      ],
+      "winners": []
+    }
+  ]
+}

@@ -102,6 +102,7 @@ pub const P2: PlayerId = PlayerId::new(2);
 
 pub fn deck(list: &[(&str, u32)]) -> DeckSubmission {
     DeckSubmission {
+        command_zone: Vec::new(),
         main: list
             .iter()
             .map(|(id, n)| DeckEntry {

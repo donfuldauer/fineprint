@@ -315,9 +315,14 @@ fn check_land(ctx: &Ctx<'_>, played: i64, c: &LandCandidate) -> Legality {
     // CR 305.1: a land card from the hand; any other zone needs a permission.
     if c.zone == Zone::Hand {
         basis.push(Allowance::Rule { cr: "CR 305.1" });
-    } else if let Some(id) = ctx.first(RuleKind::PlayPermission, ACTION_PLAY_LAND, |e| {
-        zone_matches(e, c.zone) && object_matches(e, c.object)
-    }) {
+    } else if let Some(id) = scoped_permission(
+        ctx.rules,
+        ctx.player,
+        RuleKind::PlayPermission,
+        ACTION_PLAY_LAND,
+        c.zone,
+        c.object,
+    ) {
         basis.push(Allowance::Effect { id });
     } else if let Some(label) = &c.own_permission {
         basis.push(Allowance::Own {
@@ -375,22 +380,79 @@ fn cast_response(c: &CastCandidate) -> ChoiceResponse {
     }
 }
 
+/// CR 601.3, 305.1. Permissions are scoped identically at discovery,
+/// announcement, and the final choice of additional costs.
+pub(crate) fn scoped_permission(
+    rules: &RuleSet,
+    player: PlayerId,
+    kind: RuleKind,
+    action: &str,
+    zone: Zone,
+    object: ObjectId,
+) -> Option<EffectId> {
+    rules
+        .applying(kind, player)
+        .find(|e| e.action() == Some(action) && zone_matches(e, zone) && object_matches(e, object))
+        .map(|e| e.id)
+}
+
+/// CR 601.3. Casting during resolution still obeys prohibitions.
+pub(crate) fn cast_prohibition(
+    rules: &RuleSet,
+    player: PlayerId,
+    zone: Zone,
+    object: ObjectId,
+) -> Option<EffectId> {
+    rules
+        .applying(RuleKind::Prohibition, player)
+        .find(|e| {
+            e.action() == Some(ACTION_CAST) && zone_matches(e, zone) && object_matches(e, object)
+        })
+        .map(|e| e.id)
+}
+
+/// CR 601.3b-d. Consult the same cast checks for suspend and offering
+/// without requiring a payable printed cost or constructing the whole menu.
+pub(crate) fn cast_timing_allows(
+    host: &dyn ActionHost,
+    player: PlayerId,
+    zone: Zone,
+    object: ObjectId,
+) -> bool {
+    let ctx = Ctx {
+        rules: host.rule_set(),
+        timing: host.timing(player),
+        player,
+    };
+    let candidate = CastCandidate {
+        object,
+        zone,
+        face_index: 0,
+        cast_mode: "NORMAL".into(),
+        is_land: false,
+        instant_timing: false,
+        own_permission: None,
+    };
+    !matches!(check_cast(&ctx,&candidate), Legality::Illegal{reasons} if reasons.iter().any(|r|matches!(r, Reason::Timing(_))))
+}
+
 /// Checks beginning to cast `c` (one face, one cast mode: CR 601.2b, 712.8c, 709.3a).
 fn check_cast(ctx: &Ctx<'_>, c: &CastCandidate) -> Legality {
     let mut reasons = Vec::new();
     let mut basis = Vec::new();
-    let filter = |e: &RuleEntry| zone_matches(e, c.zone) && object_matches(e, c.object);
+    let permission =
+        |kind| scoped_permission(ctx.rules, ctx.player, kind, ACTION_CAST, c.zone, c.object);
     // CR 305.9: an object that is a land can be played only as a land, never cast.
     if c.is_land {
         reasons.push(Reason::IsLand);
     }
     // CR 601.3, 101.2: no rule or effect may prohibit casting it; "can't" wins.
-    if let Some(by) = ctx.first(RuleKind::Prohibition, ACTION_CAST, filter) {
+    if let Some(by) = cast_prohibition(ctx.rules, ctx.player, c.zone, c.object) {
         reasons.push(Reason::Prohibited { by });
     }
     // CR 601.3: a rule or effect must allow casting it from its zone (by default the hand).
     if c.zone != Zone::Hand {
-        if let Some(id) = ctx.first(RuleKind::CastPermission, ACTION_CAST, filter) {
+        if let Some(id) = permission(RuleKind::CastPermission) {
             basis.push(Allowance::Effect { id });
         } else if let Some(label) = &c.own_permission {
             basis.push(Allowance::Own {
@@ -404,7 +466,10 @@ fn check_cast(ctx: &Ctx<'_>, c: &CastCandidate) -> Legality {
         // CR 117.1a: an instant any time with priority; any other spell in a main phase of
         // their turn with an empty stack.
         basis.push(Allowance::Rule { cr: "CR 117.1a" });
-    } else if let Some(id) = ctx.first(RuleKind::TimingPermission, ACTION_CAST, filter) {
+    } else if c.cast_mode != "PLOT"
+        && let Some(id) = permission(RuleKind::TimingPermission)
+    {
+        // CR 702.170d. The free plotted cast itself requires main phase and an empty stack.
         // CR 601.3b-d: an effect lets it be cast as though it had flash.
         basis.push(Allowance::Effect { id });
     } else {
@@ -454,14 +519,30 @@ fn ability_key(c: &AbilityCandidate) -> AbilityKey<'_> {
     )
 }
 
+// Share the same prohibition test with the mana window, where the
+// player has no priority and cannot go through the priority menu.
+pub(crate) fn activation_prohibition(
+    rules: &RuleSet,
+    player: PlayerId,
+    zone: Zone,
+    object: ObjectId,
+) -> Option<EffectId> {
+    rules
+        .applying(RuleKind::Prohibition, player)
+        .find(|e| {
+            e.action() == Some(ACTION_ACTIVATE)
+                && zone_matches(e, zone)
+                && object_matches(e, object)
+        })
+        .map(|e| e.id)
+}
+
 /// Checks activating `c` (CR 602.5).
 fn check_activate(ctx: &Ctx<'_>, c: &AbilityCandidate) -> Legality {
     let mut reasons = Vec::new();
     let t = &ctx.timing;
     // CR 602.5, 101.2: a prohibited ability can't begin to be activated.
-    if let Some(by) = ctx.first(RuleKind::Prohibition, ACTION_ACTIVATE, |e| {
-        zone_matches(e, c.zone) && object_matches(e, c.object)
-    }) {
+    if let Some(by) = activation_prohibition(ctx.rules, ctx.player, c.zone, c.object) {
         reasons.push(Reason::Prohibited { by });
     }
     // CR 602.5a: {T} / {Q} abilities of a creature not continuously controlled since the start

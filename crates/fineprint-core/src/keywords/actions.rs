@@ -1091,12 +1091,11 @@ fn expand_surveil(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
             transformed: None,
             choice: Some(choose_objects(p.clone(), looked(), literal(0), literal(n))),
         },
-        // GAP: PUT_ON_TOP_OR_BOTTOM also offers the bottom; CR 701.25a puts the rest on top
-        // in any order.
+        // CR 701.25a. No cards may be put on the bottom.
         Instruction::PutOnTopOrBottom {
             objects: looked(),
-            player: p,
-            choice: None,
+            player: p.clone(),
+            choice: Some(choose_objects(p, looked(), literal(0), literal(0))),
         },
     ])
 }
@@ -1376,8 +1375,17 @@ fn double_life(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> {
     refuse(a, DURATION, "life")?;
     let p = player_or_controller(a, PLAYER)?;
     let (reference, wrap) = match &p {
+        PlayerSelectorAST::Ref(
+            r @ (ReferenceAST::EachOpponent
+            | ReferenceAST::Linked { .. }
+            | ReferenceAST::Bound { .. }
+            | ReferenceAST::Remembered { .. }),
+        ) => (
+            bound(LIFE_VAR),
+            Some(EventSubject::Object(ObjectSelectorAST::Ref(r.clone()))),
+        ),
         PlayerSelectorAST::Ref(r) => (r.clone(), None),
-        PlayerSelectorAST::Players(g) => (bound(LIFE_VAR), Some(*g)),
+        PlayerSelectorAST::Players(g) => (bound(LIFE_VAR), Some(EventSubject::Players(*g))),
     };
     let life = || ValueExpressionAST::PlayerAttr {
         reference: reference.clone(),
@@ -1410,8 +1418,8 @@ fn double_life(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> {
     ];
     Ok(match wrap {
         None => steps,
-        Some(g) => vec![Instruction::ForEach {
-            iterator: EventSubject::Players(g),
+        Some(iterator) => vec![Instruction::ForEach {
+            iterator,
             bind: Some(LIFE_VAR.to_owned()),
             body: steps,
         }],
@@ -1452,7 +1460,7 @@ const MONSTROSITY: ActionMacro = ActionMacro {
     id: "MONSTROSITY",
     name: "Monstrosity",
     cr_ref: "701.37",
-    cr_rules: &["701.37a", "701.37b"],
+    cr_rules: &["701.37a", "701.37b", "701.37c"],
     params: N_ONLY,
     expand: expand_monstrosity,
 };
@@ -1460,12 +1468,26 @@ const MONSTROSITY: ActionMacro = ActionMacro {
 /// CR 701.37a: "If this permanent isn't monstrous, put N +1/+1 counters on it and it becomes
 /// monstrous."
 fn expand_monstrosity(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> {
-    let n = count_n(a)?;
+    let variable = a.raw(N).is_some_and(|v| v == "X");
+    let n = if variable {
+        ValueExpressionAST::X
+    } else {
+        literal(count_n(a)?)
+    };
     Ok(vec![Instruction::If {
         cond: lacks_designation(ReferenceAST::SelfRef, "Monstrous"),
         then: vec![
-            put_counters(self_ref(), PLUS_ONE, literal(n)),
-            designate("Monstrous", self_ref()),
+            put_counters(self_ref(), PLUS_ONE, n),
+            // CR 701.37c. Only a variable instruction retains X.
+            if variable {
+                Instruction::SetDesignation {
+                    kind: "Monstrous".into(),
+                    value: DesignationValue::Name("X".into()),
+                    to: Some(EventSubject::Object(self_ref())),
+                }
+            } else {
+                designate("Monstrous", self_ref())
+            },
         ],
         otherwise: None,
     }])
@@ -1512,7 +1534,7 @@ const BOLSTER: ActionMacro = ActionMacro {
 };
 
 /// CR 701.39a: choose a creature you control with the least toughness, put N +1/+1 counters on
-/// it. GAP: the choice among tied creatures (PUT_COUNTERS has no choice; the ordering picks).
+/// it. The counter procedure lets the controller break ties.
 fn expand_bolster(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> {
     let n = count_n(a)?;
     let least = ObjectSelectorAST::Filter(SelectorFilter {
@@ -1586,15 +1608,61 @@ fn expand_endure(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> 
     let n = count_n(a)?;
     let objects = objects_or_self(a)?;
     let spirit = inline_creature(&["white"], &["Spirit"], literal(n), literal(n), a)?;
-    Ok(vec![choose_one(
-        controller(),
+    // CR 701.63a. Resolve control per permanent, not from the spell or
+    // trigger. Use the same bound player for the choice and the token.
+    let id = "$endureObject";
+    let player = "$endurePlayer";
+    let chooser = PlayerSelectorAST::Ref(bound(player));
+    let controlled = filter(
+        &[Zone::Battlefield],
+        PredicateAST::And(vec![
+            PredicateAST::SameAs {
+                reference: bound(id),
+            },
+            PredicateAST::ControlledBy {
+                player: chooser.clone(),
+            },
+        ]),
+    );
+    let choice = choose_one(
+        chooser.clone(),
         vec![
             (
                 "counters",
-                vec![put_counters(objects, PLUS_ONE, literal(n))],
+                vec![put_counters(
+                    ObjectSelectorAST::Ref(bound(id)),
+                    PLUS_ONE,
+                    literal(n),
+                )],
             ),
-            ("spirit", vec![create_one(spirit)]),
+            (
+                "spirit",
+                vec![Instruction::CreateToken {
+                    token: spirit,
+                    count: literal(1),
+                    modifiers: None,
+                    controller: Some(chooser),
+                }],
+            ),
         ],
+    );
+    let test = Instruction::If {
+        cond: compare(
+            Cmp::Gt,
+            ValueExpressionAST::Count(Box::new(controlled)),
+            literal(0),
+        ),
+        then: vec![choice],
+        otherwise: None,
+    };
+    Ok(vec![for_each(
+        objects,
+        id,
+        vec![Instruction::ForEach {
+            iterator: EventSubject::Players(fineprint_dsl::expr::PlayerGroup::AllPlayers),
+            bind: Some(player.into()),
+            body: vec![test],
+        }],
     )])
 }
 
@@ -1802,9 +1870,14 @@ fn expand_recruit(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
             player: controller(),
             count: literal(1),
         },
+        Instruction::Remember {
+            key: "action.recruit.count".into(),
+            into: MemoryStore::Memory,
+            source: RememberSource::Value(literal(1)),
+        },
         Instruction::Discard {
             player: controller(),
-            count: literal(1),
+            count: ValueExpressionAST::Memory("action.recruit.count".into()),
             choice: None,
         },
         Instruction::If {
@@ -1851,9 +1924,9 @@ fn expand_airbend(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
         ("who".to_owned(), owner()),
     ]);
     Ok(vec![
-        remember(AIRBEND_KEY, objects.clone()),
+        remember(AIRBEND_KEY, objects),
         Instruction::Move {
-            objects,
+            objects: ObjectSelectorAST::Ref(remembered(AIRBEND_KEY)),
             to_zone: Zone::Exile,
             position: None,
             face_down: None,
@@ -1996,6 +2069,11 @@ fn expand_collect_evidence(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, Keyw
             transformed: None,
             choice: Some(choice),
         },
+        Instruction::Remember {
+            key: EVIDENCE_KEY.to_owned(),
+            into: MemoryStore::Memory,
+            source: RememberSource::Value(literal(0)),
+        },
     ])
 }
 
@@ -2022,42 +2100,60 @@ fn expand_forage(_a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
     );
     let food = filter(
         &[Zone::Battlefield],
-        PredicateAST::HasSubtype {
-            value: WordRef::Name("Food".to_owned()),
-        },
+        PredicateAST::And(vec![
+            PredicateAST::HasSubtype {
+                value: WordRef::Name("Food".to_owned()),
+            },
+            PredicateAST::ControlledBy {
+                player: controller(),
+            },
+        ]),
     );
-    Ok(vec![choose_one(
+    let count = |objects: ObjectSelectorAST| ValueExpressionAST::Count(Box::new(objects));
+    let can_exile = compare(Cmp::Ge, count(graveyard.clone()), literal(3));
+    let can_sacrifice = compare(Cmp::Gt, count(food.clone()), literal(0));
+    let exile = Instruction::Move {
+        objects: graveyard.clone(),
+        to_zone: Zone::Exile,
+        position: None,
+        face_down: None,
+        tapped: None,
+        under_control_of: None,
+        transformed: None,
+        choice: Some(choose_objects(
+            controller(),
+            graveyard,
+            literal(3),
+            literal(3),
+        )),
+    };
+    let sacrifice = Instruction::Sacrifice {
+        player: controller(),
+        selector: food,
+        count: literal(1),
+        choice: None,
+    };
+    // CR 701.61a. Never clamp a three-card payment down to one or two.
+    let both = choose_one(
         controller(),
         vec![
-            (
-                "exile",
-                vec![Instruction::Move {
-                    objects: graveyard.clone(),
-                    to_zone: Zone::Exile,
-                    position: None,
-                    face_down: None,
-                    tapped: None,
-                    under_control_of: None,
-                    transformed: None,
-                    choice: Some(choose_objects(
-                        controller(),
-                        graveyard,
-                        literal(3),
-                        literal(3),
-                    )),
-                }],
-            ),
-            (
-                "food",
-                vec![Instruction::Sacrifice {
-                    player: controller(),
-                    selector: food,
-                    count: literal(1),
-                    choice: None,
-                }],
-            ),
+            ("exile", vec![exile.clone()]),
+            ("food", vec![sacrifice.clone()]),
         ],
-    )])
+    );
+    Ok(vec![Instruction::If {
+        cond: can_exile,
+        then: vec![Instruction::If {
+            cond: can_sacrifice.clone(),
+            then: vec![both],
+            otherwise: Some(vec![exile]),
+        }],
+        otherwise: Some(vec![Instruction::If {
+            cond: can_sacrifice,
+            then: vec![sacrifice],
+            otherwise: None,
+        }]),
+    }])
 }
 
 // CR 701.55
@@ -2071,10 +2167,11 @@ const FACE_A_VILLAINOUS_CHOICE: ActionMacro = ActionMacro {
     id: "FACE_A_VILLAINOUS_CHOICE",
     name: "Face a Villainous Choice",
     cr_ref: "701.55",
-    cr_rules: &["701.55a", "701.55b"],
+    cr_rules: &["701.55a", "701.55b", "701.55c", "701.55d"],
     params: &[
         spec(OPTION_A, ParamKind::Instructions, true),
         spec(OPTION_B, ParamKind::Instructions, true),
+        spec(N, ParamKind::Count, false),
         spec(PLAYER, ParamKind::Player, false),
     ],
     expand: expand_villainous_choice,
@@ -2086,5 +2183,37 @@ fn expand_villainous_choice(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, Key
     let option_a = instructions_req(a, OPTION_A)?;
     let option_b = instructions_req(a, OPTION_B)?;
     let p = player_or_controller(a, PLAYER)?;
-    Ok(vec![choose_one(p, vec![("A", option_a), ("B", option_b)])])
+    // CR 701.55c, 701.55d: each player finishes every repetition,
+    // including the chosen actions, before the next player chooses.
+    let key = "$villainPlayer";
+    let iterator = match &p {
+        PlayerSelectorAST::Players(g) => Some(EventSubject::Players(*g)),
+        PlayerSelectorAST::Ref(
+            r @ (ReferenceAST::EachOpponent
+            | ReferenceAST::Linked { .. }
+            | ReferenceAST::Bound { .. }
+            | ReferenceAST::Remembered { .. }),
+        ) => Some(EventSubject::Object(ObjectSelectorAST::Ref(r.clone()))),
+        _ => None,
+    };
+    let chooser = if iterator.is_some() {
+        PlayerSelectorAST::Ref(bound(key))
+    } else {
+        p
+    };
+    let mut body = vec![choose_one(chooser, vec![("A", option_a), ("B", option_b)])];
+    if a.raw(N).is_some() {
+        body = vec![Instruction::Repeat {
+            times: literal(count_n(a)?),
+            body,
+        }];
+    }
+    if let Some(iterator) = iterator {
+        body = vec![Instruction::ForEach {
+            iterator,
+            bind: Some(key.into()),
+            body,
+        }];
+    }
+    Ok(body)
 }

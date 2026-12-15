@@ -1,0 +1,84 @@
+{
+  "cardDefId": "test.trigger325_combined",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.trigger325_combined",
+      "cardTypes": [
+        "Creature"
+      ],
+      "subtypes": [],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "manaCost": "{1}",
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "textSpan": [
+            0,
+            0
+          ],
+          "kind": "KEYWORD",
+          "keyword": "LIFELINK"
+        },
+        {
+          "abilityId": "a1",
+          "textSpan": [
+            1,
+            1
+          ],
+          "kind": "KEYWORD",
+          "keyword": "TOXIC",
+          "params": {
+            "n": 2
+          }
+        },
+        {
+          "abilityId": "a2",
+          "textSpan": [
+            2,
+            2
+          ],
+          "kind": "KEYWORD",
+          "keyword": "INFECT"
+        }
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        },
+        {
+          "id": "t1",
+          "kind": "LITERAL",
+          "text": "test ability 1"
+        },
+        {
+          "id": "t2",
+          "kind": "LITERAL",
+          "text": "test ability 2"
+        }
+      ],
+      "power": {
+        "LITERAL": 2
+      },
+      "toughness": {
+        "LITERAL": 2
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "b8053972745e8c5993c47e826b7fce6f4dd85c2d59524769f7d03fb1e5695b59"
+}

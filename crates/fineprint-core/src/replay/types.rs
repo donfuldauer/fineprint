@@ -32,7 +32,8 @@ pub struct ReplayHeader {
     /// `sha256:` + 64 lowercase hex: see [`format_hash`].
     pub format_hash: String,
     /// `cardDefId -> definitionHash` (copied verbatim from each definition) for every card
-    /// definition instantiated in the match.
+    /// definition instantiated in the match, all submitted deck entries and,
+    /// in Conspiracy, the name catalog used for decisions.
     pub definition_hashes: BTreeMap<String, String>,
     /// Whether the match used a sandbox command (SRS 13.3); read from the omniscient state.
     pub sandboxed: bool,
@@ -41,8 +42,19 @@ pub struct ReplayHeader {
 /// One accepted engine call of a recorded match (REQ-API-005).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReplayAction {
-    /// `submit_action(player, PlayerAction::Respond { request_id, response })`; every pass is
-    /// one of these.
+    /// A proposal before the negotiation responses.
+    ProposeShortcut {
+        /// The player holding priority.
+        player: PlayerId,
+        /// The ordered priority decisions.
+        sequence: Vec<(PlayerId, ChoiceResponse)>,
+    },
+    /// Execute a sandbox command at the current decision.
+    Sandbox {
+        /// The strictly decoded SandboxRequest as JSON.
+        request: String,
+    },
+    /// `submit_action(player, PlayerAction::Respond { request_id, response })`, including explicit passes.
     Respond {
         /// The answering player.
         player: PlayerId,
@@ -79,6 +91,13 @@ pub struct ReplayLog {
     /// `actions.len() + 1` omniscient state hashes (`0x` + 64 lowercase hex): entry `i` is the
     /// hash after the first `i` actions, entry 0 right after `create_match`.
     pub state_hashes: Vec<String>,
+    /// Trusted V1 playable-state fingerprints, one per state hash. Empty on legacy logs.
+    /// Never disclose these hashes to an untrusted client.
+    pub match_hashes_v1: Vec<String>,
+    /// Number of actions before a rejected sandbox edit first latched sandbox mode.
+    pub sandbox_latch_at: Option<usize>,
+    /// Every resolved native on the recorded timeline (REQ-DSL-015).
+    pub native_records: Vec<crate::native::NativeRecord>,
 }
 
 impl ReplayLog {
@@ -96,7 +115,7 @@ impl ReplayLog {
     /// # Errors
     /// [`ReplayError::Malformed`] if the log breaks a structural invariant (too many actions,
     /// a state-hash count other than `actions.len() + 1`, a badly shaped hash, an empty
-    /// definition id or hash), so an invalid log cannot be written.
+    /// definition id or hash). [`ReplayError::TooLarge`] if the complete file exceeds the decoder limit.
     pub fn encode(&self) -> Result<Vec<u8>, ReplayError> {
         codec::encode(self)
     }
@@ -274,6 +293,8 @@ pub struct ReplayLoadResult {
 pub enum ReplayError {
     /// The bytes or the structure of a log are invalid.
     Malformed(String),
+    /// A recorded invocation is unknown to this engine.
+    Native(crate::native::NativeError),
     /// The input is larger than allowed.
     TooLarge {
         /// The input length.
@@ -324,6 +345,7 @@ pub enum ReplayError {
 impl fmt::Display for ReplayError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            ReplayError::Native(e) => e.fmt(f),
             ReplayError::Malformed(m) => write!(f, "malformed replay: {m}"),
             ReplayError::TooLarge { len, max } => {
                 write!(f, "replay of {len} bytes exceeds the limit of {max} bytes")

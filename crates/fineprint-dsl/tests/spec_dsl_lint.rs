@@ -651,7 +651,7 @@ fn req_ing_009_mana_ability_triggered_pass() {
         let with_search = with(
             &good_triggered_mana("t", ev),
             "effect",
-            json!([native(), search_library()]),
+            json!([production(), search_library()]),
         );
         assert_decodes(&with_search);
         mana_pass(with_search);
@@ -748,9 +748,9 @@ fn req_ing_009_tier_hint_pass() {
     // CR 616.1b, CR 616.1c, CR 616.1d
     for t in TIERS {
         for ops in [
-            json!([modify_event()]),
-            json!([instead()]),
-            json!([skip_op(), modify_event()]),
+            json!([entry_op(t)]),
+            json!([instead(), entry_op(t)]),
+            json!([skip_op(), entry_op(t)]),
         ] {
             let v = tiered(t, "ENTERS", ops);
             assert_decodes(&v);
@@ -777,6 +777,12 @@ fn req_ing_009_tier_hint_fail() {
             tiered(t, "ENTERS", json!([prevent_op()])),
             tiered(t, "ENTERS", json!([skip_op(), prevent_op()])),
         ];
+        for other in TIERS {
+            if t != other {
+                bad.push(tiered(t, "ENTERS", json!([entry_op(other)])));
+            }
+        }
+        bad.push(tiered(t, "ENTERS", json!([instead()])));
         let more: Vec<Value> = bad
             .iter()
             .flat_map(|v| {
@@ -1365,7 +1371,11 @@ fn case(id: LintId) -> Case {
         // CR 616.1b
         Case {
             pass: (
-                one(tiered("CONTROL_ETB", "ENTERS", json!([modify_event()]))),
+                one(tiered(
+                    "CONTROL_ETB",
+                    "ENTERS",
+                    json!([entry_op("CONTROL_ETB")]),
+                )),
                 c0(),
             ),
             fail: one_fail(tiered("CONTROL_ETB", "DIES", json!([modify_event()])))

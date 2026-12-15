@@ -1,0 +1,256 @@
+{
+  "pzlVersion": 1,
+  "title": "Failed library cast restores reversible mana but keeps the reveal and draws",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-CAST-001"
+  ],
+  "cr": [
+    "734.1",
+    "601.2g",
+    "601.2h"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.basic_forest_control": "3e84cd6dc07bf3beac9699a11eb0a4294af82bee7906f2d6c252cab39d9f32d0",
+      "test.basic_island": "62b2e17e3780223107d598c7de66e5b16e282aed852ba3e5b3659e7b8a39c84e",
+      "test.basic_mountain": "012ce4a411ea56b5a868850542a853a29eedfcaf9621347d82b7d831b11c6e04",
+      "test.reveal_device": "cde6c681ebe3680cc197df108a943102de28234cf19567e15e346967e694f971",
+      "test.search_device": "525726ed8db5bc9518e48800aef9d838a1391ff67ac36d78bf45e6434b2d670c",
+      "test.search_unit": "50a195c7a47de040e5873cb3e8cc191fcbecc3757fe2a0d2466f2f92893cbbe5",
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 114,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "hand": [],
+        "graveyard": [],
+        "library": [
+          {
+            "id": "drawn",
+            "card": "test.vanilla_colorless_2_2"
+          },
+          {
+            "id": "spell",
+            "card": "test.search_unit"
+          },
+          {
+            "id": "found",
+            "card": "test.basic_mountain"
+          }
+        ]
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20,
+      "zones": {
+        "library": [
+          {
+            "id": "other",
+            "card": "test.basic_island"
+          },
+          {
+            "id": "left",
+            "card": "test.vanilla_colorless_2_2"
+          }
+        ]
+      }
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "source",
+      "card": "test.search_device",
+      "owner": "p1"
+    },
+    {
+      "id": "land",
+      "card": "test.basic_forest_control",
+      "owner": "p1"
+    },
+    {
+      "id": "reveal",
+      "card": "test.reveal_device",
+      "owner": "p1"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "ACTIVATE",
+        "object": "source",
+        "ability_id": "a0"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "INITIATE_CAST",
+        "object": "spell",
+        "face_index": 0,
+        "cast_mode": "SEARCH"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PAY_MANA_AND_COSTS",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PAY_COSTS",
+        "auto_pay": false,
+        "methods": [],
+        "mana_abilities": [
+          [
+            "land",
+            "intrinsic:Forest"
+          ],
+          [
+            "reveal",
+            "a0"
+          ]
+        ]
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PAY_MANA_AND_COSTS",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PAY_COSTS",
+        "auto_pay": false,
+        "methods": [],
+        "mana_abilities": []
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "SELECT_OBJECTS_FROM_ZONE",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "SUBMIT_OBJECT_SELECTION",
+        "objects": [
+          "found"
+        ]
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "library",
+      "contents": [
+        "spell"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "hand",
+      "contents": [
+        "drawn",
+        "found"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "hand",
+      "contents": [
+        "other"
+      ],
+      "owner": "p2"
+    },
+    {
+      "kind": "zone",
+      "zone": "library",
+      "contents": [
+        "left"
+      ],
+      "owner": "p2"
+    },
+    {
+      "kind": "life",
+      "player": "p1",
+      "equals": 21
+    },
+    {
+      "kind": "events",
+      "events": [
+        {
+          "type": "TAP",
+          "fields": {
+            "object": "reveal"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "absent",
+      "what": "event",
+      "event": {
+        "type": "TAP",
+        "fields": {
+          "object": "land"
+        }
+      }
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    }
+  ]
+}

@@ -46,6 +46,8 @@ impl GameState {
     ///   [`put_bytes`](fineprint_base::encode::put_bytes) of its RFC 8785 canonical JSON; else
     ///   tag `1` and the structural encoding of its JSON tree; else tag `2` alone; CR 613.8a);
     /// - `/history`: the `HistoryLedger`.
+    /// - `/native_records`: the ordered, nonempty native journal encoded as a DSL
+    ///   value (CR-041). Omitted for matches without native calls.
     ///
     /// Each empty collection (`/effects`, `/timestamps`, `/effect_generators`, `/history`) is
     /// `put_len(0)`, 4 zero bytes. The tree depends only on values, never on sharing or on how
@@ -120,6 +122,11 @@ impl GameState {
         put(&mut tree, &named(&["timestamps"]), &*self.timestamps);
         put(&mut tree, &named(&["effect_generators"]), &*self.generators);
         put(&mut tree, &named(&["history"]), &self.history);
+        if !self.native_records.is_empty() {
+            let mut bytes = Vec::new();
+            crate::layers::put_typed(&mut bytes, self.native_records.as_ref());
+            put(&mut tree, &named(&["native_records"]), &bytes);
+        }
         tree
     }
 

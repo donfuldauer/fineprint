@@ -141,7 +141,8 @@ pub const NATIVE: [&str; 12] = [
 ];
 
 /// B4: the macros with an `n` param.
-pub const N_IDS: [&str; 10] = [
+pub const N_IDS: [&str; 11] = [
+    "FACE_A_VILLAINOUS_CHOICE",
     "SCRY",
     "SURVEIL",
     "FATESEAL",
@@ -190,7 +191,12 @@ pub fn param_table(id: &str) -> &'static [(&'static str, bool)] {
         "EXERT" | "HARNESS" => &[("objects", false)],
         "ENDURE" => &[("n", true), ("objects", false)],
         "EARTHBEND" => &[("n", true), ("objects", true)],
-        "FACE_A_VILLAINOUS_CHOICE" => &[("optionA", true), ("optionB", true), ("player", false)],
+        "FACE_A_VILLAINOUS_CHOICE" => &[
+            ("optionA", true),
+            ("optionB", true),
+            ("n", false),
+            ("player", false),
+        ],
         _ => &[],
     }
 }
@@ -779,9 +785,37 @@ pub fn check_shape(id: &str, p: &Map<String, Value>, r: &[Instruction]) {
         }
         // CR 701.61a
         "FORAGE" => {
-            assert_ops_in_order(&o, &["CHOOSE_MODE", "MOVE", "SACRIFICE"], what);
-            assert_text(&t, "Food", what);
-            assert_text(&t, "EXILE", what);
+            // CR 701.61a. The single available payment runs without a mode
+            // prompt. Check the two-option branch separately, independent
+            // of the serialization order of the surrounding IF branches.
+            let tree = Value::Array(vals(r));
+            let choices = find_objects(&tree, &|m| {
+                m.get("op").and_then(Value::as_str) == Some("CHOOSE_MODE")
+            });
+            assert_eq!(choices.len(), 1, "{what}");
+            let choice = choices[0];
+            assert_eq!(
+                ops_of(choice),
+                ["CHOOSE_MODE", "MOVE", "SACRIFICE"],
+                "{what}"
+            );
+            assert!(is_one(choice.get("min")) && is_one(choice.get("max")));
+            let modes = choice["modes"].as_array().expect("payment modes");
+            assert_eq!(modes.len(), 2);
+            assert_eq!(ops_of(&modes[0]), ["MOVE"]);
+            assert_eq!(ops_of(&modes[1]), ["SACRIFICE"]);
+            assert_text(&modes[0].to_string(), "EXILE", what);
+            assert_text(&modes[1].to_string(), "Food", what);
+            for op in ["MOVE", "SACRIFICE"] {
+                let payments =
+                    find_objects(&tree, &|m| m.get("op").and_then(Value::as_str) == Some(op));
+                assert_eq!(
+                    payments.len(),
+                    2,
+                    "{what}: one forced and one optional {op}"
+                );
+                assert_eq!(payments[0], payments[1]);
+            }
         }
         // CR 701.55a
         "FACE_A_VILLAINOUS_CHOICE" => check_villainous(p, r, &o, &t, what),

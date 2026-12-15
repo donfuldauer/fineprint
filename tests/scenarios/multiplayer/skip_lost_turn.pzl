@@ -1,0 +1,89 @@
+{
+  "pzlVersion": 1,
+  "title": "After the end step the next surviving player begins their turn",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-FMT-003"
+  ],
+  "cr": [
+    "800.4k"
+  ],
+  "format": "LIVE:multiplayer",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {}
+  },
+  "prngSeed": 130,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 0
+    },
+    {
+      "id": "p3",
+      "life": 20
+    },
+    {
+      "id": "p4",
+      "life": 20
+    }
+  ],
+  "battlefield": [],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "ENDING",
+    "step": "END"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p3"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p4"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "pendingChoice",
+      "chooser": "p3",
+      "choiceType": "PRIORITY_ACTION"
+    },
+    {
+      "kind": "result",
+      "status": "IN_PROGRESS",
+      "losers": [
+        "p2"
+      ],
+      "winners": []
+    }
+  ]
+}

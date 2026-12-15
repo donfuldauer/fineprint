@@ -2259,7 +2259,7 @@ through casting or resolution" to CR 401.5 is not covered by CR 401.5 (casting, 
 special actions only) and is out of scope here, with the rest of top-card reveal statics;
 simultaneous-entry ordering choices (CR 401.4, CR 404.3, CR 405.3), merged permanents, ante and
 subgames are later work. Update (#208 FP-154): the CR 404.3 graveyard case is done in `events/`;
-CR 401.4 and CR 405.3 remain later work. (g) Only objects on the stack or the battlefield have a controller
+Update (#261 FP-174) covers CR 401.4 and CR 405.3 at the bus boundary. (g) Only objects on the stack or the battlefield have a controller
 (CR 109.4). The container keeps an explicit controller only there: a request controller
 elsewhere, or `set_controller` elsewhere, is `ControllerNotApplicable` as a container rule (the
 CR has exceptions, CR 109.4a-g, such as emblems in the command zone, CR 109.4c; emblems and
@@ -6952,7 +6952,7 @@ graveyard entry (the bus and zone-move layer, `events/` and `replacement/`) and 
 listed as later work in `#19 FP-018 (f)`; until it lands `perform_all` keeps ascending
 `ObjectId` order with `Position::Top` (the ordering prompt is SRS §2.1 item 4, ORDER_CARDS).
 Update: the `events/` API for this choice landed in #208 FP-154 (see "#208 FP-154 — Owner orders
-simultaneous graveyard entry (CR 404.3)"); wiring it into `perform_all` is a follow-up.
+simultaneous graveyard entry (CR 404.3)"); the final batch of `perform_all` now uses it (#260 FP-173).
 (2) CR 704.5g/704.5h destruction must be observable as "destroyed" by triggers (CR 701.8b: "The
 only ways a permanent can be destroyed are as a result of an effect that uses the word "destroy"
 or as a result of the state-based actions that check for lethal damage (see rule 704.5g) or
@@ -10113,7 +10113,7 @@ the result does not depend on entry order) and change nothing. (h) No contract c
 item. (i) Deferred: CR 401.4 (library: a hidden choice with positions and the non-reveal rule)
 and CR 405.3 (stack: APNAP stack code outside `events/`). Wiring the choice into
 `sba/perform.rs` `perform_all` and `replacement/bus.rs` is a follow-up issue; until then they keep
-ascending `ObjectId` order (#41 FP-040 follow-up (1)).
+ascending `ObjectId` order (#41 FP-040 follow-up (1)). Update (#260 and #261) completes item (i).
 
 **Rationale.** An additive API keeps every existing caller, test and golden replay identical
 (the default equals today's result) and lets the callers that own SBA and the bus adopt it later.
@@ -16451,3 +16451,762 @@ details the brief does not state.
 **Decision.** Option A (Orchestrator decision, R8, final). `memory::LkiStore` gains an additive public method `retain(&mut self, keep: impl FnMut(&LkiRecord) -> bool)` (copy-on-write through `Arc::make_mut`, each record visited once in ascending id order, a store that keeps every record stays pointer-shared with its clones). The determinized fork applies `child.lki.retain(|r| !hidden.slot_cards.contains(&r.card()))` to the forked copy only: every LKI record whose card is an unknown slot for P is dropped; every other record is kept exactly. The predicate is a function of the SET of unknown-slot cards only (never of their `defs`, S7). This path never returns `ForkError::Internal`; the variant stays for its other uses (an unidentified token, an impossible position entry, internal inconsistencies). **Superseding note** for the earlier entry "#85 FP-083 — Component audit (S8)": its `lki` line (records of resampled cards return `ForkError::Internal`, a blocker requested in CR-025 (e)) is superseded by this entry; the rest of that entry stands. CR-025 (e) no longer lists an LKI removal API as a prerequisite. Ownership: `memory/` has no named contract owner in `docs/DEVELOPMENT.md` (the contracts table has no `memory` row), so the additive edit to `memory/lki.rs` was granted by the #85 fix brief without a further CR-protocol step; no state hash, replay or session format changes.
 **Rationale.** S5 lists the only errors of `fork_components` and a consistent context must fork Ok; SRS 13.4 says `forkMatch` with `determinizeFor` SHALL produce a state; S8 allows leaked data to be "removed, rebuilt or neutralised". Failing closed made about 15% of realistic forks fail, because every zone exit, draws included, captures a record. Dropping loses nothing P knows: P cannot identify those cards, so their last-known characteristics are information P could not see. A consumer asking for a dropped record gets what `memory::information_for` gives any object without a captured record: `Information::Current` while the id is still in its expected zone, otherwise `None` (no last-known information). The fork's state hash already differs from the parent's through the PRNG reseed, so the changed store changes no golden hash or replay.
 **Alternatives.** (B) Keep the records: a leak (they hold the true evaluated characteristics). (C) Keep failing closed: contradicts S5's closed list of errors and SRS 13.4. Resampling the LKI characteristics from the sampled definition: rejected, a record's characteristics are evaluated state (layers, counters, control) that cannot be reconstructed leak-free without evaluating the new definition in the old context, and a dropped record is a correct "no last-known information".
+
+## #112 FP-110 — Simultaneous setup timestamps
+
+**Decision.** Equal positive battlefield timestamps in a scenario denote a simultaneous
+batch. Both setup stamping passes apply APNAP, taking declaration order as each
+controller's chosen order (CR 613.7m, 101.4). Zero and omitted values still use declaration order.
+
+**Rationale.** This represents the ordering choice in a snapshot without adding an input
+field or a scripted choice before the heartbeat. The final pass preserves the selected
+order after attachments, as in gate 06-turn F35.
+
+**Alternatives.** Ties in global declaration order alone mask a wrong APNAP order. Applying
+APNAP to omitted values would reinterpret existing scenarios without authored timestamps.
+
+## #112 FP-110 — Land type abilities in evaluated characteristics
+
+**Decision.** A basic land type set on a land removes printed and copied abilities
+during layer 4 (CR 305.7). The board derives one intrinsic tap ability per basic
+land type after layer 4, in WUBRG order, before layer 6 grants or removes abilities
+(CR 305.6, 613.1f). The ability uses the existing `native.mana.add` v1 convention
+with the controller, amount 1 and the relevant mana symbol. Execution of that
+native operation remains a separate integration task.
+
+**Rationale.** Deriving intrinsic abilities from the final types prevents duplicates
+from additive effects and leaves copiable values unchanged. Removing earlier
+abilities in the operation itself lets dependency trials detect a lost generator.
+
+**Alternatives.** Deferring removal to layer 6 misses dependencies. Adding one
+ability per effect duplicates the ability for an already present land type.
+
+## #105 FP-103 — Random-legal bot sampling domain
+
+**Decision.** The client owns its seeded PCG stream. Sample uniformly over the distinct
+selections represented by the pending payload, using its bounds for both options formats.
+Preserve order for permutations, mulligan bottom cards and activations. Treat each offered
+mana activation as available once per answer. Use the client's legal name catalog or the
+request's default name if no catalog was supplied. Retry rejected combinations within the
+caller's submission budget and return engine faults to the caller.
+
+**Rationale.** The engine validates some combinations only on submission. It cannot publish
+a finite uniform distribution over arbitrarily repeated activations or identify every card
+name from the structural validator alone. Sampling sizes in proportion to the number of
+selections avoids bias toward answers with fewer combinations.
+
+**Alternatives.** Choosing a size uniformly biases individual answers. Enumerating all
+combinations is infeasible for large validator contracts. Using engine randomness to choose
+client inputs would change the games under test.
+
+## #86 FP-084 — Behavioral evidence and support status
+
+**Decision.** Register client overrides and .pzl suites on RulesEngine. Reject VERIFIED
+declarations in both ordinary registration paths. A session containing VERIFIED definitions
+requires exact matches to this engine's tested definitions. Tests pin the sealed pre-promotion
+definition under the current rules baseline. Each must pass all assertions on StateHost.
+For cards without spell instructions, require an evaluated characteristic of the subject.
+For a spell ability, put the subject alone on the stack and script passes to resolve it.
+Require an assertion to fail on a second run that suppresses the spell's instructions
+while retaining its targets and final zone move. Hash the original .pzl bytes and store the
+sorted distinct hashes. A changed interaction card revokes dependent evidence pending a new
+suite. Parser imports preserve overrides and demote them if the Oracle text hash changes.
+
+**Rationale.** Including the evidence in the hash pinned by its own test would be circular.
+Existing FP-077 registration tests expected re-sealed declarations to count as verified.
+REQ-ING-008 and R11 supersede that expectation, so the tests now require rejection. Behavioral
+failures leave a smoke-tested override available at AUTO_PARSED and appear in the support
+report. A failed lint or smoke test rejects a replacement atomically. The minimal smoke
+host starts from paid costs, uses real zones and the resolver, and rejects spell instructions
+it cannot execute. Smoke tests and client spell tests share the live API host. When the
+scenario does not encode choices of modes or targets, take the first legal modes and
+targets in deterministic order, preferring another player over the controller. Exercise at
+least one optional selection when possible. Use at most 64 validated defaults for choices
+during resolution. The reference scenario host limits other tests to supported actions.
+
+**Alternatives.** Accepting a client's test hashes alone cannot establish that any test
+ran. Allowing unrelated life or empty assertions would make evidence independent of the
+card. Changing the IRulesEngine trait would also require a binding and recording contract
+change, so these methods are additive on RulesEngine.
+
+## #237 FP-165 — Scryfall gzip JSONL bulk files
+
+**Decision.** On 2026-12-13 a single GET of the public Scryfall bulk-data index returned
+`jsonl_download_uri` and `compressed_size` for both `oracle_cards` and `rulings`. Neither entry
+contained `download_uri`. Use the legacy field when available and the JSONL field otherwise,
+applying the same URI checks before downloading. Keep the downloaded bytes under the fixed
+cache names. Detect gzip by its signature, read one JSON object per line, and enforce the
+4 GiB cap on both transfer and expanded data plus a 4 MiB cap per line including its delimiter.
+
+**Rationale.** Provenance (hash and size) stays reproducible from the exact file received.
+Streaming through `flate2` with the Rust backend checks member trailers without a system
+library. The line limit bounds memory even with no newline. The published Cargo manifests for
+`flate2` 1.1.11, `crc32fast` 1.5.6, `adler2` 2.0.1, `miniz_oxide` 0.9.1 and
+`simd-adler32` 0.3.10 all permit MIT, compatible with this MPL-2.0 tool.
+
+**Alternatives.** A system gzip process adds a platform prerequisite. Rewriting the download as
+a JSON array would change the recorded source bytes and require extra storage.
+
+## #90 FP-088 — Keyword binding and cross-check
+
+**Decision.** Bind tokenized keyword lines to DSL keyword instances in ingest. Use the
+workspace pest pins for parameter parsing and check synthetic bindings against the real
+engine registry via a dev-dependency. Keep direct instruction actions distinct for the
+effect grammar. Preserve incomplete fragments and their locations. Compare metadata
+case-insensitively across the entire card, retaining duplicate instances in text order.
+
+**Rationale.** The engine owns macro behavior. Ingest can test every emitted shape without
+linking the engine into the offline binary. The source keyword list covers all faces and
+cannot supply parameters. A missing macro makes the card unsupported. Unconsumed parameters
+need the remaining grammar or an override before acceptance.
+
+**Alternatives.** Linking core into the production toolchain would change its dependency
+boundary. Testing only generated JSON would miss disagreement with the macro decoders.
+
+## #339 FP-197 — Public play state and remembered choices
+
+**Decision.** A view built without host play state retains the FP-078 wire defaults. The API
+now supplies the host's mana pools, land counters and rule set. In these sparse maps a missing
+entry means an empty pool or zero plays, matching the action generator. A host without a tracked
+day/night designation still emits `null`, including the current API host. A host that tracks
+the designation can supply an explicit `NEITHER`, `DAY` or `NIGHT`. The rule set supplies
+per-player limits. An unlimited hand uses `i64::MAX`, the largest representable numeric limit
+in the existing wire schema.
+
+**Rationale.** The same values are public to all viewers. Group mana by type in WUBRGC order
+and by spending restrictions. Keep the order of the restrictions, with one string per restriction.
+A single ordinary tag is its own string. Encode alternative tags together as a sorted JSON array
+in a string, including the empty set and single tags starting with `[` to keep this unambiguous.
+Grouping ignores private source identifiers, riders and snow status. Project remembered choices
+from the ordered iterator over both stores. Spell history and linked references stay private.
+
+**Alternatives.** Inferring day/night from a player's designations would fabricate global state.
+Flattening alternative tags would obscure which must be satisfied together. Changing the numeric
+hand limit to an optional field would require a wire contract change.
+
+## #334 FP-193 and #338 FP-196 — Interactive facade and private knowledge
+
+**Decision.** Supersede the initial #79 and #80 facade restrictions. Retain the play state
+and knowledge ledger in the host. Rebuild both on session restore from the same definitions,
+seed and response transcript. Observe executed events at the host boundary, with pre-move
+indices for ordered zones. Record bottoming as an ordered insertion known to its chooser.
+A shuffle invalidates positions while retaining legitimately known contents. Keep the entire
+priority menu private to its chooser because it can contain playable hand cards.
+
+**Rationale.** The host drives the existing cast, activation, trigger, resolution and combat
+pipelines. Abilities can be stack entries without a corresponding card changing zones.
+Synthetic opening choices use the keyword markers `BEGIN_ON_BATTLEFIELD` and
+`REVEAL_FROM_OPENING_HAND`. Fixed mana production uses the registered synthetic
+`test.add_mana` convention or the intrinsic ability of a basic land type. Only offer
+implemented action forms, and revalidate the response against the pending choice.
+
+**Alternatives.** A second serialized knowledge snapshot could diverge from replay. A
+public priority request with individual actions removed could still reveal whether any
+private action was possible. Dispatching by card definition ID would make the host depend
+on the fixture catalog.
+
+## #98 FP-096 — Source fingerprints and build evidence
+
+**Decision.** Each face hashes seven UTF-8 fields in SRS §16 order, using normalized text,
+the reconstructed type line, mana cost, power, toughness, loyalty and defense. Each field
+gets its unsigned 64-bit big-endian byte length first. Missing fields count as empty. A lone
+face provides the definition hash of the source text directly. For several faces, the
+source fingerprint is SHA-256 over the ordered raw 32-byte face digests. The build always
+parses fresh input, including when a previous definition exists.
+
+**Rationale.** Length prefixes preserve field boundaries even with embedded separators. The
+definition schema provides one source fingerprint. The build compares the prior and current
+fingerprints, records changes and retains the old fingerprint for a stale client submission.
+The offline tool now depends on the core engine for actual smoke and behavioral test execution
+before promotion. Core has no dependency on the importer. Both share the same DSL.
+
+**Alternatives.** The text-only placeholder from gate 02 F11 misses characteristic changes.
+Concatenating variable-length fields without framing can equate different pairs of attributes.
+Duplicating the engine's evidence policy in the tool would let those implementations diverge.
+
+## #242 FP-168 and #251 FP-171 — Order interacting effects across the board
+
+**Decision.** Supersedes the existence view of #186 and the PR #187 order-record
+decision of #183. In each layer or sublayer there is a single ordering of effects and
+counters. Every trial uses the board at that point in the order. It overlays the
+changes of one step, including any change to the dependent effect's generating
+ability or controller. Every real step determines the entire affected set before
+applying, then records its own locks separately on each affected object.
+
+**Rationale.** The rules researcher confirmed that a change of existence alone creates
+a dependency under CR 613.8a even when the dependent effect selects nothing on its
+source. In #242 when the later remover is chosen first, the record marks both the
+advance of the prerequisite and the delay of the earlier effect as
+`Selection::Dependency`. When timestamps already agree with the dependency both
+steps keep `Selection::Timestamp`. Each selection removes one step and recomputes
+the remaining relation, using the existing loop rule (CR 613.8b-c). This also resolves
+#251 without depending on the order in which the environment lists objects.
+
+**Alternatives.** A fixed nesting depth can miss a longer generator chain. Recursively
+evaluating source objects without a depth bound does not supply a loop rule. The
+board-wide order gives each step one turn and each trial a finite set of objects.
+
+**Golden changes.** On the synthetic b2 board the remover E8 invalidates E6, so E7's
+generator is absent and object 12 receives no grant from E7. Only the b2 evaluated
+digest changes in the performance spec. The order fingerprints of a, b1 and b2
+include the board-wide ordering of effects even on objects that are unaffected.
+
+The eight synthetic unit boards also include order records in both fingerprint
+series. Comparing old and new boards preserved all evaluated digests for seeds
+0–4. For seed 5, E15 and E10 change each other's affected sets across objects.
+The loop starts with E15 by timestamp, then E10 sets the creatures to artifacts.
+For seed 6, E6 grants on 17, E20 then grants on 21, and E17 removes abilities
+from creatures in that same order across objects. For seed 7, E12 grants
+on 15 before E11's removal. These three boards therefore also change evaluated
+digests. Regression tests separately assert the resulting state and order
+for the minimal generator chain and the existence-only dependency.
+
+In the B-6 source-view probe, E4's independence trial asks about E6 before
+the grant on the source. Previously the test required the grant even during
+that earlier trial. The revised test checks the exact initial and final views
+and restricts every intermediate view to those two states.
+
+The existence-order spec previously labelled the delayed earlier step as a
+timestamp selection. It now checks the delay explicitly. The cache restamp
+test previously expected the later remover to follow the grant on object 5
+even though it removed the generating ability on object 3. It now tests both
+the dependency and an independent control where only object 5 loses abilities.
+
+**Cost (REQ-LAYER-005).** The optimized `layers_recompute` benchmark with ten
+samples, one-second warm-up and two-second measurement on this shared four-CPU
+worker measured medians of 68.6 ms for full recomputation, 69.7 ms for cold cache,
+1.4 ms for warm cache and 73.3 ms after invalidation. A separate fifteen-sample
+run estimated 58.9 ms for full recomputation. These wall times under concurrent
+compilation exceed the target and the #190 development-machine figures. Machine
+and load differ, so the CI trend remains the reference for regressions. The
+cache still fills from one board pass and dependency trials use sparse changes.
+
+## #292 FP-182 — Selectable mana and state-checked previews
+
+**Decision.** Under CR-026 the payment window asks the player for an output index only
+when the current activation has multiple alternatives. The choice is checked on scratch.
+Successful activations carry that index through both the dependency probe and the real
+transaction, including cancellation. The engine host describes its current fixed outputs
+using the same ability list, production and snow status as activation.
+
+**Rationale.** A previous activation can change availability. The checked preview therefore
+replays each raw candidate on its own host clone and compares the entire resulting pool
+and final spend plan. It searches the same first 32 ranked raw candidates for any positive
+limit, preserving prefix order and bounding clone count. It may conservatively omit valid
+payments, including those with extra unspent triggered mana. Other costs can still fail.
+
+**Alternatives.** Extending PAY_COSTS directly would change the wire and replay encodings.
+Separate ids per output cannot represent one selectable ability. Filtering only the requested
+number of raw solutions would hide later valid candidates at small limits.
+
+## #221 FP-162 — Retained combat defenders and the interpreter
+
+**Decision.** The permanent container records the defending player by attacker object id
+when an attack is assigned. A changed target replaces the recorded defender. Losing either
+object, phasing or removing an attacker from combat preserves the entry until combat is
+cleared. The combat adapter supplies a battle's protector or a planeswalker's evaluated
+controller. The shared state interpreter reads the same entry as combat damage assignment.
+
+**Rationale.** An attacker's own permanent record can disappear before its ability resolves.
+An attacker can also remain in combat after its target leaves. A lookup keyed by the old
+object id covers both situations and never applies to a later incarnation of the card.
+The API hash serializes the map at the same position as the former combat adapter did.
+For standalone container encoding, a nonempty map is introduced by an escaped zero,
+a byte sequence that cannot be a canonical length, then the ordered map and the permanent
+records. With no defenders the original count and records remain byte-identical.
+
+**Alternatives.** Storing the entry only on the attacker would lose it when that object
+leaves. Reconstructing the defending player from the current controller would misattribute
+abilities after control changes. Maintaining a separate host map would require two
+sources to stay synchronized.
+
+## #82 FP-080 — Inspecting visible effects and prospective responses
+
+**Decision.** The read-only inspection calls are additive methods on `RulesEngine`, leaving
+existing trait implementations compatible. `inspect_object` takes an explicit player or
+spectator viewer. It returns the projected object, ordered layer steps (including visible
+steps that did not apply), timestamps, operation names, P/T operands and relevant pass-B rules.
+Both hidden and absent objects return no breakdown. Inspection withholds effects whose sources
+the viewer cannot identify. The scenario host exposes the same ordering for named test objects.
+The scenario compiler's supported battlefield characteristic effects and non-recursive selector
+evaluation are shared with the match and its projected views.
+
+**Rationale.** The evaluator's own order includes the actual dependency decisions. Sending
+the underlying DSL or copy payload would disclose unprojected data. Legality uses the priority
+queries plus a replay of the current procedure on a separate tap for validated answers.
+A failed procedural check exposes no internal diagnostic string. Auto-tap uses the state-checked
+solver with the current stack object, filtering activation sources by the player's view.
+
+**Alternatives.** Reconstructing order from timestamps alone loses dependencies. Simulating a
+submission on the original session would mutate its journal and request sequence.
+
+
+
+
+
+## #100 FP-098 and #336 FP-195 — Client database v1
+
+**Decision.** Use an FPDB magic and version byte 1, followed by the 32-byte SHA-256
+payload digest, a length-prefixed client signature (empty for unsigned files) and
+the payload. The payload is a length-prefixed canonical JSON manifest followed by
+length-prefixed canonical DSL records in strict ascending cardDefId order. Lengths
+are unsigned 32-bit little endian byte counts. The Merkle root uses the engine's
+named-child node digest, with each cardDefId labeling a leaf over its canonical
+record. Maximum input is 512 MiB, with 200,000 records of at most 4 MiB each
+and at most 8 KiB for a signature. A host that requires signatures must use
+the signed decoder. The verifier and trust anchor are supplied by the client.
+
+**Rationale.** Definitions have a stable independent address even if ancillary
+evidence or printing information changes. Signing the payload digest covers
+the evidence too. Strict framing lets the engine use the DSL's checked decoder
+on each definition with its own nesting limit. Token records are definitions
+identified by the manifest's token index. Set data comes from available bulk
+printings and never implies exhaustive reprint history. Ban lists remain versioned
+format data supplied through register_ban_list, so a database cannot replace
+the host's ban policy. Coverage reflects the effective registered database.
+
+**Alternatives.** A root over definitions alone would leave tests and source
+metadata outside the signature. A platform-specific signing library would impose
+its key management and algorithm policy on every embedding, including WASM.
+
+
+## #82 FP-080 — Inspecting visible effects and prospective responses
+
+**Decision.** The read-only inspection calls are additive methods on `RulesEngine`, leaving
+existing trait implementations compatible. `inspect_object` takes an explicit player or
+spectator viewer. It returns the projected object, ordered layer steps (including visible
+steps that did not apply), timestamps, operation names, P/T operands and relevant pass-B rules.
+Both hidden and absent objects return no breakdown. Inspection withholds effects whose sources
+the viewer cannot identify. The scenario host exposes the same ordering for named test objects.
+The scenario compiler's supported battlefield characteristic effects and non-recursive selector
+evaluation are shared with the match and its projected views.
+
+**Rationale.** The evaluator's own order includes the actual dependency decisions. Sending
+the underlying DSL or copy payload would disclose unprojected data. Legality uses the priority
+queries plus a replay of the current procedure on a separate tap for validated answers.
+A failed procedural check exposes no internal diagnostic string. Auto-tap uses the state-checked
+solver with the current stack object, filtering activation sources by the player's view.
+
+**Alternatives.** Reconstructing order from timestamps alone loses dependencies. Simulating a
+submission on the original session would mutate its journal and request sequence.
+
+## #104 FP-102 — Shared binding protocol and exact integers
+
+**Decision.** A Rust adapter dispatches the synchronous engine API for language bindings.
+Requests carry the engine's original answer representation and the pending request id.
+Only the host holds a complete request. Hosts project player views separately and deliver
+requests only to the chooser. File operations accept binary buffers. JavaScript callers
+supply big integers outside the safe integer range and receive them losslessly.
+The npm package uses ESM with an explicit async initializer for browsers and Node.js.
+
+**Rationale.** Sharing dispatch keeps the C and WebAssembly APIs on one engine contract.
+Binary messages avoid double-encoding state, database and replay payloads.
+Strict replay checks every native state hash, including games with a maximum 64-bit seed.
+
+**Alternatives.** Independently implementing choice codecs per language risks drifting
+from the replay protocol. Ordinary JavaScript JSON parsing rounds 64-bit seeds and ids.
+
+
+## #102 FP-100 — C ABI call frames and ownership
+
+**Decision.** Export named methods and a general dispatcher over the same
+positional JSON or MessagePack values used by the shared bindings. Allow up to
+256 MiB of input per call and support direct binary import and export for database,
+state and replay blobs. Each result owns its buffer independently of the engine.
+The caller returns the original pointer and byte length together. The FFI catches
+unwinding panics, invalidates the affected engine and returns a fixed error.
+
+**Rationale.** Length-delimited frames preserve embedded zeroes and 64-bit integers,
+bound input reads and allow P/Invoke and C callers to share the same lifetime rules.
+Only the Rust side deallocates Rust storage. The native transcript checks all
+named exports and compares full wire results with the Rust dispatcher.
+
+**Alternatives.** A per-engine scratch buffer would invalidate outstanding results
+after each call. A second set of nested C structures for each choice type would
+duplicate the wire model and expose layout and allocation details.
+
+### #242 and #251 — S1 state environment trace
+
+CI exposed two older S1 assertions that expected timestamp order even when
+the later remover destroys the earlier grant's generator. As in the PR #187
+scenario above, the remover precedes the grant in either timestamp order.
+The updated tests assert the exact pair of steps on every object for both
+resolved and static removers, including a remover that strips its own source.
+They retain the checks for no surviving ability, absent marker, and round trip.
+
+## #334 FP-193 and #107 — Modal plays, chapters and token definitions
+
+**Decision.** A modal play carries the selected face through the stack and
+battlefield by object identity. A fresh object in another zone uses its front
+face. Saga chapters use a self-referencing COUNTERS_PUT event with a positive
+integer chapter filter. Each lore increase queues the numbers crossed by that
+event. Both waiting and stacked chapter abilities defer the final sacrifice.
+
+The session captures reachable token definitions in the starting catalog.
+Inline tokens derive a stable definition identifier by hashing the template
+with a fixed placeholder identifier. Each token still gets fresh card and
+object identities. Attachments and token creation use the event bus, so
+replacement, trigger, and state-based action handling share the play history.
+
+**Rationale.** A replay on an empty registry must reconstruct the chosen face,
+pending triggers, token characteristics and attachment links from the same
+starting definitions and responses.
+
+**Alternatives.** Keying faces by card identity would retain a previous face
+after a zone change. Looking up token names in the current registry would
+depend on definitions added or removed after the match began.
+
+## #347 FP-201 — Independent roots for determinized searches
+
+**Decision.** `IRulesEngine::fork_match` takes `ForkOptions`. The binding uses
+`{determinizeFor, forkSalt, unknownCardPrior: {lists: {PLAYER_2: {id: count}}}}`.
+Salt defaults to zero. The host supplies counts for closed opposing lists. Exact counts
+come from the physical non-token cards, including known cards outside the library. The
+facade sends live knowledge to the existing constrained sampler. A plain copy uses
+the session codec. Neither copy exports a replay of its parent.
+
+A search begins at a sampled world. The game-start cursor records outstanding players
+and mulligan counts. The turn scheduler and heartbeat retain the current segment and
+pass sequence. Resumption generates fresh choices from the sampled world. Decision
+boundaries include opening hands, priority, attack and block declarations, and cleanup
+discard. A nested choice resumes from the start of its unfinished action. The
+facade replaces the definitions, catalog, random state, knowledge and surviving
+library slots at that boundary with the sampled values, dropping resampled LKI.
+It regenerates the priority menu, revalidates the declaration and visible choices,
+and uses the sampled defaults for private selections of other seats. Only this
+validated action prefix belongs to the continuation. A sample that cannot reach
+the same decision type and chooser fails closed. No earlier action history, seed,
+decks, sandbox history, rewind references or source menus enter the search.
+The player projection is unchanged apart from transport
+metadata (`matchId` identifies the new session and `stateHash` covers the new PRNG).
+The state version continues at the source version.
+
+**Rationale.** The match wire reconstructs ordinary games from an initial deal. That
+deal would expose hidden identities and replay would not reproduce a resampled state.
+A search save carries an optional MessagePack `forkRoot` key for an immutable snapshot
+in the originating engine plus the child's answers and edits. The snapshot outlives
+the parent session. Restoring requires that root in the engine. Unknown roots are
+rejected. Hosts needing portable saves should persist their ordinary match and supply
+the same fork options again. Ordinary saves retain their existing format.
+
+**Alternatives.** Embedding the source replay would leak its hidden cards. Giving
+every host component an independently validated cross-process wire representation
+requires additional schema and integrity work beyond CR-025.
+
+## #335 FP-194 — Negotiating priority choices
+
+The facade accepts up to 256 concrete priority decisions per proposal, including
+repeated sequences supplied in expanded form. This bounds work per call. The
+proposal displays the chooser and the exact answer JSON for every step. The engine
+validates the first choice immediately. It checks subsequent choices as they are
+taken after agreement, so a proposal cannot probe another seat's private menu.
+A different chooser, illegal action, non-priority choice or game end interrupts
+the shortcut and preserves the prefix, following the #78 interruption decision.
+
+A non-loss timeout during negotiation shortens at zero. After shortening, the
+proposed action is withheld from the next menu when the specified chooser and
+choice are present and another choice exists. The menu defaults to passing when
+available and otherwise its first legal alternative. When passing is the only
+legal response, keeping it available prevents a deadlock. A new proposal requires
+a fresh priority decision. The applied event counts executed priority decisions.
+External answers and proposals each advance the request counter once. The session
+replays those calls to reconstruct the negotiation and the agreed actions.
+
+### #212 FP-158 and #345 FP-200 — Format options and sandbox checkpoints
+
+This supersedes the deferred match wiring in #45 and #84. CR-030 introduces two
+independent match settings. Both are omitted when false to preserve the canonical
+hash of older formats. Match creation passes `freeGraveyardReorder` to the zone
+container. The facade checks `allowEngineUndo` before handing rewind to the
+executor, so a forbidden attempt changes no match state.
+
+A choice resumes by re-executing its current procedure from the chunk base.
+An edit therefore installs a checkpoint at the local request number, before
+the host derives the menu. Replaying the earlier responses verifies that the
+same decision can be reached. For a nested procedure without a checkpoint hook,
+the host can apply the edit immediately before the current action and replay its
+prefix. It rejects the edit if the resulting state hash or decision type differs.
+The pending request gets a new match-wide id after an edit or rewind, so an
+answer to a superseded menu is stale. A rewind restores the saved chunk base
+and its local response prefix while the monotone audit history and sandbox
+flag stay outside the snapshots. Only undo-enabled matches retain resume
+data. The store retains at most 64 decisions.
+
+The replay journal records a Sandbox action with strict request JSON. Saves
+interleave the same requests with responses by answer count and reconstruct
+checkpoints by replay. Neither representation serializes a World or a closure.
+An allowed but rejected command still latches the flag, persisted separately.
+A move or requested settle runs as a resumable procedure before the pending
+action, including when resuming a rewind. The affected seat can answer
+replacement and trigger decisions through the same choice protocol and save
+while deciding. An intervention at a nested choice retains the unfinished
+action prefix. On return the procedure validates those answers against the
+edited state without asking again or assigning duplicate request ids. The
+sampled-root adapter revalidates these prefixes with the same privacy rules
+as the rest of the unfinished action. Characteristic
+injections resolve their affected set when installed. Rule and player effects
+use the post-layer registry. Unsupported replacement operations are rejected
+before commit. Sandbox components retain physical card ids in top-to-bottom
+order and the normal layout adapters derive melded and merged characteristics.
+
+## #210 FP-156 — Copy status survives moves
+
+**Decision.** Supersedes the copy portion of #41 FP-040, The SbaEnvironment seam.
+Use the stable stand-in CardId for spell and card copies (CR 704.5e), with
+two ObjectIds for the prepared exemption (CR 723.3c). EventContext constructors
+allocate the stand-in object and record status together. The permanent-resolution
+host converts a spell copy into a token (CR 707.10f). On cease the status is
+retired. Legacy environment answers remain a fallback for unmarked fixtures.
+
+**Rationale.** A new residency changes ObjectId and does not change the stand-in.
+A prepared copy, however, only stays exempt in the original exile residency
+while its source remains prepared on the battlefield.
+
+**Alternatives.** Rekeying on each event misses moves outside the SBA pass.
+Changing the encoding of all states would invalidate unrelated replay hashes.
+
+## #239 FP-166 — Report the actual attachment ending
+
+**Decision.** Supersedes the residual case in #42 round 3 and #180. The SBA
+plan includes the original host. After capturing departure LKI, collect the
+links still present on ceasing objects in attachment order and execute one
+UnattachFrom per link before removing either endpoint.
+
+**Rationale.** Replacements may already have removed a link or installed a
+different one. A shared link between two ceasing objects still ends once.
+
+**Alternatives.** Plain unattachment clears unrelated replacement links.
+Recording an occurrence manually would bypass the event log.
+
+
+## #260 FP-173 and #261 FP-174 — Ordering after replacement
+
+**Decision.** For each simultaneous batch, including state-based actions, the replacement
+bus asks after the final events execute inside its rollback boundary, before any follow-up
+batch. CR 404.3 uses the #208 graveyard groups, validation and slot placement. CR 401.4
+uses separate hidden top and bottom groups per library owner. CR 405.3 asks in APNAP
+order and places the active player's stack block lowest. Stack groups use the public
+top list. Each answer names pre-move objects in top-to-bottom order within the block.
+Timeout keeps the original relative order within each block.
+
+**Rationale.** Only surviving arrivals count. The execution preserves entry copies,
+simultaneous LKI, object ids and event order. A pending decision rolls the whole batch
+back, so nobody observes an intermediate arrangement.
+
+**Alternatives.** Asking the SBA planner before replacements would include prevented
+departures and miss newly redirected arrivals. Running a second preflight would duplicate
+the work of the batch executor.
+
+## FP-068 follow-up (#315) — Evergreen keyword consumers
+
+**Decision** — Pass B binds each protected object and expands a protection player selector to concrete source player IDs. Cast and resolution checks share the targeting filter. Quality selectors run against the spell or ability source. The attachment checks apply the enchant and protection restrictions at attachment and on each SBA pass. Equip planeswalker uses the generated activation's identity to grant an attachment-only exception. Ordinary Equipment rules apply again on the next SBA pass. Keyword prevention is a per-batch replacement effect with an explicit damage-source set.
+
+**Rationale** — A player selector can name multiple players and changes as controllers change. A resolved permanent grant of creature status for equip would incorrectly survive the attaching action. The replacement bus must arbitrate prevention alongside other effects. Printed haste and trample still use keyword facts where required by existing hosts. Haste-as-though rules and banding assignment rules use post-layer selectors.
+
+**Alternatives** — Hardcoded checks of a printed keyword miss layered changes and cannot distinguish protection qualities. Preventing damage outside the bus loses replacement ordering.
+
+## FP-185 and FP-186 (#317, #318) — Bands and live combat
+
+**Decision** — Announce an optional band with the existing object-selection choice after validating attackers and before paying costs. Keep declared membership for combat, intersect it with attackers still in combat and expand blocking assignments after declaration costs. Bind every matching named object field in a grouped event, retaining the existing scalar subject and player identities. Freeze resolved rule targets while the target slots are available. The combat damage procedure assigns forced single-recipient damage before requesting divisions and includes the controller as excess recipient of unblocked trample over planeswalkers.
+
+**Rationale** — A band does not increase a blocker's declared capacity. Damage from another simultaneous attacker counts toward lethal even when that attacker has a larger object ID. Grouped blocker events must preserve the list that a resolving trigger counts.
+
+**Alternatives** — Adding band IDs to every attack reply changes ordinary replay bytes. Rebuilding bands from current keywords loses announcements when abilities change.
+
+## #331 FP-192 — Heartbeat observation and suspension
+
+**Decision.** Observe the host projection at each settlement iteration. The
+choice context owns the visited window, which is rebuilt by deterministic
+re-execution after suspension. Rank live objects in zone order. Treat a pass
+and declining the alternative in an unless instruction as continuing the
+observed position. Settlement checks the ensuing transition. A different
+voluntary action opens a new window. Only the host that knows the complete
+position opts in. The ledger contributes current-turn occurrence flags.
+Budget exhaustion publishes a fault and retains the paused world. The
+disposable simulator reports the fault kind in its error channel.
+
+**Rationale.** CR 733.6 allows the player to decline the alternative and CR
+104.4b supplies the draw result. Replaying answers recreates the same
+window without putting detector bookkeeping into the replay or state hash.
+
+**Alternatives.** An iteration limit alone cannot distinguish a repeating
+position from a finite chain. Using each object's allocation id would miss
+repetition when a stack ability is re-created.
+
+## #302 FP-183 — Native invocation history (REQ-DSL-015, REQ-API-005, REQ-ING-013)
+
+**Decision.** Successful native dispatch appends a NativeRecord to a copy-on-write
+journal on GameState. The optional native_records field is part of MessagePack
+state. The /native_records Merkle leaf uses the existing typed DSL encoding of the
+ordered vector. Both are omitted when empty. Restart carries the history forward.
+Replay uses an optional nativeRecords field and archives calls before sandbox
+rewinds, including calls made on discarded branches. A full load compares that
+history after verifying every checkpoint. Unknown keys are rejected even for a
+partial load.
+
+Fixed-output payment aliases that predate the native key grammar map to
+native.mana.add@1 in the journal. The reveal payment has its own key.
+These dispatches are recognized only in the payment path. Coverage counts the
+source spelling, including historical aliases, and includes the exact share as
+nativeCards over nativeUsage.definitionsScanned alongside the strict target
+result. A legacy FPDB v1 header without that extension is verified as written
+before its breakdown is reconstructed from the records.
+
+**Rationale.** Empty histories preserve the bytes and hashes of existing games
+without native calls. Copy-on-write keeps previews isolated. Replaying a match
+needs all executed calls, while restoring a checkpoint needs its active history.
+
+**Alternatives.** A set of keys loses multiplicity and arguments. Counting
+registered definitions cannot distinguish an executed instruction from an
+unused ability. Exposing the journal in player views could leak concealed data.
+
+## #182 FP-144 — Trigger limits, occurrence choice and placement
+
+Decision. Supersede #31 FP-030 item 6 and the caller-only state-limit deferral.
+State checks in the live heartbeat share the event detector's Memory and turn.
+A pending ability owns its executable snapshot. For one-shot delayed triggers
+the controller chooses among condition-passing events before ordering, in APNAP
+order. A timeout selects the first eligible occurrence. Labels are ordinal
+so they do not reveal concealed binding values. The ledger counts this once.
+Placement checks complete target selections against a host predicate, searching
+distinct subsets within each slot and allowing repeats across slots.
+
+Rationale. Registration lifetime ends before resolution. The snapshot keeps the
+original intervening condition and effect available. Choosing at placement allows
+the same replayable choice protocol to handle simultaneous triggers without a
+second selection callback during event detection.
+
+Alternatives. Selecting the first event unconditionally loses the controller's
+choice. A separately keyed registry needs additional keys and cleanup on every
+stack exit. Independent slot defaults can violate a joint requirement.
+
+## #327 FP-190 and #329 FP-191 — Live keyword action boundaries
+
+REQ-DSL-014, REQ-DSL-015, CR-045. The v1 action registry runs behold, clash,
+heal, learn and time travel through the same choice session as the enclosing
+instruction. Healing clears marked damage without changing combat status.
+An exertion is tied to the player and permanent until that player's next
+actual untap step (CR 701.43a–c). An upkeep or a skipped untap does not
+expire it. Repeated exertions expire together. Endure uses the current
+permanent controller for the choice and Spirit (CR 701.63a).
+
+## #327 FP-190 — Native action IDs in variant play
+
+**Decision.** Keep the following v1 IDs unavailable in ordinary two-player
+play. M3 formats enable their own actions even at two seats. Deck validation
+and live execution reject disabled variant actions. The activation macro
+remains unregistered. The five actions above work in both ordinary and
+variant play.
+
+| ID | Procedure |
+| --- | --- |
+| native.action.activate | Use the priority activation procedure to announce the source, ability, choices and payment (CR 602.2). The zero-parameter macro supplies no proposal. |
+| native.action.abandon | In Archenemy, bottom the ongoing scheme that is the source unless a single scheme is specified (CR 314.7, 701.33). |
+| native.action.assemble | In Un-set play, use the controller’s Contraption deck and sprocket choice. Keep the legacy native.action.assemble_a_contraption spelling callable with a distinct journal key (CR 701.45a). |
+| native.action.open_an_attraction | In Un-set play, open from the controller’s Attraction deck (CR 701.51). |
+| native.action.planeswalk | In Planechase, the planar controller walks directly using the individual planar decks, without rolling (CR 701.31). |
+| native.action.roll_to_visit_your_attractions | In Un-set play, roll once and check visit lights (CR 701.52). |
+| native.action.set_in_motion | In Archenemy, the archenemy sets the top scheme in motion by default. A specified face-up scheme produces the same event again (CR 701.32). |
+
+**Rationale.** The native `scheme` parameter accepts a single object selector.
+A reference that ceases to resolve cannot redirect to an unrelated scheme.
+An empty supplementary deck gives no choice. None of these instructions adds
+a target to its enclosing ability (CR 115.1c, 608.2d, 609.3).
+
+**Alternatives.** Inferring an activation from the source would be ambiguous
+and could bypass announcement and cost checks. Renaming an existing assembly
+key would invalidate earlier records.
+
+CR-045 tracks additional DSL forms. The registry does not infer a named
+discard, multi-vote ballot, object pile, exchange of arbitrary values or
+text box, or a search of a different zone from a less specific instruction.
+
+## #334 — Live player effects with an unlocked affected set
+
+Decision. For an explicit `lockAffectedSet: false` on a PLAYER part, the
+API host retains the selector and resolving context until expiry. Each live
+post-layer query resolves that selector and passes a fixed set to the registry.
+The default and an explicit true still use the original set.
+
+Rationale. This resolves the integration question in “#63 FP-061 tester -
+Unlocked PLAYER parts and the real post-layer registry”. It preserves the
+instruction's distinction between locked and unlocked PLAYER parts and the
+registry's fixed-set contract for a resolved player effect. The modification
+remains the generic DSL payload as in #35 FP-034.
+
+Alternatives. Freezing every set at resolution would ignore the explicit
+option. Accepting selectors directly in the registry would change its
+existing contract and discard the parent instruction's bindings.
+
+## #329 Companion reveal and conditions
+
+REQ-NET-003 §15.3 groups Companion with opening-hand actions. CR 103.2b
+and 702.139a–b (2026-11-06) place the optional reveal before shuffling.
+Use PREGAME_ACTION then and again at CR 103.6 for opening-hand actions.
+Evaluate the submitted main list with commanders included. A private
+request uses local handles for sideboard options. Only the selected card
+receives an outside identity and becomes public.
+
+The DSL condition name uses its final dot-separated component as a deck
+predicate. Supported predicates are `even_mana_values`, `odd_mana_values`
+(nonlands), `singleton_nonlands`, `permanents_mana_value_le_2`,
+`nonlands_mana_value_ge_3`, `min_plus_twenty`, `no_repeated_mana_symbols`,
+`shared_card_type` (nonlands), `permanents_activated_abilities` and
+`creatures_with_<subtype>_or_<subtype>` (any number of alternatives).
+An unrecognized predicate never grants a reveal.
+
+Client mapping. For a PREGAME_ACTION with reason 103.2b, resolve each
+eligible object wire id against the owner's
+`players[].designations.companionOptions` map. Display that definition
+and submit its handle in SUBMIT_PREGAME.objects, or an empty list to pass.
+The public `players[].designations.companion` field identifies the
+revealed definition after the request closes. Later SPECIAL_ACTION
+requests of kind COMPANION include a fresh handle. Submit that action
+unchanged and use the resulting hand object's id for subsequent plays.
+
+## #139 FP-137 — Optional Un-set formats and supplementary cards
+
+**Decision.** Select the constructed module with preset `unset`. Deck submissions
+put supplementary cards in `commandZone`, isolated from the regular deck.
+For each owner, a shuffle of the union induces separate random orders. Only
+the top matching card is revealed on each successful draw from a supplementary
+deck. The physical card back determines where a departing Attraction goes.
+The normal permanent designation map carries public sector and sprocket labels.
+A single precombat roll signals a matching `VISIT_n` trigger on each light.
+
+**Rationale.** The dated CR baseline places Attraction decks in the command
+zone (CR 718.2), overriding §3.1 item 9. The separate junkyard uses public
+command objects (CR 718.6a). Space sculptor choices follow CR 704.5u.
+Contraptions and augment follow the publisher's [Unstable mechanics
+guide](https://magic.wizards.com/en/news/card-preview/unstable-mechanics-2017-11-13).
+The constructed pack requires fifteen distinct Contraptions if used. Their
+scrapyard uses face-up command storage identified by the physical card back.
+The optional crank decision uses the standard trigger choice protocol.
+Model augment as an activated ability functioning in hand, with its printed
+cost and one target slot. The HOST keyword marks an eligible creature.
+The source is revealed after payment and remains in hand on unsuccessful
+resolution. A successful join uses the component machinery. Printed stat
+changes and triggered text are supplied by the synthetic ability definitions.
+
+**Alternatives and limits.** A separate zone enum would break exhaustive
+consumers. The module models constructed decks and deterministic synthetic
+abilities. It does not interpret physical sticker placement, artwork,
+dexterity instructions, or arbitrary printed text combinations. Contraption
+storage does not expose a separate addressable scrapyard selector.
+
+## #128 — Command-zone returns and draws
+
+**Decision.** Read §11.2 (REQ-FMT-002) using CR 903.9b. A proposed move
+to the owner’s hand or library may be replaced from any source zone.
+This includes drawing a commander from a library. Apply outside draw
+replacements first (CR 616.1g). Only a surviving draw proposes moving
+the top card to the hand. The owner receives a private choice without a
+library object identifier. A redirect records one move to the public
+command zone. Since the hand movement never happens, the engine records
+no completed draw and raises no draw trigger (CR 121.1, 614.6, 603.2g).
+
+**Alternatives.** Waiting until after the original movement would record
+an extra zone change and could fire unrelated triggers. Graveyard and
+exile use the distinct state-based choice under CR 903.9a. The community
+module follows the [published Oathbreaker rules](https://oathbreakermtg.org/rules/),
+906.10 and 906.12, including a single replacement decision for the leader.

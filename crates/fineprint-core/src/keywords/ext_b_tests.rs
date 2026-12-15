@@ -870,7 +870,7 @@ fn req_dsl_014_conspire_expansion_shape() {
     assert_eq!(at(&w, "/1/trigger/event/kind"), "CAST");
     assert_eq!(
         at(&w, "/1/interveningIf/lhs"),
-        &json!({"MEMORY": "costPaid.conspire"})
+        &json!({"MEMORY": format!("costPaid.conspire@{CARD}.a0.k0")})
     );
     assert_eq!(
         at(&w, "/1/effect"),

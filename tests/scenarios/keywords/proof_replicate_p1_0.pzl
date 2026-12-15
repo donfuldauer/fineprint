@@ -1,0 +1,163 @@
+{
+  "pzlVersion": 1,
+  "title": "Cast without replicate (p1)",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-CAST-001",
+    "REQ-DSL-014"
+  ],
+  "cr": [
+    "702.56a"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.basic_forest_control": "3e84cd6dc07bf3beac9699a11eb0a4294af82bee7906f2d6c252cab39d9f32d0",
+      "test.proof_replicate": "0b8b9f53e318c78938c1a30c846737357aea6d926eb0e38df15ccf8672a92ae7"
+    }
+  },
+  "prngSeed": 114,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "hand": [
+          {
+            "id": "spell",
+            "card": "test.proof_replicate"
+          }
+        ],
+        "graveyard": [],
+        "library": []
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20,
+      "zones": {
+        "library": []
+      }
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "land0",
+      "card": "test.basic_forest_control",
+      "owner": "p1"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "ACTIVATE",
+        "object": "land0",
+        "ability_id": "intrinsic:Forest"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "INITIATE_CAST",
+        "object": "spell",
+        "face_index": 0,
+        "cast_mode": "NORMAL"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "CHOOSE_COSTS_AND_X",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "CONFIGURE_COSTS",
+        "alternative": null,
+        "additional": [],
+        "x": null,
+        "symbol_options": [],
+        "harmonize": null
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PAY_MANA_AND_COSTS",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PAY_COSTS",
+        "auto_pay": true,
+        "methods": [],
+        "mana_abilities": []
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "land0"
+      ],
+      "order": "any"
+    },
+    {
+      "kind": "zone",
+      "zone": "hand",
+      "contents": [],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [
+        "spell"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "life",
+      "player": "p1",
+      "equals": 21
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "cardDefId": "test.leader_21_2",
+  "dslVersion": "1.0",
+  "definitionHash": "62e5b09e3a0ba1416d851a13cc5c216474f1bbf7e249447b2bb84a9d879688e8",
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "layout": "NORMAL",
+  "faces": [
+    {
+      "faceKind": "MAIN",
+      "name": "test.leader_21_2",
+      "manaCost": "{0}",
+      "supertypes": [
+        "Legendary"
+      ],
+      "cardTypes": [
+        "Creature"
+      ],
+      "subtypes": [],
+      "power": {
+        "LITERAL": 21
+      },
+      "toughness": {
+        "LITERAL": 2
+      },
+      "text": [],
+      "abilities": []
+    }
+  ],
+  "colorIdentity": 0,
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "digitalOnly": false
+}

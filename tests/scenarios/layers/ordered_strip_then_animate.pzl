@@ -1,0 +1,107 @@
+{
+  "pzlVersion": 1,
+  "title": "Separate entries: strip then animate gives 4/4",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-LAYER-002",
+    "REQ-LAYER-003"
+  ],
+  "cr": [
+    "613.6",
+    "613.7"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.animate_other_enchantments": "a9159574c220c7a2e6d77c0af817015cad46dbd9f72ded9963aa0a162c02307f",
+      "test.flier_2_2": "fd2d5eeeeb17df2cfc75df291119a8c5aeeabc8fc565a711c8f8d7dbf1b1c24e",
+      "test.strip_and_set_one": "2b9923965b90a90d308e2ac411078827241ab3dbd09834946f99fb2458d43cea"
+    }
+  },
+  "prngSeed": 112,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "library": [],
+        "graveyard": []
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20,
+      "zones": {
+        "library": [],
+        "graveyard": []
+      }
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "strip",
+      "card": "test.strip_and_set_one",
+      "owner": "p1",
+      "timestamp": 1
+    },
+    {
+      "id": "animate",
+      "card": "test.animate_other_enchantments",
+      "owner": "p1",
+      "timestamp": 2
+    },
+    {
+      "id": "flier",
+      "card": "test.flier_2_2",
+      "owner": "p1",
+      "timestamp": 0
+    }
+  ],
+  "turn": {
+    "number": 3,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [],
+  "assertions": [
+    {
+      "kind": "characteristics",
+      "object": "strip",
+      "expect": {
+        "types": [
+          "Enchantment",
+          "Creature"
+        ],
+        "power": 4,
+        "toughness": 4,
+        "abilities": [],
+        "manaValue": 4
+      }
+    },
+    {
+      "kind": "characteristics",
+      "object": "animate",
+      "expect": {
+        "types": [
+          "Enchantment"
+        ],
+        "abilities": [
+          "STATIC"
+        ]
+      }
+    },
+    {
+      "kind": "characteristics",
+      "object": "flier",
+      "expect": {
+        "power": 1,
+        "toughness": 1,
+        "abilities": []
+      }
+    }
+  ]
+}

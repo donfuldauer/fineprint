@@ -31,7 +31,7 @@ impl Knowledge {
     }
 
     /// The stored `KnownTo` of `card` (empty if none).
-    pub(super) fn known_set(&self, card: CardId) -> BTreeSet<PlayerId> {
+    pub(crate) fn known_set(&self, card: CardId) -> BTreeSet<PlayerId> {
         self.known.get(&card).cloned().unwrap_or_default()
     }
 

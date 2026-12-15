@@ -1,0 +1,399 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Live multiplayer rules, REQ-FMT-001 and REQ-FMT-003.
+use super::*;
+
+impl World {
+    /// CR 801.16. Players who draw leave without being counted as losers.
+    pub(super) fn exit_loop_group(&mut self, first: u64) -> bool {
+        if self.play.involved.is_empty() {
+            return false;
+        }
+        let still_in: Vec<_> = self
+            .game
+            .turn_order()
+            .iter()
+            .copied()
+            .filter(|&p| !self.has_lost(p))
+            .collect();
+        let exiting: Vec<_> = still_in
+            .iter()
+            .copied()
+            .filter(|&p| {
+                self.play
+                    .involved
+                    .iter()
+                    .any(|(&source, &step)| step >= first && self.influence(source, p))
+            })
+            .collect();
+        if exiting.is_empty() || exiting.len() == still_in.len() {
+            return false;
+        }
+        for player in exiting {
+            self.play.drawn.insert(player);
+            if let Some(mut state) = self.game.player_mut(player) {
+                state.set_designation(LOST_THE_GAME, crate::state::DesignationValue::Flag);
+            }
+        }
+        self.play.involved.clear();
+        if let Err(e) = self.departures() {
+            self.play.error = Some(e);
+        }
+        self.check_game_over();
+        true
+    }
+
+    /// CR 800.4b-d, 801.10 and 801.13a. Check the final event after live
+    /// redirections as well as the original instruction.
+    pub(super) fn effect_in_scope(&self, event: &GameEvent) -> bool {
+        use crate::events::{CounterTarget, DamageTarget};
+        let source = self.play.hooks.current.as_ref().map(|c| c.controller);
+        let in_game = |p| !self.has_lost(p);
+        let seat = |p| source.map_or_else(|| in_game(p), |s| self.influence(s, p));
+        let object = |id| {
+            self.zones.object(id).is_none_or(|o| {
+                seat(self.live_controller(id).unwrap_or(o.controller))
+                    || self.sba_env.battle_protector(id).is_some_and(seat)
+            })
+        };
+        match *event {
+            GameEvent::CreateToken {
+                owner, controller, ..
+            } => seat(owner) && controller.is_none_or(seat),
+            GameEvent::ZoneChange {
+                object: id,
+                request,
+                ..
+            } => object(id) && request.controller.is_none_or(seat),
+            GameEvent::Damage {
+                target: DamageTarget::Player(player),
+                ..
+            }
+            | GameEvent::LifeChange { player, .. }
+            | GameEvent::Draw { player }
+            | GameEvent::AddCounters {
+                target: CounterTarget::Player(player),
+                ..
+            }
+            | GameEvent::RemoveCounters {
+                target: CounterTarget::Player(player),
+                ..
+            } => seat(player),
+            GameEvent::AddCounters {
+                target: CounterTarget::Object(id),
+                ..
+            }
+            | GameEvent::RemoveCounters {
+                target: CounterTarget::Object(id),
+                ..
+            }
+            | GameEvent::Damage {
+                target: DamageTarget::Object(id),
+                ..
+            }
+            | GameEvent::Tap { object: id }
+            | GameEvent::Untap { object: id }
+            | GameEvent::TurnFaceUp { object: id }
+            | GameEvent::TurnFaceDown { object: id } => object(id),
+            GameEvent::BecomeCopy { object: id, copied } => object(id) && object(copied),
+            GameEvent::Attach { attachment, target } => {
+                object(attachment)
+                    && match target {
+                        AttachTarget::Player(p) => seat(p),
+                        AttachTarget::Permanent(id) => object(id),
+                    }
+            }
+            _ => true,
+        }
+    }
+
+    pub(super) fn apply_nested_losses(&mut self, index: u64) -> Result<(), Interrupt> {
+        while let Some(&(at, seat)) = self.play.nested_departures.first() {
+            if at > index {
+                break;
+            }
+            self.play.nested_departures.remove(0);
+            if !self.has_lost(seat) {
+                self.lose_seat(seat)?;
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn limited_influence(&self, player: PlayerId) -> Option<u32> {
+        self.format
+            .players
+            .seat_ranges
+            .get(player.get().saturating_sub(1) as usize)
+            .copied()
+            .unwrap_or(self.format.players.range_of_influence)
+    }
+
+    /// CR 801.2c. A departure does not shorten distances until the next turn.
+    pub(super) fn influence(&self, source: PlayerId, other: PlayerId) -> bool {
+        let order = if self.play.seats_at_turn_start.is_empty() {
+            self.game.turn_order()
+        } else {
+            &self.play.seats_at_turn_start
+        };
+        !self.has_lost(other)
+            && crate::format::leave::within(order, source, other, self.limited_influence(source))
+    }
+}
+
+impl World {
+    /// CR 800.4a-d. Lost designations for simultaneous departures have already
+    /// been installed. Remove owned objects without zone-change triggers.
+    pub(super) fn departures(&mut self) -> Result<(), Interrupt> {
+        let seats = self.game.turn_order().to_vec();
+        // CR 800.4i. Snapshot simultaneous departures on the same board.
+        for &p in &seats {
+            if self.has_lost(p) && !self.play.departed.contains(&p) {
+                self.disclose_faces(Some(p));
+                self.remember_departing_player(p);
+            }
+        }
+        for &p in &seats {
+            if !self.has_lost(p) || !self.play.departed.insert(p) {
+                continue;
+            }
+            if !self.play.drawn.contains(&p) {
+                self.publish_loss(p);
+            }
+            let active = self.game.turn().active_player().unwrap_or(p);
+            let at = seats.iter().position(|&x| x == active).unwrap_or_default();
+            let next: Vec<_> = seats
+                .iter()
+                .cycle()
+                .skip(at)
+                .take(seats.len())
+                .copied()
+                .filter(|&x| !self.has_lost(x))
+                .collect();
+            // CR 727.4. World::record already queues the inherent trigger
+            // when the successor takes the initiative.
+            crate::designations::player::transfer_on_exit(self, p, &next, |_| true);
+            self.planar_departure(p, next.first().copied())?;
+            self.play.control.player_left(p);
+            self.play.pools.remove(&p);
+            let owned: Vec<_> = self
+                .zones
+                .all_object_ids()
+                .into_iter()
+                .filter(|&id| self.zones.object(id).is_some_and(|o| o.owner == p))
+                .collect();
+            self.record_agendas(p);
+            for id in owned {
+                self.pop_entry(id);
+                if self.permanents.get(id).is_some() {
+                    self.permanents
+                        .leave(id)
+                        .map_err(|e| failure(format!("departure: {e:?}")))?;
+                }
+                self.zones
+                    .cease_to_exist(id)
+                    .map_err(|e| failure(format!("departure: {e:?}")))?;
+            }
+            self.expire_flow(None)?;
+            let abilities: Vec<_> = self
+                .play
+                .stack
+                .iter()
+                .filter(|e| e.controller == p && self.zones.object(e.id).is_none())
+                .map(|e| e.id)
+                .collect();
+            for id in abilities {
+                self.pop_entry(id);
+            }
+            self.play.waiting.retain(|(t, _)| t.controller != p);
+            self.play.inherent.retain(|t| t.controller != p);
+            for id in self.zones.all_object_ids() {
+                let controller = self
+                    .live_controller(id)
+                    .or_else(|| self.zones.object(id)?.rules_controller());
+                if controller == Some(p) {
+                    self.pop_entry(id);
+                    self.move_card(
+                        id,
+                        ZoneKind::Exile,
+                        None,
+                        crate::events::ZoneChangeCause::Exile,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+    // CR 708.9. Snapshot the identities before removing records, including
+    // hidden components under a face-up top. No move or turn-up event occurs.
+    pub(super) fn disclose_faces(&mut self, owner: Option<PlayerId>) {
+        if let Some(p) = owner {
+            if self.zones.players().contains(&p) {
+                self.play
+                    .knowledge
+                    .on_player_leaves(&self.zones, p)
+                    .expect("registered player");
+            }
+        } else {
+            self.play.knowledge.on_game_end(&self.zones);
+        }
+        for zone in [ZoneId::Battlefield, ZoneId::Stack] {
+            for object in self.zones.contents(zone) {
+                let Some(record) = self.zones.object(object).copied() else {
+                    continue;
+                };
+                if owner.is_some_and(|p| p != record.owner) {
+                    continue;
+                }
+                for card in self.parts(object) {
+                    let hidden = self
+                        .permanents
+                        .get(object)
+                        .filter(|p| !p.components.is_empty())
+                        .map_or(record.face_down, |p| p.hidden_parts.contains(&card));
+                    if hidden && let Some(def) = self.defs.get(&card) {
+                        self.publish(crate::view::OmniscientEvent::FaceDownRevealed {
+                            object,
+                            card_def_id: def.card_def_id.clone(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn publish_loss(&mut self, player: PlayerId) {
+        self.publish(crate::view::OmniscientEvent::PlayerLeftGame {
+            player,
+            reason: crate::view::PlayerLeftReason::LostTheGame,
+        });
+    }
+    pub(in crate::api) fn eliminated(&self, p: PlayerId) -> bool {
+        self.has_lost(p)
+    }
+    pub(in crate::api) fn lose_seat(&mut self, p: PlayerId) -> Result<(), Interrupt> {
+        if let Some(mut state) = self.game.player_mut(p) {
+            state.set_designation(LOST_THE_GAME, crate::state::DesignationValue::Flag);
+        }
+        self.departures()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::host::host_tests::world;
+    use crate::api::test_support::{P1, P2};
+    use crate::designations::{DesignationHost, become_monarch, take_initiative};
+
+    #[test]
+    fn req_fmt_001_003_sub_003_departure() {
+        let (mut w, _) = world(0, 0);
+        let third = w.game.add_player(20).expect("third");
+        let fourth = w.game.add_player(20).expect("fourth");
+        Arc::make_mut(&mut w.format).players.seat_ranges = vec![Some(1), None, None, Some(1)];
+        w.game.set_active_player(Some(P1)).expect("active");
+        w.play.seats_at_turn_start = w.game.turn_order().to_vec();
+        assert!(w.influence(P1, fourth));
+        assert!(!w.influence(P1, third));
+        assert!(w.influence(third, P1));
+        become_monarch(&mut w, P2);
+        take_initiative(&mut w, P2);
+        w.lose_seat(P2).expect("exit");
+        assert_eq!(w.monarch(), Some(P1));
+        assert_eq!(w.initiative(), Some(P1));
+        assert_eq!(w.play.inherent.len(), 1);
+        assert!(!w.influence(P1, third));
+        w.lose_seat(P1).expect("active exit");
+        assert_eq!(w.monarch(), Some(third));
+        assert_eq!(w.initiative(), Some(third));
+        assert!(!w.zones.all_object_ids().iter().any(|&id| {
+            w.zones
+                .object(id)
+                .is_some_and(|o| o.owner == P1 || o.owner == P2)
+        }));
+    }
+
+    /// REQ-FMT-001, REQ-FMT-003. Only the involved controller and its
+    /// neighbours draw. The earlier controller was outside the loop.
+    #[test]
+    // CR 104.4f.
+    fn req_fmt_001_departure_limited_loop() {
+        let (mut w, _) = world(0, 0);
+        for _ in 0..3 {
+            w.game.add_player(20).unwrap();
+        }
+        Arc::make_mut(&mut w.format).players.range_of_influence = Some(1);
+        w.play.involved.insert(P1, 4);
+        w.play.involved.insert(PlayerId::new(3), 1);
+        assert!(w.exit_loop_group(2));
+        assert!(w.game_over.is_none());
+        assert_eq!(
+            w.play.drawn.into_iter().collect::<Vec<_>>(),
+            vec![P1, P2, PlayerId::new(5)]
+        );
+    }
+
+    /// REQ-FMT-003. A later query reads sizes after all objects have gone.
+    #[test]
+    fn req_fmt_003_departure_zone_sizes() {
+        use crate::interp::{InterpEnv, PlayerStat};
+        let (mut w, _) = world(5, 2);
+        w.game.add_player(20).expect("third");
+        w.lose_seat(P1).expect("exit");
+        assert_eq!(w.zones.len(ZoneId::Hand(P1)), 0);
+        assert_eq!(w.zones.len(ZoneId::Library(P1)), 0);
+        assert_eq!(w.player_stat(P1, &PlayerStat::HandSize), Some(2));
+        assert_eq!(w.player_stat(P1, &PlayerStat::LibrarySize), Some(5));
+        assert_eq!(w.player_stat(P2, &PlayerStat::LibrarySize), Some(5));
+    }
+
+    // REQ-NET-004, REQ-CORE-004. CR 708.9, 800.4a.
+    #[test]
+    fn req_net_004_departure_public_faces_only() {
+        let (mut w, _) = world(1, 1);
+        let mut face = |kind, owner| {
+            let card = w.game.issue_card_id().unwrap();
+            Arc::make_mut(&mut w.defs).insert(card, crate::api::test_support::defs().remove(0));
+            w.zones
+                .create_object(
+                    &mut w.ids,
+                    card,
+                    owner,
+                    MoveRequest {
+                        face_down: true,
+                        ..MoveRequest::new(kind)
+                    },
+                )
+                .unwrap()
+        };
+        let permanent = face(ZoneKind::Battlefield, P1);
+        let spell = face(ZoneKind::Stack, P1);
+        let other = face(ZoneKind::Battlefield, P2);
+        face(ZoneKind::Exile, P1);
+        let revealed = |w: &World| {
+            w.play
+                .domain
+                .iter()
+                .filter_map(|(_, e)| match e {
+                    crate::view::OmniscientEvent::FaceDownRevealed {
+                        object,
+                        card_def_id,
+                    } => {
+                        assert_eq!(card_def_id, crate::api::test_support::GREEN);
+                        Some(*object)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        w.lose_seat(P1).unwrap();
+        assert_eq!(revealed(&w), [permanent, spell]);
+        assert!(w.zones.object(permanent).is_none());
+        assert!(w.zones.object(spell).is_none());
+        assert_eq!(w.events.log().len(), 0);
+        w.disclose_faces(None);
+        assert_eq!(revealed(&w), [permanent, spell, other]);
+    }
+}

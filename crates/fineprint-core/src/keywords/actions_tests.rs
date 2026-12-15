@@ -775,6 +775,18 @@ fn collect_evidence_and_forage() {
     assert_row(
         "FORAGE",
         &out,
+        &["IF", "CHOOSE_MODE"],
+        &["Food", "EXILE", "GRAVEYARD"],
+    );
+    let [Instruction::If { then, .. }] = out.as_slice() else {
+        panic!("graveyard condition")
+    };
+    let [Instruction::If { then, .. }] = then.as_slice() else {
+        panic!("food condition")
+    };
+    assert_row(
+        "FORAGE",
+        then,
         &["CHOOSE_MODE", "MOVE", "SACRIFICE"],
         &["Food", "EXILE", "GRAVEYARD"],
     );
@@ -791,7 +803,10 @@ fn villainous_choice_modes() {
         &["CHOOSE_MODE", "DRAW", "MILL"],
         &["EACH_OPPONENT"],
     );
-    match out.as_slice() {
+    let [Instruction::ForEach { body, .. }] = out.as_slice() else {
+        panic!("{out:?}");
+    };
+    match body.as_slice() {
         [
             Instruction::ChooseMode {
                 min, max, modes, ..
@@ -1126,4 +1141,16 @@ fn property_hostile_params_never_panic() {
         }
     }
     assert!(oks > 0);
+}
+
+/// REQ-DSL-014, CR 701.37a. Leave the announced value for resolution.
+#[test]
+fn req_dsl_014_action_monstrosity_x() {
+    let out = ex("MONSTROSITY", json!({"n":"X"}));
+    assert_row(
+        "MONSTROSITY",
+        &out,
+        &["IF", "PUT_COUNTERS", "SET_DESIGNATION"],
+        &["Monstrous", "\"X\""],
+    );
 }

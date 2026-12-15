@@ -57,9 +57,12 @@ use std::collections::BTreeMap;
 use fineprint_base::ids::{CardId, PlayerId};
 use fineprint_dsl::card::CardDefinitionDSL;
 
+use crate::designations::DayNight;
 use crate::events::EventState;
 use crate::format::FormatConfig;
 use crate::knowledge::Knowledge;
+use crate::layers::RuleSet;
+use crate::mana::ManaPool;
 use crate::memory::MemoryTable;
 use crate::permanent::Permanents;
 use crate::state::GameState;
@@ -74,11 +77,11 @@ pub use events::{
 pub use events::{RulesTraceInput, TraceLayerStepView, TraceReplacementChoiceView};
 pub use ids::{card_wire, effect_wire, hand_slot_wire, object_wire, player_wire};
 pub use schema::{
-    AbilityDescriptorView, CombatStateView, DesignationValueView, EvaluatedCharacteristicsView,
-    HandEntryView, HiddenCardView, LibraryView, MAX_VIEW_BYTES, MAX_VIEW_DEPTH, ManaPoolEntryView,
-    MemoryChoiceView, ObjectEntryView, OmniscientGameState, OmniscientZonesView,
-    PlayerDesignationsView, PlayerView, RedactedGameStateView, RedactedZonesView, StatusView,
-    TurnInfoView,
+    AbilityDescriptorView, AnteCardView, CombatStateView, DesignationValueView,
+    EvaluatedCharacteristicsView, HandEntryView, HiddenCardView, LibraryView, MAX_VIEW_BYTES,
+    MAX_VIEW_DEPTH, ManaPoolEntryView, MemoryChoiceView, ObjectEntryView, OmniscientGameState,
+    OmniscientZonesView, PlayerDesignationsView, PlayerView, RedactedGameStateView,
+    RedactedZonesView, StatusView, TurnInfoView,
 };
 
 /// Who a view is for (REQ-NET-002).
@@ -131,6 +134,11 @@ impl std::error::Error for ViewError {}
 /// trusted side and only the results of [`project_view`] go to clients.
 #[derive(Clone)]
 pub struct ViewSource<'a> {
+    activations: Vec<(PlayerId, fineprint_base::ids::ObjectId, String)>,
+    planar: Option<(fineprint_base::ids::ObjectId, PlayerId)>,
+    stack: &'a [crate::resolve::StackEntry],
+    command_damage: Option<&'a BTreeMap<PlayerId, BTreeMap<CardId, i64>>>,
+    control: Option<&'a crate::turn::PlayerControl>,
     game: &'a GameState,
     zones: &'a Zones,
     permanents: &'a Permanents,
@@ -138,10 +146,20 @@ pub struct ViewSource<'a> {
     knowledge: &'a Knowledge,
     defs: &'a BTreeMap<CardId, CardDefinitionDSL>,
     events: Option<&'a EventState>,
+    play: Option<PlayState<'a>>,
+    back_faces: Option<&'a std::collections::BTreeSet<fineprint_base::ids::ObjectId>>,
+    day_night: Option<DayNight>,
     format: Option<&'a FormatConfig>,
     state_version: u64,
     match_id: String,
     sandboxed: bool,
+}
+
+#[derive(Clone, Copy)]
+struct PlayState<'a> {
+    pools: &'a BTreeMap<PlayerId, ManaPool>,
+    lands: &'a BTreeMap<PlayerId, i64>,
+    rules: &'a RuleSet,
 }
 
 impl fmt::Debug for ViewSource<'_> {
@@ -156,6 +174,28 @@ impl fmt::Debug for ViewSource<'_> {
 }
 
 impl<'a> ViewSource<'a> {
+    /// Only the current priority choice can supply activation highlights.
+    pub(crate) fn with_priority(
+        mut self,
+        pending: Option<crate::choice::PendingChoiceRequest>,
+    ) -> Self {
+        use crate::choice::{ChoicePayload, ChoiceResponse};
+        if let Some(request) = pending
+            && let ChoicePayload::PriorityAction { actions, .. } = request.payload
+        {
+            self.activations = actions
+                .into_iter()
+                .filter_map(|action| match action {
+                    ChoiceResponse::Activate { object, ability_id } => {
+                        Some((request.chooser, object, ability_id))
+                    }
+                    _ => None,
+                })
+                .collect();
+        }
+        self
+    }
+
     /// A source over the given components, with no event state (phase and step `null`, no
     /// counters or damage), no format (rules baseline [`crate::format::RULES_BASELINE`]),
     /// state version 0, match id `match-0`, not sandboxed.
@@ -176,6 +216,14 @@ impl<'a> ViewSource<'a> {
             knowledge,
             defs,
             events: None,
+            stack: &[],
+            activations: Vec::new(),
+            planar: None,
+            command_damage: None,
+            control: None,
+            play: None,
+            back_faces: None,
+            day_night: None,
             format: None,
             state_version: 0,
             match_id: "match-0".to_owned(),
@@ -183,11 +231,68 @@ impl<'a> ViewSource<'a> {
         }
     }
 
+    pub(crate) fn with_planar(
+        mut self,
+        planar: Option<(fineprint_base::ids::ObjectId, PlayerId)>,
+    ) -> Self {
+        self.planar = planar;
+        self
+    }
+    pub(crate) fn with_stack(mut self, stack: &'a [crate::resolve::StackEntry]) -> Self {
+        self.stack = stack;
+        self
+    }
+
+    pub(crate) fn with_control(mut self, control: &'a crate::turn::PlayerControl) -> Self {
+        self.control = Some(control);
+        self
+    }
+
+    pub(crate) fn with_back_faces(
+        mut self,
+        faces: &'a std::collections::BTreeSet<fineprint_base::ids::ObjectId>,
+    ) -> Self {
+        self.back_faces = Some(faces);
+        self
+    }
+
     /// The event state: phase, step, counters and marked damage on objects, and the turn log
     /// summoning sickness reads.
     #[must_use]
     pub fn with_events(mut self, events: &'a EventState) -> Self {
         self.events = Some(events);
+        self
+    }
+
+    pub(crate) fn with_command_damage(
+        mut self,
+        d: &'a BTreeMap<PlayerId, BTreeMap<CardId, i64>>,
+    ) -> Self {
+        self.command_damage = Some(d);
+        self
+    }
+    /// The host's mana pools, land plays this turn, and evaluated rule modifiers.
+    /// In a tracked game an absent player entry denotes an empty pool or zero plays.
+    #[must_use]
+    pub fn with_play_state(
+        mut self,
+        pools: &'a BTreeMap<PlayerId, ManaPool>,
+        lands: &'a BTreeMap<PlayerId, i64>,
+        rules: &'a RuleSet,
+    ) -> Self {
+        self.play = Some(PlayState {
+            pools,
+            lands,
+            rules,
+        });
+        self
+    }
+
+    /// The game-level designation, when tracked by the host. An explicitly tracked
+    /// [`DayNight::Neither`] is distinct from an unknown designation.
+    #[must_use]
+    pub fn with_day_night(mut self, day_night: DayNight) -> Self {
+        self.day_night = Some(day_night);
         self
     }
 

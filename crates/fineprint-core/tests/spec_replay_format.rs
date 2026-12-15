@@ -200,10 +200,10 @@ fn req_api_005_format_hash_changes_with_each_field() {
     assert_eq!(format_hash(&base.clone()).unwrap(), h0);
 }
 
-/// REQ-API-005: the definition map has exactly the distinct main-deck ids, valued with each
-/// definition's `definition_hash`; a card only in a sideboard is absent.
+/// REQ-API-005, CR-076. Each distinct submitted card is pinned from the start,
+/// including cards that appear only in a sideboard.
 #[test]
-fn req_api_005_definition_hashes_are_the_distinct_main_deck_cards() {
+fn req_api_005_pins_distinct_main_deck_and_sideboard_cards() {
     let lib = library();
     let p = play_short(2, 2);
     let keys: Vec<String> = p.log.header.definition_hashes.keys().cloned().collect();
@@ -213,7 +213,7 @@ fn req_api_005_definition_hashes_are_the_distinct_main_deck_cards() {
         assert!(!h.is_empty());
     }
 
-    // The same card in both decks counts once; a sideboard-only card is not instantiated.
+    // A card shared by both decks counts once. Each seat has a distinct sideboard.
     let mut f = tiny_format(TimeoutPolicy::AutoPassThenDefaultChoice);
     f.deck.max_sideboard = 3;
     f.check().expect("format with a sideboard is valid");
@@ -241,10 +241,37 @@ fn req_api_005_definition_hashes_are_the_distinct_main_deck_cards() {
         ID_BLACK_2_1,
         ID_COLORLESS_2_2,
     ];
+    let sideboard = [ID_GREEN_4_4, ID_WHITE_1_1];
+    want.extend(sideboard);
     want.sort_unstable();
     assert_eq!(keys, want);
-    assert!(!q.log.header.definition_hashes.contains_key(ID_GREEN_4_4));
-    assert!(!q.log.header.definition_hashes.contains_key(ID_WHITE_1_1));
+    for id in want {
+        assert_eq!(
+            q.log.header.definition_hashes[id],
+            by_id(&lib, id).definition_hash,
+            "hash of {id}"
+        );
+    }
+    // Removing a required pin leaves every recorded state hash intact.
+    // Even the initial checkpoint must reject the incomplete header.
+    for prefix in [Some(0), None] {
+        let load = |log: &ReplayLog| {
+            fineprint_core::replay::load_replay_log(&mut empty_engine(), log, &lib, prefix)
+        };
+        load(&q.log).expect("complete submitted deck pins");
+        for id in sideboard {
+            let mut incomplete = q.log.clone();
+            incomplete
+                .header
+                .definition_hashes
+                .remove(id)
+                .expect("sideboard pin");
+            assert!(
+                load(&incomplete).is_err(),
+                "accepted missing {id} at {prefix:?}"
+            );
+        }
+    }
     assert_eq!(q.log.decks.len(), 2);
 }
 

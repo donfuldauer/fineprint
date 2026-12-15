@@ -1,0 +1,101 @@
+{
+  "pzlVersion": 1,
+  "title": "Newer text rewrite redirects earlier bonus to green",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-DSL-012",
+    "REQ-LAYER-001"
+  ],
+  "cr": [
+    "612",
+    "613.1"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.boost_by_color_word": "e3340721be75770c34e49dedd99ed75d7bd747648d3798da086f848d5928f6c6",
+      "test.rewrite_color_word": "13aebf2e0e97e15d32a965edb1fb63ff7c58ba724e4807b86ebc549f8974c5c6",
+      "test.vanilla_green_2_2": "e8744f6f3091b0523468ddb9b545c8a7213bdc9828ed949e50d7ea6450b2ffa4",
+      "test.vanilla_red_3_1": "95dfd5ff727c2f0f8f8666ea89e93754a852dd19baf66f631ff39f525abf06f3"
+    }
+  },
+  "prngSeed": 112,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "library": [],
+        "graveyard": []
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20,
+      "zones": {
+        "library": [],
+        "graveyard": []
+      }
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "boost",
+      "card": "test.boost_by_color_word",
+      "owner": "p1",
+      "timestamp": 1
+    },
+    {
+      "id": "r",
+      "card": "test.vanilla_red_3_1",
+      "owner": "p1",
+      "timestamp": 4
+    },
+    {
+      "id": "g",
+      "card": "test.vanilla_green_2_2",
+      "owner": "p1",
+      "timestamp": 5
+    },
+    {
+      "id": "change",
+      "card": "test.rewrite_color_word",
+      "owner": "p1",
+      "timestamp": 2
+    }
+  ],
+  "turn": {
+    "number": 3,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [],
+  "assertions": [
+    {
+      "kind": "characteristics",
+      "object": "r",
+      "expect": {
+        "colors": [
+          "R"
+        ],
+        "power": 3,
+        "toughness": 1
+      }
+    },
+    {
+      "kind": "characteristics",
+      "object": "g",
+      "expect": {
+        "colors": [
+          "G"
+        ],
+        "power": 3,
+        "toughness": 3
+      }
+    }
+  ]
+}

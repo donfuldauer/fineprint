@@ -25,7 +25,8 @@
 //!
 //! 1. **Classify.** Every object in a zone is IDENTIFIED for P iff
 //!    [`Knowledge::can_identify`] is true (a face-up object in a public zone, P's own hand, a
-//!    face-down permanent or spell P controls, or P in the card's stored `KnownTo`). Every
+//!    face-down permanent or spell P controls, or P in the card's stored `KnownTo`) for P
+//!    or an in-game seat P controls. A teammate shares only their hand. Every
 //!    other object is an UNKNOWN SLOT: an opponent's hand card, a library card (P's own
 //!    included) P does not identify, an unidentified face-down object anywhere. An unknown
 //!    slot that is a token is [`ForkError::Internal`]: a token has no deck list entry to be
@@ -123,8 +124,7 @@
 //! (REQ-CORE-001, REQ-CORE-006). Equal inputs give equal forks; the default salt is 0
 //! ([`ForkRequest::default`]).
 //!
-//! **Not wired yet.** `IRulesEngine::fork_match` is requested as CR-025 in
-//! `contracts/CHANGE_REQUESTS.md`.
+//! The facade exposes this through [`crate::api::IRulesEngine::fork_match`].
 
 mod sample;
 
@@ -283,8 +283,31 @@ pub fn fork_components(
     request: &ForkRequest,
     ctx: &ForkContext,
 ) -> Result<ForkComponents, ForkError> {
+    fork_with_control(parent, request, ctx, &crate::turn::PlayerControl::new())
+}
+
+pub(crate) fn fork_with_control(
+    parent: &ForkComponents,
+    request: &ForkRequest,
+    ctx: &ForkContext,
+    control: &crate::turn::PlayerControl,
+) -> Result<ForkComponents, ForkError> {
+    fork_assignments(parent, request, ctx, control, &BTreeMap::new()).map(|(child, _)| child)
+}
+
+/// Also return every slot whose physical identity was re-assigned, even
+/// when the replacement has the same printed name as the original.
+pub(crate) fn fork_assignments(
+    parent: &ForkComponents,
+    request: &ForkRequest,
+    ctx: &ForkContext,
+    control: &crate::turn::PlayerControl,
+    linked: &BTreeMap<CardId, CardDefinitionDSL>,
+) -> Result<(ForkComponents, std::collections::BTreeSet<CardId>), ForkError> {
     match request.determinize_for {
-        None => Ok(parent.clone()),
-        Some(viewer) => sample::determinize(parent, viewer, request.fork_salt, ctx),
+        None => Ok((parent.clone(), std::collections::BTreeSet::new())),
+        Some(viewer) => {
+            sample::determinize(parent, viewer, request.fork_salt, ctx, control, linked)
+        }
     }
 }

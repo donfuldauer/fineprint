@@ -20,8 +20,11 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
-use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST, Layer};
+use fineprint_dsl::ability::{
+    AbilityBase, ActivatedAbilityAST, CostAST, KeywordInstanceAST, Layer,
+};
 use fineprint_dsl::card::{AbilityAST, ColorBitmask, ValueExpressionAST};
+use fineprint_dsl::effect::{Instruction, NativeEffectAST};
 use fineprint_dsl::expr::ObjectSelectorAST;
 
 use super::board::{EvaluatedView, run_board, universe_all, universe_for};
@@ -114,6 +117,12 @@ pub struct MatchContext<'a> {
 /// The game as the layer system reads it; supplied by the caller. Every method must be a pure
 /// function of the caller's state (REQ-CORE-001).
 pub trait LayerEnvironment {
+    /// Live containers whose mutations invalidate cached evaluations. Other environments
+    /// must declare their own invalidations.
+    fn layer_inputs(&self) -> Option<crate::layers::LayerInputs<'_>> {
+        None
+    }
+
     /// Every object to evaluate, ascending [`ObjectId`].
     fn objects(&self) -> Vec<ObjectId>;
 
@@ -199,13 +208,9 @@ pub trait LayerEnvironment {
     /// for a linked part, which follows its anchor, CR 613.6).
     ///
     /// `source_view` is `Some` whenever `source` is an object of the evaluation's universe
-    /// (layer-major evaluation, REQ-LAYER-001): when `source` is the object being evaluated, its
-    /// state so far (in the dependency trial, the trial state); when it is another object, that
-    /// object evaluated through the end of the effect's own layer without the effect (an effect
-    /// never depends on itself, CR 613.8a), every earlier layer complete, one level deep (inside
-    /// that evaluation the existence of effects of yet other sources is asked with their
-    /// start-of-layer state). It is `None` only when `source` is not in the universe (it has no
-    /// base). Default: `true` (existence is not modelled).
+    /// (layer-major evaluation, REQ-LAYER-001). Every source is viewed at the same point in
+    /// the board-wide order, including the changes of a trial step in a dependency test.
+    /// Only sources outside the universe have no view. Default: `true`.
     ///
     /// CR 613.8a, 611.3, 113.6: an effect of a static ability exists only while its generating
     /// ability does, so an effect whose ability has been removed does not apply, and removing it
@@ -223,8 +228,7 @@ pub trait LayerEnvironment {
 
     /// The state of `source`, the source of the static `effect`, when `source` is another object
     /// of the evaluation's universe than the object being evaluated: the view the board pass
-    /// also hands to [`Self::generating_ability_exists`] (that object evaluated through the end
-    /// of the effect's own layer without the effect, every earlier layer complete). `None` when
+    /// also hands to [`Self::generating_ability_exists`] at this point in the layer. `None` when
     /// no such view exists (the source is not in the universe). Default: `None`.
     ///
     /// Answered by the evaluator's own board pass (REQ-LAYER-001); a caller's environment is
@@ -490,6 +494,99 @@ pub fn evaluate(
     evaluate_with_order(effects, env, id).map(|(evaluated, _)| evaluated)
 }
 
+/// REQ-LAYER-005. A layer with one registered step can only have dependencies
+/// involving its counters. Keep every possible counter bearer for those layers,
+/// even when unrelated to a requested object: a dependency can delay a step
+/// board-wide. Every source must advance through the layers too, for generator
+/// existence and selector controllers. Candidate predicates read their own view.
+///
+/// Multiple effects in the same layer can instead depend on changes to *any*
+/// object. Copy and face-down steps can introduce a nonliteral P/T, which
+/// needs the full view. Use the original universe unless the live adapter
+/// can bound all competing steps for every possible trial state.
+fn read_universe(
+    effects: &ContinuousEffects,
+    env: &dyn LayerEnvironment,
+    requested: &[ObjectId],
+    extra: Option<ObjectId>,
+    live: Option<&super::statics::Board<'_>>,
+) -> super::board::Universe {
+    let full = || {
+        let mut ids = env.objects();
+        ids.extend(extra);
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter()
+            .filter_map(|id| env.base(id).map(|b| (id, b)))
+            .collect()
+    };
+    let mut layers = Vec::new();
+    let mut competing = false;
+    let mut needed: std::collections::BTreeSet<_> = requested.iter().copied().collect();
+    for (_, effect) in effects.iter() {
+        if matches!(effect.layer, Layer::L1a | Layer::L1b) {
+            return full();
+        }
+        competing |= layers.contains(&effect.layer);
+        layers.push(effect.layer);
+        needed.extend(effect.source);
+    }
+    if competing
+        && !live.is_some_and(|board| super::statics::include_candidates(board, &mut needed))
+    {
+        return full();
+    }
+    let counters = layers.contains(&Layer::L6) || layers.contains(&Layer::L7c);
+    let mut ids = env.objects();
+    ids.extend(extra);
+    ids.sort_unstable();
+    ids.dedup();
+    let mut out = Vec::new();
+    for id in ids {
+        if !needed.contains(&id) && (!counters || env.counters(id).is_empty()) {
+            continue;
+        }
+        let Some(base) = env.base(id) else { continue };
+        let c = &base.characteristics;
+        if c.power
+            .iter()
+            .chain(&c.toughness)
+            .any(|v| literal_of(v).is_none())
+        {
+            return full();
+        }
+        out.push((id, base));
+    }
+    out
+}
+
+/// Only for an adapter implementing `statics::matches`. The source board is
+/// immutable for the entire pass. Use `extra` solely for a single-object read.
+pub(crate) fn evaluate_live(
+    board: &super::statics::Board<'_>,
+    requested: &[ObjectId],
+    extra: Option<ObjectId>,
+) -> super::board::BoardResult {
+    let env = crate::state::GameEnvironment::new(board.game, board.world);
+    let effects = board.game.effects();
+    let universe = read_universe(effects, &env, requested, extra, Some(board));
+    run_board(effects, &env, universe, Layer::ALL)
+}
+
+/// One immutable snapshot for a scan. Unlisted IDs need an individual query:
+/// adding two unlisted objects at once could change either one's universe.
+pub(crate) fn evaluate_listed(
+    effects: &ContinuousEffects,
+    env: &dyn LayerEnvironment,
+    requested: &[ObjectId],
+) -> BTreeMap<ObjectId, Evaluated> {
+    let universe = read_universe(effects, env, requested, None, None);
+    run_board(effects, env, universe, Layer::ALL)
+        .into_iter()
+        .map(|(id, (value, _))| (id, value))
+        .collect()
+}
+
 /// [`evaluate`], also returning the order in which the steps were used (REQ-LAYER-002).
 ///
 /// Within each layer or sublayer: in layers 2-6, effects from characteristic-defining abilities
@@ -507,8 +604,24 @@ pub fn evaluate_with_order(
     env: &dyn LayerEnvironment,
     id: ObjectId,
 ) -> Result<(Evaluated, OrderRecord), LayerError> {
-    // REQ-LAYER-001: one layer-major board pass over the universe of `id`.
-    let universe = universe_for(env, id)?;
+    // REQ-LAYER-005: counters, intrinsic mana and built-in keyword CDAs are
+    // local. A nonliteral P/T can read the whole post-layer-6 view, even
+    // without registered effects. Keep the same layer and order machinery.
+    let universe = if effects.is_empty() {
+        let base = env.base(id).ok_or(LayerError::UnknownObject(id))?;
+        let c = &base.characteristics;
+        if c.power
+            .iter()
+            .chain(&c.toughness)
+            .all(|v| literal_of(v).is_some())
+        {
+            vec![(id, base)]
+        } else {
+            universe_for(env, id)?
+        }
+    } else {
+        read_universe(effects, env, &[id], Some(id), None)
+    };
     let mut board = run_board(effects, env, universe, Layer::ALL);
     let (evaluated, steps) = board.remove(&id).ok_or(LayerError::UnknownObject(id))?;
     Ok((evaluated, OrderRecord { object: id, steps }))
@@ -543,13 +656,29 @@ fn applies_to(
     id: ObjectId,
     state: &Evaluated,
 ) -> bool {
+    matches_affected(
+        effect,
+        env,
+        id,
+        state,
+        effect_controller(eid, effect, env, id, state),
+    )
+}
+
+pub(super) fn matches_affected(
+    effect: &ContinuousEffect,
+    env: &dyn LayerEnvironment,
+    id: ObjectId,
+    state: &Evaluated,
+    controller: PlayerId,
+) -> bool {
     match &effect.affected {
         Affected::Objects(set) => set.contains(&id),
         Affected::Selector(selector) => env.matches(
             selector,
             &MatchContext {
                 source: effect.source,
-                effect_controller: effect_controller(eid, effect, env, id, state),
+                effect_controller: controller,
                 candidate: id,
                 candidate_view: state,
             },
@@ -659,6 +788,52 @@ fn write_pt(state: &mut Evaluated, (p, t): (i64, i64)) {
     state.characteristics.toughness = Some(literal(t));
 }
 
+// CR 305.6: each basic land type confers an intrinsic mana ability.
+const BASIC_LAND_MANA: [(&str, &str); 5] = [
+    ("Plains", "{W}"),
+    ("Island", "{U}"),
+    ("Swamp", "{B}"),
+    ("Mountain", "{R}"),
+    ("Forest", "{G}"),
+];
+
+/// CR 305.6, 305.7: derive these from the final land types after layer 4, so
+/// adding a type twice grants one ability and losing a type loses that ability.
+/// This precedes the ability grants and removals of layer 6 (CR 613.1f).
+pub(crate) fn intrinsic_mana(c: &mut Characteristics) {
+    if !c.card_types.contains("Land") {
+        return;
+    }
+    for (kind, mana) in BASIC_LAND_MANA {
+        if !c.subtypes.contains(kind) {
+            continue;
+        }
+        let mut base = AbilityBase::new(format!("intrinsic.{kind}"));
+        base.is_mana_ability = Some(true);
+        c.abilities.push(AbilityAST::Activated(ActivatedAbilityAST {
+            base,
+            cost: vec![CostAST::TapSource],
+            timing: None,
+            limits: None,
+            activate_only_if: None,
+            is_loyalty: None,
+            targets: None,
+            modes: None,
+            effect: vec![Instruction::NativeEffect(NativeEffectAST {
+                id: "native.mana.add".to_owned(),
+                version: 1,
+                params: BTreeMap::from([
+                    ("player".to_owned(), serde_json::json!({"ref":"CONTROLLER"})),
+                    ("mana".to_owned(), mana.into()),
+                    ("amount".to_owned(), 1.into()),
+                ]),
+                layers: None,
+                rule_kinds: None,
+            })],
+        }));
+    }
+}
+
 /// Applies one modification to the object (CR 613.1a-g, 613.2a-b, 613.4a-d).
 fn apply_effect(state: &mut Evaluated, pt: &mut Option<(i64, i64)>, m: &LayerModification) {
     let c = &mut state.characteristics;
@@ -720,7 +895,22 @@ fn apply_effect(state: &mut Evaluated, pt: &mut Option<(i64, i64)>, m: &LayerMod
                 c.card_types.clone_from(s);
             }
             if let Some(s) = subtypes {
-                c.subtypes.clone_from(s);
+                if c.card_types.contains("Land")
+                    && BASIC_LAND_MANA.iter().any(|(kind, _)| s.contains(*kind))
+                {
+                    // CR 305.7: at layer 4 only printed and copiable abilities
+                    // are present. A later layer 6 grant still applies. Preserve
+                    // the subtypes of other card types on a multitype land.
+                    c.abilities.clear();
+                    if let Ok(vocab) = fineprint_dsl::vocab::RulesVocabulary::bundled() {
+                        c.subtypes.retain(|t| !vocab.is_subtype_of("Land", t));
+                        c.subtypes.extend(s.iter().cloned());
+                    } else {
+                        c.subtypes.clone_from(s);
+                    }
+                } else {
+                    c.subtypes.clone_from(s);
+                }
             }
         }
         // CR 613.1d
@@ -996,6 +1186,30 @@ mod static_controller_tests {
         }
     }
 
+    // REQ-LAYER-002, #251: the only thing that changes the selector's match on A1
+    // and A2 is the controller of S. At the time the selector applies S runs under P2,
+    // so the static changes both S and A2 to P1 in one step, even if S sorts first.
+    #[test]
+    fn req_layer_002_control_changes_reselect_other_objects_atomically() {
+        for t in [3, 7] {
+            let mut change = anthem(S, printed());
+            change.layer = Layer::L2;
+            change.modification = LayerModification::SetController(P1);
+            let effects = registry(change, Some(t));
+            let board = evaluate_all(&effects, &Board).unwrap();
+            for id in [S, A1, A2] {
+                let (state, record) = evaluate_with_order(&effects, &Board, id).unwrap();
+                assert_eq!(board[&id], state);
+                assert_eq!(state.controller, Some(P1));
+                assert_eq!(
+                    record.steps[0].item,
+                    crate::layers::OrderItem::Effect(STEAL)
+                );
+                assert_eq!(record.steps[1].applied, id != A1);
+            }
+        }
+    }
+
     // REQ-LAYER-001; CR 613.1b, 613.7: one cache kept across the control change and its end
     // agrees with the uncached evaluator at every step.
     #[test]
@@ -1021,8 +1235,7 @@ mod static_controller_tests {
     // REQ-LAYER-002; CR 109.5, 611.3a: a static on P2's artifact A2 registered with a stale
     // controller (P1) applies for A2's evaluated controller (P2) to every candidate, A2 itself
     // included and S and A1 (P1's) excluded. A second layer-4 static on S (adding a subtype
-    // only) makes the board evaluate S as a foreign source in the same layer, so the nested
-    // source evaluation reads A2's start-of-layer state.
+    // only) exercises both source views within the same dependency trial.
     #[test]
     fn req_layer_002_two_foreign_sources_in_one_layer() {
         let mut on_s = anthem(S, printed());

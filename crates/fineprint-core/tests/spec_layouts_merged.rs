@@ -378,7 +378,7 @@ fn merged_731_2a_component_layouts() {
     assert_eq!(mp.mana_value(v()), Ok(4));
 }
 
-/// REQ-OBJ-002, CR 731.2a: an unsupported top (Room, Token) is `UnsupportedLayout`; under a
+/// REQ-OBJ-002, CR 731.2a: an unsupported top (Room) is `UnsupportedLayout`; under a
 /// supported top an unsupported component matters only when mutated.
 #[test]
 fn merged_731_2a_unsupported_components() {
@@ -403,17 +403,38 @@ fn merged_731_2a_unsupported_components() {
     assert_eq!(mp.mana_value(v()), Ok(2));
     let mp = MergedPermanent::new(vec![plain(&b), plain(&room)], true).unwrap();
     assert_eq!(mp.base_characteristics(v()), Err(room_err.clone()));
+}
 
+/// REQ-OBJ-002, CR 731.2a, 731.2d. A token on top supplies its own face
+/// and token status. A transforming token must still have a back face.
+#[test]
+fn merged_token_top_characteristics_and_face_validation() {
     let token = with_ids(
         support::def(LayoutBehavior::Token, vec![merge_base_main()]),
         "test.token",
         None,
     );
-    let mp = MergedPermanent::new(vec![plain(&token), plain(&b)], false).unwrap();
-    assert_eq!(
-        mp.base_characteristics(v()),
-        Err(LayoutError::UnsupportedLayout(LayoutBehavior::Token))
+    let bottom = mutant_def();
+    let mp = MergedPermanent::new(vec![comp(&token, true, true), plain(&bottom)], false).unwrap();
+    assert!(mp.is_token());
+    assert_chars(
+        &mp.base_characteristics(v()).unwrap(),
+        &expected_base(),
+        "token top",
     );
+    assert_eq!(mp.mana_value(v()), Ok(2));
+
+    let mut incomplete = token;
+    incomplete.layout = LayoutBehavior::DfcToken;
+    let invalid = LayoutError::BadFaces {
+        layout: LayoutBehavior::DfcToken,
+    };
+    for mutated in [false, true] {
+        let mp = MergedPermanent::new(vec![comp(&incomplete, true, true), plain(&bottom)], mutated)
+            .unwrap();
+        assert_eq!(mp.base_characteristics(v()), Err(invalid.clone()));
+        assert_eq!(mp.mana_value(v()), Err(invalid.clone()));
+    }
 }
 
 /// REQ-OBJ-002, CR 702.140e, 731.2a: errors of non-top components surface only when mutated,

@@ -70,6 +70,7 @@ pub(super) fn format(timeout: TimeoutPolicy) -> FormatConfig {
             teams: None,
             shared_team_turns: false,
             range_of_influence: None,
+            seat_ranges: Vec::new(),
             attack_multiple_players: false,
         },
         starting_life: 20,
@@ -83,6 +84,8 @@ pub(super) fn format(timeout: TimeoutPolicy) -> FormatConfig {
         card_policy: CardPolicy::casual(),
         timeout_policy: timeout,
         deck_lists_open: false,
+        free_graveyard_reorder: false,
+        allow_engine_undo: false,
         ante: false,
         digital_extensions: DigitalExtensions {
             enabled: false,
@@ -95,6 +98,7 @@ pub(super) fn format(timeout: TimeoutPolicy) -> FormatConfig {
 /// A deck of `count` copies of `id`.
 pub(super) fn deck_of(id: &str, count: u32) -> DeckSubmission {
     DeckSubmission {
+        command_zone: Vec::new(),
         main: vec![DeckEntry {
             card_def_id: id.to_owned(),
             count,
@@ -106,6 +110,7 @@ pub(super) fn deck_of(id: &str, count: u32) -> DeckSubmission {
 /// A deck of one copy of each fixture.
 pub(super) fn mixed_deck() -> DeckSubmission {
     DeckSubmission {
+        command_zone: Vec::new(),
         main: [GREEN, RED, BLUE, WHITE, BLACK]
             .iter()
             .map(|id| DeckEntry {

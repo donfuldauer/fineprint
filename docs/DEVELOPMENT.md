@@ -57,10 +57,11 @@ itself is the set of GitHub issues labelled `work-unit` (milestones M1-M3). Proc
 | `fineprint-base` | `crates/fineprint-base` | rules crate: shared base types | sha2 (SHA-256, FP-004) |
 | `fineprint-dsl` | `crates/fineprint-dsl` | rules crate: DSL types and runtime | base, serde, serde_json, serde_json_canonicalizer (FP-010) |
 | `fineprint-core` | `crates/fineprint-core` | rules crate: the rules engine | base, dsl, serde, rmp-serde (FP-017) |
-| `fineprint-ingest` | `crates/fineprint-ingest` | offline card toolchain | base, dsl (not core: REQ-NFR-005) |
-| `fineprint-ffi` | `crates/fineprint-ffi` | C ABI; the only crate allowed unsafe code | core |
-| `fineprint-wasm` | `crates/fineprint-wasm` | WebAssembly binding | core |
-| `fineprint-bot` | `crates/fineprint-bot` | reference bots | core |
+| `fineprint-ingest` | `crates/fineprint-ingest` | offline card toolchain | base, dsl, core (execute smoke and behavioral tests with the engine, REQ-ING-008) |
+| `fineprint-ffi` | `crates/fineprint-ffi` | C ABI; the only crate allowed unsafe code | bindings |
+| `fineprint-bindings` | `crates/fineprint-bindings` | Shared language binding protocol | base, dsl, core, bot |
+| `fineprint-wasm` | `crates/fineprint-wasm` | WebAssembly binding | bindings |
+| `fineprint-bot` | `crates/fineprint-bot` | reference bots | base (PCG), core, dsl (tests only) |
 | `fineprint-cli` | `clients/cli` | terminal client (library stub now) | core, ingest, bot |
 | `xtask` | `xtask` | repository automation (binary) | core (only for `cargo xtask pzl`, which runs scenarios on the engine: docs/DECISIONS.md "#51 FP-049 — The runner command lives in xtask", and `cargo xtask golden`, which records and replays games on the engine: #83 FP-081) |
 
@@ -214,12 +215,8 @@ applies the actions (`ActionRejected { index }`) and compares every checkpoint
 (`Diverged { applied }`). A failed replay leaves its half-replayed session in the engine (the
 trait has no delete).
 
-**Limitations.** The definition map covers the main decks only (sideboards are not instantiated;
-conjured cards and tokens do not exist yet). `sandboxed` is still always false here: the flag is
-produced by `sandbox::SandboxMode` (#84 FP-082) but is not yet wired into the facade, the replay
-header or the views (follow-up issue; CR-024). Sessions made by `deserialize_state` cannot be recorded. `exportReplayLog` and
-`loadReplayLog` are not `IRulesEngine` methods yet: requested as CR-023 in
-`contracts/CHANGE_REQUESTS.md`. The golden corpus and its CI jobs land with #106 FP-104.
+Replay headers include the sandbox flag and the hashes of instantiated definitions.
+Sessions restored by `deserialize_state` do not retain an export journal.
 
 ### Sandbox commands (#84 FP-082)
 
@@ -240,11 +237,20 @@ engine-level tooling, not a CR procedure (SRS 2.5), and cites no rule.
   generator, permanents, Memory, LKI, event state, knowledge, mana pools, lands played). Event-only
   changes (moves, object counters and damage, face-down status, phase/step) go through
   `EventContext`; only non-bypassed `MoveObject` batches are listed in `trigger_visible_batches()`.
-  Injected nodes are validated and stored (`injected()`). `SetTransformed`, `Meld` and `Merge`
-  are `Unsupported`. The settle runs an optional `SandboxHook` and counts calls (`after_runs()`).
-- **Not wired yet.** `IRulesEngine::execute_sandbox_command`, the `sandboxed` member of the view
-  and the replay header, and the FormatConfig gate are the follow-up (CR-024 in
-  `contracts/CHANGE_REQUESTS.md`).
+  The component host tracks transformation, meld and merge on permanents and validates injected DSL.
+- **Facade (#345).** Call `IRulesEngine::execute_sandbox_command` with a session and a request.
+  The binding takes `executeSandboxCommand(session, request)`. For example,
+  `{"command":{"MutatePlayer":{"player":1,"mutations":[{"SetLife":12}]}},"runSbaAndTriggersAfter":true}`.
+  The world processes moves on the event bus. Replacement and trigger bypass are independent.
+  The optional settle uses the same SBA and placement loop as priority. A move or settle can
+  ask a player to choose a replacement or order triggers, even inside a cast or after a rewind.
+  Check the returned pending choice and submit the response as in normal play. The interrupted
+  action resumes with its earlier decisions validated against the edited world. A direct edit
+  without settlement must preserve the replayed state and decision type.
+- **History (#212, #345).** `allowEngineUndo` enables rewind. `freeGraveyardReorder`
+  separately enables graveyard reordering. Both format options default to false.
+  A permitted call latches `sandboxed` in the views and replay header, including after a rewind.
+  Saves store the flag and the ordered commands. See the decision record for checkpoint details.
 
 ### Determinized forking (#85 FP-083)
 
@@ -273,9 +279,95 @@ documentation is the specification.
   `LkiStore::retain` (records of cards P identifies are kept exactly); a consistent context
   never fails on LKI (see `docs/DECISIONS.md`, "#85 FP-083 — LKI of resampled cards is dropped
   via LkiStore::retain").
-- **Not wired yet.** `IRulesEngine::fork_match` (`forkMatch`) and its prerequisites (knowledge
-  tracked by the facade, a state-rooted forked session, a way to supply the prior) are the
-  follow-up (CR-025 in `contracts/CHANGE_REQUESTS.md`).
+- **Facade (#347 FP-201).** `IRulesEngine::fork_match(session, ForkOptions)` takes the viewer,
+  optional salt and an `UnknownCardPrior`. In bindings use
+  `forkMatch(session, {determinizeFor: 1, forkSalt: 42, unknownCardPrior: {lists: {PLAYER_2: {example: 60}}}})`.
+  Supply registered definition ids. Search saves depend on the originating engine's immutable
+  root store. A search inside a cast or resolution replays the unfinished action against
+  the sampled cards. If the sample cannot reproduce that decision, the fork fails without
+  changing the original. See `docs/DECISIONS.md` for resumable decisions and portability.
+
+## Interactive API host (#334 FP-193)
+
+Use `get_pending_choice` to obtain the chooser, request id and offered actions. Deliver a
+private request only to its entitled seats. Priority menus can identify cards in hand even
+when the battlefield is empty. Pass the selected response to `submit_action` with the current
+request id. A cast can lead to modes, targets, payment, priority passes, then resolution.
+The stack zone lists card-backed spells. The host also orders cardless activated and
+triggered abilities on the resolution stack. A session save replays this state from the seed,
+definitions and accepted responses. The scripts in `api/play_tests.rs` cover a complete game,
+explicit targets, pregame choices, plot, hidden information and restoration.
+
+The two-seat tests in `tests/spec_api_stack.rs` cast an Aura targeting a player,
+then answer it with `COPY_SPELL_OR_ABILITY` or `CHANGE_TARGETS`. They save and
+restore each pending target choice. The same tests cover `CAST_FROM` with
+free and alternative costs and `native.copy.cast_copy_of_card`. A direct
+Aura entry chooses an attachment without triggering targeting abilities.
+
+The demo gameplay tests in `api/effects_tests.rs` cover attachment and reattachment,
+named and inline token creation, divided damage, token copies, amass, incubation,
+proliferation, Saga chapter triggers and modal face selection. Damage shares
+belong to the announced target group. An illegal target loses its share on
+resolution. Regeneration can replace destruction from lethal damage as well
+as a destroy instruction. Counter movement, proliferation and token creation
+use the replacement bus. The token vocabulary supplies characteristics and
+the live adapter compiles a subset of its activated abilities.
+A chapter is a self-referencing `COUNTERS_PUT` trigger with a positive integer in
+`filters.chapter`. Each chapter triggers when the lore count first crosses its
+number from below, including multiple crossings in one event. Register named
+token definitions alongside the deck so the session can retain them for replay.
+
+### Live instruction coverage and limits
+
+The API host checks nested scripts and native calls in
+`api/host/instructions.rs::supported`. It excludes unsupported spell and
+activation scripts from offers and skips unsupported trigger scripts.
+Registration alone does not guarantee that every ability will run.
+
+The two-seat sessions in `tests/spec_api_live_matrix.rs` exercise the following
+operations through the public API.
+
+| Area | Exercised behavior |
+| --- | --- |
+| Layouts and control | Transform, convert, turn face up or down, phase out, gain and exchange control, goad, meld, mutate merge, manifest and cloak |
+| Designations and keyword actions | Set designations, venture, Ring tempts, increase speed, empower, explore, connive, discover, blight and waterbend |
+| Effects and triggers | Create continuous effects, delayed triggers and reflexive triggers |
+| Script control and memory | `IF`, `FOR_EACH`, `REPEAT`, `REPEAT_WHILE`, `MAY`, `UNLESS`, `CHOOSE_MODE`, `VOTE` and `REMEMBER` |
+
+The flow tests in `api/host/flow_tests.rs` also cover predicate-dependent
+expiry, remembered objects after zone changes and the step budget for loops.
+A ballot records one choice per voter. Multiple votes per player still need
+the additional DSL form described in CR-045. Instruction-level mode choices
+are separate from modes chosen during casting.
+
+The host tests in `api/host/interaction_tests.rs` cover independent damage
+divisions with overlapping targets, Role attachment and layer changes, and
+predefined token activation restrictions. Complex token text outside the
+compiled vocabulary still needs an explicit ability definition.
+
+Native calls require a registered operation and version. Use a priority
+action to activate an ability. The standalone `native.action.activate` macro
+lacks the proposal needed for announcement and payment. The mana adapter
+handles intrinsic lands, fixed WUBRGC output (up to 4096 units per activation)
+and the registered reveal-top producer. Arbitrary mana programs remain
+unsupported.
+
+Costs use the announcement and payment pipeline. Choose hybrid and Phyrexian
+symbols in written order, including symbols on selected modes and additional
+costs. A mode may carry an optional nonempty `cost` array (CR-051). A reduction
+with a choice of halves prompts separately during cost calculation. The player
+may activate mana abilities inside the payment window and use supported payment
+methods including convoke, improvise and delve. Tap and self-sacrifice mana
+abilities on one source offer their own outputs and share one preview opportunity.
+The preview probes up to 4096 mode subsets and a bounded set of symbol assignments
+per subset. The auto-tap solver has its own search budget. A large or conditional
+mana combination can therefore need pre-floating.
+
+Plot, foretell, suspend, unlocking a door and turning a card face up use the
+special-action payment path. A face-down cast uses the morph or disguise
+profile. The controller can use the keyword cost on a manifested or cloaked
+card as well as a qualifying creature mana cost. Synthetic pregame markers are
+`BEGIN_ON_BATTLEFIELD` and `REVEAL_FROM_OPENING_HAND`.
 
 ## Wire protocol and redacted views (#80 FP-078)
 
@@ -323,12 +415,14 @@ citysBlessing, ringTemptCount}` (from the player designations `speed`, `citysBle
 `ringTemptCount`), `landsPlayedThisTurn`, `landPlaysAllowed`, `maxHandSize`, `handCount`,
 `libraryCount`, `commanderDamageTaken` (by `CARD_<n>`).
 
-**Not tracked yet** (fixed values until a later unit wires them): `dayNight` is `null` (the game
-state has no game-level day/night store); `landsPlayedThisTurn` is `null`; `manaPool` is `[]`
-(no pool in the game state); `commanderDamageTaken` is `{}`; `landPlaysAllowed` and
-`maxHandSize` are the rule defaults `DEFAULT_LAND_PLAYS` (1) and `DEFAULT_MAX_HAND_SIZE` (7)
-(no post-layer player effect is evaluated); `manaValue` is computed off the stack (X = 0);
-`isActivatableNow` is never `true` (no activation legality query exists).
+**Play state (#339).** The facade supplies mana pools, land counts and per-player limits
+through `ViewSource::with_play_state`. An empty pool is `[]`, zero plays is `0`, and
+an unlimited hand uses `i64::MAX`. A source without play state keeps the original defaults
+of `[]`, `null`, one land play and seven cards. A source can use `with_day_night` to supply
+the game-level designation. The facade currently reports `null` for `dayNight` and `{}`
+for `commanderDamageTaken`. Object views compute `manaValue` off the stack (X = 0).
+Use priority offers for activation legality. The `isActivatableNow` descriptor remains
+a placeholder.
 
 **Zones**: `battlefield`, `stack` (top first), `hands` and `libraries` and `graveyards` (maps by
 `PLAYER_<n>`), `exile`, `command`. An object entry has `objectId`, `ownerId`, `controllerId`,
@@ -368,10 +462,11 @@ never exposed.
   identifiable (CR 708.5: the controller identifies its face-down permanents and spells).
 - *Spectator*: what a player who knows nothing beyond public information sees: every hand as
   hidden slots, no library knowledge, no positions, no face-down identities, `viewerId: null`.
-- The facade does not track knowledge yet: it builds views with an empty `Knowledge`, which
-  withholds everything beyond the implicit entitlements (public zones, the own hand, the
-  controller's face-down objects). See `docs/DECISIONS.md` "#80 FP-078 — Knowledge in the
-  facade".
+- The facade tracks `Knowledge` in the host (#338). A reveal grants identity to its audience.
+  A look grants it to the specified player. Both use `REVEALED` because the ledger records
+  who knows the identity. Bottoming after a mulligan records positions for the chooser.
+  Drawing the top card advances those positions. A shuffle clears positions and retains
+  known contents. Restoring a session rebuilds each player's entitlements by replay.
 
 **Encodings.** JSON: `to_json` / `from_json`; MessagePack: `to_msgpack` / `from_msgpack`
 (`rmp_serde::to_vec_named`, structs as maps keyed by member name). Keys are camelCase; enums are
@@ -538,6 +633,24 @@ gives the answer to the pending chooser.
 | `pendingChoice` | `chooser` (player, or `null` = none pending), `choiceType`?, `options`?, `optionsMode`? (`exact` default, or `contains`; options compare as sets) | the pending choice matches |
 | `result` | `status` (`IN_PROGRESS`, `WON`, `DRAWN`), `winners`?, `losers`? (sets) | the result matches |
 
+### Generated smoke scenarios
+
+`fineprint_ingest::tests::smoke` exports a canonical `.pzl` pinned to the supplied definition.
+`run_smoke` also executes the document through the reference scenario runner. The reserved
+`fineprint-smoke-v1` format selects a two-seat trial with one named subject in the active
+player's hand. Costs are prepaid. The first action plays the land or initiates the cast.
+Both players pass priority on spells. The runner uses the live resolver with deterministic
+target and mode selection. It checks the zone changes, final characteristics and empty stack.
+A creature Aura also receives a hash-pinned synthetic creature and an attachment assertion.
+The target exists only in that trial. The smoke plan selects the main face or left half
+and checks explicit `functionsIn` declarations when it builds the scenario. The eight
+non-castable layouts use placement checks in the battlefield or command zone, as
+appropriate to the layout. Invalid placements and face sets return a diagnostic. Generated trials are excluded from behavioral verification.
+
+`fineprint_ingest::tests::triage` maps client ruling text to possible assertion kinds. The
+result contains the original text, so keep it in the client's local cache. No suggestion
+becomes a test or changes a card's support status on its own.
+
 ### Limits and errors
 
 `parse_scenario` treats the file as untrusted input (R12) and never panics. It rejects: input
@@ -568,15 +681,34 @@ deterministic (R3). `ScenarioHost` is the seam: later units give hosts more abil
 The reference host `StateHost` (load cards with `add_card_json`) builds the exact state on
 `GameState`, `Zones`, `Permanents` and `EventState`, evaluates characteristics through the layer
 system and drives answers through `ChoiceSession` and the priority heartbeat with the real
-state-based-action pass. Supported now: every setup member except face-down objects;
-`PRIORITY_ACTION` answered with `PASS_PRIORITY` in the current step (the step ends when every
-player still in the game passes with an empty stack; the host does not advance to the next
-step); real state-based actions before each priority. Everything else fails loudly with a message
-starting `unsupported by the reference host:` that names the item: face-down objects, battlefield
-objects with static, triggered or replacement abilities, unsupported layouts, priority held by a
-non-active player at setup, resolving a stack object, every action (casting, activating, playing a
-land, special actions) and every answer other than `PASS_PRIORITY` and the field-less answers.
-Format, rules baseline and card-database version are metadata. Every card must be loaded and its
+state-based-action pass. A regular script operates on one heartbeat. The reserved
+`LIVE` format instead uses the engine's turn driver from the specified segment
+through cleanup. Use `LIVE:<preset-id>` to select the rules of a registered
+format, for example `LIVE:two-headed-giant` with four seats, the primary
+player of the active team first in its pair, and matching life and poison
+values within each pair. Populate supplemental command cards through
+each player's `zones.command`. Unknown preset IDs and incompatible seat
+counts fail setup. Start a combat script at `DECLARE_ATTACKERS` for the declaration
+prompt. For other segments, start at active player priority with an empty stack.
+All answers use the fields of the session response wire form (snake case).
+For example, `{"type":"INITIATE_CAST","object":"card","face_index":0,"cast_mode":"NORMAL"}`
+starts a cast and `{"type":"SUBMIT_ATTACKERS","attacks":[["unit",{"player":"p2"}]]}`
+declares one attacker. ID strings name the current incarnation of a setup card.
+The applicable live host action, layout and effect support limits still apply.
+
+A single leading step without `expect` may have `answer.type` equal to `SETUP`.
+The host applies it before asking any questions. It takes optional object-to-value
+maps `damage`, `prepared` (exiled copy ID to source permanent ID), `counterLimits` (counter kind to limit), `finalChapter`, `protectors`
+(player ID), and optional lists of IDs `deathtouch`, `emptyDraw` (players),
+`tokens`, `cardCopies`, `spellCopies`, `bottommost`. The optional ordered `events`
+list accepts `{"attach":{"attachment":"gear","target":"unit"}}`,
+`{"unattach":"gear"}`, `{"leave":"unit"}` (move to graveyard),
+`{"merge":{"component":"other","onto":"unit","under":true}}` or
+`{"meld":{"object":"first","partner":"second"}}`. Every removed
+link produces an `UNATTACHED` observation with `attachment` and `host`.
+Battle protector is observable as the `protector` designation.
+
+Every card must be loaded and its
 `definitionHash` must equal the scenario's (R11).
 
 Observed zones are keyed `<player>/<zone>` for the per-player zones and `battlefield`, `stack`,
@@ -642,6 +774,10 @@ cargo xtask cr check [--cache <dir>] [--root <dir>] [--index <file>]
                                      # fail on a cited rule missing from the CR, not indexed, or with changed text
 cargo xtask pzl [--cards <dir>] <path.pzl|dir>...
                                      # run .pzl scenarios on the reference host (see ".pzl scenarios")
+cargo run --locked --release -p xtask -- demo-acceptance
+                                     # golden-corpus checks every interactive decision in two 60-card matches
+cargo run --locked --release -p fineprint-bot --features fineprint-core/simulation --example seed_acceptance
+                                     # golden-corpus runs 10,000 complete matches on synthetic decks
 cargo xtask golden record [--cards <dir>] --out <dir> <seed>...
                                      # record scripted games as .fpreplay files (see "Golden replays")
 cargo xtask golden check [--cards <dir>] [--runs <n>] <path.fpreplay|dir>...
@@ -743,6 +879,28 @@ differs in case on a case-insensitive volume) is also rejected, after the record
 diagnostics are reported and exit 0, or 1 with `--strict`. Output is byte-identical for the same
 cache. Card data stays in the git-ignored cache or the explicit `--out`/`--mtgjson-report` path.
 
+The offline database builder uses the same cache. Run it on data you supply.
+
+```sh
+cargo run --locked -p fineprint-ingest -- build --cache ingest-cache --out ingest-cache/local.fpdb --report ingest-cache/local-report.json
+```
+
+Use `--overrides <dir>` for client definitions and tests and `--previous <file.fpdb>`
+to detect changes against an unsigned database. The command emits a deterministic
+unsigned database. The optional local report includes source dates and checksums,
+generated smoke results, rulings triage, per-definition issues, format and set breakdowns, ranked parser residue and partial
+card gaps. It contains client data and must not be published as aggregate CI output.
+
+For signatures use `fineprint_ingest::artifact::encode_signed` with a client signing
+callback over the SHA-256 payload digest. A consuming host must use the signed
+decoder with its trusted verification key when signatures are required. No private
+key enters the database. Signed or unsigned, loading still validates definitions
+and reproduces behavioral evidence.
+
+Fine Print never hosts or distributes databases. Clients who redistribute their
+databases are responsible for the terms applying to their inputs, including
+Scryfall's terms for Scryfall data and Wizards' Fan Content Policy for its card data.
+
 CI format, lint and test on Linux, Windows and macOS is available now; see "CI" below.
 
 Lands later:
@@ -752,14 +910,67 @@ Lands later:
 - Replay and golden-hash verification: the replay format, the recorder, drift detection and
   `cargo xtask golden` landed with #83 FP-081; the golden corpus and its CI jobs land with
   #106 FP-104.
-- Benchmarks beyond the layer recompute benchmark (#36 FP-035): land with #120 FP-118. Fuzzer: lands with #119 FP-117.
-- Toolchain CLI `fineprint-ingest`: the binary and its `vocab` subcommand landed with #15 FP-014
-  and `fetch`/`import` (the Scryfall bulk import) with #87 FP-085; the card-database commands
-  land with #100 FP-098.
-- C ABI header check (cbindgen): lands with #102 FP-100.
+- Fuzzer: lands with #119 FP-117.
 - `dotnet test` for FinePrint.Core: lands with #103 FP-101.
 - `wasm-pack test` / wasm-bindgen + npm: lands with #104 FP-102.
 - Parser-coverage measurement from the CI cache: lands with #101 FP-099.
+
+## C ABI (#102 FP-100)
+
+Build with `cargo build --locked -p fineprint-ffi`. The shared library is
+`libfineprint_ffi.so`, `libfineprint_ffi.dylib` or `fineprint_ffi.dll`.
+The same build produces a static library. C11 and C++ callers include
+`include/fineprint.h`. Keep all calls on a given engine serialized.
+
+```c
+#include "fineprint.h"
+#include <stdio.h>
+
+int main(void) {
+    FpEngine *engine = fp_engine_new();
+    if (!engine) return 1;
+    const uint8_t args[] = "[]";
+    FpResult result = fp_get_engine_info(engine, FP_JSON, args, sizeof(args) - 1);
+    fwrite(result.data, 1, result.len, result.code == FP_OK ? stdout : stderr);
+    fp_buffer_free(result.data, result.len);
+    fp_engine_free(engine);
+    return result.code != FP_OK;
+}
+```
+
+The named functions and `fp_call` take a positional array, encoded as UTF-8 JSON
+(`FP_JSON`) or MessagePack (`FP_MSGPACK`). Method names in `fp_call` use the spelling in
+SRS §13.2. For example, `fp_get_player_view` takes `[sessionId, playerId]` or
+`[sessionId, "SPECTATOR"]` with a numeric session ID. Preserve full unsigned 64-bit
+integers for seeds and IDs. Session IDs belong to their originating engine. Use the
+trusted host API only on the host, delivering redacted views and the chooser's own
+requests to individual clients. An engine method rejected by the host returns
+`FP_ENGINE_ERROR` and its diagnostic, including any unsupported-operation reason.
+
+Input pointers remain owned by the caller and are borrowed for the call only.
+Each result contains exactly `len` bytes with no trailing terminator. Success
+returns the requested encoding. Error messages are always UTF-8. Free each result
+once, even on errors, with `fp_buffer_free(result.data, result.len)`. The same
+function frees the optional input storage returned by `fp_buffer_alloc`.
+`fp_engine_free` drops all sessions and leaves outstanding buffers valid. After
+`FP_INTERNAL`, discard the engine. A call accepts up to 256 MiB of input.
+Use `fp_import` for raw database, saved-state or replay bytes, and `fp_export`
+for a raw saved state or replay. These avoid large arrays of integer byte values.
+
+Regenerate the header from the repository root with cbindgen 0.29.4. The C
+transcript runner takes a file generated from the Rust engine and compares every
+step of a synthetic game. On Linux, run the following after building the library.
+
+```sh
+cargo install --locked --version 0.29.4 cbindgen
+cbindgen --config crates/fineprint-ffi/cbindgen.toml --crate fineprint-ffi --output include/fineprint.h
+git diff --exit-code -- include/fineprint.h
+cargo run --locked -p fineprint-ffi --example ffi_vectors -- target/debug/ffi-vectors.tsv
+cc -std=c11 -Wall -Wextra -Wpedantic -Werror -fsanitize=address -fno-omit-frame-pointer \
+  -Iinclude crates/fineprint-ffi/tests/abi.c -Ltarget/debug -lfineprint_ffi \
+  -Wl,-rpath,"$PWD/target/debug" -o target/debug/ffi-caller
+target/debug/ffi-caller target/debug/ffi-vectors.tsv
+```
 
 ## CI
 
@@ -810,6 +1021,7 @@ workflow sets `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=line-tables-onl
 | `pzl (ubuntu-latest)` | `cargo xtask pzl tests/scenarios` (the sample scenarios; #51 FP-049). Skips its steps on documentation-only pull requests like `test`. NOT a required status check yet |
 | `differential (ubuntu-latest)` | `cargo test --workspace --locked --features fineprint-core/full-recompute`, then `spec_layers_cache_diff` (layer-result `*.digest` files) and `spec_layers_cache_diff_state` (`GameState::state_hash` `*.statehash` files) in both modes with an absolute `FINEPRINT_DIFF_DIR` (`target/differential/cached` and `target/differential/full`), then a step that fails unless both directories hold the same files with identical bytes and at least 7 `*.statehash` files (REQ-LAYER-005; the cached-mode suite is the `test` job). On a pull request, only when `differential` (above) |
 | `bench (ubuntu-latest)` | `cargo bench --locked -p fineprint-core --bench layers_recompute -- --noplot`; Criterion writes to `$RUNNER_TEMP/criterion` (`CRITERION_HOME`, outside the cached `target`, so no earlier result is published); the summary step fails unless all four groups have results, writes their median table to the job summary, and that directory is uploaded as an artifact (actions/upload-artifact v4.6.2) for the trend (REQ-NFR-009). NOT a required status check |
+| `c-abi` | Regenerate the header and run the C transcript with AddressSanitizer on Linux, plus native C runs on Windows and macOS for code changes |
 | `req-coverage` | `python3 -m unittest discover -s scripts/tests -v` runs the scanner regression suite before `python3 scripts/req_coverage.py` (whole plan, `GH_TOKEN` from `github.token`, permissions `contents: read`, `issues: read`) |
 | `main-status` | `main` only (skipped on pull requests): opens, comments on or closes the `ci:main-broken` issue from the other jobs' results (permission `issues: write`). NOT a required status check |
 | `cr` (workflow `.github/workflows/cr.yml`) | `cargo xtask cr fetch` (pull requests; `--force` on the weekly schedule and `workflow_dispatch`), then `cargo xtask cr check`, then `cargo run --locked -p fineprint-ingest -- vocab --cr cr-cache/rules.txt --check` (runs even if the citation check failed), then `cargo test --locked -p fineprint-ingest --test spec_ingest_vocab` with `FINEPRINT_REQUIRE_CR_CACHE=1` (step `env:`; the real-CR test fails instead of skipping when `cr-cache/rules.txt` is missing; also runs even if an earlier check failed), then `cargo test --locked -p fineprint-core --lib keywords::` and the `spec_keywords_*` tests of `fineprint-core` (FP-074; the keyword macro tests) with the same `FINEPRINT_REQUIRE_CR_CACHE=1` step `env:` (their rule-exists checks skip without the cache in the CI test jobs and fail here; also runs even if an earlier check failed); `cr-cache/` cached with actions/cache. Runs on pull requests touching `docs/SRS.md`, `docs/cr-citations.json`, `xtask/src/cr/**`, `crates/fineprint-dsl/data/vocab.json`, `crates/fineprint-dsl/src/vocab/**`, `crates/fineprint-ingest/src/vocab/**`, `**/*.rs` or the workflow, and weekly (Monday). NOT a required status check (it depends on the network) |
@@ -846,6 +1058,7 @@ not attributed to any crate. `xtask coverage` runs the same flags as the CI job
 | `fineprint-core` | 90% |
 | `fineprint-ingest` | 75% |
 | `fineprint-ffi` | 75% |
+| `fineprint-bindings` | 75% |
 | `fineprint-wasm` | 75% |
 | `fineprint-bot` | 75% |
 | `fineprint-cli` | 75% |
@@ -863,6 +1076,74 @@ not attributed to any crate. `xtask coverage` runs the same flags as the CI job
   `crate_of_rooted`. `spikes/libs/**` (`src`, `examples`, `tests`) is measured as
   `fineprint-spike-libs` with no exemption.
 - CI installs `llvm-tools` and `cargo-llvm-cov` itself (not in `rust-toolchain.toml`).
+
+### Performance comparison (REQ-LAYER-005, REQ-NFR-009)
+
+The **Performance trend** check publishes a Markdown table in the Actions summary for rules PRs.
+It compares the head with the nearest reachable `phase-<NN>-green` baseline. Each phase tag
+stores its medians as a `trend-<commit>` artifact for 90 days. An expired artifact is recovered
+by measuring the tagged commit in a separate worktree. The first phase with this harness
+establishes the baseline. Missing or malformed measurements fail the job.
+
+Use the `review-base/*` review PR, a `gate/*` branch or the `review:gate` label for the
+phase gate. For a late gate, run **Performance trend** manually on the candidate branch with
+`gate` selected before tagging. A regression over 10% in any metric fails a gate, including a
+decrease in throughput or an increase in latency. Other PRs show the comparison for diagnosis.
+
+To reproduce locally, run from the repository root with an empty Criterion output directory.
+
+```sh
+export CRITERION_HOME="$(mktemp -d)"
+cargo bench --locked -p fineprint-core --bench layers_recompute -- recompute_200 --noplot
+cargo run --release --locked -p xtask -- bench "$CRITERION_HOME" medians.json
+# To compare with a previously saved baseline, append its path and optionally --gate.
+```
+
+Both fixed boards apply the same effect mix to 200 permanents. The evaluator visits candidate
+objects at each applicable layer and tests dependencies between effects. More applicable
+selectors and dependent effects can increase cost even at a fixed board size. Criterion
+reports median elapsed time per full evaluation. The four-player Commander target
+is **≤2 ms** on the standard GitHub-hosted `ubuntu-latest` runner. This target is informational.
+
+For `full_recompute_200`, the harness opens a four-seat Commander session with
+synthetic 100-card decks and checks that each seat has a commander in the command zone.
+It places those four leaders on the synthetic benchmark board alongside 49 other
+permanents per seat. Only the full layer pass and result disposal are timed. With the
+local Linux release build, five runs of 101 evaluations yielded a median of run medians
+of 1.72 ms (range 1.58–2.27 ms). The hosted Criterion run is the reference measurement.
+
+For the original synthetic boards, hosted job 152221993539 measured 8.60 ms for each board before the
+dependency optimization. For a local comparison on a shared Linux x86-64 AMD EPYC 9V74,
+an isolated release build of the layer modules ran the benchmark's board and effects
+through `evaluate_all` (Rust 1.97, optimization level 3). The median of three run medians,
+61 evaluations per run, fell from 12.14 to 1.71 ms for two players and from 11.78 to
+1.57 ms for four players. Both complete evaluated boards matched the originals in every
+run. These timings include dropping the results. Use the hosted Criterion job to assess
+the reference target.
+
+The main cost was copying complete objects, including abilities, for each dependency
+trial. For fixed grants, ability removal, and P/T adjustments, the evaluator now checks
+selector and generator changes with reversible writes. Other operations and loops keep
+the full trial comparison. The evaluator discards trial results after each actual step.
+
+The throughput workload uses the same two synthetic decks and seeded demo policy as the
+clients. It registers the database before timing and repeats a complete seed-1 game five
+times, including match creation. The heartbeat rate counts distinct priority requests
+per second including the work between decisions. Consecutive retries count once.
+The bot rate counts games completed per second. Both use the median of the five rates.
+
+Illustrative local measurements from the shared Linux development machine under concurrent
+build load used the optimized simulation engine at `55db005` with the two board generators
+from this change. The local layer probe timed eleven individual calls per board.
+Use the hosted table for phase comparisons.
+
+| Measurement | Local median |
+|---|---:|
+| Two players, 200 permanents | 98.22 ms |
+| Four players, 200 permanents | 107.53 ms |
+| Priority decisions per second | 39.57 |
+| Bot games per second | 0.143 |
+
 
 ## Repository guards (REQ-NFR-012, REQ-NFR-004, REQ-ARCH-001, REQ-DSL-013)
 

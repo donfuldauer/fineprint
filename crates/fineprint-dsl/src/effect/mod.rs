@@ -57,7 +57,7 @@ mod util;
 mod tests;
 
 pub use self::duration::DurationAST;
-pub use self::native::NativeEffectAST;
+pub use self::native::{ManaProduction, NativeEffectAST};
 
 use self::util::{check_opaque_map, opaque_map, put_opt};
 

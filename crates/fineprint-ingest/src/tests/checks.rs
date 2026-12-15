@@ -1,0 +1,243 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+use super::*;
+use std::fs;
+
+// REQ-ING-010(a). Exercise every synthetic definition with the public .pzl runner.
+#[test]
+fn entire_synthetic_library() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/cards");
+    let mut catalog = BTreeMap::new();
+    let mut failures = vec![];
+    for dir in fs::read_dir(root)
+        .unwrap()
+        .flatten()
+        .filter(|d| d.path().is_dir())
+    {
+        for file in fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        {
+            let d = CardDefinitionDSL::from_json(&fs::read(file.path()).unwrap()).unwrap();
+            assert!(catalog.insert(d.card_def_id.clone(), d).is_none());
+        }
+    }
+    assert!(catalog.len() >= 43);
+    for d in catalog.values() {
+        match run_with_catalog(d, &catalog) {
+            Ok(bytes) => assert_eq!(bytes, generate(d, &catalog).unwrap()),
+            Err(e) => failures.push(format!("{}: {e}", d.card_def_id)),
+        }
+    }
+    failures.sort();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn vanilla() -> CardDefinitionDSL {
+    CardDefinitionDSL::from_json(include_bytes!(
+        "../../../../tests/fixtures/cards/creatures/vanilla_green_2_2.json"
+    ))
+    .unwrap()
+}
+
+// REQ-ING-010(a). Cast or play each ordinary layout, and place each auxiliary layout.
+#[test]
+fn layout_matrix() {
+    use fineprint_dsl::card::{FaceKind as F, LayoutBehavior as L};
+    for layout in [
+        L::Normal,
+        L::Split,
+        L::Room,
+        L::Flip,
+        L::Leveler,
+        L::DfcNonmodal,
+        L::DfcModal,
+        L::Meld,
+        L::Saga,
+        L::Adventurer,
+        L::Class,
+        L::Prototype,
+        L::Case,
+        L::Omen,
+        L::Station,
+        L::Preparation,
+        L::Mutate,
+        L::Token,
+        L::DfcToken,
+        L::Attraction,
+        L::Planar,
+        L::Scheme,
+        L::Vanguard,
+        L::Conspiracy,
+        L::Dungeon,
+    ] {
+        let mut d = vanilla();
+        d.layout = layout;
+        let alt = match layout {
+            L::Split | L::Room => {
+                d.faces[0].face_kind = F::LeftHalf;
+                d.faces[0].card_types = vec![
+                    if layout == L::Split {
+                        "Sorcery"
+                    } else {
+                        "Enchantment"
+                    }
+                    .into(),
+                ];
+                d.faces[0].power = None;
+                d.faces[0].toughness = None;
+                Some(F::RightHalf)
+            }
+            L::Flip => Some(F::Flipped),
+            L::DfcModal | L::DfcNonmodal | L::DfcToken => Some(F::Back),
+            L::Attraction | L::Planar | L::Scheme | L::Vanguard | L::Conspiracy | L::Dungeon => {
+                d.faces[0].power = None;
+                d.faces[0].toughness = None;
+                d.faces[0].card_types = vec![
+                    match layout {
+                        L::Attraction => "Artifact",
+                        L::Planar => "Plane",
+                        L::Scheme => "Scheme",
+                        L::Vanguard => "Vanguard",
+                        L::Conspiracy => "Conspiracy",
+                        _ => "Dungeon",
+                    }
+                    .into(),
+                ];
+                None
+            }
+            L::Adventurer => Some(F::Adventure),
+            L::Prototype => Some(F::Prototype),
+            L::Omen => Some(F::Omen),
+            L::Preparation => Some(F::PrepareSpell),
+            _ => None,
+        };
+        if let Some(kind) = alt {
+            let mut other = d.faces[0].clone();
+            other.face_kind = kind;
+            d.faces.push(other);
+        }
+        let d = d.seal().unwrap();
+        run_smoke(&d).unwrap_or_else(|e| panic!("{layout:?}: {e}"));
+    }
+}
+
+// REQ-ING-010(a). A broken pin, modified play or invalid availability must fail.
+#[test]
+fn rejects_invalid_subjects() {
+    let mut d = vanilla();
+    let mut doc: Value = serde_json::from_slice(&smoke(&d).unwrap()).unwrap();
+    let mut host = StateHost::new();
+    host.add_card(d.clone()).unwrap();
+    doc["script"][0]["answer"]["type"] = json!("PLAY_LAND");
+    let s = parse_scenario(&serde_json::to_vec(&doc).unwrap()).unwrap();
+    assert!(!run_scenario(&s, &mut host).passed);
+    d.definition_hash.clear();
+    assert!(smoke(&d).is_err());
+    let f = CardDefinitionDSL::from_json(include_bytes!(
+        "../../../../tests/fixtures/cards/keywords/flier_2_2.json"
+    ))
+    .unwrap();
+    let mut d = f.clone();
+    let AbilityAST::Keyword(a) = &mut d.faces[0].abilities[0] else {
+        panic!()
+    };
+    a.base.functions_in = Some(vec![fineprint_dsl::expr::Zone::OutsideGame]);
+    assert!(
+        smoke(&d.seal().unwrap())
+            .unwrap_err()
+            .contains("functionsIn")
+    );
+}
+
+// REQ-ING-010(c). Client suggestions preserve the source and omit non-observable prose.
+#[test]
+fn observable_rulings() {
+    let item = |comment: &str| Ruling {
+        published_at: "2025-01-01".into(),
+        source: "sample".into(),
+        comment: comment.into(),
+    };
+    let input = BTreeMap::from([
+        (
+            "b".into(),
+            vec![item("It enters the battlefield with counters.")],
+        ),
+        (
+            "a".into(),
+            vec![
+                item("A historic note."),
+                item("It deals damage equal to its power."),
+            ],
+        ),
+    ]);
+    let result = triage(&input);
+    assert_eq!(result.as_array().unwrap().len(), 2);
+    assert_eq!(result[0]["oracle_id"], "a");
+    assert_eq!(result[0]["assertions"], json!(["characteristics", "life"]));
+    assert_eq!(
+        result[1]["assertions"],
+        json!(["zone", "counters", "events"])
+    );
+    assert_eq!(result[1]["comment"], input["b"][0].comment);
+}
+
+// REQ-ING-010(a,b). Even a passing generated scenario cannot earn VERIFIED.
+#[test]
+fn smoke_is_not_behavioral_evidence() {
+    use fineprint_core::{
+        api::{IRulesEngine, RulesEngine},
+        support::{CardOverride, Change},
+    };
+    let d = vanilla();
+    let subject = d.card_def_id.clone();
+    let mut engine = RulesEngine::new();
+    assert!(
+        engine
+            .register_card_definitions(vec![d.clone()])
+            .rejected
+            .is_empty()
+    );
+    let report = engine.register_card_overrides(vec![CardOverride {
+        oracle_id: subject.clone(),
+        oracle_text_hash: d.source.oracle_text_hash.clone(),
+        override_source: None,
+        change: Change::TestsOnly,
+        tests: vec![run_smoke(&d).unwrap()],
+    }]);
+    assert_eq!(report.coverage.verified, 0);
+    assert!(engine.get_card_support_report().iter().any(
+        |r| r.card_def_id == subject && r.faults.iter().any(|f| f.contains("generated smoke"))
+    ));
+}
+
+// REQ-ING-010(a). Missing and stale spellbook cards cannot pass via the catalog.
+#[test]
+fn draft_checks_real_dependency_seals() {
+    let draft = CardDefinitionDSL::from_json(include_bytes!(
+        "../../../../tests/fixtures/cards/layouts/digital_draft.json"
+    ))
+    .unwrap();
+    let mut candidate = CardDefinitionDSL::from_json(include_bytes!(
+        "../../../../tests/fixtures/cards/creatures/leader_2_2.json"
+    ))
+    .unwrap();
+    assert!(
+        run_smoke(&draft)
+            .unwrap_err()
+            .contains("missing draft dependency")
+    );
+    let key = candidate.card_def_id.clone();
+    let bytes =
+        run_with_catalog(&draft, &BTreeMap::from([(key.clone(), candidate.clone())])).unwrap();
+    let parsed = parse_scenario(&bytes).unwrap();
+    assert_eq!(
+        parsed.setup.card_database.definition_hashes[&key],
+        candidate.definition_hash
+    );
+    candidate.definition_hash.clear();
+    assert!(run_with_catalog(&draft, &BTreeMap::from([(key, candidate)])).is_err());
+}

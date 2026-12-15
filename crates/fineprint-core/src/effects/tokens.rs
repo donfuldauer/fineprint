@@ -67,6 +67,18 @@ pub struct TokenSpec {
 /// characteristic bookkeeping a token needs. The integration unit implements it on the real
 /// state.
 pub trait TokenHost: EffectHost {
+    /// Store the result of creation after replacement and prevention.
+    fn remember_tokens(
+        &mut self,
+        _source: Option<ObjectId>,
+        _key: &str,
+        _tokens: Vec<ObjectId>,
+    ) -> Result<(), ChoiceError> {
+        Err(ChoiceError::Procedure(
+            "unsupported by effects: rememberAs".into(),
+        ))
+    }
+
     /// The rules vocabulary: the predefined tokens (CR 111.10) are read from it (REQ-SUB-001).
     fn vocabulary(&self) -> &RulesVocabulary;
     /// The counters on `object` now, by kind (kinds with 0 omitted); empty for a gone object.
@@ -192,6 +204,7 @@ pub fn execute_token_instruction<H: TokenHost>(
 /// The extra effects a creation applies to its tokens: `tapped` and `counters`.
 #[derive(Clone, Debug, Default)]
 struct Extras {
+    remember: Option<String>,
     /// The tokens are tapped after they are created.
     tapped: bool,
     /// The counters the tokens get, kind to amount (amounts at least 1).
@@ -201,6 +214,14 @@ struct Extras {
 /// A malformed value of `key` in `what`.
 fn bad(what: &str, key: &str, expected: &str) -> Interrupt {
     failure(format!("{what}: `{key}` must be {expected}"))
+}
+
+fn memory_key(what: &str, key: &str, v: &Value) -> Result<String, Interrupt> {
+    let value = str_of(what, key, v)?;
+    if value.is_empty() {
+        return Err(bad(what, key, "a nonempty string"));
+    }
+    Ok(value)
 }
 
 /// A string value.
@@ -303,8 +324,21 @@ fn inline_spec(map: &BTreeMap<String, Value>) -> Result<TokenSpec, Interrupt> {
                 has_types = true;
             }
             "subtypes" => face.subtypes = strings_of(WHAT, key, v)?,
-            "power" => face.power = Some(int_of(WHAT, key, v)?),
-            "toughness" => face.toughness = Some(int_of(WHAT, key, v)?),
+            "power" | "toughness" => {
+                // Keyword expansions may supply a typed, literal value.
+                // Keep the same integer bound and reject extra members.
+                let value = v
+                    .as_object()
+                    .filter(|obj| obj.len() == 1)
+                    .and_then(|obj| obj.get("LITERAL"))
+                    .unwrap_or(v);
+                let n = int_of(WHAT, key, value)?;
+                if key == "power" {
+                    face.power = Some(n)
+                } else {
+                    face.toughness = Some(n)
+                }
+            }
             "abilities" => face.abilities = strings_of(WHAT, key, v)?,
             other => return Err(unsupported(&format!("{WHAT} key `{other}`"))),
         }
@@ -332,6 +366,7 @@ fn modifiers_of(map: Option<&BTreeMap<String, Value>>) -> Result<Extras, Interru
     let mut extras = Extras::default();
     for (key, v) in map.into_iter().flatten() {
         match key.as_str() {
+            "rememberAs" => extras.remember = Some(memory_key(WHAT, key, v)?),
             "tapped" => extras.tapped = bool_of(WHAT, key, v)?,
             "counters" => extras.counters = counters_of(WHAT, key, v)?,
             other => return Err(unsupported(&format!("{WHAT} key `{other}`"))),
@@ -355,6 +390,10 @@ fn exceptions_of(
     let mut extras = Extras::default();
     for (key, v) in map.into_iter().flatten() {
         let e = match key.as_str() {
+            "rememberAs" => {
+                extras.remember = Some(memory_key(WHAT, key, v)?);
+                continue;
+            }
             "names" => CopyException::SetNames(set_of(strings_of(WHAT, key, v)?)),
             "colors" => {
                 let mut bits: u8 = 0;
@@ -549,7 +588,11 @@ fn create_token<H: TokenHost>(
         Some(sel) => first_player(host, ctx, sel)?,
         None => None,
     };
-    create_from_spec(host, choices, ctx.controller, under, &spec, n, &extras)?;
+    let made = create_from_spec(host, choices, ctx.controller, under, &spec, n, &extras)?;
+    if let Some(key) = extras.remember {
+        host.remember_tokens(ctx.source, &key, made)
+            .map_err(Interrupt::Error)?;
+    }
     Ok(())
 }
 
@@ -634,7 +677,11 @@ fn create_copy<H: TokenHost>(
     // Copy tokens in ascending object order").
     let mut sources = objects_of(host, ctx, of)?;
     sources.sort_unstable();
-    create_copies(host, choices, ctx, &sources, &exceptions, &extras)?;
+    let made = create_copies(host, choices, ctx, &sources, &exceptions, &extras)?;
+    if let Some(key) = extras.remember {
+        host.remember_tokens(ctx.source, &key, made)
+            .map_err(Interrupt::Error)?;
+    }
     Ok(())
 }
 

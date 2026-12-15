@@ -27,7 +27,7 @@
 //! only objects with a base (an object without one is absent; it is an error only for the object
 //! asked for, or for any listed object in [`evaluate_all`], the first by ascending id). Objects
 //! are always processed by ascending [`ObjectId`], each with its own scratch state and lock-in
-//! record, and read each other only through start-of-layer snapshots, so results never depend on
+//! record, and all see the same board before each step. Results are independent of
 //! the order or duplicates of `env.objects()` and `evaluate(id) == evaluate_all()[id]`. At the
 //! start of layer 7a every object after layers 1-6 is frozen into an [`EvaluatedView`] handed to
 //! [`LayerEnvironment::eval_value_with_view`] for each non-literal power or toughness (CR 604.3,
@@ -35,11 +35,9 @@
 //! abilities after layers 3-6; power and toughness in it are those after layer 6 (a CDA never
 //! reads another CDA's result: no recursion). A literal power or toughness never reaches the
 //! environment. [`LayerEnvironment::generating_ability_exists`] gets `Some` source view for
-//! every source in the universe: the object under evaluation its state so far; another object
-//! its state through the end of the effect's own layer without the effect (CR 613.8a), one level
-//! deep (inside, other sources are judged on their start-of-layer state). The dependency trial
-//! (CR 613.8a) is still judged on the object under evaluation only, and a selector
-//! ([`LayerEnvironment::matches`]) sees only [`MatchContext::candidate_view`].
+//! every source in the universe, at the current step in the layer. A dependency trial
+//! (CR 613.8a) includes every change on the board made by the trial step, including changes
+//! to the existence of a generating ability independent of its selector's matches.
 //!
 //! **Ordering within a layer** (REQ-LAYER-002, SRS 6.2). In layers 2-6, effects from
 //! characteristic-defining abilities apply first (CR 613.3); layer 7a holds only those
@@ -144,7 +142,7 @@
 //! built (CR 611.2c).
 //!
 //! **Cache** (REQ-LAYER-005, SRS 6.5). [`LayerCache`] caches [`Evaluated`] values keyed by
-//! `(`[`StateVersion`]`, ObjectId)`; it detects registry changes itself and takes every other
+//! `(`[`StateVersion`]`, ObjectId)`; it detects registry and live container changes and takes every other
 //! change as an explicit [`LayerCache::invalidate`] with an [`Invalidation`] cause, which drops
 //! every entry. [`LayerCache::evaluate_all`] answers all its misses from one board pass. The
 //! cargo feature `full-recompute` ([`FULL_RECOMPUTE`]) turns storing off; CI compares both modes
@@ -154,11 +152,10 @@
 //! **Scope.** The game state (`crate::state::GameState`) stores the [`ContinuousEffects`] and the
 //! [`TimestampLedger`], hashes them (their canonical encodings, CR-005) and evaluates them
 //! through `crate::state::GameEnvironment`; the cache keeps its own [`StateVersion`] counter and
-//! is not part of the state. **Out of scope** (later units): calling [`LayerCache::invalidate`]
-//! from the zone, control, counter, attachment and status mutation points; switching the call
-//! sites in events, triggers, replacement and zones; forwarding the [`EvaluatedView`] from the
-//! game state's environment (`crate::state::GameEnvironment` and the entering-permanent
-//! projection still use the default [`LayerEnvironment::eval_value_with_view`]); effect expiry and durations (the caller removes ended effects; a "for as
+//! is not part of the state. Zone, control, counter, designation, attachment and status
+//! writes mark the live containers. A cache checks their stamps before looking up entries.
+//! Callers still declare changes to inputs outside the containers and effect registry.
+//! Effect expiry and durations (the caller removes ended effects; a "for as
 //! long as" window is judged by the caller); typed player properties derived from pass A and the
 //! cost calculation itself (the casting procedure).
 //!
@@ -167,6 +164,7 @@
 
 mod board;
 mod cache;
+pub(crate) use cache::{CachedProvider, LayerChange};
 mod compile;
 mod copy;
 mod encode;
@@ -174,10 +172,13 @@ mod error;
 mod facedown;
 mod lockin;
 mod ordering;
+pub(crate) mod overload;
 mod pipeline;
+pub(crate) use pipeline::intrinsic_mana;
 mod post;
 mod provider;
 mod registry;
+pub(crate) mod statics;
 mod text;
 mod timestamps;
 
@@ -204,7 +205,8 @@ mod text_tests;
 
 pub use board::EvaluatedView;
 pub use cache::{
-    CacheStats, FULL_RECOMPUTE, Invalidation, LayerCache, StateVersion, evaluated_digest,
+    CacheStats, FULL_RECOMPUTE, Invalidation, LayerCache, LayerInputs, StateVersion,
+    evaluated_digest,
 };
 pub use compile::{compile_text_effect, compile_text_modification};
 pub use copy::{
@@ -223,6 +225,7 @@ pub use pipeline::{
     evaluate_all, evaluate_with_order, keyword_counter_ability, keyword_counter_keyword,
     keyword_id, literal, literal_of, pt_counter_delta,
 };
+pub(crate) use pipeline::{evaluate_listed, evaluate_live};
 pub use post::{
     AppliedPlayerEffect, CostStages, DEFAULT_LAND_PLAYS, DEFAULT_MAX_HAND_SIZE, PlayerAffected,
     PlayerPassEffect, PlayerProperties, PostLayerEffects, PostLayerEnvironment, RuleEffect,

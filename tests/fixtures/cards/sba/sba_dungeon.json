@@ -1,0 +1,30 @@
+{
+  "cardDefId": "test.sba_dungeon",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.sba_dungeon",
+      "cardTypes": [
+        "Dungeon"
+      ],
+      "subtypes": [],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "abilities": [],
+      "text": []
+    }
+  ],
+  "layout": "DUNGEON",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "9e455e70619a901912bc4585d8ff8fe95beaef44c8cec13b4f19d3889273e9dd"
+}

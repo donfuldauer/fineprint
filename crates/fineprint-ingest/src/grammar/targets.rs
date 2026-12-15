@@ -1,0 +1,116 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! The selection and target-slot semantics shared by all productions.
+use super::semantic::{Targets, quantity};
+use serde_json::{Value, json};
+
+fn card_type(name: &str) -> Value {
+    json!({"pred":"HAS_CARD_TYPE", "value":{"name":name}})
+}
+
+pub(super) fn permanent(text: &str) -> Option<Value> {
+    Some(match text.trim_end_matches('s') {
+        "creature" => json!({"pred":"IS_CREATURE"}),
+        "permanent" => json!({"pred":"IS_PERMANENT"}),
+        "land" => card_type("Land"),
+        "artifact" => card_type("Artifact"),
+        "enchantment" => card_type("Enchantment"),
+        "planeswalker" => card_type("Planeswalker"),
+        "battle" => card_type("Battle"),
+        _ => return None,
+    })
+}
+
+pub(super) fn exclude_source() -> Value {
+    json!({"op":"NOT","condition":{"pred":"SAME_AS","ref":"SELF"}})
+}
+
+pub(super) fn controlled(by: &str) -> Value {
+    json!({"pred":"CONTROLLED_BY","player":{"ref":by}})
+}
+
+pub(super) fn filter(text: &str, another: bool) -> Option<Value> {
+    let (text, controller) = if let Some(t) = text.strip_suffix(" you control") {
+        (t, Some("CONTROLLER"))
+    } else if let Some(t) = text
+        .strip_suffix(" an opponent controls")
+        .or_else(|| text.strip_suffix(" your opponents control"))
+    {
+        (t, Some("EACH_OPPONENT"))
+    } else {
+        (text, None)
+    };
+    let (qualifier, kind) = text.split_once(' ').unwrap_or(("", text));
+    let mut conditions = vec![permanent(kind)?];
+    if !qualifier.is_empty() {
+        conditions.push(match qualifier {
+            "nonland" | "noncreature" => {
+                json!({"op":"NOT","condition":permanent(&qualifier[3..])?})
+            }
+            "artifact" => card_type("Artifact"),
+            "attacking" | "blocking" | "tapped" | "untapped" => {
+                json!({"pred":qualifier.to_ascii_uppercase()})
+            }
+            _ => return None,
+        });
+    }
+    if let Some(by) = controller {
+        conditions.push(controlled(by));
+    }
+    if another {
+        conditions.push(exclude_source());
+    }
+    let mut selector = if conditions.len() == 1 {
+        conditions.pop()?
+    } else {
+        json!({"op":"AND","conditions":conditions})
+    };
+    selector["zones"] = json!(["BATTLEFIELD"]);
+    Some(selector)
+}
+
+impl Targets {
+    // CR 115.2, 115.4, 109.2. A player is not in a zone. Restrict just the
+    // object arm of the mixed selector to permanents.
+    pub(super) fn reference(&mut self, target: &str) -> Option<Value> {
+        let (mut min, mut max) = (1, 1);
+        let selector = match target {
+            "~" => return Some(json!({"ref":"SELF"})),
+            "target player" => json!({"pred":"IS_PLAYER"}),
+            "each player" => return Some(json!({"players":"ALL_PLAYERS"})),
+            "each opponent" => return Some(json!({"ref":"EACH_OPPONENT"})),
+            "any target" => json!({"op":"OR", "conditions":[
+                {"pred":"IS_PLAYER"}, {"op":"AND","conditions":[{"pred":"IS_PERMANENT"},
+                {"op":"OR","conditions":[{"pred":"IS_CREATURE"}, card_type("Planeswalker"), card_type("Battle")]}]}
+            ]}),
+            _ => {
+                if let Some(group) = target
+                    .strip_prefix("all ")
+                    .or_else(|| target.strip_prefix("each "))
+                {
+                    return filter(group, false);
+                }
+                let (another, rest) = if let Some(rest) = target.strip_prefix("up to ") {
+                    let (number, rest) = rest.split_once(' ')?;
+                    min = 0;
+                    max = quantity(number)?;
+                    if max == 0 {
+                        return None;
+                    }
+                    (false, rest)
+                } else if let Some(rest) = target.strip_prefix("another ") {
+                    (true, rest)
+                } else {
+                    (false, target)
+                };
+                filter(rest.strip_prefix("target ")?, another)?
+            }
+        };
+        let slot = self.0.len();
+        self.0
+            .push(json!({"slot":slot,"selector":selector,"min":min,"max":max}));
+        Some(json!({"ref":"TARGET","slot":slot}))
+    }
+}

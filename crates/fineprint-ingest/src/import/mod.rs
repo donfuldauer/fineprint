@@ -22,7 +22,10 @@
 //! `mtgjson/AtomicCards.json`, `mtgjson/source.json`, `normalized/cards.json`, and a `.lock`
 //! file per fetched group (`fetch` holds it exclusively while it updates the group; it is left
 //! in place). The file names are fixed constants, never taken from a server response.
+//! The Scryfall files retain the original download bytes (JSON array or gzip JSONL),
+//! regardless of extension, so source hashes and sizes describe the actual downloads.
 
+pub(crate) mod bulk;
 pub mod cli;
 pub mod fetch;
 pub mod json_array;

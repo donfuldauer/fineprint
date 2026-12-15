@@ -71,7 +71,12 @@ impl Characteristics {
         // CR 205.2a, 205.3c, 205.4a: the type line must match the vocabulary.
         validate_types(&supertypes, &card_types, &subtypes, vocab)?;
         Ok(Characteristics {
-            names: BTreeSet::from([face.name.clone()]),
+            // A synthetic copy of a nameless object has no name at all (CR 708.2).
+            names: if face.name.is_empty() {
+                BTreeSet::new()
+            } else {
+                BTreeSet::from([face.name.clone()])
+            },
             mana_cost: face.mana_cost.clone(),
             color_indicator: face.color_indicator,
             // CR 202.2, 202.2e: cost and indicator; CDA colors come later.

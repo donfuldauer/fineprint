@@ -1,0 +1,625 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Resolve token references against the session catalog. The shared effect
+//! executor assigns fresh objects and submits creation and modifier batches.
+use super::*;
+use crate::effects::{TokenFaceSpec, TokenHost, TokenSpec};
+use crate::layers::{CopiableValues, CopyException, EffectOrigin, copiable_values};
+use fineprint_dsl::ability::{AbilityAST, AbilityBase, KeywordInstanceAST};
+use fineprint_dsl::card::{CardFaceDSL, ColorBitmask, FaceKind, LayoutBehavior};
+use fineprint_dsl::effect::{Instruction, TokenSource};
+use fineprint_dsl::expr::ValueExpressionAST;
+
+impl World {
+    /// Include only reachable definitions in the origin, including tokens
+    /// created by other tokens. This also bounds cyclic references.
+    pub(in crate::api) fn include_tokens(
+        cards: &mut BTreeMap<String, CardDefinitionDSL>,
+        catalog: &BTreeMap<String, CardDefinitionDSL>,
+    ) {
+        let mut todo = cards.keys().cloned().collect::<Vec<_>>();
+        while let Some(key) = todo.pop() {
+            let Some(d) = catalog.get(&key) else {
+                continue;
+            };
+            let mut add = |id: &str| {
+                if !cards.contains_key(id)
+                    && let Some(token) = catalog.get(id)
+                    && matches!(
+                        token.layout,
+                        LayoutBehavior::Token | LayoutBehavior::DfcToken
+                    )
+                {
+                    cards.insert(id.into(), token.clone());
+                    todo.push(id.into());
+                }
+            };
+            for id in d.related_tokens.iter().flatten() {
+                add(id);
+            }
+            for a in d.faces.iter().flat_map(|f| &f.abilities) {
+                let (effect, modes) = match a {
+                    AbilityAST::Triggered(a) => (&a.effect, &a.modes),
+                    AbilityAST::Activated(a) => (&a.effect, &a.modes),
+                    AbilityAST::Spell(a) => (&a.effect, &a.modes),
+                    _ => continue,
+                };
+                // Traverse each syntax node once, independent of runtime
+                // repetition counts and without recursing on the Rust stack.
+                let mut pending: Vec<_> = effect
+                    .iter()
+                    .chain(
+                        modes
+                            .iter()
+                            .flat_map(|set| set.modes.iter().flat_map(|m| &m.effect)),
+                    )
+                    .collect();
+                while let Some(i) = pending.pop() {
+                    use Instruction::*;
+                    match i {
+                        CreateToken {
+                            token: TokenSource::Def(id),
+                            ..
+                        } => add(id),
+                        If {
+                            then, otherwise, ..
+                        } => {
+                            pending.extend(then);
+                            pending.extend(otherwise.iter().flatten());
+                        }
+                        ForEach { body, .. }
+                        | Repeat { body, .. }
+                        | RepeatWhile { body, .. }
+                        | May { body, .. }
+                        | Unless { body, .. } => pending.extend(body),
+                        ChooseMode { modes, .. } => {
+                            pending.extend(modes.iter().flat_map(|m| &m.effect))
+                        }
+                        CreateDelayedTrigger { effect, .. } => pending.extend(effect),
+                        ReflexiveTrigger {
+                            if_action_taken,
+                            effect,
+                        } => {
+                            pending.extend(if_action_taken);
+                            pending.extend(effect);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+// CR 111.10. The data file parallels the bundled vocabulary by rule
+// letter, face, then ability position. A single ability may have multiple
+// mana choices. Compile the lookup once, without parsing printed sentences.
+type TokenAbilities = BTreeMap<&'static str, Vec<AbilityAST>>;
+static TOKEN_ABILITIES: std::sync::LazyLock<Result<TokenAbilities, String>> =
+    std::sync::LazyLock::new(load_abilities);
+
+fn load_abilities() -> Result<TokenAbilities, String> {
+    type FaceAbilities = Vec<Vec<AbilityAST>>;
+    let mut data: BTreeMap<String, Vec<FaceAbilities>> = serde_json::from_str(include_str!(
+        "../../../../fineprint-dsl/data/token_abilities.json"
+    ))
+    .map_err(|e| e.to_string())?;
+    let vocabulary = RulesVocabulary::bundled().map_err(|e| e.to_string())?;
+    let mut table = BTreeMap::new();
+    for token in &vocabulary.predefined_tokens {
+        let faces = data
+            .remove(&token.letter)
+            .ok_or_else(|| format!("missing token {}", token.letter))?;
+        if faces.len() != token.faces.len() {
+            return Err(format!("invalid face count for token {}", token.letter));
+        }
+        for (face, groups) in token.faces.iter().zip(faces) {
+            if groups.len() != face.abilities.len() {
+                return Err(format!("invalid ability count for token {}", token.letter));
+            }
+            for (text, abilities) in face.abilities.iter().zip(groups) {
+                if abilities.is_empty()
+                    || table
+                        .get(text.as_str())
+                        .is_some_and(|old| old != &abilities)
+                {
+                    return Err(format!("invalid ability for token {}", token.letter));
+                }
+                table.insert(text.as_str(), abilities);
+            }
+        }
+    }
+    if !data.is_empty() {
+        return Err("unexpected token ability data".into());
+    }
+    Ok(table)
+}
+
+fn token_abilities(i: usize, text: &str) -> Result<Vec<AbilityAST>, ChoiceError> {
+    let table = TOKEN_ABILITIES
+        .as_ref()
+        .map_err(|e| ChoiceError::Procedure(e.clone()))?;
+    let Some(mut abilities) = table.get(text).cloned() else {
+        // Inline keyword phrases outside the predefined vocabulary.
+        return Ok(vec![AbilityAST::Keyword(KeywordInstanceAST::new(
+            AbilityBase::new(format!("token{i}")),
+            text.to_ascii_uppercase().replace(' ', "_"),
+        ))]);
+    };
+    // Inline specifications may list the same ability at another index.
+    for ability in &mut abilities {
+        let base = match ability {
+            AbilityAST::Spell(a) => &mut a.base,
+            AbilityAST::Activated(a) => &mut a.base,
+            AbilityAST::Triggered(a) => &mut a.base,
+            AbilityAST::Static(a) => &mut a.base,
+            AbilityAST::Replacement(a) => &mut a.base,
+            AbilityAST::Keyword(a) => &mut a.base,
+        };
+        let suffix = base
+            .ability_id
+            .split_once(':')
+            .map_or("", |(_, suffix)| suffix);
+        base.ability_id = if suffix.is_empty() {
+            format!("token{i}")
+        } else {
+            format!("token{i}:{suffix}")
+        };
+    }
+    Ok(abilities)
+}
+
+fn inline(f: &TokenFaceSpec) -> Result<CardFaceDSL, ChoiceError> {
+    let mut abilities = Vec::new();
+    for (i, text) in f.abilities.iter().enumerate() {
+        abilities.extend(token_abilities(i, text)?);
+    }
+    let colors = f.colors.iter().fold(0, |mask, color| {
+        mask | match color.as_str() {
+            "white" => 1,
+            "blue" => 2,
+            "black" => 4,
+            "red" => 8,
+            "green" => 16,
+            _ => 0,
+        }
+    });
+    Ok(CardFaceDSL {
+        face_kind: FaceKind::Main,
+        name: f.name.clone(),
+        mana_cost: None,
+        color_indicator: ColorBitmask::new(colors),
+        card_types: f.card_types.clone(),
+        supertypes: f.supertypes.clone(),
+        subtypes: f.subtypes.clone(),
+        text: Default::default(),
+        abilities,
+        power: f.power.map(ValueExpressionAST::Literal),
+        toughness: f.toughness.map(ValueExpressionAST::Literal),
+        loyalty: None,
+        defense: None,
+        hand_modifier: None,
+        life_modifier: None,
+    })
+}
+
+fn copy_face(v: &CopiableValues) -> CardFaceDSL {
+    let c = &v.characteristics;
+    CardFaceDSL {
+        face_kind: FaceKind::Main,
+        name: c.names.first().cloned().unwrap_or_default(),
+        mana_cost: c.mana_cost.clone(),
+        color_indicator: c.color_indicator,
+        card_types: c.card_types.iter().cloned().collect(),
+        supertypes: c.supertypes.iter().cloned().collect(),
+        subtypes: c.subtypes.iter().cloned().collect(),
+        text: c.rules_text.clone(),
+        abilities: c.abilities.clone(),
+        power: c.power.clone(),
+        toughness: c.toughness.clone(),
+        loyalty: c.loyalty,
+        defense: c.defense,
+        hand_modifier: c.hand_modifier,
+        life_modifier: c.life_modifier,
+    }
+}
+
+fn definition(
+    layout: LayoutBehavior,
+    front: CardFaceDSL,
+    back: Option<CardFaceDSL>,
+) -> Result<CardDefinitionDSL, ChoiceError> {
+    let error = |e: String| ChoiceError::Procedure(format!("invalid token: {e}"));
+    let colors = front.color_indicator.unwrap_or(ColorBitmask::NONE);
+    let mut def:CardDefinitionDSL=serde_json::from_value(serde_json::json!({
+        "cardDefId":"inline","definitionHash":"","dslVersion":fineprint_dsl::card::DSL_VERSION,
+        "source":{"oracleTextHash":"0".repeat(64),"origin":"PARSER","rulesBaseline":crate::format::RULES_BASELINE},
+        "supportStatus":"AUTO_PARSED","layout":layout,"colorIdentity":colors,"digitalOnly":false,"legalities":{},
+        "faces":[front]
+    })).map_err(|e|error(e.to_string()))?;
+    if let Some(mut other) = back {
+        other.face_kind = FaceKind::Back;
+        def.layout = LayoutBehavior::DfcNonmodal;
+        def.faces.push(other);
+    }
+    def.card_def_id = format!(
+        "inline.{}",
+        def.compute_hash().map_err(|e| error(e.to_string()))?
+    );
+    def.seal().map_err(|e| error(e.to_string()))
+}
+
+impl TokenHost for World {
+    fn remember_tokens(
+        &mut self,
+        source: Option<ObjectId>,
+        key: &str,
+        tokens: Vec<ObjectId>,
+    ) -> Result<(), ChoiceError> {
+        crate::effects::FlowHost::remember(
+            self,
+            source,
+            key,
+            fineprint_dsl::effect::MemoryStore::Memory,
+            crate::effects::Remembered::Objects(tokens),
+        )
+    }
+    fn vocabulary(&self) -> &RulesVocabulary {
+        self.vocabulary
+    }
+    fn object_counters(&self, id: ObjectId) -> BTreeMap<String, i64> {
+        self.events.markers().counters(id)
+    }
+    fn player_counters(&self, p: PlayerId) -> BTreeMap<String, i64> {
+        self.game
+            .player(p)
+            .map(|s| s.counters().clone())
+            .unwrap_or_default()
+    }
+    fn token_definition(&self, id: &str) -> Option<TokenSpec> {
+        let d = self.catalog.get(id)?;
+        if !matches!(d.layout, LayoutBehavior::Token | LayoutBehavior::DfcToken) {
+            return None;
+        }
+        let f = d.faces.first()?;
+        let number = |v: &Option<ValueExpressionAST>| match v {
+            Some(ValueExpressionAST::Literal(n)) => Some(*n),
+            _ => None,
+        };
+        Some(TokenSpec {
+            front: TokenFaceSpec {
+                name: f.name.clone(),
+                colors: vec![],
+                card_types: f.card_types.clone(),
+                supertypes: f.supertypes.clone(),
+                subtypes: f.subtypes.clone(),
+                power: number(&f.power),
+                toughness: number(&f.toughness),
+                abilities: vec![],
+            },
+            back: None,
+        })
+    }
+    fn register_token_card(&mut self, spec: &TokenSpec) -> Result<CardId, ChoiceError> {
+        // Keep the full typed definition including triggered abilities and
+        // provenance when a named template was requested.
+        let def = match &self.play.hooks.token_id {
+            Some(id) => self
+                .catalog
+                .get(id)
+                .cloned()
+                .ok_or_else(|| ChoiceError::Procedure("unknown token".into()))?,
+            None => definition(
+                LayoutBehavior::Token,
+                inline(&spec.front)?,
+                spec.back.as_ref().map(inline).transpose()?,
+            )?,
+        };
+        self.issue_token(def)
+    }
+    fn copy_token_card(
+        &mut self,
+        source: ObjectId,
+        exceptions: &[CopyException],
+    ) -> Result<Option<CardId>, ChoiceError> {
+        let Some(record) = self.zones.object(source) else {
+            return Ok(None);
+        };
+        // CR 707.2, 707.9. Freeze layer one only. Never clone the hidden
+        // definition, counters or physical status of the original object.
+        let snapshot = |world: &World| {
+            let board = Board::of(world);
+            let env = GameEnvironment::new(&world.game, &board);
+            let values = copiable_values(world.game.effects(), &env, source)
+                .map_err(|e| ChoiceError::Procedure(e.to_string()))?;
+            Ok::<_, ChoiceError>(values.copy_with(&values.characteristics, exceptions))
+        };
+        let values = snapshot(self)?;
+        let mut front = copy_face(&values);
+        let mut back = None;
+        let mut transformed = false;
+        // CR 707.8a: a copy of a transforming permanent copies both faces.
+        if let Some(perm) = self.permanents.get(source)
+            && !perm.status().face_down
+            && self.defs.get(&record.card).is_some_and(|d| {
+                matches!(
+                    d.layout,
+                    LayoutBehavior::DfcNonmodal | LayoutBehavior::DfcToken
+                )
+            })
+        {
+            transformed = perm.transformed;
+            let mut other = self.clone();
+            other
+                .permanents
+                .get_mut(source)
+                .map_err(|e| ChoiceError::Procedure(e.to_string()))?
+                .transformed = !transformed;
+            let mut other_face = copy_face(&snapshot(&other)?);
+            if transformed {
+                std::mem::swap(&mut front, &mut other_face)
+            }
+            back = Some(other_face);
+        }
+        let fixed = back.is_none().then_some(values);
+        let card = self.issue_token(definition(LayoutBehavior::Token, front, back)?)?;
+        self.play
+            .hooks
+            .token_copies
+            .insert(card, (fixed, transformed));
+        Ok(Some(card))
+    }
+    fn grant_subtype(&mut self, id: ObjectId, subtype: &str) -> Result<(), ChoiceError> {
+        use crate::layers::{Affected, ContinuousEffect, LayerModification};
+        use fineprint_dsl::ability::Layer;
+        // CR 701.47a: an existing Army becomes the amass subtype in
+        // addition to its other types. This is not a copiable value.
+        let Some(p) = self.permanents.get(id) else {
+            return Ok(());
+        };
+        let controller = p.controller();
+        let timestamp = self
+            .game
+            .stamp_resolved_effect()
+            .map_err(|e| ChoiceError::Procedure(e.to_string()))?;
+        self.game
+            .register_effect(
+                ContinuousEffect {
+                    source: None,
+                    controller,
+                    timestamp,
+                    layer: Layer::L4,
+                    is_cda: false,
+                    origin: EffectOrigin::Resolved,
+                    affected: Affected::Objects([id].into()),
+                    modification: LayerModification::AddTypes {
+                        supertypes: Default::default(),
+                        card_types: Default::default(),
+                        subtypes: [subtype.into()].into(),
+                    },
+                },
+                None,
+            )
+            .map_err(|e| ChoiceError::Procedure(e.to_string()))?;
+        Ok(())
+    }
+}
+
+impl World {
+    // CR 707.2, 708.2. A face-down original contributes only its layer-one
+    // values. The copy has neither a hidden face nor a link to the printed card.
+    pub(super) fn public_copy_definition(
+        &self,
+        source: ObjectId,
+    ) -> Result<CardDefinitionDSL, Interrupt> {
+        let board = Board::of(self);
+        let env = GameEnvironment::new(&self.game, &board);
+        let values = copiable_values(self.game.effects(), &env, source)
+            .map_err(|e| failure(e.to_string()))?;
+        // CR 707.10f. A spell copy needs a stack-capable layout. Resolution
+        // marks its battlefield incarnation as a token.
+        definition(LayoutBehavior::Normal, copy_face(&values), None)
+            .map_err(|e| failure(e.to_string()))
+    }
+
+    fn issue_token(&mut self, def: CardDefinitionDSL) -> Result<CardId, ChoiceError> {
+        let card = self
+            .game
+            .issue_card_id()
+            .map_err(|e| ChoiceError::Procedure(e.to_string()))?;
+        Arc::make_mut(&mut self.defs).insert(card, def);
+        Ok(card)
+    }
+
+    // CR 707.2. Apply the frozen layer-one values (including explicit color
+    // changes and mana value provenance) only to actual created objects.
+    pub(super) fn finish_token_copies(&mut self) -> Result<(), Interrupt> {
+        for (card, (fixed, transformed)) in std::mem::take(&mut self.play.hooks.token_copies) {
+            let Some(id) = self.zones.object_of_card(card) else {
+                continue;
+            };
+            let Ok(p) = self.permanents.get_mut(id) else {
+                continue;
+            };
+            p.transformed = transformed;
+            let controller = p.controller();
+            if let Some(values) = fixed {
+                let timestamp = self
+                    .game
+                    .stamp_resolved_effect()
+                    .map_err(|e| failure(e.to_string()))?;
+                let effect = crate::layers::copiable_effect(
+                    &values,
+                    None,
+                    controller,
+                    EffectOrigin::Resolved,
+                    timestamp,
+                    [id].into(),
+                );
+                self.game
+                    .register_effect(effect, None)
+                    .map_err(|e| failure(e.to_string()))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::api::host::host_tests::{with_choices, world};
+    use crate::api::test_support::P1;
+
+    #[test]
+    // REQ-DSL-010. Catalog reachability is structural, including nested
+    // token creation and cycles, independent of runtime choices.
+    fn req_dsl_010_nested_token_catalog_closure() {
+        use fineprint_dsl::ability::SpellAbilityAST;
+        let mut root = crate::api::test_support::defs().remove(0);
+        root.faces[0]
+            .abilities
+            .push(AbilityAST::Spell(SpellAbilityAST {
+                base: AbilityBase::new("nested"),
+                targets: None,
+                modes: None,
+                effect: vec![Instruction::Repeat {
+                    times: ValueExpressionAST::Literal(2),
+                    body: vec![Instruction::CreateToken {
+                        token: TokenSource::Def("test.a".into()),
+                        count: ValueExpressionAST::Literal(1),
+                        controller: None,
+                        modifiers: None,
+                    }],
+                }],
+            }));
+        let token = |id: &str, next: &str| {
+            let mut d = root.clone();
+            d.card_def_id = id.into();
+            d.layout = LayoutBehavior::Token;
+            d.faces[0].abilities.clear();
+            d.related_tokens = Some(vec![next.into()]);
+            d
+        };
+        let key = root.card_def_id.clone();
+        let catalog = BTreeMap::from([
+            (key.clone(), root.clone()),
+            ("test.a".into(), token("test.a", "test.b")),
+            ("test.b".into(), token("test.b", "test.a")),
+            ("test.unused".into(), token("test.unused", "test.a")),
+        ]);
+        let mut cards = BTreeMap::from([(key, root)]);
+        World::include_tokens(&mut cards, &catalog);
+        assert!(cards.contains_key("test.a") && cards.contains_key("test.b"));
+        assert!(!cards.contains_key("test.unused"));
+    }
+
+    #[test]
+    // CR 707.8a. A transformed token passes both faces to each generation.
+    fn req_sub_001_dfc_token_copies_keep_both_faces() {
+        let (mut w, id) = world(0, 0);
+        let card = w.zones.object(id).unwrap().card;
+        let d = Arc::make_mut(&mut w.defs).get_mut(&card).unwrap();
+        d.layout = LayoutBehavior::DfcToken;
+        let front = d.faces[0].name.clone();
+        let mut back = d.faces[0].clone();
+        back.name = "test.back".into();
+        back.face_kind = FaceKind::Back;
+        d.faces.push(back);
+        w.permanents.get_mut(id).unwrap().transformed = true;
+        with_choices(w, |w, c| {
+            let mut source = id;
+            for _ in 0..2 {
+                let ctx = super::super::environment::context(P1, source);
+                w.instruction(
+                    c,
+                    &ctx,
+                    &Instruction::CreateCopyToken {
+                        of: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
+                        except: None,
+                    },
+                )
+                .unwrap();
+                let copy = w.permanents.ids().into_iter().max().unwrap();
+                assert_ne!(copy, source);
+                let def = &w.defs[&w.zones.object(copy).unwrap().card];
+                assert_eq!(def.faces.len(), 2);
+                assert_eq!(def.faces[0].name, front);
+                assert_eq!(def.faces[1].name, "test.back");
+                assert_eq!(w.face(copy).unwrap().name, "test.back");
+                source = copy;
+            }
+        });
+    }
+
+    #[test]
+    // CR 303.4f-g, 702.16c. Protection applies to a nontargeting
+    // attachment before the entering Aura token is created.
+    fn req_sub_001_aura_token_respects_protection_before_entry() {
+        use serde_json::json;
+        for (color, allowed) in [(8, false), (2, true)] {
+            let (mut w, id) = world(0, 0);
+            let card = w.zones.object(id).unwrap().card;
+            let f = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+            let mut aura = f.clone();
+            f.abilities.push(
+                serde_json::from_value(json!({
+                    "kind":"KEYWORD","abilityId":"protect","keyword":"PROTECTION",
+                    "params":{"from":[{"pred":"HAS_COLOR","value":{"name":"red"}}]}
+                }))
+                .unwrap(),
+            );
+            aura.mana_cost = None;
+            aura.color_indicator = ColorBitmask::new(color);
+            aura.card_types = vec!["Enchantment".into()];
+            aura.subtypes = vec!["Aura".into()];
+            aura.power = None;
+            aura.toughness = None;
+            aura.abilities=vec![serde_json::from_value(json!({
+                "kind":"KEYWORD","abilityId":"attach","keyword":"ENCHANT","params":{"what":"CREATURE"}
+            })).unwrap()];
+            let token = w
+                .issue_token(definition(LayoutBehavior::Token, aura, None).unwrap())
+                .unwrap();
+            with_choices(w, |w, c| {
+                let mut hosts = vec![];
+                let batch = w
+                    .choose_aura_hosts(
+                        c,
+                        EventBatch::from_events(vec![GameEvent::CreateToken {
+                            card: token,
+                            owner: P1,
+                            controller: Some(P1),
+                        }]),
+                        &mut hosts,
+                    )
+                    .unwrap();
+                assert_eq!(batch.events().len(), usize::from(allowed));
+                assert_eq!(hosts.len(), usize::from(allowed));
+                assert!(w.zones.object_of_card(token).is_none());
+            });
+        }
+    }
+
+    #[test]
+    // CR 111.10. Every predefined ability has a typed expansion. Preserve
+    // distinct activation identities even if an inline token repeats one.
+    fn req_sub_001_predefined_token_abilities_cover_vocabulary() {
+        let table = load_abilities().unwrap();
+        assert!(!table.is_empty());
+        for (text, abilities) in table {
+            let first = token_abilities(0, text).unwrap();
+            let second = token_abilities(1, text).unwrap();
+            assert_eq!(first.len(), abilities.len());
+            let ids = first
+                .iter()
+                .chain(&second)
+                .map(|a| &a.base().ability_id)
+                .collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(ids.len(), 2 * abilities.len());
+        }
+    }
+}

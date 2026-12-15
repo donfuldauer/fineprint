@@ -14,8 +14,6 @@ use fineprint_core::choice::{ChoicePayload, ChoiceResponse, RequestId};
 use fineprint_core::format::TimeoutPolicy;
 use support::*;
 
-const UNSUPPORTED_PREFIX: &str = "unsupported by the engine host:";
-
 fn illegal_message(r: &Result<fineprint_core::api::StepResult, ApiError>) -> Option<String> {
     match r {
         Err(ApiError::IllegalResponse(m)) => Some(m.to_string()),
@@ -162,12 +160,10 @@ fn illegal_responses() {
     }
 }
 
-/// REQ-API-002: PlayLand, InitiateCast, Activate and SpecialAction are not wired to the real
-/// host in this unit: offered or not, submitting one gives `IllegalResponse` whose message
-/// starts `unsupported by the engine host:`, and changes nothing. Uses a deck with lands so
-/// that such actions can be offered.
+/// REQ-API-002, REQ-CORE-004: every offered action works on a fresh copy of the
+/// pending session. Unoffered answers fail atomically and hand ids stay chooser-only.
 #[test]
-fn unsupported_operations() {
+fn offered_priority_actions() {
     let mut e = new_engine();
     let make = || {
         config_with(
@@ -194,6 +190,8 @@ fn unsupported_operations() {
                 .or_else(|| hand_objects.first().copied())
                 .expect("some object id");
             let mut tries: Vec<ChoiceResponse> = actions.clone();
+            assert!(req.hidden);
+            assert_eq!(req.reveal_to, vec![req.chooser]);
             checked_offered += actions.len();
             tries.extend([
                 ChoiceResponse::PlayLand {
@@ -216,13 +214,16 @@ fn unsupported_operations() {
             ]);
             let before = bytes(e.as_ref(), s);
             for t in tries {
+                if actions.contains(&t) {
+                    let copy = e.deserialize_state(&before).expect("restore at priority");
+                    respond(e.as_mut(), copy, req.chooser, req.request_id, t.clone())
+                        .expect("offered action must succeed");
+                    continue;
+                }
                 let r = respond(e.as_mut(), s, req.chooser, req.request_id, t.clone());
                 let msg = illegal_message(&r)
                     .unwrap_or_else(|| panic!("{t:?} must be IllegalResponse, got {r:?}"));
-                assert!(
-                    msg.starts_with(UNSUPPORTED_PREFIX),
-                    "{t:?}: message {msg:?} must start {UNSUPPORTED_PREFIX:?}"
-                );
+                assert!(!msg.is_empty());
                 assert_eq!(bytes(e.as_ref(), s), before);
             }
             checked_priority += 1;
@@ -236,8 +237,7 @@ fn unsupported_operations() {
         }
     }
     assert!(checked_priority > 0, "some priority decision was reached");
-    // Offered actions, if any, were all checked above (possibly none in this unit).
-    let _ = checked_offered;
+    assert!(checked_offered > 0, "expected at least one land play");
 }
 
 /// REQ-API-002, R12: a bounded, literal-seeded fuzz of arbitrary responses (any player, any

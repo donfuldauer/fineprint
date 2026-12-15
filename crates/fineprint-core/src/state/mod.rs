@@ -80,10 +80,21 @@ pub struct GameState {
     effects: Arc<ContinuousEffects>,
     timestamps: Arc<TimestampLedger>,
     generators: Arc<BTreeMap<EffectId, GeneratingAbility>>,
+    native_records: Arc<Vec<crate::native::NativeRecord>>,
     history: HistoryLedger,
 }
 
 impl GameState {
+    /// Successful native calls in resolution order (REQ-DSL-015).
+    #[must_use]
+    pub fn native_records(&self) -> &[crate::native::NativeRecord] {
+        &self.native_records
+    }
+
+    pub(crate) fn record_native(&mut self, call: crate::native::NativeRecord) {
+        Arc::make_mut(&mut self.native_records).push(call);
+    }
+
     /// A new pre-game state with `player_count` players, each at `starting_life`.
     ///
     /// The PRNG is `Pcg64Dxsm::from_u64_seed(seed)`. Players are issued from the state's own
@@ -114,6 +125,7 @@ impl GameState {
             timestamps: Arc::new(TimestampLedger::new()),
             generators: Arc::new(BTreeMap::new()),
             history: HistoryLedger::default(),
+            native_records: Arc::default(),
         };
         for _ in 0..player_count {
             state.add_player(starting_life)?;
@@ -161,6 +173,17 @@ impl GameState {
     /// is copied, when this method is called. The guard exposes field setters only, never
     /// `&mut PlayerState`, so the stored player's id always equals its key.
     pub fn player_mut(&mut self, id: PlayerId) -> Option<PlayerMut<'_>> {
+        if let Some(mate) = crate::format::thg::partner(self, id) {
+            let (mut first, mut second) = (None, None);
+            for (&seat, p) in &mut self.players {
+                if seat == id {
+                    first = Some(Arc::make_mut(p))
+                } else if seat == mate {
+                    second = Some(Arc::make_mut(p))
+                }
+            }
+            return Some(PlayerMut::team(first?, second?));
+        }
         self.players
             .get_mut(&id)
             .map(|p| PlayerMut::new(Arc::make_mut(p)))

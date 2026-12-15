@@ -647,7 +647,8 @@ fn generating_ability_removed_static_effect_earlier() {
         steps_in(&rec, Layer::L6),
         vec![
             fx(Layer::L6, GEN_REMOVER, Selection::Dependency, true),
-            fx(Layer::L6, GENERATED, Selection::Timestamp, false),
+            // #242: B's earlier key was delayed by the loss of its generator.
+            fx(Layer::L6, GENERATED, Selection::Dependency, false),
         ]
     );
 }

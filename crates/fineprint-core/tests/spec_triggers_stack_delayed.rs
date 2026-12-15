@@ -120,6 +120,8 @@ fn req_event_002_delayed_captured_bindings_win() {
     assert_eq!(
         out,
         vec![PendingTrigger {
+            snapshot: Some(Box::new(delayed_ability())),
+            occurrences: Vec::new(),
             origin: TriggerOrigin::Delayed,
             controller: P2,
             source: Some(oid(9)),
@@ -719,6 +721,8 @@ fn req_event_002_reflexive_once_per_occurrence() {
             assert_eq!(
                 p,
                 &PendingTrigger {
+                    snapshot: Some(Box::new(a.clone())),
+                    occurrences: Vec::new(),
                     origin: TriggerOrigin::Reflexive,
                     controller: P2,
                     source: Some(oid(4)),
@@ -1194,4 +1198,34 @@ fn req_event_002_fire_if_unknown_or_cancelled_never_consults_env() {
     assert_eq!(dt.fire(&env, 1, id), None);
     assert_eq!(DelayedTriggers::new().fire(&env, 1, id), None);
     assert!(env.calls.borrow().is_empty());
+}
+
+#[test]
+fn req_event_002_one_shot_controller_selects_occurrence_and_keeps_effect() {
+    use fineprint_dsl::effect::Instruction;
+    let mut d = DelayedTriggers::new();
+    let mut a = delayed_ability();
+    a.effect.push(Instruction::Populate);
+    a.limit = Some(ActivationLimit {
+        per_game: Some(1),
+        per_turn: None,
+    });
+    d.register(oid(9), P2, a.clone(), BTreeMap::new(), true);
+    let events = [1, 2].map(|n| wt(9, P2, "delayed#0", binds(&[("$N", vint(n))])));
+    let out = d.take_triggered(&CondEnv::new(), 1, &events);
+    assert!(d.is_empty());
+    let env = ScriptEnv::new();
+    let selected = drive(&env, &[P1, P2], &out, &[modes(&[1])]);
+    assert_eq!(selected.requests[0].chooser, P2);
+    assert_eq!(selected.requests[0].reason.cr, "CR 603.7b");
+    let chosen = &selected.placement().stacked[0].trigger;
+    assert_eq!(chosen.bindings["$N"], vint(2));
+    assert_eq!(chosen.snapshot.as_deref(), Some(&a));
+    let timeout = drive_default(&env, &[P1, P2], &out);
+    assert_eq!(
+        timeout.placement().stacked[0].trigger.bindings["$N"],
+        vint(1)
+    );
+    let reflexive = reflexive_triggers(oid(9), P2, &a, BTreeMap::new(), 1, false);
+    assert_eq!(reflexive[0].snapshot.as_deref(), Some(&a));
 }

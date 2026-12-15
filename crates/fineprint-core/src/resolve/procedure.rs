@@ -73,6 +73,18 @@ pub trait ResolveState: Transactional {
     /// through the replacement bus; the resolver reports the route it chose.
     fn move_spell(&mut self, id: ObjectId, to: SpellDestination);
 
+    /// CR 608.2n. Successful nonpermanent resolution may require a choice
+    /// between replacement effects on the final zone change.
+    fn finish_spell(
+        &mut self,
+        _ctx: &mut ChoiceContext<'_>,
+        id: ObjectId,
+        to: SpellDestination,
+    ) -> Result<(), Interrupt> {
+        self.move_spell(id, to);
+        Ok(())
+    }
+
     /// Puts the permanent spell `id` onto the battlefield under its controller's control
     /// (CR 608.3a, 608.3c, 608.3f). Returns false if it could not be put there (CR 608.3e).
     fn enter_battlefield(&mut self, id: ObjectId, mode: EntryMode) -> bool;
@@ -187,11 +199,16 @@ fn destination(route: FinalRoute) -> Option<SpellDestination> {
 }
 
 /// Moves the spell `id` along `route` (a route of [`spell_route`]) and returns the route.
-fn move_along<S: ResolveState>(state: &mut S, id: ObjectId, route: FinalRoute) -> FinalRoute {
+fn move_along<S: ResolveState>(
+    state: &mut S,
+    ctx: &mut ChoiceContext<'_>,
+    id: ObjectId,
+    route: FinalRoute,
+) -> Result<FinalRoute, Interrupt> {
     if let Some(to) = destination(route) {
-        state.move_spell(id, to);
+        state.finish_spell(ctx, id, to)?;
     }
-    route
+    Ok(route)
 }
 
 /// The source information to use (CR 608.2b, 608.2h, 113.7a): last known iff the entry has a
@@ -239,21 +256,22 @@ fn run<S: ResolveState>(
 /// 702.34a, 702.180a).
 fn not_resolved<S: ResolveState>(
     state: &mut S,
+    ctx: &mut ChoiceContext<'_>,
     entry: &StackEntry,
     reason: NoResolveReason,
-) -> ResolveOutcome {
+) -> Result<ResolveOutcome, Interrupt> {
     let route = match &entry.kind {
-        EntryKind::Spell(facts) => move_along(state, entry.id, spell_route(facts, false)),
+        EntryKind::Spell(facts) => move_along(state, ctx, entry.id, spell_route(facts, false))?,
         EntryKind::Triggered(_) | EntryKind::Activated => {
             state.remove_ability(entry.id);
             FinalRoute::AbilityCeased
         }
     };
-    ResolveOutcome::DidNotResolve {
+    Ok(ResolveOutcome::DidNotResolve {
         object: entry.id,
         reason,
         route,
-    }
+    })
 }
 
 /// An instant spell, a sorcery spell or an ability (CR 608.2).
@@ -267,31 +285,19 @@ fn resolve_instant_or_ability<S: ResolveState>(
     if entry.has_intervening_if && matches!(entry.kind, EntryKind::Triggered(_)) {
         let view = source_view(state, entry);
         if !state.intervening_if_holds(entry, view) {
-            return Ok(not_resolved(
-                state,
-                entry,
-                NoResolveReason::InterveningIfFalse,
-            ));
+            return not_resolved(state, ctx, entry, NoResolveReason::InterveningIfFalse);
         }
     }
     // CR 608.2b: the target recheck.
     let check = recheck_targets(state, entry);
     if check.all_illegal() {
-        return Ok(not_resolved(
-            state,
-            entry,
-            NoResolveReason::AllTargetsIllegal,
-        ));
+        return not_resolved(state, ctx, entry, NoResolveReason::AllTargetsIllegal);
     }
     // CR 603.5: the "may" of an optional triggered ability is chosen as it resolves.
     if let EntryKind::Triggered(trigger) = &entry.kind
         && !ask_optional_trigger(ctx, trigger)?
     {
-        return Ok(not_resolved(
-            state,
-            entry,
-            NoResolveReason::OptionalDeclined,
-        ));
+        return not_resolved(state, ctx, entry, NoResolveReason::OptionalDeclined);
     }
     // CR 608.2c: the instructions in the order written, each exactly once, on the entry
     // snapshot; CR 608.2m: they all run even if the object leaves the stack meanwhile.
@@ -309,7 +315,13 @@ fn resolve_instant_or_ability<S: ResolveState>(
     }
     // CR 608.2n: the final step.
     let route = match &entry.kind {
-        EntryKind::Spell(facts) => move_along(state, id, spell_route(facts, true)),
+        EntryKind::Spell(facts) => {
+            let route = spell_route(facts, true);
+            if let Some(to) = destination(route) {
+                state.finish_spell(ctx, id, to)?;
+            }
+            route
+        }
         EntryKind::Triggered(_) | EntryKind::Activated => {
             state.remove_ability(id);
             FinalRoute::AbilityCeased
@@ -347,11 +359,7 @@ fn resolve_permanent<S: ResolveState>(
                 // CR 608.3b, 702.103e, 702.140b: it resolves as a creature spell (CR 608.3a).
                 PermanentSpellKind::BestowedAura | PermanentSpellKind::Mutating => {}
                 PermanentSpellKind::Plain | PermanentSpellKind::Aura => {
-                    return Ok(not_resolved(
-                        state,
-                        entry,
-                        NoResolveReason::AllTargetsIllegal,
-                    ));
+                    return not_resolved(state, ctx, entry, NoResolveReason::AllTargetsIllegal);
                 }
             }
         } else if let Some(record) = lowest_slot_legal(&check) {
@@ -390,7 +398,7 @@ fn resolve_permanent<S: ResolveState>(
         }
     } else {
         // CR 608.3e: it could not be put onto the battlefield.
-        move_along(state, id, spell_route(facts, true))
+        move_along(state, ctx, id, spell_route(facts, true))?
     };
     Ok(ResolveOutcome::Resolved { object: id, route })
 }

@@ -1,0 +1,101 @@
+{
+  "pzlVersion": 1,
+  "title": "Leaving a phenomenon finds its trigger before exposing the next plane",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-OBJ-002",
+    "REQ-SBA-001",
+    "REQ-EVENT-002"
+  ],
+  "cr": [
+    "901.11",
+    "704.6f"
+  ],
+  "format": "LIVE:planechase",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.plane_empty": "4a12efe743bfe93de4b5b6e538942cb947efd6e311d5c37d37c51399113d048d",
+      "test.phenomenon_exit": "443f692d7fec913ad1cc63c465456de50f1f0204177fb48241f4829163539530"
+    }
+  },
+  "prngSeed": 135,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "command": [
+          {
+            "id": "old",
+            "card": "test.phenomenon_exit"
+          },
+          {
+            "id": "new",
+            "card": "test.plane_empty"
+          }
+        ]
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20,
+      "zones": {}
+    }
+  ],
+  "battlefield": [],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "command",
+      "contents": [
+        "new"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "life",
+      "player": "p1",
+      "equals": 21
+    },
+    {
+      "kind": "life",
+      "player": "p2",
+      "equals": 20
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    }
+  ]
+}

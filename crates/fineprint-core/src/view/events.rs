@@ -135,6 +135,103 @@ pub struct RulesTraceInput {
 /// never send it to a client**; [`redact_events`] gives what a viewer may see.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OmniscientEvent {
+    /// A decision was accepted. The choice payload stays private.
+    ChoiceMade {
+        /// The acting or affected player.
+        player: PlayerId,
+    },
+    /// A moved card under its new identity (CR 400.7).
+    ZoneChanged {
+        /// The object.
+        object: ObjectId,
+        /// The origin zone.
+        from: EventZone,
+        /// The destination zone.
+        to: EventZone,
+    },
+    /// A token entered the battlefield.
+    TokenCreated {
+        /// The object.
+        object: ObjectId,
+    },
+    /// A spell was cast.
+    SpellCast {
+        /// The acting or affected player.
+        player: PlayerId,
+        /// The object.
+        object: ObjectId,
+    },
+    /// An ability was activated, including mana abilities.
+    AbilityActivated {
+        /// The acting or affected player.
+        player: PlayerId,
+        /// The ability source.
+        source: ObjectId,
+    },
+    /// Resolution of the top stack entry finished.
+    StackResolved {
+        /// The controller.
+        controller: PlayerId,
+        /// The object.
+        object: ObjectId,
+    },
+    /// An attacker and its attack target.
+    AttackDeclared {
+        /// The attacker.
+        attacker: ObjectId,
+        /// The recipient.
+        target: Holder,
+    },
+    /// A blocker and the attacking creature it blocked.
+    BlockDeclared {
+        /// The blocker.
+        blocker: ObjectId,
+        /// The attacker.
+        attacker: ObjectId,
+    },
+    /// Damage dealt after replacement and prevention.
+    DamageDealt {
+        /// The recipient.
+        target: Holder,
+        /// The amount dealt.
+        amount: i64,
+        /// Whether this was combat damage.
+        combat: bool,
+    },
+    /// The actual counter change after replacement, signed.
+    CountersChanged {
+        /// The recipient.
+        target: Holder,
+        /// The signed change.
+        delta: i64,
+    },
+    /// Life gained or lost.
+    LifeChanged {
+        /// The acting or affected player.
+        player: PlayerId,
+        /// The signed change.
+        delta: i64,
+    },
+    /// A permanent tapped or untapped.
+    TappedChanged {
+        /// The object.
+        object: ObjectId,
+        /// The resulting tapped state.
+        tapped: bool,
+    },
+    /// CR 708.9. A compulsory public reveal before departure or game end.
+    FaceDownRevealed {
+        /// Public object, including the merged permanent for a component.
+        object: ObjectId,
+        /// Revealed definition, never the physical card ID.
+        card_def_id: String,
+    },
+    /// A reveal action. The object is named only if still visible.
+    CardRevealed {
+        /// The object.
+        object: ObjectId,
+    },
+
     /// A triggered ability was put on the stack.
     TriggerPutOnStack {
         /// The ability's controller.
@@ -310,6 +407,117 @@ pub struct TraceReplacementChoiceView {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", deny_unknown_fields)]
 pub enum EngineDomainEvent {
+    /// A decision was accepted. The choice payload stays private.
+    #[serde(rename = "ChoiceMadeEvent", rename_all = "camelCase")]
+    ChoiceMade {
+        /// The acting or affected player.
+        player_id: String,
+    },
+    /// A moved card under its new identity (CR 400.7).
+    #[serde(rename = "ZoneChangedEvent", rename_all = "camelCase")]
+    ZoneChanged {
+        /// The object.
+        object_id: Option<String>,
+        /// The origin zone.
+        from: String,
+        /// The destination zone.
+        to: String,
+    },
+    /// A token entered the battlefield.
+    #[serde(rename = "TokenCreatedEvent", rename_all = "camelCase")]
+    TokenCreated {
+        /// The object.
+        object_id: Option<String>,
+    },
+    /// A spell was cast.
+    #[serde(rename = "SpellCastEvent", rename_all = "camelCase")]
+    SpellCast {
+        /// The acting or affected player.
+        player_id: String,
+        /// The object.
+        object_id: Option<String>,
+    },
+    /// An ability was activated, including mana abilities.
+    #[serde(rename = "AbilityActivatedEvent", rename_all = "camelCase")]
+    AbilityActivated {
+        /// The acting or affected player.
+        player_id: String,
+        /// The ability source.
+        source_id: Option<String>,
+    },
+    /// Resolution of the top stack entry finished.
+    #[serde(rename = "StackResolvedEvent", rename_all = "camelCase")]
+    StackResolved {
+        /// The controller.
+        controller_id: String,
+        /// The object.
+        object_id: Option<String>,
+    },
+    /// An attacker and its attack target.
+    #[serde(rename = "AttackDeclaredEvent", rename_all = "camelCase")]
+    AttackDeclared {
+        /// The attacker.
+        attacker_id: Option<String>,
+        /// The recipient.
+        target: HolderView,
+    },
+    /// A blocker and the attacking creature it blocked.
+    #[serde(rename = "BlockDeclaredEvent", rename_all = "camelCase")]
+    BlockDeclared {
+        /// The blocker.
+        blocker_id: Option<String>,
+        /// The attacker.
+        attacker_id: Option<String>,
+    },
+    /// Damage dealt after replacement and prevention.
+    #[serde(rename = "DamageDealtEvent", rename_all = "camelCase")]
+    DamageDealt {
+        /// The recipient.
+        target: HolderView,
+        /// The amount dealt.
+        amount: i64,
+        /// Whether this was combat damage.
+        combat: bool,
+    },
+    /// The actual counter change after replacement, signed.
+    #[serde(rename = "CountersChangedEvent", rename_all = "camelCase")]
+    CountersChanged {
+        /// The recipient.
+        target: HolderView,
+        /// The signed change.
+        delta: i64,
+    },
+    /// Life gained or lost.
+    #[serde(rename = "LifeChangedEvent", rename_all = "camelCase")]
+    LifeChanged {
+        /// The acting or affected player.
+        player_id: String,
+        /// The signed change.
+        delta: i64,
+    },
+    /// A permanent tapped or untapped.
+    #[serde(rename = "TappedChangedEvent", rename_all = "camelCase")]
+    TappedChanged {
+        /// The object.
+        object_id: Option<String>,
+        /// The resulting tapped state.
+        tapped: bool,
+    },
+    /// CR 708.9. Public identity preserved after the object disappears.
+    #[serde(rename = "FaceDownRevealedEvent", rename_all = "camelCase")]
+    FaceDownRevealed {
+        /// Last public object.
+        object_id: String,
+        /// Disclosed definition.
+        card_def_id: String,
+    },
+    /// A reveal action. The object is named only if still visible.
+    #[serde(rename = "CardRevealedEvent", rename_all = "camelCase")]
+    CardRevealed {
+        /// The object.
+        object_id: Option<String>,
+    },
+
     /// `TriggerPutOnStackEvent`.
     #[serde(rename = "TriggerPutOnStackEvent", rename_all = "camelCase")]
     TriggerPutOnStack {
@@ -552,6 +760,79 @@ impl Sight {
     /// stream").
     fn redact(&self, event: &OmniscientEvent) -> EngineDomainEvent {
         match event {
+            OmniscientEvent::ChoiceMade { player } => EngineDomainEvent::ChoiceMade {
+                player_id: player_wire(*player),
+            },
+            OmniscientEvent::ZoneChanged { object, from, to } => EngineDomainEvent::ZoneChanged {
+                object_id: self.id(*object),
+                from: zone_wire(*from).to_owned(),
+                to: zone_wire(*to).to_owned(),
+            },
+            OmniscientEvent::TokenCreated { object } => EngineDomainEvent::TokenCreated {
+                object_id: self.id(*object),
+            },
+            OmniscientEvent::SpellCast { player, object } => EngineDomainEvent::SpellCast {
+                player_id: player_wire(*player),
+                object_id: self.id(*object),
+            },
+            OmniscientEvent::AbilityActivated { player, source } => {
+                EngineDomainEvent::AbilityActivated {
+                    player_id: player_wire(*player),
+                    source_id: self.id(*source),
+                }
+            }
+            OmniscientEvent::StackResolved { controller, object } => {
+                EngineDomainEvent::StackResolved {
+                    controller_id: player_wire(*controller),
+                    object_id: self.id(*object),
+                }
+            }
+            OmniscientEvent::AttackDeclared { attacker, target } => {
+                EngineDomainEvent::AttackDeclared {
+                    attacker_id: self.id(*attacker),
+                    target: self.holder(*target),
+                }
+            }
+            OmniscientEvent::BlockDeclared { blocker, attacker } => {
+                EngineDomainEvent::BlockDeclared {
+                    blocker_id: self.id(*blocker),
+                    attacker_id: self.id(*attacker),
+                }
+            }
+            OmniscientEvent::DamageDealt {
+                target,
+                amount,
+                combat,
+            } => EngineDomainEvent::DamageDealt {
+                target: self.holder(*target),
+                amount: *amount,
+                combat: *combat,
+            },
+            OmniscientEvent::CountersChanged { target, delta } => {
+                EngineDomainEvent::CountersChanged {
+                    target: self.holder(*target),
+                    delta: *delta,
+                }
+            }
+            OmniscientEvent::LifeChanged { player, delta } => EngineDomainEvent::LifeChanged {
+                player_id: player_wire(*player),
+                delta: *delta,
+            },
+            OmniscientEvent::TappedChanged { object, tapped } => EngineDomainEvent::TappedChanged {
+                object_id: self.id(*object),
+                tapped: *tapped,
+            },
+            OmniscientEvent::FaceDownRevealed {
+                object,
+                card_def_id,
+            } => EngineDomainEvent::FaceDownRevealed {
+                object_id: object_wire(*object),
+                card_def_id: card_def_id.clone(),
+            },
+            OmniscientEvent::CardRevealed { object } => EngineDomainEvent::CardRevealed {
+                object_id: self.id(*object),
+            },
+
             OmniscientEvent::TriggerPutOnStack {
                 controller,
                 source,
@@ -752,20 +1033,14 @@ pub fn redact_events(
     events: &[OmniscientEvent],
     viewer: Viewer,
 ) -> Result<Vec<EngineDomainEvent>, ViewError> {
-    let sight = match viewer {
-        Viewer::Player(p) => {
-            // REQ-CORE-004: the projection V(S, P) decides what the viewer can see.
-            let zv = src
-                .knowledge
-                .project(src.zones, p)
-                .map_err(|_| ViewError::UnknownPlayer(p))?;
-            if src.game.player(p).is_none() {
-                return Err(ViewError::UnknownPlayer(p));
-            }
-            Sight::new(Some(p), &zv)
-        }
+    let mut sight = match viewer {
+        Viewer::Player(p) => Sight::new(Some(p), &super::build::player_projection(src, p)?),
         Viewer::Spectator => Sight::new(None, &spectator_projection(src)?),
     };
+    // A cardless stack entry has a public ID but never identifies its source.
+    for entry in src.stack {
+        sight.objects.entry(entry.id).or_insert(false);
+    }
     Ok(events.iter().map(|e| sight.redact(e)).collect())
 }
 
@@ -1961,11 +2236,23 @@ mod tests {
         ));
         assert!(events_from_json(&"[".repeat(100_000)).is_err());
         assert!(events_from_msgpack(&vec![0x91_u8; 100_000]).is_err());
-        // An event map nesting deeper than MAX_VIEW_DEPTH through dependencyLoopsResolved.
-        let mut deep = vec![0x91_u8, 0x81, 0xa4];
-        deep.extend_from_slice(b"type");
-        deep.extend(std::iter::repeat_n(0x91_u8, MAX_VIEW_DEPTH + 8));
-        assert!(events_from_msgpack(&deep).is_err());
+        // Complete nested arrays under a non-tag key, so an ordinary type mismatch
+        // must be distinguished from the configured MessagePack depth error.
+        for (depth, exceeds) in [(MAX_VIEW_DEPTH - 4, false), (MAX_VIEW_DEPTH + 1, true)] {
+            let key = b"dependencyLoopsResolved";
+            let mut deep = vec![0x91_u8, 0x81, 0xa0 + u8::try_from(key.len()).unwrap()];
+            deep.extend_from_slice(key);
+            deep.extend(std::iter::repeat_n(0x91_u8, depth));
+            deep.push(0xc0);
+            let Err(ViewError::Decode(message)) = events_from_msgpack(&deep) else {
+                panic!("bad event tag")
+            };
+            assert_eq!(
+                message.contains("depth limit exceeded"),
+                exceeds,
+                "{message}"
+            );
+        }
         let mut rng = SplitMix64::new(0x5eed_0079);
         for _ in 0..2_000 {
             let len = usize::try_from(rng.next_u64() % 256).expect("small");

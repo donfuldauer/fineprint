@@ -1,0 +1,1664 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Match-local action bookkeeping and the priority action adapter.
+use std::collections::BTreeSet;
+
+use super::*;
+use crate::actions::{
+    AbilityCandidate, ActionHost, CastCandidate, LandCandidate, SpecialCandidate, TimingContext,
+    TurnFaceUpCandidate,
+};
+use crate::casting::{
+    self, ActivateOutcome, ActivateState, AnnounceOutcome, CastKind, CastRequest, PayOutcome,
+    PayState,
+};
+use crate::layers::{CostStages, RuleSet};
+use crate::mana::{ManaPool, ManaType, ManaUnit};
+use crate::resolve::StackEntry;
+use crate::triggers::PendingTrigger;
+use crate::txn::Transactions;
+use fineprint_dsl::ability::{
+    AbilityAST, ActivatedAbilityAST, CostAST, RuleKind, TargetSlotAST, TriggeredAbilityAST,
+};
+use fineprint_dsl::card::CardFaceDSL;
+use fineprint_dsl::expr::Zone;
+use fineprint_dsl::mana::ManaCostDSL;
+
+#[derive(Clone, Debug)]
+pub(crate) struct Intervention {
+    pub(crate) movement: Option<crate::sandbox::SandboxCommand>,
+    pub(crate) settle: bool,
+    pub(crate) answers: Vec<ChoiceResponse>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Play {
+    pub(super) child_checkpoint: Option<Tap>,
+    pub(crate) child_seed: Option<u64>,
+    pub(crate) inline_subgames: bool,
+    pub(crate) returned_children: std::collections::VecDeque<BTreeSet<CardId>>,
+    pub(crate) parent_cards: BTreeMap<CardId, CardId>,
+    pub(in crate::api) variants: super::variants::Supplements,
+    pub(super) agenda_reveals: BTreeMap<PlayerId, Vec<String>>,
+    pub(crate) ante: crate::format::ante::Ante,
+    pub(crate) command: Command,
+    pub(super) digital: super::digital::Digital,
+    pub(crate) companion_options: BTreeMap<PlayerId, BTreeMap<ObjectId, String>>,
+    pub(super) companions: BTreeMap<PlayerId, (ObjectId, CardId)>,
+    pub(super) seats_at_turn_start: Vec<PlayerId>,
+    pub(crate) nested_departures: Vec<(u64, PlayerId)>,
+    pub(super) involved: BTreeMap<PlayerId, u64>,
+    pub(super) drawn: BTreeSet<PlayerId>,
+    pub(super) last_players: BTreeMap<PlayerId, super::environment::LastPlayerInfo>,
+    pub(super) departed: BTreeSet<PlayerId>,
+    pub(super) sneak: BTreeMap<ObjectId, Option<crate::permanent::AttackTarget>>,
+    pub(super) announced_sacrifices: BTreeMap<ObjectId, Vec<super::payments::Sacrifice>>,
+    pub(super) read_ahead: BTreeSet<ObjectId>,
+    pub(super) entry_x: BTreeMap<ObjectId, i64>,
+    pub(super) grave_count: i64,
+    pub(super) prowl: BTreeMap<PlayerId, BTreeSet<String>>,
+    pub(super) freerunning: BTreeSet<PlayerId>,
+    pub(super) discarded: BTreeSet<ObjectId>,
+    pub(super) upkeep_control: BTreeMap<ObjectId, PlayerId>,
+    pub(super) suspend_haste: BTreeMap<ObjectId, (PlayerId, fineprint_base::ids::EffectId)>,
+    pub(super) phased_under: BTreeMap<ObjectId, PlayerId>,
+    pub(super) previous_casts: BTreeMap<PlayerId, i64>,
+    pub(super) face_down_effects: BTreeMap<ObjectId, fineprint_base::ids::EffectId>,
+    pub(in crate::api) day_night: Option<crate::designations::DayNight>,
+    pub(super) speed_turn: BTreeMap<PlayerId, u64>,
+    pub(super) inherent: Vec<PendingTrigger>,
+    pub(super) sourceless: crate::triggers::SourcelessTriggers,
+    pub(super) flips: BTreeMap<ObjectId, u64>,
+    pub(super) flip_snapshot: BTreeMap<ObjectId, u64>,
+    pub(crate) loop_paused: bool,
+    pub(super) entry: super::replacement::Entry,
+    pub(crate) control: crate::turn::PlayerControl,
+    pub(crate) opening: Option<crate::turn::start::StartCursor>,
+    pub(crate) suspended: Option<crate::choice::ChoiceType>,
+    pub(super) equip_walkers: BTreeSet<ObjectId>,
+    pub(super) injected_replacements: Vec<(
+        ObjectId,
+        PlayerId,
+        fineprint_dsl::ability::ReplacementAbilityAST,
+    )>,
+    pub(super) injected_layers: crate::layers::PostLayerEffects,
+    pub(super) injected: Vec<crate::triggers::TriggerRegistration>,
+    pub(super) suppress_triggers: bool,
+    pub(crate) injections: Option<Digest>,
+    pub(crate) interventions: Vec<Intervention>,
+    pub(crate) checkpoints: BTreeMap<u64, Arc<World>>,
+    pub(crate) resume: Option<Arc<(World, Vec<ChoiceResponse>)>>,
+    // Ephemeral markers within one resumable chunk. Never included in canonical state.
+    pub(crate) domain: Vec<crate::api::domain::Marker>,
+    pub(crate) back_faces: BTreeSet<ObjectId>,
+    pub(super) play_back: Option<ObjectId>,
+    pub(super) combat: combat::Combat,
+    pub(super) reversed: bool,
+    pub(super) exiled: BTreeMap<ObjectId, (PlayerId, u64, String)>,
+    pub(super) cast: Vec<(PlayerId, crate::interp::ObjectView)>,
+    pub(super) died: Vec<crate::interp::ObjectView>,
+    pub(super) turns: BTreeMap<PlayerId, u64>,
+    pub(crate) lands: BTreeMap<PlayerId, i64>,
+    pub(crate) pools: BTreeMap<PlayerId, ManaPool>,
+    pub(super) empty: ManaPool,
+    pub(super) used_turn: BTreeMap<(ObjectId, String), u32>,
+    pub(super) used_game: BTreeMap<(ObjectId, String), u32>,
+    pub(super) loyalty: BTreeSet<ObjectId>,
+    pub(crate) rules: RuleSet,
+    pub(super) costs: CostStages,
+    // Zones stores card-backed spells. This list orders both spells and cardless abilities.
+    pub(super) stack: Vec<StackEntry>,
+    pub(super) nested_cost: Option<(ObjectId, Vec<CostAST>)>,
+    pub(super) proposals: BTreeMap<ObjectId, casting::Proposal>,
+    pub(super) slots: BTreeMap<ObjectId, Vec<TargetSlotAST>>,
+    pub(super) cost_layers: BTreeMap<ObjectId, (String, fineprint_base::ids::EffectId)>,
+    pub(super) delayed_costs: BTreeMap<ObjectId, (PlayerId, TriggeredAbilityAST)>,
+    pub(super) waiting: Vec<(PendingTrigger, TriggeredAbilityAST)>,
+    pub(super) cursor: usize,
+    pub(super) hooks: super::instructions::Hooks,
+    pub(crate) knowledge: crate::knowledge::Knowledge,
+    pub(super) state_triggers: crate::triggers::StateTriggers,
+    pub(super) error: Option<Interrupt>,
+}
+impl Play {
+    pub(super) fn encode(&self, permanents: &crate::permanent::Permanents, out: &mut Vec<u8>) {
+        self.ante.encode(out);
+        if !self.agenda_reveals.is_empty() {
+            out.extend_from_slice(b"agenda-reveals");
+            self.agenda_reveals.encode_canonical(out);
+        }
+        self.command.encode(out);
+        self.variants.encode(out);
+        self.digital.encode(out);
+        self.combat.encode(permanents, out);
+        self.knowledge.encode_canonical(out);
+        self.back_faces.encode_canonical(out);
+        self.turns.encode_canonical(out);
+        if let Some(day) = self.day_night {
+            out.extend_from_slice(b"day-night");
+            out.push(match day {
+                crate::designations::DayNight::Day => 1,
+                crate::designations::DayNight::Night => 2,
+                crate::designations::DayNight::Neither => 0,
+            });
+            self.previous_casts.encode_canonical(out);
+        }
+        if !self.speed_turn.is_empty() {
+            out.extend_from_slice(b"speed-turn");
+            self.speed_turn.encode_canonical(out);
+        }
+        if !self.phased_under.is_empty() {
+            out.extend_from_slice(b"phased-under");
+            self.phased_under.encode_canonical(out);
+        }
+        if !self.flips.is_empty() {
+            out.extend_from_slice(b"flips");
+            self.flips.encode_canonical(out);
+            self.flip_snapshot.encode_canonical(out);
+        }
+        if !self.equip_walkers.is_empty() {
+            out.extend_from_slice(b"EQUIP_WALKER");
+            self.equip_walkers.encode_canonical(out);
+        }
+        if !self.sneak.is_empty() {
+            out.extend_from_slice(b"sneak-target");
+            self.sneak.encode_canonical(out);
+        }
+        if self.grave_count != 0
+            || !self.prowl.is_empty()
+            || !self.freerunning.is_empty()
+            || !self.discarded.is_empty()
+            || !self.upkeep_control.is_empty()
+            || !self.suspend_haste.is_empty()
+        {
+            out.extend_from_slice(b"keyword-history");
+            self.grave_count.encode_canonical(out);
+            self.prowl.encode_canonical(out);
+            self.freerunning.encode_canonical(out);
+            self.discarded.encode_canonical(out);
+            self.upkeep_control.encode_canonical(out);
+            self.suspend_haste.encode_canonical(out);
+        }
+        if !self.companion_options.is_empty() {
+            out.extend_from_slice(b"companion-options");
+            self.companion_options.encode_canonical(out);
+        }
+        if !self.companions.is_empty() {
+            out.extend_from_slice(b"companions");
+            self.companions.encode_canonical(out);
+        }
+        self.lands.encode_canonical(out);
+        self.pools.encode_canonical(out);
+        self.used_turn.encode_canonical(out);
+        self.used_game.encode_canonical(out);
+        self.loyalty.encode_canonical(out);
+        if !self.delayed_costs.is_empty() {
+            out.extend_from_slice(b"delayed-costs");
+            for (&id, (p, trigger)) in &self.delayed_costs {
+                id.encode_canonical(out);
+                p.encode_canonical(out);
+                trigger.base.ability_id.encode_canonical(out);
+            }
+        }
+        (self.stack.len() as u64).encode_canonical(out);
+        for entry in &self.stack {
+            entry.id.encode_canonical(out);
+            if let Some(p) = self.proposals.get(&entry.id)
+                && (!p.modes.is_empty()
+                    || p.division.is_some()
+                    || p.costs != casting::CostChoice::default())
+            {
+                out.extend_from_slice(b"proposal");
+                p.modes.encode_canonical(out);
+                p.costs.x.encode_canonical(out);
+                p.costs.alternative.encode_canonical(out);
+                p.costs.harmonize.encode_canonical(out);
+                p.costs.symbol_options.encode_canonical(out);
+                p.costs.additional.encode_canonical(out);
+                (p.division.as_ref().map_or(0, Vec::len) as u64).encode_canonical(out);
+                for (target, amount) in p.division.iter().flatten() {
+                    target.encode_canonical(out);
+                    amount.encode_canonical(out);
+                }
+            }
+            entry.source.encode_canonical(out);
+            entry.controller.encode_canonical(out);
+            (entry.targets.len() as u64).encode_canonical(out);
+            for t in &entry.targets {
+                t.slot.encode_canonical(out);
+                t.target.encode_canonical(out);
+            }
+        }
+        // REQ-CORE-005. Grant order is observable when enumerating legal plays.
+        if !self.hooks.grants.is_empty() {
+            use crate::effects::ExpiryHook;
+            out.extend_from_slice(b"play-grants");
+            (self.hooks.grants.len() as u64).encode_canonical(out);
+            for (g, expiry) in &self.hooks.grants {
+                g.object.encode_canonical(out);
+                g.who.encode_canonical(out);
+                g.also_as.encode_canonical(out);
+                g.source.encode_canonical(out);
+                g.granted_by.encode_canonical(out);
+                match expiry {
+                    ExpiryHook::EndOfTurnCleanup => out.push(0),
+                    ExpiryHook::EndOfCombatPhase => out.push(1),
+                    ExpiryHook::BeginningOfStep { step, player } => {
+                        out.push(2);
+                        step.as_str().encode_canonical(out);
+                        player.encode_canonical(out);
+                    }
+                    ExpiryHook::BeginningOfNextTurnOf { player, after_turn } => {
+                        out.push(3);
+                        player.encode_canonical(out);
+                        after_turn.encode_canonical(out);
+                    }
+                    ExpiryHook::WhilePredicateHolds(pred) => {
+                        out.push(4);
+                        fineprint_dsl::canonical::to_canonical_vec(pred)
+                            .unwrap_or_else(|_| serde_json::to_vec(pred).unwrap_or_default())
+                            .encode_canonical(out);
+                    }
+                    ExpiryHook::SourceLeavesBattlefield(object) => {
+                        out.push(5);
+                        object.encode_canonical(out);
+                    }
+                    ExpiryHook::PlayerStopsControlling { player, object } => {
+                        out.push(6);
+                        player.encode_canonical(out);
+                        object.encode_canonical(out);
+                    }
+                    ExpiryHook::Never => out.push(7),
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn has_type(face: &CardFaceDSL, kind: &str) -> bool {
+    face.card_types.iter().any(|t| t == kind)
+}
+
+pub(super) fn keyword(face: &CardFaceDSL, k: &str) -> bool {
+    face.abilities
+        .iter()
+        .any(|a| matches!(a, AbilityAST::Keyword(m) if m.keyword.eq_ignore_ascii_case(k)))
+}
+
+impl World {
+    pub(super) fn face(&self, id: ObjectId) -> Option<&CardFaceDSL> {
+        let prepared = self
+            .zones
+            .object(id)
+            .is_some_and(|o| self.events.markers().is_prepare_spell(o.card));
+        self.face_at(
+            id,
+            u32::from(prepared || self.play.back_faces.contains(&id)),
+        )
+    }
+    pub(super) fn face_at(&self, id: ObjectId, index: u32) -> Option<&CardFaceDSL> {
+        let card = self
+            .zones
+            .object(id)
+            .map(|o| o.card)
+            .or_else(|| self.lki.get(id).map(|r| r.card()))?;
+        let p = self.permanents.get(id);
+        let card = p
+            .and_then(|p| p.components.first().copied())
+            .unwrap_or(card);
+        let def = self.defs.get(&card)?;
+        if self.events.markers().is_prepare_spell(card) {
+            return def.faces.get(1).filter(|face| {
+                index == 1 && face.face_kind == fineprint_dsl::card::FaceKind::PrepareSpell
+            });
+        }
+        if index == 0 && p.is_some_and(|p| p.transformed || p.melded) {
+            return def.faces.get(1).or_else(|| def.faces.first());
+        }
+        if index > 0
+            && (index != 1
+                || !matches!(
+                    def.layout,
+                    fineprint_dsl::card::LayoutBehavior::DfcModal
+                        | fineprint_dsl::card::LayoutBehavior::Room
+                        | fineprint_dsl::card::LayoutBehavior::Omen
+                        | fineprint_dsl::card::LayoutBehavior::Adventurer
+                ))
+        {
+            return None;
+        }
+        def.faces.get(index as usize)
+    }
+
+    pub(super) fn check_action(&mut self) -> Result<(), Interrupt> {
+        self.play.error.take().map_or(Ok(()), Err)
+    }
+
+    fn activations(face: &CardFaceDSL) -> Vec<ActivatedAbilityAST> {
+        let mut abilities = Vec::new();
+        for ability in &face.abilities {
+            match ability {
+                AbilityAST::Activated(a) => abilities.push(a.clone()),
+                AbilityAST::Keyword(k)
+                    if matches!(
+                        k.keyword.as_str(),
+                        "EQUIP" | "STATION" | "CREW" | "SADDLE" | "NINJUTSU"
+                    ) =>
+                {
+                    if let Ok(exp) = crate::keywords::KeywordRegistry::with_all().expand(k) {
+                        abilities.extend(exp.activated().into_iter().cloned());
+                    }
+                }
+                _ => {}
+            }
+        }
+        abilities
+    }
+
+    pub(super) fn activation(&self, object: ObjectId, id: &str) -> Option<ActivatedAbilityAST> {
+        self.active_faces(object)
+            .into_iter()
+            .flat_map(Self::activations)
+            .find(|a| a.base.ability_id == id)
+    }
+
+    // Intrinsic land abilities and fixed-output mana instructions resolve immediately.
+    pub(super) fn production(&self, object: ObjectId, id: &str) -> Option<Vec<ManaType>> {
+        let f = self.face(object)?;
+        if let Some(subtype) = id.strip_prefix("intrinsic:") {
+            if !has_type(f, "Land") || !f.subtypes.iter().any(|s| s == subtype) {
+                return None;
+            }
+            return Some(vec![match subtype {
+                "Plains" => ManaType::White,
+                "Island" => ManaType::Blue,
+                "Swamp" => ManaType::Black,
+                "Mountain" => ManaType::Red,
+                "Forest" => ManaType::Green,
+                _ => return None,
+            }]);
+        }
+        let a = self.activation(object, id)?;
+        if a.base.is_mana_ability != Some(true)
+            || a.is_loyalty == Some(true)
+            || !matches!(
+                a.cost.as_slice(),
+                [CostAST::TapSource]
+                    | [
+                        CostAST::TapSource,
+                        CostAST::Sacrifice {
+                            selector: ObjectSelectorAST::Ref(
+                                fineprint_dsl::expr::ReferenceAST::SelfRef
+                            ),
+                            count: fineprint_dsl::expr::ValueExpressionAST::Literal(1)
+                        }
+                    ]
+                    | [CostAST::Sacrifice {
+                        selector: ObjectSelectorAST::Ref(
+                            fineprint_dsl::expr::ReferenceAST::SelfRef
+                        ),
+                        count: fineprint_dsl::expr::ValueExpressionAST::Literal(1)
+                    }]
+            )
+            || a.targets.is_some()
+            || a.modes.is_some()
+        {
+            return None;
+        }
+        let mut units = Vec::new();
+        for instruction in &a.effect {
+            let fineprint_dsl::effect::Instruction::NativeEffect(n) = instruction else {
+                return None;
+            };
+            let output = n.mana_production()?;
+            if n.id == "native.mana.reveal_top" && a.effect.len() != 1 {
+                return None;
+            }
+            // This adapter only services fixed production paid to the controller.
+            // Reveal production is a potential unit until activation, never a peek.
+            if let Some(player) = n.params.get("player")
+                && player != &serde_json::json!({"ref":"CONTROLLER"})
+            {
+                return None;
+            }
+            let amount = usize::try_from(output.amount.get()).ok()?;
+            let symbols = output.symbols.symbols();
+            // Keep the expanded output bounded even for untrusted native parameters.
+            if units
+                .len()
+                .checked_add(symbols.len().checked_mul(amount)?)?
+                > 4096
+            {
+                return None;
+            }
+            for symbol in (0..amount).flat_map(|_| symbols) {
+                use fineprint_dsl::mana::ManaSymbol;
+                units.push(match symbol {
+                    ManaSymbol::Colored(c) => ManaType::from_color(*c),
+                    ManaSymbol::Colorless => ManaType::Colorless,
+                    _ => return None,
+                });
+            }
+        }
+        (!units.is_empty()).then_some(units)
+    }
+
+    pub(super) fn mana_abilities(&self, p: PlayerId) -> Vec<(ObjectId, String)> {
+        let mut out = Vec::new();
+        let ids = self.permanents.ids();
+        let layers = self.game.effects();
+        let mut evaluated = (!layers.is_empty()).then(|| {
+            let board = Board::of(self);
+            crate::layers::evaluate_listed(layers, &GameEnvironment::new(&self.game, &board), &ids)
+        });
+        for id in ids {
+            let Some(perm) = self.permanents.get(id) else {
+                continue;
+            };
+            let Some(face) = self.face(id) else { continue };
+            if perm.status().face_down || perm.status().phased_out {
+                continue;
+            }
+            if !has_type(face, "Land")
+                && !face
+                    .abilities
+                    .iter()
+                    .any(|a| matches!(a, AbilityAST::Activated(_)))
+            {
+                continue;
+            }
+            let live = evaluated
+                .as_mut()
+                .and_then(|m| m.remove(&id).or_else(|| self.combat_object(id)));
+            let controller = live
+                .as_ref()
+                .map_or_else(|| self.live_controller(id), |v| v.controller);
+            let creature = live.as_ref().map_or_else(
+                || has_type(face, "Creature"),
+                |v| v.characteristics.card_types.contains("Creature"),
+            );
+            if controller != Some(p) {
+                continue;
+            }
+            for s in &face.subtypes {
+                let name = format!("intrinsic:{s}");
+                if !perm.status().tapped
+                    && self.production(id, &name).is_some()
+                    && (!creature
+                        || self.has_live_haste(id)
+                        || perm.controlled_continuously_since_start_of(
+                            self.play.turns.get(&p).copied().unwrap_or_default(),
+                        ))
+                {
+                    out.push((id, name));
+                }
+            }
+            for a in &face.abilities {
+                let AbilityAST::Activated(a) = a else {
+                    continue;
+                };
+                let name = &a.base.ability_id;
+                if (!perm.status().tapped || !a.cost.contains(&CostAST::TapSource))
+                    && self.production(id, name).is_some()
+                    && casting::check_activation(
+                        &CastRequest {
+                            caster: p,
+                            object: id,
+                            kind: CastKind::Ability {
+                                ability_id: name.clone(),
+                            },
+                        },
+                        &self.facts(p, id, a),
+                    )
+                    .is_none()
+                {
+                    out.push((id, name.clone()));
+                }
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    pub(super) fn available_pool(&self, p: PlayerId, exclude: Option<ObjectId>) -> ManaPool {
+        let mut pool = self.mana_pool(p).clone();
+        let mut largest = BTreeMap::new();
+        for (id, a) in self.available_mana_abilities(p) {
+            if Some(id) != exclude
+                && let Some(units) = self.production(id, &a)
+            {
+                let best = largest.entry(id).or_insert_with(Vec::new);
+                if units.len() > best.len() {
+                    *best = units;
+                }
+            }
+        }
+        for (id, units) in largest {
+            for t in units {
+                pool.add(ManaUnit::new(t, id));
+            }
+        }
+        pool
+    }
+
+    pub(super) fn move_card(
+        &mut self,
+        object: ObjectId,
+        to: ZoneKind,
+        controller: Option<PlayerId>,
+        cause: ZoneChangeCause,
+    ) -> Result<ObjectId, Interrupt> {
+        let card = self
+            .zones
+            .object(object)
+            .ok_or_else(|| failure("missing card".into()))?
+            .card;
+        let to = if self.play.command.signatures.contains_key(&card) && to != ZoneKind::Stack {
+            ZoneKind::Command
+        } else {
+            to
+        };
+        self.execute_one(GameEvent::ZoneChange {
+            object,
+            request: MoveRequest {
+                controller,
+                ..MoveRequest::new(to)
+            },
+            cause,
+        })?;
+        self.zones
+            .object_of_card(card)
+            .ok_or_else(|| failure("missing destination object".into()))
+    }
+
+    pub(super) fn put_onto_battlefield(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        object: ObjectId,
+    ) -> Result<bool, Interrupt> {
+        let report = crate::effects::EffectHost::emit(
+            self,
+            choices,
+            EventBatch::from_events(vec![GameEvent::ZoneChange {
+                object,
+                request: MoveRequest {
+                    controller: Some(p),
+                    ..MoveRequest::new(ZoneKind::Battlefield)
+                },
+                cause: ZoneChangeCause::Other,
+            }]),
+        )?;
+        Ok(report
+            .executed
+            .iter()
+            .flat_map(|batch| &batch.events)
+            .any(|event| {
+                matches!(event.outcome, crate::events::Outcome::ZoneChange(m)
+                if m.old == object && m.to == ZoneId::Battlefield)
+            }))
+    }
+
+    pub(super) fn perform(
+        &mut self,
+        p: PlayerId,
+        action: &ChoiceResponse,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        self.play.costs = self.play.rules.cost_stages(p);
+        match action {
+            ChoiceResponse::PlayLand { object, face_index } => {
+                if *face_index == 1 {
+                    self.play.play_back = Some(*object);
+                }
+                // CR 116.2a, 305.2a, 614.6, 712.9. A skipped or redirected
+                // movement never puts this land onto the battlefield.
+                let entered = self.put_onto_battlefield(choices, p, *object);
+                self.play.play_back = None;
+                if entered? {
+                    *self.play.lands.entry(p).or_default() += 1;
+                }
+            }
+            ChoiceResponse::InitiateCast {
+                object,
+                face_index,
+                cast_mode,
+            } => {
+                let req = CastRequest {
+                    caster: p,
+                    object: *object,
+                    kind: CastKind::Spell {
+                        face_index: *face_index,
+                        cast_mode: cast_mode.clone(),
+                    },
+                };
+                self.cast(&req, choices)?;
+            }
+            ChoiceResponse::Activate { object, ability_id } => {
+                if self.production(*object, ability_id).is_some() {
+                    self.activate_mana_with_choices(choices, p, *object, ability_id, 0)?
+                        .map_err(|e| failure(format!("mana: {e:?}")))?;
+                } else {
+                    let req = CastRequest {
+                        caster: p,
+                        object: *object,
+                        kind: CastKind::Ability {
+                            ability_id: ability_id.clone(),
+                        },
+                    };
+                    match casting::activate(self, choices, &req)? {
+                        ActivateOutcome::Activated {
+                            stack_object,
+                            proposal,
+                            ..
+                        } => {
+                            self.finish_entry(&req, stack_object, &proposal)?;
+                        }
+                        ActivateOutcome::RolledBack(_) => self.play.reversed = true,
+                        other => return Err(failure(format!("activation: {other:?}"))),
+                    }
+                }
+            }
+            ChoiceResponse::SpecialAction { kind, object } => {
+                self.special(p, *object, kind, choices)?
+            }
+            _ => return Err(unsupported(action.wire_name())),
+        }
+        self.check_action()
+    }
+
+    // CR 723.3c: permission follows the controller at announcement.
+    fn prepared_cast_source(&self, id: ObjectId, caster: PlayerId) -> Option<ObjectId> {
+        use crate::layouts::actions::{PrepareCopyState, can_cast_prepare_copy};
+        use crate::memory::CharacteristicsProvider;
+        let copy = self.zones.object(id)?;
+        let source = self.events.markers().prepared_source(copy.card, id)?;
+        let permanent = self.permanents.get(source)?;
+        let board = Board::of(self);
+        let env = GameEnvironment::new(&self.game, &board);
+        let provider = LayeredProvider::new(self.game.effects(), &env);
+        let state = PrepareCopyState {
+            source,
+            source_on_battlefield: !permanent.status().phased_out,
+            source_prepared: permanent
+                .designations()
+                .contains_key(crate::layouts::PREPARED_DESIGNATION),
+            source_controller: provider
+                .controller(source)
+                .unwrap_or_else(|| permanent.controller()),
+            copy_zone: copy.zone.kind(),
+        };
+        can_cast_prepare_copy(&state, caster).ok()?;
+        Some(source)
+    }
+
+    // CR 601.3b-d. An independent timing permission suffices even for
+    // a card with an optional additional cost that would also grant flash.
+    pub(super) fn timing_permission(&self, p: PlayerId, object: ObjectId) -> bool {
+        self.zones.object(object).is_some_and(|record| {
+            crate::actions::cast_timing_allows(
+                self,
+                p,
+                super::environment::zone(record.zone.kind()),
+                object,
+            )
+        })
+    }
+
+    // CR 305.1, 601.3. Materialize candidates in public zones only when
+    // there is a matching grant. A face-down exile card stays private.
+    fn granted_cards(&self, p: PlayerId, kind: RuleKind, action: &str) -> Vec<(ObjectId, Zone)> {
+        let rules = &self.play.rules;
+        if !rules.applying(kind, p).any(|e| e.action() == Some(action)) {
+            return vec![];
+        }
+        [ZoneId::Graveyard(p), ZoneId::Exile]
+            .into_iter()
+            .flat_map(|zone| self.zones.contents(zone))
+            .filter_map(|id| {
+                let record = self.zones.object(id)?;
+                if record.owner != p || record.face_down {
+                    return None;
+                }
+                let zone = super::environment::zone(record.zone.kind());
+                crate::actions::scoped_permission(rules, p, kind, action, zone, id)
+                    .map(|_| (id, zone))
+            })
+            .collect()
+    }
+
+    // CR 734.1. Searching creates a private casting window, with the normal
+    // proposal and nested payment transactions. Passing resumes selection.
+    pub(super) fn during_search(
+        &mut self,
+        p: PlayerId,
+        ctx: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        use crate::choice::*;
+        for _ in 0..256 {
+            self.play.rules = self.live_rules()?;
+            let actions: Vec<_> = self
+                .library(p)
+                .into_iter()
+                .filter(|&id| {
+                    crate::actions::cast_prohibition(&self.play.rules, p, Zone::Library, id)
+                        .is_none()
+                        && self.cost_rules(id, 0).iter().any(|r| {
+                            r.kind == fineprint_dsl::ability::RuleKind::CastPermission
+                                && r.params.get("duringSearch").is_some_and(|v| v == true)
+                                && r.params
+                                    .get("from")
+                                    .and_then(|v| v.as_array())
+                                    .is_some_and(|a| a.iter().any(|z| z == "LIBRARY"))
+                        })
+                        && self
+                            .face(id)
+                            .is_some_and(|f| !has_type(f, "Land") && self.spell_supported(p, id, f))
+                })
+                .map(|object| ChoiceResponse::InitiateCast {
+                    object,
+                    face_index: 0,
+                    cast_mode: "SEARCH".into(),
+                })
+                .collect();
+            if actions.is_empty() {
+                return Ok(());
+            }
+            let request = PendingChoiceRequest {
+                request_id: ctx.next_request_id(),
+                chooser: p,
+                choice_type: ChoiceType::PriorityAction,
+                reason: ChoiceReason {
+                    cr: "CR 734.1".into(),
+                    source: None,
+                },
+                min: 1,
+                max: 1,
+                hidden: true,
+                reveal_to: vec![],
+                default_on_timeout: ChoiceResponse::PassPriority,
+                options: ChoiceOptions::Validator(ValidatorContract {
+                    min: 1,
+                    max: 1,
+                    rule: ValidatorRule::Payload,
+                }),
+                payload: ChoicePayload::PriorityAction {
+                    actions,
+                    can_pass: true,
+                    can_propose_shortcut: false,
+                },
+            };
+            let response = ctx.ask(request.clone())?;
+            request.validate(&response).map_err(failure)?;
+            if response == ChoiceResponse::PassPriority {
+                return Ok(());
+            }
+            self.perform(p, &response, ctx)?;
+            self.play.reversed = false;
+        }
+        Err(failure("search decision limit reached".into()))
+    }
+
+    // CR 601.2f. Choose a permutation of the reductions before minimums apply.
+    pub(super) fn choose_reduction_order(
+        ctx: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        id: ObjectId,
+        order: Vec<casting::ReductionStep>,
+    ) -> Result<Vec<casting::ReductionStep>, Interrupt> {
+        use crate::choice::*;
+        if order.len() < 2 {
+            return Ok(order);
+        }
+        let n = order.len() as u64;
+        let request = PendingChoiceRequest {
+            request_id: ctx.next_request_id(),
+            chooser: p,
+            choice_type: ChoiceType::ChooseModes,
+            reason: ChoiceReason {
+                cr: "CR 601.2f".into(),
+                source: Some(id),
+            },
+            min: n,
+            max: n,
+            hidden: false,
+            reveal_to: vec![],
+            default_on_timeout: ChoiceResponse::SelectModes {
+                modes: (0..order.len() as u32).collect(),
+            },
+            options: ChoiceOptions::Validator(ValidatorContract {
+                min: n,
+                max: n,
+                rule: ValidatorRule::Payload,
+            }),
+            payload: ChoicePayload::ChooseModes {
+                labels: order
+                    .iter()
+                    .map(|r| format!("Reduction {:?}", r.id))
+                    .collect(),
+                repeats_allowed: false,
+                mode_costs: vec![],
+            },
+        };
+        let answer = ctx.ask(request.clone())?;
+        request.validate(&answer).map_err(failure)?;
+        let ChoiceResponse::SelectModes { modes } = answer else {
+            return Err(failure("expected reduction order".into()));
+        };
+        Ok(modes
+            .into_iter()
+            .map(|i| order[i as usize].clone())
+            .collect())
+    }
+    pub(super) fn cast(
+        &mut self,
+        req: &CastRequest,
+        ctx: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        self.cast_with_timing(req, ctx, false)
+    }
+
+    pub(super) fn cast_with_timing(
+        &mut self,
+        req: &CastRequest,
+        ctx: &mut ChoiceContext<'_>,
+        during_resolution: bool,
+    ) -> Result<(), Interrupt> {
+        let prepared = self.prepared_cast_source(req.object, req.caster);
+        let mut txn = Transactions::new(self.clone());
+        let cp = txn.checkpoint();
+        let AnnounceOutcome::Announced {
+            stack_object,
+            proposal,
+        } = casting::announce_with_entwine(txn.state_mut(), ctx, req, self.entwine_cost(req))?
+        else {
+            return Err(failure("illegal proposal".into()));
+        };
+        txn.state_mut().check_action()?;
+        if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="SNEAK") {
+            txn.state_mut().play.sneak.insert(stack_object, None);
+        }
+        let spec = txn.state().keyword_cost_spec(req);
+        let (alternative, additional) = txn.state().chosen_costs(req, &proposal);
+        if (!spec.alternative_costs.is_empty() && alternative.is_none())
+            || crate::keywords::check_cost_choice(
+                &alternative.as_deref().into_iter().collect::<Vec<_>>(),
+                &additional,
+            )
+            .is_err()
+        {
+            return Err(failure("invalid keyword cost choice".into()));
+        }
+        // CR 702.48a, 608.2g. Require offering only if it supplied timing.
+        if !during_resolution
+            && let CastKind::Spell {
+                cast_mode,
+                face_index,
+            } = &req.kind
+            && cast_mode == "NORMAL"
+            && self.face_at(req.object, *face_index).is_some_and(|face| {
+                keyword(face, "OFFERING") && !has_type(face, "Instant") && !keyword(face, "Flash")
+            })
+            && !self.timing(req.caster).sorcery_timing()
+            && !self.timing_permission(req.caster, req.object)
+            && !additional
+                .iter()
+                .any(|payment| payment.keyword == "OFFERING")
+        {
+            return Err(failure("instant timing requires offering".into()));
+        }
+        if additional.iter().any(|payment| payment.keyword == "GIFT") {
+            use crate::choice::*;
+            let players: Vec<_> = crate::interp::InterpEnv::players(txn.state())
+                .into_iter()
+                .filter(|&p| crate::casting::CastState::are_opponents(txn.state(), req.caster, p))
+                .collect();
+            let Some(&player) = players.first() else {
+                return Err(failure("gift has no opponent".into()));
+            };
+            let request = PendingChoiceRequest {
+                request_id: ctx.next_request_id(),
+                chooser: req.caster,
+                choice_type: ChoiceType::ChoosePlayer,
+                reason: ChoiceReason {
+                    cr: "CR 702.174a".into(),
+                    source: Some(stack_object),
+                },
+                min: 1,
+                max: 1,
+                hidden: false,
+                reveal_to: vec![],
+                default_on_timeout: ChoiceResponse::SubmitPlayer { player },
+                options: ChoiceOptions::Validator(ValidatorContract {
+                    min: 1,
+                    max: 1,
+                    rule: ValidatorRule::Payload,
+                }),
+                payload: ChoicePayload::ChoosePlayer { players },
+            };
+            let answer = ctx.ask(request.clone())?;
+            request.validate(&answer).map_err(failure)?;
+            let ChoiceResponse::SubmitPlayer { player } = answer else {
+                return Err(failure("expected gift recipient".into()));
+            };
+            txn.state_mut()
+                .memories
+                .get_mut_or_default(stack_object)
+                .set_choice("gift", crate::memory::ChoiceValue::Player(player));
+        }
+        txn.state_mut().play.costs = txn.state().spell_stages(req, stack_object);
+        let live = txn.state();
+        let basis = live.cost_basis(req, stack_object, &proposal);
+        let order = live.choose_reductions(ctx, req, stack_object, &proposal)?;
+        let extra = live.additional_cost_bases(req, stack_object, &proposal);
+        let cost = casting::determine_total_cost(&basis, &extra, live.cost_stages(), &order)
+            .map_err(|e| failure(format!("cost: {e:?}")))?;
+        let history = live.base_history(req, stack_object, &proposal);
+        let rules = live.additional_rules(req);
+        let teamwork: Vec<_> = proposal
+            .costs
+            .additional
+            .iter()
+            .filter_map(|&i| {
+                let rule = super::payments::additional_at(&rules, i as usize)?;
+                rule.params.get("minTotalPower")?.as_i64()
+            })
+            .collect();
+        // CR 702.180b. The tap is part of this transaction, so cancellation restores it.
+        if let Some(id) = proposal.costs.harmonize {
+            let power = crate::interp::InterpEnv::object(live, id)
+                .and_then(|o| o.power)
+                .unwrap_or(0);
+            txn.state_mut()
+                .memories
+                .get_mut_or_default(stack_object)
+                .set_choice(
+                    "harmonize.tappedPower",
+                    crate::memory::ChoiceValue::Number(power),
+                );
+            txn.state_mut().execute_one(GameEvent::Tap { object: id })?;
+        }
+        for power in teamwork {
+            txn.state_mut()
+                .pay_teamwork(ctx, req.caster, stack_object, power)?;
+        }
+        if cost.phyrexian_life() > 0 {
+            txn.state_mut()
+                .memories
+                .get_mut_or_default(stack_object)
+                .set_choice(
+                    "phyrexianLifePaid",
+                    crate::memory::ChoiceValue::Number((cost.phyrexian_life() / 2) as i64),
+                );
+        }
+        let result =
+            casting::pay_total_cost(&mut txn, cp, ctx, req.caster, stack_object, &cost, history)?;
+        txn.state_mut()
+            .play
+            .announced_sacrifices
+            .remove(&stack_object);
+        *self = txn
+            .into_state()
+            .map_err(|e| failure(format!("transaction: {e:?}")))?;
+        if matches!(result, PayOutcome::Committed { .. }) {
+            self.finish_entry(req, stack_object, &proposal)?;
+            if let Some(source) = prepared
+                && self.permanents.get(source).is_some()
+            {
+                self.permanents
+                    .clear_designation(source, crate::layouts::PREPARED_DESIGNATION)
+                    .map_err(|e| failure(e.to_string()))?;
+            }
+        } else {
+            self.play.reversed = true;
+        }
+        Ok(())
+    }
+}
+
+impl ActionHost for World {
+    fn rule_set(&self) -> &RuleSet {
+        &self.play.rules
+    }
+    fn timing(&self, player: PlayerId) -> TimingContext {
+        TimingContext {
+            player,
+            active_player: self.game.turn().active_player().map(|active| {
+                if crate::format::thg::allied(&self.game, active, player) {
+                    player
+                } else {
+                    active
+                }
+            }),
+            phase: self.events.phase(),
+            step: self.events.step(),
+            stack_empty: self.stack_is_empty(),
+        }
+    }
+    fn lands_played_this_turn(&self, p: PlayerId) -> i64 {
+        self.play.lands.get(&p).copied().unwrap_or_default()
+    }
+    fn land_candidates(&self, p: PlayerId) -> Vec<LandCandidate> {
+        let hand = self
+            .zones
+            .contents(ZoneId::Hand(p))
+            .into_iter()
+            .map(|id| (id, Zone::Hand, None));
+        let grants = self.play.hooks.grants.iter().filter_map(|(grant, _)| {
+            let zone = self.zones.object(grant.object)?.zone;
+            (grant.who == p && zone != ZoneId::Hand(p)).then(|| {
+                (
+                    grant.object,
+                    super::environment::zone(zone.kind()),
+                    Some("PLAY_PERMISSION".to_owned()),
+                )
+            })
+        });
+        let mut out = vec![];
+        let discarded = self
+            .play
+            .discarded
+            .iter()
+            .copied()
+            .filter(|&object| {
+                self.zones
+                    .object(object)
+                    .is_some_and(|o| o.zone == ZoneId::Graveyard(p))
+                    && self.cost_rules(object, 0).iter().any(|r| {
+                        r.kind == fineprint_dsl::ability::RuleKind::PlayPermission
+                            && r.params.get("keyword").is_some_and(|k| k == "MAYHEM")
+                    })
+            })
+            .map(|object| (object, Zone::Graveyard, Some("MAYHEM".to_owned())));
+        let static_grants = self
+            .granted_cards(
+                p,
+                RuleKind::PlayPermission,
+                crate::actions::ACTION_PLAY_LAND,
+            )
+            .into_iter()
+            .map(|(id, zone)| (id, zone, None));
+        for (object, zone, permission) in hand.chain(grants).chain(discarded).chain(static_grants) {
+            for face_index in 0..=1 {
+                if self
+                    .face_at(object, face_index)
+                    .is_some_and(|f| has_type(f, "Land"))
+                {
+                    out.push(LandCandidate {
+                        object,
+                        zone,
+                        face_index,
+                        own_permission: permission.clone(),
+                    });
+                }
+            }
+        }
+        out
+    }
+    fn cast_candidates(&self, p: PlayerId) -> Vec<CastCandidate> {
+        let mut origins: Vec<_> = self
+            .zones
+            .contents(ZoneId::Hand(p))
+            .into_iter()
+            .map(|o| (o, Zone::Hand, "NORMAL", None))
+            .collect();
+        let registry = crate::keywords::KeywordRegistry::with_all();
+        for id in self.zones.contents(ZoneId::Command) {
+            if self.can_cast_command(id, p) {
+                origins.push((id, Zone::Command, "NORMAL", Some("COMMAND".into())))
+            }
+        }
+        // CR 601.2b, 702.180a. An alternative with a zone restriction grants
+        // permission only from that zone.
+        for object in self.zones.contents(ZoneId::Hand(p)) {
+            for rule in self.cost_rules(object, 0) {
+                if rule.kind == fineprint_dsl::ability::RuleKind::AltCostGrant
+                    && rule.params.get("from").is_none_or(|v| {
+                        v.as_array()
+                            .is_some_and(|zs| zs.iter().any(|z| z == "HAND"))
+                    })
+                    && let Some(keyword_id) = rule.params.get("keyword").and_then(|v| v.as_str())
+                    && (keyword_id == "MORPH"
+                        || crate::keywords::cost_kind(keyword_id)
+                            == Some(crate::keywords::CostKind::Alternative))
+                    && let Some(mode) = registry.get(keyword_id).map(|m| m.id)
+                {
+                    origins.push((object, Zone::Hand, mode, None));
+                }
+            }
+        }
+        for object in self.zones.contents(ZoneId::Graveyard(p)) {
+            for rule in self.cost_rules(object, 0) {
+                if rule.kind == fineprint_dsl::ability::RuleKind::PlayPermission
+                    && rule.params.get("keyword").is_some_and(|k| k == "MAYHEM")
+                {
+                    origins.push((object, Zone::Graveyard, "NORMAL", Some("MAYHEM".into())));
+                }
+                if rule.kind == fineprint_dsl::ability::RuleKind::CastPermission
+                    && rule
+                        .params
+                        .get("keyword")
+                        .is_some_and(|v| v == "JUMP_START")
+                    && self
+                        .face(object)
+                        .is_some_and(|f| has_type(f, "Instant") || has_type(f, "Sorcery"))
+                    && !self.zones.is_empty(ZoneId::Hand(p))
+                {
+                    origins.push((
+                        object,
+                        Zone::Graveyard,
+                        "JUMP_START",
+                        Some("JUMP_START".into()),
+                    ));
+                }
+                if rule.kind == fineprint_dsl::ability::RuleKind::AltCostGrant
+                    && rule
+                        .params
+                        .get("from")
+                        .and_then(|v| v.as_array())
+                        .is_some_and(|a| a.iter().any(|z| z == "GRAVEYARD"))
+                    && let Some(name) = rule.params.get("keyword").and_then(|v| v.as_str())
+                    && crate::keywords::cost_kind(name)
+                        == Some(crate::keywords::CostKind::Alternative)
+                    && let Some(mode) = registry.get(name).map(|m| m.id)
+                {
+                    origins.push((object, Zone::Graveyard, mode, Some(mode.into())));
+                }
+            }
+        }
+        for object in self.zones.contents(ZoneId::Exile) {
+            if self.prepared_cast_source(object, p).is_some() {
+                origins.push((object, Zone::Exile, "NORMAL", Some("PREPARED".into())));
+            }
+        }
+        for (&object, (player, turn, kind)) in &self.play.exiled {
+            if kind == "ADVENTURE" {
+                if *player == p
+                    && self
+                        .zones
+                        .object(object)
+                        .is_some_and(|o| o.zone == ZoneId::Exile)
+                {
+                    origins.push((object, Zone::Exile, "NORMAL", Some(kind.clone())));
+                }
+                continue;
+            }
+            if *player == p
+                && (kind == "AIRBEND" || self.game.turn().turn_number() > *turn)
+                && self
+                    .zones
+                    .object(object)
+                    .is_some_and(|o| o.zone == ZoneId::Exile)
+            {
+                origins.push((object, Zone::Exile, kind.as_str(), Some(kind.clone())));
+            }
+        }
+        for (grant, _) in &self.play.hooks.grants {
+            if grant.who == p
+                && let Some(o) = self.zones.object(grant.object)
+            {
+                origins.push((
+                    grant.object,
+                    super::environment::zone(o.zone.kind()),
+                    "NORMAL",
+                    Some("PLAY_PERMISSION".into()),
+                ));
+            }
+        }
+        origins.extend(
+            self.granted_cards(p, RuleKind::CastPermission, crate::actions::ACTION_CAST)
+                .into_iter()
+                .map(|(object, zone)| (object, zone, "NORMAL", None)),
+        );
+        // Alternate costs are chosen by index during announcement. Repeated
+        // instances share one cast action for each mode.
+        let mut seen = std::collections::BTreeSet::new();
+        origins
+            .into_iter()
+            .filter(|(object, _, mode, _)| seen.insert((*object, *mode)))
+            .flat_map(|(object, zone, mode, permission)| {
+                (0..=1).map(move |index| (object, zone, mode, permission.clone(), index))
+            })
+            .filter_map(|(object, zone, mode, own_permission, face_index)| {
+                if face_index != 0 && own_permission.as_deref() == Some("ADVENTURE") {
+                    return None;
+                }
+                let f = self.face_at(object, face_index)?;
+                if f.abilities.iter().any(
+                    |a| matches!(a,AbilityAST::Activated(a) if super::unset::augment(&a.effect)),
+                ) {
+                    return None;
+                }
+                if f.face_kind == fineprint_dsl::card::FaceKind::PrepareSpell
+                    && own_permission.as_deref() != Some("PREPARED")
+                {
+                    return None;
+                }
+                if mode == "SNEAK"
+                    && (self.events.step() != Some(Step::DeclareBlockers)
+                        || self.game.turn().active_player() != Some(p)
+                        || !self.permanents.ids().into_iter().any(|id| {
+                            self.live_controller(id) == Some(p) && self.sneak_target(id).is_some()
+                        }))
+                {
+                    return None;
+                }
+                if mode == "BEAM_ME_UP" && !has_type(f, "Instant") && !has_type(f, "Sorcery") {
+                    return None;
+                }
+                let face_down = matches!(mode, "MORPH" | "DISGUISE");
+                if (face_down && face_index != 0) || (!face_down && has_type(f, "Land")) {
+                    return None;
+                }
+                let req = CastRequest {
+                    caster: p,
+                    object,
+                    kind: CastKind::Spell {
+                        face_index,
+                        cast_mode: mode.into(),
+                    },
+                };
+                let supported = match mode {
+                    "OVERLOAD" | "BESTOW" | "MUTATE" | "MORPH" | "DISGUISE" => {
+                        self.can_announce(&req)
+                    }
+                    _ => self.spell_supported(p, object, f),
+                };
+                if !supported {
+                    return None;
+                }
+                if !self.affordable(&req) {
+                    return None;
+                }
+                Some(CastCandidate {
+                    object,
+                    face_index,
+                    zone,
+                    cast_mode: mode.into(),
+                    is_land: false,
+                    instant_timing: !face_down
+                        && mode != "PLOT"
+                        && (mode == "SNEAK"
+                            || (mode == "NORMAL"
+                                && keyword(f, "OFFERING")
+                                && self.has_offering(&req))
+                            || has_type(f, "Instant")
+                            || keyword(f, "Flash")),
+                    own_permission,
+                })
+            })
+            .collect()
+    }
+    fn ability_candidates(&self, p: PlayerId) -> Vec<AbilityCandidate> {
+        let mut out = vec![];
+        for (object, ability_id) in self.mana_abilities(p) {
+            out.push(AbilityCandidate {
+                object,
+                requires_tap_symbol: self
+                    .activation(object, &ability_id)
+                    .is_none_or(|a| a.cost.contains(&CostAST::TapSource)),
+                ability_id,
+                zone: Zone::Battlefield,
+                timing: None,
+                limits: None,
+                uses_this_turn: 0,
+                uses_this_game: 0,
+                is_mana_ability: true,
+                summoning_sick: false,
+                only_if_met: true,
+            });
+        }
+        for object in self
+            .permanents
+            .ids()
+            .into_iter()
+            .chain(self.zones.contents(ZoneId::Command))
+            .chain(self.zones.contents(ZoneId::Hand(p)))
+            .chain(self.zones.contents(ZoneId::Graveyard(p)))
+            .chain(self.zones.contents(ZoneId::Exile))
+        {
+            // CR 113.6b, 113.6p, 602.2. Outside the battlefield an explicit
+            // zone is required except for the variant command-zone objects.
+            let perm = self.permanents.get(object);
+            let (zone, default_active) = if let Some(perm) = perm {
+                if self.live_controller(object) != Some(p) || perm.status().face_down {
+                    continue;
+                }
+                (Zone::Battlefield, true)
+            } else {
+                let Some(record) = self.zones.object(object) else {
+                    continue;
+                };
+                // CR 901.6, 902.6, 905.5. An active plane can belong to a
+                // different player than the one whose turn it is.
+                let controller = self
+                    .play
+                    .variants
+                    .planar()
+                    .filter(|&(plane, _)| plane == object)
+                    .map_or(record.owner, |(_, seat)| seat);
+                if controller != p || record.face_down {
+                    continue;
+                }
+                let zone = super::environment::zone(record.zone.kind());
+                let variant = zone == Zone::Command
+                    && self.defs.get(&record.card).is_some_and(|d| {
+                        matches!(
+                            d.layout,
+                            fineprint_dsl::card::LayoutBehavior::Vanguard
+                                | fineprint_dsl::card::LayoutBehavior::Conspiracy
+                                | fineprint_dsl::card::LayoutBehavior::Planar
+                                | fineprint_dsl::card::LayoutBehavior::Scheme
+                        )
+                    });
+                (zone, variant)
+            };
+            for a in self
+                .active_faces(object)
+                .into_iter()
+                .flat_map(Self::activations)
+            {
+                if super::unset::augment(&a.effect) {
+                    if zone != Zone::Hand
+                        || !crate::format::ext_unset::enabled(&self.format)
+                        || !a.targets.as_deref().is_some_and(|s| {
+                            s.len() == 1 && s[0].slot == 0 && s[0].min == 1 && s[0].max == 1
+                        })
+                    {
+                        continue;
+                    }
+                } else if !default_active && a.base.functions_in.is_none() {
+                    continue;
+                }
+                let facts = self.facts(p, object, &a);
+                let req = CastRequest {
+                    caster: p,
+                    object,
+                    kind: CastKind::Ability {
+                        ability_id: a.base.ability_id.clone(),
+                    },
+                };
+                if a.base.is_mana_ability == Some(true)
+                    || casting::check_activation(&req, &facts).is_some()
+                    || !self.ability_supported(&req, &a)
+                {
+                    continue;
+                }
+                let tap = a.cost.contains(&CostAST::TapSource);
+                if tap && perm.is_none_or(|perm| perm.status().tapped)
+                    || a.cost.contains(&CostAST::UntapSource)
+                        && perm.is_none_or(|perm| !perm.status().tapped)
+                {
+                    continue;
+                }
+                if !self.affordable(&req) {
+                    continue;
+                }
+                out.push(AbilityCandidate {
+                    object,
+                    ability_id: a.base.ability_id.clone(),
+                    zone,
+                    timing: facts.timing,
+                    limits: facts.limits,
+                    uses_this_turn: facts.uses_this_turn,
+                    uses_this_game: facts.uses_this_game,
+                    is_mana_ability: false,
+                    requires_tap_symbol: facts.requires_tap_symbol,
+                    summoning_sick: false,
+                    only_if_met: true,
+                });
+            }
+        }
+        out
+    }
+    fn turn_face_up_candidates(&self, player: PlayerId) -> Vec<TurnFaceUpCandidate> {
+        use crate::effects::StateHost;
+        self.permanents
+            .ids()
+            .into_iter()
+            .filter_map(|object| {
+                let p = self.permanents.get(object)?;
+                if self.live_controller(object) != Some(player) || !p.status().face_down {
+                    return None;
+                }
+                let origin = self
+                    .payable_routes(player, object, "TURN_FACE_UP")
+                    .first()?
+                    .origin();
+                Some(TurnFaceUpCandidate {
+                    object,
+                    on_battlefield: true,
+                    merged_instant_or_sorcery: self.face_down_is_instant_or_sorcery(object),
+                    origin,
+                })
+            })
+            .collect()
+    }
+    fn special_candidates(&self, p: PlayerId) -> Vec<SpecialCandidate> {
+        self.specials(p)
+    }
+}
+
+impl World {
+    // Alternative-cost actions take no stack slot.
+    pub(super) fn special_cost(&self, id: ObjectId, action_kind: &str) -> Option<ManaCostDSL> {
+        if let Some(half) = crate::layouts::actions::parse_unlock_kind(action_kind) {
+            let def = self.defs.get(&self.zones.object(id)?.card)?;
+            return crate::layouts::actions::unlock_cost(def, half)
+                .ok()
+                .flatten();
+        }
+        if action_kind == "TURN_FACE_UP" {
+            let face = self.face(id)?;
+            return has_type(face, "Creature")
+                .then(|| face.mana_cost.clone())
+                .flatten();
+        }
+        let a = self.face(id)?.abilities.iter().find_map(|a| match a {
+            AbilityAST::Keyword(k) if k.keyword.eq_ignore_ascii_case(action_kind) => Some(k),
+            _ => None,
+        })?;
+        let v = a.params.as_ref()?.get("cost")?;
+        if let Some(s) = v.as_str() {
+            return ManaCostDSL::parse(s).ok();
+        }
+        let nodes: Vec<CostAST> = serde_json::from_value(v.clone()).ok()?;
+        match nodes.as_slice() {
+            [CostAST::PayMana { mana }] => Some(mana.clone()),
+            _ => None,
+        }
+    }
+    fn specials(&self, p: PlayerId) -> Vec<SpecialCandidate> {
+        let mut out = vec![];
+        if let Some(&(object, _)) = self.play.companions.get(&p)
+            && !self.payable_routes(p, object, "COMPANION").is_empty()
+        {
+            out.push(SpecialCandidate {
+                kind: "COMPANION".into(),
+                object,
+                could_begin_to_cast: false,
+                available: true,
+            });
+        }
+        if let Some(object) = self.play.variants.plane
+            && !self.payable_routes(p, object, "ROLL_PLANAR_DIE").is_empty()
+        {
+            out.push(SpecialCandidate {
+                kind: "ROLL_PLANAR_DIE".into(),
+                object,
+                could_begin_to_cast: false,
+                available: true,
+            });
+        }
+        for object in self.zones.contents(ZoneId::Command) {
+            if self.agenda(object, p) {
+                out.push(SpecialCandidate {
+                    kind: "TURN_CONSPIRACY_FACE_UP".into(),
+                    object,
+                    could_begin_to_cast: false,
+                    available: true,
+                });
+            }
+        }
+        for object in self.zones.contents(ZoneId::Hand(p)) {
+            for kind in ["FORETELL", "PLOT", "SUSPEND"] {
+                if !self.payable_routes(p, object, kind).is_empty() {
+                    out.push(SpecialCandidate {
+                        kind: kind.into(),
+                        object,
+                        could_begin_to_cast: kind == "SUSPEND",
+                        available: true,
+                    });
+                }
+            }
+        }
+        for object in self.permanents.ids() {
+            use crate::objects::SplitHalf;
+            for half in [SplitHalf::Left, SplitHalf::Right] {
+                let kind = crate::layouts::actions::unlock_kind(half);
+                if self.may_unlock(object, p, half)
+                    && !self.payable_routes(p, object, kind).is_empty()
+                {
+                    out.push(SpecialCandidate {
+                        kind: kind.into(),
+                        object,
+                        could_begin_to_cast: false,
+                        available: true,
+                    });
+                }
+            }
+        }
+        out
+    }
+    fn special(
+        &mut self,
+        p: PlayerId,
+        id: ObjectId,
+        action_kind: &str,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        if action_kind == "TURN_CONSPIRACY_FACE_UP" {
+            return self.turn_agenda(id, p);
+        }
+        let Some(route) = self.pay_special(p, id, action_kind, choices)? else {
+            return Ok(());
+        };
+        if action_kind == "COMPANION" {
+            return self.take_companion(p, id);
+        }
+        if action_kind == "ROLL_PLANAR_DIE" {
+            return self.roll_planar(p, id);
+        }
+        if action_kind == "TURN_FACE_UP" {
+            self.execute_one(GameEvent::TurnFaceUp { object: id })?;
+            if route.mega {
+                self.execute_one(GameEvent::AddCounters {
+                    target: crate::events::CounterTarget::Object(id),
+                    kind: "+1/+1".into(),
+                    amount: 1,
+                })?;
+            }
+            return Ok(());
+        }
+        if let Some(half) = crate::layouts::actions::parse_unlock_kind(action_kind) {
+            return self.unlock_door(id, half);
+        }
+        let card = self
+            .zones
+            .object(id)
+            .ok_or_else(|| failure("missing special action object".into()))?
+            .card;
+        crate::effects::EffectHost::emit(
+            self,
+            choices,
+            EventBatch::from_events(vec![GameEvent::ZoneChange {
+                object: id,
+                request: MoveRequest {
+                    face_down: action_kind == "FORETELL",
+                    ..MoveRequest::new(ZoneKind::Exile)
+                },
+                cause: ZoneChangeCause::Exile,
+            }]),
+        )?;
+        // A redirected move confers no permission to play the card from exile.
+        let Some(new) = self.zones.object_of_card(card).filter(|&o| {
+            self.zones
+                .object(o)
+                .is_some_and(|r| r.zone == ZoneId::Exile)
+        }) else {
+            return Ok(());
+        };
+        if let Some(amount) = route.counters {
+            self.execute_one(GameEvent::AddCounters {
+                target: crate::events::CounterTarget::Object(new),
+                kind: "time".into(),
+                amount,
+            })?;
+            return Ok(());
+        }
+        if action_kind == "FORETELL" {
+            self.play
+                .knowledge
+                .grant_look(&self.zones, new, p)
+                .map_err(|e| failure(format!("{e:?}")))?;
+        }
+        self.play.exiled.insert(
+            new,
+            (p, self.game.turn().turn_number(), action_kind.to_owned()),
+        );
+        Ok(())
+    }
+    pub(super) fn alternative_cost(
+        &self,
+        object: ObjectId,
+        mode: &str,
+        face_index: u32,
+    ) -> Option<ManaCostDSL> {
+        match mode {
+            "PLOT" => ManaCostDSL::parse("{0}").ok(),
+            "AIRBEND" => ManaCostDSL::parse("{2}").ok(),
+            "WARPED" => self.face_at(object, face_index)?.mana_cost.clone(),
+            name if crate::keywords::cost_kind(name).is_some() => self.special_cost(object, mode),
+            _ => self.face_at(object, face_index)?.mana_cost.clone(),
+        }
+    }
+    pub(super) fn pregame(&self, p: PlayerId) -> Vec<ObjectId> {
+        self.zones
+            .contents(ZoneId::Hand(p))
+            .into_iter()
+            .filter(|id| {
+                self.face(*id).is_some_and(|f| {
+                    keyword(f, "BEGIN_ON_BATTLEFIELD") || keyword(f, "REVEAL_FROM_OPENING_HAND")
+                })
+            })
+            .collect()
+    }
+    pub(super) fn pregame_action(
+        &mut self,
+        p: PlayerId,
+        cards: &[ObjectId],
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        for &object in cards {
+            if !self.pregame(p).contains(&object) {
+                return Err(unsupported("ineligible pregame action"));
+            }
+            if self
+                .face(object)
+                .is_some_and(|f| keyword(f, "BEGIN_ON_BATTLEFIELD"))
+            {
+                self.put_onto_battlefield(choices, p, object)?;
+            } else {
+                self.play
+                    .knowledge
+                    .reveal_to_all(&self.zones, object)
+                    .map_err(|e| failure(format!("{e:?}")))?;
+                self.publish(Domain::CardRevealed { object });
+            }
+        }
+        Ok(())
+    }
+}

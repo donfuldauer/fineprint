@@ -23,7 +23,8 @@
 //!    in progress, accepted by the host; tried in the listed order, CR 605.3c) is followed by a
 //!    new request; its payment methods and its auto-pay flag are discarded. The window ends with
 //!    the first answer that is auto-pay, lists no ability, or lists abilities none of which was
-//!    activated; that answer's payment methods are used. At most 256 requests are asked: the
+//!    activated; that answer's payment methods are used. For a selectable output, a numeric
+//!    choice precedes that activation (CR-026). At most 256 payment rounds are asked: the
 //!    256th lists no ability, so it ends the window. `CANCEL_AND_ROLLBACK` reverses the cast
 //!    (CR 734.1): in the first request it is an exact rollback; in a later request (contract
 //!    CR-017) the abilities listed by the earlier answers are first activated for real, as when
@@ -106,11 +107,13 @@ use fineprint_dsl::ability::CostAST;
 
 use super::cost::{LockedCost, ManaComponent, ManaPart};
 use crate::choice::{
-    ChoiceContext, ChoiceError, ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceResponse,
-    ChoiceType, Interrupt, PendingChoiceRequest, ValidatorContract, ValidatorRule,
+    AllowedValues, ChoiceContext, ChoiceError, ChoiceOptions, ChoicePayload, ChoiceReason,
+    ChoiceResponse, ChoiceType, ChoiceValue, Interrupt, PendingChoiceRequest, ValidatorContract,
+    ValidatorRule,
 };
 use crate::mana::{
-    ManaPool, ManaRider, ManaUnit, PaymentMethodOffer, SpendPurpose, plan_payment, spend,
+    ManaPool, ManaRider, ManaSource, ManaUnit, PaymentMethodOffer, SpendPurpose, output_max,
+    plan_payment, spend,
 };
 use crate::memory::SpellHistory;
 use crate::txn::{Transactions, TxnError, TxnId};
@@ -173,6 +176,52 @@ pub trait PayState: crate::txn::Transactional {
         ability_id: &str,
     ) -> Result<ManaActivation, PayError>;
 
+    /// Preview entries in stable rank order for [`crate::mana::preview_auto_tap_on`]
+    /// (CR-026). The default previews only the current pool.
+    fn mana_sources(&self, _player: PlayerId) -> Vec<ManaSource> {
+        Vec::new()
+    }
+
+    /// Number of selectable outputs now, in [`ManaSource::outputs`] order (CR-026).
+    /// Zero or a last index outside the numeric choice domain means unavailable.
+    fn mana_output_count(&self, _player: PlayerId, _source: ObjectId, _ability_id: &str) -> usize {
+        1
+    }
+
+    /// Activates the selected alternative (CR-026) under the same activation and removal
+    /// contracts as [`PayState::activate_mana_ability`]. Hosts with selectable alternatives
+    /// override this and [`PayState::mana_output_count`].
+    ///
+    /// # Errors
+    /// Returns [`PayError`] without mutation for an unavailable output or failed activation.
+    fn activate_mana_ability_with_output(
+        &mut self,
+        player: PlayerId,
+        source: ObjectId,
+        ability_id: &str,
+        output: usize,
+    ) -> Result<ManaActivation, PayError> {
+        if output != 0 {
+            return Err(PayError::Unpayable);
+        }
+        self.activate_mana_ability(player, source, ability_id)
+    }
+
+    /// Activates the selected output and permits replacement decisions (CR-057).
+    ///
+    /// # Errors
+    /// Propagates a pending or invalid choice. A declined activation returns a payment error.
+    fn activate_mana_with_choices(
+        &mut self,
+        _ctx: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        source: ObjectId,
+        ability_id: &str,
+        output: usize,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        Ok(self.activate_mana_ability_with_output(player, source, ability_id, output))
+    }
+
     /// Which units of `player`'s mana pool the last successful
     /// [`activate_mana_ability`](PayState::activate_mana_ability) call removed (CR 734.1,
     /// REQ-CORE-005, contract CR-016): its cost payment and the triggered mana abilities it
@@ -210,6 +259,21 @@ pub trait PayState: crate::txn::Transactional {
         item: &CostAST,
     ) -> Result<ManaActivation, PayError>;
 
+    /// Pays an item that may require the player to select objects after mana
+    /// abilities have resolved. The default keeps deterministic selection.
+    ///
+    /// # Errors
+    /// Propagates choice interrupts and reports an unpayable item to the caller.
+    fn pay_cost_item_with_choices(
+        &mut self,
+        _ctx: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        stack_object: ObjectId,
+        item: &CostAST,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        Ok(self.pay_cost_item(player, stack_object, item))
+    }
+
     /// Pays `amount` life (CR 118.3b, the Phyrexian life of the locked cost).
     ///
     /// # Errors
@@ -238,6 +302,22 @@ pub trait PayState: crate::txn::Transactional {
         objects: &[ObjectId],
         remaining: &ManaComponent,
     ) -> Result<ManaComponent, PayError>;
+
+    /// Applies a payment method and permits replacement decisions (CR-057).
+    ///
+    /// # Errors
+    /// Propagates a pending or invalid choice. A failed method returns a payment error.
+    fn apply_payment_method_with_choices(
+        &mut self,
+        _ctx: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        stack_object: ObjectId,
+        offer: &PaymentMethodOffer,
+        objects: &[ObjectId],
+        remaining: &ManaComponent,
+    ) -> Result<Result<ManaComponent, PayError>, Interrupt> {
+        Ok(self.apply_payment_method(player, stack_object, offer, objects, remaining))
+    }
 
     /// CR 601.2i: the spell becomes cast; records `history` in its Memory (SRS 2.6).
     fn record_cast(&mut self, player: PlayerId, stack_object: ObjectId, history: SpellHistory);
@@ -365,6 +445,54 @@ pub fn pay_total_cost<S: PayState>(
     locked: &LockedCost,
     base_history: SpellHistory,
 ) -> Result<PayOutcome, Interrupt> {
+    pay_locked(
+        txn,
+        cast_checkpoint,
+        ctx,
+        player,
+        stack_object,
+        locked,
+        Some(base_history),
+    )
+}
+
+// Special actions share payment and durable reversal with casts. Without
+// spell history there is no spell to modify or cast trigger to publish.
+pub(crate) fn pay_locked<S: PayState>(
+    txn: &mut Transactions<S>,
+    cast_checkpoint: TxnId,
+    ctx: &mut ChoiceContext<'_>,
+    player: PlayerId,
+    stack_object: ObjectId,
+    locked: &LockedCost,
+    base_history: Option<SpellHistory>,
+) -> Result<PayOutcome, Interrupt> {
+    // A late replacement prompt can follow earlier payment methods or costs.
+    // A suspended procedure leaves the caller's checkpoint exactly as supplied.
+    let mut working = txn.clone();
+    let outcome = pay_in_place(
+        &mut working,
+        cast_checkpoint,
+        ctx,
+        player,
+        stack_object,
+        locked,
+        base_history,
+    )?;
+    *txn = working;
+    Ok(outcome)
+}
+
+fn pay_in_place<S: PayState>(
+    txn: &mut Transactions<S>,
+    cast_checkpoint: TxnId,
+    ctx: &mut ChoiceContext<'_>,
+    player: PlayerId,
+    stack_object: ObjectId,
+    locked: &LockedCost,
+    base_history: Option<SpellHistory>,
+) -> Result<PayOutcome, Interrupt> {
+    let special = base_history.is_none();
     if !is_innermost(txn, cast_checkpoint) {
         return Err(procedure_error(
             "pay_total_cost: the cast checkpoint is not the innermost open transaction".to_owned(),
@@ -384,21 +512,36 @@ pub fn pay_total_cost<S: PayState>(
     // before the window has ended.
     let mut offers = Vec::new();
     let mut methods = Vec::new();
-    if !mana.is_zero() {
+    let purpose = |s: &S| {
+        if special {
+            SpendPurpose::new(["special"])
+        } else {
+            s.purpose(player, stack_object)
+        }
+    };
+    if !mana.is_zero()
+        && !(special
+            && plan_payment(txn.state().mana_pool(player), &mana, &purpose(txn.state())).is_some())
+    {
         let mut scratch = txn.state().clone();
-        let mut listed: Vec<(ObjectId, String)> = Vec::new();
+        let mut listed = Vec::new();
         for round in 1..=MAX_WINDOW_REQUESTS {
-            offers = scratch.payment_methods(player, stack_object, locked);
+            if !special {
+                offers = scratch.payment_methods(player, stack_object, locked);
+            }
             // The last request lists no ability, so it ends the window.
             let abilities = if round < MAX_WINDOW_REQUESTS {
                 let mut a = scratch.available_mana_abilities(player);
                 a.sort();
                 a.dedup();
+                a.retain(|(id, name)| {
+                    output_max(scratch.mana_output_count(player, *id, name)).is_some()
+                });
                 a
             } else {
                 Vec::new()
             };
-            let purpose = scratch.purpose(player, stack_object);
+            let purpose = purpose(&scratch);
             let auto_pay = plan_payment(scratch.mana_pool(player), &mana, &purpose).is_some();
             let request = pay_request(
                 ctx,
@@ -416,9 +559,7 @@ pub fn pay_total_cost<S: PayState>(
                     mana_abilities,
                     ..
                 } => {
-                    let ran = simulate_round(&mut scratch, player, &mana_abilities);
-                    listed.extend(mana_abilities);
-                    if !ran {
+                    if !simulate_round(&mut scratch, player, mana_abilities, ctx, &mut listed)? {
                         // The window ends with this answer's payment methods.
                         methods = chosen;
                         break;
@@ -452,7 +593,9 @@ pub fn pay_total_cost<S: PayState>(
         activate_all(txn, player, &listed)?;
         // The real state now equals the scratch copy's final state (R3), so the offers match the
         // request that ended the window.
-        offers = txn.state().payment_methods(player, stack_object, locked);
+        if !special {
+            offers = txn.state().payment_methods(player, stack_object, locked);
+        }
     }
     let answer = Answer { methods };
 
@@ -468,9 +611,14 @@ pub fn pay_total_cost<S: PayState>(
                 "payment method {index} is not offered"
             )));
         };
-        let result =
-            txn.state_mut()
-                .apply_payment_method(player, stack_object, offer, objects, &remaining);
+        let result = txn.state_mut().apply_payment_method_with_choices(
+            ctx,
+            player,
+            stack_object,
+            offer,
+            objects,
+            &remaining,
+        )?;
         match result {
             Ok(after) => remaining = clamp(&after, &remaining),
             // CR 601.2h, 734.1: the chosen way of paying can't be completed; no partial payment.
@@ -489,7 +637,7 @@ pub fn pay_total_cost<S: PayState>(
         .partition(|item| !txn.state().cost_is_late(player, item));
 
     // CR 601.2h, 118.3: no partial payment; the mana plan exists before anything is spent.
-    let purpose = txn.state().purpose(player, stack_object);
+    let purpose = purpose(txn.state());
     let Some(plan) = plan_payment(txn.state().mana_pool(player), &remaining, &purpose) else {
         return rolled_back(txn, cast_checkpoint, PayStopReason::UnpayableMana)
             .map(PayOutcome::RolledBack);
@@ -509,7 +657,7 @@ pub fn pay_total_cost<S: PayState>(
     // CR 601.2h: first the items without random elements or library-to-public-zone moves, then
     // the rest.
     for item in first.into_iter().chain(late) {
-        if !pay_item(txn, player, stack_object, item)? {
+        if !pay_item(txn, ctx, player, stack_object, item)? {
             return rolled_back(txn, cast_checkpoint, PayStopReason::UnpayableMana)
                 .map(PayOutcome::RolledBack);
         }
@@ -517,20 +665,21 @@ pub fn pay_total_cost<S: PayState>(
     }
 
     // CR 601.2i: step 9, the spell becomes cast.
-    let mut history = base_history;
-    history.costs_paid.extend(costs_paid);
-    for unit in &spent {
-        let key = (
-            unit.mana_type.as_str().to_owned(),
-            unit.source_kind().to_owned(),
-        );
-        let n = history.mana_spent.entry(key).or_insert(0);
-        *n = n.saturating_add(1);
+    if let Some(mut history) = base_history {
+        history.costs_paid.extend(costs_paid);
+        for unit in &spent {
+            let key = (
+                unit.mana_type.as_str().to_owned(),
+                unit.source_kind().to_owned(),
+            );
+            let n = history.mana_spent.entry(key).or_insert(0);
+            *n = n.saturating_add(1);
+        }
+        let state = txn.state_mut();
+        state.record_cast(player, stack_object, history);
+        // CR 603.3: the cast triggers wait for the next time a player would receive priority.
+        state.queue_cast_triggers(player, stack_object);
     }
-    let state = txn.state_mut();
-    state.record_cast(player, stack_object, history);
-    // CR 603.3: the cast triggers wait for the next time a player would receive priority.
-    state.queue_cast_triggers(player, stack_object);
     txn.commit(cast_checkpoint).map_err(txn_error)?;
     let riders_fired = spent.iter().map(|u| u.riders.clone()).collect();
     Ok(PayOutcome::Committed {
@@ -579,12 +728,23 @@ fn clamp(after: &ManaComponent, remaining: &ManaComponent) -> ManaComponent {
 /// back).
 fn pay_item<S: PayState>(
     txn: &mut Transactions<S>,
+    ctx: &mut ChoiceContext<'_>,
     player: PlayerId,
     stack_object: ObjectId,
     item: &CostAST,
 ) -> Result<bool, Interrupt> {
     let nested = txn.checkpoint();
-    match txn.state_mut().pay_cost_item(player, stack_object, item) {
+    let paid = match txn
+        .state_mut()
+        .pay_cost_item_with_choices(ctx, player, stack_object, item)
+    {
+        Ok(result) => result,
+        Err(interrupt) => {
+            txn.rollback(nested).map_err(txn_error)?;
+            return Err(interrupt);
+        }
+    };
+    match paid {
         Ok(done) => {
             close(txn, nested, done.library_touching)?;
             Ok(true)
@@ -627,32 +787,85 @@ fn is_available<S: PayState>(state: &S, player: PlayerId, source: ObjectId, abil
         .any(|(s, a)| *s == source && a == ability)
 }
 
-/// CR 601.2g, 605.3a-c: one round of the step-7 window on the scratch copy `scratch`, with the
-/// rules [`activate_all`] applies on the real state: each listed ability, in order, is activated
-/// only if it is available at that moment, not already in progress (CR 605.3c) and accepted by the
-/// host; a refused activation leaves `scratch` as it was. Returns whether at least one ran.
+/// An activation that ran on scratch, with the same alternative for both later passes.
+type Selected = (ObjectId, String, usize, crate::choice::ChoiceTrace);
+
+/// CR-026: choose at the point of activation, after preceding activations have resolved.
+fn select_output(
+    ctx: &mut ChoiceContext<'_>,
+    player: PlayerId,
+    source: ObjectId,
+    max: u64,
+) -> Result<usize, Interrupt> {
+    if max == 0 {
+        return Ok(0);
+    }
+    let request = PendingChoiceRequest {
+        request_id: ctx.next_request_id(),
+        chooser: player,
+        choice_type: ChoiceType::ChooseOptionOrValue,
+        reason: ChoiceReason {
+            cr: "CR 608.2d".to_owned(),
+            source: Some(source),
+        },
+        min: 0,
+        max,
+        hidden: false,
+        reveal_to: Vec::new(),
+        default_on_timeout: ChoiceResponse::SubmitChoiceValue {
+            value: ChoiceValue::Number(0),
+        },
+        options: ChoiceOptions::Validator(ValidatorContract {
+            min: 0,
+            max,
+            rule: ValidatorRule::IntegerRange,
+        }),
+        payload: ChoicePayload::ChooseOptionOrValue {
+            option_type: "NUMBER".to_owned(),
+            allowed: AllowedValues::Range,
+        },
+    };
+    match ask_checked(ctx, request)? {
+        ChoiceResponse::SubmitChoiceValue {
+            value: ChoiceValue::Number(n),
+        } => usize::try_from(n).map_err(|_| procedure_error("invalid output index".to_owned())),
+        _ => Err(procedure_error("expected a numeric mana output".to_owned())),
+    }
+}
+
+/// CR 601.2g, 605.3a-c: resolve each available activation on scratch. Record only successes:
+/// a refused or unavailable activation has no effect to replay or carry across rollback.
 fn simulate_round<S: PayState>(
     scratch: &mut S,
     player: PlayerId,
-    list: &[(ObjectId, String)],
-) -> bool {
+    list: Vec<(ObjectId, String)>,
+    ctx: &mut ChoiceContext<'_>,
+    selected: &mut Vec<Selected>,
+) -> Result<bool, Interrupt> {
     let mut guard = ActivationGuard::default();
-    let mut ran = false;
+    let prior = selected.len();
     for (source, ability) in list {
-        if !is_available(scratch, player, *source, ability) {
+        if !is_available(scratch, player, source, &ability) {
             continue;
         }
-        if guard.begin(*source, ability).is_err() {
+        let Some(max) = output_max(scratch.mana_output_count(player, source, &ability)) else {
+            continue;
+        };
+        if guard.begin(source, &ability).is_err() {
             continue;
         }
+        let output = select_output(ctx, player, source, max)?;
         let before = scratch.clone();
-        match scratch.activate_mana_ability(player, *source, ability) {
-            Ok(_) => ran = true,
+        let (result, trace) = ctx.capture(|ctx| {
+            scratch.activate_mana_with_choices(ctx, player, source, &ability, output)
+        });
+        guard.finish(source, &ability);
+        match result? {
+            Ok(_) => selected.push((source, ability, output, trace)),
             Err(_) => *scratch = before,
         }
-        guard.finish(*source, ability);
     }
-    ran
+    Ok(selected.len() > prior)
 }
 
 /// CR 734.1: runs the listed activations on a scratch copy of the state and decides which must
@@ -662,20 +875,22 @@ fn simulate_round<S: PayState>(
 fn probe_activations<S: PayState>(
     state: &S,
     player: PlayerId,
-    list: &[(ObjectId, String)],
-) -> Vec<Probe> {
+    list: &[Selected],
+) -> Result<Vec<Probe>, Interrupt> {
     let mut scratch = state.clone();
     let mut probes = vec![Probe::default(); list.len()];
     // The producer (list index) of each unit of the paying player's pool, parallel to it.
     let mut origin: Vec<Option<usize>> = vec![None; scratch.mana_pool(player).len()];
     // For each activation, the producers of the units it consumed.
     let mut consumed: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); list.len()];
-    for (k, (source, ability)) in list.iter().enumerate() {
+    for (k, (source, ability, output, trace)) in list.iter().enumerate() {
         if !is_available(&scratch, player, *source, ability) {
             continue;
         }
         let before = scratch.clone();
-        match scratch.activate_mana_ability(player, *source, ability) {
+        match trace.replay(|ctx| {
+            scratch.activate_mana_with_choices(ctx, player, *source, ability, *output)
+        })? {
             Ok(done) => {
                 let removed = scratch.last_activation_removed(player);
                 let (gone, next) = follow_units(
@@ -709,7 +924,7 @@ fn probe_activations<S: PayState>(
             }
         }
     }
-    probes
+    Ok(probes)
 }
 
 /// Whether `removed` is a usable report of the units an activation removed from a pool of
@@ -798,14 +1013,14 @@ fn follow_units(
 fn activate_all<S: PayState>(
     txn: &mut Transactions<S>,
     player: PlayerId,
-    list: &[(ObjectId, String)],
+    list: &[Selected],
 ) -> Result<(), Interrupt> {
     if list.is_empty() {
         return Ok(());
     }
-    let probes = probe_activations(txn.state(), player, list);
+    let probes = probe_activations(txn.state(), player, list)?;
     let mut guard = ActivationGuard::default();
-    for ((source, ability), probe) in list.iter().zip(probes) {
+    for ((source, ability, output, trace), probe) in list.iter().zip(probes) {
         // CR 605.3a: only an ability that can be activated now.
         if !is_available(txn.state(), player, *source, ability) {
             continue;
@@ -815,9 +1030,10 @@ fn activate_all<S: PayState>(
             continue;
         }
         let nested = txn.checkpoint();
-        let result = txn
-            .state_mut()
-            .activate_mana_ability(player, *source, ability);
+        let result = trace.replay(|ctx| {
+            txn.state_mut()
+                .activate_mana_with_choices(ctx, player, *source, ability, *output)
+        })?;
         guard.finish(*source, ability);
         match result {
             Ok(done) => close(txn, nested, done.library_touching || probe.durable)?,
@@ -926,3 +1142,68 @@ fn txn_error(e: TxnError) -> Interrupt {
 #[cfg(test)]
 #[path = "../mana/pay_unit_tests.rs"]
 mod tests;
+
+/// CR 118.12a, 605.3a. An optional payment has an activation window, not a cast
+/// checkpoint. Mana abilities resolve even if the player later declines.
+pub(crate) fn optional_payment<S: PayState>(
+    state: &mut S,
+    ctx: &mut ChoiceContext<'_>,
+    p: PlayerId,
+    source: ObjectId,
+    cost: &LockedCost,
+) -> Result<bool, Interrupt> {
+    let ManaPart::Payable(mana) = cost.mana() else {
+        return Ok(false);
+    };
+    let purpose = SpendPurpose::new(["ability"]);
+    let mut selected = vec![];
+    for round in 1..=MAX_WINDOW_REQUESTS {
+        let auto = plan_payment(state.mana_pool(p), mana, &purpose).is_some();
+        let abilities = if round == MAX_WINDOW_REQUESTS {
+            vec![]
+        } else {
+            state.available_mana_abilities(p)
+        };
+        let mut request = pay_request(ctx, p, source, locked_total(cost), &[], abilities, auto);
+        request.reason.cr = "CR 118.12a".to_owned();
+        request.default_on_timeout = ChoiceResponse::DeclineOptionalPayment;
+        if let ChoicePayload::PayManaAndCosts {
+            optional,
+            cancellable,
+            ..
+        } = &mut request.payload
+        {
+            *optional = true;
+            *cancellable = false;
+        }
+        let ChoiceResponse::PayCosts { mana_abilities, .. } = ask_checked(ctx, request)? else {
+            return Ok(false);
+        };
+        if simulate_round(state, p, mana_abilities, ctx, &mut selected)? {
+            continue;
+        }
+        let Some(plan) = plan_payment(state.mana_pool(p), mana, &purpose) else {
+            return Ok(false);
+        };
+        let mut paid = state.clone();
+        if cost.phyrexian_life() > 0 && paid.pay_life(p, cost.phyrexian_life()).is_err() {
+            return Ok(false);
+        }
+        spend(paid.mana_pool_mut(p), &plan);
+        let (early, late): (Vec<_>, Vec<_>) = cost
+            .other()
+            .iter()
+            .partition(|item| !paid.cost_is_late(p, item));
+        for item in early.into_iter().chain(late) {
+            if paid
+                .pay_cost_item_with_choices(ctx, p, source, item)?
+                .is_err()
+            {
+                return Ok(false);
+            }
+        }
+        *state = paid;
+        return Ok(true);
+    }
+    Ok(false)
+}

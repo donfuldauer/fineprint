@@ -1,0 +1,94 @@
+{
+  "pzlVersion": 1,
+  "title": "Only the older Role of the same controller leaves",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-SBA-001"
+  ],
+  "cr": [
+    "704.5z"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.sba_role": "e67463b75e78e7dbfdfa423c8081323d70e8ff3da9132c0c58ddf2617f93361a",
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 117,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "host",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p1"
+    },
+    {
+      "id": "first",
+      "card": "test.sba_role",
+      "owner": "p1",
+      "attachedTo": "host",
+      "timestamp": 2
+    },
+    {
+      "id": "second",
+      "card": "test.sba_role",
+      "owner": "p1",
+      "attachedTo": "host",
+      "timestamp": 1
+    },
+    {
+      "id": "other",
+      "card": "test.sba_role",
+      "owner": "p2",
+      "attachedTo": "host",
+      "timestamp": 3
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 1,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "host",
+        "first",
+        "other"
+      ],
+      "order": "any"
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [
+        "second"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [],
+      "owner": "p2"
+    }
+  ]
+}

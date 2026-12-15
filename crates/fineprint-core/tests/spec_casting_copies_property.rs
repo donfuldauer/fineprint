@@ -226,15 +226,16 @@ fn random_answer(
     lists
 }
 
-// REQ-CAST-003, CR 707.10c, 115.7d, 115.7e, R12: for random slot tables, original targets and
+// REQ-CAST-003, CR 601.2c, 707.10c, 115.7d, 115.7e, R12: for random slot tables, original targets and
 // answers to the MayChoose request, an answer the validator accepts (one list per slot, distinct,
-// each target legal or a kept current target, count within bounds) makes a copy whose targets
+// each target legal or a kept current target, original count per slot) makes a copy whose targets
 // equal the answer; an answer it rejects creates nothing and leaves the session hash unchanged.
 // Every suspension and error leaves the state hash unchanged (checked by the harness).
 #[test]
 fn req_cast_003_property_may_choose_answer_is_the_copys_targets_cr_707_10c() {
     let mut rng = Rng::new(0x66_0002);
     let (mut accepted, mut rejected) = (0u64, 0u64);
+    let mut count_changes = 0;
     for case in 0..CASES {
         let slots = random_slots(&mut rng);
         // Original targets: within each slot's bounds, from the pool plus two objects that are never
@@ -267,27 +268,24 @@ fn req_cast_003_property_may_choose_answer_is_the_copys_targets_cr_707_10c() {
         let (req_slots, may_keep_illegal) = targets_payload(&p);
         assert!(may_keep_illegal, "case {case}");
         assert_eq!(p.chooser, copier, "case {case}");
-        let model: Vec<(u64, u64, Vec<ChoiceTarget>, Vec<ChoiceTarget>)> = req_slots
-            .iter()
-            .zip(&slots)
-            .zip(&targets)
-            .map(|((r, s), cur)| {
-                assert_eq!(r.legal, s.candidates, "case {case}: legal");
-                assert_eq!(&r.current, cur, "case {case}: current");
-                (r.min, r.max, r.legal.clone(), r.current.clone())
-            })
-            .collect();
         assert_eq!(req_slots.len(), slots.len(), "case {case}");
-        assert!(
-            req_slots
-                .iter()
-                .zip(&slots)
-                .all(|(r, s)| r.min == s.min && r.max == s.max),
-            "case {case}: bounds"
-        );
-
-        let answer = random_answer(&mut rng, &model);
+        let mut model = Vec::new();
+        let mut casting = Vec::new();
+        for ((r, s), cur) in req_slots.iter().zip(&slots).zip(&targets) {
+            assert_eq!(r.legal, s.candidates, "case {case}: legal");
+            assert_eq!(&r.current, cur, "case {case}: current");
+            let count = cur.len() as u64;
+            assert_eq!((r.min, r.max), (count, count), "case {case}: bounds");
+            model.push((count, count, s.candidates.clone(), cur.clone()));
+            casting.push((s.min, s.max, s.candidates.clone(), cur.clone()));
+        }
+        // Generate against the original casting range so legal casting choices
+        // with the wrong count for this particular copy are still exercised.
+        let answer = random_answer(&mut rng, &casting);
         let ok = validator_accepts(&answer, &model);
+        if validator_accepts(&answer, &casting) && !ok {
+            count_changes += 1;
+        }
         match try_drive(&base, &op, &[select_vec(answer.clone())]) {
             Ok(run) => {
                 assert!(ok, "case {case}: {answer:?} accepted, the model rejects it");
@@ -314,6 +312,7 @@ fn req_cast_003_property_may_choose_answer_is_the_copys_targets_cr_707_10c() {
             }
         }
     }
+    assert!(count_changes > 0, "no otherwise valid count changes");
     assert!(accepted > CASES / 10, "accepted {accepted}");
     assert!(rejected > CASES / 10, "rejected {rejected}");
 }

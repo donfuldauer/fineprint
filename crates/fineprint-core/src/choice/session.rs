@@ -7,6 +7,7 @@
 //! "#28 FP-027 — Suspension design: deterministic re-execution with a recorded answer list").
 
 use core::fmt;
+use fineprint_base::ids::{ObjectId, PlayerId};
 
 use fineprint_base::hash::Digest;
 
@@ -42,44 +43,144 @@ impl fmt::Display for Interrupt {
     }
 }
 
+#[cfg(feature = "simulation")]
+type Answerer<'a> =
+    dyn FnMut(&PendingChoiceRequest) -> Result<ChoiceResponse, ChoiceError> + Send + Sync + 'a;
+
+#[cfg(feature = "simulation")]
+struct Inline<'a>(&'a mut Answerer<'a>);
+
+#[cfg(feature = "simulation")]
+impl fmt::Debug for Inline<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Inline")
+    }
+}
+
+/// CR 800.4f-h. A player can leave while a procedure is suspended.
+#[derive(Debug, Default)]
+pub(crate) struct Departures {
+    pub(crate) order: Vec<PlayerId>,
+    pub(crate) losses: Vec<(u64, PlayerId)>,
+    pub(crate) controllers: std::collections::BTreeMap<ObjectId, PlayerId>,
+}
+
 /// The ask channel of one procedure run (REQ-NET-003).
 ///
 /// It replays the recorded answers in order and suspends at the first unanswered ask. A
 /// procedure gets it from a [`ChoiceSession`]; it holds no global state (R3).
 #[derive(Debug)]
 pub struct ChoiceContext<'a> {
+    pub(crate) departures: Departures,
     answers: &'a [ChoiceResponse],
+    capture: Vec<ChoiceTrace>,
+    replay_ids: &'a [RequestId],
     digests: &'a [Digest],
-    /// The number of asks made so far in this run.
+    /// Previously accepted choices inside an action interrupted by a sandbox
+    /// edit. Revalidate them without consuming new replies or request ids.
+    interrupted: std::collections::VecDeque<ChoiceResponse>,
+    /// Already validated local asks, excluded from the new answer list.
+    resumed: usize,
+    /// New answers consumed so far in this run.
     position: usize,
     /// The digest of the request this run suspended on, once it has.
     suspended: Option<Digest>,
     /// A protocol misuse seen in this run (reported even if the procedure swallows it).
     misuse: Option<ChoiceError>,
-    /// Test hook (F95): answer every unrecorded ask with its `default_on_timeout` instead of
+    #[cfg(feature = "simulation")]
+    inline: Option<Inline<'a>>,
+    /// Sandbox settlement and test hook (F95): answer every unrecorded ask with its `default_on_timeout` instead of
     /// suspending, so a unit test can drive a long procedure in one run.
-    #[cfg(test)]
     auto_default: bool,
+    pub(crate) loops: Option<crate::loops::LoopDetector>,
+    pub(crate) supports_shortcuts: bool,
+    pub(crate) shortcut_passes: u64,
+    pub(crate) paying_unless: bool,
+    pub(crate) loop_halted: bool,
+    pub(crate) plan: Option<crate::turn::TurnScheduler>,
+}
+
+// A local replay of a procedure already completed on scratch. Only the
+// enclosing session consumes real answers, routes seats, or records loops.
+// Preserve each original request id because a routed prompt can consume
+// zero or multiple external replies, including during a sandbox resume.
+#[derive(Debug, Default)]
+pub(crate) struct ChoiceTrace {
+    ids: Vec<RequestId>,
+    digests: Vec<Digest>,
+    answers: Vec<ChoiceResponse>,
+}
+
+impl ChoiceTrace {
+    pub(crate) fn replay<T>(
+        &self,
+        run: impl FnOnce(&mut ChoiceContext<'_>) -> Result<T, Interrupt>,
+    ) -> Result<T, Interrupt> {
+        let mut local = ChoiceContext::new(&self.answers, &self.digests);
+        local.replay_ids = &self.ids;
+        let result = run(&mut local);
+        if local.position != self.answers.len()
+            || local.suspended.is_some()
+            || local.misuse.is_some()
+        {
+            return Err(ChoiceError::Divergence {
+                index: local.position,
+            }
+            .into());
+        }
+        result
+    }
 }
 
 impl<'a> ChoiceContext<'a> {
     fn new(answers: &'a [ChoiceResponse], digests: &'a [Digest]) -> ChoiceContext<'a> {
         ChoiceContext {
             answers,
+            capture: Vec::new(),
+            replay_ids: &[],
             digests,
+            interrupted: Default::default(),
+            resumed: 0,
             position: 0,
+            departures: Departures::default(),
             suspended: None,
             misuse: None,
-            #[cfg(test)]
+            #[cfg(feature = "simulation")]
+            inline: None,
             auto_default: false,
+            loops: None,
+            supports_shortcuts: false,
+            shortcut_passes: 0,
+            paying_unless: false,
+            loop_halted: false,
+            plan: None,
         }
     }
 
-    /// Test hook (F95): a context with no recorded answers that answers every ask with the
+    /// Drive the same asks synchronously in a disposable simulation.
+    #[cfg(feature = "simulation")]
+    pub(crate) fn inline(answer: &'a mut Answerer<'a>) -> Self {
+        Self {
+            inline: Some(Inline(answer)),
+            ..Self::new(&[], &[])
+        }
+    }
+
+    #[cfg(feature = "simulation")]
+    pub(crate) fn protocol_error(&self) -> Option<ChoiceError> {
+        self.misuse.clone()
+    }
+
+    /// A component-only call can report a pending decision to its caller,
+    /// but cannot supply a player response. The facade uses a ChoiceSession.
+    pub(crate) fn interactive() -> ChoiceContext<'static> {
+        ChoiceContext::new(&[], &[])
+    }
+
+    /// Test and noninteractive procedure hook (F95): a context with no recorded answers that answers every ask with the
     /// request's `default_on_timeout` instead of suspending. Asks are checked exactly as on the
     /// live path (id, well-formedness, valid default); nothing is recorded. Not part of any
     /// session: [`ChoiceSession`] never builds one.
-    #[cfg(test)]
     pub(crate) fn auto_default() -> ChoiceContext<'static> {
         ChoiceContext {
             auto_default: true,
@@ -89,11 +190,26 @@ impl<'a> ChoiceContext<'a> {
 }
 
 impl ChoiceContext<'_> {
+    pub(crate) fn capture<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> (T, ChoiceTrace) {
+        self.capture.push(ChoiceTrace::default());
+        let result = run(self);
+        (result, self.capture.pop().unwrap_or_default())
+    }
+
+    pub(crate) fn resume_interrupted(&mut self, answers: Vec<ChoiceResponse>) {
+        self.interrupted.extend(answers);
+    }
+
     /// The id the next [`ChoiceContext::ask`] must carry: the 0-based position of that ask in
     /// this run's ask sequence (REQ-NET-003).
     #[must_use]
     pub fn next_request_id(&self) -> RequestId {
-        RequestId::new(u64::try_from(self.position).unwrap_or(u64::MAX))
+        if let Some(&id) = self.replay_ids.get(self.position) {
+            return id;
+        }
+        RequestId::new(
+            u64::try_from(self.position.saturating_add(self.resumed)).unwrap_or(u64::MAX),
+        )
     }
 
     /// Asks a player to decide (REQ-NET-003).
@@ -112,6 +228,136 @@ impl ChoiceContext<'_> {
     /// not pass [`PendingChoiceRequest::validate`]). A malformed request is never published,
     /// whether the ask is replayed or live.
     pub fn ask(&mut self, request: PendingChoiceRequest) -> Result<ChoiceResponse, Interrupt> {
+        self.ask_related(request, false)
+    }
+
+    pub(crate) fn ask_related(
+        &mut self,
+        request: PendingChoiceRequest,
+        unless: bool,
+    ) -> Result<ChoiceResponse, Interrupt> {
+        let forced = matches!(&request.options, ChoiceOptions::Enumerated(options) if options.len()==1 && request.min==1 && request.max==1);
+        let captured = (!self.capture.is_empty()).then(|| (request.request_id, request.digest()));
+        let answer = if self.departures.losses.is_empty() {
+            self.ask_inner(request)?
+        } else {
+            self.ask_remaining(request)?
+        };
+        if let Some((id, digest)) = captured {
+            for trace in &mut self.capture {
+                trace.ids.push(id);
+                trace.digests.push(digest);
+                trace.answers.push(answer.clone());
+            }
+        }
+        if let Some(detector) = self.loops.as_mut() {
+            use crate::loops::AnswerRelation::*;
+            // CR 733.5, 733.6. A pass and declining the alternative continue the
+            // current procedure. Taking an outside action starts a new window.
+            let relation = match answer {
+                ChoiceResponse::PassPriority => CalledForByLoop,
+                ChoiceResponse::No if unless => CalledForByLoop,
+                ChoiceResponse::Yes if unless => UnlessAlternative,
+                ChoiceResponse::DeclineOptionalPayment if self.paying_unless => CalledForByLoop,
+                ChoiceResponse::PayCosts { .. } if self.paying_unless => UnlessAlternative,
+                _ if forced => CalledForByLoop,
+                _ => Unrelated,
+            };
+            detector.record_continuation(relation);
+        }
+        Ok(answer)
+    }
+
+    fn ask_remaining(
+        &mut self,
+        mut request: PendingChoiceRequest,
+    ) -> Result<ChoiceResponse, Interrupt> {
+        use super::{ChoicePayload, ChoiceReason, ChoiceType, ValidatorContract, ValidatorRule};
+        let at = self.next_request_id().get();
+        let departed = |p| {
+            self.departures
+                .losses
+                .iter()
+                .any(|&(index, player)| index <= at && player == p)
+        };
+        if !departed(request.chooser) {
+            return self.ask_inner(request);
+        }
+        // CR 800.4f. No one pays a departed player's optional costs.
+        if matches!(
+            request.payload,
+            ChoicePayload::PayManaAndCosts { optional: true, .. }
+        ) {
+            return Ok(ChoiceResponse::DeclineOptionalPayment);
+        }
+        if request.hidden
+            || matches!(
+                request.choice_type,
+                ChoiceType::PriorityAction
+                    | ChoiceType::MulliganDecision
+                    | ChoiceType::DeclareAttackers
+                    | ChoiceType::DeclareBlockers
+                    | ChoiceType::PayManaAndCosts
+            )
+        {
+            return Ok(request.default_on_timeout);
+        }
+        let order = &self.departures.order;
+        let start = order
+            .iter()
+            .position(|&p| p == request.chooser)
+            .unwrap_or_default();
+        let mut players: Vec<_> = order
+            .iter()
+            .cycle()
+            .skip(start)
+            .take(order.len())
+            .copied()
+            .filter(|&p| !departed(p))
+            .collect();
+        let Some(&next) = players.first() else {
+            return Ok(request.default_on_timeout);
+        };
+        request.chooser = next;
+        // CR 800.4g. The object controller chooses a replacement opponent.
+        // A rule choice instead passes directly to the next seat (CR 800.4h).
+        if let Some(controller) = request
+            .reason
+            .source
+            .and_then(|id| self.departures.controllers.get(&id).copied())
+            .filter(|&p| !departed(p))
+        {
+            if players.len() > 1 {
+                players.retain(|&p| p != controller);
+            }
+            let selection = PendingChoiceRequest {
+                request_id: self.next_request_id(),
+                chooser: controller,
+                choice_type: ChoiceType::ChoosePlayer,
+                reason: ChoiceReason {
+                    cr: "CR 800.4g".to_string(),
+                    source: request.reason.source,
+                },
+                min: 1,
+                max: 1,
+                hidden: false,
+                reveal_to: vec![],
+                default_on_timeout: ChoiceResponse::SubmitPlayer { player: players[0] },
+                options: ChoiceOptions::Validator(ValidatorContract {
+                    min: 1,
+                    max: 1,
+                    rule: ValidatorRule::Payload,
+                }),
+                payload: ChoicePayload::ChoosePlayer { players },
+            };
+            if let ChoiceResponse::SubmitPlayer { player } = self.ask_inner(selection)? {
+                request.chooser = player;
+                request.request_id = self.next_request_id();
+            }
+        }
+        self.ask_inner(request)
+    }
+    fn ask_inner(&mut self, request: PendingChoiceRequest) -> Result<ChoiceResponse, Interrupt> {
         if self.suspended.is_some() {
             let e = ChoiceError::Procedure(
                 "ask called after the run suspended: propagate Interrupt::Pending".to_owned(),
@@ -132,6 +378,11 @@ impl ChoiceContext<'_> {
             self.misuse.get_or_insert_with(|| e.clone());
             return Err(Interrupt::Error(e));
         }
+        if let Some(answer) = self.interrupted.pop_front() {
+            request.validate(&answer).map_err(ChoiceError::Procedure)?;
+            self.resumed += 1;
+            return Ok(answer);
+        }
         let index = self.position;
         match (self.answers.get(index), self.digests.get(index)) {
             (Some(answer), Some(digest)) => {
@@ -143,7 +394,13 @@ impl ChoiceContext<'_> {
                 self.position += 1;
                 Ok(answer.clone())
             }
-            #[cfg(test)]
+            #[cfg(feature = "simulation")]
+            _ if self.inline.is_some() => {
+                let inline = self.inline.as_mut().ok_or(ChoiceError::NotPending)?;
+                let response = (inline.0)(&request)?;
+                self.position += 1;
+                Ok(response)
+            }
             _ if self.auto_default => {
                 self.position += 1;
                 Ok(request.default_on_timeout)
@@ -206,6 +463,7 @@ where
 {
     base: S,
     procedure: F,
+    control: Option<crate::turn::PlayerControl>,
     answers: Vec<ChoiceResponse>,
     digests: Vec<Digest>,
     status: Status<S, O>,
@@ -251,7 +509,7 @@ where
                         .to_owned(),
                 ));
             }
-            if ctx.position < answers.len() {
+            if ctx.position < answers.len() || !ctx.interrupted.is_empty() {
                 // A recorded answer was never asked for again.
                 return Err(ChoiceError::Divergence {
                     index: ctx.position,
@@ -286,10 +544,57 @@ where
         Ok(ChoiceSession {
             base,
             procedure,
+            control: None,
             answers: Vec::new(),
             digests: Vec::new(),
             status,
         })
+    }
+
+    /// Start a session with enforced player control for this turn (CR 724.5).
+    /// Only authenticated submission is allowed on these sessions.
+    ///
+    /// # Errors
+    /// Any error of the initial run.
+    pub fn start_controlled(
+        base: S,
+        procedure: F,
+        control: crate::turn::PlayerControl,
+    ) -> Result<Self, ChoiceError> {
+        let mut session = Self::start(base, procedure)?;
+        session.control = Some(control);
+        Ok(session)
+    }
+
+    /// Route a decision while preserving the original acting player (CR 724.3).
+    #[must_use]
+    pub fn routed_pending(&self) -> Option<crate::turn::RoutedRequest> {
+        let request = self.pending()?;
+        Some(
+            self.control
+                .as_ref()
+                .unwrap_or(&crate::turn::PlayerControl::new())
+                .route(request),
+        )
+    }
+
+    /// Answer from an authenticated seat (CR 724.5).
+    ///
+    /// # Errors
+    /// Rejects anyone except the decider, plus all errors of ordinary submission.
+    pub fn submit_by(
+        &mut self,
+        actor: fineprint_base::ids::PlayerId,
+        id: RequestId,
+        response: ChoiceResponse,
+    ) -> Result<(), ChoiceError> {
+        let pending = self.pending().ok_or(ChoiceError::NotPending)?;
+        self.control
+            .as_ref()
+            .unwrap_or(&crate::turn::PlayerControl::new())
+            .check_answerer(pending, actor)
+            .map_err(|e| ChoiceError::Procedure(e.to_string()))?;
+        self.accept(id, response)
     }
 
     /// Starts a session and submits `answers` in order, each to the request pending at that
@@ -335,6 +640,15 @@ where
     /// [`PendingChoiceRequest::validate`]), or an error of the re-run (for example
     /// [`ChoiceError::Divergence`]). On any error the session is unchanged.
     pub fn submit(&mut self, id: RequestId, response: ChoiceResponse) -> Result<(), ChoiceError> {
+        if self.control.is_some() {
+            return Err(ChoiceError::Procedure(
+                "controlled sessions require authenticated answers".to_owned(),
+            ));
+        }
+        self.accept(id, response)
+    }
+
+    fn accept(&mut self, id: RequestId, response: ChoiceResponse) -> Result<(), ChoiceError> {
         let pending = match &self.status {
             Status::Pending(r) => r,
             Status::Done { .. } => return Err(ChoiceError::NotPending),

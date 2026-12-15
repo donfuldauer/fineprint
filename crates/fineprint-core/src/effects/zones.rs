@@ -15,8 +15,8 @@ use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, ValueExpressionA
 
 use super::{
     EffectHost, ExileReturn, MAX_REPEATED_EVENTS, ObjectChoice, PlayPermission, Prohibited,
-    choose_objects, choose_order, failure, first_player, knowledge_err, objects_of, players_of,
-    unsupported, value_of, wrong_family, zone_kind,
+    choose_objects, failure, first_player, knowledge_err, objects_of, players_of, unsupported,
+    value_of, wrong_family, zone_kind,
 };
 use crate::choice::{ChoiceContext, Interrupt};
 use crate::events::{EventBatch, GameEvent, Outcome, ZoneChangeCause};
@@ -313,6 +313,54 @@ fn spec_bounds<H: EffectHost>(
     Ok((min, max))
 }
 
+/// CR 701.59a. Keep a single pending set until it reaches the required
+/// mana value. No selected card changes zones before the whole set is legal.
+fn choose_evidence<H: EffectHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    spec: &ChoiceSpec,
+    candidates: Vec<ObjectId>,
+    required: i64,
+) -> Result<Vec<ObjectId>, Interrupt> {
+    let mut remaining: BTreeMap<_, _> = candidates
+        .into_iter()
+        .filter_map(|id| host.object(id).map(|o| (id, o.mana_value)))
+        .collect();
+    if remaining.values().copied().fold(0_i64, i64::saturating_add) < required {
+        return Ok(Vec::new());
+    }
+    let mut ids = Vec::new();
+    let mut total = 0_i64;
+    while total < required {
+        let selected = choose_objects(
+            host,
+            choices,
+            ctx,
+            ObjectChoice {
+                spec: Some(spec),
+                default_chooser: ctx.controller,
+                candidates: remaining.keys().copied().collect(),
+                min: 1,
+                max: remaining.len(),
+                cr: "CR 701.59a",
+            },
+        )?;
+        if selected.is_empty() {
+            return Err(failure("empty evidence selection"));
+        }
+        for id in selected {
+            let value = remaining
+                .remove(&id)
+                .ok_or_else(|| failure("invalid evidence selection"))?;
+            total = total.saturating_add(value);
+            ids.push(id);
+        }
+    }
+    ids.sort_unstable();
+    Ok(ids)
+}
+
 /// MOVE (CR 400.3, CR 400.7, CR 614.6): the selected objects (or the ones the chooser picks
 /// within the spec's bounds) move as one batch; `tapped` and `transformed` are not supported
 /// yet.
@@ -337,20 +385,33 @@ fn move_objects<H: EffectHost>(
     };
     let mut ids = objects_of(host, ctx, objects)?;
     if let Some(s) = spec {
-        let (min, max) = spec_bounds(host, ctx, s, ids.len())?;
-        ids = choose_objects(
-            host,
-            choices,
-            ctx,
-            ObjectChoice {
-                spec: Some(s),
-                default_chooser: ctx.controller,
-                candidates: ids,
-                min,
-                max,
-                cr: "CR 608.2d",
-            },
-        )?;
+        if to == ZoneKind::Exile
+            && s.min.is_none()
+            && s.max.is_none()
+            && let Some(crate::memory::ChoiceValue::Number(required)) = ctx
+                .source
+                .and_then(|id| host.memory(id))
+                .and_then(|m| m.choice("action.collectEvidence.total"))
+            && *required > 0
+        {
+            let required = *required;
+            ids = choose_evidence(host, choices, ctx, s, ids, required)?;
+        } else {
+            let (min, max) = spec_bounds(host, ctx, s, ids.len())?;
+            ids = choose_objects(
+                host,
+                choices,
+                ctx,
+                ObjectChoice {
+                    spec: Some(s),
+                    default_chooser: ctx.controller,
+                    candidates: ids,
+                    min,
+                    max,
+                    cr: "CR 608.2d",
+                },
+            )?;
+        }
     }
     let controller = match m.under_control_of {
         Some(sel) if matches!(to, ZoneKind::Battlefield | ZoneKind::Stack) => {
@@ -572,7 +633,10 @@ fn put_on_top_or_bottom<H: EffectHost>(
         return Ok(());
     }
     let decider = first_player(host, ctx, player)?.unwrap_or(ctx.controller);
-    let n = ids.len();
+    let (min, max) = match spec {
+        Some(s) => spec_bounds(host, ctx, s, ids.len())?,
+        None => (0, ids.len()),
+    };
     let bottom = choose_objects(
         host,
         choices,
@@ -581,8 +645,8 @@ fn put_on_top_or_bottom<H: EffectHost>(
             spec,
             default_chooser: decider,
             candidates: ids.clone(),
-            min: 0,
-            max: n,
+            min,
+            max,
             cr: "CR 401.4",
         },
     )?;
@@ -610,11 +674,11 @@ fn put_on_top_or_bottom<H: EffectHost>(
             let Some(cards) = groups.remove(&(owner, to_bottom)) else {
                 continue;
             };
-            // CR 401.4: the owner arranges the cards in any order (top first).
-            let ordered = choose_order(choices, ctx, owner, cards)?;
+            // CR 401.4: submit the default order. The replacement bus asks each
+            // owner once, for the group that actually reaches this position.
             if to_bottom {
                 // Submitted top first: each goes under the previous one.
-                for id in ordered {
+                for id in cards {
                     let request = MoveRequest {
                         position: Position::Bottom,
                         ..MoveRequest::new(ZoneKind::Library)
@@ -623,7 +687,7 @@ fn put_on_top_or_bottom<H: EffectHost>(
                 }
             } else {
                 // Submitted bottom first: the first listed ends on top.
-                for id in ordered.into_iter().rev() {
+                for id in cards.into_iter().rev() {
                     events.push(zone_change(
                         id,
                         MoveRequest::new(ZoneKind::Library),

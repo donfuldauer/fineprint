@@ -83,6 +83,11 @@ pub struct StackObjectView {
 /// The host seam of the copy and change-target procedures (REQ-CAST-003, REQ-DSL-013): the
 /// state facts only the game state knows, and the two mutations. Card-agnostic (R4).
 pub trait CopyState: Transactional {
+    /// Target slot per divided effect, in instruction order. Empty for legacy shared divisions.
+    fn division_slots(&self, _id: ObjectId) -> Vec<usize> {
+        Vec::new()
+    }
+
     /// The object on the stack with this id; `None` if it is not on the stack.
     fn stack_object(&self, id: ObjectId) -> Option<StackObjectView>;
 
@@ -324,7 +329,14 @@ pub fn copy_for_each<S: CopyState>(
     // CR 707.10d: every target of each copy is that player or object.
     let proposals: Vec<Proposal> = order
         .iter()
-        .map(|&t| single_target_proposal(&original.proposal, specs.len(), t))
+        .map(|&t| {
+            single_target_proposal(
+                &original.proposal,
+                specs.len(),
+                t,
+                &state.division_slots(original.id),
+            )
+        })
         .collect();
     let ids = put_copies(state, req.original, req.copier, &proposals)?;
     Ok(CopyForEachOutcome {
@@ -450,15 +462,15 @@ fn choose_new_targets<S: CopyState>(
         return Ok(original.proposal.clone());
     }
     // CR 707.10c: any original target may be kept, even if illegal; a new one must be legal.
-    // Keeping every target is always allowed, so the bounds always admit the original count.
+    // The count chosen for each slot is a copied decision, even when it was zero.
     let slots: Vec<TargetSlot> = specs
         .iter()
         .zip(current)
         .map(|(spec, cur)| {
             let n = usize_to_u64(cur.len());
             TargetSlot {
-                min: spec.min.min(n),
-                max: spec.max.max(n),
+                min: n,
+                max: n,
                 legal: ascending(&spec.candidates),
                 current: cur.clone(),
             }
@@ -487,7 +499,19 @@ fn choose_new_targets<S: CopyState>(
             "the final set of targets is not legal (CR 115.7d, 115.7e)".to_owned(),
         ));
     }
+    let divided = state.division_slots(original.id);
     let division = match division {
+        Some(d) if !divided.is_empty() => {
+            let recipients = divided
+                .iter()
+                .filter_map(|&idx| final_targets.get(idx))
+                .flatten();
+            let shares: Vec<_> = recipients.zip(d).map(|(&t, &(_, n))| (t, n)).collect();
+            if shares.len() != d.len() {
+                return Err(invalid(request_id, "inconsistent division length".into()));
+            }
+            Some(shares)
+        }
         Some(d) => Some(remap_division(request_id, d, current, &final_targets)?),
         None => None,
     };
@@ -605,8 +629,14 @@ fn specified_proposal<S: CopyState>(
     t: ChoiceTarget,
 ) -> Option<Proposal> {
     let specs = state.target_slots(original.id, copier);
-    legal_for_every_slot(&specs, t)
-        .then(|| single_target_proposal(&original.proposal, specs.len(), t))
+    legal_for_every_slot(&specs, t).then(|| {
+        single_target_proposal(
+            &original.proposal,
+            specs.len(),
+            t,
+            &state.division_slots(original.id),
+        )
+    })
 }
 
 /// CR 707.10d, 707.10e: whether `t` can be the one target of every slot: there is at least one
@@ -620,10 +650,30 @@ fn legal_for_every_slot(specs: &[TargetSlotSpec], t: ChoiceTarget) -> bool {
 
 /// CR 707.10d, 707.10e, 707.2: the original's decisions with `t` as the only target of each of
 /// `slots` slots. A division keeps its total, now all assigned to `t` (CR 601.2d).
-fn single_target_proposal(original: &Proposal, slots: usize, t: ChoiceTarget) -> Proposal {
+fn single_target_proposal(
+    original: &Proposal,
+    slots: usize,
+    t: ChoiceTarget,
+    divided: &[usize],
+) -> Proposal {
     let division = original.division.as_ref().map(|d| {
         if d.is_empty() {
             Vec::new()
+        } else if !divided.is_empty() {
+            let mut shares = d.iter();
+            divided
+                .iter()
+                .map(|&idx| {
+                    let size = original.targets.get(idx).map_or(0, Vec::len);
+                    (
+                        t,
+                        shares
+                            .by_ref()
+                            .take(size)
+                            .fold(0u64, |n, (_, v)| n.saturating_add(*v)),
+                    )
+                })
+                .collect()
         } else {
             let total = d.iter().fold(0u64, |acc, &(_, s)| acc.saturating_add(s));
             vec![(t, total)]

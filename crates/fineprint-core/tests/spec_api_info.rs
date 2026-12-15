@@ -105,9 +105,10 @@ fn coverage_moves_parity_does_not() {
         "test.api_info_verified",
         SupportStatus::Verified,
     );
-    let _ = e.register_card_definitions(vec![v]);
-    assert_eq!(e.engine_info().card_coverage.verified, 1);
-    let _ = e.register_card_database(CardDatabaseArtifact {
+    let refused = e.register_card_definitions(vec![v]);
+    assert_eq!(refused.rejected.len(), 1);
+    assert_eq!(e.engine_info().card_coverage.verified, 0);
+    let _ = e.register_card_database(CardDatabaseArtifact::InMemory {
         database_version: "test.db@info".to_string(),
         cards: Vec::new(),
     });

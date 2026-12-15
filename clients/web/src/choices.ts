@@ -1,0 +1,545 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+import type {
+  Answer,
+  Integer,
+  PendingChoice,
+  Target,
+  View,
+} from "@fineprint/wasm";
+import { button, el, field, name, seat, select, title, visible } from "./ui";
+
+type Decision = (answer: Answer) => void;
+
+function numeric(min: Integer, max: Integer) {
+  const input = el("input");
+  // Use decimal text so large u64 values never round through Number.
+  input.inputMode = "numeric";
+  input.pattern = "-?[0-9]+";
+  input.required = true;
+  input.value = String(min);
+  const read = () => {
+    const n = BigInt(input.value);
+    if (n < min || n > max)
+      throw new Error("Choose a value between " + min + " and " + max + ".");
+    return n;
+  };
+  return { input, read };
+}
+
+// Selection order matters for mulligans, target lists and some mana activations.
+function subset<T>(
+  form: HTMLElement,
+  items: T[],
+  describe: (value: T, i: number) => string,
+  minimum: Integer,
+  maximum: Integer,
+  summary?: (items: T[]) => string,
+) {
+  const keys: number[] = [];
+  const list = el("div", "selection");
+  const count = el("small");
+  const show = () => {
+    count.textContent =
+      keys.length +
+      " selected · choose " +
+      minimum +
+      (minimum === maximum ? "" : "–" + maximum) +
+      (summary ? " · " + summary(keys.map((i) => items[i])) : "");
+    for (let i = 0; i < list.children.length; i++) {
+      const index = keys.indexOf(i);
+      list.children[i].setAttribute("aria-pressed", String(index !== -1));
+      list.children[i].setAttribute(
+        "data-order",
+        index === -1 ? "" : String(index + 1),
+      );
+    }
+  };
+  items.forEach((item, i) => {
+    list.append(
+      button(
+        describe(item, i),
+        () => {
+          const index = keys.indexOf(i);
+          if (index !== -1) keys.splice(index, 1);
+          else if (maximum === 1 && keys.length) keys[0] = i;
+          else if (keys.length < maximum) keys.push(i);
+          show();
+        },
+        "option",
+      ),
+    );
+  });
+  if (items.length) form.append(list, count);
+  show();
+  return () => {
+    if (keys.length < minimum)
+      throw new Error("Choose at least " + minimum + ".");
+    return keys.map((i) => items[i]);
+  };
+}
+
+function ordered<T>(
+  form: HTMLElement,
+  items: T[],
+  describe: (value: T) => string,
+  extra: (value: T) => HTMLElement = () => el("span"),
+) {
+  const rows = items.map((item) => ({ item, input: extra(item) }));
+  const list = el("div", "ordering");
+  function show() {
+    list.replaceChildren();
+    rows.forEach((row, i) => {
+      const move = (to: number) => {
+        rows.splice(i, 1);
+        rows.splice(to, 0, row);
+        show();
+      };
+      const up = button("↑", () => move(i - 1));
+      const down = button("↓", () => move(i + 1));
+      up.setAttribute("aria-label", "Move up");
+      down.setAttribute("aria-label", "Move down");
+      up.disabled = i === 0;
+      down.disabled = i === rows.length - 1;
+      list.append(
+        el(
+          "div",
+          "ordered",
+          el("span", "", describe(row.item)),
+          row.input,
+          up,
+          down,
+        ),
+      );
+    });
+  }
+  show();
+  form.append(list);
+  return () => rows.map((row) => row.item);
+}
+
+function label(answer: Answer, object: (id: Integer) => string) {
+  if (typeof answer === "string") return title(answer);
+  if ("playLand" in answer)
+    return (
+      "Play " +
+      object(answer.playLand.object) +
+      face(answer.playLand.face_index)
+    );
+  if ("initiateCast" in answer) {
+    const cast = answer.initiateCast;
+    return (
+      "Cast " +
+      object(cast.object) +
+      face(cast.face_index) +
+      " · " +
+      title(cast.cast_mode)
+    );
+  }
+  if ("activate" in answer)
+    return (
+      "Activate " +
+      object(answer.activate.object) +
+      " · " +
+      answer.activate.ability_id
+    );
+  if ("specialAction" in answer)
+    return (
+      title(answer.specialAction.kind) +
+      " · " +
+      object(answer.specialAction.object)
+    );
+  return title(Object.keys(answer)[0]);
+}
+
+const face = (index: number) => (index ? " · Face " + (index + 1) : "");
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function integer(value: unknown): value is Integer {
+  return typeof value === "bigint" || Number.isSafeInteger(value);
+}
+
+// CR 702.194a. A malformed contract must not turn into an ordinary
+// count-only choice. Widen powers before adding signed values.
+function powerRequirement(validator: unknown, candidates: Integer[]) {
+  if (!record(validator) || !record(validator.rule) ||
+      !("totalPower" in validator.rule)) return undefined;
+  const rule = validator.rule.totalPower;
+  if (!record(rule) || !integer(rule.minimum) || !Array.isArray(rule.powers)
+      || rule.powers.length !== candidates.length) return null;
+  const powers = new Map<bigint, bigint>();
+  for (const [i, id] of candidates.entries()) {
+    const pair: unknown = rule.powers[i];
+    if (!Array.isArray(pair) || pair.length !== 2 ||
+        !integer(pair[0]) || !integer(pair[1]) || BigInt(pair[0]) !== BigInt(id) ||
+        (i > 0 && candidates[i - 1] >= id)) return null;
+    powers.set(BigInt(id), BigInt(pair[1]));
+  }
+  const power = (id: Integer) => powers.get(BigInt(id))!;
+  return {
+    minimum: BigInt(rule.minimum),
+    power,
+    total: (ids: Integer[]) => ids.reduce<bigint>((sum, id) => sum + power(id), 0n),
+  };
+}
+
+export function decision(
+  q: PendingChoice,
+  view: View,
+  send: Decision,
+  labels?: Record<string, { name?: string }>,
+) {
+  const cards = new Map(
+    visible(view).map((c) => [
+      c.objectId,
+      (c.cardDefId && labels?.[c.cardDefId]?.name) || name(c),
+    ]),
+  );
+  const object = (id: Integer) =>
+    (cards.get("OBJ_" + id) || "Card") + " #" + id;
+  const target = (item: Target) =>
+    "object" in item ? object(item.object) : seat(item.player);
+  const form = el("form", "decision");
+  form.dataset.choice = q.choiceType;
+  const note = (s: string) => form.append(el("p", "hint", s));
+  const options = el("div", "actions");
+  const error = el("p", "error");
+  error.setAttribute("role", "alert");
+  const action = (text: string, answer: Answer, cls = "") =>
+    options.append(button(text, () => send(answer), cls));
+  function confirm(text: string, read: () => Answer) {
+    const ok = el("button", "primary", text);
+    ok.type = "submit";
+    options.prepend(ok);
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      try {
+        send(read());
+      } catch (err) {
+        error.textContent = String(err);
+      }
+    };
+  }
+  const heading = el("h2", "", title(q.choiceType));
+  form.append(
+    el("div", "eyebrow", seat(q.chooser) + " · Your decision"),
+    heading,
+  );
+  if (q.reason.cr?.startsWith("Subgame ")) note(q.reason.cr.split(" · ")[0]);
+  if (q.reason.source != null) note(object(q.reason.source));
+  switch (q.choiceType) {
+    case "PRIORITY_ACTION": {
+      heading.textContent = "Your priority";
+      if (q.payload.canPass) action("Pass priority", "passPriority", "primary");
+      for (const item of q.payload.actions) {
+        if (item !== "passPriority" || !q.payload.canPass)
+          action(label(item, object), item);
+      }
+      break;
+    }
+    case "MULLIGAN_DECISION": {
+      heading.textContent = "Opening hand";
+      const { hand, toBottom } = q.payload;
+      if (toBottom > 0)
+        note("Put " + toBottom + " on the bottom in selection order.");
+      else note("Keep these cards or draw a new hand.");
+      const bottom =
+        toBottom > 0
+          ? subset(form, hand, object, toBottom, toBottom)
+          : () => [];
+      confirm("Keep hand", () => ({ keepHand: { bottom: bottom() } }));
+      if (q.payload.mulligansTaken < hand.length)
+        action("Take mulligan", "takeMulligan");
+      break;
+    }
+    case "CHOOSE_MODES": {
+      const { labels, repeatsAllowed, modeCosts } = q.payload;
+      const mode = (i: number) =>
+        labels[i] + (modeCosts[i] ? " · " + modeCosts[i] : "");
+      const indices = labels.map((_, i) => i);
+      if (repeatsAllowed) {
+        const chosen: number[] = [];
+        const tally = el("p", "hint");
+        const show = () => {
+          tally.textContent =
+            chosen.map(mode).join(" → ") || "Choose in order.";
+        };
+        note("Choose " + q.min + "–" + q.max + ". Repeats allowed.");
+        for (const i of indices)
+          form.append(
+            button(mode(i), () => {
+              if (chosen.length < q.max) chosen.push(i);
+              show();
+            }),
+          );
+        form.append(
+          tally,
+          button("Undo last", () => {
+            chosen.pop();
+            show();
+          }),
+        );
+        show();
+        confirm("Choose modes", () => ({ selectModes: { modes: chosen } }));
+      } else {
+        const selected = subset(form, indices, mode, q.min, q.max);
+        confirm("Choose modes", () => ({ selectModes: { modes: selected() } }));
+      }
+      break;
+    }
+    case "CHOOSE_COSTS_AND_X": {
+      const p = q.payload;
+      const cost = select(["Regular cost", ...p.alternativeCosts]);
+      if (p.alternativeCosts.length) form.append(field("Cost", cost));
+      const additional = subset(
+        form,
+        p.additionalCosts.map((_, i) => i),
+        (i) => p.additionalCosts[i],
+        0,
+        p.additionalCosts.length,
+      );
+      const x = p.xRange && numeric(...p.xRange);
+      if (x) form.append(field("X · " + p.xRange!.join("–"), x.input));
+      const symbols = p.symbolSlots.map((choices, i) => {
+        const s = select(choices);
+        form.append(field("Symbol " + (i + 1), s));
+        return s;
+      });
+      const h = select(["None", ...p.harmonizeCandidates.map(object)]);
+      if (p.harmonizeCandidates.length) form.append(field("Harmonize", h));
+      confirm("Confirm cost", () => ({
+        configureCosts: {
+          alternative: cost.selectedIndex ? cost.selectedIndex - 1 : null,
+          additional: additional(),
+          x: x?.read() ?? null,
+          symbol_options: symbols.map((s) => s.selectedIndex),
+          harmonize: p.harmonizeCandidates[h.selectedIndex - 1] ?? null,
+        },
+      }));
+      break;
+    }
+    case "CHOOSE_TARGETS": {
+      const slots = q.payload.slots.map((s, i) => {
+        note("Target " + (i + 1));
+        const items = q.payload.mayKeepIllegal
+          ? [...s.legal, ...s.current]
+          : s.legal;
+        const choices = [...new Map(items.map((t) => [target(t), t])).values()];
+        return subset(form, choices, target, s.min, s.max);
+      });
+      confirm("Confirm targets", () => ({
+        selectTargets: { targets: slots.map((read) => read()) },
+      }));
+      break;
+    }
+    case "DIVIDE_VALUE": {
+      note("Assign exactly " + q.payload.total + " in total.");
+      const amounts = q.payload.recipients.map(([t, min]) => {
+        const input = numeric(min, q.payload.total);
+        form.append(field(target(t) + " · min " + min, input.input));
+        return (): [Target, Integer] => [t, input.read()];
+      });
+      confirm("Assign", () => ({
+        submitDivision: { assignments: amounts.map((get) => get()) },
+      }));
+      break;
+    }
+    case "PAY_MANA_AND_COSTS": {
+      const p = q.payload;
+      note(p.lockedTotal);
+      if (p.autoPay)
+        action("Auto-pay", {
+          payCosts: { auto_pay: true, methods: [], mana_abilities: [] },
+        });
+      const methods = p.methods.map(([text, ids], i) => {
+        note(text);
+        const read = subset(form, ids, object, 0, ids.length);
+        return (): [number, Integer[]] => [i, read()];
+      });
+      if (p.manaAbilities.length) note("Mana abilities in activation order");
+      const mana = subset(
+        form,
+        p.manaAbilities,
+        ([id, a]) => object(id) + " · " + a,
+        0,
+        p.manaAbilities.length,
+      );
+      if (p.optional) action("Decline", "declineOptionalPayment");
+      if (p.cancellable) action("Cancel", "cancelAndRollback");
+      confirm("Pay selected", () => ({
+        payCosts: {
+          auto_pay: false,
+          methods: methods.map((m) => m()).filter(([, ids]) => ids.length),
+          mana_abilities: mana(),
+        },
+      }));
+      break;
+    }
+    case "DECLARE_ATTACKERS": {
+      const options = q.payload.attackers.map(([id, targets]) => {
+        const s = select(["Hold back", ...targets.map(target)]);
+        form.append(field(object(id), s));
+        return (): [Integer, Target][] =>
+          s.selectedIndex ? [[id, targets[s.selectedIndex - 1]]] : [];
+      });
+      confirm("Declare attackers", () => ({
+        submitAttackers: { attacks: options.flatMap((read) => read()) },
+      }));
+      break;
+    }
+    case "DECLARE_BLOCKERS": {
+      const blocks = q.payload.blockers.map(([id, ids, cap]) => {
+        note(object(id));
+        const read = subset(form, ids, object, 0, cap);
+        return (): [Integer, Integer[]] => [id, read()];
+      });
+      confirm("Declare blockers", () => ({
+        submitBlockers: {
+          blocks: blocks.map((read) => read()).filter(([, ids]) => ids.length),
+        },
+      }));
+      break;
+    }
+    case "ORDER_SIMULTANEOUS_TRIGGERS": {
+      note("First goes on the stack first.");
+      const list = ordered(
+        form,
+        q.payload.triggers.map((_, i) => i),
+        (i) => q.payload.triggers[i],
+      );
+      confirm("Confirm order", () => ({ orderTriggers: { order: list() } }));
+      break;
+    }
+    case "CHOOSE_OPTIONAL_TRIGGER":
+      note(q.payload.description);
+      action("Yes", "yes", "primary");
+      action("No", "no");
+      break;
+    case "CHOOSE_REPLACEMENT_EFFECT":
+      note(q.payload.event);
+      q.payload.effects.forEach((text, index) =>
+        action(text, { selectReplacement: { index } }),
+      );
+      break;
+    case "SELECT_OBJECTS_FROM_ZONE": {
+      const { candidates } = q.payload;
+      const rule = powerRequirement(q.options?.validator, candidates);
+      if (rule === null) {
+        error.textContent = "Invalid power requirements.";
+        break;
+      }
+      if (rule) note("Choose creatures with total power at least " + rule.minimum + ".");
+      const objects = subset(
+        form, candidates,
+        (id) => rule ? object(id) + " · Power " + rule.power(id) : object(id),
+        q.min, q.max,
+        rule ? (ids) => "Total power " + rule.total(ids) : undefined,
+      );
+      confirm("Select", () => {
+        const selected = objects();
+        if (rule && rule.total(selected) < rule.minimum)
+          throw new Error("Total power must be at least " + rule.minimum + ".");
+        return { submitObjectSelection: { objects: selected } };
+      });
+      break;
+    }
+    case "ORDER_CARDS": {
+      const { cards, destinations } = q.payload;
+      const entries = cards.map((id) => ({ id, where: select(destinations) }));
+      note("Top cards are listed first.");
+      const read = ordered(
+        form,
+        entries,
+        (item) => object(item.id),
+        (item) => item.where,
+      );
+      const zone = (key: string) =>
+        read()
+          .filter((item) => destinations[item.where.selectedIndex] === key)
+          .map((item) => item.id);
+      confirm("Place cards", () => ({
+        submitOrdering: {
+          top: zone("Top"),
+          bottom: zone("Bottom"),
+          graveyard: zone("Graveyard"),
+        },
+      }));
+      break;
+    }
+    case "CHOOSE_PLAYER":
+      for (const id of q.payload.players)
+        action(seat(id), { submitPlayer: { player: id } });
+      break;
+    case "CHOOSE_OPTION_OR_VALUE":
+      note(title(q.payload.optionType));
+      if (q.payload.allowed)
+        for (const text of q.payload.allowed)
+          action(text, { submitChoiceValue: { value: { text } } });
+      else {
+        const n = numeric(q.min, q.max);
+        form.append(field("Value · " + q.min + "–" + q.max, n.input));
+        confirm("Confirm value", () => ({
+          submitChoiceValue: { value: { number: n.read() } },
+        }));
+      }
+      break;
+    case "CHOOSE_CARD_NAME": {
+      const input = el("input");
+      input.required = true;
+      form.append(field("Card name", input));
+      confirm("Name card", () => ({ submitCardName: { name: input.value } }));
+      break;
+    }
+    case "CHOOSE_UNTAP_SET": {
+      const objects = subset(form, q.payload.permanents, object, q.min, q.max);
+      confirm("Untap", () => ({ submitSet: { objects: objects() } }));
+      break;
+    }
+    case "SHORTCUT_RESPONSE": {
+      // CR 733.2b. The menu refers to absolute positions in the original
+      // sequence. Never number the filtered choices as a new sequence.
+      action("Accept", "accept", "primary");
+      const menu = q.options?.enumerated;
+      const allowed = new Set<bigint>();
+      if (Array.isArray(menu)) {
+        for (const entry of menu)
+          if (record(entry) && integer(entry.number)) allowed.add(BigInt(entry.number));
+      }
+      q.payload.sequence.forEach((text, at_index) => {
+        if (menu !== undefined && !allowed.has(BigInt(at_index))) return;
+        const label = menu === undefined ? text : text + " (step " + (at_index + 1) + ")";
+        action("Stop at " + label, { shorten: { at_index } });
+      });
+      break;
+    }
+    case "PREGAME_ACTION": {
+      const owner = view.players?.find((p) => p.playerId === view.viewerId);
+      const options = (owner?.designations as {
+        companionOptions?: Record<string, string>;
+      } | undefined)?.companionOptions;
+      if (options && q.payload.eligible.some((id) => options["OBJ_" + id])) {
+        heading.textContent = "Reveal a companion";
+        note("Choose one to reveal to the table, or confirm without a selection.");
+        for (const id of q.payload.eligible) {
+          const key = "OBJ_" + id;
+          const def = options[key];
+          if (def) cards.set(key, labels?.[def]?.name || title(def));
+        }
+      }
+      const objects = subset(form, q.payload.eligible, object, q.min, q.max);
+      confirm("Confirm selection", () => ({
+        submitPregame: { objects: objects() },
+      }));
+      break;
+    }
+    default:
+      q satisfies never;
+  }
+  form.append(options, error);
+  return form;
+}

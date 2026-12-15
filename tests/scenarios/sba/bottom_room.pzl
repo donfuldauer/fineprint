@@ -1,0 +1,77 @@
+{
+  "pzlVersion": 1,
+  "title": "A completed dungeon leaves the game without a graveyard move",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-SBA-001"
+  ],
+  "cr": [
+    "704.5t"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.sba_dungeon": "9e455e70619a901912bc4585d8ff8fe95beaef44c8cec13b4f19d3889273e9dd"
+    }
+  },
+  "prngSeed": 117,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "command": [
+          {
+            "id": "maze",
+            "card": "test.sba_dungeon"
+          }
+        ]
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [],
+  "stack": [],
+  "turn": {
+    "number": 1,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "answer": {
+        "type": "SETUP",
+        "bottommost": [
+          "maze"
+        ]
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "command",
+      "contents": [],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "exile",
+      "contents": [],
+      "owner": "p1"
+    }
+  ]
+}

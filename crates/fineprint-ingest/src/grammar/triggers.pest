@@ -1,0 +1,16 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+trigger = { (event | phase) ~ ", " ~ intervening? }
+event = { ("when " | "whenever ") ~ event_subject ~ " " ~ event_verb }
+event_subject = { "~" | (article | batch) ~ permanent ~ "s"? ~ controller? }
+article = { "a " | "an " | "another " }
+batch = { "one or more " ~ "other "? }
+event_verb = { ("enter" ~ "s"? ~ " the battlefield"?) | "dies" | "die" | ("attack" ~ "s"?) | ("block" ~ "s"?) | ("leave" ~ "s"? ~ " the battlefield") }
+phase = { "at the beginning of " ~ whose ~ step }
+whose = { "your " | "each " | "each opponent's " }
+step = { "upkeep" | "draw step" | "end step" | "combat" }
+intervening = { "if " ~ condition ~ ", " }
+condition = { "you control " ~ article ~ permanent }
+delayed = { "at the beginning of the next end step, " ~ effect }

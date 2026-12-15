@@ -1,0 +1,19 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+// REQ-ING-005. Case is folded before parsing. Validate mana with the DSL parser.
+space = _{ " "+ }
+number = @{ ASCII_DIGIT+ }
+quantity = { SOI ~ number ~ EOI }
+life = { "pay " ~ number ~ " life" }
+discard = { "discard a card" }
+sacrifice = { "sacrifice ~" }
+tap = { "{t}" }
+mana = @{ ("{" ~ (ASCII_ALPHANUMERIC | "/")+ ~ "}")+ }
+cost = _{ life | discard | sacrifice | tap | mana }
+costs = { SOI ~ cost ~ ("," ~ space? ~ cost)* ~ EOI }
+quality = @{ (ASCII_ALPHA | "-" | "'" | " ")+ }
+qualities = { SOI ~ "from " ~ item ~ (" and " ~ ("from ")? ~ item)* ~ EOI }
+item = @{ (!" and " ~ ANY)+ }
+single = { SOI ~ quality ~ EOI }

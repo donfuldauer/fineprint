@@ -272,6 +272,70 @@ fn trace_eff(o: &EvOracle, e: &TraceEffect) -> Option<String> {
 /// The event the brief's policy gives viewer `o` for `ev`.
 pub fn model(o: &EvOracle, ev: &OmniscientEvent) -> EngineDomainEvent {
     match ev {
+        OmniscientEvent::ChoiceMade { player } => EngineDomainEvent::ChoiceMade {
+            player_id: pstr(*player),
+        },
+        OmniscientEvent::ZoneChanged { object, from, to } => EngineDomainEvent::ZoneChanged {
+            object_id: vis_id(o, *object),
+            from: zone_str(from).to_owned(),
+            to: zone_str(to).to_owned(),
+        },
+        OmniscientEvent::TokenCreated { object } => EngineDomainEvent::TokenCreated {
+            object_id: vis_id(o, *object),
+        },
+        OmniscientEvent::SpellCast { player, object } => EngineDomainEvent::SpellCast {
+            player_id: pstr(*player),
+            object_id: vis_id(o, *object),
+        },
+        OmniscientEvent::AbilityActivated { player, source } => {
+            EngineDomainEvent::AbilityActivated {
+                player_id: pstr(*player),
+                source_id: vis_id(o, *source),
+            }
+        }
+        OmniscientEvent::StackResolved { controller, object } => EngineDomainEvent::StackResolved {
+            controller_id: pstr(*controller),
+            object_id: vis_id(o, *object),
+        },
+        OmniscientEvent::AttackDeclared { attacker, target } => EngineDomainEvent::AttackDeclared {
+            attacker_id: vis_id(o, *attacker),
+            target: holder_view(o, target),
+        },
+        OmniscientEvent::BlockDeclared { blocker, attacker } => EngineDomainEvent::BlockDeclared {
+            blocker_id: vis_id(o, *blocker),
+            attacker_id: vis_id(o, *attacker),
+        },
+        OmniscientEvent::DamageDealt {
+            target,
+            amount,
+            combat,
+        } => EngineDomainEvent::DamageDealt {
+            target: holder_view(o, target),
+            amount: *amount,
+            combat: *combat,
+        },
+        OmniscientEvent::CountersChanged { target, delta } => EngineDomainEvent::CountersChanged {
+            target: holder_view(o, target),
+            delta: *delta,
+        },
+        OmniscientEvent::LifeChanged { player, delta } => EngineDomainEvent::LifeChanged {
+            player_id: pstr(*player),
+            delta: *delta,
+        },
+        OmniscientEvent::TappedChanged { object, tapped } => EngineDomainEvent::TappedChanged {
+            object_id: vis_id(o, *object),
+            tapped: *tapped,
+        },
+        OmniscientEvent::FaceDownRevealed {
+            object,
+            card_def_id,
+        } => EngineDomainEvent::FaceDownRevealed {
+            object_id: ostr(*object),
+            card_def_id: card_def_id.clone(),
+        },
+        OmniscientEvent::CardRevealed { object } => EngineDomainEvent::CardRevealed {
+            object_id: vis_id(o, *object),
+        },
         OmniscientEvent::TriggerPutOnStack {
             controller,
             source,
@@ -431,6 +495,20 @@ pub fn model(o: &EvOracle, ev: &OmniscientEvent) -> EngineDomainEvent {
 /// The wire `type` of an input event.
 pub fn wire_type(ev: &OmniscientEvent) -> &'static str {
     match ev {
+        OmniscientEvent::ChoiceMade { .. } => "ChoiceMadeEvent",
+        OmniscientEvent::ZoneChanged { .. } => "ZoneChangedEvent",
+        OmniscientEvent::TokenCreated { .. } => "TokenCreatedEvent",
+        OmniscientEvent::SpellCast { .. } => "SpellCastEvent",
+        OmniscientEvent::AbilityActivated { .. } => "AbilityActivatedEvent",
+        OmniscientEvent::StackResolved { .. } => "StackResolvedEvent",
+        OmniscientEvent::AttackDeclared { .. } => "AttackDeclaredEvent",
+        OmniscientEvent::BlockDeclared { .. } => "BlockDeclaredEvent",
+        OmniscientEvent::DamageDealt { .. } => "DamageDealtEvent",
+        OmniscientEvent::CountersChanged { .. } => "CountersChangedEvent",
+        OmniscientEvent::LifeChanged { .. } => "LifeChangedEvent",
+        OmniscientEvent::TappedChanged { .. } => "TappedChangedEvent",
+        OmniscientEvent::CardRevealed { .. } => "CardRevealedEvent",
+        OmniscientEvent::FaceDownRevealed { .. } => "FaceDownRevealedEvent",
         OmniscientEvent::TriggerPutOnStack { .. } => "TriggerPutOnStackEvent",
         OmniscientEvent::TriggerRemoved { .. } => "TriggerRemovedEvent",
         OmniscientEvent::CostPaid { .. } => "CostPaidEvent",
@@ -453,6 +531,20 @@ pub fn wire_type(ev: &OmniscientEvent) -> &'static str {
 /// The variant index of an output event (for order checks), matching [`wire_type`].
 pub fn out_type(ev: &EngineDomainEvent) -> &'static str {
     match ev {
+        EngineDomainEvent::ChoiceMade { .. } => "ChoiceMadeEvent",
+        EngineDomainEvent::ZoneChanged { .. } => "ZoneChangedEvent",
+        EngineDomainEvent::TokenCreated { .. } => "TokenCreatedEvent",
+        EngineDomainEvent::SpellCast { .. } => "SpellCastEvent",
+        EngineDomainEvent::AbilityActivated { .. } => "AbilityActivatedEvent",
+        EngineDomainEvent::StackResolved { .. } => "StackResolvedEvent",
+        EngineDomainEvent::AttackDeclared { .. } => "AttackDeclaredEvent",
+        EngineDomainEvent::BlockDeclared { .. } => "BlockDeclaredEvent",
+        EngineDomainEvent::DamageDealt { .. } => "DamageDealtEvent",
+        EngineDomainEvent::CountersChanged { .. } => "CountersChangedEvent",
+        EngineDomainEvent::LifeChanged { .. } => "LifeChangedEvent",
+        EngineDomainEvent::TappedChanged { .. } => "TappedChangedEvent",
+        EngineDomainEvent::CardRevealed { .. } => "CardRevealedEvent",
+        EngineDomainEvent::FaceDownRevealed { .. } => "FaceDownRevealedEvent",
         EngineDomainEvent::TriggerPutOnStack { .. } => "TriggerPutOnStackEvent",
         EngineDomainEvent::TriggerRemoved { .. } => "TriggerRemovedEvent",
         EngineDomainEvent::CostPaid { .. } => "CostPaidEvent",

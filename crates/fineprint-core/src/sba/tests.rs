@@ -36,7 +36,7 @@ use crate::replacement::{
 };
 use crate::state::{DesignationValue, GameState};
 use crate::txn::Transactional;
-use crate::zones::{MoveRequest, ZoneId, ZoneKind, Zones, ZonesConfig};
+use crate::zones::{MoveRequest, OutsidePool, ZoneId, ZoneKind, Zones, ZonesConfig};
 
 // ---------------------------------------------------------------------------------------------
 // Harness
@@ -453,6 +453,21 @@ struct Run {
     hash: Digest,
 }
 
+// CR 404.3: even tests focused on a different SBA choice must check the
+// owner of every card before submitting an arrival-order timeout.
+fn assert_graveyard_order(w: &World, req: &PendingChoiceRequest) {
+    assert_eq!(req.choice_type, ChoiceType::OrderCards);
+    assert_eq!(req.reason.cr, "CR 404.3");
+    assert!(!req.hidden);
+    let ChoicePayload::OrderCards { cards, .. } = &req.payload else {
+        panic!("missing graveyard group");
+    };
+    assert!(cards.len() >= 2);
+    for card in cards {
+        assert_eq!(w.zones.object(*card).unwrap().owner, req.chooser);
+    }
+}
+
 /// Runs one pass on a clone of `w` in a choice session, answering `answers` in order.
 fn drive(w: &World, answers: &[u32]) -> Run {
     let mut session = ChoiceSession::start(w.clone(), run_pass).unwrap();
@@ -471,6 +486,11 @@ fn drive(w: &World, answers: &[u32]) -> Run {
             }
             Status::Pending(r) => r.clone(),
         };
+        if pending.reason.cr == "CR 404.3" {
+            assert_graveyard_order(w, &pending);
+            session.submit_default(pending.request_id).unwrap();
+            continue;
+        }
         let index = *answers.next().expect("more requests than answers");
         session
             .submit(
@@ -1919,7 +1939,23 @@ fn ceasing_copies_capture_all_lki_before_any_removal() {
     w.env.spell_copies = BTreeSet::from([a, b]);
     let out = pass(&mut w);
     assert_eq!(out.ceased, [a, b]);
-    assert!(out.executed.is_empty());
+    // REQ-EVENT-001, REQ-EVENT-002: a single link ends exactly once.
+    assert_eq!(out.executed.len(), 1);
+    assert_eq!(out.executed[0].events.len(), 1);
+    assert_eq!(
+        out.executed[0].events[0].unattached,
+        [crate::events::UnattachRecord {
+            attachment: b,
+            host: AttachTarget::Permanent(a)
+        }]
+    );
+    assert_eq!(w.events.log().batches().last(), out.executed.last());
+    let occurrences = crate::triggers::events_from_batch(&out.executed[0]);
+    assert_eq!(occurrences.len(), 1);
+    assert_eq!(
+        occurrences[0].kinds,
+        [fineprint_dsl::ability::EventKind::Unattached]
+    );
     assert_eq!(w.lki.get(a).unwrap().attached_here(), [b]);
     assert_eq!(
         w.lki.get(b).unwrap().permanent().unwrap().attached_to(),
@@ -2061,6 +2097,11 @@ fn drive_answers(w: &World, answers: &[ChoiceResponse]) -> (Run, Vec<PendingChoi
             }
             Status::Pending(r) => r.clone(),
         };
+        if pending.reason.cr == "CR 404.3" {
+            assert_graveyard_order(w, &pending);
+            session.submit_default(pending.request_id).unwrap();
+            continue;
+        }
         let answer = answers.next().expect("more requests than answers").clone();
         session.submit(pending.request_id, answer).unwrap();
         asked.push(pending);
@@ -2093,7 +2134,7 @@ fn batch_shape(out: &SbaOutcome) -> BatchShape {
                     kind,
                     amount,
                 } => removals.push((*o, kind.clone(), *amount)),
-                GameEvent::Unattach { .. } => {}
+                GameEvent::Unattach { .. } | GameEvent::UnattachFrom { .. } => {}
                 other => panic!("unexpected event {other:?}"),
             }
         }
@@ -2107,7 +2148,9 @@ fn unattach_events(out: &SbaOutcome) -> Vec<ObjectId> {
         .iter()
         .flat_map(|b| &b.events)
         .filter_map(|ev| match ev.instance.event() {
-            GameEvent::Unattach { attachment } => Some(*attachment),
+            GameEvent::Unattach { attachment } | GameEvent::UnattachFrom { attachment, .. } => {
+                Some(*attachment)
+            }
             _ => None,
         })
         .collect()
@@ -2340,6 +2383,11 @@ fn sba_704_5j_overlapping_names_keep_a_maximal_set() {
     let mut session = ChoiceSession::start(w.clone(), run_pass).unwrap();
     let id = session.pending().unwrap().request_id;
     session.submit_default(id).unwrap();
+    // CR 404.3: both losers enter the same graveyard.
+    let order = session.pending().unwrap();
+    assert_eq!(order.chooser, p(1));
+    assert_graveyard_order(&w, order);
+    session.submit_default(order.request_id).unwrap();
     let Status::Done { state, .. } = session.status() else {
         panic!("not done");
     };
@@ -3059,6 +3107,118 @@ fn sba_704_5t_dungeon() {
     assert_eq!(w.lki.get(done).unwrap().zone(), ZoneId::Command);
     assert!(w.zones.object(pending).is_some());
     assert!(w.zones.object(elsewhere).is_some());
+
+    // REQ-SUB-003, CR 701.49c: the same card is available to the owner on the next venture.
+    let pool = OutsidePool::Dungeon;
+    assert_eq!(w.zones.outside_cards(p(1), pool), [card]);
+    assert!(w.zones.outside_cards(p(2), pool).is_empty());
+    let other = w.card(noncreature("test.dungeon_d", "Dungeon"));
+    w.zones.add_outside_card(p(1), pool, other).unwrap();
+    let layout = |id: &str| crate::designations::DungeonLayout {
+        dungeon: id.to_owned(),
+        rooms: vec![crate::designations::DungeonRoom {
+            id: "start".to_owned(),
+            exits: vec![],
+        }],
+    };
+    let first = layout("test.dungeon_a");
+    let second = layout("test.dungeon_d");
+    let mut session = ChoiceSession::start(w, |w: &mut World, ch: &mut ChoiceContext<'_>| {
+        crate::designations::venture_from_outside(
+            &mut w.zones,
+            &mut w.ids,
+            ch,
+            &crate::interp::EvalContext::new(p(1)),
+            p(1),
+            |id| {
+                if id == card {
+                    Some(&first)
+                } else if id == other {
+                    Some(&second)
+                } else {
+                    None
+                }
+            },
+        )
+    })
+    .unwrap();
+    let request = session.pending().unwrap();
+    assert_eq!(request.chooser, p(1));
+    session
+        .submit(
+            request.request_id,
+            ChoiceResponse::SubmitChoiceValue {
+                value: crate::choice::ChoiceValue::Text(first.dungeon.clone()),
+            },
+        )
+        .unwrap();
+    let Status::Done {
+        state: w,
+        output: Some((next, progress)),
+    } = session.status()
+    else {
+        panic!("expected a dungeon entry");
+    };
+    assert_eq!(progress.dungeon, first.dungeon);
+    assert_eq!(progress.room, "start");
+    assert_ne!(*next, done);
+    assert_eq!(w.card_of(*next), card);
+    assert_eq!(w.zone_of_card(card), Some(ZoneId::Command));
+    assert_eq!(w.zones.outside_cards(p(1), pool), [other]);
+    assert!(w.clone().found_by("704.5t").is_empty());
+}
+
+// REQ-SUB-003, CR 701.49a: filter ineligible layouts before choosing. A malformed
+// layout must not consume a card. Copies of a single eligible dungeon do not prompt.
+#[test]
+fn sba_704_5t_dungeon_pool_filter_and_validate_before_entry() {
+    use crate::designations::{DungeonLayout, DungeonRoom, venture_from_outside};
+    let mut w = World::new();
+    let pool = OutsidePool::Dungeon;
+    for n in [3, 2, 1] {
+        w.zones
+            .add_outside_card(p(1), pool, CardId::new(n))
+            .unwrap();
+    }
+    let ctx = crate::interp::EvalContext::new(p(1));
+    let layout = DungeonLayout {
+        dungeon: "test.synthetic".to_owned(),
+        rooms: vec![DungeonRoom {
+            id: "top".to_owned(),
+            exits: vec![],
+        }],
+    };
+    let invalid = DungeonLayout {
+        rooms: Vec::new(),
+        ..layout.clone()
+    };
+    let session = ChoiceSession::start(w, |w: &mut World, ch: &mut ChoiceContext<'_>| {
+        let before = w.zones.clone();
+        assert!(
+            venture_from_outside(&mut w.zones, &mut w.ids, ch, &ctx, p(1), |_| None)?.is_none()
+        );
+        assert!(matches!(
+            venture_from_outside(&mut w.zones, &mut w.ids, ch, &ctx, p(1), |_| Some(&invalid)),
+            Err(Interrupt::Error(_))
+        ));
+        assert_eq!(w.zones, before);
+        venture_from_outside(&mut w.zones, &mut w.ids, ch, &ctx, p(1), |card| {
+            (card != CardId::new(1)).then_some(&layout)
+        })
+    })
+    .unwrap();
+    let Status::Done {
+        state,
+        output: Some((object, _)),
+    } = session.status()
+    else {
+        panic!("expected automatic dungeon entry");
+    };
+    assert_eq!(state.zones.object_of_card(CardId::new(2)), Some(*object));
+    assert_eq!(
+        state.zones.outside_cards(p(1), pool),
+        [CardId::new(1), CardId::new(3)]
+    );
 }
 
 // REQ-SBA-001, CR 704.5t, CR 704.3: a completed dungeon removed in the same pass as a move:
@@ -3332,6 +3492,11 @@ fn property_legend_rule() {
         let mut asked: BTreeSet<Vec<ObjectId>> = BTreeSet::new();
         let mut losers: BTreeSet<ObjectId> = BTreeSet::new();
         while let Some(r) = session.pending().cloned() {
+            if r.reason.cr == "CR 404.3" {
+                assert_graveyard_order(&w, &r);
+                session.submit_default(r.request_id).unwrap();
+                continue;
+            }
             let ChoicePayload::SelectObjectsFromZone { candidates } = &r.payload else {
                 panic!("payload");
             };
@@ -3444,7 +3609,9 @@ fn prevented_move_still_removes_counters_and_unattaches() {
         .map(|ev| ev.instance.event())
         .collect();
     assert_eq!(events.len(), 3);
-    assert!(matches!(events.first(), Some(GameEvent::Unattach { attachment }) if *attachment == c));
+    assert!(
+        matches!(events.first(), Some(GameEvent::UnattachFrom { attachment,.. }) if *attachment == c)
+    );
 
     // Control: without the Skip the creature leaves; same single batch.
     let (mut w, host, c) = build();
@@ -3592,7 +3759,9 @@ fn unattach_events_in_the_batch_reach_triggers_with_look_back() {
                 target: CounterTarget::Object(o),
                 ..
             } => ("counters", *o),
-            GameEvent::Unattach { attachment } => ("unattach", *attachment),
+            GameEvent::Unattach { attachment } | GameEvent::UnattachFrom { attachment, .. } => {
+                ("unattach", *attachment)
+            }
             other => panic!("unexpected {other:?}"),
         })
         .collect();
@@ -4066,7 +4235,21 @@ fn design_same_object_side_events_in_one_batch() {
             Err(BusInterrupt::Pending(r)) => Err(Interrupt::Pending(r)),
         }
     };
-    let session = ChoiceSession::start(w.clone(), procedure).unwrap();
+    let mut session = ChoiceSession::start(w.clone(), procedure).unwrap();
+    // CR 404.3: X and Y enter the same owner's graveyard together.
+    let request = session.pending().expect("expected graveyard order");
+    assert_graveyard_order(&w, request);
+    assert_eq!(request.chooser, p(1));
+    session
+        .submit(
+            request.request_id,
+            ChoiceResponse::SubmitOrdering {
+                top: vec![],
+                bottom: vec![],
+                graveyard: vec![y, x],
+            },
+        )
+        .unwrap();
     let Status::Done { state, output } = session.status() else {
         panic!("pending");
     };
@@ -4716,6 +4899,11 @@ fn drive_defaults(w: &World) -> (Run, Vec<PendingChoiceRequest>) {
             }
             Status::Pending(r) => r.clone(),
         };
+        if pending.reason.cr == "CR 404.3" {
+            assert_graveyard_order(w, &pending);
+            session.submit_default(pending.request_id).unwrap();
+            continue;
+        }
         session.submit_default(pending.request_id).unwrap();
         asked.push(pending);
     }
@@ -6977,4 +7165,135 @@ fn sba_f13_follow_up_chooser_is_controller_after_sba_batch() {
     assert_eq!(asked_stale[0].chooser, p(2));
     assert_eq!(calls, [0, 0]);
     stale.out.expect("the pass failed");
+}
+
+// REQ-SBA-001, REQ-EVENT-001. CR 704.5n, CR 701.3d.
+#[test]
+fn earlier_replacement_attachment_survives_planned_unattach() {
+    let mut w = World::new();
+    let d = w.create(1, ZoneKind::Battlefield, equipment());
+    let gear = w.create(1, ZoneKind::Battlefield, equipment());
+    let old = AttachTarget::Player(p(2));
+    let new = AttachTarget::Permanent(w.creature(1, 3));
+    w.attach(d, old);
+    w.attach(gear, old);
+    let mut matcher = EventMatcher::new(BusEventKind::Unattach);
+    matcher.affected_object = Some(d);
+    w.registry
+        .add(ReplacementEffect::new(
+            e(1),
+            matcher,
+            Action::Instead(vec![GameEvent::Attach {
+                attachment: gear,
+                target: new,
+            }]),
+        ))
+        .unwrap();
+    let out = pass(&mut w);
+    assert_eq!(w.permanents.attached_to(gear), Some(new));
+    assert_eq!(out.executed[0].events.len(), 1);
+    assert_eq!(
+        out.executed[0].events[0].unattached,
+        [crate::events::UnattachRecord {
+            attachment: gear,
+            host: old
+        }]
+    );
+}
+
+fn copy_context<'a>(w: &'a mut World, snapshot: &'a Snapshot) -> EventContext<'a> {
+    EventContext {
+        game: &mut w.game,
+        zones: &mut w.zones,
+        ids: &mut w.ids,
+        permanents: &mut w.permanents,
+        memories: &mut w.memories,
+        lki: &mut w.lki,
+        events: &mut w.events,
+        provider: snapshot,
+    }
+}
+
+#[test]
+fn req_sba_001_req_core_002_copy_status_survives_external_moves() {
+    for spell in [false, true] {
+        let mut w = World::new();
+        let card = w.card(creature("test.persistent", 2));
+        let snapshot = w.snapshot();
+        let mut ctx = copy_context(&mut w, &snapshot);
+        let id = if spell {
+            ctx.create_spell_copy(card, p(1)).unwrap()
+        } else {
+            ctx.create_card_copy(card, p(1), ZoneKind::Exile, None)
+                .unwrap()
+        };
+        let marked = encode_to_vec(w.events.markers());
+        let mut alternate = w.events.markers().clone();
+        alternate.retire_copy(card);
+        assert_ne!(marked, encode_to_vec(&alternate));
+        if spell {
+            assert!(w.check().is_empty());
+        }
+        let hand = w.move_to(id, ZoneKind::Hand);
+        assert_ne!(id, hand);
+        assert_eq!(marked, encode_to_vec(w.events.markers()));
+        assert_eq!(pass(&mut w).ceased, [hand]);
+        assert_eq!(encode_to_vec(&alternate), encode_to_vec(w.events.markers()));
+        assert!(w.check().is_empty());
+    }
+}
+
+#[test]
+fn req_sba_001_req_core_002_prepared_exemption_is_bound_to_both_residencies() {
+    use crate::layouts::PREPARED_DESIGNATION;
+    for end in 0..4 {
+        let mut w = World::new();
+        let source = w.creature(1, 2);
+        w.permanents
+            .set_designation(
+                source,
+                PREPARED_DESIGNATION,
+                crate::state::DesignationValue::Flag,
+            )
+            .unwrap();
+        let card = w.card(creature("test.prepared", 1));
+        let snap = w.snapshot();
+        let id = copy_context(&mut w, &snap)
+            .create_card_copy(card, p(1), ZoneKind::Exile, Some(source))
+            .unwrap();
+        assert!(pass(&mut w).ceased.is_empty());
+        let expected = match end {
+            0 => {
+                w.permanents
+                    .clear_designation(source, PREPARED_DESIGNATION)
+                    .unwrap();
+                id
+            }
+            1 => {
+                w.move_to(source, ZoneKind::Graveyard);
+                id
+            }
+            2 => w.move_to(id, ZoneKind::Hand),
+            _ => w.move_to(id, ZoneKind::Exile),
+        };
+        assert_eq!(pass(&mut w).ceased, [expected]);
+        assert!(!w.events.markers().is_card_copy(card));
+    }
+}
+
+#[test]
+fn req_sba_001_req_core_002_permanent_spell_copy_resolves_to_token() {
+    let mut w = World::new();
+    let card = w.card(creature("test.permanent_copy", 2));
+    let snap = w.snapshot();
+    let id = copy_context(&mut w, &snap)
+        .create_spell_copy(card, p(1))
+        .unwrap();
+    let body = w.move_to(id, ZoneKind::Battlefield);
+    w.events.markers_mut().resolve_permanent_copy(card);
+    assert!(w.events.markers().is_token(card));
+    assert!(!w.events.markers().is_spell_copy(card));
+    assert!(pass(&mut w).ceased.is_empty());
+    let gy = w.move_to(body, ZoneKind::Graveyard);
+    assert_eq!(pass(&mut w).ceased, [gy]);
 }

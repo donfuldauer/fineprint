@@ -17,6 +17,8 @@ rmp-serde = { workspace = true }
 serde_json = { workspace = true }
 
 [features]
+# In-process bot simulation for the synthetic deck harness.
+simulation = []
 # Full-recompute debug mode of the layer cache (REQ-LAYER-005): the cache stores nothing and
 # every evaluation is computed afresh. Not a default; CI's `differential` job enables it.
 full-recompute = []

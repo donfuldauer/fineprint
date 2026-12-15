@@ -935,6 +935,7 @@ struct Fake {
     stack_in: Vec<Step>,
     /// Resolving during declare attackers puts a creature onto the battlefield attacking.
     resolve_adds_attacker: bool,
+    end_on_resolution: bool,
     /// Resolving during declare blockers flips `first_strike`.
     resolve_flips_first_strike: bool,
     /// The current step at each `first_strike_damage_step` query, in order (R5).
@@ -955,6 +956,7 @@ impl Fake {
             first_strike: false,
             stack_in: Vec::new(),
             resolve_adds_attacker: false,
+            end_on_resolution: false,
             resolve_flips_first_strike: false,
             first_strike_reads: std::cell::RefCell::new(Vec::new()),
         }
@@ -967,6 +969,8 @@ impl Fake {
 
 fn trig(controller: PlayerId, id: &str) -> PendingTrigger {
     PendingTrigger {
+        snapshot: None,
+        occurrences: Vec::new(),
         origin: TriggerOrigin::Event,
         controller,
         source: None,
@@ -1009,6 +1013,9 @@ impl PlacementEnv for NoTargets {
 }
 
 impl HeartbeatHost for Fake {
+    fn phase_and_step(&self) -> (Option<Phase>, Option<Step>) {
+        (None, self.step)
+    }
     fn game(&self) -> &GameState {
         &self.game
     }
@@ -1042,8 +1049,16 @@ impl HeartbeatHost for Fake {
     fn stack_is_empty(&self) -> bool {
         self.stack.is_empty()
     }
-    fn resolve_top(&mut self, _choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+    fn resolve_top(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
         self.log.push(Ev::Resolve);
+        if self.end_on_resolution {
+            if self.step == Some(Step::BeginningOfCombat) {
+                choices.edit_turn(|plan, c| end_the_combat_phase(self, plan, c))?;
+            } else {
+                choices.edit_turn(|plan, c| end_the_turn(self, plan, c))?;
+            }
+            return Ok(());
+        }
         self.stack.pop();
         if self.resolve_adds_attacker && self.step == Some(Step::DeclareAttackers) {
             self.attackers = true;
@@ -2622,4 +2637,178 @@ fn req_turn_002_cr_508_8_attackers_check_query_only_when_declare_attackers_is_sk
     assert!(s.skip_blockers_and_damage());
     assert_eq!(s.next_item(), Some(seg(Step::EndOfCombat)));
     assert!(!s.attackers_check_is_next());
+}
+
+#[test]
+fn req_turn_003_extra_turn_skip_and_early_termination() {
+    let mut w = world(2);
+    let p = w.host.p(1);
+    w.sched.add_extra_turn(p);
+    w.sched.add_step_skip(p, Step::Untap);
+    w.host.stack_in.push(Step::Upkeep);
+    w.host.end_on_resolution = true;
+    let (_, report, asks) = run(w, |w, c| {
+        let turn = w
+            .sched
+            .next_turn(w.host.game().turn_order(), &all_in, false)
+            .unwrap();
+        assert!(turn.extra);
+        planned(w, &turn, c)
+    });
+    assert_eq!(asks, 2);
+    assert_eq!(report.active_player, p);
+    assert_eq!(
+        report
+            .segments
+            .iter()
+            .map(|s| s.segment)
+            .collect::<Vec<_>>(),
+        [Segment::Step(Step::Upkeep), Segment::Step(Step::Cleanup)]
+    );
+}
+
+#[test]
+fn req_turn_003_combat_exit_does_not_regrant_priority() {
+    let mut w = world(2);
+    w.host.stack_in.push(Step::BeginningOfCombat);
+    w.host.end_on_resolution = true;
+    let (w, report, _) = run(w, |w, c| {
+        let a = w.host.p(0);
+        run_turn(&mut w.host, &mut w.ts, &TurnBasedRegistry::standard(), a, c)
+    });
+    assert_eq!(
+        w.ts.heartbeat()
+            .passes()
+            .iter()
+            .filter(|p| p.step == Some(Step::BeginningOfCombat))
+            .count(),
+        2
+    );
+    assert!(
+        !report
+            .segments
+            .iter()
+            .any(|s| s.segment == Segment::Step(Step::DeclareAttackers))
+    );
+    assert!(
+        report
+            .segments
+            .iter()
+            .any(|s| s.segment == Segment::Step(Step::End))
+    );
+}
+
+#[test]
+fn req_turn_003_controlled_session_authenticates_the_decider() {
+    let mut session = ChoiceSession::start_controlled(
+        world(3),
+        |_, c| c.ask(request(p(1), vec![])),
+        controlled_turn(),
+    )
+    .unwrap();
+    let route = session.routed_pending().unwrap();
+    assert_eq!(route.decider, p(2));
+    assert_eq!(route.request.chooser, p(1));
+    let id = route.request.request_id;
+    assert!(session.submit(id, ChoiceResponse::PassPriority).is_err());
+    assert!(session.submit_default(id).is_err());
+    for actor in [p(1), p(3)] {
+        assert!(
+            session
+                .submit_by(actor, id, ChoiceResponse::PassPriority)
+                .is_err()
+        );
+        assert_eq!(session.routed_pending().unwrap(), route);
+    }
+    session
+        .submit_by(p(2), id, ChoiceResponse::PassPriority)
+        .unwrap();
+    assert!(session.pending().is_none());
+}
+
+#[test]
+fn req_turn_003_req_dsl_009_choose_skip_then_consume_only_that_skip() {
+    use fineprint_dsl::ability::ReplacementOp;
+    let mut w = world(2);
+    let active = w.host.p(0);
+    for n in [1, 2] {
+        w.sched
+            .install_skip(
+                &ReplacementOp::Skip,
+                active,
+                crate::turn::control::SkipWindow::Step(Step::Upkeep),
+                Some(FollowUpId(n)),
+            )
+            .unwrap();
+    }
+    let mut session = ChoiceSession::start(w, |w, c| {
+        for _ in 0..3 {
+            let turn = w
+                .sched
+                .next_turn_with_choices(w.host.game().turn_order(), &all_in, false, c)?
+                .unwrap();
+            planned(w, &turn, c)?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let req = session.pending().unwrap();
+    assert_eq!(req.choice_type, ChoiceType::ChooseReplacementEffect);
+    assert_eq!(req.chooser, active);
+    session
+        .submit(
+            req.request_id,
+            ChoiceResponse::SelectReplacement { index: 1 },
+        )
+        .unwrap();
+    while let Some(req) = session.pending() {
+        assert_eq!(req.choice_type, ChoiceType::PriorityAction);
+        session.submit_default(req.request_id).unwrap();
+    }
+    let Status::Done { state, .. } = session.status() else {
+        unreachable!()
+    };
+    let follows = state
+        .host
+        .log
+        .iter()
+        .filter_map(|e| match e {
+            Ev::FollowUp(id) => Some(*id),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(follows, [FollowUpId(2), FollowUpId(1)]);
+    assert_eq!(
+        state
+            .host
+            .log
+            .iter()
+            .filter(|e| **e == Ev::Step(Step::Upkeep))
+            .count(),
+        1
+    );
+    assert_eq!(state.sched.pending_step_skips(active, Step::Upkeep), 0);
+}
+
+/// REQ-FMT-003, CR 800.4k, 800.4m. Effects expire at dropped extra and normal turns.
+#[test]
+fn req_fmt_003_departure_turn_boundary() {
+    let mut scheduler = TurnScheduler::new(p(1));
+    let order = seats(4);
+    assert_eq!(take(&mut scheduler, &order).player, p(1));
+    scheduler.add_extra_turn(p(3));
+    let mut dropped = Vec::new();
+    let mut choices = ChoiceContext::auto_default();
+    let next = scheduler
+        .next_turn_recording_departures(
+            &order,
+            &|player| player == p(1) || player == p(4),
+            false,
+            &mut choices,
+            &mut dropped,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.player, p(4));
+    assert_eq!(dropped, vec![p(3), p(2), p(3)]);
 }

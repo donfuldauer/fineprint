@@ -1,0 +1,304 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+use super::*;
+use crate::{import::normalize::normalize_card, tokenize::TokenizerConfig};
+use fineprint_dsl::vocab::RulesVocabulary;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    sync::atomic::{AtomicU32, Ordering},
+};
+
+const ID: &str = "00000000-0000-0000-0000-000000000098";
+fn record(text: &str) -> NormalizedCardRecord {
+    normalize_card(&json!({"oracle_id":ID,"name":"Synthetic Subject","layout":"normal","type_line":"Creature","mana_cost":"{2}","power":"2","toughness":"2","oracle_text":text,"legalities":{"modern":"legal"}})).unwrap()
+}
+
+fn run(record: &NormalizedCardRecord, overrides: &Overrides, previous: &Build) -> Build {
+    let config = TokenizerConfig::default();
+    let grammar = Grammar::new(RulesVocabulary::bundled().unwrap(), &config);
+    build(
+        std::slice::from_ref(record),
+        &grammar,
+        overrides,
+        &previous.definitions,
+    )
+    .unwrap()
+}
+fn initial(record: &NormalizedCardRecord) -> Build {
+    run(record, &Overrides::default(), &Build::default())
+}
+
+fn load(files: &[Value]) -> Result<Overrides, String> {
+    static INDEX: AtomicU32 = AtomicU32::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "fp98-{}-{}",
+        std::process::id(),
+        INDEX.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir(&dir).unwrap();
+    for (i, file) in files.iter().enumerate() {
+        fs::write(
+            dir.join(format!("{i}.json")),
+            file.as_str().map_or_else(|| file.to_string(), String::from),
+        )
+        .unwrap();
+    }
+    let result = Overrides::load(&dir);
+    fs::remove_dir_all(dir).unwrap();
+    result
+}
+
+fn full(d: &CardDefinitionDSL) -> Value {
+    json!({"oracle_id":ID,"oracleTextHash":d.source.oracle_text_hash,"definition":d,"overrideSource":"client"})
+}
+
+// REQ-ING-012. All seven fields are independently framed, normalized and ordered.
+#[test]
+fn every_characteristic_changes_the_correct_face() {
+    let face = record("Flying").faces.remove(0);
+    let other = record("Haste").faces.remove(0);
+    let pair = [face.clone(), other.clone()];
+    for i in 0..7 {
+        let mut changed = pair.clone();
+        let f = &mut changed[1];
+        match i {
+            0 => f.oracle_text = Some("Other".into()),
+            1 => f.subtypes.push("Test".into()),
+            2 => f.mana_cost_text = Some("{3}".into()),
+            3 => f.power = Some("1".into()),
+            4 => f.toughness = Some("1".into()),
+            5 => f.loyalty = Some("1".into()),
+            _ => f.defense = Some("1".into()),
+        }
+        assert_eq!(face_hash(&changed[0]), face_hash(&face));
+        assert_ne!(face_hash(&changed[1]), face_hash(&other));
+        assert_ne!(oracle_text_hash(&changed), oracle_text_hash(&pair));
+    }
+    assert_ne!(oracle_text_hash(&pair), oracle_text_hash(&[other, face]));
+    assert_eq!(
+        record("Flying\r\nHaste").oracle_text_hash,
+        record("Flying\nHaste").oracle_text_hash
+    );
+}
+
+// REQ-ING-007, REQ-ING-008, REQ-ING-012. No status or test evidence survives by declaration.
+#[test]
+fn stale_and_forged() {
+    let input = record("");
+    let base = initial(&input);
+    let mut forged = base.definitions[ID].clone();
+    assert_eq!(forged.support_status, SupportStatus::AutoParsed, "{base:?}");
+    forged.support_status = SupportStatus::Verified;
+    forged.source.verified_by = Some(vec!["1".repeat(64)]);
+    let files = load(&[full(&forged.seal().unwrap())]).unwrap();
+    let accepted = run(&input, &files, &base);
+    let d = &accepted.definitions[ID];
+    assert_eq!(d.source.origin, Origin::ClientOverride, "{accepted:?}");
+    assert_eq!(d.source.override_source.as_deref(), Some("client"));
+    assert_eq!(d.source.verified_by, None);
+    assert_eq!(d.support_status, SupportStatus::AutoParsed);
+    let mut changed = record("Flying");
+    changed.oracle_text_hash = input.oracle_text_hash.clone();
+    for source in [&files, &Overrides::default()] {
+        let stale = run(&changed, source, &accepted);
+        assert_eq!(
+            stale.definitions[ID].support_status,
+            SupportStatus::Partial,
+            "{stale:?}"
+        );
+        assert!(stale.changes[ID].stale_override);
+        assert!(stale.issues[ID][0].contains("stale override"));
+        assert_eq!(stale.changes[ID].fields, ["faces[0].oracle_text"]);
+    }
+    let fresh = run(&changed, &Overrides::default(), &base);
+    assert!(!fresh.changes[ID].stale_override);
+    assert_eq!(fresh.definitions[ID].faces[0].abilities.len(), 1);
+    assert_eq!(
+        fresh.definitions[ID].support_status,
+        SupportStatus::AutoParsed,
+        "{fresh:?}"
+    );
+    let newer = full(&fresh.definitions[ID]);
+    let both = load(&[full(d), newer]).unwrap();
+    assert_eq!(
+        run(&changed, &both, &accepted).definitions[ID].support_status,
+        SupportStatus::AutoParsed
+    );
+}
+
+// REQ-ING-007. A partial override edits a single slot, by id or exact span.
+#[test]
+fn patch_and_residue() {
+    let r = record("Flying\nHaste");
+    let base = initial(&r);
+    let abilities = &base.definitions[ID].faces[0].abilities;
+    let a = abilities[0].base();
+    let mut patch = json!({"oracle_id":ID,"oracleTextHash":r.oracle_text_hash,"ability":abilities[0],"abilityId":a.ability_id});
+    for i in 0..2 {
+        if i == 1 {
+            patch.as_object_mut().unwrap().remove("abilityId");
+            patch["face"] = json!(0);
+            patch["textSpan"] = json!(a.text_span);
+        }
+        let effective = run(&r, &load(&[patch.clone()]).unwrap(), &base);
+        let result = &effective.definitions[ID];
+        assert_eq!(
+            result.source.origin,
+            Origin::ClientOverride,
+            "{effective:?}"
+        );
+        assert_eq!(result.faces[0].abilities, *abilities);
+    }
+    let unknown = record("Puzzlement\nHaste");
+    let partial = initial(&unknown);
+    assert_eq!(
+        partial.definitions[ID].support_status,
+        SupportStatus::Partial,
+        "{partial:?}"
+    );
+    patch["oracleTextHash"] = json!(unknown.oracle_text_hash);
+    let fixed = run(&unknown, &load(&[patch.clone()]).unwrap(), &partial);
+    assert_eq!(
+        fixed.definitions[ID].support_status,
+        SupportStatus::AutoParsed,
+        "{fixed:?}"
+    );
+    patch["face"] = json!(1);
+    assert!(
+        run(&unknown, &load(&[patch]).unwrap(), &partial).issues[ID][0]
+            .contains("unknown ability span")
+    );
+}
+
+// REQ-ING-008. Actual behavioral evidence is required and rechecked on every import.
+#[test]
+fn tests_must_run() {
+    let r = record("");
+    let base = initial(&r);
+    let d = &base.definitions[ID];
+    let mut submission = json!({"oracle_id":ID,"oracleTextHash":r.oracle_text_hash,"tests":[{
+        "pzlVersion":1,"title":"subject characteristics","requirements":["REQ-ING-010"],"cr":[],
+        "format":"testformat","rulesBaseline":fineprint_core::format::RULES_BASELINE,
+        "cardDatabase":{"version":"1","definitionHashes":{(ID):d.definition_hash}},
+        "prngSeed":1,"players":[{"id":"p1","life":20},{"id":"p2","life":20}],
+        "battlefield":[{"id":"o","owner":"p1","card":ID}],"stack":[],
+        "turn":{"number":1,"activePlayer":"p1","phase":"PRECOMBAT_MAIN","step":"MAIN"},
+        "priority":"p1","script":[],
+        "assertions":[{"kind":"characteristics","object":"o","expect":{"power":2}}]
+    }]});
+    let verified = run(&r, &load(&[submission.clone()]).unwrap(), &base);
+    assert_eq!(
+        verified.definitions[ID].support_status,
+        SupportStatus::Verified,
+        "{verified:?}"
+    );
+    assert_eq!(verified.behavioral_tests[ID].len(), 1);
+    submission["tests"][0]["assertions"][0]["expect"]["power"] = json!(9);
+    let failed = run(&r, &load(&[submission]).unwrap(), &verified);
+    assert_eq!(
+        failed.definitions[ID].support_status,
+        SupportStatus::AutoParsed
+    );
+    assert!(!failed.issues[ID].is_empty());
+    assert!(failed.behavioral_tests.is_empty());
+}
+
+// REQ-ING-007. Smoke failure leaves the valid parser definition intact.
+#[test]
+fn reject_smoke_and_lint() {
+    let r = record("");
+    let base = initial(&r);
+    for error in ["smoke test", "FPL-COLOR-IDENTITY"] {
+        let mut d = base.definitions[ID].clone();
+        if error.starts_with("smoke") {
+            d.faces[0].card_types = vec!["Unknown".into()];
+        } else {
+            d.color_identity = record_green_identity();
+        }
+        let rejected = run(&r, &load(&[full(&d.seal().unwrap())]).unwrap(), &base);
+        assert_eq!(rejected.definitions, base.definitions, "{rejected:?}");
+        assert!(rejected.issues[ID][0].contains(error), "{rejected:?}");
+    }
+}
+fn record_green_identity() -> fineprint_dsl::card::ColorBitmask {
+    normalize_card(&json!({"oracle_id":ID,"name":"Synthetic Green","type_line":"Creature","layout":"normal","mana_cost":"{G}"})).unwrap().color_identity
+}
+
+// REQ-ING-007, R12. Atomic schema and key checks.
+#[test]
+fn directory_errors() {
+    let r = record("");
+    let mut value = full(&initial(&r).definitions[ID]);
+    assert!(load(&[value.clone(), value.clone()]).is_err());
+    for invalid in [
+        json!("garbage"),
+        json!(null),
+        json!({"oracle_id":"bad","oracleTextHash":"no"}),
+        json!({"oracle_id":ID,"oracleTextHash":r.oracle_text_hash,"tests":[null]}),
+        json!("a".repeat(4 * 1024 * 1024 + 1)),
+    ] {
+        assert!(load(&[invalid]).is_err());
+    }
+    value["tests"] = json!(["{}"]);
+    value["extra"] = json!(1);
+    assert!(load(&[value.clone()]).is_err());
+    value.as_object_mut().unwrap().remove("extra");
+    value["definition"]["supportStatus"] = json!("VERIFIED");
+    assert!(load(&[value]).is_err());
+}
+
+// REQ-ING-012. The stale selector must never patch unrelated replacement text.
+// A new keyword cannot bypass the missing macro by supplying a sealed override.
+#[test]
+fn stale_span_and_unknown_keyword() {
+    let input = record("Flying");
+    let base = initial(&input);
+    let ability = &base.definitions[ID].faces[0].abilities[0];
+    let patch = json!({"oracle_id":ID,"oracleTextHash":input.oracle_text_hash,"ability":ability,"face":0,"textSpan":ability.base().text_span});
+    let changed = record("Haste");
+    let result = run(&changed, &load(&[patch]).unwrap(), &base);
+    assert_eq!(
+        result.definitions[ID].support_status,
+        SupportStatus::Partial
+    );
+    assert_eq!(
+        result.definitions[ID].faces,
+        initial(&changed).definitions[ID].faces
+    );
+    let mut unsupported = input;
+    unsupported
+        .keywords
+        .push("Synthetic unregistered keyword".into());
+    let blocked = run(
+        &unsupported,
+        &load(&[full(&base.definitions[ID])]).unwrap(),
+        &base,
+    );
+    assert_eq!(
+        blocked.definitions[ID].support_status,
+        SupportStatus::Unsupported
+    );
+    assert!(blocked.issues[ID][0].contains("macro required"));
+}
+
+// REQ-ING-007. Never infer precedence from filesystem enumeration order.
+#[test]
+fn keys_and_selectors_are_unambiguous() {
+    let r = record("Flying, haste");
+    let d = &initial(&r).definitions[ID];
+    let a = &d.faces[0].abilities[0];
+    let mut entry = json!({"oracle_id":ID,"oracleTextHash":r.oracle_text_hash,"ability":a,"face":0,"textSpan":a.base().text_span});
+    let rejected = run(&r, &load(&[entry.clone()]).unwrap(), &Build::default());
+    assert!(rejected.issues[ID][0].contains("ambiguous"));
+    entry["textSpan"] = json!([8, 2]);
+    assert!(load(&[entry]).is_err());
+    let older = full(&initial(&record("")).definitions[ID]);
+    let archive = load(&[older, full(d)]).unwrap();
+    assert!(archive.lookup(ID, &"f".repeat(64)).is_err());
+    let config = TokenizerConfig::default();
+    let grammar = Grammar::new(RulesVocabulary::bundled().unwrap(), &config);
+    assert!(build(&[r.clone(), r], &grammar, &archive, &BTreeMap::new()).is_err());
+}

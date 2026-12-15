@@ -54,6 +54,7 @@ pub fn run_restart_game<H: RestartHost + ?Sized>(
     }
     // CR 728.1a: the restarter is the controller of the restarting spell or ability.
     restart_game(host, call.controller, choices)?;
+    choices.restart_plan(call.controller);
     Ok(NativeOutput::default())
 }
 
@@ -123,4 +124,125 @@ fn missing_seam(call: &NativeCall<'_>, seam: &str) -> Interrupt {
         "native effect {}: the host has no {seam}",
         call.key
     )))
+}
+
+pub(super) const TURN_EFFECTS: [&str; 6] = [
+    "native.turn.extra_turn",
+    "native.turn.extra_phase",
+    "native.turn.extra_step",
+    "native.turn.skip",
+    "native.turn.end_turn",
+    "native.turn.end_combat",
+];
+
+// CR 500.7, CR 500.8, CR 500.9, CR 614.10, CR 725.1 and CR 725.2.
+// Validate the complete shape before touching the plan or invoking a host.
+pub(super) fn drive_native(
+    host: &mut dyn NativeHost,
+    call: &NativeCall<'_>,
+    choices: &mut ChoiceContext<'_>,
+) -> Result<NativeOutput, Interrupt> {
+    use crate::turn::{control::SkipWindow, end_the_combat_phase, end_the_turn};
+    let mut filtered;
+    let mut follow_up = None;
+    let params = if call.key.id() == "native.turn.skip" && call.params.contains_key("then") {
+        filtered = call.params.clone();
+        let effect: Vec<fineprint_dsl::effect::Instruction> =
+            serde_json::from_value(filtered.remove("then").unwrap_or_default())
+                .map_err(|_| bad_params(call, "invalid skip follow-up"))?;
+        if effect.is_empty()
+            || effect
+                .iter()
+                .any(|i| matches!(i, fineprint_dsl::effect::Instruction::NativeEffect(_)))
+        {
+            return Err(bad_params(call, "expected nonempty ordinary instructions"));
+        }
+        let mut context = crate::interp::EvalContext::new(call.controller);
+        context.source = call.source;
+        follow_up = Some((context, effect));
+        &filtered
+    } else {
+        call.params
+    };
+    let has =
+        |keys: &[&str]| params.len() == keys.len() && keys.iter().all(|k| params.contains_key(*k));
+    let invalid = || bad_params(call, "invalid turn effect parameters");
+    let player = || {
+        let p = PlayerId::new(
+            params
+                .get("player")
+                .and_then(serde_json::Value::as_u64)
+                .ok_or_else(invalid)?,
+        );
+        host.players().contains(&p).then_some(p).ok_or_else(invalid)
+    };
+    match call.key.id() {
+        "native.turn.extra_turn" if has(&[]) || has(&["player"]) => {
+            let recipient = if params.is_empty() {
+                call.controller
+            } else {
+                player()?
+            };
+            choices.edit_turn(|plan, _| {
+                plan.add_extra_turn(recipient);
+                Ok(())
+            })?;
+        }
+        "native.turn.extra_phase" if has(&["after", "phase"]) => {
+            let after = serde_json::from_value(params["after"].clone()).map_err(|_| invalid())?;
+            let phase = serde_json::from_value(params["phase"].clone()).map_err(|_| invalid())?;
+            choices.edit_turn(|plan, _| {
+                plan.add_extra_phase(after, phase, Some(call.controller));
+                Ok(())
+            })?;
+        }
+        "native.turn.extra_step" if has(&["after", "step"]) => {
+            let after = serde_json::from_value(params["after"].clone()).map_err(|_| invalid())?;
+            let step = serde_json::from_value(params["step"].clone()).map_err(|_| invalid())?;
+            choices.edit_turn(|plan, _| {
+                plan.add_extra_step_after(after, step, Some(call.controller));
+                Ok(())
+            })?;
+        }
+        "native.turn.skip" => {
+            let p = player()?;
+            let window = if has(&["player", "phase"]) {
+                SkipWindow::Phase(
+                    serde_json::from_value(params["phase"].clone()).map_err(|_| invalid())?,
+                )
+            } else if has(&["player", "step"]) {
+                SkipWindow::Step(
+                    serde_json::from_value(params["step"].clone()).map_err(|_| invalid())?,
+                )
+            } else if has(&["player"]) {
+                SkipWindow::Turn
+            } else {
+                return Err(invalid());
+            };
+            choices.edit_turn(|plan, _| {
+                let follow = follow_up.map(|(ctx, effects)| plan.bind_follow_up(ctx, effects));
+                plan.install_skip(
+                    &fineprint_dsl::ability::ReplacementOp::Skip,
+                    p,
+                    window,
+                    follow,
+                )
+            })?;
+        }
+        "native.turn.end_turn" | "native.turn.end_combat" if params.is_empty() => {
+            let h = host
+                .end_turn_host()
+                .ok_or_else(|| missing_seam(call, "end turn host"))?;
+            choices.edit_turn(|plan, c| {
+                if call.key.id() == "native.turn.end_turn" {
+                    end_the_turn(h, plan, c)?;
+                } else {
+                    end_the_combat_phase(h, plan, c)?;
+                }
+                Ok(())
+            })?;
+        }
+        _ => return Err(invalid()),
+    }
+    Ok(NativeOutput::default())
 }

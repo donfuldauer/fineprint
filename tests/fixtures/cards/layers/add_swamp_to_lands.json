@@ -1,0 +1,63 @@
+{
+  "cardDefId": "test.add_swamp_to_lands",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "effects": [
+            {
+              "type": "CHAR",
+              "layer": "4",
+              "affected": {
+                "zones": [
+                  "BATTLEFIELD"
+                ],
+                "pred": "IS_LAND"
+              },
+              "modification": {
+                "op": "ADD_TYPES",
+                "subtypes": [
+                  "Swamp"
+                ]
+              }
+            }
+          ],
+          "kind": "STATIC",
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Land"
+      ],
+      "faceKind": "MAIN",
+      "name": "test.add_swamp_to_lands",
+      "subtypes": [],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "dc55a4c2abd2c762be58d03d639557637272f1650ba70df80ab23489131775c7"
+}

@@ -24,7 +24,7 @@ pub const WHITE_1_1_HASH: &str = "168ce6ad9b4766080ac7d9c8f678a991278faabc2ee1e4
 pub const FLIER_2_2_HASH: &str = "fd2d5eeeeb17df2cfc75df291119a8c5aeeabc8fc565a711c8f8d7dbf1b1c24e";
 /// Library hash of `test.mana_land_green`.
 pub const LAND_GREEN_HASH: &str =
-    "1b4c2b9dd878bdc3d252651c269dbdd1a49f09da231752f2189e3320cfd0d6da";
+    "692b72ae1971efed1a372a4ee5d8897bd83df00c738a12496efa979dd7ba179f";
 /// Library hash of `test.aura_plus_2_2`.
 pub const AURA_2_2_HASH: &str = "e570d8b755bd5286bca5e525cd01fd67fd6bb276cffa57de86c648a4fbb39e46";
 /// Library hash of `test.draw_two`.

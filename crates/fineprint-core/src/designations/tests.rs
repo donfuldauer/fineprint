@@ -605,3 +605,20 @@ fn property_deterministic() {
     };
     assert_eq!(build(), build());
 }
+
+/// REQ-SUB-003, CR 726.4, 727.4. Only the monarch tests eligibility.
+#[test]
+fn req_sub_003_departure_transfer() {
+    let mut h = Host::new();
+    become_monarch(&mut h, p(1));
+    take_initiative(&mut h, p(1));
+    let trigger =
+        player::transfer_on_exit(&mut h, p(1), &[p(2), p(3)], |q| q != p(2)).expect("initiative");
+    assert_eq!(trigger.controller, p(2));
+    assert_eq!(h.monarch, Some(p(3)));
+    assert_eq!(h.initiative, Some(p(2)));
+    player::transfer_on_exit(&mut h, p(3), &[p(2)], |_| false);
+    player::transfer_on_exit(&mut h, p(2), &[], |_| true);
+    assert_eq!(h.monarch, None);
+    assert_eq!(h.initiative, None);
+}

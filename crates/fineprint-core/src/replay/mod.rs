@@ -23,7 +23,10 @@
 //! ([`FORMAT_VERSION`]), `header` { `engineVersion`, `rulesBaseline`, `dslSchemaVersion`,
 //! `prngAlgorithmId`, `format`, `formatHash`, `definitionHashes`, `sandboxed` }, `seed`,
 //! `decks`, `startingPlayer` (raw id or nil), `actions` (externally tagged: `respond`,
-//! `concede`, `timeout`; ids as raw `u64`) and `stateHashes`.
+//! `proposeShortcut`, `sandbox`, `concede`, `timeout`; ids as raw `u64`) and
+//! `stateHashes`, followed when present by `matchHashesV1`, `sandboxLatchAt`
+//! and nonempty `nativeRecords`. A timeout that passes priority is recorded
+//! as `timeout`. An explicit pass is a `respond` action.
 //!
 //! [`ReplayLog::decode`] is a parser of untrusted input (R12): it bounds the input size, verifies
 //! the trailer before decoding, probes `magic` and `formatVersion` before the full strict
@@ -64,6 +67,7 @@ mod test_support;
 
 pub use golden::{GoldenReport, check_golden, record_scripted_game};
 pub use load::load_replay_log;
+pub(crate) use load::stage_replay;
 pub use recorder::ReplayRecorder;
 pub use types::{
     DriftEntry, DriftReport, ReplayAction, ReplayError, ReplayHeader, ReplayLoadResult, ReplayLog,

@@ -40,8 +40,40 @@ pub struct NativeOutput {
 /// [`EffectHost::emit`] runs the replacement bus) plus optional procedure seams. Every seam
 /// defaults to `None`, so a host that offers none needs only `impl NativeHost for X {}`.
 pub trait NativeHost: EffectHost {
+    /// Execute a version-one keyword action through the host's game procedures.
+    ///
+    /// # Errors
+    /// A missing host or invalid arguments are procedure errors. Pending decisions propagate.
+    fn keyword_action(
+        &mut self,
+        call: &NativeCall<'_>,
+        _choices: &mut ChoiceContext<'_>,
+    ) -> Result<NativeOutput, Interrupt> {
+        Err(Interrupt::Error(crate::choice::ChoiceError::Procedure(
+            format!("no action host for {}", call.key),
+        )))
+    }
+
+    /// CR 707.12: create a card copy and cast it.
+    ///
+    /// # Errors
+    /// Invalid arguments, unavailable casts and pending decisions propagate.
+    fn cast_copy_of_card(
+        &mut self,
+        _call: &NativeCall<'_>,
+        _choices: &mut ChoiceContext<'_>,
+    ) -> Result<NativeOutput, Interrupt> {
+        Err(Interrupt::Error(crate::choice::ChoiceError::Procedure(
+            "card copy casting unavailable".into(),
+        )))
+    }
     /// The player-controlling effects (REQ-TURN-003), if this host has them.
     fn player_control_mut(&mut self) -> Option<&mut PlayerControl> {
+        None
+    }
+
+    /// Resolution seam for CR 725.1 and CR 725.2.
+    fn end_turn_host(&mut self) -> Option<&mut dyn crate::turn::EndTurnHost> {
         None
     }
 

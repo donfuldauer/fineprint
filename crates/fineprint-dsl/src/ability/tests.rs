@@ -319,10 +319,10 @@ fn req_dsl_005_kind_selects_variant() {
 // ---------------------------------------------------------------------------------------------
 // Closed sets
 
-/// REQ-DSL-006: EventKind is closed with exactly the 57 names of the brief, in order.
+/// REQ-DSL-006: EventKind is closed with exactly the 58 names of the brief, in order.
 #[test]
 fn req_dsl_006_event_kind_closed_set() {
-    const NAMES: [&str; 57] = [
+    const NAMES: [&str; 58] = [
         "ZONE_CHANGE",
         "ENTERS",
         "DIES",
@@ -380,8 +380,9 @@ fn req_dsl_006_event_kind_closed_set() {
         "PLAYER_LOST",
         "PLANESWALKED",
         "SPECIAL_ACTION_TAKEN",
+        "MUTATED",
     ];
-    assert_eq!(EventKind::ALL.len(), 57);
+    assert_eq!(EventKind::ALL.len(), 58);
     let names: Vec<_> = EventKind::ALL.iter().map(|k| k.as_str()).collect();
     assert_eq!(names, NAMES);
     check_wire_enum(EventKind::ALL, EventKind::as_str, EventKind::from_wire);
@@ -1718,6 +1719,7 @@ fn req_nfr_006_serialize_rechecks_envelope() {
     no_encode(&s);
     s.targets = None;
     let mode = ModeAST {
+        cost: None,
         id: "m".into(),
         targets: None,
         effect: Vec::new(),
@@ -2185,5 +2187,22 @@ fn req_obj_002_parse_defines_random_values() {
             Some(out)
         })();
         assert_eq!(got.ok(), model, "{v}");
+    }
+}
+
+/// REQ-DSL-005, REQ-DSL-007. Only an explicitly supplied cost extends the mode encoding.
+#[test]
+fn req_dsl_005_mode_cost_round_trip() {
+    for cost in [None, Some(json!([{"cost":"PAY_MANA","mana":"{W/U}"}]))] {
+        let mut wire = json!({"min":1,"max":1,"modes":[{"id":"one","effect":[]}]});
+        if let Some(value) = cost {
+            wire["modes"][0]["cost"] = value;
+        }
+        let mut set: ModeSetAST = serde_json::from_value(wire.clone()).expect("mode set");
+        assert_eq!(serde_json::to_value(&set).expect("encode"), wire);
+        set.modes[0].cost = Some(vec![]);
+        assert!(serde_json::to_value(set).is_err());
+        wire["modes"][0]["cost"] = json!([]);
+        assert!(serde_json::from_value::<ModeSetAST>(wire).is_err());
     }
 }

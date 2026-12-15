@@ -10,9 +10,13 @@ publish.workspace = true
 
 [dependencies]
 fineprint-base.workspace = true
+fineprint-core.workspace = true
 fineprint-dsl.workspace = true
 serde_json = { workspace = true }
 same-file.workspace = true
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+pest.workspace = true
+pest_derive.workspace = true
 
 [[bin]]
 name = "fineprint-ingest"

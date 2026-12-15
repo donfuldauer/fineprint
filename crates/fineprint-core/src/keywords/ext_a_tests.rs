@@ -244,8 +244,8 @@ fn want(id: &str) -> Want {
         "NINJUTSU" => w(
             "Ninjutsu",
             "702.49",
-            &["702.49a"],
-            &[C],
+            &["702.49a", "702.49b", "702.49c", "702.49d"],
+            &[C, ("commander", ParamKind::Flag, false)],
             IND,
             &["ACTIVATED"],
         ),
@@ -1044,6 +1044,9 @@ fn req_dsl_014_offering_expansion_shape() {
 /// control; this card enters tapped.
 #[test]
 fn req_dsl_014_ninjutsu_expansion_shape() {
+    // CR 702.49d. Only this variant functions in the command zone.
+    let variant = ok("NINJUTSU", json!({"cost": mana("{1}"),"commander":true}));
+    assert_eq!(at(&variant, "/0/functionsIn"), json!(["HAND", "COMMAND"]));
     let e = ok("NINJUTSU", json!({"cost": mana("{1}")}));
     assert_eq!(at(&e, "/0/functionsIn"), json!(["HAND"]));
     assert_eq!(at(&e, "/0/cost/0"), mana("{1}"));
@@ -1180,11 +1183,14 @@ fn req_dsl_014_replicate_expansion_shape() {
     );
     assert_eq!(
         at(&e, "/1/interveningIf"),
-        ge(json!({"MEMORY": "costPaid.replicate"}), 1)
+        ge(
+            json!({"MEMORY": format!("costPaid.replicate@{CARD}.a0.k0")}),
+            1
+        )
     );
     assert_eq!(
         at(&e, "/1/effect"),
-        json!([{"op": "REPEAT", "times": {"MEMORY": "costPaid.replicate"},
+        json!([{"op": "REPEAT", "times": {"MEMORY": format!("costPaid.replicate@{CARD}.a0.k0")},
             "body": [{"op": "COPY_SPELL_OR_ABILITY", "objects": s(), "newTargets": true}]}])
     );
 }

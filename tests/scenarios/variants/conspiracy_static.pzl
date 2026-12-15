@@ -1,0 +1,106 @@
+{
+  "pzlVersion": 1,
+  "title": "A face-up conspiracy modifies another player\u2019s creature from command",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-OBJ-002"
+  ],
+  "cr": [
+    "905.4",
+    "905.5"
+  ],
+  "format": "LIVE:conspiracy",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.conspiracy_bonus": "318a2552f2370189f5f7e4b91246720d1385a010747b099315b4076f1fc406ed",
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 135,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "command": [
+          {
+            "id": "bonus",
+            "card": "test.conspiracy_bonus"
+          }
+        ]
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20,
+      "zones": {}
+    },
+    {
+      "id": "p3",
+      "life": 20,
+      "zones": {}
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "unit",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p2",
+      "controller": "p2"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "command",
+      "contents": [
+        "bonus"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "characteristics",
+      "object": "unit",
+      "expect": {
+        "power": 3,
+        "toughness": 3
+      }
+    },
+    {
+      "kind": "life",
+      "player": "p1",
+      "equals": 20
+    },
+    {
+      "kind": "pendingChoice",
+      "chooser": "p2",
+      "choiceType": "PRIORITY_ACTION"
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    }
+  ]
+}

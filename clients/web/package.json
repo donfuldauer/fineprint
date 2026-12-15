@@ -1,0 +1,26 @@
+{
+  "name": "fineprint-web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MPL-2.0",
+  "scripts": {
+    "dev": "vite",
+    "check": "tsc --noEmit",
+    "build": "npm run check && vite build",
+    "preview": "vite preview",
+    "test": "playwright test",
+    "parity": "node tests/parity.mjs",
+    "demo": "node tests/demo.mjs"
+  },
+  "dependencies": {
+    "@fineprint/wasm": "file:../../bindings/wasm-js",
+    "@fontsource-variable/manrope": "5",
+    "@fontsource/spectral": "5"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.2"
+  }
+}

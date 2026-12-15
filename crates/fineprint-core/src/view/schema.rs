@@ -59,7 +59,8 @@ pub struct ManaPoolEntryView {
     pub color: String,
     /// The amount.
     pub amount: i64,
-    /// Spending restrictions.
+    /// Each restriction must hold. An entry is a tag or, if it begins with `[`, a
+    /// JSON array of alternative tags encoded as one string. An empty array allows nothing.
     pub restrictions: Vec<String>,
 }
 
@@ -67,6 +68,12 @@ pub struct ManaPoolEntryView {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlayerDesignationsView {
+    /// Publicly revealed companion definition id, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub companion: Option<String>,
+    /// Before reveal, only the choosing seat can identify eligible options.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub companion_options: BTreeMap<String, String>,
     /// The player's speed, or `null` if they have none.
     pub speed: Option<i64>,
     /// Whether the player has the city's blessing.
@@ -95,7 +102,7 @@ pub struct PlayerView {
     pub lands_played_this_turn: Option<u64>,
     /// Land plays allowed this turn.
     pub land_plays_allowed: i64,
-    /// The maximum hand size.
+    /// The maximum hand size. An unlimited hand uses `i64::MAX`.
     pub max_hand_size: i64,
     /// The number of cards in the hand (public, CR 402.3).
     pub hand_count: u64,
@@ -295,6 +302,20 @@ pub struct LibraryView {
     pub known_positions: Option<BTreeMap<u64, String>>,
 }
 
+/// One public card in the optional ante zone (REQ-ZONE-001).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AnteCardView {
+    /// The new object in the shared zone.
+    pub object_id: String,
+    /// Physical card identity.
+    pub card_id: String,
+    /// Public definition.
+    pub card_def_id: String,
+    /// Current owner, including the end-of-game award.
+    pub owner_id: String,
+}
+
 /// The zones of a redacted view (SRS 15.2 `zones`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -313,6 +334,12 @@ pub struct RedactedZonesView {
     pub exile: Vec<ObjectEntryView>,
     /// The command zone.
     pub command: Vec<ObjectEntryView>,
+    /// Public ante, omitted in ordinary games.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ante: Vec<AnteCardView>,
+    /// Face-down conspiracy cards revealed at departure or game end, by owner.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agenda_reveals: BTreeMap<String, Vec<String>>,
 }
 
 /// The SRS 15.2 `RedactedGameStateView`: everything one viewer (a player or a spectator) is
@@ -358,6 +385,12 @@ pub struct OmniscientZonesView {
     pub exile: Vec<ObjectEntryView>,
     /// The command zone.
     pub command: Vec<ObjectEntryView>,
+    /// Public ante, omitted in ordinary games.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ante: Vec<AnteCardView>,
+    /// Face-down conspiracy cards revealed at departure or game end, by owner.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agenda_reveals: BTreeMap<String, Vec<String>>,
 }
 
 /// The unredacted counterpart of [`RedactedGameStateView`]: every object of every zone in

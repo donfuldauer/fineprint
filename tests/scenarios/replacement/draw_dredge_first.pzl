@@ -1,0 +1,195 @@
+{
+  "pzlVersion": 1,
+  "title": "Only actual draws trigger the watcher during two draw attempts",
+  "requirements": [
+    "REQ-TEST-001"
+  ],
+  "cr": [
+    "121.2a",
+    "121.6",
+    "121.6b",
+    "614.6",
+    "702.52a",
+    "702.52b",
+    "404.3"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.basic_mountain": "012ce4a411ea56b5a868850542a853a29eedfcaf9621347d82b7d831b11c6e04",
+      "test.extra_draws": "5fee34c8f06882cd5133e250cf829bb10fa2bd9902f1fb909c7ca7187b3862e6",
+      "test.recover_draw": "9723aab9f26aaa92be5b74b718b5fa5e9336d08a4aa4344225788b7006d0bc49",
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 113,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "graveyard": [
+          {
+            "id": "recover",
+            "card": "test.recover_draw"
+          }
+        ],
+        "library": [
+          {
+            "id": "creature",
+            "card": "test.vanilla_colorless_2_2"
+          },
+          {
+            "id": "land",
+            "card": "test.basic_mountain"
+          },
+          {
+            "id": "last",
+            "card": "test.vanilla_colorless_2_2"
+          }
+        ]
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "engine",
+      "card": "test.extra_draws",
+      "owner": "p1"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "ACTIVATE",
+        "object": "engine",
+        "ability_id": "a0"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "CHOOSE_OPTIONAL_TRIGGER",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "YES"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "ORDER_CARDS",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "SUBMIT_ORDERING",
+        "graveyard": [
+          "land",
+          "creature"
+        ],
+        "top": [],
+        "bottom": []
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "hand",
+      "contents": [
+        "recover",
+        "last"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [
+        "creature",
+        "land"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "library",
+      "contents": [],
+      "owner": "p1"
+    },
+    {
+      "kind": "life",
+      "player": "p1",
+      "equals": 21
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    },
+    {
+      "kind": "events",
+      "events": [
+        {
+          "type": "DRAW",
+          "fields": {
+            "player": "p1"
+          }
+        }
+      ]
+    }
+  ]
+}

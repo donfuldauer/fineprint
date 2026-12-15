@@ -12,18 +12,24 @@ mod card_library;
 use std::collections::BTreeSet;
 
 use fineprint_dsl::card::{CardDefinitionDSL, ColorBitmask};
-use fineprint_dsl::lint::{
-    LintContext, LintId, Severity, SourceCharacteristics, SourceFaceCharacteristics,
-};
+use fineprint_dsl::lint::{LintContext, SourceCharacteristics, SourceFaceCharacteristics};
 use fineprint_dsl::text::TextToken;
 
-const FAMILIES: [&str; 6] = [
+const FAMILIES: [&str; 14] = [
     "creatures",
     "lands",
     "keywords",
     "spells",
     "auras",
     "equipment",
+    "layers",
+    "demo",
+    "replacement",
+    "layouts",
+    "casting",
+    "combat",
+    "sba",
+    "format",
 ];
 
 const W: u8 = 1;
@@ -32,9 +38,120 @@ const B: u8 = 4;
 const R: u8 = 8;
 const G: u8 = 16;
 
-/// Hand-written expectations: (cardDefId, mana value, face colors, color identity), one face each.
+/// Hand-written expectations: (cardDefId, mana value, face colors, color identity), first face (the modal back is checked separately).
 /// Lands have no cost and no color; a colored mana land's identity is its produced color.
-const EXPECTED: [(&str, u32, u8, u8); 30] = [
+const EXPECTED: [(&str, u32, u8, u8); 154] = [
+    ("test.oath129_leader", 0, 0, 0),
+    ("test.oath129_signature", 0, 0, 0),
+    ("test.proof_learn", 1, 0, 0),
+    ("test.proof_replicate", 1, 0, 0),
+    ("test.proof_soulbond", 1, 0, 0),
+    ("test.trigger325_affinity", 2, 0, 0),
+    ("test.trigger325_both", 1, 0, 0),
+    ("test.trigger325_cascade", 1, 0, 0),
+    ("test.trigger325_changeling", 1, 0, 0),
+    ("test.trigger325_combined", 1, 0, 0),
+    ("test.trigger325_devoid", 1, G, G),
+    ("test.trigger325_equal", 1, 0, 0),
+    ("test.trigger325_evolve", 1, 0, 0),
+    ("test.trigger325_first", 0, 0, 0),
+    ("test.trigger325_increment", 1, 0, 0),
+    ("test.trigger325_infect", 1, 0, 0),
+    ("test.trigger325_large", 1, 0, 0),
+    ("test.trigger325_large2", 2, 0, 0),
+    ("test.trigger325_modular", 1, 0, 0),
+    ("test.trigger325_normal", 1, 0, 0),
+    ("test.trigger325_persist", 1, 0, 0),
+    ("test.trigger325_storm", 1, 0, 0),
+    ("test.trigger325_toxic", 1, 0, 0),
+    ("test.trigger325_undying", 1, 0, 0),
+    ("test.trigger325_wall", 1, 0, 0),
+    ("test.trigger325_wither", 1, 0, 0),
+    ("test.plane_empty", 0, 0, 0),
+    ("test.phenomenon_exit", 0, 0, 0),
+    ("test.scheme_once", 0, 0, 0),
+    ("test.scheme_ongoing", 0, 0, 0),
+    ("test.digital_seek", 0, 0, 0),
+    ("test.digital_draft", 0, 0, 0),
+    ("test.subgame_after", 0, 0, 0),
+    ("test.vanguard_bonus", 0, 0, 0),
+    ("test.vanguard_offset", 0, 0, 0),
+    ("test.conspiracy_bonus", 0, 0, 0),
+    ("test.sector_guide", 0, 0, 0),
+    ("test.visit_every_roll", 0, 0, 0),
+    ("test.payment_bestow", 2, 0, 0),
+    ("test.payment_blitz", 2, 0, 0),
+    ("test.payment_dash", 2, 0, 0),
+    ("test.payment_flashback", 2, 0, 0),
+    ("test.payment_foretell", 2, 0, 0),
+    ("test.payment_gift", 2, 0, 0),
+    ("test.payment_impending", 2, 0, 0),
+    ("test.payment_kicker", 2, 0, 0),
+    ("test.payment_overload", 2, 0, 0),
+    ("test.payment_plot", 2, 0, 0),
+    ("test.payment_warp", 2, 0, 0),
+    ("test.sba_aura", 2, 0, 0),
+    ("test.sba_battle_v", 2, 0, 0),
+    ("test.sba_battle_w", 2, 0, 0),
+    ("test.sba_dungeon", 0, 0, 0),
+    ("test.sba_equipment", 2, 0, 0),
+    ("test.sba_legend", 2, 0, 0),
+    ("test.leader_2_2", 0, 0, 0),
+    ("test.leader_21_2", 0, 0, 0),
+    ("test.return_units", 2, 0, 0),
+    ("test.sba_role", 2, 0, 0),
+    ("test.sba_saga", 2, 0, 0),
+    ("test.sba_speed", 2, 0, 0),
+    ("test.sba_walker", 2, 0, 0),
+    ("test.sba_world", 2, 0, 0),
+    ("test.second_hit", 2, 0, 0),
+    ("test.combat_flanker", 2, 0, 0),
+    ("test.combat_gear", 2, 0, 0),
+    ("test.combat_provoke", 2, 0, 0),
+    ("test.combat_rampage", 2, 0, 0),
+    ("test.team_blocker", 2, 0, 0),
+    ("test.toll", 2, 0, 0),
+    ("test.twin_hit", 2, 0, 0),
+    ("test.two_blockers", 2, 0, 0),
+    ("test.walker_trample", 2, 0, 0),
+    ("test.wide_blocker", 2, 0, 0),
+    ("test.minimum_three", 2, 0, 0),
+    ("test.protected_unit", 2, 0, 0),
+    ("test.recycler", 2, 0, 0),
+    ("test.reduce_one", 2, 0, 0),
+    ("test.reduce_two", 2, 0, 0),
+    ("test.repeat_spell", 2, 0, 0),
+    ("test.volunteer", 2, 0, 0),
+    ("test.water_altar", 2, 0, 0),
+    ("test.adventure_unit", 2, 0, 0),
+    ("test.omen_unit", 2, 0, 0),
+    ("test.pair_one", 2, 0, 0),
+    ("test.pair_two", 2, 0, 0),
+    ("test.prepared_unit", 2, 0, 0),
+    ("test.vessel", 2, 0, 0),
+    ("test.split_hall", 0, 0, 0),
+    ("test.choose_entry", 2, 0, 0),
+    ("test.clear_board", 2, 0, 0),
+    ("test.copy_entry", 2, 0, 0),
+    ("test.departure_observer", 2, 0, 0),
+    ("test.multiply_counters", 2, 0, 0),
+    ("test.redirect_exile", 2, 0, 0),
+    ("test.take_entry", 2, 0, 0),
+    ("test.extra_draws", 2, 0, 0),
+    ("test.select_draw", 2, 0, 0),
+    ("test.recover_draw", 2, 0, 0),
+    ("test.return_leader", 2, 0, 0),
+    ("test.search_unit", 3, 0, 0),
+    ("test.search_device", 2, 0, 0),
+    ("test.reveal_device", 2, 0, G),
+    ("test.basic_island", 0, 0, 0),
+    ("test.basic_mountain", 0, 0, 0),
+    ("test.basic_plains", 0, 0, 0),
+    ("test.modal_guard", 1, R, R | W),
+    ("test.drone_token", 0, 0, 0),
+    ("test.drone_builder", 2, G, G),
+    ("test.lore_draw", 2, U, U),
+    ("test.counter_or_draw", 2, U, U),
     ("test.vanilla_white_1_1", 1, W, W),
     ("test.vanilla_blue_1_3", 2, U, U),
     ("test.vanilla_black_2_1", 2, B, B),
@@ -65,22 +182,26 @@ const EXPECTED: [(&str, u32, u8, u8); 30] = [
     ("test.aura_plus_0_3", 2, U, U),
     ("test.equipment_plus_1_1", 1, 0, 0),
     ("test.equipment_plus_2_0", 2, 0, 0),
-];
-
-/// REQ-ING-009; CR 903.4; remove under #252 (FP-172).
-const COLORED_LANDS: [&str; 5] = [
-    "test.mana_land_white",
-    "test.mana_land_blue",
-    "test.mana_land_black",
-    "test.mana_land_red",
-    "test.mana_land_green",
+    ("test.add_swamp_to_lands", 0, 0, 0),
+    ("test.animate_other_enchantments", 4, 0, 0),
+    ("test.basic_forest_control", 0, 0, 0),
+    ("test.boost_by_color_word", 2, 0, 0),
+    ("test.creature_bonus", 2, 0, 0),
+    ("test.defines_elf", 2, 0, 0),
+    ("test.grant_land_types", 3, 0, 0),
+    ("test.land_base_grave_count", 5, 0, 0),
+    ("test.land_base_three", 3, 0, 0),
+    ("test.rewrite_color_word", 2, 0, 0),
+    ("test.set_creature_subtype", 3, 0, 0),
+    ("test.set_nonbasic_mountain", 3, 0, 0),
+    ("test.strip_and_set_one", 4, 0, 0),
 ];
 
 fn mask(bits: u8) -> ColorBitmask {
     ColorBitmask::new(bits).expect("bits <= 31")
 }
 
-/// REQ-TEST-001: at least 30 cards, and each of the six families is non-empty.
+/// REQ-TEST-001: at least 30 cards, and each family is non-empty.
 #[test]
 fn req_test_001_library_has_at_least_30_cards_and_each_family() {
     let cards = card_library::load_all();
@@ -126,16 +247,39 @@ fn req_ing_009_every_card_is_lint_clean() {
             .iter()
             .find(|e| e.0 == card.def.card_def_id)
             .expect("table entry");
+        let mut faces = vec![SourceFaceCharacteristics {
+            mana_value: Some(*mv),
+            colors: Some(mask(*colors)),
+        }];
+        if matches!(
+            card.def.card_def_id.as_str(),
+            "test.prepared_unit"
+                | "test.omen_unit"
+                | "test.adventure_unit"
+                | "test.pair_one"
+                | "test.split_hall"
+        ) {
+            faces.push(SourceFaceCharacteristics {
+                mana_value: Some(0),
+                colors: Some(mask(0)),
+            });
+        }
+        if card.def.card_def_id == "test.modal_guard" {
+            faces.push(SourceFaceCharacteristics {
+                mana_value: Some(3),
+                colors: Some(mask(W)),
+            });
+        }
+        assert_eq!(
+            faces.len(),
+            card.def.faces.len(),
+            "{}",
+            card.def.card_def_id
+        );
         let ctx = LintContext {
             source: Some(SourceCharacteristics {
-                faces: vec![SourceFaceCharacteristics {
-                    mana_value: Some(*mv),
-                    colors: Some(mask(*colors)),
-                }],
-                // For the five colored lands the source comparison would add a second
-                // warning of the same limitation; their identity is asserted directly below.
-                color_identity: (!COLORED_LANDS.contains(&card.def.card_def_id.as_str()))
-                    .then(|| mask(*identity)),
+                faces,
+                color_identity: Some(mask(*identity)),
             }),
             known_token_ids: None,
         };
@@ -146,26 +290,7 @@ fn req_ing_009_every_card_is_lint_clean() {
             card.path.display()
         );
         let report = fineprint_dsl::lint::lint_definition(&card.def, &ctx);
-        // REQ-ING-009; CR 903.4; remove under #252 (FP-172): the lint cannot yet derive
-        // produced-mana symbols, so exactly the five colored mana lands carry one
-        // FPL-COLOR-IDENTITY warning and nothing else.
-        if COLORED_LANDS.contains(&card.def.card_def_id.as_str()) {
-            let all: Vec<_> = report.errors().chain(report.warnings()).collect();
-            let ok = all.len() == 1
-                && all[0].id == LintId::COLOR_IDENTITY
-                && all[0].severity == Severity::Warning;
-            if !ok {
-                failures.push(format!(
-                    "{}: expected exactly one FPL-COLOR-IDENTITY warning, got {} finding(s): {}",
-                    card.path.display(),
-                    all.len(),
-                    all.iter()
-                        .map(|l| l.to_string())
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                ));
-            }
-        } else if !report.is_empty() {
+        if !report.is_empty() {
             for lint in report.errors().chain(report.warnings()) {
                 failures.push(format!("{}: {lint}", card.path.display()));
             }

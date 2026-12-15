@@ -375,6 +375,7 @@ fn rules_are_configurable_not_hardcoded() {
         set: vec!["test.ext".into()],
     };
     c.commander = Some(CommanderRules {
+        non_cr: false,
         enabled: true,
         damage_threshold: 7,
         tax_per_cast: 1,

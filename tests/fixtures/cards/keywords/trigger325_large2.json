@@ -1,0 +1,37 @@
+{
+  "cardDefId": "test.trigger325_large2",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.trigger325_large2",
+      "cardTypes": [
+        "Creature"
+      ],
+      "subtypes": [],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "manaCost": "{2}",
+      "abilities": [],
+      "text": [],
+      "power": {
+        "LITERAL": 3
+      },
+      "toughness": {
+        "LITERAL": 3
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "f98c500f3575c4ce241f7c2bad2c157ab2f14ef568365667331d6d01760b63d0"
+}

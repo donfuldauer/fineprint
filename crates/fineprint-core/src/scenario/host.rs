@@ -17,21 +17,12 @@
 //!   relative timestamps), the stack, the turn number, active player, phase and step, and the
 //!   PRNG seed. Every card must be loaded ([`StateHost::add_card`]) and its `definitionHash`
 //!   must equal the scenario's (R11).
-//! - Choices: `PRIORITY_ACTION`, answered with `PASS_PRIORITY`, through the heartbeat of the
-//!   current step, with real state-based actions before each priority (the heartbeat's settle).
-//!   The step ends when every player in the game passes with an empty stack; the host does not
-//!   move to the next step.
-//!
-//! Everything else fails loudly with a message that starts `unsupported by the reference
-//! host:` and names the item: face-down objects, battlefield objects with static, triggered or
-//! replacement abilities (their continuous effects and triggers are not wired yet), layouts the
-//! layout module does not support, priority held by a player other than the active player at
-//! setup, resolving a stack object, taking any action (casting, activating, playing a land,
-//! special actions: they land with the action and casting units), and every answer type but
-//! `PASS_PRIORITY` and the field-less answers (`YES`, `NO`, ...).
-//!
-//! The format id, rules baseline and card-database version are carried as metadata; the host
-//! does not select a `FormatConfig` from them.
+//! - Unconditional battlefield static CHAR effects with supported selectors and modifications
+//!   (type, color, text, ability removal and P/T changes, including sameAsLayer groups).
+//! - Ordinary scenarios run one heartbeat, including all state-based action choices.
+//!   The LIVE format uses the API host and the turn driver for a full segment script.
+//!   A leading SETUP directive supplies transient markers and initial event inputs.
+//!   Generated smoke tests use their isolated prepaid resolver (REQ-ING-010).
 //!
 //! # Observed events
 //!
@@ -42,6 +33,9 @@
 //! `PRIORITY_PASSED {player, result, to?}` for every pass (`result` is `PRIORITY_MOVED`,
 //! `TOP_RESOLVED` or `STEP_ENDS`), and `STEP_ENDS {phase, step?}` when the heartbeat ends the
 //! step.
+
+mod script;
+mod statics;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -71,7 +65,7 @@ use crate::events::{
     Phase, Step, ZoneChangeCause,
 };
 use crate::layers::{
-    ContinuousEffects, LayerEnvironment, LayeredProvider, MatchContext, ObjectBase, StampReason,
+    CachedProvider, ContinuousEffects, LayerEnvironment, MatchContext, ObjectBase, StampReason,
     evaluate,
 };
 use crate::layouts::{LayoutQuery, LayoutStatus, base_characteristics};
@@ -81,6 +75,7 @@ use crate::permanent::{AttachTarget, Permanents};
 use crate::replacement::{BusInterrupt, ReplacementRegistry};
 use crate::sba::{LOST_THE_GAME, SbaEnvironment, SbaOutcome, SbaRegistry, StoredSbaEnvironment};
 use crate::state::{DesignationValue, GameEnvironment, GameState, ObjectWorld};
+use crate::support::smoke;
 use crate::triggers::TriggerPlacement;
 use crate::turn::{
     HeartbeatHost, HeartbeatOutcome, HeartbeatState, PassResult, SbaStage, run_heartbeat,
@@ -95,6 +90,29 @@ pub const UNSUPPORTED: &str = "unsupported by the reference host: ";
 /// The starting life every player gets before the setup's life totals are applied.
 const DEFAULT_LIFE: i64 = 20;
 
+fn live_format(setup: &Setup) -> Result<Option<crate::format::FormatConfig>, String> {
+    if setup.format == "LIVE" {
+        return Ok(crate::format::preset("modern"));
+    }
+    let Some(id) = setup.format.strip_prefix("LIVE:") else {
+        return Ok(None);
+    };
+    let format = crate::format::preset(id).ok_or("unknown live scenario preset")?;
+    let count = u32::try_from(setup.players.len()).map_err(|_| "too many seats")?;
+    if !(format.players.min..=format.players.max).contains(&count) {
+        return Err("invalid seat count for live preset".into());
+    }
+    if crate::format::thg::enabled(&format)
+        && setup.players.chunks_exact(2).any(|pair| {
+            pair[0].life != pair[1].life
+                || pair[0].counters.get("poison") != pair[1].counters.get("poison")
+        })
+    {
+        return Err("teammates must start with equal life and poison".into());
+    }
+    Ok(Some(format))
+}
+
 fn unsupported(what: impl fmt::Display) -> String {
     format!("{UNSUPPORTED}{what}")
 }
@@ -106,6 +124,13 @@ fn unsupported(what: impl fmt::Display) -> String {
 /// The engine components of one scenario run.
 #[derive(Clone, Debug)]
 struct World {
+    chain: Option<script::Chain>,
+    shortcut: Option<(PlayerId, usize)>,
+    loop_draw: bool,
+    // Only isolated smoke and client test paths opt into single-spell resolution.
+    smoke_action: Option<ChoiceResponse>,
+    smoke_layout: bool,
+    trial_control: Option<bool>,
     game: GameState,
     zones: Zones,
     ids: IdGenerator<ObjectId>,
@@ -130,6 +155,8 @@ struct World {
 
 /// The objects as the layer system and LKI read them.
 struct Board<'a> {
+    smoke_layout: bool,
+    game: &'a GameState,
     zones: &'a Zones,
     permanents: &'a Permanents,
     events: &'a EventState,
@@ -140,6 +167,8 @@ struct Board<'a> {
 impl<'a> Board<'a> {
     fn of(w: &'a World) -> Board<'a> {
         Board {
+            smoke_layout: w.smoke_layout,
+            game: &w.game,
             zones: &w.zones,
             permanents: &w.permanents,
             events: &w.events,
@@ -150,6 +179,10 @@ impl<'a> Board<'a> {
 }
 
 impl ObjectWorld for Board<'_> {
+    fn layer_inputs(&self) -> Option<crate::layers::LayerInputs<'_>> {
+        Some((self.zones, self.permanents, self.events.markers()))
+    }
+
     fn objects(&self) -> Vec<ObjectId> {
         self.zones.all_object_ids()
     }
@@ -164,9 +197,39 @@ impl ObjectWorld for Board<'_> {
         };
         let kind = record.zone.kind();
         let query = LayoutQuery::new(kind).with_status(status);
-        let characteristics = base_characteristics(def, &query, self.vocab?).ok()?;
+        let dungeon = def.layout == fineprint_dsl::card::LayoutBehavior::Dungeon;
+        let characteristics = if dungeon {
+            // CR 309.2a, 309.2b, 309.2c. Setup represents the command object
+            // after venture. Use the placement validator for zone and face set.
+            let printed = smoke::characteristics(def, kind).ok()?;
+            if !printed.card_types.contains("Dungeon") {
+                return None;
+            }
+            printed
+        } else if self.events.markers().is_prepare_spell(record.card) {
+            crate::layouts::prepare_spell_characteristics(def, self.vocab?).ok()?
+        } else if let Some(p) = permanent.filter(|p| !p.components.is_empty()) {
+            crate::sandbox::combined(p, self.defs, query, self.vocab?)?
+        } else if self.smoke_layout {
+            smoke::characteristics(def, kind).ok()?
+        } else {
+            base_characteristics(def, &query, self.vocab?).ok()?
+        };
         let controller = match permanent {
             Some(p) => Some(p.controller()),
+            // CR 108.4, 109.4, 309.4c. The owner controls room abilities,
+            // but the dungeon card itself has no controller.
+            None if dungeon => None,
+            // CR 315.6, 902.6. The generic zone record only supplies
+            // controllers for spells and permanents. LIVE supplementary
+            // command objects must agree with the match adapter at setup.
+            None if kind == ZoneKind::Command && self.smoke_layout => {
+                if def.layout == fineprint_dsl::card::LayoutBehavior::Planar {
+                    self.game.turn().active_player().or(Some(record.owner))
+                } else {
+                    Some(record.owner)
+                }
+            }
             None => record.rules_controller(),
         };
         Some(ObjectBase {
@@ -184,9 +247,8 @@ impl ObjectWorld for Board<'_> {
         self.permanents.attachments_of(AttachTarget::Permanent(id))
     }
 
-    /// No continuous effect is registered by the reference host, so no selector is asked.
-    fn matches(&self, _selector: &ObjectSelectorAST, _ctx: &MatchContext<'_>) -> bool {
-        false
+    fn matches(&self, selector: &ObjectSelectorAST, ctx: &MatchContext<'_>) -> bool {
+        statics::matches(self, selector, ctx)
     }
 }
 
@@ -195,6 +257,40 @@ fn interrupt(message: String) -> Interrupt {
 }
 
 impl World {
+    // CR 613.7m, 101.4: equal positive timestamps represent a simultaneous batch.
+    // Declaration order encodes each controller's choice. Preserve the authored
+    // sequence for objects without an explicit positive timestamp.
+    fn stamp_battlefield(&mut self, stamped: &[(u64, usize, ObjectId)]) -> Result<(), String> {
+        for group in stamped.chunk_by(|a, b| a.0 == b.0) {
+            if group.len() == 1 || group.first().is_some_and(|entry| entry.0 == 0) {
+                for &(_, _, id) in group {
+                    self.game
+                        .stamp_object(id, StampReason::EntersZone)
+                        .map_err(|e| format!("timestamp: {e}"))?;
+                }
+                continue;
+            }
+            let mut batch = Vec::with_capacity(group.len());
+            for &(_, index, object) in group {
+                let player = self
+                    .permanents
+                    .get(object)
+                    .ok_or("missing permanent at setup")?
+                    .controller();
+                let choice = u32::try_from(index).map_err(|_| "too many battlefield objects")?;
+                batch.push(crate::layers::SimultaneousStamp {
+                    object,
+                    player,
+                    choice,
+                });
+            }
+            self.game
+                .stamp_objects_simultaneously(&batch, StampReason::EntersZone)
+                .map_err(|e| format!("timestamp: {e}"))?;
+        }
+        Ok(())
+    }
+
     fn player_name(&self, id: PlayerId) -> String {
         self.player_names
             .get(&id)
@@ -219,7 +315,7 @@ impl World {
         let snap = self.clone();
         let board = Board::of(&snap);
         let env = GameEnvironment::new(&snap.game, &board);
-        let provider = LayeredProvider::new(snap.game.effects(), &env);
+        let provider = CachedProvider::new(snap.game.effects(), &env);
         let mut ctx = EventContext {
             game: &mut self.game,
             zones: &mut self.zones,
@@ -247,10 +343,62 @@ impl World {
         }
     }
 
+    fn run_live(
+        &mut self,
+        format: &crate::format::FormatConfig,
+        segment: crate::turn::steps::Segment,
+        ch: &mut ChoiceContext<'_>,
+    ) -> Result<HeartbeatOutcome, Interrupt> {
+        let before = self.zones.clone();
+        let offset = self.events.log().len();
+        let mut trial = crate::api::SpellTrial {
+            game: self.game.clone(),
+            zones: before.clone(),
+            ids: self.ids.clone(),
+            permanents: self.permanents.clone(),
+            memories: self.memories.clone(),
+            lki: self.lki.clone(),
+            events: self.events.clone(),
+            replacements: self.replacements.clone(),
+            defs: Arc::clone(&self.defs),
+        };
+        let result = trial.resume_script(&mut self.sba_env, format, segment, ch);
+        self.defs = Arc::clone(&trial.defs);
+        self.game = trial.game;
+        self.zones = trial.zones;
+        self.ids = trial.ids;
+        self.permanents = trial.permanents;
+        self.memories = trial.memories;
+        self.lki = trial.lki;
+        self.replacements = trial.replacements;
+        for batch in &trial.events.log().batches()[offset..] {
+            self.journal_batch(batch, &before);
+        }
+        self.events = trial.events;
+
+        result.map(|()| HeartbeatOutcome::StepEnds)
+    }
+
     fn journal_batch(&mut self, batch: &ExecutedBatch, before: &Zones) {
         for e in &batch.events {
             let observed = self.map_event(e.instance.event(), &e.outcome, before);
             self.journal.push(observed);
+            for link in &e.unattached {
+                let host = match link.host {
+                    AttachTarget::Permanent(id) => self.object_name(id, before),
+                    AttachTarget::Player(p) => self.player_name(p),
+                };
+                self.journal.push(ObservedEvent {
+                    event_type: "UNATTACHED".into(),
+                    fields: BTreeMap::from([
+                        (
+                            "attachment".into(),
+                            json!(self.object_name(link.attachment, before)),
+                        ),
+                        ("host".into(), json!(host)),
+                    ]),
+                });
+            }
         }
     }
 
@@ -474,6 +622,40 @@ impl Transactional for World {
 }
 
 impl HeartbeatHost for World {
+    fn loop_config(&self) -> Option<crate::loops::LoopConfig> {
+        self.chain.as_ref().map(|c| c.config)
+    }
+    fn loop_components(&self) -> crate::loops::LoopComponents {
+        let mut data = Vec::new();
+        self.events.phase().encode_canonical(&mut data);
+        self.events.step().encode_canonical(&mut data);
+        self.zones.encode_canonical(&mut data);
+        self.permanents.encode_canonical(&mut data);
+        self.events.markers().encode_canonical(&mut data);
+        if let Some(chain) = &self.chain {
+            chain.source.encode_canonical(&mut data);
+            chain.remaining.encode_canonical(&mut data);
+            chain.unless.encode_canonical(&mut data);
+            // Only the rank of the cardless ability on this stack matters.
+            chain.entry.map(|_| 1u64).encode_canonical(&mut data);
+        }
+        BTreeMap::from([("scenario".into(), data)])
+    }
+    fn loop_halt(&mut self, verdict: crate::loops::LoopVerdict) {
+        use crate::loops::LoopVerdict;
+        let event_type = match verdict {
+            LoopVerdict::Continue => return,
+            LoopVerdict::MandatoryLoop(_) => {
+                self.loop_draw = true;
+                "MANDATORY_LOOP".into()
+            }
+            LoopVerdict::StepBudgetExceeded(fault) => fault.kind,
+        };
+        self.journal.push(ObservedEvent {
+            event_type,
+            fields: BTreeMap::new(),
+        });
+    }
     fn game(&self) -> &GameState {
         &self.game
     }
@@ -491,7 +673,7 @@ impl HeartbeatHost for World {
         let snap = self.clone();
         let board = Board::of(&snap);
         let env = GameEnvironment::new(&snap.game, &board);
-        let provider = LayeredProvider::new(snap.game.effects(), &env);
+        let provider = CachedProvider::new(snap.game.effects(), &env);
         let registry = SbaRegistry::standard();
         let effects = snap.game.effects().clone();
         let defs = Arc::clone(&self.defs);
@@ -503,6 +685,8 @@ impl HeartbeatHost for World {
             &dyn SbaEnvironment,
         )| {
             let after = Board {
+                smoke_layout: snap.smoke_layout,
+                game: ctx.game,
                 zones: ctx.zones,
                 permanents: ctx.permanents,
                 events: ctx.events,
@@ -537,6 +721,9 @@ impl HeartbeatHost for World {
             )
         };
         if let Ok(outcome) = &out {
+            if !effects.is_empty() && !outcome.executed.is_empty() {
+                statics::refresh(self).map_err(interrupt)?;
+            }
             self.journal_pass(outcome, &snap.zones);
         }
         out
@@ -553,25 +740,88 @@ impl HeartbeatHost for World {
     }
 
     fn stack_is_empty(&self) -> bool {
-        self.zones.is_empty(ZoneId::Stack)
+        self.zones.is_empty(ZoneId::Stack) && self.chain.as_ref().is_none_or(|c| c.entry.is_none())
     }
 
-    fn resolve_top(&mut self, _choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
-        Err(interrupt(unsupported(
-            "resolving the top object of the stack (lands with the resolution unit)",
-        )))
+    fn resolve_top(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        if self.chain.is_some() {
+            return script::resolve_chain(self, choices);
+        }
+        let Some(control) = self.trial_control else {
+            return Err(interrupt(unsupported(
+                "resolving the top object of the stack (lands with the resolution unit)",
+            )));
+        };
+        let before = self.zones.clone();
+        let offset = self.events.log().len();
+        let trial = crate::api::SpellTrial {
+            game: self.game.clone(),
+            zones: before.clone(),
+            ids: self.ids.clone(),
+            permanents: self.permanents.clone(),
+            memories: self.memories.clone(),
+            lki: self.lki.clone(),
+            events: self.events.clone(),
+            replacements: self.replacements.clone(),
+            defs: Arc::clone(&self.defs),
+        }
+        .resolve(control)
+        .map_err(interrupt)?;
+        self.defs = trial.defs;
+        self.game = trial.game;
+        self.zones = trial.zones;
+        self.ids = trial.ids;
+        self.permanents = trial.permanents;
+        self.memories = trial.memories;
+        self.lki = trial.lki;
+        self.replacements = trial.replacements;
+        for batch in &trial.events.log().batches()[offset..] {
+            self.journal_batch(batch, &before);
+        }
+        self.events = trial.events;
+        Ok(())
     }
 
-    fn priority_actions(&self, _player: PlayerId) -> Vec<ChoiceResponse> {
-        Vec::new()
+    fn priority_actions(&self, player: PlayerId) -> Vec<ChoiceResponse> {
+        if self.game.turn().active_player() == Some(player) {
+            self.smoke_action.iter().cloned().collect()
+        } else {
+            vec![]
+        }
     }
 
     fn take_action(
         &mut self,
-        _player: PlayerId,
+        player: PlayerId,
         action: &ChoiceResponse,
         _choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
+        if self.smoke_action.as_ref() == Some(action)
+            && self.game.turn().active_player() == Some(player)
+        {
+            let (object, zone) = match action {
+                ChoiceResponse::PlayLand { object, .. } => (*object, ZoneKind::Battlefield),
+                ChoiceResponse::InitiateCast { object, .. } => (*object, ZoneKind::Stack),
+                _ => return Err(interrupt("invalid smoke action".into())),
+            };
+            self.smoke_action = None;
+            let before = self.zones.clone();
+            let event = GameEvent::ZoneChange {
+                object,
+                request: MoveRequest {
+                    controller: Some(player),
+                    ..MoveRequest::new(zone)
+                },
+                cause: ZoneChangeCause::Other,
+            };
+            let batch = self
+                .with_context(|ctx| {
+                    ctx.execute_batch(&crate::events::EventBatch::new(vec![event.into()]))
+                })
+                .map_err(|e| interrupt(e.to_string()))?;
+            self.journal_batch(&batch, &before);
+            return Ok(());
+        }
         Err(interrupt(unsupported(format!(
             "the priority action {}",
             action.wire_name()
@@ -605,6 +855,7 @@ struct Run {
 /// module documentation for the supported subset.
 #[derive(Default)]
 pub struct StateHost {
+    trial_control: Option<bool>,
     cards: BTreeMap<String, CardDefinitionDSL>,
     run: Option<Run>,
 }
@@ -623,6 +874,15 @@ impl StateHost {
     #[must_use]
     pub fn new() -> StateHost {
         StateHost::default()
+    }
+
+    /// Replay a client-supplied single-spell scenario with the API resolver.
+    /// A negative control skips the instructions, preserving the final zone move.
+    pub(crate) fn for_spell_test(control: bool) -> Self {
+        Self {
+            trial_control: Some(control),
+            ..Self::default()
+        }
     }
 
     /// Loads one card definition (R11: only definitions whose hash verifies).
@@ -668,6 +928,24 @@ impl StateHost {
         self.current().map(|w| w.state_hash())
     }
 
+    /// Inspect the ordered effects on a named scenario object (REQ-API-002).
+    /// Scenario data is trusted and all its objects are identified.
+    ///
+    /// # Errors
+    /// The scenario is unbuilt, the object is absent or its layer evaluation fails.
+    pub fn inspect_layers(&self, name: &str) -> Result<Vec<crate::api::LayerContribution>, String> {
+        let world = self.current().ok_or("scenario is unbuilt")?;
+        let id = world
+            .zones
+            .all_object_ids()
+            .into_iter()
+            .find(|&id| world.object_name_in(&world.zones, id).as_deref() == Some(name))
+            .ok_or("unknown scenario object")?;
+        let board = Board::of(&world);
+        let env = GameEnvironment::new(&world.game, &board);
+        crate::api::contributions(&env, id, |_| true).map_err(|e| e.to_string())
+    }
+
     /// The current world: the live state of the session, or the built state.
     fn current(&self) -> Option<World> {
         let run = self.run.as_ref()?;
@@ -685,9 +963,71 @@ impl StateHost {
     /// Builds the world of `setup` (no session yet).
     fn build_world(&self, setup: &Setup) -> Result<World, String> {
         RulesVocabulary::bundled().map_err(|e| format!("rules vocabulary: {e}"))?;
+        let live = live_format(setup)?;
+        // REQ-ING-010. A placement trial inspects one non-castable object.
+        // No priority session starts, so its triggered and replacement
+        // abilities are observable characteristics, never executed effects.
+        let placement = setup.format == smoke::FORMAT && setup.priority.is_none();
+        let trial = if placement {
+            let objects = setup.objects();
+            let [object] = objects.as_slice() else {
+                return Err("expected one placed subject".into());
+            };
+            let plan = smoke::plan(self.cards.get(&object.card).ok_or("missing subject")?)?;
+            if !plan.placement
+                || !matches!(
+                    (object.zone, plan.destination),
+                    (ZoneName::Command, ZoneKind::Command)
+                        | (ZoneName::Battlefield, ZoneKind::Battlefield)
+                )
+                || setup.rules_baseline != crate::format::RULES_BASELINE
+                || self.trial_control.is_some()
+                || setup.players.len() != 2
+            {
+                return Err("invalid smoke placement".into());
+            }
+            None
+        } else if setup.format == smoke::FORMAT {
+            let [player, _] = &setup.players[..] else {
+                return Err("smoke requires two players".into());
+            };
+            let [card] = &player.zones.hand[..] else {
+                return Err("smoke requires one subject in hand".into());
+            };
+            if self.trial_control.is_some()
+                || !setup.stack.is_empty()
+                || setup.turn.active_player != player.id
+                || setup.priority.as_ref() != Some(&player.id)
+                || setup.turn.phase != PhaseName::PrecombatMain
+                || setup.rules_baseline != crate::format::RULES_BASELINE
+            {
+                return Err("invalid smoke setup".into());
+            }
+            let def = self.cards.get(card.card()).ok_or("missing smoke subject")?;
+            let plan = smoke::plan(def)?;
+            if plan.placement
+                || setup.battlefield.len() != usize::from(plan.target.is_some())
+                || plan
+                    .target
+                    .as_ref()
+                    .is_some_and(|t| setup.battlefield[0].card != t.card_def_id)
+            {
+                return Err("invalid smoke target".into());
+            }
+            Some((card.id().ok_or("unnamed smoke subject")?, plan))
+        } else {
+            None
+        };
+        let lookup = |id: &str| {
+            trial
+                .as_ref()
+                .and_then(|(_, plan)| plan.target.as_ref())
+                .filter(|t| t.card_def_id == id)
+                .or_else(|| self.cards.get(id))
+        };
         // R11: every required definition is loaded and has the required hash.
         for (id, hash) in &setup.card_database.definition_hashes {
-            let Some(def) = self.cards.get(id) else {
+            let Some(def) = lookup(id) else {
                 return Err(format!(
                     "card {} required by cardDatabase.definitionHashes is not loaded",
                     super::error::quote(id)
@@ -720,7 +1060,7 @@ impl StateHost {
             }
         }
         for o in setup.battlefield.iter().chain(&setup.shared_exile) {
-            if o.face_down {
+            if o.face_down && live.is_none() {
                 return Err(unsupported(format!(
                     "the face-down object {}",
                     super::error::quote(&o.id)
@@ -746,21 +1086,16 @@ impl StateHost {
                     super::error::quote(&o.id)
                 ));
             }
-            let Some(def) = self.cards.get(&o.card) else {
+            let Some(def) = lookup(&o.card) else {
                 return Err(format!(
                     "card {} is not loaded",
                     super::error::quote(&o.card)
                 ));
             };
-            if o.zone == ZoneName::Battlefield {
+            if o.zone == ZoneName::Battlefield && live.is_none() && !placement {
                 for face in &def.faces {
                     for a in &face.abilities {
-                        if matches!(
-                            a,
-                            AbilityAST::Static(_)
-                                | AbilityAST::Triggered(_)
-                                | AbilityAST::Replacement(_)
-                        ) {
+                        if matches!(a, AbilityAST::Triggered(_) | AbilityAST::Replacement(_)) {
                             return Err(unsupported(format!(
                                 "the {} ability of battlefield object {} (its effects are not wired yet)",
                                 a.kind(),
@@ -793,6 +1128,11 @@ impl StateHost {
                 }
             }
         }
+        if live.as_ref().is_some_and(|f| f.format_id == "archenemy") {
+            crate::format::thg::install_archenemy(&mut game);
+        } else if live.as_ref().is_some_and(crate::format::thg::enabled) {
+            crate::format::thg::install(&mut game);
+        }
         let pid = |name: &str| -> Result<PlayerId, String> {
             player_ids
                 .get(name)
@@ -818,9 +1158,7 @@ impl StateHost {
                           req: MoveRequest|
          -> Result<(ObjectId, CardId), String> {
             let card_id = game.issue_card_id().map_err(|e| format!("card id: {e}"))?;
-            let def = self
-                .cards
-                .get(card)
+            let def = lookup(card)
                 .ok_or_else(|| format!("card {} is not loaded", super::error::quote(card)))?;
             defs.insert(card_id, def.clone());
             card_names.insert(card_id, name.to_owned());
@@ -878,6 +1216,7 @@ impl StateHost {
                 r.map_err(|e| format!("permanent {}: {e}", o.id))
             };
             status(permanents.set_tapped(id, o.tapped))?;
+            status(permanents.set_face_down(id, o.face_down))?;
             status(permanents.set_flipped(id, o.flipped))?;
             status(permanents.set_phased_out(id, o.phased_out))?;
             for (key, value) in &o.designations {
@@ -914,7 +1253,32 @@ impl StateHost {
             shared.insert(card);
             by_name.insert(o.id.clone(), id);
         }
+        let smoke_action = if let Some((name, plan)) = &trial {
+            let object = *by_name.get(*name).ok_or("missing subject")?;
+            Some(if plan.land {
+                ChoiceResponse::PlayLand {
+                    object,
+                    face_index: 0,
+                }
+            } else {
+                ChoiceResponse::InitiateCast {
+                    object,
+                    face_index: 0,
+                    cast_mode: "NORMAL".into(),
+                }
+            })
+        } else {
+            None
+        };
         let mut world = World {
+            chain: None,
+            shortcut: None,
+            loop_draw: false,
+            smoke_action,
+            smoke_layout: setup.format == smoke::FORMAT || live.is_some(),
+            trial_control: self
+                .trial_control
+                .or_else(|| trial.is_some().then_some(false)),
             game,
             zones,
             ids,
@@ -944,7 +1308,7 @@ impl StateHost {
             }
         }
         // Timestamps (entering a zone): every object outside the battlefield in declaration order,
-        // then the battlefield in ascending setup timestamp, ties in declaration order.
+        // then the battlefield in ascending setup timestamp, ties as in World::stamp_battlefield.
         for o in &objects {
             if o.zone != ZoneName::Battlefield
                 && let Some(&id) = by_name.get(&o.id)
@@ -962,12 +1326,7 @@ impl StateHost {
             }
         }
         stamped.sort_unstable();
-        for &(_, _, id) in &stamped {
-            world
-                .game
-                .stamp_object(id, StampReason::EntersZone)
-                .map_err(|e| format!("timestamp: {e}"))?;
-        }
+        world.stamp_battlefield(&stamped)?;
         // Phase and step, counters on objects and attachments, through the events that own
         // them.
         let mut events: Vec<GameEvent> = Vec::new();
@@ -1020,12 +1379,18 @@ impl StateHost {
         // the authored order of the battlefield, so every battlefield object is stamped again,
         // in the same order as the first pass: each ends later than every setup event and in
         // exactly the authored relative order (docs/DECISIONS.md "Gate 06-turn F35").
-        for &(_, _, id) in &stamped {
-            world
-                .game
-                .stamp_object(id, StampReason::EntersZone)
-                .map_err(|e| format!("timestamp: {e}"))?;
+        world.stamp_battlefield(&stamped)?;
+        for (_, index, id) in stamped {
+            world.sba_env.world_since.insert(
+                id,
+                setup.battlefield[index].timestamp.unwrap_or(index as u64),
+            );
+            world.sba_env.attachment_since.insert(
+                id,
+                setup.battlefield[index].timestamp.unwrap_or(index as u64),
+            );
         }
+        statics::refresh_with_rules(&mut world, live.is_none())?;
         if let Some(p) = &setup.priority
             && *p != setup.turn.active_player
         {
@@ -1140,11 +1505,14 @@ impl StateHost {
                         .collect(),
                 );
             }
+            if let Some(&p) = w.sba_env.battle_protectors.get(&id) {
+                o.designations
+                    .entry(name.clone())
+                    .or_default()
+                    .insert("protector".into(), json!(w.player_name(p)));
+            }
             if let Ok(e) = evaluate(w.game.effects(), &env, id) {
-                o.characteristics.insert(
-                    name,
-                    characteristics(w, &e, w.zones.object(id).map(|r| r.zone.kind())),
-                );
+                o.characteristics.insert(name, characteristics(w, &e, id));
             }
         }
         // Events: the journal, the passes, the step end.
@@ -1237,8 +1605,18 @@ fn designation_json(value: &DesignationValue) -> Value {
 fn characteristics(
     w: &World,
     e: &crate::layers::Evaluated,
-    zone: Option<ZoneKind>,
+    id: ObjectId,
 ) -> ObservedCharacteristics {
+    let zone = w.zones.object(id).map(|r| r.zone.kind());
+    let melded = w.permanents.get(id).filter(|p| p.melded).and_then(|p| {
+        crate::layouts::MeldedPair::new(
+            w.defs.get(p.components.first()?)?,
+            w.defs.get(p.components.get(1)?)?,
+        )
+        .ok()?
+        .mana_value(false, RulesVocabulary::bundled().ok()?)
+        .ok()
+    });
     let c = &e.characteristics;
     let on_battlefield = zone == Some(ZoneKind::Battlefield);
     let pt = c.pt_applies(on_battlefield);
@@ -1278,7 +1656,7 @@ fn characteristics(
         colors,
         abilities,
         controller: e.controller.map(|p| w.player_name(p)),
-        mana_value: Some(e.mana_value(ctx)),
+        mana_value: Some(melded.unwrap_or_else(|| e.mana_value(ctx))),
     }
 }
 
@@ -1300,9 +1678,17 @@ fn result(w: &World, order: &[PlayerId]) -> ObservedResult {
         .filter(|&&p| !lost(p))
         .map(|&p| w.player_name(p))
         .collect();
-    let status = if losers.is_empty() {
+    let status = if w.loop_draw {
+        "DRAWN"
+    } else if losers.is_empty() {
         "IN_PROGRESS"
-    } else if remaining.len() == 1 {
+    } else if remaining.len() == 1
+        || (remaining.len() == 2
+            && order.iter().copied().any(|id| {
+                !lost(id)
+                    && crate::format::thg::partner(&w.game, id).is_some_and(|mate| !lost(mate))
+            }))
+    {
         "WON"
     } else if remaining.is_empty() {
         "DRAWN"
@@ -1358,15 +1744,35 @@ fn simple_response(t: &str) -> Option<ChoiceResponse> {
 
 impl ScenarioHost for StateHost {
     fn build(&mut self, setup: &Setup) -> Result<(), String> {
+        self.build_with_setup(setup, None)
+    }
+    fn build_with_setup(&mut self, setup: &Setup, initial: Option<&Value>) -> Result<(), String> {
         self.run = None;
-        let built = self.build_world(setup)?;
+        let mut built = self.build_world(setup)?;
+        if let Some(initial) = initial {
+            script::initialize(&mut built, initial)?;
+        }
         let tap: Rc<RefCell<Option<World>>> = Rc::new(RefCell::new(None));
         let session = if setup.priority.is_some() {
             let cell = Rc::clone(&tap);
+            use crate::turn::steps::Segment;
+            let segment = match step_of(setup.turn.step) {
+                Some(s) => Segment::Step(s),
+                None if setup.turn.phase == PhaseName::PrecombatMain => Segment::PrecombatMain,
+                None => Segment::PostcombatMain,
+            };
+            let live = live_format(setup)?;
             let procedure: Procedure =
                 Box::new(move |w: &mut World, ch: &mut ChoiceContext<'_>| {
+                    if let Some((p, n)) = w.shortcut {
+                        script::negotiate(w, p, n, ch)?;
+                    }
                     let mut hb = std::mem::take(&mut w.hb);
-                    let r = run_heartbeat(w, &mut hb, ch);
+                    let r = if let Some(format) = &live {
+                        w.run_live(format, segment, ch)
+                    } else {
+                        run_heartbeat(w, &mut hb, ch)
+                    };
                     w.hb = hb;
                     if let Err(Interrupt::Pending(_)) = &r {
                         *cell.borrow_mut() = Some(w.clone());
@@ -1397,6 +1803,7 @@ impl ScenarioHost for StateHost {
     }
 
     fn answer(&mut self, chooser: &str, answer: &Value) -> Result<(), String> {
+        let snapshot = self.current();
         let Some(run) = self.run.as_mut() else {
             return Err("the setup was not built".to_owned());
         };
@@ -1422,18 +1829,19 @@ impl ScenarioHost for StateHost {
             return Err("an answer is an object with a \"type\"".to_owned());
         };
         let t = map.get("type").and_then(Value::as_str).unwrap_or("");
-        let Some(response) = simple_response(t) else {
-            return Err(unsupported(format!(
-                "the answer type {}",
-                super::error::quote(t)
-            )));
+        let smoke = run
+            .built
+            .smoke_action
+            .as_ref()
+            .filter(|a| a.wire_name() == t);
+        let response = if let Some(r) = simple_response(t).or_else(|| smoke.cloned()) {
+            if map.len() != 1 {
+                return Err(format!("answer {t} takes no parameters"));
+            }
+            r
+        } else {
+            script::response(snapshot.as_ref().ok_or("no world")?, t, map.clone())?
         };
-        if let Some(extra) = map.keys().find(|k| *k != "type") {
-            return Err(format!(
-                "answer {t} has no field {}",
-                super::error::quote(extra)
-            ));
-        }
         let saved = run.tap.borrow().clone();
         match session.submit(pending.request_id, response) {
             Ok(()) => Ok(()),
@@ -1485,6 +1893,100 @@ mod tests {
         let w = h.build_world(&s.setup).unwrap();
         let id = w.zones.contents(ZoneId::Battlefield)[0];
         (w, id)
+    }
+
+    /// REQ-SBA-001, REQ-TEST-001, REQ-ING-010. CR 309.2a, 309.2c, 309.6,
+    /// 109.4. Both the reference host and placement trial see the printed
+    /// command object. Completion removes it without a zone change.
+    #[test]
+    fn req_sba_001_dungeon_command_placement_and_completion() {
+        let definition = CardDefinitionDSL::from_json(include_bytes!(
+            "../../../../tests/fixtures/cards/sba/sba_dungeon.json"
+        ))
+        .unwrap();
+        let mut scenario = parse_scenario(include_bytes!(
+            "../../../../tests/scenarios/sba/bottom_room.pzl"
+        ))
+        .unwrap();
+        let mut host = StateHost::new();
+        host.add_card(definition.clone()).unwrap();
+        let report = crate::scenario::run_scenario(&scenario, &mut host);
+        assert!(report.passed, "{}", report.to_text());
+
+        for placement in [false, true] {
+            if placement {
+                scenario.setup.format = smoke::FORMAT.into();
+                scenario.setup.rules_baseline = crate::format::RULES_BASELINE.into();
+                scenario.setup.priority = None;
+            }
+            let mut w = host.build_world(&scenario.setup).unwrap();
+            let id = w.zones.contents(ZoneId::Command)[0];
+            let base = Board::of(&w).base(id).unwrap();
+            assert_eq!(base.controller, None);
+            assert!(!base.on_battlefield);
+            assert!(base.characteristics.card_types.contains("Dungeon"));
+            assert!(
+                base.characteristics
+                    .names
+                    .contains(&definition.faces[0].name)
+            );
+
+            let mut wrong_zone = scenario.setup.clone();
+            let zones = &mut wrong_zone.players[0].zones;
+            zones.hand.append(&mut zones.command);
+            assert!(host.build_world(&wrong_zone).is_err());
+
+            let card = w.zones.object(id).unwrap().card;
+            let face = definition.faces[0].clone();
+            let mut wrong_type = face.clone();
+            wrong_type.card_types = vec!["Creature".into()];
+            let mut back = face.clone();
+            back.face_kind = fineprint_dsl::card::FaceKind::Back;
+            for faces in [
+                vec![],
+                vec![back],
+                vec![wrong_type],
+                vec![face.clone(), face],
+            ] {
+                Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces = faces;
+                assert!(Board::of(&w).base(id).is_none());
+            }
+        }
+    }
+
+    // CR 701.52, 702.159. REQ-ING-010, REQ-TEST-001.
+    #[test]
+    fn req_ing_010_attraction_placement_observes_trigger_without_priority() {
+        let mut def = CardDefinitionDSL::from_json(FLIER).unwrap();
+        def.layout = fineprint_dsl::card::LayoutBehavior::Attraction;
+        def.card_def_id = "test.placement".into();
+        let face = &mut def.faces[0];
+        face.card_types = vec!["Artifact".into()];
+        face.subtypes = vec!["Attraction".into()];
+        face.power = None;
+        face.toughness = None;
+        face.abilities = vec![serde_json::from_value(json!({
+            "kind":"TRIGGERED","abilityId":"visit",
+            "trigger":{"mode":"EVENT","event":{"kind":"ROLLED_DIE","subject":{"ref":"SELF"},"filters":{"variant":"VISIT_1"}}},
+            "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]
+        })).unwrap()];
+        let def = def.seal().unwrap();
+        let doc = json!({
+            "pzlVersion":1,"title":"Placement","requirements":["REQ-ING-010"],"cr":[],
+            "format":smoke::FORMAT, "rulesBaseline":crate::format::RULES_BASELINE,
+            "cardDatabase":{"version":"v","definitionHashes":{(def.card_def_id.clone()):def.definition_hash}},
+            "prngSeed":1,"players":[{"id":"p1","life":20},{"id":"p2","life":20}],
+            "battlefield":[{"id":"subject","card":def.card_def_id,"owner":"p1"}],
+            "turn":{"number":1,"activePlayer":"p1","phase":"PRECOMBAT_MAIN","step":"MAIN"},
+            "priority":null,"assertions":[{"kind":"characteristics","object":"subject","expect":{"abilities":["TRIGGERED"]}}]
+        });
+        let mut scenario = parse_scenario(&serde_json::to_vec(&doc).unwrap()).unwrap();
+        let mut host = StateHost::new();
+        host.add_card(def).unwrap();
+        let report = crate::scenario::run_scenario(&scenario, &mut host);
+        assert!(report.passed, "{}", report.to_text());
+        scenario.setup.format = "f".into();
+        assert!(host.build_world(&scenario.setup).is_err());
     }
 
     #[test]

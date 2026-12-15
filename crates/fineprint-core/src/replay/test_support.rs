@@ -62,6 +62,7 @@ pub(super) fn format(timeout: TimeoutPolicy) -> FormatConfig {
 /// A deck of `count` copies of `id`.
 pub(super) fn deck_of(id: &str, count: u32) -> DeckSubmission {
     DeckSubmission {
+        command_zone: Vec::new(),
         main: vec![DeckEntry {
             card_def_id: id.to_owned(),
             count,

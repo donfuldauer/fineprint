@@ -535,12 +535,12 @@ impl Transactional for BusWorld {
     }
 }
 
-/// Runs `batch` through the replacement bus with `effects`, answering no request; returns the
-/// requests the bus published (expected none), the report and the final world.
+/// Runs `batch` through the replacement bus with an optional, single P1 ordering choice.
 fn through_bus(
     base: &World,
     effects: Vec<ReplacementEffect>,
     batch: &EventBatch,
+    ordering: Option<&[ObjectId]>,
 ) -> (
     Vec<PendingChoiceRequest>,
     Result<BusReport, BusError>,
@@ -564,8 +564,28 @@ fn through_bus(
             Err(BusInterrupt::Error(e)) => Ok(Err(e)),
         }
     };
-    let session = ChoiceSession::start(state, proc).expect("bus session starts");
+    let mut session = ChoiceSession::start(state, proc).expect("bus session starts");
     let pending: Vec<_> = session.pending().cloned().into_iter().collect();
+    if let Some(ids) = ordering {
+        let req = pending.first().expect("unreplaced arrivals need an order");
+        assert_eq!(req.chooser, P1);
+        assert_eq!(req.choice_type, ChoiceType::OrderCards);
+        assert_eq!(req.reason.cr, "CR 404.3");
+        assert_eq!((req.min, req.max), (2, 2));
+        assert!(!req.hidden);
+        assert_eq!(
+            req.payload,
+            ChoicePayload::OrderCards {
+                cards: sorted(ids),
+                destinations: vec![OrderDestination::Graveyard],
+            }
+        );
+        let answer = gy_answer(ids);
+        assert_ne!(answer, req.default_on_timeout);
+        session
+            .submit(req.request_id, answer)
+            .expect("owner order accepted");
+    }
     match session.status() {
         Status::Done { state, output } => (pending, output.clone(), state.world.clone()),
         Status::Pending(r) => panic!("the bus asked {r:?}"),
@@ -589,7 +609,7 @@ fn req_event_001_post_replacement_batch_through_bus_no_group() {
         },
         Action::Modify(Modification::SetDestination(ZoneKind::Exile)),
     );
-    let (requests, report, after) = through_bus(&w, vec![effect], &batch);
+    let (requests, report, after) = through_bus(&w, vec![effect], &batch, None);
     assert!(
         requests
             .iter()
@@ -613,13 +633,15 @@ fn req_event_001_post_replacement_batch_through_bus_no_group() {
     assert_eq!(olds_of(done, &gy), vec![a]);
 
     // Control: with no replacement, the same bus batch's final events form the group.
-    let (_, report, _) = through_bus(&w, Vec::new(), &batch);
+    let (requests, report, after) = through_bus(&w, Vec::new(), &batch, Some(&ab));
+    assert_eq!(requests.len(), 1);
     let report = report.expect("bus succeeds");
     let executed: Vec<EventInstance> = report
         .executed
         .iter()
         .flat_map(|x| x.events.iter().map(|e| e.instance.clone()))
         .collect();
+    assert_eq!(olds_of(&report.executed[0], &after.graveyard(P1)), ab);
     let groups = w.clone().groups(&EventBatch::new(executed));
     assert_eq!(only(&groups).cards, sorted(&ab));
 }

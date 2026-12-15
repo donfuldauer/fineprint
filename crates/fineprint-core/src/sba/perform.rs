@@ -34,7 +34,7 @@ use crate::replacement::{
     process_batch_refreshing,
 };
 use crate::state::{DesignationValue, GameState};
-use crate::zones::{MoveRequest, ZoneId, ZoneKind, Zones};
+use crate::zones::{MoveRequest, OutsidePool, ZoneId, ZoneKind, Zones};
 
 /// Checks every active entry of `registry` against one snapshot of the state (REQ-SBA-001,
 /// CR 704.3) and returns every applicable state-based action, without performing any.
@@ -363,9 +363,10 @@ impl Plan {
 ///   from [`SbaOutcome::protectors_chosen`], the pass does not touch combat state.
 /// - **Speed** (CR 704.5aa, CR 702.179a): each player found gets the [`SPEED`] designation
 ///   `Int(1)` once, reported in [`SbaOutcome::speed_set`]; not an event.
-/// - **Removing a dungeon from the game** (CR 704.5t, CR 309.7): like ceasing to exist below
-///   (no zone change, last known information captured), reported in
-///   [`SbaOutcome::removed_from_game`].
+/// - **Removing a dungeon from the game** (CR 704.5t, CR 309.7): capture last known
+///   information, return the card to its owner's [`OutsidePool::Dungeon`] for a later venture
+///   (CR 701.49c), and report its old object in [`SbaOutcome::removed_from_game`] without
+///   a zone change.
 /// - **Ceasing to exist** (CR 704.5d, CR 704.5e): after the batch, each such object
 ///   ceases to exist through [`Zones::cease_to_exist`](crate::zones::Zones::cease_to_exist)
 ///   (not a zone change: no `ZoneChange` event, nothing added to `executed`). Its last known
@@ -737,7 +738,7 @@ fn perform_findings(
                 ceasing
                     .entry(o)
                     .or_default()
-                    .extend(cease_reasons(finding.entry_id, o, env));
+                    .extend(cease_reasons(finding.entry_id, o, env, ctx));
             }
             // CR 704.5f, CR 704.5i, CR 704.5k: put into the graveyard, not destroyed.
             (SbaAction::PutIntoGraveyard, SbaSubject::Object(o)) => {
@@ -797,7 +798,11 @@ fn perform_findings(
     // (round 3)").
     let mut moves: Vec<GameEvent> = unattaching
         .iter()
-        .map(|&attachment| GameEvent::Unattach { attachment })
+        .filter_map(|&attachment| {
+            ctx.permanents
+                .attached_to(attachment)
+                .map(|host| GameEvent::UnattachFrom { attachment, host })
+        })
         .collect();
     moves.extend(
         moving
@@ -837,6 +842,8 @@ fn perform_findings(
     let mut executed: Vec<ExecutedBatch> = Vec::new();
     if !moves.is_empty() {
         // CR 704.3, CR 704.7, CR 704.8: one simultaneous event through the bus.
+        // CR 404.3: the bus asks each owner after replacements. Asking here
+        // would include redirected cards or ask twice.
         let batch = EventBatch::from_events(moves);
         let report = if refresh_follow_ups {
             // Gate 06-turn F6/F13: each `Prevent` follow-up batch is resolved and executed with
@@ -881,7 +888,10 @@ fn perform_findings(
             // Moved by an effect: the object kind persists (decision #41 FP-040); test the
             // reason again where the new object is. CR 723.3c: the exemption of the old id.
             let zone = record.zone;
-            let exempt = env.exempt_from_copy_sba(old);
+            let markers = ctx.events.markers();
+            let exempt = !markers.is_card_copy(record.card)
+                && !markers.is_spell_copy(record.card)
+                && env.exempt_from_copy_sba(old);
             let holds = reasons.iter().any(|r| match r {
                 // CR 704.5d, CR 111.7
                 CeaseReason::Token => zone != ZoneId::Battlefield,
@@ -927,6 +937,29 @@ fn perform_findings(
         };
         capture_ceasing_lki(ctx, id, permanents, markers)?;
     }
+    // CR 701.3d, 603.10c: end precisely the links still present after replacements.
+    // Both endpoints can cease. Index by attachment to emit each link once, after
+    // capturing every pre-departure record and before removing either endpoint.
+    let mut links = BTreeMap::new();
+    for &(id, _, _) in &targets {
+        if let Some(host) = ctx.permanents.attached_to(id) {
+            links.insert(id, host);
+        }
+        let host = AttachTarget::Permanent(id);
+        for attachment in ctx.permanents.attachments_of(host) {
+            links.insert(attachment, host);
+        }
+    }
+    if !links.is_empty() {
+        let endings = links
+            .into_iter()
+            .map(|(attachment, host)| GameEvent::UnattachFrom { attachment, host })
+            .collect();
+        executed.push(
+            ctx.execute_batch(&EventBatch::from_events(endings))
+                .map_err(|e| BusInterrupt::Error(BusError::Event(e)))?,
+        );
+    }
     let mut ceased = Vec::new();
     let mut removed_from_game = Vec::new();
     for (id, _, removed) in targets {
@@ -935,13 +968,17 @@ fn perform_findings(
                 .leave(id)
                 .map_err(|e| BusInterrupt::Error(BusError::Event(EventError::from(e))))?;
         }
-        // A dungeon removed from the game (CR 704.5t) should go outside the game and stay
-        // available to a later venture (CR 309.2a, CR 400.11, CR 701.49c); retiring it here is
-        // a placeholder until the dungeon outside-the-game pool lands (issue #215, decision
-        // "#42 FP-041 — Removing a dungeon from the game").
-        ctx.zones
-            .cease_to_exist(id)
-            .map_err(|e| BusInterrupt::Error(BusError::Event(EventError::from(e))))?;
+        // CR 704.5t, CR 701.49c: the owner can choose this dungeon again. Only
+        // objects ceasing under CR 704.5d/e retire their card ids.
+        if removed {
+            ctx.zones.send_outside(id, OutsidePool::Dungeon)
+        } else {
+            if let Some(record) = ctx.zones.object(id) {
+                ctx.events.markers_mut().retire_copy(record.card);
+            }
+            ctx.zones.cease_to_exist(id)
+        }
+        .map_err(|e| BusInterrupt::Error(BusError::Event(EventError::from(e))))?;
         if removed {
             removed_from_game.push(id);
         } else {
@@ -1324,12 +1361,26 @@ fn merge_move(
 }
 
 /// The reasons a cease finding of entry `entry_id` gives for `object`, from the check snapshot.
-fn cease_reasons(entry_id: &str, object: ObjectId, env: &dyn SbaEnvironment) -> Vec<CeaseReason> {
+fn cease_reasons(
+    entry_id: &str,
+    object: ObjectId,
+    env: &dyn SbaEnvironment,
+    ctx: &EventContext<'_>,
+) -> Vec<CeaseReason> {
     match entry_id {
         // CR 704.5d
         "704.5d" => vec![CeaseReason::Token],
         // CR 704.5e
         _ => {
+            if let Some(record) = ctx.zones.object(object) {
+                let markers = ctx.events.markers();
+                if markers.is_spell_copy(record.card) {
+                    return vec![CeaseReason::SpellCopy];
+                }
+                if markers.is_card_copy(record.card) {
+                    return vec![CeaseReason::CardCopy];
+                }
+            }
             let mut reasons = Vec::new();
             if env.is_spell_copy(object) {
                 reasons.push(CeaseReason::SpellCopy);
@@ -1470,6 +1521,11 @@ struct CeasingLki<'a> {
 }
 
 impl CharacteristicsProvider for CeasingLki<'_> {
+    // CR 613.1b: carry the evaluated controller into departure LKI.
+    fn controller(&self, id: ObjectId) -> Option<PlayerId> {
+        self.inner.controller(id)
+    }
+
     fn characteristics(&self, id: ObjectId) -> Option<Characteristics> {
         self.inner.characteristics(id)
     }

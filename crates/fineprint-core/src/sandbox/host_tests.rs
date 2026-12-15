@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! REQ-API-003: every sandbox command and every player and permanent mutation on the reference
-//! host [`StateSandboxHost`], the `Unsupported` gaps, and rejection (never a panic) of malformed
+//! host [`StateSandboxHost`], composite permanents, and rejection (never a panic) of malformed
 //! injected nodes and unknown ids. Synthetic definitions only (R5).
 
 use std::collections::BTreeSet;
@@ -515,12 +515,16 @@ fn req_api_003_mutate_permanent_damage() {
     let a = spawn(&mut h, ZoneId::Battlefield, p(1));
     let b = spawn(&mut h, ZoneId::Battlefield, p(2));
     let damage = |h: &StateSandboxHost, id| h.components().events.markers().damage(id);
+    let start = h.components().events.log().len();
     mutate(&mut h, a, vec![PermanentMutation::SetDamage(4)]).expect("a");
     mutate(&mut h, b, vec![PermanentMutation::SetDamage(3)]).expect("b");
     assert_eq!((damage(&h, a), damage(&h, b)), (4, 3));
     mutate(&mut h, a, vec![PermanentMutation::SetDamage(4)]).expect("same");
     mutate(&mut h, a, vec![PermanentMutation::SetDamage(1)]).expect("down");
     assert_eq!((damage(&h, a), damage(&h, b)), (1, 3));
+    // REQ-EVENT-001. Lowering a mark deals no damage to either permanent.
+    assert_eq!(h.components().events.log().len(), start + 2);
+    assert!(h.trigger_visible_batches().is_empty());
     mutate(&mut h, b, vec![PermanentMutation::SetDamage(0)]).expect("zero");
     assert_eq!((damage(&h, a), damage(&h, b)), (1, 0));
     // Sourceless damage changes no player's life.
@@ -624,25 +628,46 @@ fn req_api_003_mutate_permanent_designation_attach_controller_memory() {
     }
 }
 
-/// REQ-API-003: transform/convert, meld and merge have no representation: `Unsupported`, and a
-/// command containing one changes nothing.
+/// REQ-API-003: transformation, meld and merge persist in snapshots.
 #[test]
-fn req_api_003_mutate_permanent_unsupported_gaps() {
-    let mut h = host();
-    let a = spawn(&mut h, ZoneId::Battlefield, p(1));
-    let b = spawn(&mut h, ZoneId::Battlefield, p(1));
-    for gap in [
-        PermanentMutation::SetTransformed(true),
-        PermanentMutation::Meld { partner: b },
-        PermanentMutation::Merge {
-            onto: b,
-            under: true,
-        },
-    ] {
-        let before = h.snapshot();
-        let r = mutate(&mut h, a, vec![PermanentMutation::SetTapped(true), gap]);
-        assert!(matches!(r, Err(SandboxError::Unsupported(_))), "{r:?}");
-        assert_eq!(h.snapshot(), before);
+fn req_api_003_mutate_permanent_components() {
+    for meld in [true, false] {
+        let mut h = host();
+        let a = spawn(&mut h, ZoneId::Battlefield, p(1));
+        let b = spawn(&mut h, ZoneId::Battlefield, p(1));
+        mutate(&mut h, a, vec![PermanentMutation::SetTransformed(true)]).expect("transform");
+        assert!(h.components().permanents.get(a).expect("a").transformed);
+        let (target, mutation) = if meld {
+            (a, PermanentMutation::Meld { partner: b })
+        } else {
+            (
+                b,
+                PermanentMutation::Merge {
+                    onto: a,
+                    under: true,
+                },
+            )
+        };
+        if !meld {
+            assert_rejected_unchanged(
+                &mut h,
+                &SandboxCommand::MutatePermanent {
+                    object: target,
+                    mutations: vec![
+                        mutation.clone(),
+                        PermanentMutation::SetMemoryChoice {
+                            key: "removed".into(),
+                            value: ChoiceValue::Number(1),
+                        },
+                    ],
+                },
+            );
+        }
+        mutate(&mut h, target, vec![mutation]).expect("combine");
+        let perm = h.components().permanents.get(a).expect("combined");
+        assert_eq!(perm.melded, meld);
+        assert_eq!(perm.components.len(), 2);
+        assert!(h.components().zones.object(b).is_none());
     }
 }
 

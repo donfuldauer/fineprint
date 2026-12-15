@@ -1,0 +1,283 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Real-state interpreter adapter (REQ-DSL-003). This borrowed, omniscient view is for
+//! rules evaluation only. Use the redacted view for player-facing information.
+//!
+//! The host supplies its object layout/selector adapter and the two turn-local snapshot
+//! lists. Live reads use the layer pipeline; LKI always reads the immutable captured record.
+
+use crate::events::{EventState, History};
+use crate::interp::{InterpEnv, ObjectView, PlayerStat, Referent};
+use crate::memory::{LkiStore, Memory, MemoryTable};
+use crate::objects::{ManaValueContext, VariableValues};
+use crate::permanent::{AttachTarget, AttackState, Permanents};
+use crate::state::{GameEnvironment, GameState, ObjectWorld};
+use crate::zones::{ZoneId, ZoneKind, Zones};
+use fineprint_base::ids::{ObjectId, PlayerId};
+use fineprint_dsl::ability::AbilityAST;
+use fineprint_dsl::expr::{ValueExpressionAST, Zone};
+use fineprint_dsl::text::TextToken;
+
+/// A read-only interpreter view over one consistent snapshot of the game (REQ-DSL-003).
+pub struct StateInterpEnv<'a, W> {
+    /// Players, turn order, timestamps and continuous effects.
+    pub game: &'a GameState,
+    /// Layout and selector semantics for this game's objects.
+    pub world: W,
+    /// Current object locations and owners.
+    pub zones: &'a Zones,
+    /// Battlefield status, attachments and retained combat defenders.
+    pub permanents: &'a Permanents,
+    /// Object counters, tokens and the history ledger.
+    pub events: &'a EventState,
+    /// Per-object choices and spell histories.
+    pub memories: &'a MemoryTable,
+    /// Captured last known information.
+    pub lki: &'a LkiStore,
+    /// Caster and spell snapshots from this turn.
+    pub cast: &'a [(PlayerId, ObjectView)],
+    /// Creatures that died this turn, as they last existed.
+    pub died: &'a [ObjectView],
+}
+
+pub(crate) fn zone(kind: ZoneKind) -> Zone {
+    match kind {
+        ZoneKind::Library => Zone::Library,
+        ZoneKind::Hand => Zone::Hand,
+        ZoneKind::Battlefield => Zone::Battlefield,
+        ZoneKind::Graveyard => Zone::Graveyard,
+        ZoneKind::Stack => Zone::Stack,
+        ZoneKind::Exile => Zone::Exile,
+        ZoneKind::Command => Zone::Command,
+    }
+}
+
+fn mana_context(kind: ZoneKind, memory: Option<&Memory>) -> ManaValueContext {
+    if kind == ZoneKind::Stack {
+        let x = memory
+            .and_then(Memory::spell_history)
+            .and_then(|h| h.x_value)
+            .and_then(|x| u32::try_from(x).ok())
+            .unwrap_or_default();
+        ManaValueContext::OnStack(VariableValues {
+            x,
+            ..VariableValues::default()
+        })
+    } else {
+        ManaValueContext::OffStack
+    }
+}
+
+fn number(n: Option<&ValueExpressionAST>) -> Option<i64> {
+    match n? {
+        ValueExpressionAST::Literal(v) => Some(*v),
+        _ => None,
+    }
+}
+
+fn complete(mut v: ObjectView) -> ObjectView {
+    let c = &v.characteristics;
+    v.power = number(c.power.as_ref());
+    v.toughness = number(c.toughness.as_ref());
+    v.loyalty = c.loyalty;
+    v.defense = c.defense;
+    if v.zone == Zone::Battlefield {
+        if v.loyalty.is_some() {
+            v.loyalty = Some(v.counters.get("loyalty").copied().unwrap_or(0));
+        }
+        if v.defense.is_some() {
+            v.defense = Some(v.counters.get("defense").copied().unwrap_or(0));
+        }
+    }
+    v.keywords = c
+        .abilities
+        .iter()
+        .filter_map(|a| match a {
+            AbilityAST::Keyword(k) => Some(k.keyword.clone()),
+            _ => None,
+        })
+        .collect();
+    v
+}
+
+impl<W: ObjectWorld> StateInterpEnv<'_, W> {
+    pub(crate) fn object_with(
+        &self,
+        id: ObjectId,
+        read: impl FnOnce(&W) -> Option<crate::layers::Evaluated>,
+    ) -> Option<ObjectView> {
+        let record = self.zones.object(id)?;
+        let perm = self.permanents.get(id);
+        if perm.is_some_and(|p| p.status().phased_out) {
+            return None;
+        }
+        let ev = read(&self.world)?;
+        let mv = ev.mana_value(mana_context(record.zone.kind(), self.memory(id)));
+        let mut v = ObjectView::new(
+            id,
+            zone(record.zone.kind()),
+            record.owner,
+            ev.characteristics,
+        );
+        v.controller = ev.controller;
+        v.mana_value = mv;
+        if let Some(ts) = self.game.timestamps().object_timestamp(id) {
+            v.timestamp = ts;
+        }
+        v.zone_position = self
+            .zones
+            .contents(record.zone)
+            .iter()
+            .position(|&o| o == id)
+            .and_then(|i| u32::try_from(i).ok())
+            .unwrap_or_default();
+        v.is_token = self.events.markers().is_token(record.card);
+        v.face_down = record.face_down;
+        if let Some(p) = perm {
+            v.tapped = p.status().tapped;
+            v.face_down = p.status().face_down;
+            v.attacking = matches!(p.combat().attack, AttackState::Attacking(_));
+            v.blocking = !p.combat().blocking.is_empty();
+            v.entered_this_turn = p.controlled_since_turn() == self.turn_number();
+            v.designations = p.designations().keys().cloned().collect();
+        }
+        v.was_cast = self.memory(id).and_then(Memory::spell_history).is_some();
+        v.counters = self.events.markers().counters(id);
+        Some(complete(v))
+    }
+}
+
+impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
+    fn opponents(&self, first: PlayerId, second: PlayerId) -> bool {
+        !crate::format::thg::allied(self.game, first, second)
+    }
+    fn players(&self) -> Vec<PlayerId> {
+        self.game.turn_order().to_vec()
+    }
+    fn active_player(&self) -> Option<PlayerId> {
+        self.game.turn().active_player()
+    }
+    fn turn_number(&self) -> u64 {
+        self.game.turn().turn_number()
+    }
+    fn objects_in(&self, z: Zone) -> Vec<ObjectId> {
+        self.zones
+            .all_object_ids()
+            .into_iter()
+            .filter(|id| {
+                self.zones
+                    .object(*id)
+                    .is_some_and(|o| zone(o.zone.kind()) == z)
+                    && !self
+                        .permanents
+                        .get(*id)
+                        .is_some_and(|p| p.status().phased_out)
+            })
+            .collect()
+    }
+    fn object(&self, id: ObjectId) -> Option<ObjectView> {
+        self.object_with(id, |world| {
+            let env = GameEnvironment::new(self.game, world);
+            crate::layers::evaluate(self.game.effects(), &env, id).ok()
+        })
+    }
+    fn lki(&self, id: ObjectId) -> Option<ObjectView> {
+        let r = self.lki.get(id)?;
+        let mut v = ObjectView::new(
+            id,
+            zone(r.zone().kind()),
+            r.owner(),
+            r.characteristics().clone(),
+        );
+        v.controller = r.controller();
+        v.counters = r.counters().clone();
+        v.face_down = r.face_down();
+        v.mana_value = r
+            .characteristics()
+            .mana_value(mana_context(r.zone().kind(), Some(r.memory())));
+        if let Some(p) = r.permanent() {
+            v.tapped = p.status().tapped;
+            v.attacking = matches!(p.combat().attack, AttackState::Attacking(_));
+            v.blocking = !p.combat().blocking.is_empty();
+            v.designations = p.designations().keys().cloned().collect();
+        }
+        v.was_cast = r.memory().spell_history().is_some();
+        Some(complete(v))
+    }
+    fn player_stat(&self, p: PlayerId, stat: &PlayerStat) -> Option<i64> {
+        let player = self.game.player(p)?;
+        Some(match stat {
+            PlayerStat::Life => player.life(),
+            PlayerStat::Speed => match player.designation("speed") {
+                Some(crate::state::DesignationValue::Int(n)) => *n,
+                _ => player.counter("speed"),
+            },
+            PlayerStat::Counters(k) => player.counter(k),
+            PlayerStat::HandSize => i64::try_from(self.zones.len(ZoneId::Hand(p))).ok()?,
+            PlayerStat::LibrarySize => i64::try_from(self.zones.len(ZoneId::Library(p))).ok()?,
+            PlayerStat::GraveyardSize => {
+                i64::try_from(self.zones.len(ZoneId::Graveyard(p))).ok()?
+            }
+        })
+    }
+    fn devotion(&self, p: PlayerId, colors: &[String]) -> i64 {
+        self.permanents
+            .ids()
+            .into_iter()
+            .filter_map(|id| self.object(id))
+            .filter(|v| v.controller == Some(p))
+            .filter_map(|v| v.characteristics.mana_cost)
+            .map(|mana| {
+                mana.symbols()
+                    .iter()
+                    .filter(|s| colors.iter().any(|c| s.to_string().contains(c)))
+                    .count() as i64
+            })
+            .sum()
+    }
+    fn has_max_speed(&self, p: PlayerId) -> bool {
+        self.player_stat(p, &PlayerStat::Speed)
+            .is_some_and(|n| n >= 4)
+    }
+    fn history(&self) -> &History {
+        self.events.history()
+    }
+    fn attached_to(&self, id: ObjectId) -> Option<Referent> {
+        Some(match self.permanents.get(id)?.attached_to()? {
+            AttachTarget::Permanent(o) => Referent::Object(o),
+            AttachTarget::Player(p) => Referent::Player(p),
+        })
+    }
+    fn defending_player(&self, id: ObjectId) -> Option<PlayerId> {
+        self.permanents.defending_player(id)
+    }
+    fn memory(&self, id: ObjectId) -> Option<&Memory> {
+        self.memories.get(id)
+    }
+    fn spells_cast_this_turn(&self) -> Vec<(PlayerId, ObjectView)> {
+        self.cast.to_vec()
+    }
+    fn creatures_died_this_turn(&self) -> Vec<ObjectView> {
+        self.died.to_vec()
+    }
+    fn mana_spent_to_cast(&self, id: ObjectId, color: Option<&str>) -> i64 {
+        self.memory(id)
+            .and_then(Memory::spell_history)
+            .map_or(0, |h| {
+                h.mana_spent
+                    .iter()
+                    .filter(|((c, _), _)| color.is_none_or(|t| t == c))
+                    .map(|(_, n)| n)
+                    .sum()
+            })
+    }
+    fn text_token_value(&self, id: ObjectId, key: &str) -> Option<String> {
+        let view = self.object(id).or_else(|| self.lki(id))?;
+        match view.characteristics.rules_text.find(key)? {
+            TextToken::Word { value, .. } => Some(value.clone()),
+            _ => None,
+        }
+    }
+}

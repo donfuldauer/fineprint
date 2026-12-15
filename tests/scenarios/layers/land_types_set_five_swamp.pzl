@@ -1,0 +1,147 @@
+{
+  "pzlVersion": 1,
+  "title": "Land types: set then five then swamp suppresses the land source",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-LAYER-002"
+  ],
+  "cr": [
+    "305.7",
+    "305.8",
+    "613.7",
+    "613.8a",
+    "613.8b"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.add_swamp_to_lands": "dc55a4c2abd2c762be58d03d639557637272f1650ba70df80ab23489131775c7",
+      "test.basic_forest_control": "3e84cd6dc07bf3beac9699a11eb0a4294af82bee7906f2d6c252cab39d9f32d0",
+      "test.grant_land_types": "605d37c760c3379ad89f883ff0963d4f00cb230b6d3c46a83281219749def8b9",
+      "test.mana_land_colorless": "7eefe19fdc1e8b8c3694a8ede526da10ea05cee6c8cfe09f12271e24179dbcdd",
+      "test.set_nonbasic_mountain": "d7ddb4b1ddd8b15c67c0e97a8287e2e0684f49e0e9ce58a347641b83d6e77bdd"
+    }
+  },
+  "prngSeed": 112,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "library": [],
+        "graveyard": []
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20,
+      "zones": {
+        "library": [],
+        "graveyard": []
+      }
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "set",
+      "card": "test.set_nonbasic_mountain",
+      "owner": "p1",
+      "timestamp": 1
+    },
+    {
+      "id": "five",
+      "card": "test.grant_land_types",
+      "owner": "p1",
+      "timestamp": 2
+    },
+    {
+      "id": "swamp",
+      "card": "test.add_swamp_to_lands",
+      "owner": "p1",
+      "timestamp": 3
+    },
+    {
+      "id": "ours",
+      "card": "test.basic_forest_control",
+      "owner": "p1",
+      "timestamp": 4
+    },
+    {
+      "id": "theirs",
+      "card": "test.basic_forest_control",
+      "owner": "p2",
+      "timestamp": 5
+    },
+    {
+      "id": "other",
+      "card": "test.mana_land_colorless",
+      "owner": "p2",
+      "timestamp": 6
+    }
+  ],
+  "turn": {
+    "number": 3,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [],
+  "assertions": [
+    {
+      "kind": "characteristics",
+      "object": "swamp",
+      "expect": {
+        "types": [
+          "Land"
+        ],
+        "subtypes": [
+          "Plains",
+          "Island",
+          "Swamp",
+          "Mountain",
+          "Forest"
+        ]
+      }
+    },
+    {
+      "kind": "characteristics",
+      "object": "ours",
+      "expect": {
+        "subtypes": [
+          "Plains",
+          "Island",
+          "Swamp",
+          "Mountain",
+          "Forest"
+        ],
+        "supertypes": [
+          "Basic"
+        ]
+      }
+    },
+    {
+      "kind": "characteristics",
+      "object": "theirs",
+      "expect": {
+        "subtypes": [
+          "Forest"
+        ],
+        "supertypes": [
+          "Basic"
+        ]
+      }
+    },
+    {
+      "kind": "characteristics",
+      "object": "other",
+      "expect": {
+        "subtypes": [
+          "Mountain"
+        ]
+      }
+    }
+  ]
+}

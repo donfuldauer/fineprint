@@ -1,0 +1,19 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+activated = { (loyalty | costs) ~ ": " ~ (add_mana | instructions) ~ restriction* }
+loyalty = @{ signed | "0" }
+costs = { cost ~ (", " ~ cost)* }
+cost = _{ tap | untap | life_payment | discard | sacrifice | mana }
+tap = { "{t}" }
+untap = { "{q}" }
+life_payment = { "pay " ~ number ~ " life" }
+discard = { "discard a card" }
+sacrifice = { "sacrifice " ~ ("~" | article ~ permanent) }
+mana = @{ ("{" ~ (ASCII_ALPHANUMERIC | "/")+ ~ "}")+ }
+add_mana = { "add " ~ ("{w}" | "{u}" | "{b}" | "{r}" | "{g}" | "{c}") }
+restriction = { ". activate " ~ (timing | limit | activate_if) }
+timing = { "only as a sorcery" | "only during your turn" | "only during combat" }
+limit = { "only once each turn" | "only once per turn" | "only once each game" }
+activate_if = { "only if " ~ condition }

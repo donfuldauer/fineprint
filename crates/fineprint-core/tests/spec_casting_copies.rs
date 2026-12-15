@@ -395,23 +395,63 @@ fn req_cast_003_may_choose_final_set_illegal_rejected_cr_115_7d_115_7e() {
     assert_one_copy(&run, &base, P2, &plain(vec![vec![to(10)], vec![to(13)]]));
 }
 
-// REQ-CAST-003, CR 707.10c, 115.7d: a slot may be emptied only if its minimum allows it.
+// REQ-CAST-003, CR 601.2c, 707.10, 707.10c, 115.7d. The original count
+// is copied independently for each slot, even without division. The second
+// slot keeps its now-illegal target throughout.
 #[test]
-fn req_cast_003_may_choose_empty_slot_only_if_min_allows_cr_707_10c() {
+fn req_cast_003_may_choose_preserves_slot_counts_cr_707_10c() {
     let op = copy_op(ORIGINAL, P2, NewTargets::MayChoose);
-    let mut min0 = illegal_kept_fake();
-    min0.slots.insert(
-        ORIGINAL,
-        vec![
-            slot(0, 1, &tos(&[10, 11, 12])),
-            slot(1, 1, &tos(&[10, 11, 12])),
-        ],
+    for original in [vec![], tos(&[10]), tos(&[10, 11])] {
+        let base = FakeStack::with_original(
+            plain(vec![original.clone(), vec![to(13)]]),
+            vec![
+                slot(0, 2, &tos(&[10, 11, 12])),
+                slot(1, 1, &tos(&[10, 11, 12])),
+            ],
+        );
+        let request = pending_after(&base, &op, &[]);
+        let (slots, keep) = targets_payload(&request);
+        assert!(keep);
+        assert_eq!(slots.len(), 2);
+        let n = original.len() as u64;
+        assert_eq!((slots[0].min, slots[0].max), (n, n));
+        assert_eq!(slots[0].current, original);
+        assert_eq!((slots[1].min, slots[1].max), (1, 1));
+        for first in [
+            vec![],
+            tos(&[10]),
+            tos(&[12]),
+            tos(&[10, 11]),
+            tos(&[11, 12]),
+        ] {
+            let answer = select(&[&first, &[to(13)]]);
+            if first.len() == original.len() {
+                let run = drive(&base, &op, &[answer]);
+                assert_one_copy(&run, &base, P2, &plain(vec![first, vec![to(13)]]));
+            } else {
+                let label = format!("original {original:?}, proposed {first:?}");
+                assert_invalid(&assert_rejected(&base, &op, &[answer], &label), &label);
+            }
+        }
+    }
+    // Keeping the total constant cannot transfer a target between slots.
+    let pair = FakeStack::with_original(
+        plain(vec![vec![to(10)], vec![to(11)]]),
+        vec![slot(0, 2, &tos(&[10, 11])); 2],
     );
-    let run = drive(&min0, &op, &[select(&[&[], &[to(13)]])]);
-    assert_one_copy(&run, &min0, P2, &plain(vec![vec![], vec![to(13)]]));
+    let shifted = select(&[&[], &[to(10), to(11)]]);
+    assert_invalid(
+        &assert_rejected(&pair, &op, &[shifted], "redistributed"),
+        "redistributed",
+    );
 
-    let min1 = illegal_kept_fake();
-    assert_rejected(&min1, &op, &[select(&[&[], &[to(13)]])], "min 1");
+    for min in [0, 1] {
+        let mut base = illegal_kept_fake();
+        base.slots.get_mut(&ORIGINAL).unwrap()[0].min = min;
+        let label = format!("min {min}");
+        let rejected = assert_rejected(&base, &op, &[select(&[&[], &[to(13)]])], &label);
+        assert_invalid(&rejected, &label);
+    }
 }
 
 // REQ-CAST-003, CR 707.10c, R12: malformed answers (wrong number of lists, duplicate targets,

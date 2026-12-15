@@ -10,7 +10,12 @@ use super::{NativeDeclaration, NativeKey, NativeSpec};
 
 /// Every built-in native, in registration order.
 pub(super) fn builtins() -> Vec<NativeSpec> {
-    vec![
+    let mut entries = vec![
+        NativeSpec::new(
+            NativeKey::new("native.copy.cast_copy_of_card", 1),
+            NativeDeclaration::default(),
+            |host, call, choices| host.cast_copy_of_card(call, choices),
+        ),
         // CR 728.1, CR 728.1a, CR 728.4: restart the game. It changes no layer and no RuleSet
         // kind (docs/DECISIONS.md "#64 FP-062 — Empty declarations of the turn natives").
         NativeSpec::new(
@@ -24,5 +29,42 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             NativeDeclaration::default(),
             control_player_native,
         ),
-    ]
+    ];
+    entries.extend(super::turn::TURN_EFFECTS.map(|id| {
+        NativeSpec::new(
+            NativeKey::new(id, 1),
+            NativeDeclaration::default(),
+            super::turn::drive_native,
+        )
+    }));
+    entries.extend(
+        [
+            "native.action.abandon",
+            "native.action.assemble",
+            "native.action.assemble_a_contraption",
+            "native.action.augment",
+            "native.action.behold",
+            "native.action.clash",
+            "native.action.heal",
+            "native.action.learn",
+            "native.action.open_an_attraction",
+            "native.action.planeswalk",
+            "native.action.roll_to_visit_your_attractions",
+            "native.action.set_in_motion",
+            "native.action.time_travel",
+            "native.damage.remove_all",
+            "native.digital",
+            "native.mana.add",
+            "native.permanent.unattach",
+            "native.subgame.start",
+        ]
+        .map(|id| {
+            NativeSpec::new(
+                NativeKey::new(id, 1),
+                NativeDeclaration::default(),
+                |host, call, choices| host.keyword_action(call, choices),
+            )
+        }),
+    );
+    entries
 }

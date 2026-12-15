@@ -22,3 +22,21 @@ pub mod layout;
 /// Oracle text tokenization: reminder text, self-references, rewritable words and ability
 /// structure (REQ-ING-004).
 pub mod tokenize;
+
+// pest_derive without the std feature emits absolute alloc paths.
+extern crate alloc;
+
+/// Keyword ability and action binding (REQ-ING-005).
+pub mod keywords;
+
+/// Versioned ability parsing from normalized import records (REQ-ING-000, REQ-ING-006).
+pub mod grammar;
+
+/// Definition building, change detection and support evidence (REQ-ING-007/008/012).
+pub mod status;
+
+/// Content-addressed database writer and offline build command (REQ-ING-014).
+pub mod artifact;
+
+/// Playable smoke scenarios and client-side ruling suggestions (REQ-ING-010).
+pub mod tests;

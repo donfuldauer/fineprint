@@ -1,0 +1,622 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Live nested instruction execution and duration tracking (REQ-DSL-010, REQ-EVENT-002).
+use super::*;
+use crate::effects::{
+    self, ContinuousHost, ExpiryHook, FlowHost, Remembered, TurnEvent, VoteChoice,
+};
+use crate::interp::{self, ChosenValue, EvalContext, Referent};
+use crate::layers::{
+    Affected, ContinuousEffect, EffectOrigin, ForAsLongAsWindow, LayerModification, PlayerAffected,
+    PlayerPassEffect, PostLayerEffects, RuleEffect,
+};
+use crate::memory::{ChoiceValue, DurableRef, LinkEntry};
+use crate::triggers::{DelayedTriggerId, DelayedTriggers, EventField, PendingTrigger};
+use fineprint_base::ids::{EffectId, LinkId, Timestamp};
+use fineprint_dsl::ability::{
+    CharacteristicEffect, Layer, Modification, PtValue, RuleModification, TriggeredAbilityAST,
+};
+use fineprint_dsl::effect::{DurationAST, Instruction, MemoryStore};
+use fineprint_dsl::expr::{PlayerSelectorAST, ReferenceAST};
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Flow {
+    pub(super) post: PostLayerEffects,
+    pub(super) delayed: DelayedTriggers,
+    // Layer two still starts with the original controller after we update
+    // the permanent's combat and continuous-control tracking.
+    pub(super) base_controllers: BTreeMap<ObjectId, PlayerId>,
+    control_effects: BTreeMap<EffectId, ObjectId>,
+    steps: u64,
+    resolving: bool,
+    unlocked: BTreeMap<EffectId, (PlayerSelectorAST, EvalContext)>,
+    expiry: BTreeMap<EffectId, (ExpiryHook, EvalContext)>,
+    links: BTreeMap<ObjectId, BTreeMap<String, LinkId>>,
+}
+
+impl Flow {
+    // A pending choice restarts the resolution from its original snapshot.
+    // Changes of request ID within that replay do not open fresh budgets.
+    pub(super) fn begin_resolution(&mut self) {
+        self.steps = 0;
+        self.resolving = true;
+    }
+
+    pub(super) fn end_resolution(&mut self) {
+        self.resolving = false;
+    }
+}
+
+fn err(e: impl std::fmt::Debug) -> ChoiceError {
+    ChoiceError::Procedure(format!("flow: {e:?}"))
+}
+
+impl World {
+    // SRS §12.1. Nested instructions can spend an entire window inside one
+    // stack resolution, before the outer heartbeat gets another observation.
+    pub(super) fn check_flow_budget(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        let limit = choices
+            .loops
+            .as_ref()
+            .map_or(crate::loops::DEFAULT_K_MAX, |d| d.config().k_max());
+        let hooks = &mut self.play.hooks;
+        let flow = &mut hooks.flow;
+        if hooks.current.is_none() && !flow.resolving {
+            flow.steps = 0;
+        }
+        flow.steps += 1;
+        if flow.steps > limit {
+            let fault = crate::loops::EngineFault::step_budget_exceeded(limit, flow.steps);
+            let message = format!("{}: {}", fault.kind, fault.details);
+            self.loop_halt(crate::loops::LoopVerdict::StepBudgetExceeded(fault));
+            choices.loop_halted = true;
+            return Err(failure(message));
+        }
+        Ok(())
+    }
+
+    // A registry receives only fixed player sets. An unlocked PLAYER part
+    // keeps its resolving bindings while observing the current game.
+    pub(super) fn live_player_effects(&self) -> Result<PostLayerEffects, Interrupt> {
+        let mut effects = self.play.injected_layers.clone();
+        for (id, player) in self.play.hooks.flow.post.player_effects() {
+            let mut player = player.clone();
+            if let Some((selector, ctx)) = self.play.hooks.flow.unlocked.get(&id) {
+                player.affected = PlayerAffected::Fixed(
+                    interp::resolve_players(self, ctx, selector)
+                        .map_err(|e| failure(e.to_string()))?
+                        .items
+                        .into_iter()
+                        .collect(),
+                );
+            }
+            effects
+                .register_player(EffectId::new(effects.len() as u64), player)
+                .map_err(|e| failure(format!("resolved player: {e:?}")))?;
+        }
+        Ok(effects)
+    }
+    fn flow_context(&self) -> Result<&EvalContext, ChoiceError> {
+        self.play
+            .hooks
+            .current
+            .as_ref()
+            .ok_or_else(|| err("missing instruction context"))
+    }
+
+    // CR 607.1. Resolve durable links against current generations on each read.
+    pub(super) fn install_links(&self, ctx: &mut EvalContext) {
+        let Some(source) = ctx.source else { return };
+        // CR 702.95b. LINKED PAIRED follows the current partner, never LKI.
+        ctx.linked.remove(super::designation::PAIRED);
+        if let Some(other) = self.paired_with(source) {
+            ctx.linked.insert(
+                super::designation::PAIRED.into(),
+                vec![Referent::Object(other)],
+            );
+        }
+        let Some(names) = self.play.hooks.flow.links.get(&source) else {
+            return;
+        };
+        let Some(memory) = self
+            .memories
+            .get(source)
+            .or_else(|| self.lki.get(source).map(|l| l.memory()))
+        else {
+            return;
+        };
+        for (name, id) in names {
+            let objects = memory
+                .linked()
+                .entries(*id)
+                .into_iter()
+                .flatten()
+                .filter_map(|item| match item {
+                    LinkEntry::Object(r) => r.resolve(&self.zones, None).map(Referent::Object),
+                    LinkEntry::Player(p) => Some(Referent::Player(*p)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            if let Some(first) = objects.first() {
+                ctx.chosen.insert(
+                    name.clone(),
+                    match first {
+                        Referent::Object(id) => ChosenValue::Object(*id),
+                        Referent::Player(p) => ChosenValue::Player(*p),
+                    },
+                );
+            }
+            ctx.linked.insert(name.clone(), objects);
+        }
+    }
+
+    pub(super) fn queue_snapshots(&mut self, pending: Vec<PendingTrigger>) {
+        for t in pending {
+            if let Some(snapshot) = t.snapshot.as_deref().cloned() {
+                self.play.waiting.push((t, snapshot));
+            }
+        }
+    }
+
+    // CR 611.2a–b. Remember the resolving context, including its controller and targets.
+    pub(super) fn expire_flow_effect(
+        &mut self,
+        id: EffectId,
+        hook: &ExpiryHook,
+    ) -> Result<bool, ChoiceError> {
+        let post = &self.play.hooks.flow.post;
+        if self.game.effects().get(id).is_none()
+            && post.player_effect(id).is_none()
+            && post.rule_effect(id).is_none()
+        {
+            return Ok(false);
+        }
+        if !matches!(hook, ExpiryHook::Never) {
+            let ctx = self.flow_context()?.clone();
+            self.play.hooks.flow.expiry.insert(id, (hook.clone(), ctx));
+        }
+        Ok(true)
+    }
+    pub(super) fn expire_flow(&mut self, event: Option<&TurnEvent>) -> Result<(), Interrupt> {
+        let mut changed = std::collections::BTreeSet::new();
+        loop {
+            let mut remove = Vec::new();
+            // CR 800.4a. Expire control even when the original effect had no duration.
+            remove.extend(
+                self.game
+                    .effects()
+                    .iter()
+                    .filter_map(|(id, e)| match e.modification {
+                        LayerModification::SetController(p) if self.has_lost(p) => Some(id),
+                        _ => None,
+                    }),
+            );
+            for (&id, (hook, ctx)) in &self.play.hooks.flow.expiry {
+                let expired = match hook {
+                    ExpiryHook::WhilePredicateHolds(pred) => {
+                        !interp::eval_predicate_player(self, ctx, pred, ctx.controller)
+                            .map_err(|e| failure(e.to_string()))?
+                    }
+                    ExpiryHook::SourceLeavesBattlefield(source) => {
+                        self.permanents.get(*source).is_none()
+                    }
+                    ExpiryHook::PlayerStopsControlling { object, player } => {
+                        self.combat_object(*object).and_then(|e| e.controller) != Some(*player)
+                    }
+                    ExpiryHook::BeginningOfStep { player, .. } if self.has_lost(*player) => {
+                        matches!(event,Some(TurnEvent::TurnBegins{player:p,..}) if p==player)
+                    }
+                    _ => event.is_some_and(|e| effects::hook_expires(hook, e)),
+                };
+                if expired {
+                    remove.push(id);
+                }
+            }
+            if remove.is_empty() {
+                break;
+            }
+            for id in remove {
+                if let Some(object) = self.play.hooks.flow.control_effects.remove(&id) {
+                    changed.insert(object);
+                }
+                self.play.hooks.flow.expiry.remove(&id);
+                self.play.hooks.flow.unlocked.remove(&id);
+                self.play.hooks.flow.post.remove(id);
+                self.game.remove_effect(id);
+            }
+            self.expire_pairs();
+        }
+        let mut events = vec![];
+        for object in changed {
+            if let Some(permanent) = self.permanents.get(object)
+                && let Some(player) = self.combat_object(object).and_then(|e| e.controller)
+                && player != permanent.controller()
+            {
+                // CR 800.4c. Do not briefly give control to a departed seat
+                // when the last temporary control effect expires.
+                if self.has_lost(player) {
+                    self.play.hooks.flow.base_controllers.remove(&object);
+                    self.move_card(object, ZoneKind::Exile, None, ZoneChangeCause::Exile)?;
+                    continue;
+                }
+                self.permanents
+                    .set_controller(object, player, self.game.turn().turn_number())
+                    .map_err(|e| failure(format!("control: {e:?}")))?;
+                events.push(
+                    crate::triggers::TriggerEvent::new(vec![
+                        fineprint_dsl::ability::EventKind::ControlChanged,
+                    ])
+                    .with_object(Some(object), Some(object))
+                    .with_player(player),
+                );
+            }
+            if !self
+                .play
+                .hooks
+                .flow
+                .control_effects
+                .values()
+                .any(|&id| id == object)
+            {
+                self.play.hooks.flow.base_controllers.remove(&object);
+            }
+        }
+        if !events.is_empty() {
+            self.detect_events(&events)?;
+        }
+        Ok(())
+    }
+
+    // CR 611.2c, 613.7b. An exchange creates both changes at one timestamp.
+    pub(super) fn change_controllers(
+        &mut self,
+        changes: &[(ObjectId, PlayerId)],
+        duration: &DurationAST,
+        source: Option<ObjectId>,
+    ) -> Result<(), ChoiceError> {
+        let mut ctx = self.flow_context()?.clone();
+        ctx.source = source;
+        let hook = effects::expiry_hook(self, &ctx, duration).map_err(err)?;
+        let timestamp = self.game.stamp_resolved_effect().map_err(err)?;
+        for &(object, player) in changes {
+            if !self.influence(ctx.controller, player) {
+                continue;
+            }
+            let Some(permanent) = self.permanents.get(object) else {
+                continue;
+            };
+            let base = permanent.controller();
+            let id = self
+                .game
+                .register_effect(
+                    ContinuousEffect {
+                        source,
+                        controller: ctx.controller,
+                        timestamp,
+                        origin: EffectOrigin::Resolved,
+                        layer: Layer::L2,
+                        is_cda: false,
+                        affected: Affected::Objects([object].into_iter().collect()),
+                        modification: LayerModification::SetController(player),
+                    },
+                    None,
+                )
+                .map_err(err)?;
+            self.play
+                .hooks
+                .flow
+                .base_controllers
+                .entry(object)
+                .or_insert(base);
+            self.play.hooks.flow.control_effects.insert(id, object);
+            self.permanents
+                .set_controller(object, player, self.game.turn().turn_number())
+                .map_err(err)?;
+            self.play
+                .hooks
+                .flow
+                .expiry
+                .insert(id, (hook.clone(), ctx.clone()));
+        }
+        Ok(())
+    }
+}
+
+impl FlowHost for World {
+    fn execute_nested(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        instruction: &Instruction,
+    ) -> Result<(), Interrupt> {
+        self.instruction(choices, ctx, instruction)
+    }
+    fn remember(
+        &mut self,
+        source: Option<ObjectId>,
+        key: &str,
+        into: MemoryStore,
+        value: Remembered,
+    ) -> Result<(), ChoiceError> {
+        let source = source.ok_or_else(|| err("missing memory source"))?;
+        let mut entries = Vec::new();
+        let memory = self.memories.get_mut_or_default(source);
+        match value {
+            Remembered::Value(n) if into == MemoryStore::Memory => {
+                memory.set_choice(key, ChoiceValue::Number(n));
+                return Ok(());
+            }
+            Remembered::Value(n) => entries.push(LinkEntry::Int(n)),
+            Remembered::Objects(objects) => {
+                for id in objects {
+                    entries.push(LinkEntry::Object(
+                        DurableRef::new(&self.zones, id).map_err(err)?,
+                    ));
+                }
+            }
+            Remembered::Votes(votes) => {
+                memory.set_choice(
+                    key,
+                    ChoiceValue::Number(i64::try_from(votes.len()).map_err(err)?),
+                );
+                for (index, (player, vote)) in votes.into_iter().enumerate() {
+                    memory.set_choice(&format!("{key}.{index}.voter"), ChoiceValue::Player(player));
+                    let chosen = match vote {
+                        VoteChoice::Player(p) => ChoiceValue::Player(p),
+                        VoteChoice::Object(id) => {
+                            ChoiceValue::Number(i64::try_from(id.get()).map_err(err)?)
+                        }
+                        VoteChoice::Mode(name) => ChoiceValue::Anchor(name),
+                        VoteChoice::YesNo(b) => ChoiceValue::Number(i64::from(b)),
+                    };
+                    memory.set_choice(&format!("{key}.{index}"), chosen);
+                }
+                return Ok(());
+            }
+        }
+        if into == MemoryStore::Memory {
+            memory.set_choice(
+                key,
+                ChoiceValue::Number(i64::try_from(entries.len()).map_err(err)?),
+            );
+        }
+        let links = self.play.hooks.flow.links.entry(source).or_default();
+        let id = if let Some(&id) = links.get(key) {
+            id
+        } else {
+            let id = self.game.issue_link_id().map_err(err)?;
+            links.insert(key.to_owned(), id);
+            id
+        };
+        let store = memory.linked_mut();
+        if into == MemoryStore::Memory {
+            store.clear_link(id);
+        }
+        store.define(id);
+        for entry in entries {
+            store.push(id, entry);
+        }
+        Ok(())
+    }
+}
+
+impl ContinuousHost for World {
+    fn register_layer_group(
+        &mut self,
+        mut parts: Vec<(EffectId, ContinuousEffect)>,
+        window: Option<ForAsLongAsWindow>,
+    ) -> Result<bool, ChoiceError> {
+        let ctx = self.flow_context()?;
+        for (_, e) in &mut parts {
+            if let Affected::Selector(sel) = &e.affected {
+                e.affected = Affected::Objects(
+                    interp::select_objects(self, ctx, sel)
+                        .map_err(err)?
+                        .items
+                        .into_iter()
+                        .collect(),
+                );
+            }
+        }
+        let mut registry = self.game.effects().clone();
+        let board = Board::of(self);
+        let env = GameEnvironment::new(&self.game, &board);
+        if let Some(w) = window {
+            if !registry
+                .register_group_for_as_long_as(&env, w, parts)
+                .map_err(err)?
+            {
+                return Ok(false);
+            }
+        } else {
+            registry.register_group(&env, parts).map_err(err)?;
+        }
+        *self.game.effects_mut() = registry;
+        self.expire_pairs();
+        Ok(true)
+    }
+    fn register_player_effect(
+        &mut self,
+        id: EffectId,
+        mut effect: PlayerPassEffect,
+    ) -> Result<(), ChoiceError> {
+        if let PlayerAffected::Selector(selector) = &effect.affected {
+            let ctx = self.flow_context()?.clone();
+            let initial = interp::resolve_players(self, &ctx, selector).map_err(err)?;
+            self.play
+                .hooks
+                .flow
+                .unlocked
+                .insert(id, (selector.clone(), ctx));
+            effect.affected = PlayerAffected::Fixed(initial.items.into_iter().collect());
+        }
+        self.play
+            .hooks
+            .flow
+            .post
+            .register_player(id, effect)
+            .map_err(err)
+    }
+    fn register_rule_effect(
+        &mut self,
+        id: EffectId,
+        mut effect: RuleEffect,
+    ) -> Result<(), ChoiceError> {
+        let ctx = self.flow_context()?;
+        for (key, value) in effect.modification.params.clone() {
+            if let Ok(ObjectSelectorAST::Ref(ReferenceAST::Target { slot })) =
+                serde_json::from_value(value)
+                && let Some(Some(Referent::Object(id))) = ctx.targets.get(slot as usize)
+            {
+                effect
+                    .modification
+                    .params
+                    .insert(format!("bound:{key}"), id.get().into());
+            }
+        }
+        self.play
+            .hooks
+            .flow
+            .post
+            .register_rule(id, effect)
+            .map_err(err)
+    }
+    fn compile_modification(
+        &self,
+        layer: Layer,
+        m: &Modification,
+        ctx: &EvalContext,
+    ) -> Result<LayerModification, ChoiceError> {
+        let mut modification = m.clone();
+        for v in [&mut modification.power, &mut modification.toughness] {
+            if let Some(PtValue::Expr(expr)) = v {
+                *v = Some(PtValue::Int(
+                    interp::eval_value(self, ctx, expr).map_err(err)?,
+                ));
+            }
+        }
+        let frozen = CharacteristicEffect {
+            layer,
+            modification,
+            is_cda: None,
+            affected: fineprint_dsl::ability::Affected::SameAsLayer(layer),
+        };
+        crate::layers::statics::compile(
+            &Board::of(self).static_inputs(),
+            ctx,
+            &Default::default(),
+            &frozen,
+        )
+        .map_err(ChoiceError::Procedure)
+    }
+    fn rule_effect_players(
+        &self,
+        _: &EvalContext,
+        _: &RuleModification,
+    ) -> Result<PlayerAffected, ChoiceError> {
+        Ok(PlayerAffected::Fixed(
+            self.game.turn_order().iter().copied().collect(),
+        ))
+    }
+    fn new_timestamp(&mut self) -> Timestamp {
+        self.game.stamp_resolved_effect().unwrap_or_else(|e| {
+            self.play.error = Some(failure(e.to_string()));
+            Timestamp::new(0)
+        })
+    }
+    fn register_delayed_trigger(
+        &mut self,
+        source: ObjectId,
+        controller: PlayerId,
+        ability: TriggeredAbilityAST,
+        captured: BTreeMap<String, EventField>,
+        one_shot: bool,
+    ) -> Result<DelayedTriggerId, ChoiceError> {
+        Ok(self
+            .play
+            .hooks
+            .flow
+            .delayed
+            .register(source, controller, ability, captured, one_shot))
+    }
+    fn event_mark(&self) -> u64 {
+        self.events.log().len() as u64
+    }
+    fn action_occurrences_since(&self, mark: u64, instructions: &[Instruction]) -> u32 {
+        // CR 603.12. Count only the described events, after replacements.
+        let mut count = 0u32;
+        for batch in self.events.log().batches().iter().skip(mark as usize) {
+            for entry in &batch.events {
+                let event = entry.instance.event();
+                if describes_event(instructions, event) {
+                    count = count.saturating_add(1);
+                }
+            }
+        }
+        count
+    }
+    fn queue_triggers(&mut self, pending: Vec<PendingTrigger>) -> Result<(), ChoiceError> {
+        if pending.iter().any(|p| p.snapshot.is_none()) {
+            return Err(err("missing reflexive snapshot"));
+        }
+        self.queue_snapshots(pending);
+        Ok(())
+    }
+}
+
+// A nested optional action may emit incidental events, for example a
+// payment. Match the described action against the final event log.
+fn describes_event(body: &[Instruction], event: &GameEvent) -> bool {
+    use Instruction::*;
+    let movement = |why| matches!(event, GameEvent::ZoneChange {cause,..} if *cause==why);
+    body.iter().any(|i| match i {
+        If {
+            then, otherwise, ..
+        } => {
+            describes_event(then, event)
+                || otherwise
+                    .as_ref()
+                    .is_some_and(|branch| describes_event(branch, event))
+        }
+        ForEach { body, .. }
+        | Repeat { body, .. }
+        | RepeatWhile { body, .. }
+        | May { body, .. }
+        | Unless { body, .. } => describes_event(body, event),
+        ChooseMode { modes, .. } => modes.iter().any(|m| describes_event(&m.effect, event)),
+        ReflexiveTrigger {
+            if_action_taken, ..
+        } => describes_event(if_action_taken, event),
+        Sacrifice { .. } => movement(ZoneChangeCause::Sacrifice),
+        Discard { .. } => movement(ZoneChangeCause::Discard),
+        Destroy { .. } => movement(ZoneChangeCause::Destroy),
+        Mill { .. } => movement(ZoneChangeCause::Mill),
+        ExileUntil { .. } => movement(ZoneChangeCause::Exile),
+        CounterSpell { .. } => movement(ZoneChangeCause::CounterSpell),
+        Move { .. } | SearchLibrary { .. } | PutOnTopOrBottom { .. } => {
+            matches!(event, GameEvent::ZoneChange { .. })
+        }
+        Draw { .. } => matches!(event, GameEvent::Draw { .. }),
+        TapOrUntap { .. } => matches!(event, GameEvent::Tap { .. } | GameEvent::Untap { .. }),
+        PutCounters { .. } | Proliferate { .. } | MoveCounters { .. } => {
+            matches!(event, GameEvent::AddCounters { .. })
+        }
+        RemoveCounters { .. } => matches!(event, GameEvent::RemoveCounters { .. }),
+        GainLife { .. } => matches!(event,GameEvent::LifeChange{delta,..} if *delta>0),
+        LoseLife { .. } => matches!(event,GameEvent::LifeChange{delta,..} if *delta<0),
+        SetLife { .. } => matches!(event, GameEvent::LifeChange { .. }),
+        DealDamage { .. } | Bite { .. } | Fight { .. } => matches!(event, GameEvent::Damage { .. }),
+        CreateToken { .. } | CreatePredefinedToken { .. } | CreateCopyToken { .. } | Populate => {
+            matches!(event, GameEvent::CreateToken { .. })
+        }
+        Attach { .. } => matches!(event, GameEvent::Attach { .. }),
+        TurnFaceUp { .. } => matches!(event, GameEvent::TurnFaceUp { .. }),
+        TurnFaceDown { .. } => matches!(event, GameEvent::TurnFaceDown { .. }),
+        _ => false,
+    })
+}

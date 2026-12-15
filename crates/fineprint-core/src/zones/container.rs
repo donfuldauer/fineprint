@@ -55,6 +55,8 @@ struct PlayerZones {
 /// abilities in a later stack/ability unit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Zones {
+    pub(crate) layer_change: crate::layers::LayerChange,
+    pub(crate) special_backs: BTreeMap<CardId, bool>,
     config: ZonesConfig,
     players: Arc<BTreeMap<PlayerId, PlayerZones>>,
     /// Unordered; ascending ObjectId.
@@ -107,6 +109,8 @@ impl Zones {
             .map(|&p| (p, PlayerZones::default()))
             .collect();
         Zones {
+            layer_change: Default::default(),
+            special_backs: BTreeMap::new(),
             config,
             players: Arc::new(players),
             battlefield: Arc::default(),
@@ -169,6 +173,8 @@ impl Zones {
 
     /// Removes `id` from the container of `zone` (not from the record index).
     fn detach(&mut self, id: ObjectId, zone: ZoneId) {
+        self.layer_change
+            .mark(crate::layers::Invalidation::ZoneChange);
         match zone {
             ZoneId::Library(p) | ZoneId::Hand(p) | ZoneId::Graveyard(p) => {
                 let players = Arc::make_mut(&mut self.players);
@@ -199,6 +205,8 @@ impl Zones {
 
     /// Puts `id` into the container of `zone` at `position` (ordered zones only).
     fn attach(&mut self, id: ObjectId, zone: ZoneId, position: Position) {
+        self.layer_change
+            .mark(crate::layers::Invalidation::ZoneChange);
         match zone {
             ZoneId::Library(p) | ZoneId::Hand(p) | ZoneId::Graveyard(p) => {
                 let players = Arc::make_mut(&mut self.players);
@@ -328,6 +336,18 @@ impl Zones {
         Arc::make_mut(&mut self.cards).remove(&record.card);
     }
 
+    // CR 905.4a. An agenda reveal is not a zone change.
+    pub(crate) fn reveal_command(&mut self, id: ObjectId) {
+        if let Some(record) = Arc::make_mut(&mut self.objects).get_mut(&id)
+            && record.zone == ZoneId::Command
+            && record.face_down
+        {
+            record.face_down = false;
+            self.layer_change
+                .mark(crate::layers::Invalidation::ZoneChange);
+        }
+    }
+
     fn record(&self, id: ObjectId) -> Result<ObjectRecord, ZoneError> {
         self.objects
             .get(&id)
@@ -380,6 +400,19 @@ impl Zones {
         req: MoveRequest,
     ) -> Result<Moved, ZoneError> {
         let record = self.record(id)?;
+        // CR 718.6. Enforce physical card backs even on state-based moves.
+        let req = match self.special_backs.get(&record.card) {
+            Some(false)
+                if !matches!(
+                    req.to,
+                    ZoneKind::Battlefield | ZoneKind::Exile | ZoneKind::Command
+                ) =>
+            {
+                MoveRequest::new(ZoneKind::Command)
+            }
+            Some(true) if req.to == ZoneKind::Graveyard => MoveRequest::new(ZoneKind::Command),
+            _ => req,
+        };
         let controller = self.resolve_controller(&req, record.owner)?;
         // CR 400.3: a per-player destination is the owner's zone.
         let dest = ZoneId::of(req.to, record.owner);
@@ -424,6 +457,13 @@ impl Zones {
         Ok(record.card)
     }
 
+    /// CR 731.2b: absorb a component without retiring the underlying card.
+    pub(crate) fn fold_component(&mut self, id: ObjectId) -> Result<(), ZoneError> {
+        let record = self.record(id)?;
+        self.remove_object(record);
+        Ok(())
+    }
+
     /// The object `id` ceases to exist (REQ-SBA-001, CR 704.5d, CR 704.5e, CR 111.7,
     /// CR 707.10a): it and its record are removed entirely and its card is returned. Unlike
     /// [`Zones::send_outside`], the card is put into no outside-the-game pool. This is not a
@@ -445,6 +485,8 @@ impl Zones {
     }
 
     fn insert_outside(&mut self, owner: PlayerId, pool: OutsidePool, card: CardId) {
+        self.layer_change
+            .mark(crate::layers::Invalidation::ZoneChange);
         let players = Arc::make_mut(&mut self.players);
         if let Some(pz) = players.get_mut(&owner) {
             Arc::make_mut(&mut pz.outside)
@@ -552,6 +594,8 @@ impl Zones {
         self.require_player(controller)?;
         if let Some(r) = Arc::make_mut(&mut self.objects).get_mut(&id) {
             r.controller = controller;
+            self.layer_change
+                .mark(crate::layers::Invalidation::ControlChange);
         }
         Ok(())
     }
@@ -588,6 +632,8 @@ impl Zones {
         let players = Arc::make_mut(&mut self.players);
         if let Some(pz) = players.get_mut(&player) {
             pz.graveyard = Arc::new(new_top_first);
+            self.layer_change
+                .mark(crate::layers::Invalidation::ZoneChange);
         }
         Ok(())
     }
@@ -728,5 +774,9 @@ impl CanonicalEncode for Zones {
         self.encode_zone(ZoneKind::Command, self.command.iter(), out);
         self.retired.encode_canonical(out);
         self.max_issued.encode_canonical(out);
+        if !self.special_backs.is_empty() {
+            out.extend_from_slice(b"special-backs");
+            self.special_backs.encode_canonical(out);
+        }
     }
 }

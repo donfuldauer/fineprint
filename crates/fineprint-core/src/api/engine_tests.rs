@@ -15,8 +15,8 @@ use super::test_support::{
 };
 use super::{
     ApiError, CardDatabaseArtifact, GameOverReason, IRulesEngine, MAX_LIBRARY_CARDS, MatchConfig,
-    MatchSessionId, ParityLevel, PlayerAction, PriorityYieldConfig, RulesEngine, UNSUPPORTED,
-    Viewer, YieldPoint,
+    MatchSessionId, ParityLevel, PlayerAction, PriorityYieldConfig, RulesEngine, Viewer,
+    YieldPoint,
 };
 use crate::choice::{ChoiceResponse, ChoiceType, RequestId};
 use crate::events::{GameEvent, Step};
@@ -144,14 +144,14 @@ fn req_arch_000_registration_and_coverage() {
 #[test]
 fn req_api_002_register_card_database() {
     let mut e = RulesEngine::new();
-    let report = e.register_card_database(CardDatabaseArtifact {
+    let report = e.register_card_database(CardDatabaseArtifact::InMemory {
         database_version: "test-db-1".to_owned(),
         cards: Vec::new(),
     });
     assert!(report.accepted.is_empty());
     assert!(report.coverage.database_loaded);
     assert_eq!(report.coverage.cards_total, 0);
-    let report = e.register_card_database(CardDatabaseArtifact {
+    let report = e.register_card_database(CardDatabaseArtifact::InMemory {
         database_version: "test-db-2".to_owned(),
         cards: defs(),
     });
@@ -234,8 +234,14 @@ fn req_api_002_create_match_is_deterministic() {
     let ic = a.create_match(mixed.clone(), 7).expect("match");
     assert_eq!(ia, MatchSessionId(1));
     assert_eq!(ic, MatchSessionId(2));
-    assert_eq!(a.serialize_state(ia), b.serialize_state(ib));
-    assert_eq!(a.serialize_state(ia), a.serialize_state(ic));
+    assert_eq!(
+        a.serialize_state(ia).expect("save"),
+        b.serialize_state(ib).expect("save")
+    );
+    assert_eq!(
+        a.serialize_state(ia).expect("save"),
+        a.serialize_state(ic).expect("save")
+    );
     assert_eq!(a.get_pending_choice(ia), b.get_pending_choice(ib));
     assert_eq!(a.live_cards(ia, P1), b.live_cards(ib, P1));
     let (lib, hand) = a.live_cards(ia, P1);
@@ -283,11 +289,14 @@ fn req_api_002_create_match_refusals() {
     );
     let mut three = config(TimeoutPolicy::AutoPass);
     three.decks.push(deck_of(GREEN, 5));
-    three.format.players.max = 3;
     assert_eq!(
-        e.create_match(three, 1),
+        e.create_match(three.clone(), 1),
         Err(ApiError::UnsupportedPlayerCount)
     );
+    three.format.players.max = 3;
+    assert!(engine().create_match(three.clone(), 1).is_ok());
+    three.format.players.seat_ranges = vec![Some(1)];
+    assert_eq!(e.create_match(three, 1), Err(ApiError::InvalidFormat));
     let mut multiplayer_only = config(TimeoutPolicy::AutoPass);
     multiplayer_only.format.players.min = 3;
     multiplayer_only.format.players.max = 4;
@@ -361,7 +370,10 @@ fn req_api_001_full_scripted_game() {
     let (mut e1, id1, first, r1) = run();
     let (e2, id2, _, r2) = run();
     assert_eq!(r1, r2);
-    assert_eq!(e1.serialize_state(id1), e2.serialize_state(id2));
+    assert_eq!(
+        e1.serialize_state(id1).expect("save"),
+        e2.serialize_state(id2).expect("save")
+    );
 
     let last = r1.last().expect("results");
     let over = last.game_over.clone().expect("game over");
@@ -444,7 +456,7 @@ fn req_api_002_mulligan_then_keep() {
 // -------------------------------------------------------------------------------------------
 
 /// REQ-API-002, R12: a refused action leaves the session byte-for-byte unchanged: stale id,
-/// wrong player, unknown player, illegal answer, unsupported operation.
+/// wrong player, unknown player, illegal answer, unoffered action.
 #[test]
 fn req_api_002_rejected_actions_leave_the_session_unchanged() {
     let (mut e, id) = started(TimeoutPolicy::AutoPass, 5);
@@ -509,7 +521,7 @@ fn req_api_002_rejected_actions_leave_the_session_unchanged() {
         },
     ] {
         match e.submit_action(id, pending.chooser, respond(pending.request_id, response)) {
-            Err(ApiError::IllegalResponse(m)) => assert!(m.starts_with(UNSUPPORTED), "{m}"),
+            Err(ApiError::IllegalResponse(m)) => assert!(!m.is_empty()),
             other => panic!("expected IllegalResponse, got {other:?}"),
         }
         assert_eq!(e.serialize_state(id).expect("bytes"), before);
@@ -848,8 +860,13 @@ fn named_defs(v: &serde_json::Value, out: &mut std::collections::BTreeSet<String
 
 /// REQ-CORE-004, REQ-NET-002: compares every view with the omniscient state: no hidden
 /// object id or card id appears, every named definition is one the viewer may see (public
-/// zones and, for a player, their own hand), and the public counts agree.
-fn assert_no_leak(e: &RulesEngine, id: MatchSessionId) {
+/// zones and, for a player, cards seen in their own hands including before a
+/// mulligan), and the public counts agree.
+fn assert_no_leak(
+    e: &RulesEngine,
+    id: MatchSessionId,
+    seen: &mut std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+) {
     let omni = e.get_omniscient_state(id).expect("omniscient");
     let public: Vec<&crate::view::ObjectEntryView> = omni
         .zones
@@ -873,6 +890,23 @@ fn assert_no_leak(e: &RulesEngine, id: MatchSessionId) {
             .iter()
             .filter_map(|o| o.card_def_id.clone())
             .collect();
+        if let Some(owner) = &own {
+            let known = seen.entry(owner.clone()).or_default();
+            known.extend(
+                omni.zones.hands[owner]
+                    .iter()
+                    .filter_map(|o| o.card_def_id.clone()),
+            );
+            // The owner may still identify an earlier hand card in the library, but
+            // only if that specific physical card actually remains there.
+            for o in &omni.zones.libraries[owner] {
+                if let Some(card) = &o.card_def_id
+                    && known.contains(card)
+                {
+                    allowed.insert(card.clone());
+                }
+            }
+        }
         for (owner, hand) in &omni.zones.hands {
             let hidden = own.as_ref() != Some(owner);
             for o in hand {
@@ -928,6 +962,7 @@ fn req_core_004_leak_property_over_random_games() {
         .map(|i| variant(&format!("test.leak_only_p2_{i}"), SupportStatus::AutoParsed))
         .collect();
     let p2_deck = crate::format::DeckSubmission {
+        command_zone: Vec::new(),
         main: p2_defs
             .iter()
             .map(|d| crate::format::DeckEntry {
@@ -946,7 +981,8 @@ fn req_core_004_leak_property_over_random_games() {
             starting_player: None,
         };
         let id = base.create_match(config, seed).expect("match");
-        assert_no_leak(&base, id);
+        let mut seen = std::collections::BTreeMap::new();
+        assert_no_leak(&base, id, &mut seen);
         let mut mulligans = 0;
         for _ in 0..400 {
             let Some((player, action)) = scripted(&base, id) else {
@@ -964,7 +1000,7 @@ fn req_core_004_leak_property_over_random_games() {
                     response: ChoiceResponse::TakeMulligan,
                 };
                 if base.submit_action(id, player, take).is_ok() {
-                    assert_no_leak(&base, id);
+                    assert_no_leak(&base, id, &mut seen);
                     continue;
                 }
             }
@@ -973,11 +1009,328 @@ fn req_core_004_leak_property_over_random_games() {
             } else {
                 base.submit_action(id, player, action).expect("answer");
             }
-            assert_no_leak(&base, id);
+            assert_no_leak(&base, id, &mut seen);
         }
         if base.get_pending_choice(id).expect("session").is_some() && game % 2 == 0 {
             base.concede(id, P2).expect("concede");
         }
-        assert_no_leak(&base, id);
+        assert_no_leak(&base, id, &mut seen);
     }
+}
+
+/// REQ-NET-004, REQ-CORE-004: compare actual facade output to the object
+/// identities in each viewer's hand projection, including a simultaneous redraw.
+#[test]
+fn req_net_004_facade_private_draws_and_choice_order() {
+    use crate::view::{
+        EngineDomainEvent as Event, HandEntryView, events_from_json, events_to_json,
+    };
+    let (mut engine, id) = started(TimeoutPolicy::AutoPass, 3);
+    let check = |e: &RulesEngine| {
+        let before = e.serialize_state(id).expect("save");
+        for viewer in [Viewer::Player(P1), Viewer::Player(P2), Viewer::Spectator] {
+            let view = e.get_player_view(id, viewer).expect("view");
+            let events = e.get_domain_events(id, viewer).expect("events");
+            let wire = events_to_json(&events).expect("encode");
+            assert_eq!(events_from_json(&wire).expect("decode"), events);
+            assert!(!wire.contains("test.vanilla"));
+            let visible: Vec<_> = view
+                .zones
+                .hands
+                .values()
+                .flatten()
+                .filter_map(|card| match card {
+                    HandEntryView::Visible(obj) => Some(&obj.object_id),
+                    HandEntryView::Hidden(_) => None,
+                })
+                .collect();
+            let mut draws = 0;
+            for event in &events {
+                match event {
+                    Event::CardsDrawn {
+                        player_id,
+                        object_ids,
+                        ..
+                    } => {
+                        draws += 1;
+                        assert_eq!(
+                            object_ids.len(),
+                            usize::from(Some(player_id) == view.viewer_id.as_ref())
+                        );
+                        assert!(object_ids.iter().all(|id| visible.contains(&id)));
+                    }
+                    Event::ZoneChanged {
+                        object_id: Some(obj),
+                        ..
+                    } => assert!(visible.contains(&obj)),
+                    _ => {}
+                }
+            }
+            assert!(draws > 0);
+            #[cfg(any(debug_assertions, feature = "rules-trace"))]
+            assert!(matches!(events.last(), Some(Event::RulesTrace { .. })));
+        }
+        assert_eq!(before, e.serialize_state(id).expect("unchanged"));
+    };
+    check(&engine);
+    let pending = engine
+        .get_pending_choice(id)
+        .expect("session")
+        .expect("pending");
+    let first = engine
+        .submit_action(
+            id,
+            pending.chooser,
+            PlayerAction::Respond {
+                request_id: pending.request_id,
+                response: ChoiceResponse::TakeMulligan,
+            },
+        )
+        .expect("mulligan");
+    assert!(matches!(
+        first.domain_events.first(),
+        Some(Event::ChoiceMade { .. })
+    ));
+    assert!(
+        !first
+            .domain_events
+            .iter()
+            .any(|e| matches!(e, Event::CardsDrawn { .. }))
+    );
+    let (actor, action) = scripted(&engine, id).expect("next");
+    let redraw = engine.submit_action(id, actor, action).expect("keep");
+    assert_eq!(
+        redraw.domain_events,
+        engine
+            .get_domain_events(id, Viewer::Player(actor))
+            .expect("events")
+    );
+    assert!(matches!(
+        redraw.domain_events.first(),
+        Some(Event::ChoiceMade { .. })
+    ));
+    assert_eq!(
+        redraw
+            .domain_events
+            .iter()
+            .filter(|e| matches!(e, Event::ChoiceMade { .. }))
+            .count(),
+        1
+    );
+    check(&engine);
+    assert_eq!(
+        engine.get_domain_events(id, Viewer::Player(PlayerId::new(77))),
+        Err(ApiError::UnknownPlayer)
+    );
+    let end = engine.concede(id, P1).expect("concede");
+    assert!(
+        matches!(&end.domain_events[..],[Event::PlayerLeftGame{reason,..}] if reason=="CONCEDED")
+    );
+    assert!(engine.concede(id, P1).is_err());
+    assert_eq!(
+        engine
+            .get_domain_events(id, Viewer::Spectator)
+            .expect("last delta"),
+        end.domain_events
+    );
+}
+
+#[test]
+fn req_fmt_001_003_api_002_turn_001_002_multiplayer() {
+    let mut cfg = config(TimeoutPolicy::AutoPass);
+    cfg.format.players.max = 4;
+    cfg.format.players.attack_multiple_players = true;
+    cfg.starting_player = Some(P1);
+    cfg.decks.extend([deck_of(RED, 5), deck_of(GREEN, 5)]);
+    let mut e = engine();
+    for skips in [0, 4, 6] {
+        let id = e.create_match(cfg.clone(), 42).expect("four seats");
+        for _ in 0..skips {
+            let q = e.get_pending_choice(id).unwrap().unwrap();
+            e.submit_timeout(id, q.chooser).expect("pass");
+        }
+        let departed = e.get_pending_choice(id).unwrap().unwrap().chooser;
+        let outcome = e.concede(id, departed).expect("leave");
+        assert!(outcome.game_over.is_none());
+        assert_ne!(outcome.pending.unwrap().chooser, departed);
+        assert!(e.concede(id, departed).is_err());
+        let bytes = e.serialize_state(id).unwrap();
+        let saved = e.deserialize_state(&bytes).expect("restore after loss");
+        assert_eq!(e.get_pending_choice(id), e.get_pending_choice(saved));
+        let result = play_out(&mut e, id);
+        assert_eq!(result, play_out(&mut e, saved));
+        let over = result.last().unwrap().game_over.as_ref().unwrap();
+        assert_eq!(over.winners.len(), 1);
+        assert_eq!(over.losers.len(), 3);
+    }
+}
+
+/// REQ-TURN-002, REQ-SBA-001. Exercise a complete four-seat game and both partners' views.
+#[test]
+fn req_turn_002_thg_team_turns_and_privacy() {
+    let mut cfg = config(TimeoutPolicy::AutoPass);
+    let mut f = crate::format::preset("two-headed-giant").unwrap();
+    f.deck = cfg.format.deck;
+    f.starting_hand_size = 3;
+    f.timeout_policy = TimeoutPolicy::AutoPass;
+    cfg.format = f;
+    cfg.starting_player = Some(P2);
+    cfg.decks.extend([deck_of(BLUE, 5), deck_of(WHITE, 5)]);
+    let mut e = engine();
+    let id = e.create_match(cfg, 42).unwrap();
+    let p3 = PlayerId::new(3);
+    let p4 = PlayerId::new(4);
+    for p in [P1, P2, p3, p4, P1, P2, p3, p4] {
+        let q = e.get_pending_choice(id).unwrap().unwrap();
+        assert_eq!(q.chooser, p);
+        e.submit_timeout(id, p).unwrap();
+    }
+    for v in [
+        Viewer::Player(P1),
+        Viewer::Player(P2),
+        Viewer::Player(p3),
+        Viewer::Player(p4),
+        Viewer::Spectator,
+    ] {
+        let view = e.get_player_view(id, v).unwrap();
+        for seat in [P1, P2, p3, p4] {
+            let visible = matches!(v,Viewer::Player(p) if (p.get()<=2)==(seat.get()<=2));
+            assert!(
+                view.zones.hands[&crate::view::player_wire(seat)]
+                    .iter()
+                    .all(|h| matches!(h, crate::view::HandEntryView::Visible(_)) == visible)
+            );
+        }
+        assert!(view.players.iter().all(|s| s.life == 30));
+    }
+    let saved = e.serialize_state(id).unwrap();
+    let resume = e.deserialize_state(&saved).unwrap();
+    let second = e.deserialize_state(&saved).unwrap();
+    let over = e.concede(second, P2).unwrap().game_over.unwrap();
+    assert_eq!((over.winners, over.losers), (vec![p3, p4], vec![P1, P2]));
+    let mut drew = false;
+    for _ in 0..130 {
+        let view = e.get_player_view(id, Viewer::Spectator).unwrap();
+        let hands = view
+            .players
+            .iter()
+            .map(|s| s.hand_count)
+            .collect::<Vec<_>>();
+        if view.turn_info.turn_number == 1 {
+            assert_eq!(hands, [3, 3, 3, 3]);
+        }
+        if view.turn_info.turn_number == 2 && hands[2] == 4 {
+            assert_eq!(hands, [3, 3, 4, 4]);
+            drew = true;
+            break;
+        }
+        let q = e.get_pending_choice(id).unwrap().unwrap();
+        e.submit_timeout(id, q.chooser).unwrap();
+        e.submit_timeout(resume, q.chooser).unwrap();
+    }
+    assert!(drew);
+    let result = play_out(&mut e, id);
+    assert_eq!(result, play_out(&mut e, resume));
+    assert_eq!(
+        result
+            .last()
+            .unwrap()
+            .game_over
+            .as_ref()
+            .unwrap()
+            .winners
+            .len(),
+        2
+    );
+}
+
+// REQ-FMT-003, REQ-NET-004. CR 904.2, 104.2c, 104.3a.
+#[test]
+fn req_fmt_003_archenemy_departure_is_terminal() {
+    let mut cfg = config(TimeoutPolicy::GameLoss);
+    cfg.format.format_id = "archenemy".into();
+    cfg.format.players = crate::format::archenemy::preset().players;
+    cfg.decks.extend([deck_of(BLUE, 5), deck_of(WHITE, 5)]);
+    let mut e = engine();
+    for i in 0..10 {
+        let mut def = fineprint_dsl::card::CardDefinitionDSL::from_json(include_bytes!(
+            "../../../../tests/fixtures/cards/layouts/scheme_once.json"
+        ))
+        .unwrap();
+        def.card_def_id = format!("test.scheme_depart_{i}");
+        def.faces[0].name = format!("test.scheme_depart_{i}");
+        cfg.decks[0]
+            .command_zone
+            .extend([def.card_def_id.clone(), def.card_def_id.clone()]);
+        assert!(
+            e.register_card_definitions(vec![def.seal().unwrap()])
+                .rejected
+                .is_empty()
+        );
+    }
+    for timeout in [false, true] {
+        let id = e.create_match(cfg.clone(), 42).unwrap();
+        if !timeout {
+            assert!(e.concede(id, P2).unwrap().game_over.is_none());
+        }
+        let result = if timeout {
+            e.submit_timeout(id, P1)
+        } else {
+            e.concede(id, P1)
+        }
+        .unwrap();
+        assert!(result.pending.is_none());
+        let over = result.game_over.unwrap();
+        assert_eq!(over.winners, [P2, PlayerId::new(3), PlayerId::new(4)]);
+        assert_eq!(over.losers, [P1]);
+        assert_eq!(
+            over.reason,
+            if timeout {
+                GameOverReason::Timeout
+            } else {
+                GameOverReason::Concede
+            }
+        );
+        let restored = e
+            .deserialize_state(&e.serialize_state(id).unwrap())
+            .unwrap();
+        assert_eq!(e.game_over(restored).unwrap(), Some(over));
+    }
+}
+
+// REQ-NET-004, REQ-FMT-003. CR 104.3c, 800.4a.
+#[test]
+fn req_net_004_multiplayer_departures_once() {
+    use crate::view::EngineDomainEvent;
+    let mut cfg = config(TimeoutPolicy::AutoPass);
+    cfg.format.players.max = 4;
+    cfg.starting_player = Some(P1);
+    cfg.decks.extend([deck_of(BLUE, 5), deck_of(WHITE, 5)]);
+    let mut e = engine();
+    let id = e.create_match(cfg, 42).unwrap();
+    let first = e.concede(id, P2).unwrap();
+    let mut seen = std::collections::BTreeMap::new();
+    let mut nonterminal_sba = false;
+    let mut step = first;
+    for _ in 0..1000 {
+        let events = e.get_domain_events(id, Viewer::Spectator).unwrap();
+        for event in events {
+            if let EngineDomainEvent::PlayerLeftGame { player_id, reason } = event {
+                assert!(
+                    step.domain_events
+                        .contains(&EngineDomainEvent::PlayerLeftGame {
+                            player_id: player_id.clone(),
+                            reason: reason.clone()
+                        })
+                );
+                nonterminal_sba |= step.pending.is_some() && reason == "LOST_THE_GAME";
+                assert!(seen.insert(player_id, reason).is_none());
+            }
+        }
+        let Some(q) = step.pending else { break };
+        step = e.submit_timeout(id, q.chooser).unwrap();
+    }
+    assert!(nonterminal_sba);
+    assert_eq!(seen.len(), 3);
+    assert_eq!(seen["PLAYER_2"], "CONCEDED");
 }

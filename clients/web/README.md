@@ -1,0 +1,44 @@
+# Fine Print web table
+
+The Vite app uses the local `@fineprint/wasm` npm package. Build from the repository root with Node 24, npm and the repository's Rust toolchain.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --locked --version 0.2.130
+npm ci --ignore-scripts --prefix bindings/wasm-js
+npm run build --prefix bindings/wasm-js
+cargo xtask demo-db
+cd clients/web
+npm ci --ignore-scripts
+npm run demo
+npm run build
+npm run preview
+```
+
+Choose a format and assign each seat to a human or bot. The engine supplies the format names and player counts. The synthetic decks do not use an external ban list. A single human sees their own hand. Games with multiple humans pause behind a handoff screen whenever the chooser changes. Pass the device before pressing **Show my hand**. Bot-only matches show a spectator view and run at high speed by default. Use **Watch turns** to slow playback. All bot seats share one seeded decision stream. The engine’s demo policy prioritizes playing lands, casting spells and attacking. It receives the match seed and uses its bitwise complement for choices, matching the demo deck sweep.
+
+This is a trusted local table. Redaction protects what appears on screen. Anyone with developer access to the host device can inspect the engine's memory. The match log keeps the most recent 80 entries on screen and uses generic labels for private decisions. The final result includes the state hash.
+
+**Import a collection** accepts an unsigned client-built `.fpdb` and a corresponding JSON file with `decks` containing one or more objects with `name`, `description` and `deck`. A deck has `main` and `sideboard` arrays of `{cardDefId,count}` entries. Use the generated `target/demo/decks.json` from the repository root as a sample. The optional `cards` map provides display names and descriptions by definition ID. Client files remain in browser memory. Keep them outside the public assets and repository.
+
+## Verification
+
+From `clients/web`, after the build above, run:
+
+```sh
+npm run parity
+npx --no-install playwright install --with-deps chromium firefox webkit
+npm test
+```
+
+`npm run parity` generates a separate synthetic test collection in the repository’s `target/client-matrix` directory. The native example runs a seed-42 bot game to completion for each registered format through the shared Rust binding. It records each final hash, decision count and outcome in `target/parity.json`. Playwright checks that the format picker matches the engine registry and that the built app reproduces every result in Chromium, Firefox and WebKit.
+
+The browser starts Standard with the packaged demo, then imports `matrix.fpdb` and its matching `decks.json` through the collection picker for the remaining bot games. The native reference uses the same files. The test collection uses faster creatures to keep full-game checks practical. It stays outside the published app.
+
+All human interactions and file-validation tests use the packaged demo. The tests play a land and exercise concession from every private seat in each default table. They also play both seats against a bot in a duel, pass priority from two human seats during a bot’s turn in multiplayer, check that handoffs hide private information, and import malformed and valid databases. All demo definitions are synthetic.
+
+Choose Multiplayer for a free-for-all or select a Commander format. The
+packaged collection selects four seats and the matching deck lists. Change
+Players to choose a different supported count. Select Human or Bot separately
+at every seat, then start. Pass the device before revealing each hand. The
+board displays command-zone cards and tracks the active and priority seats.

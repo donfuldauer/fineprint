@@ -17,7 +17,8 @@ use crate::zones::{Moved, ZoneKind, Zones};
 /// A value chosen for an object, for example as it entered the battlefield or as it resolved
 /// (REQ-CORE-007, CR 607.2d, CR 614.12a). Read back by the linked ability that refers to "the
 /// chosen [value]".
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum ChoiceValue {
     /// A chosen color.
     Color(String),
@@ -148,6 +149,23 @@ impl Memory {
             .or_else(|| self.choices.get(key))
     }
 
+    /// All ordinary and persistent choices in ascending key order, borrowing the values.
+    /// This is omniscient information: only expose it for an identifiable object.
+    pub fn choices(&self) -> impl Iterator<Item = (&str, &ChoiceValue)> {
+        // The setters keep the two maps disjoint. Merge their ordered iterators without
+        // allocating temporary storage or visiting spell histories and durable references.
+        let mut ordinary = self.choices.iter().peekable();
+        let mut persistent = self.persistent_choices.iter().peekable();
+        std::iter::from_fn(move || {
+            let (key, value) = match (ordinary.peek(), persistent.peek()) {
+                (Some((a, _)), Some((b, _))) if a < b => ordinary.next(),
+                (_, Some(_)) => persistent.next(),
+                _ => ordinary.next(),
+            }?;
+            Some((key.as_str(), value))
+        })
+    }
+
     /// Sets the spell history the permanent can see (CR 400.7d).
     pub fn set_spell_history(&mut self, h: SpellHistory) {
         self.spell_history = Some(h);
@@ -236,6 +254,17 @@ impl MemoryTable {
     /// The Memory of `id` for writing, created empty if it has none (REQ-CORE-007).
     pub fn get_mut_or_default(&mut self, id: ObjectId) -> &mut Memory {
         Arc::make_mut(&mut self.memories).entry(id).or_default()
+    }
+
+    /// Drop a transient digital choice without retaining an empty entry.
+    pub(crate) fn clear_transient_choice(&mut self, id: ObjectId, key: &str) {
+        let table = Arc::make_mut(&mut self.memories);
+        if let Some(memory) = table.get_mut(&id) {
+            memory.choices.remove(key);
+            if memory.is_empty() {
+                table.remove(&id);
+            }
+        }
     }
 
     /// The number of objects with a Memory.

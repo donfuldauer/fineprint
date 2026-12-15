@@ -1,0 +1,137 @@
+{
+  "cardDefId": "test.lore_draw",
+  "colorIdentity": 2,
+  "definitionHash": "82f930b4be44201f6c18796c2d36609a60c1e96ad1f4faa745139593a276d258",
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "cost": [
+            {
+              "cost": "TAP_SOURCE"
+            }
+          ],
+          "effect": [
+            {
+              "count": {
+                "LITERAL": 1
+              },
+              "kind": "lore",
+              "objects": {
+                "ref": "SELF"
+              },
+              "op": "PUT_COUNTERS"
+            }
+          ],
+          "kind": "ACTIVATED",
+          "textSpan": [
+            0,
+            0
+          ]
+        },
+        {
+          "abilityId": "a1",
+          "effect": [
+            {
+              "count": {
+                "LITERAL": 1
+              },
+              "op": "DRAW",
+              "player": {
+                "ref": "CONTROLLER"
+              }
+            }
+          ],
+          "kind": "TRIGGERED",
+          "textSpan": [
+            1,
+            1
+          ],
+          "trigger": {
+            "event": {
+              "filters": {
+                "chapter": 1
+              },
+              "kind": "COUNTERS_PUT",
+              "subject": {
+                "ref": "SELF"
+              }
+            },
+            "mode": "EVENT"
+          }
+        },
+        {
+          "abilityId": "a2",
+          "effect": [
+            {
+              "count": {
+                "LITERAL": 1
+              },
+              "op": "DRAW",
+              "player": {
+                "ref": "CONTROLLER"
+              }
+            }
+          ],
+          "kind": "TRIGGERED",
+          "textSpan": [
+            2,
+            2
+          ],
+          "trigger": {
+            "event": {
+              "filters": {
+                "chapter": 2
+              },
+              "kind": "COUNTERS_PUT",
+              "subject": {
+                "ref": "SELF"
+              }
+            },
+            "mode": "EVENT"
+          }
+        }
+      ],
+      "cardTypes": [
+        "Enchantment"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{1}{U}",
+      "name": "test.lore_draw",
+      "subtypes": [
+        "Saga"
+      ],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        },
+        {
+          "id": "t1",
+          "kind": "LITERAL",
+          "text": "test ability 1"
+        },
+        {
+          "id": "t2",
+          "kind": "LITERAL",
+          "text": "test ability 2"
+        }
+      ]
+    }
+  ],
+  "layout": "SAGA",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED"
+}

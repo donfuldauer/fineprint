@@ -158,7 +158,7 @@ fn req_api_005_recorder_records_accepted_calls_only() {
 }
 
 /// REQ-API-005: the header equals `engine_info()`, the format and its hash, the seed, decks and
-/// starting player; the definition map covers the main decks only.
+/// starting player; the definition map includes sideboard-only validation inputs.
 #[test]
 fn req_api_005_recorder_header() {
     let mut rec = recorder();
@@ -182,11 +182,11 @@ fn req_api_005_recorder_header() {
     assert_eq!(log.starting_player, Some(P1));
     let expected: BTreeMap<String, String> = defs()
         .into_iter()
-        .filter(|d| d.card_def_id == GREEN || d.card_def_id == RED)
+        .filter(|d| matches!(d.card_def_id.as_str(), GREEN | RED | BLUE))
         .map(|d| (d.card_def_id, d.definition_hash))
         .collect();
     assert_eq!(log.header.definition_hashes, expected);
-    assert!(!log.header.definition_hashes.contains_key(BLUE));
+    assert!(log.header.definition_hashes.contains_key(BLUE));
     assert_eq!(log.state_hashes.len(), log.actions.len() + 1);
 }
 
@@ -228,12 +228,12 @@ fn req_api_005_recorder_definitions() {
     let mut rec = ReplayRecorder::with_definitions(engine(), &defs());
     let id = rec.create_match(cfg.clone(), 1).expect("match");
     let log = rec.export_replay_log(id).expect("export");
-    assert_eq!(log.header.definition_hashes.len(), 2);
+    assert_eq!(log.header.definition_hashes.len(), 3);
     // Through register_card_database, with a refused changed duplicate after the original.
     let mut rec = ReplayRecorder::new(RulesEngine::new());
     let mut cards = defs();
     cards.push(changed(GREEN));
-    let report = rec.register_card_database(CardDatabaseArtifact {
+    let report = rec.register_card_database(CardDatabaseArtifact::InMemory {
         database_version: "v1".to_owned(),
         cards,
     });
@@ -258,4 +258,160 @@ fn req_api_005_recorder_definitions() {
     let id = rec.create_match(cfg, 1).expect("match");
     let log = rec.export_replay_log(id).expect("export");
     assert_eq!(log.header.definition_hashes[GREEN], first.definition_hash);
+}
+
+/// REQ-API-005: object-safe methods pin timeouts as timeouts, use the existing
+/// strict loader, and preserve the checkpoints of a partially replayed game.
+#[test]
+fn req_api_005_trait_roundtrip_and_drift() {
+    let mut native = engine();
+    let id = native
+        .create_match(config(TimeoutPolicy::AutoPass), 10)
+        .unwrap();
+    let first = native.get_pending_choice(id).unwrap().unwrap().chooser;
+    native.submit_timeout(id, first).unwrap();
+    play(&mut native, id, 6);
+    let e: &mut dyn IRulesEngine = &mut native;
+    e.concede(id, P2).unwrap();
+    let log = e.export_replay_log(id).unwrap();
+    assert_eq!(log.actions[0], ReplayAction::Timeout { player: first });
+    assert_eq!(
+        log.actions.last(),
+        Some(&ReplayAction::Concede { player: P2 })
+    );
+    assert_eq!(
+        e.get_omniscient_state(id).unwrap().state_hash,
+        log.final_state_hash()
+    );
+    assert!(log.header.definition_hashes.contains_key(BLUE));
+    let payload = e.serialize_state(id).unwrap();
+    let restored = e.deserialize_state(&payload).unwrap();
+    assert_eq!(e.export_replay_log(restored), Err(ReplayError::NotRecorded));
+
+    for n in [None, Some(0), Some(3)] {
+        let mut bare = RulesEngine::new();
+        let mut wrapped = recorder();
+        for loader in [&mut bare as &mut dyn IRulesEngine, &mut wrapped] {
+            let result = loader.load_replay_log(&log, &defs(), n).unwrap();
+            let count = n.unwrap_or(log.actions.len());
+            assert_eq!(result.state_hash.as_ref(), Some(&log.state_hashes[count]));
+            let prefix = loader.export_replay_log(result.session.unwrap()).unwrap();
+            assert_eq!(prefix.actions, log.actions[..count]);
+            assert_eq!(prefix.state_hashes, log.state_hashes[..=count]);
+        }
+    }
+    let drift = e.load_replay_log(&log, &[], None).unwrap();
+    assert!(drift.session.is_none());
+    assert!(!drift.drift.is_empty());
+}
+
+/// REQ-API-005, REQ-ING-008: replay may refer to already verified content,
+/// but reusing a log or a hash cannot install or replace verification evidence.
+#[test]
+fn req_api_005_trusted_override_is_idempotent_only() {
+    use crate::format::RULES_BASELINE;
+    use crate::support::{CardOverride, Change};
+    use serde_json::json;
+
+    let mut db = defs();
+    let mut d = db.remove(0);
+    d.source.rules_baseline = RULES_BASELINE.into();
+    let d = d.seal().unwrap();
+    let mut native = RulesEngine::new();
+    let registration =
+        native.register_card_definitions(vec![d.clone(), db[0].clone(), db[1].clone()]);
+    assert!(registration.rejected.is_empty());
+    let test = serde_json::to_vec(&json!({
+        "pzlVersion":1,"title":"replay evidence","requirements":["REQ-ING-010"],"cr":[],
+        "format":"testformat","rulesBaseline":RULES_BASELINE,
+        "cardDatabase":{"version":"1","definitionHashes":{(GREEN):d.definition_hash}},
+        "prngSeed":1,"players":[{"id":"p1","life":20},{"id":"p2","life":20}],
+        "battlefield":[{"id":"o","owner":"p1","card":GREEN}],"stack":[],
+        "turn":{"number":1,"activePlayer":"p1","phase":"PRECOMBAT_MAIN","step":"MAIN"},
+        "priority":"p1","script":[],
+        "assertions":[{"kind":"characteristics","object":"o","expect":{"power":2}}]
+    }))
+    .unwrap();
+    let change = CardOverride {
+        oracle_id: GREEN.into(),
+        oracle_text_hash: d.source.oracle_text_hash,
+        override_source: Some("client".into()),
+        change: Change::TestsOnly,
+        tests: vec![test],
+    };
+    assert_eq!(
+        native
+            .register_card_overrides(vec![change])
+            .coverage
+            .verified,
+        1
+    );
+    let trusted = native.card_definition(GREEN).unwrap().clone();
+    let id = native
+        .create_match(config(TimeoutPolicy::AutoPass), 42)
+        .unwrap();
+    native.concede(id, P1).unwrap();
+    let log = native.export_replay_log(id).unwrap();
+    db.push(trusted.clone());
+    let loaded = native.load_replay_log(&log, &db, None).unwrap();
+    assert_eq!(loaded.state_hash.as_deref(), Some(log.final_state_hash()));
+    assert!(matches!(
+        RulesEngine::new().load_replay_log(&log, &db, None),
+        Err(ReplayError::DatabaseRejected(_))
+    ));
+    let mut fabricated = trusted.clone();
+    fabricated.source.verified_by = Some(vec!["f".repeat(64)]);
+    let mut altered = trusted.clone();
+    altered.faces[0].name = "Changed".into();
+    let rejected =
+        native.register_card_definitions(vec![fabricated.seal().unwrap(), altered.seal().unwrap()]);
+    assert_eq!(rejected.rejected.len(), 2);
+    assert_eq!(native.card_definition(GREEN), Some(&trusted));
+}
+
+// REQ-API-003, REQ-API-005. Failed edits can latch sandbox status without an action.
+#[test]
+fn req_api_005_rejected_sandbox_boundary() {
+    use crate::sandbox::{SandboxCommand, SandboxRequest};
+    use crate::zones::{Position, ZoneId};
+    let (mut rec, id, start) = super::test_support::recorded(1, 17);
+    let request = SandboxRequest {
+        command: SandboxCommand::SpawnCard {
+            card_def_id: "test.missing".into(),
+            zone: ZoneId::Battlefield,
+            position: Position::Bottom,
+            owner: P1,
+            controller: P1,
+            face_down: false,
+        },
+        run_sba_and_triggers_after: false,
+    };
+    assert!(rec.execute_sandbox_command(id, &request).is_err());
+    let rejected = rec.export_replay_log(id).unwrap();
+    assert_eq!(rejected.actions, start.actions);
+    assert_eq!(rejected.sandbox_latch_at, Some(1));
+    assert!(rejected.header.sandboxed);
+    play(&mut rec, id, 1);
+    let bytes = rec.export_replay_log(id).unwrap().encode().unwrap();
+    let mut log = super::ReplayLog::decode(&bytes).unwrap();
+    for prefix in [Some(0), Some(1), None] {
+        let mut e = RulesEngine::new();
+        let restored = e
+            .load_replay_log(&log, &defs(), prefix)
+            .unwrap()
+            .session
+            .unwrap();
+        assert_eq!(
+            e.get_omniscient_state(restored).unwrap().sandboxed,
+            prefix != Some(0)
+        );
+    }
+    log.sandbox_latch_at = Some(99);
+    assert!(log.encode().is_err());
+    log.sandbox_latch_at = None;
+    assert!(
+        RulesEngine::new()
+            .load_replay_log(&log, &defs(), None)
+            .is_err()
+    );
 }

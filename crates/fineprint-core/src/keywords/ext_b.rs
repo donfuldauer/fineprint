@@ -330,7 +330,7 @@ fn unpaired() -> PredicateAST {
 /// "Its [keyword] cost was paid" (the cost family's key): `COMPARE GE {"MEMORY":
 /// "costPaid.<lowercase id>"} {"LITERAL":1}`.
 fn paid(id: &str) -> PredicateAST {
-    remembered_at_least_one(&format!("{COST_PAID_PREFIX}{}", id.to_ascii_lowercase()))
+    remembered_at_least_one(&format!("{COST_PAID_PREFIX}{id}"))
 }
 
 /// `COMPARE GE {"MEMORY": key} {"LITERAL":1}`.
@@ -1547,7 +1547,7 @@ fn expand_hideaway(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// true}` with `SHARES` = `OR` over the five color words C of `AND[HAS_COLOR C, COMPARE GE (COUNT
 /// {"zones":["STACK"]} AND[SAME_AS SELF, HAS_COLOR C]) 1]` (shares a color with this spell);
 /// k1 TRIGGERED with `functionsIn: ["STACK"]` on `CAST` of SELF, intervening if (CR 603.4)
-/// "its conspire cost was paid" (`COMPARE GE {"MEMORY":"costPaid.conspire"} 1`), effect
+/// "its conspire cost was paid" (`COMPARE GE {"MEMORY":"costPaid.conspire@<k0 id>"} 1`), effect
 /// `COPY_SPELL_OR_ABILITY{objects: SELF, newTargets: true}` (CR 707.10c). Each instance is paid
 /// and triggers separately (CR 702.78b).
 const CONSPIRE: KeywordMacro = KeywordMacro {
@@ -1562,6 +1562,7 @@ const CONSPIRE: KeywordMacro = KeywordMacro {
 
 /// CR 702.78a, 603.4, 707.10c.
 fn expand_conspire(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
+    let key = format!("conspire@{}", a.ability_id(0));
     let shares = PredicateAST::Or(
         COLOR_WORDS
             .iter()
@@ -1592,7 +1593,10 @@ fn expand_conspire(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             a,
             RuleKind::AdditionalCostRequire,
             Some(vec![tap_two]),
-            vec![("optional", Value::Bool(true))],
+            vec![
+                ("optional", Value::Bool(true)),
+                ("costInstance", Value::String(key.clone())),
+            ],
         )?],
     );
     let mut k1 = triggered(
@@ -1603,7 +1607,7 @@ fn expand_conspire(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             new_targets: Some(true),
         }],
     );
-    k1.intervening_if = Some(paid(a.keyword()));
+    k1.intervening_if = Some(paid(&key));
     Ok(expansion(vec![k0, AbilityAST::Triggered(k1)]))
 }
 

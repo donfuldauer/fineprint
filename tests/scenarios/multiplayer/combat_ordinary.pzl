@@ -1,0 +1,166 @@
+{
+  "pzlVersion": 1,
+  "title": "Unmarked duplicate deals only ordinary damage",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-FMT-002"
+  ],
+  "cr": [
+    "704.6c"
+  ],
+  "format": "LIVE:commander",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.leader_21_2": "62e5b09e3a0ba1416d851a13cc5c216474f1bbf7e249447b2bb84a9d879688e8"
+    }
+  },
+  "prngSeed": 130,
+  "players": [
+    {
+      "id": "p1",
+      "life": 40
+    },
+    {
+      "id": "p2",
+      "life": 40
+    },
+    {
+      "id": "p3",
+      "life": 40
+    },
+    {
+      "id": "p4",
+      "life": 40
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "attacker",
+      "card": "test.leader_21_2",
+      "owner": "p3",
+      "controller": "p1",
+      "designations": {
+        "commander": false
+      }
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "COMBAT",
+    "step": "DECLARE_ATTACKERS"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "DECLARE_ATTACKERS",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "SUBMIT_ATTACKERS",
+        "attacks": [
+          [
+            "attacker",
+            {
+              "player": "p3"
+            }
+          ]
+        ]
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p3"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p4"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p3"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p4"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "life",
+      "player": "p3",
+      "equals": 19
+    },
+    {
+      "kind": "result",
+      "status": "IN_PROGRESS",
+      "losers": [],
+      "winners": []
+    },
+    {
+      "kind": "pendingChoice",
+      "chooser": "p1",
+      "choiceType": "PRIORITY_ACTION"
+    }
+  ]
+}

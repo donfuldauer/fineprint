@@ -1,0 +1,34 @@
+{
+  "cardDefId": "test.oath129_leader",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.oath129_leader",
+      "cardTypes": [
+        "Planeswalker"
+      ],
+      "subtypes": [],
+      "supertypes": [
+        "Legendary"
+      ],
+      "faceKind": "MAIN",
+      "manaCost": "{0}",
+      "abilities": [],
+      "text": [],
+      "loyalty": 3
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "edb6d1799b132d5d5a1123956e1d54efe7a5d457d2adbedaa566ec12a3c31cc0"
+}

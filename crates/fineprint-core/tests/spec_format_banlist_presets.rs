@@ -180,6 +180,7 @@ fn presets_match_table() {
                 teams: None,
                 shared_team_turns: false,
                 range_of_influence: None,
+                seat_ranges: Vec::new(),
                 attack_multiple_players: true
             }
         );
@@ -221,11 +222,11 @@ fn presets_match_table() {
 fn unknown_preset_ids() {
     for id in [
         "",
-        "commander",
+        "Commander",
         "Standard",
         "STANDARD",
         "standard ",
-        "brawl",
+        "Brawl",
     ] {
         assert!(preset(id).is_none(), "{id:?}");
     }

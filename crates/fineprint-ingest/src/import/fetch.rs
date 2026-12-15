@@ -6,9 +6,9 @@
 //! `AtomicCards`) into the git-ignored cache (REQ-ING-001, REQ-NFR-004).
 //!
 //! - One run makes at most ONE Scryfall API request, to [`BULK_DATA_URL`], and only when a
-//!   needed file is stale; it then downloads each stale entry's `download_uri` (a file host).
-//!   It never requests a per-card endpoint and never loops over cards.
-//! - `download_uri` is untrusted ([`validate_download_uri`]): `https://` only, host
+//!   needed file is stale; it then downloads each stale entry's `download_uri` or
+//!   `jsonl_download_uri` (a file host). It never requests a per-card endpoint.
+//! - Both URIs are untrusted ([`validate_download_uri`]): `https://` only, host
 //!   `scryfall.com` or a subdomain of `scryfall.com` / `scryfall.io` except the API host
 //!   `api.scryfall.com`, no credentials, no port, no curl glob characters. The cache file names
 //!   are fixed constants.
@@ -510,7 +510,7 @@ pub fn parse_bulk_data(bytes: &[u8]) -> Result<(BulkEntry, BulkEntry), String> {
             return Err(format!("the `{ty}` entry's `updated_at` is too long"));
         }
         Ok(BulkEntry {
-            download_uri: field("download_uri")?,
+            download_uri: field("download_uri").or_else(|_| field("jsonl_download_uri"))?,
             updated_at,
         })
     };
@@ -628,12 +628,16 @@ fn validate_common(bytes: &[u8]) -> Result<&str, String> {
     std::str::from_utf8(bytes).map_err(|_| "the download is not valid UTF-8".to_owned())
 }
 
-/// Validates a Scryfall bulk file: non-empty, at most 4 GiB, UTF-8, a JSON array whose every
-/// element parses.
+/// Validates a Scryfall bulk file: non-empty, at most 4 GiB, a JSON array whose every
+/// element parses or a bounded gzip stream of JSON objects, one per line.
 ///
 /// # Errors
 /// A fixed reason.
 pub fn validate_scryfall_bulk(bytes: &[u8]) -> Result<(), String> {
+    if super::bulk::is_gzip(bytes) {
+        return super::bulk::visit(bytes, |_, _| {})
+            .map_err(|_| "invalid or oversized gzip JSONL download".to_owned());
+    }
     validate_common(bytes)?;
     validate_array(bytes)
         .map(|_| ())

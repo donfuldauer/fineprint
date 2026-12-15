@@ -1,0 +1,64 @@
+{
+  "cardDefId": "test.set_creature_subtype",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "effects": [
+            {
+              "type": "CHAR",
+              "layer": "4",
+              "affected": {
+                "zones": [
+                  "BATTLEFIELD"
+                ],
+                "pred": "IS_CREATURE"
+              },
+              "modification": {
+                "op": "SET_TYPES",
+                "subtypes": [
+                  "Goblin"
+                ]
+              }
+            }
+          ],
+          "kind": "STATIC",
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "cardTypes": [
+        "Enchantment"
+      ],
+      "faceKind": "MAIN",
+      "name": "test.set_creature_subtype",
+      "subtypes": [],
+      "supertypes": [],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        }
+      ],
+      "manaCost": "{3}"
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "31ea5395134b728e5c8df37d0e7adcaa99793448f0f6bf269bcd1b7b211b161b"
+}

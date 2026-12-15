@@ -14,8 +14,8 @@
 //! The leak checker ([`check_view`]) treats the view under test as a black box: it parses the
 //! serialized JSON / MessagePack into `serde_json::Value` and compares it with an oracle built
 //! either from the real components (`Knowledge::can_identify`, `Knowledge::position_known`,
-//! `Zones`) or, for facade games, from the omniscient state under `Knowledge::new()` semantics
-//! (own hand and public face-up objects only).
+//! `Zones`) or, for facade games, from the omniscient state and the history of accepted
+//! mulligan decisions, never from the projection being checked.
 //!
 //! Readings chosen where the brief leaves room (most protective of hidden information, R8):
 //! - The `OBJ_<n>` id of a face-down object in a PUBLIC zone (battlefield, stack, exile,
@@ -1419,10 +1419,93 @@ pub fn omni_players(omni: &Value) -> Vec<u64> {
         .unwrap_or_default()
 }
 
-/// The oracle of `viewer` from the omniscient state under `Knowledge::new()` semantics: the
-/// viewer identifies its own hand and public face-up objects only (brief: facade games may not
-/// track knowledge; assert the view never reveals more). Definition tokens come from `defs` by
-/// the omniscient `cardDefId`.
+/// The synthetic decks have no reveal or look effects. During mulligans the owner knows
+/// previously seen cards as a set, and knows the positions of cards put on the bottom.
+/// Use stable card identities across moves, because a new object id is allocated on entry.
+#[derive(Default)]
+pub struct FacadeKnowledge {
+    seen: BTreeSet<(u64, u64)>,
+    bottom: BTreeSet<(u64, u64)>,
+    forced: BTreeMap<u64, usize>,
+}
+
+impl FacadeKnowledge {
+    /// Snapshot the chooser's hand before submitting, including when a declaration will
+    /// resolve only after the other player answers. Never consult player views.
+    pub fn hand(
+        e: &dyn IRulesEngine,
+        s: MatchSessionId,
+        req: &PendingChoiceRequest,
+    ) -> BTreeMap<u64, u64> {
+        if !matches!(req.payload, ChoicePayload::MulliganDecision { .. }) {
+            return BTreeMap::new();
+        }
+        let omni = omni_json(&e.get_omniscient_state(s).expect("omniscient"));
+        omni_objects(&omni)
+            .into_iter()
+            .filter(|(place, _, _)| *place == Place::Hand(req.chooser.get()))
+            .map(|(_, _, entry)| {
+                let id = parse_id(entry_id(&entry).expect("object"), "OBJ_").expect("object id");
+                let card =
+                    parse_id(entry["cardId"].as_str().expect("card"), "CARD_").expect("card id");
+                (id, card)
+            })
+            .collect()
+    }
+
+    pub fn accepted(
+        &mut self,
+        req: &PendingChoiceRequest,
+        hand: &BTreeMap<u64, u64>,
+        answer: &ChoiceResponse,
+    ) {
+        let ChoicePayload::MulliganDecision { to_bottom, .. } = &req.payload else {
+            return;
+        };
+        let p = req.chooser.get();
+        self.seen.extend(hand.values().map(|&card| (p, card)));
+        match answer {
+            ChoiceResponse::KeepHand { bottom } => {
+                self.bottom
+                    .extend(bottom.iter().map(|id| (p, hand[&id.get()])));
+            }
+            ChoiceResponse::TakeMulligan => {
+                // A shuffle retains set knowledge only (SRS 2.4). The last possible
+                // mulligan forces the entire new hand to the bottom (FP-046).
+                self.bottom.retain(|&(owner, _)| owner != p);
+                if usize::try_from(*to_bottom).expect("small hand") + 1 == hand.len() {
+                    self.forced.insert(p, hand.len());
+                }
+            }
+            _ => panic!("unexpected mulligan answer"),
+        }
+    }
+
+    fn project(&mut self, o: &mut Oracle) {
+        let Some(p) = o.viewer else { return };
+        if o.count(Place::Hand(p)) == 0
+            && let Some(n) = self.forced.remove(&p)
+        {
+            for x in o.in_place(Place::Library(p)).iter().rev().take(n) {
+                self.bottom.insert((p, x.card));
+            }
+        }
+        for x in &mut o.objects {
+            if x.place == Place::Library(p) {
+                let key = (p, x.card);
+                if self.bottom.contains(&key) {
+                    o.positions.insert(x.index, x.id);
+                    x.identifiable = true;
+                } else if self.seen.contains(&key) {
+                    x.identifiable = true;
+                }
+            }
+        }
+    }
+}
+
+/// Implicit entitlements from the omniscient state. The facade history adds explicit
+/// knowledge before checking a game in progress.
 pub fn oracle_from_omni(omni: &Value, viewer: Viewer, defs: &[CardDefinitionDSL]) -> Oracle {
     let vp = match viewer {
         Viewer::Player(p) => Some(p.get()),
@@ -1578,6 +1661,7 @@ pub fn tiny_format(policy: TimeoutPolicy) -> FormatConfig {
 
 pub fn deck(list: &[(String, u32)]) -> DeckSubmission {
     DeckSubmission {
+        command_zone: Vec::new(),
         main: list
             .iter()
             .map(|(id, n)| DeckEntry {
@@ -1807,6 +1891,7 @@ pub fn check_facade(
     e: &dyn IRulesEngine,
     s: MatchSessionId,
     defs: &[CardDefinitionDSL],
+    knowledge: &mut FacadeKnowledge,
     ctx: &str,
 ) {
     let omni = e.get_omniscient_state(s).expect("get_omniscient_state");
@@ -1842,7 +1927,8 @@ pub fn check_facade(
     viewers.push(Viewer::Spectator);
     for v in viewers {
         let view = e.get_player_view(s, v).expect("get_player_view");
-        let o = oracle_from_omni(&oj, v, defs);
+        let mut o = oracle_from_omni(&oj, v, defs);
+        knowledge.project(&mut o);
         let bad = check_all(&o, &view, &oj);
         assert!(bad.is_empty(), "{ctx} viewer {v:?}: {bad:#?}");
     }

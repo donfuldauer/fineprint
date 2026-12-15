@@ -885,6 +885,7 @@ fn property_result_shape() {
     for _ in 0..1500 {
         let c = random_config(&mut rng);
         let d = DeckSubmission {
+            command_zone: Vec::new(),
             main: random_entries(&mut rng, &ids),
             sideboard: random_entries(&mut rng, &ids),
         };
@@ -950,6 +951,7 @@ fn property_compliant_deck_is_valid() {
         };
         assert_eq!(c.check(), Ok(()));
         let d = DeckSubmission {
+            command_zone: Vec::new(),
             main,
             sideboard: side,
         };

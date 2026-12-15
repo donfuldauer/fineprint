@@ -1,0 +1,68 @@
+# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+# If a copy of the MPL was not distributed with this file, You can obtain one at
+# https://mozilla.org/MPL/2.0/.
+
+# REQ-TEST-001. Only the scheduled default branch can publish findings.
+name: Nightly synthetic games
+on:
+  schedule:
+    - cron: "17 2 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-synthetic
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      evidence: ${{ steps.archive.outputs.artifact-url }}
+    steps:
+      - uses: actions/checkout@v4.2.2
+        with:
+          persist-credentials: false
+      - run: cargo build --locked --release -p xtask
+      - name: Check eight seeded matches
+        run: target/release/xtask fuzz "$((GITHUB_RUN_NUMBER * 8))" 8 target/violation
+      - name: Preserve minimized replay and diagnostics
+        id: archive
+        if: failure() && hashFiles('target/violation/failure.txt') != ''
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: synthetic-replay
+          path: target/violation/
+          if-no-files-found: error
+          retention-days: 90
+
+  report:
+    needs: fuzz
+    if: failure() && needs.fuzz.outputs.evidence != ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: synthetic-replay
+      - name: File once per open invariant failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVIDENCE: ${{ needs.fuzz.outputs.evidence }}
+        run: |
+          set -euo pipefail
+          signature=$(sed -n '2p' failure.txt | cut -d: -f1 | sha256sum | cut -c1-16)
+          title="Nightly synthetic game invariant $signature"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" --jq '.[].title' > open
+          if ! grep -Fxq "$title" open; then
+            {
+              printf 'REQ-TEST-001 on commit %s\n\n' "$GITHUB_SHA"
+              sed 's/^/    /' failure.txt
+              printf '\n\n[Download minimized replay and diagnostics](%s)\n' "$EVIDENCE"
+            } > body
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file body
+          fi

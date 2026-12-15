@@ -496,9 +496,14 @@ fn tokens() {
         face_down: true,
         ..MoveRequest::new(ZoneKind::Battlefield)
     };
-    w.c.zones
-        .move_object(&mut w.c.ids, tok, req)
-        .expect("face down");
+    let moved =
+        w.c.zones
+            .move_object(&mut w.c.ids, tok, req)
+            .expect("face down");
+    assert_eq!(moved.new, tok);
+    // Battlefield visibility follows the live permanent's status.
+    w.c.permanents.set_face_down(tok, true).expect("face down");
+    assert!(w.c.permanents.get(tok).expect("token").status().face_down);
     assert!(matches!(
         fork_components(&w.c, &det(P1, 0), &ctx),
         Err(ForkError::Internal(_))
@@ -858,4 +863,73 @@ fn errors_display() {
     assert_eq!(texts.len(), all.len());
     let e: &dyn std::error::Error = &all[0];
     assert!(e.source().is_none());
+}
+
+/// REQ-API-004, REQ-CORE-004: a teammate shares their hand only. Their private
+/// knowledge of a library slot is shared only if the viewer also controls them.
+#[test]
+fn req_api_004_teammate_hand_and_controlled_positions() {
+    let mut w = World::new(73, 4);
+    crate::format::thg::install(&mut w.c.game);
+    let other = PlayerId::new(3);
+    let visible = w.add("visible", P2, ZoneKind::Hand, false);
+    let hidden = w.add("hidden", other, ZoneKind::Hand, false);
+    let top = w.add("top", P2, ZoneKind::Library, false);
+    for _ in 0..3 {
+        w.add("private", P2, ZoneKind::Library, false);
+    }
+    w.c.knowledge
+        .set_position_known(&w.c.zones, P2, P2, 0, top)
+        .unwrap();
+    let mut ctx = ForkContext {
+        catalog: catalog(&["sample"]),
+        ..ForkContext::default()
+    };
+    ctx.prior.lists.insert(P2, list(&[("sample", 5)]));
+    ctx.prior.lists.insert(other, list(&[("sample", 1)]));
+    let mut control = crate::turn::PlayerControl::new();
+    control.add_control_effect(P2, P1);
+    control.begin_turn(P2);
+    let before = w.c.clone();
+    for salt in [0, 1, 2] {
+        let request = det(P1, salt);
+        let child = fork_components(&w.c, &request, &ctx).unwrap();
+        assert_eq!(view_without_hash(&w.c, P1), view_without_hash(&child, P1));
+        assert_eq!(def_id(&child, visible), "test.fork_visible");
+        for id in [hidden, top] {
+            assert_eq!(def_id(&child, id), "test.fork_sample");
+        }
+        let child = fork_with_control(&w.c, &request, &ctx, &control).unwrap();
+        assert_eq!(library(&child, P2)[0], top);
+        assert_eq!(def_id(&child, top), "test.fork_top");
+        assert_eq!(def_id(&child, hidden), "test.fork_sample");
+        assert_eq!(
+            child.knowledge.position_known(&child.zones, P2, P2).get(&0),
+            Some(&top)
+        );
+        assert!(
+            child
+                .knowledge
+                .position_known(&child.zones, P1, P2)
+                .is_empty()
+        );
+        assert_eq!(w.c, before);
+    }
+}
+
+/// REQ-API-004, REQ-CORE-004. Implicit battlefield knowledge follows control.
+#[test]
+fn req_api_004_face_down_control_change() {
+    let mut w = World::new(42, 2);
+    let id = w.add("hidden", P1, ZoneKind::Battlefield, true);
+    w.c.permanents.set_controller(id, P2, 0).unwrap();
+    let ctx = ForkContext::default();
+    let child = fork_components(&w.c, &det(P2, 0), &ctx).unwrap();
+    assert_eq!(def_id(&child, id), "test.fork_hidden");
+    assert!(matches!(
+        fork_components(&w.c, &det(P1, 0), &ctx),
+        Err(ForkError::MissingDeckList(_))
+    ));
+    w.c.knowledge.add_known(&w.c.zones, id, P1).unwrap();
+    assert!(fork_components(&w.c, &det(P1, 0), &ctx).is_ok());
 }

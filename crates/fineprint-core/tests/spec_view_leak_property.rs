@@ -15,8 +15,8 @@
 //! nothing hidden; (6) the public fields equal the omniscient state's. A mutation check proves
 //! the checker detects an injected leak.
 //!
-//! Facade games: the host may not track knowledge, so the oracle is `Knowledge::new()`
-//! semantics (own hand and public face-up objects; brief). Decks: seat 1 draws mostly from
+//! Facade games track the cards seen and bottomed by each player independently of the host.
+//! Decks: seat 1 draws mostly from
 //! definitions 1-6, seat 2 from 7-12, so many cards stay in hidden zones for long stretches.
 
 #[path = "spec_view_support.rs"]
@@ -24,6 +24,7 @@ mod support;
 
 use fineprint_core::api::MatchConfig;
 use fineprint_core::api::Viewer;
+use fineprint_core::choice::{ChoicePayload, ChoiceResponse};
 use fineprint_core::format::TimeoutPolicy;
 use serde_json::json;
 use support::*;
@@ -63,7 +64,14 @@ fn leak_game(seed: u64, t: &mut Tally) {
     let end_at = g.range(0, 60);
     let mut e = view_engine();
     let s = e.create_match(config, g.next_u64()).expect("create_match");
-    check_facade(e.as_ref(), s, &defs, &format!("seed {seed} start"));
+    let mut knowledge = FacadeKnowledge::default();
+    check_facade(
+        e.as_ref(),
+        s,
+        &defs,
+        &mut knowledge,
+        &format!("seed {seed} start"),
+    );
     let mut log = Vec::new();
     t.games += 1;
     for step in 0..STEP_CAP {
@@ -71,6 +79,7 @@ fn leak_game(seed: u64, t: &mut Tally) {
             t.natural += 1;
             return;
         };
+        let hand = FacadeKnowledge::hand(e.as_ref(), s, &req);
         if ending != 0 && step == end_at {
             let before = version_of(e.as_ref(), s);
             let r = if ending == 1 {
@@ -81,11 +90,15 @@ fn leak_game(seed: u64, t: &mut Tally) {
                 t.timed_out += 1;
                 e.submit_timeout(s, req.chooser).expect("submit_timeout")
             };
+            if ending == 2 && policy != TimeoutPolicy::GameLoss {
+                knowledge.accepted(&req, &hand, &req.default_on_timeout);
+            }
             assert!(version_of(e.as_ref(), s) > before);
             check_facade(
                 e.as_ref(),
                 s,
                 &defs,
+                &mut knowledge,
                 &format!("seed {seed} after ending call"),
             );
             if r.game_over.is_some() {
@@ -94,8 +107,15 @@ fn leak_game(seed: u64, t: &mut Tally) {
             continue;
         }
         let r = random_step(e.as_mut(), s, &mut g, &mut log).expect("step");
+        knowledge.accepted(&req, &hand, &log.last().expect("accepted answer").response);
         t.answers += 1;
-        check_facade(e.as_ref(), s, &defs, &format!("seed {seed} step {step}"));
+        check_facade(
+            e.as_ref(),
+            s,
+            &defs,
+            &mut knowledge,
+            &format!("seed {seed} step {step}"),
+        );
         if r.game_over.is_some() {
             t.natural += 1;
             return;
@@ -144,6 +164,77 @@ fn view_leak_property_facade_games_batch_3() {
 #[test]
 fn view_leak_property_facade_games_batch_4() {
     leak_batch(1 + 3 * GAMES_PER_TEST);
+}
+
+/// REQ-CORE-004, REQ-NET-002: both players reshuffle twice, then keep. At each
+/// intermediate step and on a fresh engine, check both private views and the spectator.
+/// Cards reshuffled out of hand remain set knowledge without a position. Only the two
+/// deliberately bottomed cards in each library have known positions.
+#[test]
+fn view_leak_mulligan_knowledge_survives_restore() {
+    let defs = catalog();
+    let mut engine = view_engine();
+    let s = engine
+        .create_match(fixed_config(TimeoutPolicy::AutoPass), 23)
+        .expect("match");
+    let mut knowledge = FacadeKnowledge::default();
+    for round in 0..3 {
+        for _ in 0..2 {
+            let req = pending(engine.as_ref(), s).expect("pending mulligan");
+            let ChoicePayload::MulliganDecision {
+                hand, to_bottom, ..
+            } = &req.payload
+            else {
+                panic!("unexpected request");
+            };
+            assert_eq!(*to_bottom, round);
+            let before = FacadeKnowledge::hand(engine.as_ref(), s, &req);
+            let answer = if round < 2 {
+                ChoiceResponse::TakeMulligan
+            } else {
+                ChoiceResponse::KeepHand {
+                    bottom: vec![hand[2], hand[0]],
+                }
+            };
+            respond(
+                engine.as_mut(),
+                s,
+                req.chooser,
+                req.request_id,
+                answer.clone(),
+            )
+            .expect("accepted");
+            knowledge.accepted(&req, &before, &answer);
+            check_facade(
+                engine.as_ref(),
+                s,
+                &defs,
+                &mut knowledge,
+                "after mulligan decision",
+            );
+        }
+    }
+    let bytes = engine.serialize_state(s).expect("serialize");
+    let mut restored = view_engine();
+    let copy = restored.deserialize_state(&bytes).expect("restore");
+    check_facade(
+        restored.as_ref(),
+        copy,
+        &defs,
+        &mut knowledge,
+        "after restoring mulligans",
+    );
+    for p in facade_players(restored.as_ref(), copy) {
+        let view = restored
+            .get_player_view(copy, Viewer::Player(p))
+            .expect("view");
+        let data = parse(&view.to_json().expect("json"));
+        let positions = data["zones"]["libraries"][pstr(p)]["knownPositions"]
+            .as_object()
+            .expect("known positions");
+        assert_eq!(positions.len(), 2);
+        assert!(positions.contains_key("3") && positions.contains_key("4"));
+    }
 }
 
 /// REQ-CORE-004: leak property over random component worlds built with `ViewSource`, where

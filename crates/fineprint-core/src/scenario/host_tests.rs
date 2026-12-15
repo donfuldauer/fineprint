@@ -24,7 +24,7 @@ const LAND_JSON: &[u8] =
     include_bytes!("../../../../tests/fixtures/cards/lands/mana_land_white.json");
 
 const AURA_HASH: &str = "e570d8b755bd5286bca5e525cd01fd67fd6bb276cffa57de86c648a4fbb39e46";
-const LAND_HASH: &str = "ba91bfe33986103e538bb863ae55626b4d25193d84b939b679ca398be3b6cfd0";
+const LAND_HASH: &str = "4098288176ff2a03f9b8042bba16b59e3fdf590fa4a2a37198d7b2c73458a4f6";
 
 /// A host with the five library cards these tests use.
 pub(super) fn host() -> StateHost {
@@ -225,6 +225,24 @@ fn req_test_001_build_refuses_missing_and_mismatched_definitions() {
     assert!(format!("{h:?}").contains("StateHost"));
 }
 
+// REQ-TEST-001, REQ-LAYER-001. ENCHANTED selects only the attached permanent.
+#[test]
+fn req_test_001_static_aura_modifies_only_its_host() {
+    let aura = with_permanent(
+        &with_hash(&sample(), "test.aura_plus_2_2", AURA_HASH),
+        "{\"id\": \"a1\", \"card\": \"test.aura_plus_2_2\", \"owner\": \"p1\", \"attachedTo\": \"o1\"}",
+    )
+    .replace(r#""power": 3, "toughness": 3"#, r#""power": 5, "toughness": 5"#)
+    .replace(r#"["o5", "o1"]"#, r#"["o5", "o1", "a1"]"#);
+    let scenario = parse_scenario(aura.as_bytes()).unwrap();
+    let mut h = host();
+    let report = run_scenario(&scenario, &mut h);
+    assert!(report.passed, "{}", report.to_text());
+    let observed = h.observe();
+    let other = &observed.characteristics["o5"];
+    assert_eq!((other.power, other.toughness), (Some(2), Some(2)));
+}
+
 #[test]
 fn req_test_001_unsupported_items_fail_loudly() {
     let unsupported = |text: &str| {
@@ -242,13 +260,6 @@ fn req_test_001_unsupported_items_fail_loudly() {
     ));
     // Priority held by a non-active player at setup.
     unsupported(&edit("\"priority\": \"p1\"", "\"priority\": \"p2\""));
-    // A battlefield object with a static ability (its effect is not wired yet).
-    let aura = with_permanent(
-        &with_hash(&sample(), "test.aura_plus_2_2", AURA_HASH),
-        "{\"id\": \"a1\", \"card\": \"test.aura_plus_2_2\", \"owner\": \"p1\", \"attachedTo\": \"o1\"}",
-    );
-    let f = unsupported(&aura);
-    assert!(f.message.contains("STATIC"), "{}", f.message);
     // An answer type the host does not take yet.
     let f = unsupported(&edit(
         "\"answer\": {\"type\": \"PASS_PRIORITY\"}},\n",
@@ -493,4 +504,246 @@ fn req_test_001_shared_exile_permanent_fields_are_refused() {
     let observed = h.observe();
     assert_eq!(observed.zones["sharedExile"], ["x1"]);
     assert_eq!(observed.counters["x1"]["test.charge"], 2);
+}
+
+// REQ-TEST-001, REQ-LAYER-002, REQ-LAYER-003: CR 613.6, 613.7m.
+// Reverse declaration order so only APNAP can give the authored result.
+#[test]
+fn simultaneous_statics_follow_active_player_then_controller_choice() {
+    let mut scenario = parse_scenario(include_bytes!(
+        "../../../../tests/scenarios/layers/simultaneous_apnap_strip_then_animate.pzl"
+    ))
+    .unwrap();
+    scenario
+        .setup
+        .battlefield
+        .sort_by_key(|o| o.owner == scenario.setup.turn.active_player);
+    let mut h = host();
+    h.add_card_json(include_bytes!(
+        "../../../../tests/fixtures/cards/layers/animate_other_enchantments.json"
+    ))
+    .unwrap();
+    h.add_card_json(include_bytes!(
+        "../../../../tests/fixtures/cards/layers/strip_and_set_one.json"
+    ))
+    .unwrap();
+    let report = run_scenario(&scenario, &mut h);
+    assert!(report.passed, "{}", report.to_text());
+    let hash = h.state_hash();
+    assert_eq!(report, run_scenario(&scenario, &mut h));
+    assert_eq!(hash, h.state_hash());
+}
+
+// REQ-TEST-001, REQ-LAYER-001: CR 611.3, 704.5f. The effect exists
+// while the source is on the battlefield and ends during the first settle.
+#[test]
+fn departed_static_source_stops_modifying_the_board() {
+    use fineprint_dsl::card::CardDefinitionDSL;
+    let mut card = CardDefinitionDSL::from_json(include_bytes!(
+        "../../../../tests/fixtures/cards/layers/grant_land_types.json"
+    ))
+    .unwrap();
+    let bonus = CardDefinitionDSL::from_json(include_bytes!(
+        "../../../../tests/fixtures/cards/layers/creature_bonus.json"
+    ))
+    .unwrap();
+    card.faces[0]
+        .abilities
+        .clone_from(&bonus.faces[0].abilities);
+    let card = card.seal().unwrap();
+    let mut s = sample_setup();
+    s.battlefield[1].card.clone_from(&card.card_def_id);
+    s.battlefield[1].counters.insert("-1/-1".into(), 3);
+    s.card_database
+        .definition_hashes
+        .insert(card.card_def_id.clone(), card.definition_hash.clone());
+    let mut h = host();
+    h.add_card(card).unwrap();
+    let priority = s.priority.take();
+    h.build(&s).unwrap();
+    assert_eq!(h.observe().characteristics["o1"].power, Some(4));
+    s.priority = priority;
+    h.build(&s).unwrap();
+    let o = h.observe();
+    assert_eq!(o.zones["battlefield"], ["o1"]);
+    assert_eq!(o.characteristics["o1"].power, Some(3));
+}
+
+// REQ-TEST-001, REQ-LAYER-001: unknown STATIC operations and unexpected
+// members of an otherwise supported modification must never be ignored.
+#[test]
+fn malformed_static_modifications_are_rejected() {
+    use fineprint_dsl::card::CardDefinitionDSL;
+    for change in [
+        serde_json::json!({"op":"UNKNOWN"}),
+        serde_json::json!({"op":"ADD_TYPES","subtypes":3}),
+        serde_json::json!({"op":"SET_COLORS","colors":["?"]}),
+        serde_json::json!({"op":"REMOVE_ALL_ABILITIES","other":1}),
+        serde_json::json!({"op":"MODIFY_PT","power":{"MEMORY":"amount"},"toughness":1}),
+    ] {
+        let mut card: serde_json::Value = serde_json::from_slice(include_bytes!(
+            "../../../../tests/fixtures/cards/layers/creature_bonus.json"
+        ))
+        .unwrap();
+        card["faces"][0]["abilities"][0]["effects"][0]["modification"] = change;
+        let card = serde_json::from_value::<CardDefinitionDSL>(card)
+            .unwrap()
+            .seal()
+            .unwrap();
+        let mut scenario = parse_scenario(sample().as_bytes()).unwrap();
+        let s = &mut scenario.setup;
+        s.battlefield[1].card.clone_from(&card.card_def_id);
+        s.card_database
+            .definition_hashes
+            .insert(card.card_def_id.clone(), card.definition_hash.clone());
+        let mut h = host();
+        h.add_card(card).unwrap();
+        let error = h.build(s).unwrap_err();
+        assert!(
+            error.starts_with(UNSUPPORTED) && error.contains("STATIC"),
+            "{error}"
+        );
+        assert!(h.state_hash().is_none());
+        let report = run_scenario(&scenario, &mut h);
+        assert!(!report.passed);
+        let failure = report.script_error.expect("a script failure");
+        assert_eq!(failure.step, 0);
+        assert!(failure.message.contains(&error), "{}", failure.message);
+    }
+}
+
+// REQ-TEST-001, REQ-LAYER-001, REQ-LAYER-002, REQ-LAYER-003: CR 613.1, 613.6,
+// 613.7, 613.8a. Exercise real selectors under both build configurations and
+// compare the serialized board hash when card registration order is reversed.
+#[test]
+fn static_layer_snapshots_are_independent_of_library_order() {
+    macro_rules! cards {
+        ($($name:literal),+) => {
+            [$(include_bytes!(concat!("../../../../tests/fixtures/cards/", $name, ".json")).as_slice()),+]
+        }
+    }
+    let library = cards!(
+        "layers/add_swamp_to_lands",
+        "layers/basic_forest_control",
+        "layers/grant_land_types",
+        "layers/set_nonbasic_mountain",
+        "layers/defines_elf",
+        "layers/set_creature_subtype",
+        "layers/boost_by_color_word",
+        "layers/rewrite_color_word",
+        "layers/creature_bonus",
+        "layers/land_base_grave_count",
+        "layers/land_base_three",
+        "lands/mana_land_colorless",
+        "spells/draw_two",
+        "creatures/vanilla_red_3_1"
+    );
+    let (mut a, mut b) = (host(), host());
+    for (fwd, rev) in library.iter().zip(library.iter().rev()) {
+        a.add_card_json(fwd).unwrap();
+        b.add_card_json(rev).unwrap();
+    }
+    for bytes in [
+        include_bytes!("../../../../tests/scenarios/layers/land_types_swamp_five_set.pzl")
+            .as_slice(),
+        include_bytes!("../../../../tests/scenarios/layers/cda_last.pzl"),
+        include_bytes!("../../../../tests/scenarios/layers/color_word_rewrite_first.pzl"),
+        include_bytes!("../../../../tests/scenarios/layers/land_animation_count.pzl"),
+    ] {
+        let scenario = parse_scenario(bytes).unwrap();
+        let report = run_scenario(&scenario, &mut a);
+        assert!(report.passed, "{}", report.to_text());
+        assert_eq!(report, run_scenario(&scenario, &mut b));
+        assert_eq!(a.state_hash(), b.state_hash());
+        assert_eq!(a.observe(), b.observe());
+    }
+}
+
+#[test]
+fn req_test_001_setup_event_only_before_priority() {
+    use serde_json::json;
+    let mut input: serde_json::Value = serde_json::from_str(&sample()).unwrap();
+    input["script"] = json!([{"answer":{"type":"SETUP","events":[{"attach":{"attachment":"o1","target":"o5"}},{"leave":"o5"}]}}]);
+    input["priority"] = json!(null);
+    input["assertions"] = json!([{"kind":"events","events":[{"type":"UNATTACHED","fields":{"attachment":"o1","host":"o5"}}]}]);
+    let correct = run_text(&input.to_string());
+    assert!(correct.passed, "{}", correct.to_text());
+    input["assertions"][0]["events"][0]["fields"]["host"] = json!("o1");
+    let wrong = run_text(&input.to_string());
+    assert!(wrong.script_error.is_none() && !wrong.outcomes[0].passed);
+    input["script"][0]["answer"]["damage"] = json!({"missing":1});
+    assert!(run_text(&input.to_string()).script_error.is_some());
+}
+
+#[test]
+fn req_test_001_live_answers_validate_aliases_and_advance() {
+    use serde_json::json;
+    let mut input: serde_json::Value = serde_json::from_str(&sample()).unwrap();
+    input["format"] = json!("LIVE");
+    input["turn"]["phase"] = json!("COMBAT");
+    input["turn"]["step"] = json!("DECLARE_ATTACKERS");
+    input["script"] = json!([{"expect":{"chooser":"p1","choiceType":"DECLARE_ATTACKERS"},"answer":{"type":"SUBMIT_ATTACKERS","attacks":[["o5",{"player":"p2"}]]}}]);
+    input["assertions"] =
+        json!([{"kind":"pendingChoice","chooser":"p1","choiceType":"PRIORITY_ACTION"}]);
+    let correct = run_text(&input.to_string());
+    assert!(correct.passed, "{}", correct.to_text());
+    input["script"][0]["answer"]["attacks"][0][0] = json!("missing");
+    assert!(run_text(&input.to_string()).script_error.is_some());
+}
+
+#[test]
+fn req_layer_001_static_charge_threshold_uses_candidate_counters() {
+    use fineprint_dsl::card::CardDefinitionDSL;
+    let mut def: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../../tests/fixtures/cards/layers/creature_bonus.json"
+    ))
+    .unwrap();
+    def["faces"][0]["abilities"][0]["effects"][0]["affected"] = serde_json::json!({
+        "zones":["BATTLEFIELD"],"pred":"HAS_COUNTER","kind":"charge","cmp":"GE","value":{"LITERAL":3}
+    });
+    let card = serde_json::from_value::<CardDefinitionDSL>(def)
+        .unwrap()
+        .seal()
+        .unwrap();
+    let mut s = sample_setup();
+    s.battlefield[1].card.clone_from(&card.card_def_id);
+    s.card_database
+        .definition_hashes
+        .insert(card.card_def_id.clone(), card.definition_hash.clone());
+    let mut h = host();
+    h.add_card(card).unwrap();
+    for (amount, expected) in [(2, 3), (3, 4), (4, 4)] {
+        s.battlefield[0].counters.insert("charge".into(), amount);
+        h.build(&s).unwrap();
+        assert_eq!(h.observe().characteristics["o1"].power, Some(expected));
+    }
+}
+
+/// REQ-TURN-002, REQ-SBA-001. A named live preset installs its team rules before priority.
+#[test]
+fn req_test_001_live_thg_setup() {
+    let mut s = sample_setup();
+    s.format = "LIVE:two-headed-giant".into();
+    assert!(build_err(&s).contains("seat count"));
+    s.battlefield.clear();
+    s.players = (1..=4)
+        .map(|n| PlayerSetup {
+            id: format!("p{n}"),
+            life: 30,
+            counters: BTreeMap::new(),
+            designations: BTreeMap::new(),
+            zones: PlayerZones::default(),
+        })
+        .collect();
+    s.players[0].counters.insert("poison".into(), 15);
+    assert!(build_err(&s).contains("equal life and poison"));
+    s.players[1].counters.insert("poison".into(), 15);
+    let mut h = host();
+    h.build(&s).unwrap();
+    let result = h.observe().result;
+    assert_eq!(result.winners, ["p3", "p4"]);
+    assert_eq!(result.losers, ["p1", "p2"]);
+    assert!(h.pending().is_none());
+    s.format = "LIVE:unknown".into();
+    assert!(build_err(&s).contains("unknown live"));
 }

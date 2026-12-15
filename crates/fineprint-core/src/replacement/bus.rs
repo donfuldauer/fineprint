@@ -283,6 +283,7 @@ impl WorldSnapshot {
 
 /// One event of a batch while the bus works on it.
 struct Member {
+    declined_return: Option<ZoneKind>,
     /// The event as modified so far; `None` once it will not happen.
     event: Option<GameEvent>,
     /// The effects that modified it (CR 614.5).
@@ -327,6 +328,7 @@ impl Member {
             chooser,
             event: Some(instance.event().clone()),
             applied: instance.applied_effects().clone(),
+            declined_return: None,
             repeats: 0,
             allocated: BTreeSet::new(),
             declined: BTreeSet::new(),
@@ -651,13 +653,37 @@ impl Bus<'_, '_, '_> {
     /// [`EventContext::execute_batch_with_entry_copies`]: there is no separate `BecomeCopy`
     /// event and the copy is not offered to replacement effects (distinct from the CR 614.12
     /// look-ahead, a later unit).
-    fn execute(&mut self, planned: Vec<Planned>) -> Result<(), BusError> {
+    fn execute(&mut self, planned: Vec<Planned>) -> Result<(), BusInterrupt> {
         if planned.is_empty() {
             return Ok(());
         }
         let mut entry_copies: Vec<(usize, ObjectId)> = Vec::new();
         let mut events: Vec<EventInstance> = Vec::with_capacity(planned.len());
-        for (position, (instance, plan)) in planned.into_iter().enumerate() {
+        // Only a draw that survived the outer replacement chain attempts
+        // a hand movement. Resolve in batch order without exposing a library id.
+        let mut draws: BTreeMap<PlayerId, std::vec::IntoIter<ObjectId>> = BTreeMap::new();
+        for (position, (mut instance, plan)) in planned.into_iter().enumerate() {
+            if !self.registry.command_choices.is_empty()
+                && let GameEvent::Draw { player } = *instance.event()
+                && let Some(object) = draws
+                    .entry(player)
+                    .or_insert_with(|| {
+                        self.ctx
+                            .zones
+                            .contents(crate::zones::ZoneId::Library(player))
+                            .into_iter()
+                    })
+                    .next()
+                && let Some(&(owner, extended)) = self.registry.command_choices.get(&object)
+                && self.ask_command(owner, extended, None)? == ChoiceResponse::Yes
+            {
+                instance = EventInstance::new(GameEvent::ZoneChange {
+                    object,
+                    request: crate::zones::MoveRequest::new(ZoneKind::Command),
+                    cause: crate::events::ZoneChangeCause::Other,
+                })
+                .with_applied(instance.applied_effects().clone());
+            }
             entry_copies.extend(plan.into_iter().map(|copied| (position, copied)));
             events.push(instance);
         }
@@ -681,6 +707,16 @@ impl Bus<'_, '_, '_> {
             self.ctx
                 .execute_batch_with_entry_copies(&batch, &entry_copies)?
         };
+        // CR 404.3, 401.4, 405.3: only final destinations count, including SBA batches.
+        if executed.events.len() > 1 {
+            let apnap = self.player_order();
+            crate::events::order_arrivals::<BusInterrupt>(
+                self.ctx,
+                &executed.events,
+                &apnap,
+                self.choices,
+            )?;
+        }
         // CR 400.7: a moved object is a new object; its old id is retired for later batches.
         for ev in &executed.events {
             if let crate::events::Outcome::ZoneChange(m) = &ev.outcome
@@ -909,7 +945,36 @@ impl Bus<'_, '_, '_> {
                 }
                 None => true,
             })
-            .filter(|e| self.matches(&e.matcher, event))
+            .filter(|e| {
+                // CR 614.8, 704.5g-h: lethal damage and deathtouch destroy.
+                // Shield counters, by contrast, only replace destruction by an effect.
+                use crate::events::ZoneChangeCause;
+                if e.description == crate::effects::REGENERATION_SHIELD
+                    && e.matcher.cause == Some(ZoneChangeCause::Destroy)
+                    && matches!(
+                        event,
+                        GameEvent::ZoneChange {
+                            cause: ZoneChangeCause::StateBasedDestroy,
+                            ..
+                        }
+                    )
+                {
+                    self.matches(
+                        &EventMatcher {
+                            cause: Some(ZoneChangeCause::StateBasedDestroy),
+                            ..e.matcher.clone()
+                        },
+                        event,
+                    )
+                } else {
+                    self.matches(&e.matcher, event)
+                }
+            })
+            .filter(|e| {
+                self.registry.damage_sources.get(&e.id).is_none_or(|allowed|
+                matches!(event,GameEvent::Damage{source:Some(s),..} if allowed.contains(s))
+            )
+            })
             .collect()
     }
 
@@ -941,7 +1006,10 @@ impl Bus<'_, '_, '_> {
             let Some(event) = event else {
                 return Ok(());
             };
-            let set = restrict(ids.iter().filter_map(|&id| self.registry.get(id)).collect());
+            let mut set = restrict(ids.iter().filter_map(|&id| self.registry.get(id)).collect());
+            if self.command_choice(&event, members, group, &mut set)? {
+                continue;
+            }
             if set.is_empty() {
                 // SRS 8.1: R(E) empty -> execute E.
                 return Ok(());
@@ -1155,42 +1223,113 @@ impl Bus<'_, '_, '_> {
             .iter()
             .filter_map(|id| self.registry.get(*id).map(|e| e.description.clone()))
             .collect();
-        let options = (0..set.len())
-            .map(|i| ChoiceOption::Number(i64::try_from(i).unwrap_or(i64::MAX)))
-            .collect();
-        // CR 616.1
-        let request = PendingChoiceRequest {
+        let index = choose_replacement(self.choices, event, chooser, effects)?;
+        Ok(set[index])
+    }
+
+    fn ask_command(
+        &mut self,
+        owner: PlayerId,
+        extended: bool,
+        source: Option<ObjectId>,
+    ) -> Result<ChoiceResponse, BusInterrupt> {
+        use crate::choice::{ValidatorContract, ValidatorRule};
+        let answer = self.choices.ask(PendingChoiceRequest {
             request_id: self.choices.next_request_id(),
-            chooser,
-            choice_type: ChoiceType::ChooseReplacementEffect,
+            chooser: owner,
+            choice_type: ChoiceResponse::No.choice_type(),
             reason: ChoiceReason {
-                cr: "CR 616.1".to_owned(),
-                source: affected_object(event),
+                cr: if extended {
+                    "Oathbreaker 906.10"
+                } else {
+                    "CR 903.9b"
+                }
+                .into(),
+                source,
             },
             min: 1,
             max: 1,
-            hidden: false,
-            reveal_to: Vec::new(),
-            default_on_timeout: ChoiceResponse::SelectReplacement { index: 0 },
-            options: ChoiceOptions::Enumerated(options),
-            payload: ChoicePayload::ChooseReplacementEffect {
-                event: BusEventKind::of(event).name().to_owned(),
-                effects,
+            hidden: source.is_none(),
+            reveal_to: vec![],
+            default_on_timeout: ChoiceResponse::No,
+            options: ChoiceOptions::Validator(ValidatorContract {
+                min: 1,
+                max: 1,
+                rule: ValidatorRule::Payload,
+            }),
+            payload: ChoicePayload::ChooseOptionalTrigger {
+                description: "Return this card to the command zone?".into(),
             },
+        })?;
+        Ok(answer)
+    }
+
+    // CR 903.9b. Consider each changed destination, including those introduced
+    // by a prior replacement. One choice for coalesced simultaneous departures.
+    fn command_choice(
+        &mut self,
+        event: &GameEvent,
+        members: &mut [Member],
+        group: &[usize],
+        set: &mut Vec<EffectId>,
+    ) -> Result<bool, BusInterrupt> {
+        let GameEvent::ZoneChange {
+            object, request, ..
+        } = event
+        else {
+            return Ok(false);
         };
-        match self.choices.ask(request)? {
-            ChoiceResponse::SelectReplacement { index } => usize::try_from(index)
-                .ok()
-                .and_then(|i| set.get(i).copied())
-                .ok_or_else(|| {
-                    BusInterrupt::Error(BusError::Choice(ChoiceError::Procedure(format!(
-                        "replacement index {index} is out of range"
-                    ))))
-                }),
-            other => Err(BusInterrupt::Error(BusError::Choice(
-                ChoiceError::Procedure(format!("unexpected answer {}", other.wire_name())),
-            ))),
+        let Some(&(owner, extended)) = self.registry.command_choices.get(object) else {
+            return Ok(false);
+        };
+        if !(matches!(request.to, ZoneKind::Hand | ZoneKind::Library)
+            || extended && matches!(request.to, ZoneKind::Graveyard | ZoneKind::Exile))
+        {
+            return Ok(false);
         }
+        if group.iter().any(|&i| {
+            members[i].declined_return == Some(request.to)
+                || members[i].repeats == 0
+                    && self.registry.declined_returns.get(object) == Some(&request.to)
+        }) || set.iter().any(|id| {
+            self.registry
+                .get(*id)
+                .is_some_and(|e| e.tier != super::types::Tier::Other)
+        }) {
+            return Ok(false);
+        }
+        if !set.is_empty() {
+            let mut effects = set
+                .iter()
+                .filter_map(|id| self.registry.get(*id).map(|e| e.description.clone()))
+                .collect::<Vec<_>>();
+            effects.push("Command zone return".into());
+            let index = choose_replacement(self.choices, event, self.chooser(event)?, effects)?;
+            if index < set.len() {
+                *set = vec![set[index]];
+                return Ok(false);
+            }
+        }
+        let answer = self.ask_command(owner, extended, Some(*object))?;
+        for &i in group {
+            let m = &mut members[i];
+            if let Some(GameEvent::ZoneChange {
+                object: o,
+                request: r,
+                ..
+            }) = &mut m.event
+                && *o == *object
+                && r.to == request.to
+            {
+                if answer == ChoiceResponse::Yes {
+                    *r = crate::zones::MoveRequest::new(ZoneKind::Command);
+                    m.declined_return = None;
+                } else {
+                    m.declined_return = Some(r.to);
+                }
+            }
+        }
+        Ok(true)
     }
 
     /// SRS 8.1 steps [1]-[5] for one member until no effect applies (CR 616.1f), or until it
@@ -1206,7 +1345,10 @@ impl Bus<'_, '_, '_> {
             let Some(event) = members[i].event.clone() else {
                 return Ok(());
             };
-            let set = self.choosable(&event, &members[i]);
+            let mut set = self.choosable(&event, &members[i]);
+            if self.command_choice(&event, members, &[i], &mut set)? {
+                continue;
+            }
             if set.is_empty() {
                 // SRS 8.1: R(E) empty -> execute E.
                 return Ok(());
@@ -1276,6 +1418,12 @@ impl Bus<'_, '_, '_> {
                 queue.copies.push((index, *copied));
             }
             Action::Modify(m) => {
+                if let (Modification::SetDestination(to), GameEvent::ZoneChange { request, .. }) =
+                    (m, &*event)
+                    && *to != request.to
+                {
+                    member.declined_return = None;
+                }
                 if !modify(event, *m) {
                     member.event = None;
                 }
@@ -1592,6 +1740,57 @@ fn modify(event: &mut GameEvent, m: Modification) -> bool {
         _ => {}
     }
     true
+}
+
+/// CR 616.1. Turn boundaries are proposed before they exist. Share the
+/// replacement bus's chooser and validation with the scheduler so consuming a
+/// SKIP never executes the event that would have begun the skipped interval.
+pub(crate) fn choose_replacement(
+    choices: &mut ChoiceContext<'_>,
+    event: &GameEvent,
+    chooser: PlayerId,
+    effects: Vec<String>,
+) -> Result<usize, BusInterrupt> {
+    let count = effects.len();
+    if count == 1 {
+        return Ok(0);
+    }
+    let options = (0..effects.len())
+        .map(|i| ChoiceOption::Number(i64::try_from(i).unwrap_or(i64::MAX)))
+        .collect();
+    // CR 616.1
+    let request = PendingChoiceRequest {
+        request_id: choices.next_request_id(),
+        chooser,
+        choice_type: ChoiceType::ChooseReplacementEffect,
+        reason: ChoiceReason {
+            cr: "CR 616.1".to_owned(),
+            source: affected_object(event),
+        },
+        min: 1,
+        max: 1,
+        hidden: false,
+        reveal_to: Vec::new(),
+        default_on_timeout: ChoiceResponse::SelectReplacement { index: 0 },
+        options: ChoiceOptions::Enumerated(options),
+        payload: ChoicePayload::ChooseReplacementEffect {
+            event: BusEventKind::of(event).name().to_owned(),
+            effects,
+        },
+    };
+    match choices.ask(request)? {
+        ChoiceResponse::SelectReplacement { index } => usize::try_from(index)
+            .ok()
+            .and_then(|i| (i < count).then_some(i))
+            .ok_or_else(|| {
+                BusInterrupt::Error(BusError::Choice(ChoiceError::Procedure(format!(
+                    "replacement index {index} is out of range"
+                ))))
+            }),
+        other => Err(BusInterrupt::Error(BusError::Choice(
+            ChoiceError::Procedure(format!("unexpected answer {}", other.wire_name())),
+        ))),
+    }
 }
 
 #[cfg(test)]
@@ -2069,12 +2268,19 @@ mod evaluated_chooser_tests {
                 Status::Done { .. } => None,
             };
             if let Some(request) = &request {
-                session
-                    .submit(
-                        request.request_id,
-                        ChoiceResponse::SelectReplacement { index: 0 },
-                    )
-                    .unwrap();
+                if request.reason.cr == "CR 404.3" {
+                    assert_eq!(request.chooser, p(1));
+                    assert!(!request.hidden);
+                    assert!(matches!(request.payload, ChoicePayload::OrderCards { .. }));
+                    session.submit_default(request.request_id).unwrap();
+                } else {
+                    session
+                        .submit(
+                            request.request_id,
+                            ChoiceResponse::SelectReplacement { index: 0 },
+                        )
+                        .unwrap();
+                }
             }
             let hash = session.state_hash();
             let Status::Done { state, output } = session.status() else {
@@ -2192,7 +2398,9 @@ mod evaluated_chooser_tests {
             let calls = Cell::new(0);
             let run = drive_bus(&w, vec![plus_one(x), damage_player(1)], true, &calls);
             run.output.expect("bus failed");
-            assert_eq!(calls.get(), 1);
+            // The order answer replays the procedure: one refresh per run.
+            assert_eq!(run.request.unwrap().reason.cr, "CR 404.3");
+            assert_eq!(calls.get(), 2);
             assert_eq!(lki_of(&run.state, x), (Some(3), Some(3), one_counter()));
             assert_eq!(lki_of(&run.state, y), (Some(2), Some(2), BTreeMap::new()));
 

@@ -1,0 +1,59 @@
+{
+  "cardDefId": "test.digital_draft",
+  "dslVersion": "1.0",
+  "definitionHash": "032b5bf601def6a9cae29ed000de5257a12afa8f17ce5f18c36e04efca5f0cc6",
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "layout": "NORMAL",
+  "faces": [
+    {
+      "faceKind": "MAIN",
+      "name": "test.digital_draft",
+      "manaCost": "{0}",
+      "supertypes": [],
+      "cardTypes": [
+        "Sorcery"
+      ],
+      "subtypes": [],
+      "text": [],
+      "abilities": [
+        {
+          "kind": "SPELL",
+          "abilityId": "cast",
+          "effect": [
+            {
+              "op": "NATIVE_EFFECT",
+              "id": "native.digital",
+              "version": 1,
+              "params": {
+                "kind": "DRAFT",
+                "pool": [
+                  "test.leader_2_2"
+                ],
+                "spellbook": "map"
+              }
+            },
+            {
+              "op": "GAIN_LIFE",
+              "player": {
+                "ref": "CONTROLLER"
+              },
+              "amount": {
+                "LITERAL": 1
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "colorIdentity": 0,
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "digitalOnly": true
+}

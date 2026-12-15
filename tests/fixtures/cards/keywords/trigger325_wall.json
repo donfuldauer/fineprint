@@ -1,0 +1,37 @@
+{
+  "cardDefId": "test.trigger325_wall",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.trigger325_wall",
+      "cardTypes": [
+        "Creature"
+      ],
+      "subtypes": [],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "manaCost": "{1}",
+      "abilities": [],
+      "text": [],
+      "power": {
+        "LITERAL": 1
+      },
+      "toughness": {
+        "LITERAL": 5
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "3fef7d66f524736b5270c9eed79ea4893913ad7283cc5d50892a7420c5c8ca1c"
+}

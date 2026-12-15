@@ -15,7 +15,7 @@ use crate::api::{
     OmniscientGameState, PlayerAction, PriorityYieldConfig, RedactedGameStateView,
     RegistrationReport, StepResult, Viewer,
 };
-use crate::choice::PendingChoiceRequest;
+use crate::choice::{ChoiceResponse, PendingChoiceRequest};
 use crate::format::{DeckSubmission, DeckValidationResult, FormatConfig};
 
 /// The recording of one match.
@@ -37,7 +37,7 @@ struct Recording {
 ///
 /// - for `create_match` that succeeds: the configuration, the seed and the omniscient state
 ///   hash right after creation;
-/// - for `submit_action`, `concede` and `submit_timeout` that succeed: the matching
+/// - for `propose_shortcut`, `submit_action`, `concede` and `submit_timeout` that succeed: the matching
 ///   [`ReplayAction`] and the state hash after it (a call that fails records nothing);
 /// - for `register_card_definitions` / `register_card_database`: the `definitionHash` of every
 ///   accepted definition.
@@ -51,6 +51,8 @@ pub struct ReplayRecorder<E: IRulesEngine> {
     /// `cardDefId -> definitionHash` of every definition registered through the recorder.
     definitions: BTreeMap<String, String>,
     recordings: BTreeMap<MatchSessionId, Recording>,
+    /// The inner engine journals sessions it loaded transactionally.
+    loaded: std::collections::BTreeSet<MatchSessionId>,
 }
 
 impl<E: IRulesEngine> ReplayRecorder<E> {
@@ -61,6 +63,7 @@ impl<E: IRulesEngine> ReplayRecorder<E> {
             inner: engine,
             definitions: BTreeMap::new(),
             recordings: BTreeMap::new(),
+            loaded: Default::default(),
         }
     }
 
@@ -99,6 +102,9 @@ impl<E: IRulesEngine> ReplayRecorder<E> {
     /// read failed during the recording or now; [`ReplayError::Malformed`] when the format
     /// cannot be hashed.
     pub fn export_replay_log(&self, session: MatchSessionId) -> Result<ReplayLog, ReplayError> {
+        if self.loaded.contains(&session) {
+            return self.inner.export_replay_log(session);
+        }
         let rec = self
             .recordings
             .get(&session)
@@ -107,8 +113,7 @@ impl<E: IRulesEngine> ReplayRecorder<E> {
             return Err(ReplayError::Api(e.clone()));
         }
         let info = self.inner.engine_info();
-        // SRS 13.5: every card definition instantiated in the match: today the main decks
-        // (sideboards are not instantiated; no conjured cards or tokens exist yet).
+        // Retain the wrapper registration contract, then include dynamically created cards.
         let mut definition_hashes = BTreeMap::new();
         for entry in rec.config.decks.iter().flat_map(|d| &d.main) {
             let hash = self
@@ -117,11 +122,12 @@ impl<E: IRulesEngine> ReplayRecorder<E> {
                 .ok_or_else(|| ReplayError::MissingDefinition(entry.card_def_id.clone()))?;
             definition_hashes.insert(entry.card_def_id.clone(), hash.clone());
         }
-        let sandboxed = self
-            .inner
-            .get_omniscient_state(session)
-            .map_err(ReplayError::Api)?
-            .sandboxed;
+        let native = self.inner.export_replay_log(session)?;
+        let native_records = native.native_records;
+        let match_hashes_v1 = native.match_hashes_v1;
+        let sandbox_latch_at = native.sandbox_latch_at;
+        let sandboxed = native.header.sandboxed;
+        definition_hashes.extend(native.header.definition_hashes);
         Ok(ReplayLog {
             header: ReplayHeader {
                 engine_version: info.engine_version,
@@ -138,6 +144,9 @@ impl<E: IRulesEngine> ReplayRecorder<E> {
             starting_player: rec.config.starting_player,
             actions: rec.actions.clone(),
             state_hashes: rec.state_hashes.clone(),
+            native_records,
+            match_hashes_v1,
+            sandbox_latch_at,
         })
     }
 
@@ -146,16 +155,15 @@ impl<E: IRulesEngine> ReplayRecorder<E> {
     /// For each accepted id not known yet, the hash is the one of the first submitted
     /// definition of that id the engine could have accepted (a supported DSL version and a
     /// verifying hash), which is the one the engine keeps.
-    fn remember(&mut self, submitted: &[(String, String, bool)], report: &RegistrationReport) {
+    fn remember(
+        &mut self,
+        submitted: &BTreeMap<String, (String, bool)>,
+        report: &RegistrationReport,
+    ) {
         for id in &report.accepted {
-            if self.definitions.contains_key(id) {
-                continue;
-            }
-            let found = submitted
-                .iter()
-                .find(|(sid, _, plausible)| sid == id && *plausible)
-                .or_else(|| submitted.iter().find(|(sid, _, _)| sid == id));
-            if let Some((_, hash, _)) = found {
+            if !self.definitions.contains_key(id)
+                && let Some((hash, _)) = submitted.get(id)
+            {
                 self.definitions.insert(id.clone(), hash.clone());
             }
         }
@@ -179,23 +187,64 @@ impl<E: IRulesEngine> ReplayRecorder<E> {
     }
 }
 
-/// `(cardDefId, definitionHash, could be accepted)` of each submitted definition.
-fn submitted(defs: &[CardDefinitionDSL]) -> Vec<(String, String, bool)> {
-    defs.iter()
-        .map(|d| {
-            let plausible = check_dsl_version(&d.dsl_version).is_ok() && d.verify_hash().is_ok();
-            (d.card_def_id.clone(), d.definition_hash.clone(), plausible)
-        })
-        .collect()
+/// Index the first plausible definition per id, falling back to the first
+/// submitted value if none could be verified.
+fn submitted(defs: &[CardDefinitionDSL]) -> BTreeMap<String, (String, bool)> {
+    let mut index = BTreeMap::new();
+    for d in defs {
+        let slot = index
+            .entry(d.card_def_id.clone())
+            .or_insert_with(|| (d.definition_hash.clone(), false));
+        if !slot.1 && check_dsl_version(&d.dsl_version).is_ok() && d.verify_hash().is_ok() {
+            *slot = (d.definition_hash.clone(), true);
+        }
+    }
+    index
 }
 
 impl<E: IRulesEngine> IRulesEngine for ReplayRecorder<E> {
+    fn replay_checkpoint(&self, session: MatchSessionId) -> Result<Option<String>, ApiError> {
+        self.inner.replay_checkpoint(session)
+    }
+
+    fn load_replay_log(
+        &mut self,
+        log: &ReplayLog,
+        database: &[CardDefinitionDSL],
+        up_to_action_index: Option<usize>,
+    ) -> Result<super::ReplayLoadResult, ReplayError> {
+        let result = self
+            .inner
+            .load_replay_log(log, database, up_to_action_index)?;
+        if let Some(id) = result.session {
+            self.loaded.insert(id);
+            for def in database {
+                self.definitions
+                    .entry(def.card_def_id.clone())
+                    .or_insert_with(|| def.definition_hash.clone());
+            }
+        }
+        Ok(result)
+    }
+
+    fn fork_match(
+        &mut self,
+        session: MatchSessionId,
+        opts: crate::api::ForkOptions,
+    ) -> Result<MatchSessionId, ApiError> {
+        self.inner.fork_match(session, opts)
+    }
+
+    fn export_replay_log(&self, session: MatchSessionId) -> Result<ReplayLog, ReplayError> {
+        ReplayRecorder::export_replay_log(self, session)
+    }
+
     fn engine_info(&self) -> EngineInfo {
         self.inner.engine_info()
     }
 
     fn register_card_database(&mut self, db: CardDatabaseArtifact) -> RegistrationReport {
-        let seen = submitted(&db.cards);
+        let seen = submitted(db.cards());
         let report = self.inner.register_card_database(db);
         self.remember(&seen, &report);
         report
@@ -232,6 +281,19 @@ impl<E: IRulesEngine> IRulesEngine for ReplayRecorder<E> {
         Ok(id)
     }
 
+    fn propose_shortcut(
+        &mut self,
+        session: MatchSessionId,
+        player: PlayerId,
+        sequence: Vec<(PlayerId, ChoiceResponse)>,
+    ) -> Result<StepResult, ApiError> {
+        let result = self
+            .inner
+            .propose_shortcut(session, player, sequence.clone())?;
+        self.record(session, ReplayAction::ProposeShortcut { player, sequence });
+        Ok(result)
+    }
+
     fn submit_action(
         &mut self,
         session: MatchSessionId,
@@ -249,6 +311,18 @@ impl<E: IRulesEngine> IRulesEngine for ReplayRecorder<E> {
         };
         let result = self.inner.submit_action(session, player, action)?;
         self.record(session, recorded);
+        Ok(result)
+    }
+
+    fn execute_sandbox_command(
+        &mut self,
+        session: MatchSessionId,
+        request: &crate::sandbox::SandboxRequest,
+    ) -> Result<StepResult, ApiError> {
+        let json =
+            serde_json::to_string(request).map_err(|e| ApiError::IllegalResponse(e.to_string()))?;
+        let result = self.inner.execute_sandbox_command(session, request)?;
+        self.record(session, ReplayAction::Sandbox { request: json });
         Ok(result)
     }
 
@@ -305,6 +379,14 @@ impl<E: IRulesEngine> IRulesEngine for ReplayRecorder<E> {
         self.inner.get_omniscient_state(session)
     }
 
+    fn get_domain_events(
+        &self,
+        session: MatchSessionId,
+        viewer: Viewer,
+    ) -> Result<Vec<crate::view::EngineDomainEvent>, ApiError> {
+        self.inner.get_domain_events(session, viewer)
+    }
+
     fn get_player_view(
         &self,
         session: MatchSessionId,
@@ -312,4 +394,46 @@ impl<E: IRulesEngine> IRulesEngine for ReplayRecorder<E> {
     ) -> Result<RedactedGameStateView, ApiError> {
         self.inner.get_player_view(session, viewer)
     }
+}
+
+impl ReplayRecorder<crate::api::RulesEngine> {
+    /// Apply overrides before creating matches, keeping replay header hashes in sync.
+    /// Rejecting updates after recording starts avoids changing the pinned database.
+    pub fn register_card_overrides(
+        &mut self,
+        changes: Vec<crate::support::CardOverride>,
+    ) -> Result<RegistrationReport, ReplayError> {
+        if !self.recordings.is_empty() {
+            return Err(ReplayError::Malformed(
+                "register overrides before starting a match".into(),
+            ));
+        }
+        let report = self.inner.register_card_overrides(changes);
+        for id in &report.accepted {
+            if let Some(def) = self.inner.card_definition(id) {
+                self.definitions
+                    .insert(id.clone(), def.definition_hash.clone());
+            }
+        }
+        Ok(report)
+    }
+}
+
+impl ReplayRecorder<crate::api::RulesEngine> {
+    /// Forward a host-supplied versioned ban list to deck validation.
+    pub fn register_ban_list(&mut self, list: crate::format::BanList) {
+        self.inner.register_ban_list(list);
+    }
+}
+
+// REQ-API-005. Model an inner session with a readable state but no journal.
+#[test]
+fn req_api_005_export_needs_inner_journal() {
+    let (mut e, id, _) = super::test_support::recorded(1, 13);
+    let bytes = e.serialize_state(id).unwrap();
+    let restored = e.deserialize_state(&bytes).unwrap();
+    let recording = e.recordings.remove(&id).unwrap();
+    e.recordings.insert(restored, recording);
+    assert!(e.get_omniscient_state(restored).is_ok());
+    assert_eq!(e.export_replay_log(restored), Err(ReplayError::NotRecorded));
 }

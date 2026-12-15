@@ -141,6 +141,7 @@ pub fn slot(n: u32, min: u32, max: u32) -> TargetSlotAST {
 /// A mode with id `id` and its own target slots (none if empty).
 pub fn mode(id: &str, targets: Vec<TargetSlotAST>) -> ModeAST {
     ModeAST {
+        cost: None,
         id: id.to_string(),
         targets: if targets.is_empty() {
             None
@@ -188,6 +189,8 @@ pub fn wt(
 /// A part-1 event trigger with no targets, modes or option.
 pub fn pt(source: u64, controller: PlayerId, id: &str) -> PendingTrigger {
     PendingTrigger {
+        snapshot: None,
+        occurrences: Vec::new(),
         origin: TriggerOrigin::Event,
         controller,
         source: Some(oid(source)),

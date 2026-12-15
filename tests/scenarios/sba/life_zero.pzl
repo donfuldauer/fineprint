@@ -1,0 +1,61 @@
+{
+  "pzlVersion": 1,
+  "title": "Zero life loses before priority",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-SBA-001"
+  ],
+  "cr": [
+    "704.5a"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {}
+  },
+  "prngSeed": 117,
+  "players": [
+    {
+      "id": "p1",
+      "life": 0
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [],
+  "stack": [],
+  "turn": {
+    "number": 1,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [],
+  "assertions": [
+    {
+      "kind": "events",
+      "events": [
+        {
+          "type": "PLAYER_LOST",
+          "fields": {
+            "player": "p1"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "result",
+      "status": "WON",
+      "winners": [
+        "p2"
+      ],
+      "losers": [
+        "p1"
+      ]
+    }
+  ]
+}

@@ -15,16 +15,15 @@
 //!
 //! The host holds no replacement-effect registry, so `bypass_replacements` has nothing to bypass
 //! here; injected nodes are validated against the DSL schema and stored in order
-//! ([`StateSandboxHost::injected`]) for the facade follow-up to register. `SetTransformed`,
-//! `Meld` and `Merge` have no representation in these components and are
-//! [`SandboxError::Unsupported`].
+//! ([`StateSandboxHost::injected`]) for registration by the match host.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
+use crate::format::{CardPolicy, PolicyAction};
 use fineprint_base::ids::{CardId, IdGenerator, ObjectId, PlayerId};
 use fineprint_dsl::ability::{ReplacementAbilityAST, StaticEffect, TriggeredAbilityAST};
-use fineprint_dsl::card::{ColorBitmask, TextTokenStream};
+use fineprint_dsl::card::{ColorBitmask, SupportStatus, TextTokenStream};
 use serde::Deserialize;
 
 use super::{
@@ -120,6 +119,7 @@ pub struct InjectedNode {
 pub struct SandboxHostSnapshot {
     components: SandboxComponents,
     card_defs: BTreeMap<CardId, String>,
+    warnings: BTreeMap<CardId, SupportStatus>,
     injected: Vec<InjectedNode>,
     trigger_visible: Vec<u64>,
 }
@@ -145,6 +145,7 @@ pub type SandboxHook = Box<dyn FnMut(&mut StateSandboxHost) -> Result<(), Sandbo
 pub struct StateSandboxHost {
     state: SandboxHostSnapshot,
     definitions: BTreeMap<String, Characteristics>,
+    policy: Option<(CardPolicy, BTreeMap<String, SupportStatus>)>,
     hook: Option<SandboxHook>,
     after_runs: u64,
 }
@@ -222,10 +223,12 @@ impl StateSandboxHost {
             state: SandboxHostSnapshot {
                 components,
                 card_defs: BTreeMap::new(),
+                warnings: BTreeMap::new(),
                 injected: Vec::new(),
                 trigger_visible: Vec::new(),
             },
             definitions: BTreeMap::new(),
+            policy: None,
             hook: None,
             after_runs: 0,
         }
@@ -241,6 +244,76 @@ impl StateSandboxHost {
     ) -> StateSandboxHost {
         self.definitions.insert(card_def_id.into(), characteristics);
         self
+    }
+
+    /// Bind this sandbox to a snapshot of the engine's registered definitions and
+    /// support policy. Unsupported and partial cards require explicit Warn policy;
+    /// their warning badges follow the physical cards through zone changes and rewinds.
+    #[must_use]
+    pub fn with_card_policy(self, engine: &crate::api::RulesEngine, policy: CardPolicy) -> Self {
+        self.with_cards(engine.cards.values(), policy)
+    }
+
+    pub(crate) fn with_cards<'a>(
+        mut self,
+        cards: impl IntoIterator<Item = &'a fineprint_dsl::card::CardDefinitionDSL>,
+        policy: CardPolicy,
+    ) -> Self {
+        self.definitions.clear();
+        let mut statuses = BTreeMap::new();
+        for def in cards {
+            let id = &def.card_def_id;
+            if def.digital_only && !policy.allow_digital_only {
+                continue;
+            }
+            let chars = fineprint_dsl::vocab::RulesVocabulary::bundled()
+                .ok()
+                .and_then(|v| {
+                    crate::layouts::base_characteristics(
+                        def,
+                        &crate::layouts::LayoutQuery::new(ZoneKind::Hand),
+                        v,
+                    )
+                    .ok()
+                });
+            let Some(chars) = chars.or_else(|| {
+                (def.support_status == SupportStatus::Unsupported).then(blank_characteristics)
+            }) else {
+                continue;
+            };
+            self.definitions.insert(id.clone(), chars);
+            statuses.insert(id.clone(), def.support_status);
+        }
+        self.policy = Some((policy, statuses));
+        self
+    }
+
+    /// Forced warning badges for incomplete spawned cards, by physical card.
+    #[must_use]
+    pub fn support_warnings(&self) -> &BTreeMap<CardId, SupportStatus> {
+        &self.state.warnings
+    }
+
+    fn spawn_warning(&self, id: &str) -> Result<Option<SupportStatus>, SandboxError> {
+        let Some((policy, statuses)) = &self.policy else {
+            return Ok(None);
+        };
+        let status = *statuses
+            .get(id)
+            .ok_or_else(|| rejected("unknown card support"))?;
+        let action = match status {
+            SupportStatus::Verified => return Ok(None),
+            SupportStatus::AutoParsed if policy.min_support_status != SupportStatus::Verified => {
+                return Ok(None);
+            }
+            SupportStatus::AutoParsed => PolicyAction::Reject,
+            SupportStatus::Partial => policy.on_partial,
+            SupportStatus::Unsupported => policy.on_unsupported,
+        };
+        if action == PolicyAction::Reject {
+            return Err(rejected(format!("card policy rejects {status:?}")));
+        }
+        Ok(Some(status))
     }
 
     /// Replaces the settle hook that [`SandboxHost::run_sba_and_triggers`] runs after counting
@@ -395,6 +468,9 @@ impl StateSandboxHost {
                     return Err(rejected(format!("unknown permanent {}", object.get())));
                 }
                 for m in mutations {
+                    if self.state.components.permanents.get(*object).is_none() {
+                        return Err(rejected("permanent consumed by an earlier mutation"));
+                    }
                     self.mutate_permanent(*object, m)?;
                 }
                 Ok(SandboxApplied::default())
@@ -452,6 +528,7 @@ impl StateSandboxHost {
         if !self.definitions.contains_key(card_def_id) {
             return Err(rejected(format!("unknown card definition {card_def_id:?}")));
         }
+        let warning = self.spawn_warning(card_def_id)?;
         self.require_player(owner)?;
         self.require_player(controller)?;
         if zone.owner().is_some_and(|p| p != owner) {
@@ -490,6 +567,9 @@ impl StateSandboxHost {
                     .map_err(rejected)?;
             }
             _ => {}
+        }
+        if let Some(status) = warning {
+            self.state.warnings.insert(card, status);
         }
         self.state.card_defs.insert(card, card_def_id.to_owned());
         Ok(id)
@@ -652,15 +732,15 @@ impl StateSandboxHost {
                     .set_controller(id, *player, turn)
                     .map_err(rejected)
             }
-            PermanentMutation::SetTransformed(_) => Err(SandboxError::Unsupported(
-                "SetTransformed: the components hold no transformed/converted state".to_owned(),
-            )),
-            PermanentMutation::Meld { .. } => Err(SandboxError::Unsupported(
-                "Meld: the components hold no melded permanents".to_owned(),
-            )),
-            PermanentMutation::Merge { .. } => Err(SandboxError::Unsupported(
-                "Merge: the components hold no merged permanents".to_owned(),
-            )),
+            PermanentMutation::SetTransformed(back) => {
+                self.permanents_mut()
+                    .get_mut(id)
+                    .map_err(rejected)?
+                    .transformed = *back;
+                Ok(())
+            }
+            PermanentMutation::Meld { partner } => self.combine(id, *partner, true, true),
+            PermanentMutation::Merge { onto, under } => self.combine(*onto, id, *under, false),
             PermanentMutation::SetMemoryChoice { key, value } => {
                 check_key(key)?;
                 self.state
@@ -678,8 +758,9 @@ impl StateSandboxHost {
     }
 
     /// Sets the damage marked on `id`. More damage is marked with one non-combat, sourceless
-    /// damage event; less clears every permanent's damage and re-marks the others' (the event
-    /// state has no public setter for one object's damage).
+    /// damage event. A decrease edits only the target marker.
+    /// Keep the same batch log for sandbox replay. A raw edit also permits a mark on
+    /// a noncreature, even though ordinary damage events only mark creatures.
     fn set_damage(&mut self, id: ObjectId, amount: i64) -> Result<(), SandboxError> {
         if amount < 0 {
             return Err(rejected("damage must not be negative"));
@@ -696,24 +777,21 @@ impl StateSandboxHost {
             return Ok(());
         }
         if amount > held {
-            return self
-                .run_events(vec![mark(id, amount - held)], false)
-                .map(|_| ());
+            self.run_events(vec![mark(id, amount - held)], false)?;
+            self.state
+                .components
+                .events
+                .markers_mut()
+                .set_damage(id, amount);
+            return Ok(());
         }
-        let c = &mut self.state.components;
-        let mut events = Vec::new();
-        for other in c.permanents.ids() {
-            let d = if other == id {
-                amount
-            } else {
-                c.events.markers().damage(other)
-            };
-            if d > 0 {
-                events.push(mark(other, d));
-            }
+        let markers = self.state.components.events.markers_mut();
+        if amount == 0 {
+            markers.heal(id);
+        } else {
+            markers.set_damage(id, amount);
         }
-        c.events.markers_mut().clear_all_damage();
-        self.run_events(events, false).map(|_| ())
+        Ok(())
     }
 
     fn jump(
@@ -740,6 +818,57 @@ impl StateSandboxHost {
         if clear_combat {
             c.permanents.clear_all_combat();
         }
+        Ok(())
+    }
+
+    fn combine(
+        &mut self,
+        host: ObjectId,
+        part: ObjectId,
+        under: bool,
+        meld: bool,
+    ) -> Result<(), SandboxError> {
+        let c = &mut self.state.components;
+        let cards = |id| {
+            let p = c
+                .permanents
+                .get(id)
+                .ok_or_else(|| rejected("missing component permanent"))?;
+            let obj = c
+                .zones
+                .object(id)
+                .ok_or_else(|| rejected("missing component card"))?;
+            if p.melded || (meld && !p.components.is_empty()) {
+                return Err(rejected("invalid composite"));
+            }
+            let ids = if p.components.is_empty() {
+                vec![obj.card]
+            } else {
+                p.components.clone()
+            };
+            let mut hidden = p.hidden_parts.clone();
+            if p.components.is_empty() && p.status().face_down {
+                hidden.insert(obj.card);
+            }
+            Ok((obj.owner, ids, hidden))
+        };
+        let (owner, mut first, mut hidden) = cards(host)?;
+        let (other, mut second, extra) = cards(part)?;
+        hidden.extend(extra);
+        if host == part || owner != other {
+            return Err(rejected("components must be distinct and share an owner"));
+        }
+        if !under {
+            std::mem::swap(&mut first, &mut second)
+        }
+        first.extend(second);
+        c.permanents.leave(part).map_err(rejected)?;
+        c.zones.fold_component(part).map_err(rejected)?;
+        let p = c.permanents.get_mut(host).map_err(rejected)?;
+        p.melded = meld;
+        p.components = first;
+        p.hidden_parts = hidden;
+        p.sync_top_face();
         Ok(())
     }
 

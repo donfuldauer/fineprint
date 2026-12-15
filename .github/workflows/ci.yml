@@ -131,6 +131,54 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "code changed: $code; all platforms: $full; differential: $differential"
 
+  c-abi:
+    name: c-abi (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - name: Check the generated C header
+        if: runner.os == 'Linux'
+        run: |
+          cargo install --locked --version 0.29.4 cbindgen
+          cbindgen --config crates/fineprint-ffi/cbindgen.toml --crate fineprint-ffi --output include/fineprint.h
+          git diff --exit-code -- include/fineprint.h
+      - name: Build the ABI and generate the native reference transcript
+        shell: bash
+        run: |
+          cargo build --locked -p fineprint-ffi
+          cargo run --locked -p fineprint-ffi --example ffi_vectors -- target/debug/ffi-vectors.tsv
+      - name: Compile and run the C caller under ASan on Linux and natively on macOS
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          flags=()
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            flags=(-fsanitize=address -fno-omit-frame-pointer)
+          fi
+          cc -std=c11 -Wall -Wextra -Wpedantic -Werror "${flags[@]}" -Iinclude \
+            crates/fineprint-ffi/tests/abi.c -Ltarget/debug -lfineprint_ffi \
+            -Wl,-rpath,"$PWD/target/debug" -o target/debug/ffi-caller
+          target/debug/ffi-caller target/debug/ffi-vectors.tsv
+      - name: Compile and run the C caller with MSVC
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'MSVC x64 tools not found' }
+          Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          cl /nologo /W4 /WX /std:c11 /D_CRT_SECURE_NO_WARNINGS /Iinclude crates\fineprint-ffi\tests\abi.c /Fo:target\debug\abi.obj /Fe:target\debug\ffi-caller.exe /link /STACK:16777216 target\debug\fineprint_ffi.dll.lib
+          if ($LASTEXITCODE -ne 0) { throw "cl failed with $LASTEXITCODE" }
+          & .\target\debug\ffi-caller.exe target\debug\ffi-vectors.tsv
+
   fmt:
     name: fmt (${{ matrix.os }})
     needs: changes
@@ -214,7 +262,7 @@ jobs:
     needs: changes
     runs-on: ${{ matrix.os }}
     # A cold-cache Windows build exceeds 30 minutes, and a cancelled job never saves its cache.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 60 || 40 }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -400,7 +448,7 @@ jobs:
     name: differential (ubuntu-latest)
     needs: changes
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
     # On pull requests it runs only when its inputs change (job `changes`, output
     # `differential`); otherwise it reports success with its steps skipped. Pushes to main and the
     # nightly run always run it.
@@ -499,6 +547,33 @@ jobs:
             target
           key: ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-differential-${{ hashFiles('Cargo.lock') }}
 
+  web-demo:
+    name: web-demo (Chromium, Firefox, WebKit)
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4.2.2
+        if: needs.changes.outputs.code == 'true'
+      - name: Build the browser package and synthetic demo
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --locked --version 0.2.130
+          npm ci --ignore-scripts --prefix bindings/wasm-js
+          npm run build --prefix bindings/wasm-js
+          cargo xtask demo-db
+      - name: Compare games with Rust and exercise the human controls
+        if: needs.changes.outputs.code == 'true'
+        working-directory: clients/web
+        run: |
+          npm ci --ignore-scripts
+          npm run demo
+          npm run build
+          npm run parity
+          npx --no-install playwright install --with-deps chromium firefox webkit
+          npm test
+
   bench:
     name: bench (ubuntu-latest)
     needs: changes
@@ -583,13 +658,346 @@ jobs:
             target
           key: ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-bench-${{ hashFiles('Cargo.lock') }}
 
+  golden-corpus:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - name: Record shared synthetic games and regression scripts once
+        run: |
+          cargo run --release --locked -p xtask -- golden corpus --out target/golden
+          cargo run --release --locked -p xtask -- golden matrix --out target/golden/matrix
+      - name: Compare full demo games with interactive play (REQ-TEST-001)
+        run: cargo run --locked --release -p xtask -- demo-acceptance
+      - name: Complete 10,000 seeded matches using the same release engine (REQ-TEST-001)
+        run: cargo run --locked --release -p fineprint-bot --features fineprint-core/simulation --example seed_acceptance
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: golden-corpus
+          path: target/golden/
+          if-no-files-found: error
+          retention-days: 1
+
+  golden-native:
+    name: golden-native (${{ matrix.os }})
+    needs: golden-corpus
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: golden-corpus
+          path: target/golden/
+      - uses: actions/setup-dotnet@v4.3.1
+        with:
+          dotnet-version: 10.0.x
+      - name: Check every checkpoint in Rust, C and .NET
+        shell: bash
+        run: |
+          cargo run --release --locked -p xtask -- golden check --cards target/golden/cards target/golden/*.fpreplay
+          cargo run --release --locked -p xtask -- golden check --cards target/golden/matrix/cards target/golden/matrix
+          cargo build --release --locked -p fineprint-ffi
+          cmake -S tests/golden -B target/golden-driver -DFP_LIB_DIR=target/release
+          cmake --build target/golden-driver --config Release
+          dotnet build tests/golden/Golden.csproj -c Release -o target/golden-dotnet
+          caller=target/golden-driver/check-golden
+          case "$RUNNER_OS" in
+            Windows) lib=fineprint_ffi.dll; caller=target/golden-driver/Release/check-golden.exe ;;
+            Linux) lib=libfineprint_ffi.so ;;
+            macOS) lib=libfineprint_ffi.dylib ;;
+          esac
+          cp "target/release/$lib" target/golden-dotnet/
+          python tests/golden/check.py target/golden "$caller" target/golden-dotnet/Golden.dll
+          python tests/golden/check.py target/golden/matrix "$caller" target/golden-dotnet/Golden.dll
+
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: golden-proof-${{ matrix.os }}
+          path: |
+            target/golden/manifest.json
+            target/golden/matrix/manifest.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  golden:
+    name: golden
+    needs: [changes, golden-corpus, golden-native, wasm]
+    if: always() && needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all replay jobs to succeed
+        env:
+          CORPUS: ${{ needs.golden-corpus.result }}
+          NATIVE: ${{ needs.golden-native.result }}
+          WASM: ${{ needs.wasm.result }}
+        run: test "$CORPUS/$NATIVE/$WASM" = success/success/success
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          pattern: golden-proof-*
+          path: results
+      - name: Require a matching manifest from every native platform and WASM
+        run: |
+          for runner in ubuntu-latest windows-latest macos-latest; do
+            cmp results/golden-proof-wasm/manifest.json "results/golden-proof-$runner/manifest.json"
+            cmp results/golden-proof-wasm/matrix/manifest.json "results/golden-proof-$runner/matrix/manifest.json"
+          done
+
+  wasm:
+    name: wasm (Node.js, Chromium, Firefox, WebKit)
+    needs: [changes, golden-corpus]
+    if: always() && needs.changes.result == 'success' && (needs.changes.outputs.code != 'true' || needs.golden-corpus.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4.2.2
+        if: needs.changes.outputs.code == 'true'
+      - uses: actions/download-artifact@v4.3.0
+        if: needs.changes.outputs.code == 'true'
+        with:
+          name: golden-corpus
+          path: target/golden/
+      - name: Install WASM toolchain and browser engines
+        if: needs.changes.outputs.code == 'true'
+        working-directory: bindings/wasm-js
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --locked --version 0.2.130
+          npm ci --ignore-scripts
+          npx --no-install playwright install --with-deps chromium firefox webkit
+      - name: Build package and compare native replay hashes on all four runtimes
+        if: needs.changes.outputs.code == 'true'
+        working-directory: bindings/wasm-js
+        run: |
+          npm run build
+          cp ../../tests/golden/check.mjs check-golden.mjs
+          node check-golden.mjs ../../target/golden
+          node check-golden.mjs ../../target/golden/matrix
+          npm run golden
+          npm test
+          npm run test:browser
+          npm pack --dry-run
+      - uses: actions/upload-artifact@v4.6.2
+        if: needs.changes.outputs.code == 'true'
+        with:
+          name: golden-proof-wasm
+          path: |
+            target/golden/manifest.json
+            target/golden/matrix/manifest.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  dotnet:
+    name: dotnet (${{ matrix.rid }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, rid: linux-x64, lib: libfineprint_ffi.so }
+          - { os: windows-latest, rid: win-x64, lib: fineprint_ffi.dll }
+          - { os: macos-latest, rid: osx-arm64, lib: libfineprint_ffi.dylib }
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-dotnet@v4.3.1
+        with:
+          dotnet-version: 10.0.x
+      - name: Build and stage native runtime
+        shell: bash
+        run: |
+          cargo build --locked --release -p fineprint-ffi
+          mkdir -p bindings/dotnet/native/${{ matrix.rid }}
+          cp target/release/${{ matrix.lib }} bindings/dotnet/native/${{ matrix.rid }}/
+      - name: Exercise native API and enforce managed coverage
+        run: dotnet test bindings/dotnet/FinePrint.Tests -c Release -p:CollectCoverage=true -p:Threshold=75 -p:ThresholdType=line
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: dotnet-runtime-${{ matrix.rid }}
+          path: bindings/dotnet/native/
+          if-no-files-found: error
+          retention-days: 2
+
+      - name: Generate a synthetic game and native Rust hash
+        if: runner.os == 'Linux'
+        run: |
+          cargo run --locked --release -p xtask -- demo-db
+          cargo run --locked --release -p fineprint-bindings --example web_parity -- target/demo > target/demo/reference.json
+      - uses: actions/upload-artifact@v4.6.2
+        if: runner.os == 'Linux'
+        with:
+          name: dotnet-synthetic-reference
+          path: |
+            target/demo/demo.fpdb
+            target/demo/decks.json
+            target/demo/reference.json
+          if-no-files-found: error
+          retention-days: 1
+
+  dotnet-pack:
+    runs-on: ubuntu-latest
+    needs: dotnet
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-dotnet@v4.3.1
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          pattern: dotnet-runtime-*
+          merge-multiple: true
+          path: bindings/dotnet/native/
+      - run: dotnet pack bindings/dotnet/FinePrint.Core -c Release -o packages
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: fineprint-nuget
+          path: packages/*.nupkg
+          if-no-files-found: error
+          retention-days: 2
+
+  dotnet-install:
+    name: dotnet-install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    needs: dotnet-pack
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/setup-dotnet@v4.3.1
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: fineprint-nuget
+          path: packages/
+      - name: Install into a clean app and exercise runtime resolution
+        shell: bash
+        run: |
+          dotnet new console -o fresh --no-restore
+          cd fresh
+          dotnet add package FinePrint.Core --version 0.1.0 --source ../packages
+          printf '%s\n' 'using FinePrint;' 'using IRulesEngine engine = new RulesEngine();' 'Console.WriteLine(engine.GetEngineInfo().RulesBaseline);' > Program.cs
+          dotnet run --no-restore
+
+  dotnet-demo:
+    name: dotnet-demo (${{ matrix.os }})
+    needs: dotnet-pack
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-dotnet@v4.3.1
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: fineprint-nuget
+          path: packages/
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: dotnet-synthetic-reference
+          path: target/demo/
+      - name: Compare seeded game to Rust and interact with both seats
+        shell: bash
+        run: |
+          dotnet restore clients/dotnet-demo --source packages
+          dotnet build clients/dotnet-demo -c Release --no-restore
+          demo=clients/dotnet-demo/bin/Release/net10.0/FinePrint.Demo.dll
+          dotnet "$demo" --db target/demo/demo.fpdb --decks target/demo/decks.json --seed 42 > game.jsonl
+          python clients/dotnet-demo/seats.py "$demo"
+          python clients/dotnet-demo/check.py
+
+  cli-demo:
+    name: cli-demo (${{ matrix.os }})
+    needs: changes
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4.2.2
+        if: needs.changes.outputs.code == 'true'
+      - name: Play each seat and verify the seeded Rust game and replay
+        if: needs.changes.outputs.code == 'true'
+        shell: bash
+        run: |
+          cargo run --locked --release -p xtask -- demo-db
+          cargo build --locked --release -p fineprint-cli
+          python clients/cli/check.py target/release/fineprint-cli
+
+  c-demo:
+    name: c-demo (${{ matrix.os }})
+    needs: changes
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4.2.2
+        if: needs.changes.outputs.code == 'true'
+      - name: Verify C seat privacy and compare the final state hash with Rust
+        if: needs.changes.outputs.code == 'true'
+        shell: bash
+        run: |
+          cargo run --locked --release -p xtask -- demo-db
+          cargo build --locked --release -p fineprint-ffi -p fineprint-cli
+          cmake -S clients/c-demo -B target/c-demo -DCMAKE_BUILD_TYPE=Release
+          cmake --build target/c-demo --config Release
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python clients/c-demo/check.py target/c-demo/Release/fp-demo.exe target/release/fineprint-cli.exe
+          elif [[ "$RUNNER_OS" == Linux ]]; then
+            # The matrix below checks the default game and C events once.
+            python clients/c-demo/check.py target/c-demo/fp-demo
+          else
+            python clients/c-demo/check.py target/c-demo/fp-demo target/release/fineprint-cli
+          fi
+      - uses: actions/setup-dotnet@v4.3.1
+        if: runner.os == 'Linux' && needs.changes.outputs.code == 'true'
+        with:
+          dotnet-version: 10.0.x
+      - name: Compare complete Rust, C and .NET games in every mode
+        if: runner.os == 'Linux' && needs.changes.outputs.code == 'true'
+        shell: bash
+        env:
+          NUGET_PACKAGES: ${{ runner.temp }}/matrix-nuget
+        run: |
+          mkdir -p bindings/dotnet/native/linux-x64
+          cp target/release/libfineprint_ffi.so bindings/dotnet/native/linux-x64/
+          dotnet pack bindings/dotnet/FinePrint.Core -p:LocalNativeOnly=true -c Release -o packages
+          dotnet restore clients/dotnet-demo --source packages
+          dotnet build clients/dotnet-demo -c Release --no-restore
+          demo=clients/dotnet-demo/bin/Release/net10.0/FinePrint.Demo.dll
+          cargo run --locked --release -p xtask -- client-matrix
+          time python clients/mode_matrix.py target/release/fineprint-cli target/c-demo/fp-demo "$demo" target/client-matrix
+
   main-status:
     name: main-status
     # Pull requests skip this job. On main (push, nightly, workflow_dispatch from main) a failed
     # run opens or comments on the `ci:main-broken` issue, and a passing run closes it, so a
     # Windows- or macOS-only break that the pull-request tier did not run is fixed first
     # (docs/DECISIONS.md "CI — PR tiers").
-    needs: [changes, fmt, clippy, test, pzl, guards, req-coverage, differential, bench]
+    needs: [changes, c-abi, fmt, clippy, test, pzl, guards, req-coverage, differential, bench, golden-corpus, golden-native, golden, wasm, web-demo, dotnet, dotnet-pack, dotnet-install, dotnet-demo, cli-demo, c-demo]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5

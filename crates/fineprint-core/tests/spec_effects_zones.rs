@@ -37,6 +37,53 @@ fn cards(h: &Host, os: &[ObjectId]) -> Vec<CardId> {
     os.iter().map(|o| h.card_of(*o)).collect()
 }
 
+// CR 404.3. Orders name the objects before they move, top card first.
+fn graveyard_order(ids: &[ObjectId]) -> ChoiceResponse {
+    ChoiceResponse::SubmitOrdering {
+        top: vec![],
+        bottom: vec![],
+        graveyard: ids.to_vec(),
+    }
+}
+
+fn check_order(r: &Run, index: usize, owner: PlayerId, ids: &[ObjectId]) {
+    use fineprint_core::choice::{ChoiceType, OrderDestination};
+    let q = &r.requests[index];
+    assert_eq!(q.chooser, owner);
+    assert_eq!(q.choice_type, ChoiceType::OrderCards);
+    assert_eq!(q.reason.cr, "CR 404.3");
+    assert_eq!((q.min as usize, q.max as usize), (ids.len(), ids.len()));
+    assert!(!q.hidden);
+    assert_eq!(
+        q.payload,
+        ChoicePayload::OrderCards {
+            cards: sorted(ids),
+            destinations: vec![OrderDestination::Graveyard],
+        }
+    );
+    assert_eq!(r.answers[index], graveyard_order(ids));
+    assert_eq!(
+        r.after.cards_in(ZoneId::Graveyard(owner)),
+        cards(&r.before, ids)
+    );
+}
+
+fn ordered_zone(
+    h: Host,
+    c: &EvalContext,
+    instr: &Instruction,
+    selection: Option<ChoiceResponse>,
+    ids: &[ObjectId],
+) -> Run {
+    let mut answers: Vec<_> = selection.into_iter().collect();
+    let index = answers.len();
+    answers.push(graveyard_order(ids));
+    let r = run_with(h, ZONE, c, instr, &answers).ok();
+    assert_eq!(r.requests.len(), answers.len());
+    check_order(&r, index, P1, ids);
+    r
+}
+
 fn draw(player: PlayerSelectorAST, n: i64) -> Instruction {
     Instruction::Draw {
         player,
@@ -252,7 +299,7 @@ fn z2_mill_top_cards_one_batch_top_first() {
     // graveyard.
     let mut h = Host::new();
     let lib = h.library(P1, &[Card::Land, Card::Instant, Card::Artifact]);
-    let r = run(h, ZONE, &ctx(P1), &mill(you(), 2)).ok();
+    let r = ordered_zone(h, &ctx(P1), &mill(you(), 2), None, &lib[..2]);
     let batches = r.emitted_events();
     assert_eq!(batches.len(), 1, "one batch per player");
     let zc = zone_changes(&batches[0]);
@@ -282,7 +329,13 @@ fn z2_mill_five_from_three_card_library_mills_three() {
     // as possible. CR 609.3.
     let mut h = Host::new();
     let lib = h.library(P1, &[Card::Land, Card::Instant, Card::Artifact]);
-    let r = run(h, ZONE, &ctx(P1), &mill(you(), 5)).ok();
+    let r = ordered_zone(
+        h,
+        &ctx(P1),
+        &mill(you(), 5),
+        None,
+        &[lib[1], lib[2], lib[0]],
+    );
     let zc = zone_changes(&r.emitted_events().concat());
     assert_eq!(zc.iter().map(|z| z.0).collect::<Vec<_>>(), lib);
     assert!(r.after.contents(ZoneId::Library(P1)).is_empty());
@@ -351,14 +404,13 @@ fn z3_discard_player_chooses_from_hand() {
     let a = h.add(ZoneKind::Hand, P1, Card::Land);
     let b = h.add(ZoneKind::Hand, P1, Card::Instant);
     let c = h.add(ZoneKind::Hand, P1, Card::Artifact);
-    let r = run_with(
+    let r = ordered_zone(
         h,
-        ZONE,
         &ctx(P1),
         &discard(you(), 2, None),
-        &[pick(&[a, c])],
-    )
-    .ok();
+        Some(pick(&[a, c])),
+        &[a, c],
+    );
     let q = &r.requests[0];
     assert_eq!(q.chooser, P1);
     assert_eq!((q.min, q.max), (2, 2));
@@ -379,14 +431,14 @@ fn z3_discard_player_chooses_from_hand() {
     assert_eq!(r.after.cards_in(ZoneId::Hand(P1)), vec![card(&r.before, b)]);
 }
 
-/// REQ-DSL-010: discarding 3 from a 2-card hand discards both, with no question.
+/// REQ-DSL-010: discarding 3 from a 2-card hand discards both with no selection, only ordering.
 #[test]
 fn z3_discard_more_than_hand_discards_all_without_question() {
     // CR 609.3: it does only as much as possible.
     let mut h = Host::new();
-    h.add(ZoneKind::Hand, P1, Card::Land);
-    h.add(ZoneKind::Hand, P1, Card::Instant);
-    let r = run(h, ZONE, &ctx(P1), &discard(you(), 3, None)).ok();
+    let a = h.add(ZoneKind::Hand, P1, Card::Land);
+    let b = h.add(ZoneKind::Hand, P1, Card::Instant);
+    let r = ordered_zone(h, &ctx(P1), &discard(you(), 3, None), None, &[a, b]);
     assert!(r.after.contents(ZoneId::Hand(P1)).is_empty());
     assert_eq!(r.after.contents(ZoneId::Graveyard(P1)).len(), 2);
 }
@@ -421,7 +473,7 @@ fn z3_discard_spec_chooser_and_hidden_request() {
     assert!(r.after.contents(ZoneId::Graveyard(P1)).is_empty());
 }
 
-/// REQ-DSL-010, REQ-DSL-011, REQ-CORE-006: a random discard asks nothing, uses only
+/// REQ-DSL-010, REQ-DSL-011, REQ-CORE-006: random selection asks nothing, uses only
 /// `random_below`, and is deterministic per seed.
 #[test]
 fn z3_discard_random_never_suspends_and_is_deterministic() {
@@ -433,8 +485,27 @@ fn z3_discard_random_never_suspends_and_is_deterministic() {
     let mut s = spec(you(), ChoiceKind::Objects);
     s.random = Some(true);
     let instr = discard(you(), 2, Some(s));
-    let r1 = run(h.clone(), ZONE, &ctx(P1), &instr).ok();
-    let r2 = run(h, ZONE, &ctx(P1), &instr).ok();
+    let hand = h.contents(ZoneId::Hand(P1));
+    let r1 = drive(h.clone(), ZONE, &ctx(P1), &instr, |i, q| {
+        assert_eq!(i, 0);
+        let ids = order_cards(q);
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1]);
+        assert!(ids.iter().all(|id| hand.contains(id)));
+        graveyard_order(&ids)
+    })
+    .ok();
+    let r2 = run_with(h, ZONE, &ctx(P1), &instr, &r1.answers).ok();
+    assert_eq!(r1.requests.len(), 1);
+    let moves = zone_changes(&r1.emitted_events().concat());
+    assert_eq!(moves.len(), 2);
+    for (_, request, cause) in &moves {
+        assert_eq!(request.to, ZoneKind::Graveyard);
+        assert_eq!(*cause, ZoneChangeCause::Discard);
+    }
+    check_order(&r1, 0, P1, &sorted(&[moves[0].0, moves[1].0]));
+    assert_eq!(r1.requests, r2.requests);
+    assert_eq!(r1.after.random_calls, r2.after.random_calls);
     assert!(!r1.after.random_calls.is_empty(), "random_below was used");
     assert_eq!(r1.after.contents(ZoneId::Hand(P1)).len(), 3);
     assert_eq!(r1.after.contents(ZoneId::Graveyard(P1)).len(), 2);
@@ -481,14 +552,10 @@ fn z3_discard_choice_protocol() {
     let a = h.add(ZoneKind::Hand, P1, Card::Land);
     let b = h.add(ZoneKind::Hand, P1, Card::Instant);
     let c = h.add(ZoneKind::Hand, P1, Card::Artifact);
-    let (q, after) = protocol_check(
-        h,
-        ZONE,
-        &ctx(P1),
-        &discard(you(), 2, None),
-        &[pick(&[b, c])],
-        &pick(&[a]),
-    );
+    let instr = discard(you(), 2, None);
+    let r = ordered_zone(h.clone(), &ctx(P1), &instr, Some(pick(&[b, c])), &[b, c]);
+    let (q, after) = protocol_check(h, ZONE, &ctx(P1), &instr, &r.answers, &pick(&[a]));
+    assert_eq!(after.hash(), r.hash);
     assert_eq!(q.chooser, P1);
     assert_eq!((q.min, q.max), (2, 2));
     assert_eq!(after.contents(ZoneId::Hand(P1)), vec![a]);
@@ -507,7 +574,7 @@ fn z4_move_one_batch_with_request_and_cause() {
     let a = h.add(ZoneKind::Battlefield, P1, Card::Creature(2, 2));
     let b = h.add(ZoneKind::Battlefield, P1, Card::Artifact);
     let c = bind(ctx(P1), "o", ro(&[a, b]));
-    let r = run(h.clone(), ZONE, &c, &mv(sel("o"), Zone::Graveyard)).ok();
+    let r = ordered_zone(h.clone(), &c, &mv(sel("o"), Zone::Graveyard), None, &[a, b]);
     let batches = r.emitted_events();
     assert_eq!(batches.len(), 1);
     let zc = zone_changes(&batches[0]);
@@ -772,14 +839,18 @@ fn z5_search_find_zero_or_up_to_count() {
         cards(&r.before, &lib)
     );
 
-    let r = run_with(
+    let selected = [lib[0], lib[2]];
+    let r = ordered_zone(
         h.clone(),
-        ZONE,
         &ctx(P1),
         &search(2, Zone::Graveyard, None),
-        &[pick(&[lib[0], lib[2]])],
-    )
-    .ok();
+        Some(pick(&selected)),
+        &selected,
+    );
+    let q = &r.requests[0];
+    assert_eq!(q.chooser, P1);
+    assert_eq!((q.min, q.max), (0, 2));
+    assert_eq!(sorted(&candidates(q)), sorted(&selected));
     assert_eq!(r.after.contents(ZoneId::Graveyard(P1)).len(), 2);
     assert_eq!(
         r.after.cards_in(ZoneId::Library(P1)),
@@ -1416,8 +1487,22 @@ fn zone_instructions_are_deterministic_on_clones() {
         },
     ];
     for instr in instrs {
-        let a = run(h.clone(), ZONE, &ctx(P1), &instr).ok();
-        let b = run(h.clone(), ZONE, &ctx(P1), &instr).ok();
+        let a = if matches!(instr, Instruction::Mill { .. }) {
+            let mut answers = vec![];
+            for owner in [P2, P3, P1] {
+                answers.push(graveyard_order(&h.contents(ZoneId::Library(owner))[..2]));
+            }
+            let r = run_with(h.clone(), ZONE, &ctx(P1), &instr, &answers).ok();
+            assert_eq!(r.requests.len(), 3);
+            for (i, owner) in [P2, P3, P1].into_iter().enumerate() {
+                check_order(&r, i, owner, &h.contents(ZoneId::Library(owner))[..2]);
+            }
+            r
+        } else {
+            run(h.clone(), ZONE, &ctx(P1), &instr).ok()
+        };
+        let b = run_with(h.clone(), ZONE, &ctx(P1), &instr, &a.answers).ok();
+        assert_eq!(a.requests, b.requests);
         assert_eq!(a.hash, b.hash, "{instr:?}");
         assert_eq!(a.after.emitted, b.after.emitted);
         assert_eq!(bytes(&a.after.events), bytes(&b.after.events));

@@ -158,6 +158,10 @@ fn merge(base: &mut Value, extra: Value) {
     }
 }
 
+fn production() -> Value {
+    json!({"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,"params":{"mana":"{C}"}})
+}
+
 /// An ACTIVATED ability with `members` merged over a mana-ability-shaped base.
 fn activated(members: Value) -> Value {
     let mut base = json!({
@@ -165,7 +169,7 @@ fn activated(members: Value) -> Value {
         "kind": "ACTIVATED",
         "isManaAbility": true,
         "cost": [{"cost": "TAP_SOURCE"}],
-        "effect": [{"op": "POPULATE"}],
+        "effect": [production()],
         "textSpan": [0, 0],
     });
     merge(&mut base, members);
@@ -179,7 +183,7 @@ fn triggered(members: Value) -> Value {
         "kind": "TRIGGERED",
         "isManaAbility": true,
         "trigger": {"mode": "EVENT", "event": {"kind": "ACTIVATED", "subject": {"ref": "SELF"}}},
-        "effect": [{"op": "POPULATE"}],
+        "effect": [production()],
         "textSpan": [0, 0],
     });
     merge(&mut base, members);
@@ -521,39 +525,41 @@ fn req_ing_009_mana_ability_activated_criteria() {
         // Library movement in the effect (nested too) or the cost.
         (
             activated(
-                json!({"effect": [{"op": "DRAW", "player": {"ref": "CONTROLLER"},
+                json!({"effect": [production(), {"op": "DRAW", "player": {"ref": "CONTROLLER"},
                 "count": {"LITERAL": 1}}]}),
             ),
             1,
         ),
         (
             activated(
-                json!({"effect": [{"op": "MILL", "player": {"ref": "CONTROLLER"},
+                json!({"effect": [production(), {"op": "MILL", "player": {"ref": "CONTROLLER"},
                 "count": {"LITERAL": 1}}]}),
             ),
             1,
         ),
         (
             activated(
-                json!({"effect": [{"op": "PUT_ON_TOP_OR_BOTTOM", "objects": {"ref": "SELF"},
+                json!({"effect": [production(), {"op": "PUT_ON_TOP_OR_BOTTOM", "objects": {"ref": "SELF"},
                 "player": {"ref": "CONTROLLER"}}]}),
             ),
             1,
         ),
         (
             activated(
-                json!({"effect": [{"op": "IF", "cond": {"pred": "IS_CREATURE"},
+                json!({"effect": [production(), {"op": "IF", "cond": {"pred": "IS_CREATURE"},
                 "then": [search]}]}),
             ),
             1,
         ),
         (
-            activated(json!({"effect": [{"op": "MOVE", "objects": {"ref": "SELF"},
-                "toZone": "LIBRARY"}]})),
+            activated(
+                json!({"effect": [production(), {"op": "MOVE", "objects": {"ref": "SELF"},
+                "toZone": "LIBRARY"}]}),
+            ),
             1,
         ),
         (
-            activated(json!({"effect": [{"op": "MOVE",
+            activated(json!({"effect": [production(), {"op": "MOVE",
                 "objects": {"zones": ["LIBRARY"], "pred": "IS_LAND"}, "toZone": "HAND"}]})),
             1,
         ),
@@ -589,11 +595,11 @@ fn req_ing_009_mana_ability_activated_criteria() {
     // A MOVE elsewhere is fine; an effect only in a mode counts as an effect.
     for a in [
         activated(
-            json!({"effect": [{"op": "MOVE", "objects": {"ref": "SELF"}, "toZone": "HAND"}]}),
+            json!({"effect": [production(), {"op": "MOVE", "objects": {"ref": "SELF"}, "toZone": "HAND"}]}),
         ),
         activated(
             json!({"effect": [], "modes": {"min": 1, "max": 1, "modes": [
-                {"id": "m", "effect": [{"op": "POPULATE"}]}
+                {"id": "m", "effect": [production()]}
             ]}}),
         ),
     ] {
@@ -611,7 +617,7 @@ fn req_ing_009_mana_ability_triggered_criteria() {
         triggered(json!({"trigger": {"mode": "EVENT", "event": {"kind": "RESOLVED"}}})),
         // CR 605.1b has no library criterion.
         triggered(
-            json!({"effect": [{"op": "SEARCH_LIBRARY", "player": {"ref": "CONTROLLER"},
+            json!({"effect": [production(), {"op": "SEARCH_LIBRARY", "player": {"ref": "CONTROLLER"},
             "selector": {"zones": ["LIBRARY"]}, "count": {"LITERAL": 1}, "toZone": "HAND"}]}),
         ),
     ];
@@ -695,9 +701,17 @@ fn replacement(hint: Option<&str>, event: &str, ops: Value) -> Value {
 /// entry pass; absent hints never fail; self-replacement is independent.
 #[test]
 fn req_ing_009_tier_hint_passes() {
-    let modify = json!([{"op": "MODIFY_EVENT", "set": {"tapped": true}}]);
-    for hint in ["CONTROL_ETB", "COPY_ETB", "BACK_FACE_ETB"] {
-        let r = replacement(Some(hint), "ENTERS", modify.clone());
+    let modify = json!([{"op": "MODIFY_EVENT", "set": {"copyFrom":"SOURCE"}}]);
+    for (hint, set) in [
+        ("CONTROL_ETB", json!({"controller":"CONTROLLER"})),
+        ("COPY_ETB", json!({"copyFrom":"SOURCE"})),
+        ("BACK_FACE_ETB", json!({"backFace":true})),
+    ] {
+        let r = replacement(
+            Some(hint),
+            "ENTERS",
+            json!([{"op":"MODIFY_EVENT","set":set}]),
+        );
         decodes(&r);
         none_of(&run(&one_face(vec![r])), LintId::TIER_HINT);
     }
@@ -720,9 +734,9 @@ fn req_ing_009_tier_hint_fails() {
     let cases = [
         (
             replacement(Some("CONTROL_ETB"), "ZONE_CHANGE", modify.clone()),
-            1,
+            2,
         ),
-        (replacement(Some("COPY_ETB"), "DIES", modify), 1),
+        (replacement(Some("COPY_ETB"), "DIES", modify), 2),
         (
             replacement(Some("BACK_FACE_ETB"), "ENTERS", json!([{"op": "SKIP"}])),
             1,
@@ -1830,7 +1844,7 @@ fn mana_findings(a: &Value, n: usize) {
 #[test]
 fn req_ing_009_mana_ability_exile_until_from_library() {
     let exile = |zone: &str| {
-        activated(json!({"effect": [{"op": "EXILE_UNTIL",
+        activated(json!({"effect": [production(), {"op": "EXILE_UNTIL",
             "objects": {"zones": [zone], "pred": "IS_LAND"},
             "duration": {"kind": "UNTIL_END_OF_TURN"}}]}))
     };
@@ -1850,16 +1864,10 @@ fn req_ing_009_mana_ability_skips_delayed_trigger_body() {
     let delayed = json!({"op": "CREATE_DELAYED_TRIGGER",
         "trigger": {"mode": "EVENT", "event": {"kind": "DIES"}},
         "effect": [draw_one()], "oneShot": true});
+    mana_findings(&activated(json!({"effect": [production(), delayed]})), 0);
+    mana_findings(&activated(json!({"effect": [production(), draw_one()]})), 1);
     mana_findings(
-        &activated(json!({"effect": [{"op": "POPULATE"}, delayed]})),
-        0,
-    );
-    mana_findings(
-        &activated(json!({"effect": [{"op": "POPULATE"}, draw_one()]})),
-        1,
-    );
-    mana_findings(
-        &activated(json!({"effect": [{"op": "POPULATE"},
+        &activated(json!({"effect": [production(),
             {"op": "IF", "cond": {"pred": "IS_CREATURE"}, "then": [draw_one()]}]})),
         1,
     );
@@ -1878,15 +1886,15 @@ fn req_ing_009_mana_ability_skips_native_effect_params() {
         json!({"op": "MOVE", "toZone": "LIBRARY"}),
     ] {
         mana_findings(
-            &activated(json!({"effect": [{"op": "POPULATE"}, native(params.clone())]})),
+            &activated(json!({"effect": [production(), native(params.clone())]})),
             0,
         );
         mana_findings(
-            &activated(json!({"effect": [native(params.clone()), draw_one()]})),
+            &activated(json!({"effect": [production(), native(params.clone()), draw_one()]})),
             1,
         );
         mana_findings(
-            &activated(json!({"effect": [native(params), move_to_library.clone()]})),
+            &activated(json!({"effect": [production(), native(params), move_to_library.clone()]})),
             1,
         );
     }
@@ -2244,4 +2252,45 @@ fn req_ing_009_report_order_literal() {
             ("FPL-MANA-VALUE", Severity::Error, "faces[1]", Some(1), None),
         ]
     );
+}
+
+/// REQ-ING-009, REQ-TEST-001: only active structural production satisfies CR 605.1a/b.
+/// Printed production still contributes identity in a delayed ability (CR 903.4).
+#[test]
+fn req_ing_009_production_and_identity() {
+    let mut green = production();
+    green["params"]["mana"] = json!("{G}{C}");
+    let delayed = json!({"op":"CREATE_DELAYED_TRIGGER","trigger":{"mode":"EVENT","event":{"kind":"DIES"}},"effect":[green],"oneShot":true});
+    let opaque =
+        json!({"op":"NATIVE_EFFECT","id":"test.other","version":1,"params":{"effect":[green]}});
+    let nested = json!({"op":"IF","cond":{"pred":"IS_CREATURE"},"then":[green]});
+    for effect in [green.clone(), nested] {
+        let a = activated(json!({"effect":[effect]}));
+        mana_findings(&a, 0);
+        let mut def = one_face(vec![a]);
+        def.color_identity = mask(17);
+        none_of(&run(&def), LintId::COLOR_IDENTITY);
+        def.color_identity = mask(1);
+        assert!(
+            run(&def)
+                .with_id(LintId::COLOR_IDENTITY)
+                .any(|f| f.severity == Severity::Error)
+        );
+    }
+    let mut zero = green;
+    zero["params"]["amount"] = json!(0);
+    for effect in [
+        opaque.clone(),
+        delayed.clone(),
+        zero,
+        json!({"op":"POPULATE"}),
+    ] {
+        mana_findings(&activated(json!({"effect":[effect]})), 1);
+        mana_findings(&triggered(json!({"effect":[effect]})), 1);
+    }
+    for (effect, bits) in [(opaque, 0), (delayed, 16)] {
+        let mut def = one_face(vec![activated(json!({"effect":[effect]}))]);
+        def.color_identity = mask(bits | 1);
+        none_of(&run(&def), LintId::COLOR_IDENTITY);
+    }
 }

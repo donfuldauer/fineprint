@@ -137,6 +137,8 @@ wire_enum! {
         Planeswalked => "PLANESWALKED",
         /// `SPECIAL_ACTION_TAKEN` (filter `kind`).
         SpecialActionTaken => "SPECIAL_ACTION_TAKEN",
+        /// A mutating creature spell merged into the subject permanent.
+        Mutated => "MUTATED",
     }
 }
 

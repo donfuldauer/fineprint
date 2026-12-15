@@ -1,0 +1,30 @@
+{
+  "cardDefId": "test.plane_empty",
+  "dslVersion": "1.0",
+  "definitionHash": "4a12efe743bfe93de4b5b6e538942cb947efd6e311d5c37d37c51399113d048d",
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "layout": "PLANAR",
+  "faces": [
+    {
+      "faceKind": "MAIN",
+      "name": "test.plane_empty",
+      "supertypes": [],
+      "cardTypes": [
+        "Plane"
+      ],
+      "subtypes": [],
+      "text": [],
+      "abilities": []
+    }
+  ],
+  "colorIdentity": 0,
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "digitalOnly": false
+}

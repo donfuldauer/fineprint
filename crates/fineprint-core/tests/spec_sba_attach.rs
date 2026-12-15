@@ -651,7 +651,10 @@ fn req_sba_001_f2_unattach_only_pass_is_one_event() {
     let r = run_sba(s);
     assert_eq!(
         executed_events(&r),
-        vec![GameEvent::Unattach { attachment: eq }]
+        vec![GameEvent::UnattachFrom {
+            attachment: eq,
+            host: AttachTarget::Player(P2)
+        }]
     );
     let batches = r.nonempty_batches();
     assert_eq!(batches.len(), 1);

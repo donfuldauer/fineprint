@@ -87,6 +87,8 @@ pub fn instructions(n: usize) -> Vec<Instruction> {
 /// A pending trigger controlled by P1 from `source`, optional or not, with no targets or modes.
 pub fn pending_trigger(source: Option<ObjectId>, optional: bool) -> PendingTrigger {
     PendingTrigger {
+        snapshot: None,
+        occurrences: Vec::new(),
         origin: TriggerOrigin::Event,
         controller: P1,
         source,

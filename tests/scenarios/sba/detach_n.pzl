@@ -1,0 +1,75 @@
+{
+  "pzlVersion": 1,
+  "title": "An illegal attachment detaches and remains in play",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-SBA-001"
+  ],
+  "cr": [
+    "704.5n"
+  ],
+  "format": "testformat",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.sba_equipment": "4af8bc29311c8e9e42104f6f144c7963804c918a7cbce41d29a75287da0f407e"
+    }
+  },
+  "prngSeed": 117,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "loose",
+      "card": "test.sba_equipment",
+      "owner": "p1",
+      "attachedTo": "p2"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 1,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "loose"
+      ],
+      "order": "any"
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [],
+      "owner": "p1"
+    },
+    {
+      "kind": "events",
+      "events": [
+        {
+          "type": "UNATTACHED",
+          "fields": {
+            "attachment": "loose",
+            "host": "p2"
+          }
+        }
+      ]
+    }
+  ]
+}

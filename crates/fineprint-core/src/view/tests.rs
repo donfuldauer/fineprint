@@ -740,8 +740,7 @@ fn req_net_002_omniscient_lists_everything() {
 // -------------------------------------------------------------------------------------------
 
 /// REQ-NET-002: ability descriptors carry ids, kinds, spans and keyword ids; an ACTIVATED
-/// ability carries `isActivatableNow: false` for its controller (no legality query exists
-/// yet) and nothing for anyone else; never rules text.
+/// ability carries `isActivatableNow: false` for its controller without a priority offer and nothing for anyone else; never rules text.
 #[test]
 fn req_net_002_ability_descriptors() {
     let f = Fixture::new();
@@ -812,11 +811,28 @@ fn req_net_002_granted_ability_names_effect() {
                 is_cda: false,
                 origin: EffectOrigin::Resolved,
                 affected: Affected::Objects(BTreeSet::from([f.p1_creature])),
-                modification: LayerModification::AddAbility(flying),
+                modification: LayerModification::AddAbility(flying.clone()),
             },
             None,
         )
         .expect("registers");
+    // A later grant of the same ability to another object is not this one's source.
+    let ts = f.game.issue_timestamp().unwrap();
+    f.game
+        .register_effect(
+            ContinuousEffect {
+                source: None,
+                controller: P1,
+                timestamp: ts,
+                layer: Layer::L6,
+                is_cda: false,
+                origin: EffectOrigin::Resolved,
+                affected: Affected::Objects(BTreeSet::from([f.p2_land])),
+                modification: LayerModification::AddAbility(flying),
+            },
+            None,
+        )
+        .unwrap();
     let creature = on_field(&f.view(Viewer::Player(P2)), f.p1_creature);
     let abilities = &creature
         .evaluated_characteristics
@@ -1014,6 +1030,8 @@ fn req_net_002_player_designations() {
     assert_eq!(
         p2.designations,
         PlayerDesignationsView {
+            companion: None,
+            companion_options: BTreeMap::new(),
             speed: Some(3),
             citys_blessing: true,
             ring_tempt_count: 2,
@@ -1139,4 +1157,345 @@ fn req_net_002_decoders_survive_untrusted_bytes() {
     ] {
         assert!(!e.to_string().is_empty());
     }
+}
+
+/// REQ-NET-002: a host with no play tracking retains the original wire values. An explicitly
+/// tracked empty map means no lands played yet. No other bytes should change.
+#[test]
+fn req_net_002_untracked_play_wire_compatibility() {
+    let f = Fixture::new();
+    let pools = BTreeMap::new();
+    let lands = BTreeMap::new();
+    let rules = RuleSet::default();
+    let src = f.src().with_play_state(&pools, &lands, &rules);
+    for viewer in VIEWERS {
+        let old = f.view(viewer);
+        assert_eq!(old.turn_info.day_night, None);
+        let mut tracked = project_view(&src, viewer).expect("tracked");
+        for player in &mut tracked.players {
+            assert_eq!(player.lands_played_this_turn.take(), Some(0));
+            assert!(player.mana_pool.is_empty());
+            assert_eq!((player.land_plays_allowed, player.max_hand_size), (1, 7));
+        }
+        assert_eq!(old.to_json(), tracked.to_json());
+        assert_eq!(old.to_msgpack(), tracked.to_msgpack());
+    }
+}
+
+/// REQ-NET-002: day/night and mana are public in all player, spectator and trusted views.
+/// Differing sources and riders cannot reveal private identifiers through pool grouping.
+#[test]
+fn req_net_002_play_state_mana_and_designation() {
+    use crate::mana::{ManaRestriction, ManaRider, ManaType, ManaUnit};
+
+    let f = Fixture::new();
+    let mut pool = ManaPool::new();
+    for kind in ManaType::ALL {
+        pool.add(ManaUnit::new(kind, f.p1_creature));
+    }
+    pool.add(
+        ManaUnit::new(ManaType::Black, f.p2_face_down)
+            .snow()
+            .with_rider(ManaRider::new("private")),
+    );
+    pool.add(
+        ManaUnit::new(ManaType::Black, f.p1_creature)
+            .restricted(ManaRestriction::only_for(["spell:artifact"]))
+            .restricted(ManaRestriction::only_for(["spell", "ability"])),
+    );
+    pool.add(
+        ManaUnit::new(ManaType::Colorless, f.p2_land).restricted(ManaRestriction::only_for([])),
+    );
+    let pools = BTreeMap::from([(P2, pool)]);
+    let lands = BTreeMap::from([(P1, 2)]);
+    let rules = RuleSet::default();
+    for (designation, expected) in [
+        (DayNight::Neither, "NEITHER"),
+        (DayNight::Day, "DAY"),
+        (DayNight::Night, "NIGHT"),
+    ] {
+        let src = f
+            .src()
+            .with_play_state(&pools, &lands, &rules)
+            .with_day_night(designation);
+        let all = omniscient_state(&src).expect("state");
+        assert_eq!(all.turn_info.day_night.as_deref(), Some(expected));
+        assert_eq!(all.players[0].lands_played_this_turn, Some(2));
+        assert!(all.players[0].mana_pool.is_empty());
+        assert_eq!(all.players[1].lands_played_this_turn, Some(0));
+        let entries = &all.players[1].mana_pool;
+        assert_eq!(
+            entries
+                .iter()
+                .map(|e| (e.color.as_str(), e.amount))
+                .collect::<Vec<_>>(),
+            [
+                ("W", 1),
+                ("U", 1),
+                ("B", 2),
+                ("B", 1),
+                ("R", 1),
+                ("G", 1),
+                ("C", 1),
+                ("C", 1)
+            ]
+        );
+        assert!(entries[2].restrictions.is_empty());
+        assert_eq!(
+            entries[3].restrictions,
+            ["spell:artifact", r#"["ability","spell"]"#]
+        );
+        assert_eq!(entries[7].restrictions, ["[]"]);
+        for viewer in VIEWERS {
+            let v = project_view(&src, viewer).expect("player or spectator");
+            assert_eq!(v.players, all.players);
+            assert_eq!(v.turn_info, all.turn_info);
+            assert!(!v.to_json().expect("json").contains("private"));
+        }
+    }
+}
+
+/// REQ-NET-002: player-specific limits are taken from the same rule set as the host.
+#[test]
+fn req_net_002_play_limits() {
+    use crate::layers::{
+        PlayerAffected, PostLayerEffects, PostLayerEnvironment, RuleEffect, build_rule_set,
+    };
+    use fineprint_base::ids::{EffectId, Timestamp};
+    use fineprint_dsl::ability::{RuleKind, RuleModification};
+    use fineprint_dsl::expr::PlayerSelectorAST;
+
+    struct Seats;
+    impl PostLayerEnvironment for Seats {
+        fn players(&self) -> Vec<PlayerId> {
+            vec![P1, P2]
+        }
+        fn matches_player(
+            &self,
+            _: &PlayerSelectorAST,
+            _: PlayerId,
+            _: Option<ObjectId>,
+            _: PlayerId,
+        ) -> bool {
+            unreachable!("fixed players only")
+        }
+    }
+    let mut effects = PostLayerEffects::new();
+    for (id, player, kind, param, value) in [
+        (1, P1, RuleKind::AdditionalLandPlay, "count", 2_i64.into()),
+        (2, P2, RuleKind::MaxHandSize, "set", 4_i64.into()),
+        (3, P1, RuleKind::MaxHandSize, "unlimited", true.into()),
+    ] {
+        let mut modification = RuleModification::new(kind);
+        modification.params.insert(param.to_owned(), value);
+        effects
+            .register_rule(
+                EffectId::new(id),
+                RuleEffect {
+                    source: None,
+                    controller: P1,
+                    timestamp: Timestamp::new(id),
+                    origin: EffectOrigin::Resolved,
+                    players: PlayerAffected::Fixed(BTreeSet::from([player])),
+                    modification,
+                },
+            )
+            .expect("rule");
+    }
+    let rules = build_rule_set(&effects, &Seats);
+    let f = Fixture::new();
+    let src = f.src();
+    let v = project_view(
+        &src.with_play_state(&BTreeMap::new(), &BTreeMap::new(), &rules),
+        Viewer::Spectator,
+    )
+    .expect("public");
+    assert_eq!(v.players[0].land_plays_allowed, 3);
+    assert_eq!(v.players[0].max_hand_size, i64::MAX);
+    assert_eq!(v.players[1].land_plays_allowed, 1);
+    assert_eq!(v.players[1].max_hand_size, 4);
+}
+
+#[test]
+fn req_net_002_core_004_mixed_stack_keeps_private_sources_hidden() {
+    use crate::resolve::{EntryKind, SpellFacts, StackEntry};
+    use crate::triggers::{PendingTrigger, TriggerOrigin};
+    let mut f = Fixture::new();
+    let spell = f.add(GREEN, P1, Fixture::to(ZoneKind::Stack));
+    let card = StackEntry {
+        id: spell,
+        owner: P1,
+        controller: P1,
+        source: None,
+        kind: EntryKind::Spell(SpellFacts::instant_or_sorcery()),
+        targets: vec![],
+        has_intervening_if: false,
+        instructions: vec![],
+    };
+    let trigger = |origin, id, source| StackEntry {
+        id: ObjectId::new(id),
+        owner: P2,
+        controller: P2,
+        source: Some(source),
+        kind: EntryKind::Triggered(PendingTrigger {
+            snapshot: None,
+            occurrences: vec![],
+            origin,
+            controller: P2,
+            source: Some(source),
+            ability_id: "secret-trigger".into(),
+            bindings: BTreeMap::new(),
+            optional: false,
+            responds_to_trigger: false,
+            targets: vec![],
+            modes: None,
+        }),
+        ..card.clone()
+    };
+    let activated = StackEntry {
+        id: ObjectId::new(100),
+        source: Some(f.p2_face_down),
+        kind: EntryKind::Activated,
+        ..card.clone()
+    };
+    let copy = StackEntry {
+        id: ObjectId::new(103),
+        controller: P2,
+        ..activated.clone()
+    };
+    let entries = [
+        activated,
+        card.clone(),
+        trigger(TriggerOrigin::Delayed, 101, f.p2_hand[0]),
+        trigger(TriggerOrigin::Reflexive, 102, f.p2_hand[0]),
+        copy,
+    ];
+    let src = f.src().with_stack(&entries);
+    let check = |stack: &[ObjectEntryView], ordinary: &[ObjectEntryView]| {
+        assert_eq!(
+            stack
+                .iter()
+                .map(|item| item.object_id.clone())
+                .collect::<Vec<_>>(),
+            entries
+                .iter()
+                .rev()
+                .map(|item| object_wire(item.id))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(&stack[3..4], ordinary);
+        assert_eq!(stack[0].controller_id, player_wire(P2));
+        assert_eq!(stack[0].owner_id, player_wire(P1));
+        for item in stack
+            .iter()
+            .filter(|item| item.object_id != object_wire(spell))
+        {
+            let json = serde_json::to_string(item).unwrap();
+            assert!(!json.contains("secret-trigger"));
+            assert!(!json.contains("cardId"));
+            assert!(item.card_def_id.is_none() && item.evaluated_characteristics.is_none());
+            assert!(item.memory.is_empty() && item.definition_hash.is_none());
+        }
+    };
+    for viewer in VIEWERS {
+        let view = project_view(&src, viewer).unwrap();
+        let events = redact_events(
+            &src,
+            &[OmniscientEvent::TriggerPutOnStack {
+                controller: P2,
+                source: f.p2_hand[0],
+                stack_object: entries[2].id,
+                ability_id: "secret-trigger".into(),
+            }],
+            viewer,
+        )
+        .unwrap();
+        let EngineDomainEvent::TriggerPutOnStack {
+            stack_object_id,
+            source_id,
+            ability_id,
+            ..
+        } = &events[0]
+        else {
+            panic!("trigger")
+        };
+        assert_eq!(*stack_object_id, Some(object_wire(entries[2].id)));
+        if viewer != Viewer::Player(P2) {
+            assert_eq!((source_id, ability_id), (&None, &None));
+        }
+        let wire = view.to_json().unwrap();
+        let restored = RedactedGameStateView::from_json(&wire).unwrap();
+        check(&restored.zones.stack, &f.view(viewer).zones.stack);
+        let only_spell = f.src().with_stack(&entries[1..2]);
+        assert_eq!(
+            project_view(&only_spell, viewer)
+                .unwrap()
+                .to_json()
+                .unwrap(),
+            f.json(viewer)
+        );
+        let after_counter = f.src().with_stack(&entries[..4]);
+        assert_eq!(
+            project_view(&after_counter, viewer).unwrap().zones.stack,
+            restored.zones.stack[1..]
+        );
+    }
+    let wire = omniscient_state(&src).unwrap().to_json().unwrap();
+    let restored = OmniscientGameState::from_json(&wire).unwrap();
+    check(
+        &restored.zones.stack,
+        &omniscient_state(&f.src()).unwrap().zones.stack,
+    );
+}
+
+/// REQ-NET-002: spell history contributes its announced X only while on the stack.
+#[test]
+fn req_net_002_stack_announced_mana_value() {
+    let mut f = Fixture::new();
+    let spell = f.add(GREEN, P1, Fixture::to(ZoneKind::Stack));
+    for id in [spell, f.p1_creature] {
+        let card = f.zones.object(id).unwrap().card;
+        f.defs.get_mut(&card).unwrap().faces[0].mana_cost =
+            Some(fineprint_dsl::mana::ManaCostDSL::parse("{X}{G}").unwrap());
+        f.memories
+            .get_mut_or_default(id)
+            .set_spell_history(crate::memory::SpellHistory {
+                x_value: Some(4),
+                ..Default::default()
+            });
+    }
+    let v = f.view(Viewer::Player(P2));
+    let value =
+        |entry: &ObjectEntryView| entry.evaluated_characteristics.as_ref().unwrap().mana_value;
+    assert_eq!(value(&v.zones.stack[0]), 5);
+    assert_eq!(value(&on_field(&v, f.p1_creature)), 1);
+}
+
+/// REQ-CORE-004, REQ-NET-004: control changes transfer implicit visibility only.
+#[test]
+fn req_core_004_live_control_projection() {
+    let mut f = Fixture::new();
+    let id = f.p2_face_down;
+    f.permanents.set_controller(id, P1, 1).unwrap();
+    for (viewer, visible) in [(P1, true), (P2, false)] {
+        let o = on_field(&f.view(Viewer::Player(viewer)), id);
+        assert_eq!(o.controller_id, player_wire(P1));
+        assert_eq!(o.card_id.is_some(), visible);
+    }
+    f.knowledge.add_known(&f.zones, id, P2).unwrap();
+    assert!(on_field(&f.view(Viewer::Player(P2)), id).card_id.is_some());
+    let mut ctrl = crate::turn::PlayerControl::new();
+    ctrl.add_control_effect(P2, P1);
+    ctrl.begin_turn(P2);
+    let source = f.p2_hand[0];
+    let ev = OmniscientEvent::TriggerPutOnStack {
+        controller: P2,
+        source,
+        stack_object: id,
+        ability_id: "test".into(),
+    };
+    let events = redact_events(&f.src().with_control(&ctrl), &[ev], Viewer::Player(P1)).unwrap();
+    assert!(
+        matches!(&events[0],EngineDomainEvent::TriggerPutOnStack {source_id:Some(s), ..} if *s==object_wire(source))
+    );
 }

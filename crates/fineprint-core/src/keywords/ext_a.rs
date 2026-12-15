@@ -1148,21 +1148,33 @@ fn expand_transmute(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// ["HAND"]`, cost `[cost, REVEAL{selector: S}, RETURN_TO_HAND{selector: {"zones":
 /// ["BATTLEFIELD"],"count":{"LITERAL":1},"op":"AND","conditions":[IS_CREATURE, ATTACKING,
 /// CONTROLLED_BY CONTROLLER]}}]`. Effect: `[MOVE{objects: S, toZone: BATTLEFIELD, tapped:
-/// true}]` (entering attacking, "unblocked" and CR 702.49b, 702.49c are seam gap 5). Commander
-/// ninjutsu (CR 702.49d) is not modelled. Independent (CR 113.2c).
+/// true}]`. The host returns only unblocked attackers, remembers the defender and reveals the
+/// source. The optional commander flag adds the command zone (CR 702.49a–d).
 const NINJUTSU: KeywordMacro = KeywordMacro {
     id: "NINJUTSU",
     name: "Ninjutsu",
     cr_ref: "702.49",
-    cr_rules: &["702.49a"],
-    params: COST_ONLY,
+    cr_rules: &["702.49a", "702.49b", "702.49c", "702.49d"],
+    params: &[
+        COST_PARAM,
+        ParamSpec {
+            name: "commander",
+            kind: ParamKind::Flag,
+            required: false,
+        },
+    ],
     multiplicity: Multiplicity::Independent,
     expand: expand_ninjutsu,
 };
 
-/// CR 702.49a.
+/// CR 702.49a, 702.49d.
 fn expand_ninjutsu(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let cost = cost_param(a)?;
+    let zones: &[Zone] = if a.flag("commander")?.unwrap_or(false) {
+        &[Zone::Hand, Zone::Command]
+    } else {
+        &[Zone::Hand]
+    };
     let attacker = ObjectSelectorAST::Filter(SelectorFilter {
         zones: Some(vec![Zone::Battlefield]),
         count: Some(Box::new(literal(1))),
@@ -1184,7 +1196,7 @@ fn expand_ninjutsu(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         choice: None,
     };
     Ok(expansion(vec![activated(
-        base_in(a, 0, &[Zone::Hand]),
+        base_in(a, 0, zones),
         vec![
             cost,
             CostAST::Reveal {
@@ -1444,7 +1456,7 @@ fn expand_offering(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// ["STACK"]`, RULE `ADDITIONAL_COST_REQUIRE` `{cost: [cost], keyword, objects: S, optional:
 /// true, repeatable: true}` (any number of times); k1 TRIGGERED, `functionsIn: ["STACK"]`, on
 /// `CAST` of S, intervening if "replicate cost paid", effect `[REPEAT{times: {"MEMORY":
-/// "costPaid.replicate"}, body: [COPY_SPELL_OR_ABILITY{objects: S, newTargets: true}]}]` (one
+/// "costPaid.replicate@<k0 id>"}, body: [COPY_SPELL_OR_ABILITY{objects: S, newTargets: true}]}]` (one
 /// copy per payment). Each instance is paid separately (CR 702.56b; seam gap 9). Independent.
 const REPLICATE: KeywordMacro = KeywordMacro {
     id: "REPLICATE",
@@ -1459,6 +1471,8 @@ const REPLICATE: KeywordMacro = KeywordMacro {
 /// CR 702.56a.
 fn expand_replicate(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let cost = cost_param(a)?;
+    let key = format!("replicate@{}", a.ability_id(0));
+    let times = ValueExpressionAST::Memory(format!("{COST_PAID_PREFIX}{key}"));
     let rule = keyword_rule(
         a,
         RuleKind::AdditionalCostRequire,
@@ -1467,13 +1481,14 @@ fn expand_replicate(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         vec![
             ("optional", Value::Bool(true)),
             ("repeatable", Value::Bool(true)),
+            ("costInstance", Value::String(key)),
         ],
     )?;
     let copies = triggered(
         base_in(a, 1, &[Zone::Stack]),
         self_event(EventKind::Cast, None),
-        Some(paid(a.keyword())),
-        vec![copy_self_times(paid_count(a.keyword()))],
+        Some(at_least(times.clone(), 1)),
+        vec![copy_self_times(times)],
     );
     Ok(expansion(vec![
         static_rules(base_in(a, 0, &[Zone::Stack]), vec![rule]),
@@ -1650,7 +1665,7 @@ fn expand_suspend(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         Some(at_least(self_counters(TIME), 1)),
         vec![remove_one_from_self(TIME)],
     );
-    let cast = triggered(
+    let mut cast = triggered(
         base_in(a, 2, &[Zone::Exile]),
         last_counter_removed(TIME),
         Some(self_in(Zone::Exile)),
@@ -1660,6 +1675,7 @@ fn expand_suspend(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             alt_cost: None,
         }],
     );
+    cast.optional = Some(true);
     let haste = keyword_rule(a, RuleKind::HasteAsThough, None, &self_ref(), vec![])?;
     Ok(expansion(vec![
         static_rules(base_in(a, 0, &[Zone::Hand]), vec![grant]),

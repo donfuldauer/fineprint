@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 // ---------------------------------------------------------------- vocabulary from the contract
 
-const EVENT_KINDS: [&str; 57] = [
+const EVENT_KINDS: [&str; 58] = [
     "ZONE_CHANGE",
     "ENTERS",
     "DIES",
@@ -83,6 +83,7 @@ const EVENT_KINDS: [&str; 57] = [
     "PLAYER_LOST",
     "PLANESWALKED",
     "SPECIAL_ACTION_TAKEN",
+    "MUTATED",
 ];
 
 const RULE_KINDS: [&str; 34] = [
@@ -510,7 +511,7 @@ fn check_closed_set<T>(
     reject::<T>("[]");
 }
 
-/// REQ-DSL-006: EventKind is exactly the 57 listed names.
+/// REQ-DSL-006: EventKind is exactly the 58 listed names.
 #[test]
 fn req_dsl_006_event_kind_closed_set() {
     check_closed_set(
@@ -582,7 +583,7 @@ fn req_dsl_009_tier_hint_closed_set() {
     );
 }
 
-/// REQ-DSL-006: each of the 57 EventKind names works in an EventMatcher, in a trigger and as
+/// REQ-DSL-006: each of the 58 EventKind names works in an EventMatcher, in a trigger and as
 /// `match.event` of a replacement; the values are pairwise distinct.
 #[test]
 fn req_dsl_006_every_event_kind_in_matcher_trigger_and_match() {

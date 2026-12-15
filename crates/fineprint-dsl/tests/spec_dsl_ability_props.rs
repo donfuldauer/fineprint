@@ -19,7 +19,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-const EVENT_KINDS: [&str; 57] = [
+const EVENT_KINDS: [&str; 58] = [
     "ZONE_CHANGE",
     "ENTERS",
     "DIES",
@@ -77,6 +77,7 @@ const EVENT_KINDS: [&str; 57] = [
     "PLAYER_LOST",
     "PLANESWALKED",
     "SPECIAL_ACTION_TAKEN",
+    "MUTATED",
 ];
 
 const RULE_KINDS: [&str; 34] = [

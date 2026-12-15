@@ -22,20 +22,22 @@ use super::ids::{card_wire, effect_wire, hand_slot_wire, object_wire, player_wir
 use super::memory::choices_of;
 use super::schema::{
     AbilityDescriptorView, CombatStateView, DesignationValueView, EvaluatedCharacteristicsView,
-    HandEntryView, HiddenCardView, LibraryView, ObjectEntryView, OmniscientGameState,
-    OmniscientZonesView, PlayerDesignationsView, PlayerView, RedactedGameStateView,
-    RedactedZonesView, StatusView, TurnInfoView,
+    HandEntryView, HiddenCardView, LibraryView, ManaPoolEntryView, ObjectEntryView,
+    OmniscientGameState, OmniscientZonesView, PlayerDesignationsView, PlayerView,
+    RedactedGameStateView, RedactedZonesView, StatusView, TurnInfoView,
 };
 use super::{ViewError, ViewSource, Viewer};
-use crate::designations::{CITYS_BLESSING, INITIATIVE, MONARCH, RING_TEMPT_COUNT};
+use crate::designations::{CITYS_BLESSING, DayNight, INITIATIVE, MONARCH, RING_TEMPT_COUNT};
 use crate::events::{GameEvent, Outcome, Phase, Step};
 use crate::format::RULES_BASELINE;
 use crate::knowledge::{HandView, Knowledge, ObjectView, PlayerZonesView, ZonesView};
 use crate::layers::{
-    DEFAULT_LAND_PLAYS, DEFAULT_MAX_HAND_SIZE, Evaluated, LayerModification, MatchContext,
-    ObjectBase, OrderItem, evaluate, evaluate_all, evaluate_with_order, keyword_id, literal_of,
+    DEFAULT_LAND_PLAYS, DEFAULT_MAX_HAND_SIZE, Evaluated, LayerCache, LayerModification,
+    MatchContext, ObjectBase, OrderItem, OrderRecord, evaluate, evaluate_with_order, keyword_id,
+    literal_of,
 };
 use crate::layouts::{LayoutQuery, LayoutStatus, base_characteristics};
+use crate::mana::{ManaPool, ManaType};
 use crate::objects::{Characteristics, ManaValueContext};
 use crate::permanent::{AttachTarget, AttackState, AttackTarget};
 use crate::sba::{LOST_THE_GAME, SPEED};
@@ -50,6 +52,14 @@ struct Board<'a> {
 }
 
 impl ObjectWorld for Board<'_> {
+    fn layer_inputs(&self) -> Option<crate::layers::LayerInputs<'_>> {
+        Some((
+            self.src.zones,
+            self.src.permanents,
+            self.src.events?.markers(),
+        ))
+    }
+
     fn objects(&self) -> Vec<ObjectId> {
         self.src.zones.all_object_ids()
     }
@@ -59,14 +69,49 @@ impl ObjectWorld for Board<'_> {
         let def = self.src.defs.get(&record.card)?;
         let permanent = self.src.permanents.get(id);
         let status = LayoutStatus {
+            face_up: if permanent.is_some_and(|p| p.transformed) {
+                crate::layouts::FaceUp::Back
+            } else {
+                crate::layouts::FaceUp::Front
+            },
             flipped: permanent.is_some_and(|p| p.status().flipped),
             ..LayoutStatus::default()
         };
         let kind = record.zone.kind();
-        let query = LayoutQuery::new(kind).with_status(status);
-        let characteristics = base_characteristics(def, &query, self.vocab?).ok()?;
+        let query = crate::api::modal_query(
+            def,
+            LayoutQuery::new(kind).with_status(status),
+            self.src.back_faces.is_some_and(|s| s.contains(&id)),
+        );
+        let characteristics = if self
+            .src
+            .events
+            .is_some_and(|e| e.markers().is_prepare_spell(record.card))
+        {
+            crate::layouts::prepare_spell_characteristics(def, self.vocab?).ok()?
+        } else if def.layout == fineprint_dsl::card::LayoutBehavior::Room {
+            crate::api::room_base(
+                def,
+                kind,
+                self.src.back_faces.is_some_and(|s| s.contains(&id)),
+                permanent,
+                self.vocab?,
+            )?
+        } else if let Some(p) = permanent.filter(|p| !p.components.is_empty()) {
+            crate::sandbox::combined(p, self.src.defs, query, self.vocab?)?
+        } else {
+            base_characteristics(def, &query, self.vocab?)
+                .ok()
+                .or_else(|| crate::support::smoke::characteristics(def, kind).ok())?
+        };
         let controller = match permanent {
             Some(p) => Some(p.controller()),
+            None if kind == ZoneKind::Command => self
+                .src
+                .planar
+                .filter(|&(plane, _)| plane == id)
+                .map(|(_, p)| p)
+                .or(Some(record.owner)),
             None => record.rules_controller(),
         };
         Some(ObjectBase {
@@ -89,10 +134,16 @@ impl ObjectWorld for Board<'_> {
             .attachments_of(AttachTarget::Permanent(id))
     }
 
-    /// No general selector matcher exists in the engine yet (the engine hosts answer `false`
-    /// too), so a selector effect applies to nothing here.
-    fn matches(&self, _selector: &ObjectSelectorAST, _ctx: &MatchContext<'_>) -> bool {
-        false
+    fn matches(&self, selector: &ObjectSelectorAST, ctx: &MatchContext<'_>) -> bool {
+        let empty = crate::events::History::default();
+        let board = crate::layers::statics::Board {
+            world: self,
+            game: self.src.game,
+            zones: self.src.zones,
+            permanents: self.src.permanents,
+            history: self.src.events.map_or(&empty, |e| e.history()),
+        };
+        crate::layers::statics::matches(&board, selector, ctx)
     }
 }
 
@@ -124,13 +175,15 @@ impl<'a> Builder<'a> {
             let env = GameEnvironment::new(src.game, &board);
             let effects = src.game.effects();
             // REQ-LAYER-001: one layer-major pass; one object at a time if a base is missing.
-            evaluate_all(effects, &env).unwrap_or_else(|_| {
-                src.zones
-                    .all_object_ids()
-                    .into_iter()
-                    .filter_map(|id| evaluate(effects, &env, id).ok().map(|e| (id, e)))
-                    .collect()
-            })
+            LayerCache::new()
+                .evaluate_all(effects, &env)
+                .unwrap_or_else(|_| {
+                    src.zones
+                        .all_object_ids()
+                        .into_iter()
+                        .filter_map(|id| evaluate(effects, &env, id).ok().map(|e| (id, e)))
+                        .collect()
+                })
         };
         Builder {
             src,
@@ -178,7 +231,14 @@ impl<'a> Builder<'a> {
             priority_player_id: turn.priority_player().map(player_wire),
             phase: self.src.events.and_then(|e| e.phase()).map(phase_wire),
             step: self.src.events.and_then(|e| e.step()).map(step_wire),
-            day_night: None,
+            day_night: self.src.day_night.map(|d| {
+                match d {
+                    DayNight::Neither => "NEITHER",
+                    DayNight::Day => "DAY",
+                    DayNight::Night => "NIGHT",
+                }
+                .to_owned()
+            }),
             monarch: self.holder_of(MONARCH),
             initiative: self.holder_of(INITIATIVE),
         }
@@ -198,19 +258,62 @@ impl<'a> Builder<'a> {
                     player_id: player_wire(p),
                     life: s.life(),
                     in_game: s.designation(LOST_THE_GAME).is_none(),
-                    mana_pool: Vec::new(),
+                    mana_pool: self
+                        .src
+                        .play
+                        .and_then(|play| play.pools.get(&p))
+                        .map(mana_pool_view)
+                        .unwrap_or_default(),
                     counters: s.counters().clone(),
                     designations: PlayerDesignationsView {
+                        companion: match s.designation("companion") {
+                            Some(DesignationValue::Text(name)) => Some(name.clone()),
+                            _ => None,
+                        },
+                        companion_options: BTreeMap::new(),
                         speed: int(SPEED),
                         citys_blessing: s.designation(CITYS_BLESSING).is_some(),
                         ring_tempt_count: int(RING_TEMPT_COUNT).unwrap_or(0),
                     },
-                    lands_played_this_turn: None,
-                    land_plays_allowed: DEFAULT_LAND_PLAYS,
-                    max_hand_size: DEFAULT_MAX_HAND_SIZE,
+                    lands_played_this_turn: self.src.play.and_then(|play| {
+                        u64::try_from(play.lands.get(&p).copied().unwrap_or_default()).ok()
+                    }),
+                    land_plays_allowed: self
+                        .src
+                        .play
+                        .map_or(DEFAULT_LAND_PLAYS, |play| play.rules.land_plays_allowed(p)),
+                    max_hand_size: self.src.play.map_or(DEFAULT_MAX_HAND_SIZE, |play| {
+                        let modifier = self
+                            .src
+                            .zones
+                            .contents(ZoneId::Command)
+                            .into_iter()
+                            .find_map(|id| {
+                                let record = self.src.zones.object(id)?;
+                                let def = self.def_of(record.card)?;
+                                if record.owner == p
+                                    && def.layout == fineprint_dsl::card::LayoutBehavior::Vanguard
+                                {
+                                    def.faces.first()?.hand_modifier
+                                } else {
+                                    None
+                                }
+                            })
+                            .unwrap_or_default();
+                        play.rules
+                            .hand_limit_from(p, DEFAULT_MAX_HAND_SIZE.saturating_add(modifier))
+                            .unwrap_or(i64::MAX)
+                    }),
                     hand_count: count(self.src.zones.len(ZoneId::Hand(p))),
                     library_count: count(self.src.zones.len(ZoneId::Library(p))),
-                    commander_damage_taken: BTreeMap::new(),
+                    commander_damage_taken: self
+                        .src
+                        .command_damage
+                        .and_then(|m| m.get(&p))
+                        .into_iter()
+                        .flatten()
+                        .map(|(card, n)| (format!("CARD_{}", card.get()), *n))
+                        .collect(),
                 }
             })
             .collect()
@@ -248,14 +351,13 @@ impl<'a> Builder<'a> {
 
     /// The effect that granted `ability` to `id` in layer 6, if one did (the last such effect
     /// in application order).
-    fn granted_by(&self, id: ObjectId, ability: &AbilityAST) -> Option<EffectId> {
-        let env = GameEnvironment::new(self.src.game, &self.board);
+    fn granted_by(&self, order: &OrderRecord, ability: &AbilityAST) -> Option<EffectId> {
         let effects = self.src.game.effects();
-        let (_, order) = evaluate_with_order(effects, &env, id).ok()?;
         order
             .steps
             .iter()
             .rev()
+            .filter(|step| step.applied)
             .filter_map(|s| match &s.item {
                 OrderItem::Effect(eid) => Some(*eid),
                 OrderItem::Counter(_) => None,
@@ -272,8 +374,9 @@ impl<'a> Builder<'a> {
         id: ObjectId,
         evaluated: &Characteristics,
         base: Option<&Characteristics>,
-        activatable: Option<bool>,
+        activation_viewer: Option<PlayerId>,
     ) -> Vec<AbilityDescriptorView> {
+        let mut order = None;
         evaluated
             .abilities
             .iter()
@@ -283,7 +386,15 @@ impl<'a> Builder<'a> {
                 let granted = if printed {
                     None
                 } else {
-                    self.granted_by(id, a)
+                    order
+                        .get_or_insert_with(|| {
+                            let env = GameEnvironment::new(self.src.game, &self.board);
+                            evaluate_with_order(self.src.game.effects(), &env, id)
+                                .ok()
+                                .map(|(_, order)| order)
+                        })
+                        .as_ref()
+                        .and_then(|order| self.granted_by(order, a))
                 };
                 AbilityDescriptorView {
                     ability_id: b.ability_id.clone(),
@@ -294,7 +405,11 @@ impl<'a> Builder<'a> {
                         _ => None,
                     },
                     is_activatable_now: match a {
-                        AbilityAST::Activated(_) => activatable,
+                        AbilityAST::Activated(_) => activation_viewer.map(|viewer| {
+                            self.src.activations.iter().any(|(actor, object, ability)| {
+                                *actor == viewer && *object == id && *ability == b.ability_id
+                            })
+                        }),
                         _ => None,
                     },
                     granted_by: granted.map(effect_wire),
@@ -308,7 +423,7 @@ impl<'a> Builder<'a> {
         &self,
         id: ObjectId,
         on_battlefield: bool,
-        activatable: Option<bool>,
+        activation_viewer: Option<PlayerId>,
     ) -> Option<EvaluatedCharacteristicsView> {
         let evaluated = self.evaluated.get(&id)?;
         let c = &evaluated.characteristics;
@@ -329,7 +444,29 @@ impl<'a> Builder<'a> {
         Some(EvaluatedCharacteristicsView {
             name: (!names.is_empty()).then(|| names.join(" // ")),
             mana_cost: c.mana_cost.as_ref().map(ToString::to_string),
-            mana_value: evaluated.mana_value(ManaValueContext::OffStack),
+            mana_value: evaluated.mana_value(
+                if self
+                    .src
+                    .zones
+                    .object(id)
+                    .is_some_and(|r| r.zone == ZoneId::Stack)
+                {
+                    let x = self
+                        .src
+                        .memories
+                        .get(id)
+                        .and_then(|m| m.spell_history())
+                        .and_then(|h| h.x_value)
+                        .and_then(|x| u32::try_from(x).ok())
+                        .unwrap_or_default();
+                    ManaValueContext::OnStack(crate::objects::VariableValues {
+                        x,
+                        ..Default::default()
+                    })
+                } else {
+                    ManaValueContext::OffStack
+                },
+            ),
             colors: color_letters(c.colors.bits()),
             card_types: c.card_types.iter().map(|t| t.to_uppercase()).collect(),
             subtypes: c.subtypes.iter().cloned().collect(),
@@ -337,7 +474,7 @@ impl<'a> Builder<'a> {
             toughness,
             base_power,
             base_toughness,
-            abilities: self.abilities(id, c, base.as_ref(), activatable),
+            abilities: self.abilities(id, c, base.as_ref(), activation_viewer),
         })
     }
 
@@ -368,7 +505,11 @@ impl<'a> Builder<'a> {
         let record = *src.zones.object(id)?;
         let permanent = src.permanents.get(id);
         let on_battlefield = record.zone.kind() == ZoneKind::Battlefield;
-        let controller = permanent.map_or(record.controller, |p| p.controller());
+        let controller = src
+            .planar
+            .filter(|&(plane, _)| plane == id)
+            .map(|(_, p)| p)
+            .unwrap_or_else(|| permanent.map_or(record.controller, |p| p.controller()));
         let status = permanent.map_or(
             StatusView {
                 face_down: record.face_down,
@@ -437,8 +578,8 @@ impl<'a> Builder<'a> {
             // R11: the support status is the loaded definition's, never set or upgraded here.
             let def = self.def_of(record.card);
             let activatable = match audience {
-                Audience::Omniscient => Some(false),
-                Audience::Player(p) if p == controller => Some(false),
+                Audience::Omniscient => Some(controller),
+                Audience::Player(p) if p == controller => Some(controller),
                 Audience::Player(_) | Audience::Spectator => None,
             };
             entry.card_id = Some(card_wire(record.card));
@@ -527,18 +668,26 @@ impl<'a> Builder<'a> {
     /// only in the viewer's own library (SRS 2.4).
     fn library(&self, owner: PlayerId, zones: &PlayerZonesView, audience: Audience) -> LibraryView {
         let known_positions = match audience {
-            Audience::Player(p) if p == owner => Some(
-                self.src
-                    .knowledge
-                    .position_known(self.src.zones, p, owner)
-                    .into_iter()
-                    .filter_map(|(index, id)| {
-                        let card = self.src.zones.object(id)?.card;
-                        let def = self.def_of(card)?;
-                        Some((u64::try_from(index).ok()?, def.card_def_id.clone()))
-                    })
-                    .collect(),
-            ),
+            Audience::Player(p)
+                if p == owner
+                    || self
+                        .src
+                        .control
+                        .is_some_and(|c| c.controller_of(owner) == p) =>
+            {
+                Some(
+                    self.src
+                        .knowledge
+                        .position_known(self.src.zones, owner, owner)
+                        .into_iter()
+                        .filter_map(|(index, id)| {
+                            let card = self.src.zones.object(id)?.card;
+                            let def = self.def_of(card)?;
+                            Some((u64::try_from(index).ok()?, def.card_def_id.clone()))
+                        })
+                        .collect(),
+                )
+            }
             _ => None,
         };
         LibraryView {
@@ -546,6 +695,54 @@ impl<'a> Builder<'a> {
             known_contents: self.def_ids(&zones.library.known_cards),
             known_positions,
         }
+    }
+
+    /// The zone projection already enforces card visibility. Keep its entries intact and
+    /// interleave public ability objects in top-first order. Cards still being announced
+    /// can precede the completed entries without having a resolution record yet.
+    fn stack(&self, cards: Vec<ObjectEntryView>) -> Vec<ObjectEntryView> {
+        if self.src.stack.is_empty() {
+            return cards;
+        }
+        let mut ordered = Vec::with_capacity(self.src.stack.len());
+        let mut positions = BTreeMap::new();
+        for item in self.src.stack.iter().rev() {
+            let id = object_wire(item.id);
+            positions.insert(id.clone(), ordered.len());
+            // Never project the source: it may have moved or be hidden from this viewer.
+            ordered.push(ObjectEntryView {
+                object_id: id,
+                owner_id: player_wire(item.owner),
+                controller_id: player_wire(item.controller),
+                card_id: None,
+                card_def_id: None,
+                definition_hash: None,
+                support_status: None,
+                evaluated_characteristics: None,
+                status: StatusView::default(),
+                summoning_sick: false,
+                designations: BTreeMap::new(),
+                memory: BTreeMap::new(),
+                counters: BTreeMap::new(),
+                marked_damage: 0,
+                combat_state: CombatStateView::default(),
+                attached_to: None,
+                attachments: Vec::new(),
+            });
+        }
+        let mut pending = Vec::new();
+        for card in cards {
+            if let Some(&i) = positions.get(&card.object_id) {
+                ordered[i] = card;
+            } else {
+                pending.push(card);
+            }
+        }
+        if pending.is_empty() {
+            return ordered;
+        }
+        pending.extend(ordered);
+        pending
     }
 
     fn redacted_zones(&self, zv: &ZonesView, audience: Audience) -> RedactedZonesView {
@@ -559,11 +756,13 @@ impl<'a> Builder<'a> {
         }
         RedactedZonesView {
             battlefield: self.entries(&zv.battlefield, audience),
-            stack: self.entries(&zv.stack, audience),
+            stack: self.stack(self.entries(&zv.stack, audience)),
             hands,
             libraries,
             graveyards,
             exile: self.entries(&zv.exile, audience),
+            ante: Vec::new(),
+            agenda_reveals: BTreeMap::new(),
             command: self.entries(&zv.command, audience),
         }
     }
@@ -606,11 +805,55 @@ pub(super) fn spectator_projection(src: &ViewSource<'_>) -> Result<ZonesView, Vi
         pz.library.known_cards.clear();
         strip(&mut pz.graveyard);
     }
+    update_permanent_sight(src, &mut zv);
     strip(&mut zv.battlefield);
     strip(&mut zv.stack);
     strip(&mut zv.exile);
     strip(&mut zv.command);
     Ok(zv)
+}
+
+/// Shared by public state and event redaction (REQ-CORE-004).
+pub(super) fn player_projection(src: &ViewSource<'_>, p: PlayerId) -> Result<ZonesView, ViewError> {
+    // REQ-CORE-004: the projection V(S, P) decides what the viewer can see.
+    let mut zv = src
+        .knowledge
+        .project_controlled(
+            src.zones,
+            p,
+            src.control.unwrap_or(&crate::turn::PlayerControl::new()),
+        )
+        .map_err(|_| ViewError::UnknownPlayer(p))?;
+    if src.game.player(p).is_none() {
+        return Err(ViewError::UnknownPlayer(p));
+    }
+    if let Some(mate) = crate::format::thg::partner(src.game, p)
+        && let Some(player) = zv.players.get_mut(&mate)
+    {
+        let partner = src
+            .knowledge
+            .project(src.zones, mate)
+            .map_err(|_| ViewError::UnknownPlayer(mate))?;
+        if let Some(own) = partner.players.get(&mate) {
+            player.hand = own.hand.clone();
+        }
+    }
+    update_permanent_sight(src, &mut zv);
+    Ok(zv)
+}
+
+fn update_permanent_sight(src: &ViewSource<'_>, zv: &mut ZonesView) {
+    let subjects = src
+        .control
+        .unwrap_or(&crate::turn::PlayerControl::new())
+        .viewing_players(zv.viewer);
+    for object in &mut zv.battlefield {
+        if let Some(record) = src.zones.object(object.id) {
+            *object = src
+                .knowledge
+                .live_object_view(*record, &subjects, src.permanents);
+        }
+    }
 }
 
 /// Builds the redacted view of `viewer` (see [`super::project_view`]).
@@ -620,14 +863,7 @@ pub(super) fn project(
 ) -> Result<RedactedGameStateView, ViewError> {
     let (zv, audience, viewer_id) = match viewer {
         Viewer::Player(p) => {
-            // REQ-CORE-004: the projection V(S, P) decides what the viewer can see.
-            let zv = src
-                .knowledge
-                .project(src.zones, p)
-                .map_err(|_| ViewError::UnknownPlayer(p))?;
-            if src.game.player(p).is_none() {
-                return Err(ViewError::UnknownPlayer(p));
-            }
+            let zv = player_projection(src, p)?;
             (zv, Audience::Player(p), Some(player_wire(p)))
         }
         Viewer::Spectator => (spectator_projection(src)?, Audience::Spectator, None),
@@ -667,14 +903,59 @@ pub(super) fn omniscient(src: &ViewSource<'_>) -> OmniscientGameState {
         players: b.players(),
         zones: OmniscientZonesView {
             battlefield: b.all_entries(ZoneId::Battlefield),
-            stack: b.all_entries(ZoneId::Stack),
+            stack: b.stack(b.all_entries(ZoneId::Stack)),
             hands,
             libraries,
             graveyards,
             exile: b.all_entries(ZoneId::Exile),
+            ante: Vec::new(),
+            agenda_reveals: BTreeMap::new(),
             command: b.all_entries(ZoneId::Command),
         },
     }
+}
+
+/// Group by visible facts only. Sources and riders are private to the engine.
+fn mana_pool_view(pool: &ManaPool) -> Vec<ManaPoolEntryView> {
+    let mut groups = BTreeMap::new();
+    for unit in pool.units() {
+        let amount = groups
+            .entry((unit.mana_type, &unit.restrictions))
+            .or_insert(0_i64);
+        *amount = amount.saturating_add(1);
+    }
+    groups
+        .into_iter()
+        .map(|((kind, restrictions), amount)| {
+            let color = match kind {
+                ManaType::White => "W",
+                ManaType::Blue => "U",
+                ManaType::Black => "B",
+                ManaType::Red => "R",
+                ManaType::Green => "G",
+                ManaType::Colorless => "C",
+            };
+            ManaPoolEntryView {
+                color: color.to_owned(),
+                amount,
+                restrictions: restrictions
+                    .iter()
+                    .map(|restriction| {
+                        let tags = restriction.tags();
+                        if let Some(tag) = tags
+                            .first()
+                            .filter(|tag| tags.len() == 1 && !tag.starts_with('['))
+                        {
+                            tag.clone()
+                        } else {
+                            // Preserve the alternatives of each restriction as one string.
+                            serde_json::to_string(tags).expect("sets of strings serialize")
+                        }
+                    })
+                    .collect(),
+            }
+        })
+        .collect()
 }
 
 /// A zone size as a wire count.

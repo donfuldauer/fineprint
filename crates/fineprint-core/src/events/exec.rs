@@ -81,6 +81,24 @@ pub struct EventContext<'a> {
     pub provider: &'a dyn CharacteristicsProvider,
 }
 
+// CR 120.3, 608.2h. Read evaluated abilities, including granted ones.
+pub(crate) fn damage_keywords(
+    c: &crate::objects::Characteristics,
+) -> crate::keywords::KeywordFacts {
+    let mut facts = crate::keywords::KeywordFacts::default();
+    let mut registry = None;
+    for a in &c.abilities {
+        if let fineprint_dsl::ability::AbilityAST::Keyword(k) = a
+            && let Ok(e) = registry
+                .get_or_insert_with(crate::keywords::KeywordRegistry::with_all)
+                .expand(k)
+        {
+            facts.merge(&e.facts);
+        }
+    }
+    facts
+}
+
 /// A clone of every component of an [`EventContext`], for all-or-nothing execution.
 #[derive(Clone)]
 struct Snapshot {
@@ -117,6 +135,11 @@ struct LkiProvider<'a> {
 }
 
 impl CharacteristicsProvider for LkiProvider<'_> {
+    // CR 613.1b: carry the evaluated controller into departure LKI.
+    fn controller(&self, id: ObjectId) -> Option<PlayerId> {
+        self.inner.controller(id)
+    }
+
     fn characteristics(&self, id: ObjectId) -> Option<Characteristics> {
         self.inner.characteristics(id)
     }
@@ -460,11 +483,12 @@ impl EventContext<'_> {
             GameEvent::Draw { player } => self.draw(*player, mode, unattached),
             GameEvent::Damage {
                 source_controller,
+                source,
+                combat,
                 target,
                 amount,
-                ..
             } => self
-                .damage(*source_controller, *target, *amount)
+                .damage(*source, *combat, *source_controller, *target, *amount)
                 .map(applied),
             GameEvent::LifeChange { player, delta } => {
                 self.life_change(*player, *delta).map(applied)
@@ -616,7 +640,28 @@ impl EventContext<'_> {
             // into existence during this batch; capture it just before its own move.
             LkiMode::On(_) => self.capture(object, &request)?,
         };
-        let moved = self.zones.move_object(self.ids, object, request)?;
+        // A command-zone replacement on one component never redirects the others.
+        let returning = self
+            .permanents
+            .get(object)
+            .filter(|p| {
+                !p.command_returns.is_empty()
+                    && matches!(
+                        request.to,
+                        ZoneKind::Hand | ZoneKind::Library | ZoneKind::Graveyard | ZoneKind::Exile
+                    )
+            })
+            .map(|p| &p.command_returns);
+        let primary_request = if self
+            .zones
+            .object(object)
+            .is_some_and(|o| returning.is_some_and(|s| s.contains(&o.card)))
+        {
+            MoveRequest::new(ZoneKind::Command)
+        } else {
+            request
+        };
+        let moved = self.zones.move_object(self.ids, object, primary_request)?;
         if moved.old == moved.new {
             // CR 400.7: a same-zone reposition is not a zone change: no LKI belongs to it (an
             // id pre-captured for a later departure in the batch is reported by that event).
@@ -639,6 +684,27 @@ impl EventContext<'_> {
                 unattached.push(UnattachRecord { attachment, host });
             }
             // CR 110.1: it stops being a permanent (this drops the links read above).
+            // CR 731.3a: the host has already moved. Give each other card
+            // its own destination residency inside the same atomic event.
+            if let Some(permanent) = self.permanents.get(moved.old)
+                && !permanent.components.is_empty()
+            {
+                let primary = self
+                    .zones
+                    .object(moved.new)
+                    .ok_or(EventError::UnknownObject(moved.new))?;
+                let (card, owner) = (primary.card, primary.owner);
+                for &part in &permanent.components {
+                    if part != card {
+                        let dest = if returning.is_some_and(|s| s.contains(&part)) {
+                            MoveRequest::new(ZoneKind::Command)
+                        } else {
+                            request
+                        };
+                        self.zones.create_object(self.ids, part, owner, dest)?;
+                    }
+                }
+            }
             self.permanents.leave(moved.old)?;
         }
         if moved.to == ZoneId::Battlefield {
@@ -662,9 +728,11 @@ impl EventContext<'_> {
     // -----------------------------------------------------------------------------------------
 
     /// CR 120.8: 0 damage is no damage. CR 119.2, CR 120.3a: damage to a player is life
-    /// loss. CR 120.3e: damage to a permanent is marked on it.
+    /// loss. CR 120.3e: damage is marked on creatures, including multi-type creatures.
     fn damage(
         &mut self,
+        source: Option<ObjectId>,
+        combat: bool,
         source_controller: Option<PlayerId>,
         target: DamageTarget,
         amount: i64,
@@ -676,25 +744,59 @@ impl EventContext<'_> {
             // CR 120.8
             return Ok(None);
         }
+        // CR 608.2h, 702.90d, 702.80b. Snapshot source abilities even for a delayed hit.
+        let facts = source
+            .and_then(|id| {
+                self.provider
+                    .characteristics(id)
+                    .or_else(|| self.lki.get(id).map(|r| r.characteristics().clone()))
+            })
+            .map_or_else(crate::keywords::KeywordFacts::default, |c| {
+                damage_keywords(&c)
+            });
         let turn = self.turn();
         match target {
             DamageTarget::Player(p) => {
-                self.adjust_life(p, -amount)?;
+                // CR 120.3a-b: toxic is additive and combat-only. Infect replaces life loss.
+                let toxic = if combat {
+                    i64::try_from(facts.toxic).map_err(|_| EventError::Overflow)?
+                } else {
+                    0
+                };
+                let poison = if facts.infect {
+                    amount.checked_add(toxic).ok_or(EventError::Overflow)?
+                } else {
+                    self.life_change(p, -amount)?;
+                    toxic
+                };
+                self.add_counters(CounterTarget::Player(p), "poison", poison)?;
                 let history = self.events.history_mut();
-                // CR 119.2, CR 120.3a
-                history.add(turn, HistoryStat::LifeLost, p, amount);
                 history.add(turn, HistoryStat::DamageDealtToPlayer, p, amount);
             }
             DamageTarget::Object(o) => {
                 self.require_permanent(o)?;
-                // CR 120.3e
-                let marked = self
-                    .events
-                    .markers()
-                    .damage(o)
-                    .checked_add(amount)
-                    .ok_or(EventError::Overflow)?;
-                self.events.markers_mut().set_damage(o, marked);
+                // CR 120.3e, 120.6: a noncreature can be dealt damage, but it gains no
+                // new marks and retains its previous ones. An object created earlier in
+                // this same batch can be absent from the snapshot. Preserve the existing
+                // damage behavior in that case.
+                if self
+                    .provider
+                    .characteristics(o)
+                    .is_none_or(|c| c.card_types.contains("Creature"))
+                {
+                    // CR 120.3d: a single result even if both keywords apply.
+                    if facts.infect || facts.wither {
+                        self.add_counters(CounterTarget::Object(o), "-1/-1", amount)?;
+                    } else {
+                        let marked = self
+                            .events
+                            .markers()
+                            .damage(o)
+                            .checked_add(amount)
+                            .ok_or(EventError::Overflow)?;
+                        self.events.markers_mut().set_damage(o, marked);
+                    }
+                }
             }
         }
         if let Some(controller) = source_controller {
@@ -724,7 +826,7 @@ impl EventContext<'_> {
     /// CR 119.3: life gain and loss. CR 119.9, CR 119.10: gaining 0 life is no event (losing 0
     /// is treated the same, see DECISIONS).
     fn life_change(&mut self, player: PlayerId, delta: i64) -> Result<Option<Outcome>, EventError> {
-        if delta == 0 {
+        if delta == 0 || self.provider.prohibits_life_change(player, delta) {
             // CR 119.9, CR 119.10
             return Ok(None);
         }

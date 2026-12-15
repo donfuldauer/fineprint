@@ -1764,3 +1764,42 @@ fn req_dsl_014_random_cost_params_never_panic() {
     }
     assert!(expanded > 0);
 }
+
+/// REQ-DSL-014. Repeated payments are counted separately, including two
+/// independent conspire instances on a single spell.
+#[test]
+fn req_dsl_014_extended_cost_instances() {
+    let more = [
+        pay("REPLICATE", 3),
+        pay("CONSPIRE", 1),
+        pay("CONSPIRE", 1),
+        pay("SPLICE", 1),
+        pay("OFFERING", 1),
+        pay("JUMP_START", 1),
+        pay("TEAMWORK", 1),
+        pay("TIERED", 1),
+    ];
+    for alt in [
+        "AWAKEN",
+        "SURGE",
+        "EMERGE",
+        "PROWL",
+        "SPECTACLE",
+        "MUTATE",
+        "CLEAVE",
+        "MORE_THAN_MEETS_THE_EYE",
+        "DISGUISE",
+        "WEB_SLINGING",
+        "SNEAK",
+        "BEAM_ME_UP",
+        "MAYHEM",
+    ] {
+        check_cost_choice(&[alt], &more).expect("valid choices");
+        let mut history = SpellHistory::default();
+        record_spell_history(&mut history, Some(alt), &more);
+        assert_eq!(paid_times(&history, &alt.to_ascii_lowercase()), 1);
+        assert_eq!(paid_times(&history, "replicate"), 3);
+        assert_eq!(paid_times(&history, "conspire"), 2);
+    }
+    assert!(check_cost_choice(&[], &[pay("CONSPIRE", 2)]).is_err());
+}

@@ -792,7 +792,7 @@ fn decode_step(node: &Node, path: &str) -> Result<ScriptStep> {
     };
     let (tn, tp) = answer_obj.req("type")?;
     let t = string(tn, &tp)?;
-    if !ANSWER_TYPES.contains(&t.as_str()) {
+    if t != "SETUP" && !ANSWER_TYPES.contains(&t.as_str()) {
         return Err(err(
             ScenarioErrorKind::UnknownTag,
             &tp,

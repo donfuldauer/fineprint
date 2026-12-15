@@ -187,8 +187,13 @@ fn resolve_slots(
                 .source
                 .and_then(|id| env.memory(id))
                 .and_then(|m| m.choice(key));
-            match remembered {
-                Some(ChoiceValue::Player(p)) => push_player(env, &mut out, *p),
+            match (remembered, ctx.linked.get(key)) {
+                (Some(ChoiceValue::Player(p)), _) => push_player(env, &mut out, *p),
+                (_, Some(list)) if !list.is_empty() => {
+                    for referent in list {
+                        push_referent(env, &mut out, *referent);
+                    }
+                }
                 _ => unresolved(&mut out),
             }
         }
@@ -201,7 +206,7 @@ fn resolve_slots(
             out.extend(
                 apnap_players(env)
                     .into_iter()
-                    .filter(|p| *p != ctx.controller)
+                    .filter(|p| env.opponents(*p, ctx.controller))
                     .map(|p| Slot::Item(Referent::Player(p))),
             );
         }
@@ -275,15 +280,16 @@ pub fn select_objects(
             }
             Ok(out)
         }
-        ObjectSelectorAST::Filter(filter) => select_filtered(env, ctx, filter),
+        ObjectSelectorAST::Filter(filter) => select_filtered(env, ctx, filter, None),
     }
 }
 
 /// The filter form of [`select_objects`].
-fn select_filtered(
+pub(crate) fn select_filtered(
     env: &dyn InterpEnv,
     ctx: &EvalContext,
     filter: &SelectorFilter,
+    snapshot: Option<&ObjectView>,
 ) -> Result<Resolution<ObjectId>, InterpError> {
     let default_zones = [Zone::Battlefield];
     let zones: &[Zone] = filter.zones.as_deref().unwrap_or(&default_zones);
@@ -292,9 +298,20 @@ fn select_filtered(
     for zone in zones {
         ids.extend(env.objects_in(*zone));
     }
+    // A referenced departed object competes in its previous zone, before
+    // predicate, ordering and count are applied to the candidate set.
+    if let Some(view) = snapshot
+        && zones.contains(&view.zone)
+    {
+        ids.insert(view.id);
+    }
     let mut views = Vec::new();
     for id in ids {
-        let Some(view) = env.object(id) else {
+        let Some(view) = snapshot
+            .filter(|v| v.id == id)
+            .cloned()
+            .or_else(|| env.object(id))
+        else {
             continue;
         };
         let keep = match &filter.predicate {

@@ -930,6 +930,21 @@ fn draw_count_above_limit_is_refused() {
 // MILL
 // ---------------------------------------------------------------------------------------------
 
+/// CR 404.3: only the expected owners may be asked, in the given order.
+/// No default is supplied for a discard selection or a duplicate prompt.
+fn ordered_graveyards(h: &Host, ins: &Instruction, owners: &[u64]) -> Run {
+    let mut answers = Vec::new();
+    for &owner in owners {
+        let request = zrun(h, &ctx1(), ins, &answers).pending();
+        assert_eq!(request.chooser, p(owner));
+        assert_eq!(request.choice_type, ChoiceType::OrderCards);
+        assert_eq!(request.reason.cr, "CR 404.3");
+        assert!(!request.hidden);
+        answers.push(request.default_on_timeout);
+    }
+    zrun(h, &ctx1(), ins, &answers)
+}
+
 /// REQ-DSL-010, CR 701.17a: MILL 2 puts the top two cards into the graveyard in one batch,
 /// top card first, cause Mill.
 #[test]
@@ -940,7 +955,7 @@ fn mill_happy_path() {
         player: controller(),
         count: lit(2),
     };
-    let out = zrun(&h, &ctx1(), &ins, &[]).done();
+    let out = ordered_graveyards(&h, &ins, &[1]).done();
     assert_eq!(out.submitted.len(), 1);
     assert_eq!(
         out.submitted_events(),
@@ -970,7 +985,7 @@ fn mill_more_than_library_mills_all() {
         player: controller(),
         count: lit(5),
     };
-    let out = zrun(&h, &ctx1(), &ins, &[]).done();
+    let out = ordered_graveyards(&h, &ins, &[1]).done();
     assert_eq!(out.zone(ZoneId::Graveyard(p(1))).len(), 3);
     assert!(out.zone(ZoneId::Library(p(1))).is_empty());
     assert!(out.events.empty_library_draws().is_empty());
@@ -1034,12 +1049,12 @@ fn discard_asks_the_player() {
 }
 
 /// REQ-DSL-010, CR 701.9b, CR 609.3: discarding more than the hand holds discards the whole
-/// hand without a question.
+/// hand without asking which cards to discard.
 #[test]
 fn discard_more_than_hand_discards_all_without_asking() {
     let mut h = Host::new();
     hand(&mut h, 1, 2);
-    let out = zrun(&h, &ctx1(), &discard(5, None), &[]).done();
+    let out = ordered_graveyards(&h, &discard(5, None), &[1]).done();
     assert!(out.zone(ZoneId::Hand(p(1))).is_empty());
     assert_eq!(out.zone(ZoneId::Graveyard(p(1))).len(), 2);
 }
@@ -1054,15 +1069,15 @@ fn discard_other_chooser() {
     assert_eq!(req.chooser, p(2));
 }
 
-/// REQ-DSL-011, REQ-CORE-006, CR 701.9b: a random discard asks nothing, draws only from the
+/// REQ-DSL-011, REQ-CORE-006, CR 701.9b: a random discard selects cards using only the
 /// host's PRNG and is deterministic for a seed.
 #[test]
 fn discard_random_is_deterministic() {
     let mut h = Host::new();
     hand(&mut h, 1, 5);
     let ins = discard(2, Some(random_spec(ChoiceKind::Objects)));
-    let a = zrun(&h, &ctx1(), &ins, &[]).done();
-    let b = zrun(&h, &ctx1(), &ins, &[]).done();
+    let a = ordered_graveyards(&h, &ins, &[1]).done();
+    let b = ordered_graveyards(&h, &ins, &[1]).done();
     assert_eq!(a.submitted, b.submitted);
     assert_eq!(a.random_calls, vec![5, 4]);
     assert_eq!(a.zone(ZoneId::Graveyard(p(1))).len(), 2);
@@ -1683,8 +1698,8 @@ fn zone_runs_are_deterministic() {
         player: all_players(),
         count: lit(2),
     };
-    let a = zrun(&h, &ctx1(), &ins, &[]);
-    let b = zrun(&h.clone(), &ctx1(), &ins, &[]);
+    let a = ordered_graveyards(&h, &ins, &[3, 1, 2]);
+    let b = ordered_graveyards(&h.clone(), &ins, &[3, 1, 2]);
     assert_eq!(a.hash(), b.hash());
     let (a, b) = (a.done(), b.done());
     assert_eq!(a.events.log(), b.events.log());
@@ -1785,4 +1800,31 @@ fn search_random_uses_prng() {
     assert_eq!(a.random_calls, vec![4, 3]);
     assert_eq!(a.submitted, b.submitted);
     assert_eq!(a.zone(ZoneId::Hand(p(1))).len(), 2);
+}
+
+/// REQ-DSL-014. Surveil allows the rest to be reordered but none to be put on bottom.
+#[test]
+fn req_dsl_014_surveil_orders_the_rest_on_top() {
+    let mut h = Host::new();
+    let lib = library(&mut h, 1, 3);
+    let ctx = ctx_with(1, &lib[..2], &[]);
+    let mut choice = ChoiceSpec::new(controller(), ChoiceKind::Objects);
+    choice.max = Some(ValueExpressionAST::Literal(0));
+    let ins = Instruction::PutOnTopOrBottom {
+        objects: objs(),
+        player: controller(),
+        choice: Some(choice),
+    };
+    let request = zrun(&h, &ctx, &ins, &[]).pending();
+    assert_eq!(request.choice_type, ChoiceType::OrderCards);
+    let order = ChoiceResponse::SubmitOrdering {
+        top: vec![lib[1], lib[0]],
+        bottom: vec![],
+        graveyard: vec![],
+    };
+    let out = zrun(&h, &ctx, &ins, &[order]).done();
+    assert_eq!(
+        out.zone(ZoneId::Library(p(1))),
+        vec![lib[1], lib[0], lib[2]]
+    );
 }

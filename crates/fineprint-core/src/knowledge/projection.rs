@@ -95,72 +95,126 @@ impl Knowledge {
     /// # Errors
     /// [`KnowledgeError::UnknownPlayer`]`(viewer)`.
     pub fn project(&self, zones: &Zones, viewer: PlayerId) -> Result<ZonesView, KnowledgeError> {
-        require_player(zones, viewer)?;
+        self.project_controlled(zones, viewer, &crate::turn::PlayerControl::new())
+    }
+
+    /// CR 724.4. Union only in-game visibility. No outside pool or sideboard
+    /// participates in this projection. Does not persist look permissions.
+    ///
+    /// # Errors
+    /// Unknown viewer or controlled seat.
+    pub fn project_controlled(
+        &self,
+        zones: &Zones,
+        viewer: PlayerId,
+        control: &crate::turn::PlayerControl,
+    ) -> Result<ZonesView, KnowledgeError> {
+        let subjects = control.viewing_players(viewer);
+        for &seat in &subjects {
+            require_player(zones, seat)?;
+        }
         let players = zones
             .players()
             .into_iter()
-            .map(|p| (p, self.project_player(zones, viewer, p)))
+            .map(|p| (p, self.project_player(zones, &subjects, p)))
             .collect();
         Ok(ZonesView {
             viewer,
             players,
-            battlefield: self.objects(zones, viewer, ZoneId::Battlefield),
-            stack: self.objects(zones, viewer, ZoneId::Stack),
-            exile: self.objects(zones, viewer, ZoneId::Exile),
-            command: self.objects(zones, viewer, ZoneId::Command),
+            battlefield: self.objects(zones, &subjects, ZoneId::Battlefield),
+            stack: self.objects(zones, &subjects, ZoneId::Stack),
+            exile: self.objects(zones, &subjects, ZoneId::Exile),
+            command: self.objects(zones, &subjects, ZoneId::Command),
         })
     }
 
-    fn project_player(&self, zones: &Zones, viewer: PlayerId, player: PlayerId) -> PlayerZonesView {
+    fn project_player(
+        &self,
+        zones: &Zones,
+        subjects: &BTreeSet<PlayerId>,
+        player: PlayerId,
+    ) -> PlayerZonesView {
         // CR 401.2, CR 401.3: a library is a face-down pile anyone may count.
         let library = LibraryView {
             count: zones.len(ZoneId::Library(player)),
-            known_cards: self.known_cards(zones, viewer, ZoneId::Library(player)),
+            known_cards: self.known_cards(zones, subjects, ZoneId::Library(player)),
         };
         // CR 402.3: a player may look at their own hand; others may count it.
-        let hand = if player == viewer {
-            HandView::Own(self.objects(zones, viewer, ZoneId::Hand(player)))
+        let hand = if subjects.contains(&player) {
+            HandView::Own(self.objects(zones, subjects, ZoneId::Hand(player)))
         } else {
             HandView::Opponent {
                 count: zones.len(ZoneId::Hand(player)),
-                known_cards: self.known_cards(zones, viewer, ZoneId::Hand(player)),
+                known_cards: self.known_cards(zones, subjects, ZoneId::Hand(player)),
             }
         };
         PlayerZonesView {
             library,
             hand,
-            graveyard: self.objects(zones, viewer, ZoneId::Graveyard(player)),
+            graveyard: self.objects(zones, subjects, ZoneId::Graveyard(player)),
         }
     }
 
     /// The identifiable cards of the hidden `zone`, as a set ordered by card id only.
-    fn known_cards(&self, zones: &Zones, viewer: PlayerId, zone: ZoneId) -> BTreeSet<CardId> {
+    fn known_cards(
+        &self,
+        zones: &Zones,
+        subjects: &BTreeSet<PlayerId>,
+        zone: ZoneId,
+    ) -> BTreeSet<CardId> {
         zones
             .contents(zone)
             .into_iter()
             .filter_map(|id| zones.object(id).copied())
-            .filter(|r| self.identifies(r, viewer))
+            .filter(|r| subjects.iter().any(|&p| self.identifies(r, p)))
             .map(|r| r.card)
             .collect()
     }
 
     /// One view per object of `zone`, in contents order.
-    fn objects(&self, zones: &Zones, viewer: PlayerId, zone: ZoneId) -> Vec<ObjectView> {
+    fn objects(
+        &self,
+        zones: &Zones,
+        subjects: &BTreeSet<PlayerId>,
+        zone: ZoneId,
+    ) -> Vec<ObjectView> {
         zones
             .contents(zone)
             .into_iter()
             .filter_map(|id| zones.object(id).copied())
-            .map(|r| self.object_view(&r, viewer))
+            .map(|r| self.object_view(&r, subjects))
             .collect()
     }
 
-    fn object_view(&self, record: &ObjectRecord, viewer: PlayerId) -> ObjectView {
+    fn object_view(&self, record: &ObjectRecord, subjects: &BTreeSet<PlayerId>) -> ObjectView {
         ObjectView {
             id: record.id,
             owner: record.owner,
             controller: record.controller,
             face_down: record.face_down,
-            card: self.identifies(record, viewer).then_some(record.card),
+            card: subjects
+                .iter()
+                .any(|&p| self.identifies(record, p))
+                .then_some(record.card),
         }
+    }
+}
+
+impl Knowledge {
+    /// Use the current permanent status and controller for implicit identity access
+    /// while retaining the card's independently acquired knowledge.
+    pub(crate) fn live_object_view(
+        &self,
+        mut record: ObjectRecord,
+        subjects: &BTreeSet<PlayerId>,
+        permanents: &crate::permanent::Permanents,
+    ) -> ObjectView {
+        if record.zone == ZoneId::Battlefield
+            && let Some(p) = permanents.get(record.id)
+        {
+            record.controller = p.controller();
+            record.face_down = p.status().face_down;
+        }
+        self.object_view(&record, subjects)
     }
 }

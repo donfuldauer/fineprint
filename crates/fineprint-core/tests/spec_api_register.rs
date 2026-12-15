@@ -6,8 +6,7 @@
 //! (REQ-API-002, REQ-ARCH-000, R11). Black-box: written from the FP-077 brief only.
 //!
 //! Card coverage is a property of the registered database and is never assumed: every
-//! definition is counted by the support status it carries; nothing becomes VERIFIED by
-//! declaration of the engine.
+//! accepted definition is counted by its status. A client cannot declare VERIFIED (REQ-ING-008).
 
 #[path = "spec_api_support.rs"]
 mod support;
@@ -64,9 +63,11 @@ fn valid_definitions_are_accepted_and_counted() {
     assert_eq!(counts(&e.engine_info().card_coverage), [n, 0, n, 0, 0]);
 
     let rep = e.register_card_definitions(statuses());
-    assert!(rep.rejected.is_empty(), "{:?}", rep.rejected);
-    assert_eq!(rep.accepted.len(), 5);
-    assert_eq!(counts(&rep.coverage), [n + 5, 2, n + 1, 1, 1]);
+    assert_eq!(rep.rejected.len(), 2);
+    assert_eq!(rep.rejected[0].card_def_id, "test.api_r_verified");
+    assert_eq!(rep.rejected[1].card_def_id, "test.api_r_verified_2");
+    assert_eq!(rep.accepted.len(), 3);
+    assert_eq!(counts(&rep.coverage), [n + 3, 0, n + 1, 1, 1]);
     assert!(!rep.coverage.database_loaded);
     let info = e.engine_info().card_coverage;
     assert_eq!(counts(&info), counts(&rep.coverage));
@@ -147,11 +148,12 @@ fn same_definition_twice_is_idempotent() {
     assert!(rep.rejected.is_empty(), "{:?}", rep.rejected);
     assert_eq!(counts(&rep.coverage), first);
     // Twice in one batch, too.
-    let d = restatus(&def(GREEN_4_4), "test.api_twice", SupportStatus::Verified);
+    let d = restatus(&def(GREEN_4_4), "test.api_twice", SupportStatus::AutoParsed);
     let rep = e.register_card_definitions(vec![d.clone(), d]);
     assert!(rep.rejected.is_empty(), "{:?}", rep.rejected);
     assert_eq!(rep.coverage.cards_total, first[0] + 1);
-    assert_eq!(rep.coverage.verified, 1);
+    assert_eq!(rep.coverage.verified, 0);
+    assert_eq!(rep.coverage.auto_parsed, first[2] + 1);
     // And the cards still play.
     let s = start(e.as_mut(), cfg(), 1);
     assert!(pending(e.as_ref(), s).is_some());
@@ -165,7 +167,6 @@ fn different_definition_under_existing_id_is_rejected() {
     let before = counts(&e.engine_info().card_coverage);
     let mut changed = def(GREEN_2_2);
     changed.digital_only = !changed.digital_only;
-    changed.support_status = SupportStatus::Verified;
     let changed = changed.seal().expect("seal");
     changed.verify_hash().expect("valid hash");
     let rep = e.register_card_definitions(vec![changed]);
@@ -188,7 +189,7 @@ fn register_card_database() {
     // Empty artifact on a fresh engine.
     let mut e = RulesEngine::new();
     assert!(!e.engine_info().card_coverage.database_loaded);
-    let rep = e.register_card_database(CardDatabaseArtifact {
+    let rep = e.register_card_database(CardDatabaseArtifact::InMemory {
         database_version: "test.db@1".to_string(),
         cards: Vec::new(),
     });
@@ -206,18 +207,17 @@ fn register_card_database() {
         "test.api_db_bad",
         SupportStatus::Verified,
     )));
-    let rep = e.register_card_database(CardDatabaseArtifact {
+    let rep = e.register_card_database(CardDatabaseArtifact::InMemory {
         database_version: "test.db@2".to_string(),
         cards,
     });
     assert!(rep.coverage.database_loaded);
-    assert_eq!(rep.accepted.len(), 5);
-    assert_eq!(rep.rejected.len(), 1);
-    assert_eq!(rep.rejected[0].card_def_id, "test.api_db_bad");
-    assert_eq!(
-        rep.coverage.verified, 2,
-        "only definitions carrying VERIFIED count as verified"
-    );
+    assert_eq!(rep.accepted.len(), 3);
+    assert_eq!(rep.rejected.len(), 3);
+    assert_eq!(rep.rejected[0].card_def_id, "test.api_r_verified");
+    assert_eq!(rep.rejected[1].card_def_id, "test.api_r_verified_2");
+    assert_eq!(rep.rejected[2].card_def_id, "test.api_db_bad");
+    assert_eq!(rep.coverage.verified, 0, "no VERIFIED by declaration");
     assert_eq!(rep.coverage.partial, 1);
     assert_eq!(rep.coverage.unsupported, 1);
     assert!(e.engine_info().card_coverage.database_loaded);
@@ -246,7 +246,7 @@ fn property_registration_counts() {
         let tamper = rng.below(4) == 0;
         let d = if tamper { tampered_hash(&d) } else { d };
         let rep = e.register_card_definitions(vec![d]);
-        if tamper {
+        if tamper || status == SupportStatus::Verified {
             assert_eq!(rep.rejected.len(), 1);
         } else {
             assert_eq!(rep.accepted.len(), 1);
@@ -264,7 +264,7 @@ fn registration_never_changes_rules_parity() {
     let parity = format!("{:?}", e.engine_info().rules_parity);
     let _ = e.register_card_definitions(library());
     let _ = e.register_card_definitions(statuses());
-    let _ = e.register_card_database(CardDatabaseArtifact {
+    let _ = e.register_card_database(CardDatabaseArtifact::InMemory {
         database_version: "test.db@3".to_string(),
         cards: Vec::new(),
     });

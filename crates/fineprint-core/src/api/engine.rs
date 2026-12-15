@@ -5,6 +5,11 @@
 //! [`IRulesEngine`] and its implementation [`RulesEngine`] (REQ-API-001, REQ-API-002,
 //! REQ-ARCH-000).
 
+#[path = "inspect.rs"]
+pub(crate) mod inspect;
+#[path = "shortcut.rs"]
+mod shortcut;
+
 use core::fmt;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -13,7 +18,7 @@ use fineprint_base::ids::{IdGenerator, PlayerId};
 use fineprint_base::prng::ALGORITHM_ID;
 use fineprint_dsl::card::{CardDefinitionDSL, DSL_VERSION, SupportStatus, check_dsl_version};
 
-use super::host::{Procedure, Tap, UNSUPPORTED, World, procedure, read_tap, write_tap};
+use super::host::{Procedure, Tap, World, procedure, read_tap, write_tap};
 use super::types::{
     ApiError, CardDatabaseArtifact, CoverageReport, EngineInfo, GameOverReason, MatchConfig,
     MatchSessionId, ParityLevel, ParityReport, PlayerAction, PriorityYieldConfig,
@@ -34,6 +39,9 @@ use crate::layers::StampReason;
 use crate::memory::{LkiStore, MemoryTable};
 use crate::permanent::Permanents;
 use crate::replacement::ReplacementRegistry;
+use crate::replay::{
+    ReplayAction, ReplayError, ReplayHeader, ReplayLoadResult, ReplayLog, format_hash,
+};
 use crate::sba::StoredSbaEnvironment;
 use crate::state::GameState;
 use crate::turn::{PlayerControl, StartOptions, TurnState};
@@ -43,8 +51,13 @@ use crate::view::{
 };
 use crate::zones::{MoveRequest, Position, ZoneKind, Zones, ZonesConfig};
 
-/// The only number of seats this version supports.
+#[cfg(feature = "simulation")]
+mod simulation;
+
+/// Minimum seat count.
 pub const SUPPORTED_SEATS: usize = 2;
+/// Maximum seats per session to bound untrusted setup and solver inputs.
+pub const MAX_SEATS: usize = 32;
 
 /// The most cards one main deck may put into a library (a guard against untrusted counts).
 pub const MAX_LIBRARY_CARDS: u64 = 1_000;
@@ -54,36 +67,54 @@ pub const MAX_LIBRARY_CARDS: u64 = 1_000;
 const MAX_RUNS: usize = 100_000;
 
 /// The rules areas the API cannot run yet (REQ-ARCH-000), in a fixed order.
-const NOT_IMPLEMENTED: [&str; 9] = [
-    "playing lands",
-    "casting spells",
-    "activating abilities",
-    "special actions",
-    "stack resolution",
-    "triggered abilities",
+const NOT_IMPLEMENTED: [&str; 4] = [
+    "alternate casting costs and layouts",
+    "special actions outside supported abilities",
+    "triggered abilities outside supported events",
     "continuous effects",
-    "combat",
-    "games of more than two players",
 ];
 
 /// The public engine API (REQ-API-002, SRS 13.2), a synchronous state-transition library
 /// (REQ-API-001): no I/O, no clock, no environment access. Every call is a deterministic
 /// function of the engine's state and its arguments (R3); a call that returns an error changes
-/// nothing.
+/// nothing except for the sticky marker on attempted sandbox commands.
 pub trait IRulesEngine {
+    /// Trusted V1 match checkpoint for replay verification (REQ-API-005).
+    /// Never send this digest to a player. Engines without V1 support return None.
+    ///
+    /// # Errors
+    /// An implementation with checkpoint support rejects unknown sessions.
+    fn replay_checkpoint(&self, _session: MatchSessionId) -> Result<Option<String>, ApiError> {
+        Ok(None)
+    }
+
+    /// Branch the match at its current decision (REQ-API-004). A determinization
+    /// starts an independent search. Its saves require this engine's root store.
+    ///
+    /// # Errors
+    /// Unknown session or viewer, missing or inconsistent prior, or a request
+    /// suspended inside a procedure without a resumable decision boundary.
+    fn fork_match(
+        &mut self,
+        session: MatchSessionId,
+        opts: ForkOptions,
+    ) -> Result<MatchSessionId, ApiError>;
+
     /// `getEngineInfo`: the engine version, rules baseline, DSL schema version, PRNG algorithm,
     /// extensions, and rules parity and card coverage reported separately (REQ-ARCH-000).
     fn engine_info(&self) -> EngineInfo;
 
-    /// `registerCardDatabase`: registers every definition of `db` (see
-    /// [`IRulesEngine::register_card_definitions`]) and records that a database was loaded.
+    /// `registerCardDatabase`: stage a complete compiled database atomically.
+    /// Existing definitions must match the new database. In-memory collections
+    /// use [`IRulesEngine::register_card_definitions`] per-card semantics.
     fn register_card_database(&mut self, db: CardDatabaseArtifact) -> RegistrationReport;
 
     /// Registers synthetic or client-supplied definitions (no `.fpdb` needed). Each definition
     /// is checked on its own (R11, R12): a definition is refused if its DSL version is not
     /// supported, its `definitionHash` does not verify, or its `cardDefId` is already registered
-    /// with a different hash; a refused definition changes nothing. The support status is
-    /// whatever the definition carries: nothing here sets `VERIFIED`.
+    /// with a different hash; a refused definition changes nothing. Claims of verification or client
+    /// override origin must go through [`RulesEngine::register_card_overrides`]. An exact
+    /// copy of an already trusted definition (including evidence) is an idempotent no-op.
     fn register_card_definitions(&mut self, defs: Vec<CardDefinitionDSL>) -> RegistrationReport;
 
     /// `validateDeck`: size, copies, sideboard, ban list, digital-only cards and the card
@@ -111,6 +142,16 @@ pub trait IRulesEngine {
         session: MatchSessionId,
         player: PlayerId,
         action: PlayerAction,
+    ) -> Result<StepResult, ApiError>;
+
+    /// Applies an out-of-rules command at a decision boundary (SRS 13.3).
+    ///
+    /// # Errors
+    /// Returns an error for unknown sessions, forbidden rewinds or invalid commands.
+    fn execute_sandbox_command(
+        &mut self,
+        session: MatchSessionId,
+        request: &crate::sandbox::SandboxRequest,
     ) -> Result<StepResult, ApiError>;
 
     /// `concede`: legal at any time per CR 104.3a, whether or not the player has a pending
@@ -143,6 +184,19 @@ pub trait IRulesEngine {
         player: PlayerId,
     ) -> Result<StepResult, ApiError>;
 
+    /// Propose up to 256 explicit priority decisions, starting with the caller's.
+    /// Each other seat answers via submit_action. Agreed play stops on an unforeseen
+    /// choice, an illegal step, or game end.
+    ///
+    /// # Errors
+    /// Session, priority, membership or proposal validation failed.
+    fn propose_shortcut(
+        &mut self,
+        session: MatchSessionId,
+        player: PlayerId,
+        sequence: Vec<(PlayerId, ChoiceResponse)>,
+    ) -> Result<StepResult, ApiError>;
+
     /// `setPlayerYields`: stores `player`'s yield settings. A client convenience: in this
     /// version it does not change the engine's behaviour, and every pass is still a recorded
     /// answer.
@@ -158,7 +212,7 @@ pub trait IRulesEngine {
 
     /// `getPendingChoice`: the pending request, or `None` once the game is over. Pure.
     ///
-    /// Request ids count the answers the match has accepted: the first request is 0, the next
+    /// Request ids count accepted external answers and shortcut proposals: the first request is 0, the next
     /// 1, and so on, across the whole match.
     ///
     /// # Errors
@@ -188,7 +242,7 @@ pub trait IRulesEngine {
     /// the same `matchId`, `stateVersion` and `stateHash` as every view at the same moment.
     /// Pure.
     ///
-    /// `stateVersion` is the number of answers the match has accepted, plus 1 once a
+    /// `stateVersion` is the number of accepted external answers and shortcut proposals, plus 1 once a
     /// concession or a timeout loss ended the game; `stateHash` is `0x` and the lowercase hex
     /// of the game state hash; `matchId` is `match-<session id>`.
     ///
@@ -211,6 +265,47 @@ pub trait IRulesEngine {
         session: MatchSessionId,
         viewer: Viewer,
     ) -> Result<RedactedGameStateView, ApiError>;
+
+    /// Projects the latest accepted call (initially match creation) for a viewer.
+    /// A failed action or read never advances the stream.
+    ///
+    /// # Errors
+    /// Unknown session or player, or a projection error.
+    fn get_domain_events(
+        &self,
+        session: MatchSessionId,
+        viewer: Viewer,
+    ) -> Result<Vec<crate::view::EngineDomainEvent>, ApiError>;
+
+    /// Exports the trusted replay of a match created by this engine (REQ-API-005).
+    /// A restored save has no original timeout history and is not a recording.
+    ///
+    /// # Errors
+    /// Returns `NotRecorded` for unknown or restored sessions.
+    fn export_replay_log(&self, session: MatchSessionId) -> Result<ReplayLog, ReplayError>;
+
+    /// Loads a complete log or a prefix of the given action count. Drift is reported
+    /// without playing the log. All applied checkpoints are verified.
+    ///
+    /// For VERIFIED cards or client overrides, first register the matching
+    /// compiled database with its evidence or reproduce the original verification
+    /// via `register_card_overrides`. Pass the exact registered definitions,
+    /// including provenance. Matching replay hashes alone cannot establish trust.
+    ///
+    /// # Errors
+    /// Rejects malformed logs, bad indices, rejected actions and divergent hashes.
+    /// Untrusted VERIFIED definitions cause [`ReplayError::DatabaseRejected`].
+    fn load_replay_log(
+        &mut self,
+        log: &ReplayLog,
+        database: &[CardDefinitionDSL],
+        up_to_action_index: Option<usize>,
+    ) -> Result<ReplayLoadResult, ReplayError> {
+        let _ = (log, database, up_to_action_index);
+        Err(ReplayError::Api(ApiError::Internal(
+            "engine does not implement transactional replay loading".into(),
+        )))
+    }
 }
 
 /// What a match is created from.
@@ -234,14 +329,36 @@ enum Terminal {
 /// The choice session of one run sequence (the game start, or one turn).
 type Chunk = ChoiceSession<World, (), Procedure>;
 
+/// Derived output for export only. Never part of the game hash or save file.
+struct Journal {
+    // Definitions used by a now-rewound timeline still matter to strict replay.
+    rewound: BTreeMap<String, String>,
+    // The replay keeps all branches; the live state contains just the active one.
+    native_archive: Vec<crate::native::NativeRecord>,
+    native_start: usize,
+    actions: Vec<ReplayAction>,
+    hashes: Vec<String>,
+    match_hashes_v1: Vec<String>,
+    sandbox_latch_at: Option<usize>,
+}
+
 /// One match.
 struct Session {
+    parents: Vec<Chunk>,
+    root: Option<Arc<fork::Root>>,
+    sandbox: crate::sandbox::SandboxMode<Arc<World>>,
+    edits: Vec<(usize, String)>,
+    departures: Vec<(usize, usize, TerminalWire)>,
+    delta: Vec<crate::view::OmniscientEvent>,
+    journal: Option<Journal>,
     origin: Origin,
     players: Vec<PlayerId>,
-    /// Every accepted answer, in order.
+    /// External answers in order. Agreed steps are derived from the proposals.
     answers: Vec<ChoiceResponse>,
-    /// The number of answers accepted before the current chunk started.
-    chunk_base: usize,
+    // Departure count at proposal time, used only to disambiguate same-boundary saves.
+    shortcuts: Vec<(usize, super::wire::ShortcutWire)>,
+    shortcut: Option<crate::loops::ShortcutRound>,
+    excluded: Option<ChoiceResponse>,
     terminal: Option<Terminal>,
     yields: BTreeMap<PlayerId, PriorityYieldConfig>,
     control: PlayerControl,
@@ -252,6 +369,64 @@ struct Session {
     live: World,
 }
 
+/// CR 730.2. Only library cards become the child's deck. Their position in
+/// this list identifies each original card even when names are duplicated.
+pub(super) fn child_world(parent: &World, seed: u64) -> Result<World, ApiError> {
+    let mut decks = vec![];
+    for &player in parent.game.turn_order() {
+        let mut main = Vec::new();
+        for id in parent.zones.contents(crate::zones::ZoneId::Library(player)) {
+            let record = parent
+                .zones
+                .object(id)
+                .ok_or_else(|| internal("missing parent object"))?;
+            let def = parent
+                .defs
+                .get(&record.card)
+                .ok_or_else(|| internal("missing parent card"))?;
+            main.push(crate::format::DeckEntry {
+                card_def_id: def.card_def_id.clone(),
+                count: 1,
+            });
+        }
+        decks.push(DeckSubmission {
+            main,
+            command_zone: vec![],
+            sideboard: vec![],
+        });
+    }
+    let mut child = Session::fresh_world(&Origin {
+        seed,
+        decks,
+        format: (*parent.format).clone(),
+        starting_player: None,
+        cards: Arc::clone(&parent.catalog),
+    })?;
+    // Pair the two unshuffled physical lists before any child-zone changes.
+    for &player in parent.game.turn_order() {
+        let zone = crate::zones::ZoneId::Library(player);
+        for (child_id, parent_id) in child
+            .zones
+            .contents(zone)
+            .into_iter()
+            .zip(parent.zones.contents(zone))
+        {
+            let child_card = child
+                .zones
+                .object(child_id)
+                .ok_or_else(|| internal("missing subgame card"))?
+                .card;
+            let parent_card = parent
+                .zones
+                .object(parent_id)
+                .ok_or_else(|| internal("missing parent card"))?
+                .card;
+            child.play.parent_cards.insert(child_card, parent_card);
+        }
+    }
+    Ok(child)
+}
+
 /// A procedure failure as an internal error.
 fn internal(e: impl fmt::Display) -> ApiError {
     ApiError::Internal(e.to_string())
@@ -260,24 +435,88 @@ fn internal(e: impl fmt::Display) -> ApiError {
 impl Session {
     /// Builds the world of `origin` and runs it up to the first decision.
     fn open(origin: Origin) -> Result<Session, ApiError> {
-        let mut game = GameState::new(origin.seed, SUPPORTED_SEATS, origin.format.starting_life)
-            .map_err(internal)?;
+        let world = Self::fresh_world(&origin)?;
+        Self::from_world(origin, world, None)
+    }
+
+    fn fresh_world(origin: &Origin) -> Result<World, ApiError> {
+        let life = if origin.format.format_id == "brawl" && origin.decks.len() > 2 {
+            30
+        } else {
+            origin.format.starting_life
+        };
+        let mut game = GameState::new(origin.seed, origin.decks.len(), life).map_err(internal)?;
+        if origin.format.format_id == "archenemy" {
+            crate::format::thg::install_archenemy(&mut game);
+        } else if crate::format::thg::enabled(&origin.format) {
+            crate::format::thg::install(&mut game);
+        }
         let players = game.turn_order().to_vec();
-        let mut zones = Zones::new(&players, ZonesConfig::default());
+        let mut zones = Zones::new(
+            &players,
+            ZonesConfig {
+                free_graveyard_reorder: origin.format.free_graveyard_reorder,
+            },
+        );
         let mut ids = IdGenerator::new();
         let mut defs = BTreeMap::new();
+        let mut command = super::host::Command::default();
+        let mut supplements = BTreeMap::new();
         for (&owner, deck) in players.iter().zip(&origin.decks) {
+            if crate::format::ext_unset::enabled(&origin.format)
+                || crate::format::planechase::enabled(&origin.format)
+                || crate::format::archenemy::enabled(&origin.format)
+            {
+                let mut order = Vec::new();
+                for id in &deck.command_zone {
+                    let card = game.issue_card_id().map_err(internal)?;
+                    defs.insert(
+                        card,
+                        origin
+                            .cards
+                            .get(id)
+                            .ok_or_else(|| ApiError::UnknownCard(id.clone()))?
+                            .clone(),
+                    );
+                    order.push(card);
+                }
+                if !order.is_empty() {
+                    game.prng_mut().shuffle(&mut order);
+                    supplements.insert(owner, order);
+                }
+            }
+            for entry in &deck.sideboard {
+                let Some(def) = origin
+                    .cards
+                    .get(&entry.card_def_id)
+                    .filter(|d| crate::format::vanguard_conspiracy::supplementary(d))
+                else {
+                    continue;
+                };
+                for _ in 0..entry.count {
+                    let card = game.issue_card_id().map_err(internal)?;
+                    defs.insert(card, def.clone());
+                    zones
+                        .add_outside_card(owner, crate::zones::OutsidePool::Sideboard, card)
+                        .map_err(internal)?;
+                }
+            }
             for entry in &deck.main {
                 let def = origin
                     .cards
                     .get(&entry.card_def_id)
                     .ok_or_else(|| ApiError::UnknownCard(entry.card_def_id.clone()))?;
-                for _ in 0..entry.count {
+                for copy in 0..entry.count {
                     let card = game.issue_card_id().map_err(internal)?;
                     defs.insert(card, def.clone());
-                    let request = MoveRequest {
-                        position: Position::Bottom,
-                        ..MoveRequest::new(ZoneKind::Library)
+                    let request = if copy == 0 && deck.command_zone.contains(&entry.card_def_id) {
+                        command.select(owner, card, deck, &entry.card_def_id, &origin.format);
+                        MoveRequest::new(ZoneKind::Command)
+                    } else {
+                        MoveRequest {
+                            position: Position::Bottom,
+                            ..MoveRequest::new(ZoneKind::Library)
+                        }
                     };
                     let id = zones
                         .create_object(&mut ids, card, owner, request)
@@ -287,7 +526,22 @@ impl Session {
                 }
             }
         }
-        let world = World {
+        for def in origin
+            .cards
+            .values()
+            .filter(|d| World::dungeon_data(d).is_some())
+        {
+            for &owner in &players {
+                let card = game.issue_card_id().map_err(internal)?;
+                defs.insert(card, def.clone());
+                zones
+                    .add_outside_card(owner, crate::zones::OutsidePool::Dungeon, card)
+                    .map_err(internal)?;
+            }
+        }
+        let mut world = World {
+            catalog: Arc::clone(&origin.cards),
+            vocabulary: fineprint_dsl::vocab::RulesVocabulary::bundled().map_err(internal)?,
             game,
             zones,
             ids,
@@ -305,16 +559,44 @@ impl Session {
             starting_player: None,
             turn_state: TurnState::new(),
             scheduler: None,
+            play: Default::default(),
             game_over: None,
         };
+        world.play.command = command;
+        for (&owner, deck) in players.iter().zip(&origin.decks) {
+            world.register_companions(owner, deck).map_err(internal)?;
+        }
+        world.play.variants.decks = supplements;
+        if crate::format::archenemy::enabled(&world.format) {
+            world.start.starting_player = Some(players[0]);
+        }
+        Ok(world)
+    }
+
+    fn from_world(
+        origin: Origin,
+        world: World,
+        root: Option<Arc<fork::Root>>,
+    ) -> Result<Self, ApiError> {
+        let players = world.game.turn_order().to_vec();
         let tap: Tap = Arc::new(Mutex::new(None));
-        let chunk =
-            ChoiceSession::start(world.clone(), procedure(Arc::clone(&tap))).map_err(internal)?;
+        let prefix = root.as_ref().map_or(&[][..], |r| r.prefix.as_slice());
+        let chunk = ChoiceSession::replay(world.clone(), procedure(Arc::clone(&tap)), prefix)
+            .map_err(internal)?;
         let mut session = Session {
+            parents: Vec::new(),
+            root,
+            sandbox: crate::sandbox::SandboxMode::with_default_capacity(),
+            edits: Vec::new(),
+            departures: Vec::new(),
+            delta: Vec::new(),
+            journal: None,
             origin,
             players,
             answers: Vec::new(),
-            chunk_base: 0,
+            shortcuts: Vec::new(),
+            shortcut: None,
+            excluded: None,
             terminal: None,
             yields: BTreeMap::new(),
             control: PlayerControl::new(),
@@ -322,34 +604,66 @@ impl Session {
             tap,
             live: world,
         };
-        session.settle()?;
+        let markers = session.settle()?;
+        session.record_tick();
+        if session.root.is_none() {
+            session.delta = super::domain::collect(&session.live, 0, markers, Vec::new());
+        }
         Ok(session)
     }
 
     /// Runs chunks until one suspends on a decision or the game ends.
-    fn settle(&mut self) -> Result<(), ApiError> {
+    fn settle(&mut self) -> Result<Vec<super::domain::Marker>, ApiError> {
+        // Re-executing the current chunk reproduces the markers already seen at
+        // the previous choice. Only emit their suffix, then reset at each boundary.
+        let mut markers = Vec::new();
+        let mut skip = self.live.play.domain.len();
         for _ in 0..MAX_RUNS {
             let Some(chunk) = &self.chunk else {
-                return Ok(());
+                return Ok(markers);
             };
             match chunk.status() {
                 Status::Pending(_) => {
                     self.live = read_tap(&self.tap).ok_or_else(|| {
                         ApiError::Internal("the suspended state was not recorded".to_owned())
                     })?;
-                    return Ok(());
+                    if let Some(seed) = self.live.play.child_seed {
+                        // CR 730.1a, 730.2, 730.6. No recursive Rust calls are
+                        // needed to suspend an arbitrary number of games.
+                        let child = child_world(&self.live, seed)?;
+                        let next = ChoiceSession::start(child, procedure(Arc::clone(&self.tap)))
+                            .map_err(internal)?;
+                        self.parents
+                            .push(self.chunk.replace(next).ok_or(ApiError::NoPendingChoice)?);
+                        markers.clear();
+                        skip = 0;
+                        continue;
+                    }
+                    self.control = self.live.play.control.clone();
+                    markers.extend(self.live.play.domain.iter().skip(skip).cloned());
+                    return Ok(markers);
                 }
                 Status::Done { state, .. } => {
-                    let state = state.clone();
-                    if state.game_over.is_some() {
+                    let mut state = state.clone();
+                    markers.extend(
+                        std::mem::take(&mut state.play.domain)
+                            .into_iter()
+                            .skip(skip),
+                    );
+                    skip = 0;
+                    if state.game_over.is_some() && !self.parents.is_empty() {
+                        self.resume_parent(state.subgame_exclusions())?;
+                        markers.clear();
+                        continue;
+                    }
+                    if state.game_over.is_some() || state.play.loop_paused {
                         self.live = state;
                         self.chunk = None;
-                        return Ok(());
+                        return Ok(markers);
                     }
                     let next = ChoiceSession::start(state, procedure(Arc::clone(&self.tap)))
                         .map_err(internal)?;
                     self.chunk = Some(next);
-                    self.chunk_base = self.answers.len();
                 }
             }
         }
@@ -358,17 +672,45 @@ impl Session {
         ))
     }
 
+    // CR 730.5. Re-run the interrupted parent chunk from its checkpoint,
+    // marking only this invocation complete. Earlier children in the same
+    // turn are already accounted for in the parent's base.
+    fn resume_parent(
+        &mut self,
+        excluded: std::collections::BTreeSet<fineprint_base::ids::CardId>,
+    ) -> Result<(), ApiError> {
+        let chunk = self.parents.pop().ok_or(ApiError::NoPendingChoice)?;
+        let mut base = chunk.base().clone();
+        base.play.returned_children.push_back(excluded);
+        self.chunk = Some(
+            ChoiceSession::replay(base, procedure(Arc::clone(&self.tap)), chunk.answers())
+                .map_err(internal)?,
+        );
+        Ok(())
+    }
+
     /// The state version (REQ-NET-001): the accepted answers, plus 1 once a concession or a
     /// timeout loss ended the game. Every state-changing call raises it.
     fn state_version(&self) -> u64 {
-        let answers = u64::try_from(self.answers.len()).unwrap_or(u64::MAX);
-        answers.saturating_add(u64::from(self.terminal.is_some()))
+        let answers = u64::try_from(
+            self.answers
+                .len()
+                .saturating_add(self.shortcuts.len())
+                .saturating_add(self.edits.len())
+                .saturating_add(self.departures.len()),
+        )
+        .unwrap_or(u64::MAX);
+        self.root
+            .as_ref()
+            .map_or(0, |r| r.version)
+            .saturating_add(answers)
+            .saturating_add(u64::from(self.terminal.is_some()))
     }
 
     /// The view source over the live world with `knowledge`.
     fn view_source<'a>(&'a self, id: MatchSessionId, knowledge: &'a Knowledge) -> ViewSource<'a> {
         let w = &self.live;
-        ViewSource::new(
+        let source = ViewSource::new(
             &w.game,
             &w.zones,
             &w.permanents,
@@ -376,11 +718,22 @@ impl Session {
             knowledge,
             &w.defs,
         )
+        .with_priority(self.pending())
+        .with_planar(w.play.variants.planar())
+        .with_stack(w.stack_entries())
+        .with_command_damage(&w.play.command.damage)
+        .with_control(&w.play.control)
         .with_events(&w.events)
+        .with_play_state(&w.play.pools, &w.play.lands, &w.play.rules)
+        .with_back_faces(&w.play.back_faces)
         .with_format(&w.format)
         .with_state_version(self.state_version())
         .with_match_id(&format!("match-{}", id.0))
-        .with_sandboxed(false)
+        .with_sandboxed(self.sandbox.sandboxed());
+        match w.play.day_night {
+            Some(value) => source.with_day_night(value),
+            None => source,
+        }
     }
 
     fn is_over(&self) -> bool {
@@ -392,11 +745,16 @@ impl Session {
         if self.is_over() {
             return None;
         }
-        let mut request = self.chunk.as_ref()?.pending()?.clone();
-        let local = usize::try_from(request.request_id.get()).ok()?;
-        let global = u64::try_from(self.chunk_base.checked_add(local)?).ok()?;
-        request.request_id = RequestId::new(global);
-        Some(request)
+        self.facade_request(RequestId::new(self.state_version()))
+    }
+
+    // CR 724.5. The facade exposes the answering seat. The procedure
+    // retains the original chooser for costs, permissions, and replay.
+    fn routed_pending(&self) -> Option<PendingChoiceRequest> {
+        self.pending().map(|mut req| {
+            req.chooser = self.control.controller_of(req.chooser);
+            req
+        })
     }
 
     fn check_player(&self, player: PlayerId) -> Result<(), ApiError> {
@@ -409,14 +767,28 @@ impl Session {
 
     /// Answers the pending request (already checked against the match-wide id) and advances.
     fn answer(&mut self, response: ChoiceResponse) -> Result<StepResult, ApiError> {
+        let request = self.pending().ok_or(ApiError::NoPendingChoice)?;
+        request
+            .validate(&response)
+            .map_err(ApiError::IllegalResponse)?;
+        let events = if self.shortcut.is_some() {
+            self.respond_shortcut(request.chooser, &response)?
+        } else {
+            self.play_answer(response.clone())?
+        };
+        self.answers.push(response);
+        Ok(self.result(events))
+    }
+
+    fn play_answer(&mut self, response: ChoiceResponse) -> Result<Vec<ExecutedEvent>, ApiError> {
         let chunk = self.chunk.as_mut().ok_or(ApiError::NoPendingChoice)?;
-        let local = chunk
+        let (local, player) = chunk
             .pending()
-            .map(|r| r.request_id)
+            .map(|r| (r.request_id, r.chooser))
             .ok_or(ApiError::NoPendingChoice)?;
         let logged = self.live.events.log().len();
         let saved = read_tap(&self.tap);
-        if let Err(e) = chunk.submit(local, response.clone()) {
+        if let Err(e) = chunk.submit(local, response) {
             write_tap(&self.tap, saved);
             return Err(match e {
                 ChoiceError::StaleRequest { .. } => ApiError::StaleRequest,
@@ -426,8 +798,15 @@ impl Session {
                 other => ApiError::Internal(other.to_string()),
             });
         }
-        self.answers.push(response);
-        self.settle()?;
+        self.excluded = None;
+        let markers = self.settle()?;
+        self.record_tick();
+        self.delta = super::domain::collect(
+            &self.live,
+            logged,
+            markers,
+            vec![crate::view::OmniscientEvent::ChoiceMade { player }],
+        );
         let from = u64::try_from(logged).unwrap_or(u64::MAX);
         let events = self
             .live
@@ -437,7 +816,92 @@ impl Session {
             .iter()
             .flat_map(|b| b.events.iter().cloned())
             .collect();
-        Ok(self.result(events))
+        Ok(events)
+    }
+
+    /// CR 800.4a. Replay the current chunk with a departure at the current
+    /// decision boundary. Previously accepted choices remain unchanged.
+    fn leave(&mut self, terminal: Terminal) -> Result<StepResult, ApiError> {
+        let (player, wire, reason) = match terminal {
+            Terminal::Concede(p) => (
+                p,
+                TerminalWire::Concede(p.get()),
+                crate::view::PlayerLeftReason::Conceded,
+            ),
+            Terminal::TimeoutLoss(p) => (
+                p,
+                TerminalWire::TimeoutLoss(p.get()),
+                crate::view::PlayerLeftReason::TimedOut,
+            ),
+        };
+        self.check_player(player)?;
+        if self.is_over() || self.live.eliminated(player) {
+            return Err(ApiError::GameOver);
+        }
+        if crate::format::thg::enabled(&self.live.format)
+            || (crate::format::archenemy::enabled(&self.live.format) && player.get() == 1)
+            || self
+                .players
+                .iter()
+                .filter(|&&p| !self.live.eliminated(p))
+                .count()
+                <= 2
+        {
+            if !self.parents.is_empty() {
+                self.resume_parent(self.live.subgame_exclusions())?;
+                self.departures
+                    .push((self.answers.len(), self.edits.len(), wire));
+                self.settle()?;
+                self.delta.clear();
+                self.record_tick();
+                return Ok(self.result(Vec::new()));
+            }
+            return Ok(self.end(terminal));
+        }
+        let mut next = self.live.clone();
+        next.lose_seat(player)
+            .map_err(|e| ApiError::Internal(format!("departure: {e:?}")))?;
+        let chunk = self.chunk.as_ref().ok_or(ApiError::NoPendingChoice)?;
+        let mut base = chunk.base().clone();
+        let index = u64::try_from(chunk.answers().len()).map_err(internal)?;
+        if chunk.pending().is_some_and(|q| {
+            matches!(
+                q.choice_type,
+                ChoiceType::PriorityAction
+                    | ChoiceType::MulliganDecision
+                    | ChoiceType::DeclareAttackers
+                    | ChoiceType::DeclareBlockers
+                    | ChoiceType::PregameAction
+            )
+        }) {
+            base.play.checkpoints.insert(index, Arc::new(next));
+        } else {
+            base.play.nested_departures.push((index, player));
+        }
+        let tap = Arc::new(Mutex::new(None));
+        let chunk = ChoiceSession::replay(base, procedure(Arc::clone(&tap)), chunk.answers())
+            .map_err(internal)?;
+        self.chunk = Some(chunk);
+        self.tap = tap;
+        self.shortcut = None;
+        self.excluded = None;
+        self.departures
+            .push((self.answers.len(), self.edits.len(), wire));
+        let logged = self.live.events.log().len();
+        let markers = self.settle()?;
+        self.delta = super::domain::collect(&self.live, logged, markers, Vec::new());
+        for event in &mut self.delta {
+            if let crate::view::OmniscientEvent::PlayerLeftGame {
+                player: seat,
+                reason: cause,
+            } = event
+                && *seat == player
+            {
+                *cause = reason;
+            }
+        }
+        self.record_tick();
+        Ok(self.result(Vec::new()))
     }
 
     /// Ends the game outside the choice protocol.
@@ -446,7 +910,27 @@ impl Session {
             Terminal::Concede(p) => (p, GameOverReason::Concede),
             Terminal::TimeoutLoss(p) => (p, GameOverReason::Timeout),
         };
+        let skip = self.live.play.domain.len();
         self.live.end_by_loss(player, reason);
+        self.delta = vec![crate::view::OmniscientEvent::PlayerLeftGame {
+            player,
+            reason: match terminal {
+                Terminal::Concede(_) => crate::view::PlayerLeftReason::Conceded,
+                Terminal::TimeoutLoss(_) => crate::view::PlayerLeftReason::TimedOut,
+            },
+        }];
+        if let Some(mate) = crate::format::thg::partner(&self.live.game, player) {
+            self.delta
+                .push(crate::view::OmniscientEvent::PlayerLeftGame {
+                    player: mate,
+                    reason: crate::view::PlayerLeftReason::LostTheGame,
+                });
+        }
+        self.delta.extend(
+            self.live.play.domain[skip..]
+                .iter()
+                .map(|(_, event)| event.clone()),
+        );
         self.terminal = Some(terminal);
         self.chunk = None;
         self.result(Vec::new())
@@ -454,10 +938,68 @@ impl Session {
 
     fn result(&self, events: Vec<ExecutedEvent>) -> StepResult {
         StepResult {
+            domain_events: Vec::new(),
             events,
-            pending: self.pending(),
+            pending: self.routed_pending(),
             game_over: self.live.game_over.clone(),
         }
+    }
+
+    // CR-075: this fingerprint includes private components and must stay out of views.
+    fn match_checkpoint(&self) -> String {
+        use crate::txn::Transactional;
+        use fineprint_base::{encode::CanonicalEncode, hash::sha256};
+        let w = &self.live;
+        let mut bytes = b"fineprint-match-v1".to_vec();
+        w.state_hash().encode_canonical(&mut bytes);
+        w.memories.encode_canonical(&mut bytes);
+        w.lki.encode_canonical(&mut bytes);
+        (w.defs.len() as u64).encode_canonical(&mut bytes);
+        for (card, def) in w.defs.iter() {
+            card.encode_canonical(&mut bytes);
+            def.definition_hash.encode_canonical(&mut bytes);
+        }
+        format!("0x{}", sha256(&bytes).to_hex())
+    }
+
+    fn checkpoint(&self) -> String {
+        format!("0x{}", self.live.game.state_hash().to_hex())
+    }
+
+    fn project_delta(
+        &self,
+        id: MatchSessionId,
+        viewer: Viewer,
+    ) -> Result<Vec<crate::view::EngineDomainEvent>, ApiError> {
+        if let Viewer::Player(p) = viewer {
+            self.check_player(p)?;
+        }
+        crate::view::redact_events(
+            &self.view_source(id, &self.live.play.knowledge),
+            &self.delta,
+            viewer,
+        )
+        .map_err(internal)
+    }
+
+    fn accepted(
+        &mut self,
+        id: MatchSessionId,
+        player: PlayerId,
+        action: ReplayAction,
+        mut step: StepResult,
+    ) -> Result<StepResult, ApiError> {
+        step.domain_events = self.project_delta(id, Viewer::Player(player))?;
+        if self.journal.is_some() {
+            let hash = self.checkpoint();
+            let trusted = self.match_checkpoint();
+            if let Some(journal) = &mut self.journal {
+                journal.actions.push(action);
+                journal.hashes.push(hash);
+                journal.match_hashes_v1.push(trusted);
+            }
+        }
+        Ok(step)
     }
 
     /// The serialized session.
@@ -468,6 +1010,7 @@ impl Session {
             cards.push(String::from_utf8(json).map_err(internal)?);
         }
         Ok(SessionWire {
+            fork_root: self.root.as_ref().map(|r| r.key.clone()),
             magic: MAGIC.to_owned(),
             format_version: FORMAT_VERSION,
             rules_baseline: RULES_BASELINE.to_owned(),
@@ -478,7 +1021,25 @@ impl Session {
             decks: self.origin.decks.clone(),
             starting_player: self.origin.starting_player.map(PlayerId::get),
             cards,
+            sandboxed: self.sandbox.sandboxed(),
+            edits: self.edits.clone(),
+            departures: self.departures.clone(),
             answers: self.answers.iter().map(AnswerWire::from).collect(),
+            shortcuts: self
+                .shortcuts
+                .iter()
+                .map(|(prior, proposal)| {
+                    let mut wire = proposal.clone();
+                    if self
+                        .departures
+                        .get(*prior)
+                        .is_some_and(|(at, _, _)| *at == proposal.at)
+                    {
+                        wire.cancelled_by_departure = Some(*prior);
+                    }
+                    wire
+                })
+                .collect(),
             terminal: self.terminal.map(|t| match t {
                 Terminal::Concede(p) => TerminalWire::Concede(p.get()),
                 Terminal::TimeoutLoss(p) => TerminalWire::TimeoutLoss(p.get()),
@@ -499,10 +1060,13 @@ fn is_basic_land(def: &CardDefinitionDSL) -> bool {
 }
 
 impl CardCatalog for Catalog<'_> {
+    fn definition(&self, id: &str) -> Option<&CardDefinitionDSL> {
+        self.0.get(id)
+    }
     fn card_facts(&self, card_def_id: &str) -> Option<CardFacts> {
         self.0.get(card_def_id).map(|def| CardFacts {
             support_status: def.support_status,
-            digital_only: def.digital_only,
+            digital_only: def.digital_only || crate::format::digital_1::uses_extension(def),
             is_basic_land: is_basic_land(def),
         })
     }
@@ -545,8 +1109,23 @@ fn check_config(
 ) -> Result<(), ApiError> {
     format.check().map_err(|_| ApiError::InvalidFormat)?;
     let seats = u32::try_from(decks.len()).unwrap_or(u32::MAX);
-    if decks.len() != SUPPORTED_SEATS || seats < format.players.min || seats > format.players.max {
+    if (crate::format::thg::enabled(format) && seats != 4)
+        || !(SUPPORTED_SEATS..=MAX_SEATS).contains(&decks.len())
+        || seats < format.players.min
+        || seats > format.players.max
+    {
         return Err(ApiError::UnsupportedPlayerCount);
+    }
+    if !format.players.seat_ranges.is_empty() && format.players.seat_ranges.len() != decks.len() {
+        return Err(ApiError::InvalidFormat);
+    }
+    if crate::format::archenemy::enabled(format)
+        && decks
+            .iter()
+            .enumerate()
+            .any(|(i, d)| (i == 0) == d.command_zone.is_empty())
+    {
+        return Err(ApiError::InvalidFormat);
     }
     if let Some(p) = starting_player
         && !(1..=seats).any(|i| PlayerId::new(u64::from(i)) == p)
@@ -582,11 +1161,14 @@ fn check_config(
 /// kept in an ordered map (R3).
 #[derive(Default)]
 pub struct RulesEngine {
-    cards: BTreeMap<String, CardDefinitionDSL>,
+    pub(crate) evidence: crate::support::Evidence,
+    pub(crate) cards: BTreeMap<String, CardDefinitionDSL>,
     database_loaded: bool,
+    printings: super::artifact::Printings,
     ban_lists: Vec<BanList>,
     sessions: BTreeMap<MatchSessionId, Session>,
     last_session: u64,
+    roots: BTreeMap<String, Arc<fork::Root>>,
 }
 
 impl fmt::Debug for RulesEngine {
@@ -655,6 +1237,7 @@ impl RulesEngine {
     pub fn coverage(&self) -> CoverageReport {
         let mut c = CoverageReport {
             database_loaded: self.database_loaded,
+            details: super::artifact::Breakdown::compute(self.cards.values(), &self.printings),
             ..CoverageReport::default()
         };
         for def in self.cards.values() {
@@ -700,7 +1283,7 @@ impl RulesEngine {
     }
 
     /// Restores a session from untrusted bytes (R12).
-    fn restore(payload: &[u8]) -> Result<Session, String> {
+    fn restore(&self, payload: &[u8]) -> Result<Session, String> {
         let wire = SessionWire::from_bytes(payload)?;
         if wire.magic != MAGIC || wire.format_version != FORMAT_VERSION {
             return Err("not a match session of this format version".to_owned());
@@ -715,6 +1298,11 @@ impl RulesEngine {
         for json in &wire.cards {
             // R11: the strict loader re-verifies every definitionHash.
             let def = CardDefinitionDSL::from_json(json.as_bytes()).map_err(|e| e.to_string())?;
+            if def.support_status == SupportStatus::Verified
+                && self.cards.get(&def.card_def_id) != Some(&def)
+            {
+                return Err("unverified session definition".into());
+            }
             if cards.insert(def.card_def_id.clone(), def).is_some() {
                 return Err("a card definition is listed twice".to_owned());
             }
@@ -724,8 +1312,10 @@ impl RulesEngine {
         // card support policy included, run again on the embedded definitions.
         let mut format = wire.format.clone();
         format.banlist_ref = None;
-        check_config(&format, &wire.decks, starting_player, &cards, &[])
-            .map_err(|e| e.to_string())?;
+        if wire.fork_root.is_none() {
+            check_config(&format, &wire.decks, starting_player, &cards, &[])
+                .map_err(|e| e.to_string())?;
+        }
         let origin = Origin {
             format: wire.format,
             decks: wire.decks,
@@ -733,10 +1323,81 @@ impl RulesEngine {
             seed: wire.seed,
             cards: Arc::new(cards),
         };
-        let mut session = Session::open(origin).map_err(|e| e.to_string())?;
-        for answer in wire.answers {
-            let response = ChoiceResponse::from(answer);
-            session.answer(response).map_err(|e| e.to_string())?;
+        let mut session = if let Some(key) = wire.fork_root {
+            let root = self
+                .roots
+                .get(&key)
+                .ok_or("unknown search root in this engine")?;
+            root.open(origin).map_err(|e| e.to_string())?
+        } else {
+            Session::open(origin).map_err(|e| e.to_string())?
+        };
+        let restore_proposal = |session: &mut Session, proposal: super::wire::ShortcutWire| {
+            let sequence = proposal
+                .sequence
+                .into_iter()
+                .map(|(p, a)| (PlayerId::new(p), ChoiceResponse::from(a)))
+                .collect::<Vec<_>>();
+            session
+                .propose(PlayerId::new(proposal.player), &sequence)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        };
+        let mut edits = wire.edits.into_iter().peekable();
+        let mut departures = wire.departures.into_iter().peekable();
+        let mut shortcuts = wire.shortcuts.into_iter().peekable();
+        for answer in wire.answers.into_iter().map(Some).chain([None]) {
+            loop {
+                if let Some((_, _, loss)) = departures
+                    .next_if(|(a, e, _)| *a == session.answers.len() && *e == session.edits.len())
+                {
+                    // CR-074. A pending shortcut blocks edits. An unanswered
+                    // cancelled proposal therefore immediately preceded its departure.
+                    if let Some(proposal) = shortcuts.next_if(|p| {
+                        p.at == session.answers.len()
+                            && p.cancelled_by_departure == Some(session.departures.len())
+                    }) {
+                        restore_proposal(&mut session, proposal)?;
+                    }
+                    let terminal = match loss {
+                        TerminalWire::Concede(id) => Terminal::Concede(PlayerId::new(id)),
+                        TerminalWire::TimeoutLoss(id) => Terminal::TimeoutLoss(PlayerId::new(id)),
+                    };
+                    session.leave(terminal).map_err(|e| e.to_string())?;
+                    if session.terminal.is_some() {
+                        return Err("unexpected terminal departure".into());
+                    }
+                    continue;
+                }
+                let Some((_, json)) = edits.next_if(|(at, _)| *at == session.answers.len()) else {
+                    break;
+                };
+                let request = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+                session.edit(&request, json).map_err(|e| e.to_string())?;
+            }
+            if shortcuts.peek().is_some_and(|p| {
+                p.at == session.answers.len() && p.cancelled_by_departure.is_none()
+            }) {
+                let proposal = shortcuts.next().ok_or("missing proposal")?;
+                restore_proposal(&mut session, proposal)?;
+            }
+            if let Some(answer) = answer {
+                session
+                    .answer(ChoiceResponse::from(answer))
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        if departures.next().is_some() {
+            return Err("out of order departure".into());
+        }
+        if shortcuts.next().is_some() {
+            return Err("out-of-order shortcut".into());
+        }
+        if edits.next().is_some() || (!wire.sandboxed && session.sandbox.sandboxed()) {
+            return Err("invalid sandbox history".into());
+        }
+        if wire.sandboxed {
+            session.sandbox.latch();
         }
         if let Some(t) = wire.terminal {
             let terminal = match t {
@@ -748,7 +1409,10 @@ impl RulesEngine {
             if session.is_over() {
                 return Err("a terminal entry after the end of the game".to_owned());
             }
-            session.end(terminal);
+            session.leave(terminal).map_err(|e| e.to_string())?;
+            if session.terminal.is_none() {
+                return Err("nonterminal loss".into());
+            }
         }
         let state = session.live.game.serialize().map_err(|e| e.to_string())?;
         if state != wire.state {
@@ -758,19 +1422,159 @@ impl RulesEngine {
     }
 }
 
-/// The message of a response the engine host cannot perform yet, if it is one.
-fn unsupported_response(response: &ChoiceResponse) -> Option<String> {
-    let what = match response {
-        ChoiceResponse::PlayLand { .. } => "playing a land (PLAY_LAND)",
-        ChoiceResponse::InitiateCast { .. } => "casting a spell (INITIATE_CAST)",
-        ChoiceResponse::Activate { .. } => "activating an ability (ACTIVATE)",
-        ChoiceResponse::SpecialAction { .. } => "a special action (SPECIAL_ACTION)",
-        _ => return None,
-    };
-    Some(format!("{UNSUPPORTED}{what}"))
+#[path = "sandbox.rs"]
+mod sandbox;
+
+#[path = "fork.rs"]
+mod fork;
+pub use fork::ForkOptions;
+
+impl RulesEngine {
+    /// A rejected sandbox command can permanently mark a session without
+    /// adding an action. Restore only that flag at the recorded boundary.
+    pub(crate) fn replay_sandbox_latch(&mut self, id: MatchSessionId) -> Result<(), ReplayError> {
+        let s = self.session_mut(id).map_err(ReplayError::Api)?;
+        if s.sandbox.sandboxed() || s.shortcut.is_some() || s.terminal.is_some() {
+            return Err(ReplayError::Malformed("invalid sandbox latch".into()));
+        }
+        let journal = s.journal.as_mut().ok_or(ReplayError::NotRecorded)?;
+        journal.sandbox_latch_at = Some(journal.actions.len());
+        s.sandbox.latch();
+        Ok(())
+    }
 }
 
 impl IRulesEngine for RulesEngine {
+    fn replay_checkpoint(&self, session: MatchSessionId) -> Result<Option<String>, ApiError> {
+        Ok(Some(self.session(session)?.match_checkpoint()))
+    }
+
+    fn load_replay_log(
+        &mut self,
+        log: &ReplayLog,
+        database: &[CardDefinitionDSL],
+        up_to_action_index: Option<usize>,
+    ) -> Result<ReplayLoadResult, ReplayError> {
+        // Stage registration and playback separately from every live session.
+        // This includes verification evidence and allocation of the next id.
+        let mut stage = Self {
+            cards: self.cards.clone(),
+            evidence: self.evidence.clone(),
+            ban_lists: self.ban_lists.clone(),
+            last_session: self.last_session,
+            ..Self::default()
+        };
+        let result = crate::replay::stage_replay(&mut stage, log, database, up_to_action_index)?;
+        if let Some(id) = result.session {
+            let session = stage.sessions.remove(&id).ok_or(ReplayError::NotRecorded)?;
+            self.sessions.insert(id, session);
+            self.last_session = stage.last_session;
+            self.cards = stage.cards;
+            self.evidence = stage.evidence;
+        }
+        Ok(result)
+    }
+
+    fn fork_match(
+        &mut self,
+        session: MatchSessionId,
+        opts: ForkOptions,
+    ) -> Result<MatchSessionId, ApiError> {
+        self.branch(session, opts)
+    }
+
+    fn execute_sandbox_command(
+        &mut self,
+        session: MatchSessionId,
+        request: &crate::sandbox::SandboxRequest,
+    ) -> Result<StepResult, ApiError> {
+        self.sandbox_command(session, request)
+    }
+
+    fn get_domain_events(
+        &self,
+        session: MatchSessionId,
+        viewer: Viewer,
+    ) -> Result<Vec<crate::view::EngineDomainEvent>, ApiError> {
+        self.session(session)?.project_delta(session, viewer)
+    }
+
+    fn export_replay_log(&self, session: MatchSessionId) -> Result<ReplayLog, ReplayError> {
+        let s = self
+            .sessions
+            .get(&session)
+            .ok_or(ReplayError::NotRecorded)?;
+        let journal = s.journal.as_ref().ok_or(ReplayError::NotRecorded)?;
+        let info = self.engine_info();
+        // Pin deck validation inputs and the catalog used by Hidden Agenda
+        // (CR 201.4, 702.106a) even when those cards never enter a zone.
+        let submitted = s
+            .origin
+            .decks
+            .iter()
+            .flat_map(|deck| {
+                deck.command_zone.iter().chain(
+                    deck.main
+                        .iter()
+                        .chain(&deck.sideboard)
+                        .map(|entry| &entry.card_def_id),
+                )
+            })
+            .filter_map(|key| s.origin.cards.get(key));
+        let names = s
+            .origin
+            .cards
+            .values()
+            .filter(|_| s.origin.format.format_id == "conspiracy");
+        let definition_hashes = s
+            .live
+            .defs
+            .values()
+            .map(|d| (d.card_def_id.clone(), d.definition_hash.clone()))
+            .chain(
+                submitted
+                    .chain(names)
+                    .map(|d| (d.card_def_id.clone(), d.definition_hash.clone())),
+            )
+            .chain(journal.rewound.clone())
+            .collect();
+        let sandboxed = self
+            .get_omniscient_state(session)
+            .map_err(ReplayError::Api)?
+            .sandboxed;
+        Ok(ReplayLog {
+            header: ReplayHeader {
+                engine_version: info.engine_version,
+                rules_baseline: info.rules_baseline,
+                dsl_schema_version: info.dsl_schema_version,
+                prng_algorithm_id: info.prng_algorithm_id,
+                format: s.origin.format.clone(),
+                format_hash: format_hash(&s.origin.format)?,
+                definition_hashes,
+                sandboxed,
+            },
+            seed: s.origin.seed,
+            decks: s.origin.decks.clone(),
+            starting_player: s.origin.starting_player,
+            actions: journal.actions.clone(),
+            state_hashes: journal.hashes.clone(),
+            match_hashes_v1: journal.match_hashes_v1.clone(),
+            sandbox_latch_at: journal.sandbox_latch_at,
+            native_records: journal
+                .native_archive
+                .iter()
+                .chain(
+                    s.live
+                        .game
+                        .native_records()
+                        .iter()
+                        .skip(journal.native_start),
+                )
+                .cloned()
+                .collect(),
+        })
+    }
+
     fn engine_info(&self) -> EngineInfo {
         EngineInfo {
             engine_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -788,8 +1592,41 @@ impl IRulesEngine for RulesEngine {
     }
 
     fn register_card_database(&mut self, db: CardDatabaseArtifact) -> RegistrationReport {
-        self.database_loaded = true;
-        self.register_card_definitions(db.cards)
+        match db {
+            CardDatabaseArtifact::InMemory { cards, .. } => {
+                self.database_loaded = true;
+                self.register_card_definitions(cards)
+            }
+            CardDatabaseArtifact::Compiled(db) => {
+                let accepted = db.cards.iter().map(|d| d.card_def_id.clone()).collect();
+                match db.stage() {
+                    Ok(next)
+                        if self
+                            .cards
+                            .iter()
+                            .all(|(key, d)| next.cards.get(key) == Some(d)) =>
+                    {
+                        self.cards = next.cards;
+                        self.evidence = next.evidence;
+                        self.printings = db.manifest.sets;
+                        self.database_loaded = true;
+                        RegistrationReport {
+                            accepted,
+                            rejected: vec![],
+                            coverage: self.coverage(),
+                        }
+                    }
+                    result => RegistrationReport {
+                        accepted: vec![],
+                        rejected: vec![result.err().unwrap_or_else(|| RegistrationIssue {
+                            card_def_id: String::new(),
+                            reason: "database conflicts with registered definitions".into(),
+                        })],
+                        coverage: self.coverage(),
+                    },
+                }
+            }
+        }
     }
 
     fn register_card_definitions(&mut self, defs: Vec<CardDefinitionDSL>) -> RegistrationReport {
@@ -814,7 +1651,31 @@ impl IRulesEngine for RulesEngine {
                 rejected.push(refuse(e.to_string()));
                 continue;
             }
+            if def.support_status == SupportStatus::Verified
+                || def.source.verified_by.is_some()
+                || def.source.origin == fineprint_dsl::card::Origin::ClientOverride
+            {
+                // Strict replay may resubmit a definition from this engine's registry.
+                // Compare the full definition, including provenance, and never install
+                // evidence or change the effective card through this path.
+                if self.cards.get(&id) == Some(&def) {
+                    accepted.push(id);
+                    continue;
+                }
+                rejected.push(refuse(
+                    "submit client overrides and tests via registerCardOverrides".into(),
+                ));
+                continue;
+            }
             match self.cards.get(&id) {
+                Some(existing)
+                    if existing.source.origin == fineprint_dsl::card::Origin::ClientOverride =>
+                {
+                    match self.refresh_override(&def) {
+                        Ok(()) => accepted.push(id),
+                        Err(reason) => rejected.push(refuse(reason)),
+                    }
+                }
                 Some(existing) if existing.definition_hash != def.definition_hash => {
                     rejected.push(refuse(
                         "the cardDefId is already registered with a different definitionHash"
@@ -822,10 +1683,10 @@ impl IRulesEngine for RulesEngine {
                     ));
                 }
                 Some(_) => accepted.push(id),
-                None => {
-                    self.cards.insert(id.clone(), def);
-                    accepted.push(id);
-                }
+                None => match self.register_parsed(def) {
+                    Ok(()) => accepted.push(id),
+                    Err(reason) => rejected.push(refuse(reason)),
+                },
             }
         }
         RegistrationReport {
@@ -854,12 +1715,31 @@ impl IRulesEngine for RulesEngine {
         )?;
         let mut cards = BTreeMap::new();
         for deck in &config.decks {
+            for key in &deck.command_zone {
+                if let Some(card) = self.cards.get(key) {
+                    cards.insert(key.clone(), card.clone());
+                }
+            }
             for entry in deck.main.iter().chain(&deck.sideboard) {
                 if let Some(def) = self.cards.get(&entry.card_def_id) {
                     cards.insert(entry.card_def_id.clone(), def.clone());
                 }
             }
         }
+        // CR 201.4, 702.106a. Naming isn't restricted to cards in these decks.
+        // Snapshot the same name catalog for every player and deterministic replay.
+        let names = config.format.format_id == "conspiracy";
+        for def in self
+            .cards
+            .values()
+            .filter(|d| names || World::dungeon_data(d).is_some())
+        {
+            cards.insert(def.card_def_id.clone(), def.clone());
+        }
+        if config.format.digital_extensions.enabled {
+            cards.extend(self.cards.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        World::include_tokens(&mut cards, &self.cards);
         let origin = Origin {
             format: config.format,
             decks: config.decks,
@@ -867,8 +1747,33 @@ impl IRulesEngine for RulesEngine {
             seed,
             cards: Arc::new(cards),
         };
-        let session = Session::open(origin)?;
+        let mut session = Session::open(origin)?;
+        session.journal = Some(Journal {
+            rewound: BTreeMap::new(),
+            native_archive: Vec::new(),
+            native_start: 0,
+            actions: Vec::new(),
+            hashes: vec![session.checkpoint()],
+            match_hashes_v1: vec![session.match_checkpoint()],
+            sandbox_latch_at: None,
+        });
         self.insert(session)
+    }
+
+    fn propose_shortcut(
+        &mut self,
+        session: MatchSessionId,
+        player: PlayerId,
+        sequence: Vec<(PlayerId, ChoiceResponse)>,
+    ) -> Result<StepResult, ApiError> {
+        let s = self.playing(session, player)?;
+        let result = s.propose(player, &sequence)?;
+        s.accepted(
+            session,
+            player,
+            ReplayAction::ProposeShortcut { player, sequence },
+            result,
+        )
     }
 
     fn submit_action(
@@ -889,14 +1794,17 @@ impl IRulesEngine for RulesEngine {
         s.control
             .check_answerer(&pending, player)
             .map_err(|_| ApiError::NotYourChoice)?;
-        if let Some(message) = unsupported_response(&response) {
-            return Err(ApiError::IllegalResponse(message));
-        }
-        // R12: the answer is untrusted; validated against the pending request first.
-        pending
-            .validate(&response)
-            .map_err(ApiError::IllegalResponse)?;
-        s.answer(response)
+        let result = s.answer(response.clone())?;
+        s.accepted(
+            session,
+            player,
+            ReplayAction::Respond {
+                player,
+                request_id,
+                response,
+            },
+            result,
+        )
     }
 
     fn concede(
@@ -909,7 +1817,8 @@ impl IRulesEngine for RulesEngine {
         if !s.control.can_concede(player) {
             return Err(ApiError::NotYourChoice);
         }
-        Ok(s.end(Terminal::Concede(player)))
+        let result = s.leave(Terminal::Concede(player))?;
+        s.accepted(session, player, ReplayAction::Concede { player }, result)
     }
 
     fn submit_timeout(
@@ -922,17 +1831,13 @@ impl IRulesEngine for RulesEngine {
         if s.control.check_answerer(&pending, player).is_err() {
             return Err(ApiError::NoPendingChoice);
         }
-        match s.origin.format.timeout_policy {
-            TimeoutPolicy::GameLoss => Ok(s.end(Terminal::TimeoutLoss(player))),
+        let result = match s.origin.format.timeout_policy {
+            TimeoutPolicy::GameLoss => s.leave(Terminal::TimeoutLoss(player)),
             TimeoutPolicy::AutoPass | TimeoutPolicy::AutoPassThenDefaultChoice => {
-                let response = if pending.choice_type == ChoiceType::PriorityAction {
-                    ChoiceResponse::PassPriority
-                } else {
-                    pending.default_on_timeout.clone()
-                };
-                s.answer(response)
+                s.answer(pending.default_on_timeout)
             }
-        }
+        }?;
+        s.accepted(session, player, ReplayAction::Timeout { player }, result)
     }
 
     fn set_player_yields(
@@ -951,7 +1856,7 @@ impl IRulesEngine for RulesEngine {
         &self,
         session: MatchSessionId,
     ) -> Result<Option<PendingChoiceRequest>, ApiError> {
-        Ok(self.session(session)?.pending())
+        Ok(self.session(session)?.routed_pending())
     }
 
     fn serialize_state(&self, session: MatchSessionId) -> Result<Vec<u8>, ApiError> {
@@ -962,7 +1867,7 @@ impl IRulesEngine for RulesEngine {
     }
 
     fn deserialize_state(&mut self, payload: &[u8]) -> Result<MatchSessionId, ApiError> {
-        let session = RulesEngine::restore(payload).map_err(ApiError::CorruptState)?;
+        let session = self.restore(payload).map_err(ApiError::CorruptState)?;
         self.insert(session)
     }
 
@@ -971,8 +1876,11 @@ impl IRulesEngine for RulesEngine {
         session: MatchSessionId,
     ) -> Result<OmniscientGameState, ApiError> {
         let s = self.session(session)?;
-        let knowledge = Knowledge::new();
-        omniscient_state(&s.view_source(session, &knowledge)).map_err(internal)
+        let knowledge = &s.live.play.knowledge;
+        let mut view = omniscient_state(&s.view_source(session, knowledge)).map_err(internal)?;
+        view.zones.ante = s.live.ante_view();
+        view.zones.agenda_reveals = s.live.agenda_reveals();
+        Ok(view)
     }
 
     fn get_player_view(
@@ -984,14 +1892,27 @@ impl IRulesEngine for RulesEngine {
         if let Viewer::Player(p) = viewer {
             s.check_player(p)?;
         }
-        // The host does not track knowledge yet: the empty knowledge state never reveals more
-        // than the implicit entitlements (docs/DECISIONS.md "#80 FP-078 — Knowledge in the
-        // facade").
-        let knowledge = Knowledge::new();
-        project_view(&s.view_source(session, &knowledge), viewer).map_err(|e| match e {
-            ViewError::UnknownPlayer(_) => ApiError::UnknownPlayer,
-            other => internal(other),
-        })
+        let knowledge = &s.live.play.knowledge;
+        let mut view =
+            project_view(&s.view_source(session, knowledge), viewer).map_err(|e| match e {
+                ViewError::UnknownPlayer(_) => ApiError::UnknownPlayer,
+                other => internal(other),
+            })?;
+        view.zones.ante = s.live.ante_view();
+        if let Viewer::Player(p) = viewer
+            && let Some(options) = s.live.play.companion_options.get(&p)
+            && let Some(owner) = view
+                .players
+                .iter_mut()
+                .find(|o| o.player_id == crate::view::player_wire(p))
+        {
+            owner.designations.companion_options = options
+                .iter()
+                .map(|(&id, name)| (crate::view::object_wire(id), name.clone()))
+                .collect();
+        }
+        view.zones.agenda_reveals = s.live.agenda_reveals();
+        Ok(view)
     }
 }
 

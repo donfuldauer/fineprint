@@ -86,7 +86,9 @@ pub use continuous::{
     hook_expires,
 };
 pub use counters::{ensure_counter_rules, execute_counter_instruction, resolve_rad_counters};
+pub(crate) use damage::announced_damage;
 pub use damage::{REGENERATION_SHIELD, execute_damage_instruction};
+pub(crate) use flow::ask_yes_no;
 pub use flow::{FlowHost, Remembered, VoteChoice, execute_flow_instruction};
 pub use state::{DoubleFaced, KeywordAction, StateHost, execute_state_instruction};
 pub use tokens::{
@@ -370,7 +372,7 @@ fn objects_of<H: EffectHost>(
 }
 
 /// The zone kind of a DSL zone; `None` for ante and outside the game (not zones here).
-fn zone_kind(zone: Zone) -> Option<ZoneKind> {
+pub(crate) fn zone_kind(zone: Zone) -> Option<ZoneKind> {
     Some(match zone {
         Zone::Library => ZoneKind::Library,
         Zone::Hand => ZoneKind::Hand,
@@ -432,25 +434,25 @@ fn random_index<H: EffectHost>(host: &mut H, n: usize) -> usize {
 }
 
 /// One object decision (CR 608.2d): what the chooser picks from `candidates`.
-struct ObjectChoice<'a> {
+pub(crate) struct ObjectChoice<'a> {
     /// The instruction's spec, if any.
-    spec: Option<&'a ChoiceSpec>,
+    pub(crate) spec: Option<&'a ChoiceSpec>,
     /// The chooser when the spec names none.
-    default_chooser: PlayerId,
+    pub(crate) default_chooser: PlayerId,
     /// The distinct candidates.
-    candidates: Vec<ObjectId>,
+    pub(crate) candidates: Vec<ObjectId>,
     /// Least number chosen (clamped to what is possible, CR 609.3).
-    min: usize,
+    pub(crate) min: usize,
     /// Greatest number chosen (clamped to the candidates).
-    max: usize,
+    pub(crate) max: usize,
     /// The CR rule the request cites.
-    cr: &'static str,
+    pub(crate) cr: &'static str,
 }
 
 /// Asks an `OBJECTS` choice and returns the chosen objects, ascending (CR 608.2d). Nothing is
 /// asked when nothing can be chosen, or when every candidate must be chosen. A `random` spec
 /// picks `max` candidates with the host's PRNG (R3).
-fn choose_objects<H: EffectHost>(
+pub(crate) fn choose_objects<H: EffectHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
@@ -511,60 +513,10 @@ fn choose_objects<H: EffectHost>(
     }
 }
 
-/// Asks the `ORDER` choice of `owner` over `cards` (CR 401.4) and returns them top first. One
-/// card (or none) needs no answer. The order is not revealed (`hidden`).
-fn choose_order(
-    choices: &mut ChoiceContext<'_>,
-    ctx: &EvalContext,
-    owner: PlayerId,
-    cards: Vec<ObjectId>,
-) -> Result<Vec<ObjectId>, Interrupt> {
-    if cards.len() < 2 {
-        return Ok(cards);
-    }
-    // CR 401.4: the owner arranges them and doesn't reveal the order.
-    let mut spec = effective_spec(None, ChoiceKind::Order);
-    spec.hidden = Some(true);
-    let resolved = ResolvedChoice {
-        chooser: owner,
-        candidates: ResolvedCandidates::Objects(cards.clone()),
-        min: u64_of(cards.len()),
-        max: u64_of(cards.len()),
-        reveal_to: Vec::new(),
-        division: None,
-        default: None,
-        reason: ChoiceReason {
-            cr: "CR 401.4".to_owned(),
-            source: ctx.source,
-        },
-    };
-    let Generated::Ask(request) = generate_request(choices.next_request_id(), &spec, resolved)?
-    else {
-        return Err(failure("an order choice is never random"));
-    };
-    match choices.ask(request)? {
-        ChoiceResponse::SubmitOrdering {
-            top,
-            bottom,
-            graveyard,
-        } if bottom.is_empty() && graveyard.is_empty() => {
-            let mut a = top.clone();
-            let mut b = cards;
-            a.sort_unstable();
-            b.sort_unstable();
-            if a != b {
-                return Err(failure("the ordering is not a permutation of the cards"));
-            }
-            Ok(top)
-        }
-        _ => Err(failure("expected an ordering")),
-    }
-}
-
 /// Asks the `DIVISION` choice (CR 601.2d, CR 608.2d): `total` divided among `recipients`, each
 /// at least 1. One recipient gets everything without a question. A `random` spec divides with
 /// the host's PRNG (R3). Requires `total >= recipients.len() >= 1`.
-fn choose_division<H: EffectHost>(
+pub(crate) fn choose_division<H: EffectHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,

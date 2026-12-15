@@ -182,6 +182,13 @@ fn matches(
 ) -> bool {
     let subject_ok = match &matcher.subject {
         None => true,
+        // CR 603.2, CR 121.1. CONTROLLER references the player who drew,
+        // even though this event also carries the drawn object's new ID.
+        Some(EventSubject::Object(ObjectSelectorAST::Ref(
+            fineprint_dsl::expr::ReferenceAST::Controller,
+        ))) if matcher.kind == fineprint_dsl::ability::EventKind::Drawn => {
+            event.subject_player == Some(reg.controller)
+        }
         Some(EventSubject::Object(sel)) => {
             subject_object(event, view).is_some_and(|o| env.object_matches(view, reg, o, sel))
         }
@@ -256,7 +263,12 @@ fn number(memory: Option<&Memory>, key: &str) -> Option<i64> {
 }
 
 /// The (this turn, this game) trigger counts of `ability_id` on `source`.
-fn counts(memory: &MemoryTable, source: ObjectId, ability_id: &str, turn: i64) -> (i64, i64) {
+pub(super) fn counts(
+    memory: &MemoryTable,
+    source: ObjectId,
+    ability_id: &str,
+    turn: i64,
+) -> (i64, i64) {
     let mem = memory.get(source);
     let this_turn = if number(mem, &turn_key(ability_id)) == Some(turn) {
         number(mem, &turn_count_key(ability_id)).unwrap_or(0)
@@ -271,13 +283,13 @@ fn counts(memory: &MemoryTable, source: ObjectId, ability_id: &str, turn: i64) -
 
 /// Whether the counts are below `limit` (SRS 8.2 item 8; CR 603.2h covers the "Do this only
 /// once each turn" form).
-fn within(limit: &ActivationLimit, (this_turn, this_game): (i64, i64)) -> bool {
+pub(super) fn within(limit: &ActivationLimit, (this_turn, this_game): (i64, i64)) -> bool {
     limit.per_turn.is_none_or(|n| this_turn < i64::from(n))
         && limit.per_game.is_none_or(|n| this_game < i64::from(n))
 }
 
 /// Records one triggering of `ability_id` on `source` in `turn`.
-fn record(
+pub(super) fn record(
     memory: &mut MemoryTable,
     source: ObjectId,
     ability_id: &str,
@@ -357,6 +369,18 @@ pub fn detect_with_pre_event_memory(
     turn: u64,
     events: &[TriggerEvent],
 ) -> Vec<WaitingTrigger> {
+    detect_in_scope(env, pre_memory, memory, turn, events, |_, _, _| true)
+}
+
+/// CR 801.7. Filter before grouping occurrences and consuming limits.
+pub(crate) fn detect_in_scope(
+    env: &dyn TriggerEnv,
+    pre_memory: &MemoryTable,
+    memory: &mut MemoryTable,
+    turn: u64,
+    events: &[TriggerEvent],
+    visible: impl Fn(StateView, PlayerId, &TriggerEvent) -> bool,
+) -> Vec<WaitingTrigger> {
     if events.is_empty() {
         return Vec::new();
     }
@@ -374,12 +398,23 @@ pub fn detect_with_pre_event_memory(
             for er in regs {
                 if !event.kinds.contains(&er.matcher.kind)
                     || view_for(env, er.look_back, event) != view
+                    || !visible(view, er.reg.controller, event)
                     || !matches(env, view, er.reg, er.matcher, event)
                 {
                     continue;
                 }
                 // CR 603.2c: EACH triggers per occurrence; ONE_OR_MORE once per batch.
                 if er.matcher.batch == Some(DslEventBatch::OneOrMore) {
+                    // CR 509.3c: a new blocker on an already blocked attacker
+                    // is still a pair occurrence, but no new transition.
+                    if er.matcher.kind == fineprint_dsl::ability::EventKind::BecomesBlocked
+                        && matches!(
+                            event.fields.get("alreadyBlocked"),
+                            Some(EventField::Value(FilterValue::Bool(true)))
+                        )
+                    {
+                        continue;
+                    }
                     let key = (er.reg.source, er.reg.ability.base.ability_id.as_str());
                     if let Some(&c) = grouped.get(&key) {
                         let indices = &mut candidates[c].indices;
@@ -424,7 +459,28 @@ pub fn detect_with_pre_event_memory(
         let reg = cand.reg.reg;
         let ability = &reg.ability;
         let ability_id = &ability.base.ability_id;
-        let binds = bindings(cand.reg.matcher, &events[cand.indices[0]], cand.view);
+        let mut binds = bindings(cand.reg.matcher, &events[cand.indices[0]], cand.view);
+        // CR 603.2c: one triggering with every matched object in batch order.
+        if cand.indices.len() > 1 && !binds.is_empty() {
+            let mut lists: BTreeMap<String, Vec<ObjectId>> = BTreeMap::new();
+            for &index in &cand.indices {
+                for (name, value) in bindings(cand.reg.matcher, &events[index], cand.view) {
+                    // The reserved subject is scalar and retains the first match's
+                    // pre/post-event identity. Collect the named occurrence fields.
+                    if cand.reg.matcher.bind.as_ref().and_then(|b| b.get("object")) == Some(&name) {
+                        continue;
+                    }
+                    if let EventField::Object(id) = value {
+                        lists.entry(name).or_default().push(id);
+                    }
+                }
+            }
+            for (name, objects) in lists {
+                if objects.len() > 1 {
+                    binds.insert(name, EventField::Objects(objects));
+                }
+            }
+        }
         // CR 603.4: the intervening "if" condition is checked when the event occurs.
         if let Some(pred) = &ability.intervening_if
             && !env.condition_holds(cand.view, reg, pred, &binds)

@@ -77,6 +77,10 @@
 //! at most [`SEARCH_BUDGET`] candidates are evaluated: the result is exact whenever the search
 //! ends within the budget and always sound.
 //!
+//! [`preview_auto_tap_on`] checks those candidates on the actual host, including output choices
+//! and availability after earlier activations. Its stronger promise covers the mana spend only
+//! (CR-019, CR-026).
+//!
 //! # Lifecycle
 //!
 //! [`ManaPool::empty`] empties a pool as a step or phase ends (CR 500.5, 703.4q). The turn
@@ -103,15 +107,19 @@ use fineprint_base::ids::ObjectId;
 use fineprint_dsl::mana::Color;
 
 pub use crate::casting::ManaComponent;
+pub(crate) use autotap::output_max;
 pub use autotap::{
     AutoTapActivation, AutoTapSolution, MAX_SOLUTIONS, MAX_SOURCES, ManaOutput, ManaSource,
-    SEARCH_BUDGET, preview_auto_tap,
+    SEARCH_BUDGET, preview_auto_tap, preview_auto_tap_on,
 };
 pub use plan::{PaymentPlan, plan_payment, spend};
 pub use pool::ManaPool;
 
 /// One of the six types of mana (CR 106.1b).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(deny_unknown_fields)]
 pub enum ManaType {
     /// White mana.
     White,
@@ -210,7 +218,19 @@ impl CanonicalEncode for ManaType {
 ///
 /// Tags are opaque, lowercase, generic identifiers (never card names, R4, R5). A restriction
 /// with no tag allows nothing.
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(deny_unknown_fields)]
 pub struct ManaRestriction {
     tags: BTreeSet<String>,
 }
@@ -246,7 +266,10 @@ impl CanonicalEncode for ManaRestriction {
 
 /// An opaque rider on one mana unit (CR 106.6): an additional effect on, or a delayed trigger
 /// for, whatever the unit is spent on. The engine only reports which riders fired.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(deny_unknown_fields)]
 pub struct ManaRider {
     /// The rider's generic identifier, for example `"grants_haste"` (never a card name).
     pub id: String,
@@ -264,7 +287,10 @@ fineprint_base::impl_canonical_struct!(ManaRider { id });
 
 /// One mana in a pool (CR 106.4), tracked individually with its restrictions and riders
 /// (CR 106.6, 106.6a).
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ManaUnit {
     /// The mana's type (CR 106.1b).
     pub mana_type: ManaType,

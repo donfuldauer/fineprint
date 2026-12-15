@@ -68,15 +68,6 @@ const UNTAP_CR: &str = "CR 502.3";
 /// The CR reference of the cleanup discard request.
 const DISCARD_CR: &str = "CR 514.1";
 
-/// The five phases of a turn, in order (CR 500.1).
-const PHASES: [Phase; 5] = [
-    Phase::Beginning,
-    Phase::PrecombatMain,
-    Phase::Combat,
-    Phase::PostcombatMain,
-    Phase::Ending,
-];
-
 /// One unit the sequencer runs: a step, or a main phase (a main phase has no steps, CR 505.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Segment {
@@ -270,6 +261,14 @@ pub trait TurnHost: HeartbeatHost + AsDynTurnHost {
         permanents: &[ObjectId],
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt>;
+
+    /// CR 614.10. Live effects may skip a draw step before it starts.
+    ///
+    /// # Errors
+    /// Whatever the host returns.
+    fn skip_draw_step(&self, _active: PlayerId) -> Result<bool, Interrupt> {
+        Ok(false)
+    }
 
     /// The format's first-turn draw rule (`FormatConfig.first_turn_draw_rule`).
     fn first_turn_draw_rule(&self) -> FirstTurnDrawRule;
@@ -600,18 +599,12 @@ pub fn run_turn<H: TurnHost + ?Sized>(
 ) -> Result<TurnReport, Interrupt> {
     // Gate 06-turn R9: a new turn starts with its CR 103.8a skip unconsumed.
     state.first_turn_draw_skip_used = false;
-    host.begin_turn(active)?;
-    let mut segments = Vec::new();
-    // CR 500.1: "A turn consists of five phases, in this order ... Each of these phases takes
-    // place every turn, even if nothing happens during the phase."
-    for phase in PHASES {
-        segments.extend(run_phase(host, state, registry, phase, choices)?);
-    }
-    state.previous_active = Some(active);
-    Ok(TurnReport {
-        active_player: active,
-        segments,
-    })
+    // CR 500.1. A caller supplying the active seat requests a single normal plan.
+    let mut scheduler = super::TurnScheduler::new(active);
+    let turn = scheduler
+        .next_turn(&[active], &|_| true, false)
+        .ok_or_else(|| procedure_error("missing normal turn".to_owned()))?;
+    super::run_planned_turn(host, state, registry, &mut scheduler, &turn, choices)
 }
 
 /// Runs one phase of the current turn (REQ-TURN-002): [`TurnHost::begin_phase`], the
@@ -751,6 +744,13 @@ pub fn run_segment<H: TurnHost + ?Sized>(
             cleanup_steps: 0,
         });
     }
+    if step == Step::Draw && host.skip_draw_step(active)? {
+        return Ok(SegmentReport {
+            segment,
+            heartbeat_ran: false,
+            cleanup_steps: 0,
+        });
+    }
     // CR 500.6, CR 500.4.
     host.begin_step(step)?;
     host.expire_effects(ExpiryPoint::BeginStep(step))?;
@@ -763,7 +763,9 @@ pub fn run_segment<H: TurnHost + ?Sized>(
         }
         Step::Draw => {
             // CR 504.1, CR 703.4d (a skipped first draw step returned above, CR 103.8).
-            host.draw_card(active, choices)?;
+            for p in crate::format::thg::members(host.game(), active) {
+                host.draw_card(p, choices)?;
+            }
             run_registry(host, registry, segment, active, choices)?;
             // CR 504.2.
             heartbeat(host, state, choices)?;
@@ -806,11 +808,23 @@ fn run_untap<H: TurnHost + ?Sized>(
     choices: &mut ChoiceContext<'_>,
 ) -> Result<(), Interrupt> {
     // CR 502.1: first, phasing.
-    host.apply_phasing(active)?;
+    for p in crate::format::thg::members(host.game(), active) {
+        host.apply_phasing(p)?;
+    }
     // CR 502.2, CR 732.2: second, the day/night check against the previous turn.
     host.check_day_night(state.previous_active)?;
     // CR 502.3: third, the active player determines which permanents untap, then untaps them
     // all simultaneously.
+    for p in crate::format::thg::members(host.game(), active) {
+        untap_player(host, p, choices)?;
+    }
+    Ok(())
+}
+fn untap_player<H: TurnHost + ?Sized>(
+    host: &mut H,
+    active: PlayerId,
+    choices: &mut ChoiceContext<'_>,
+) -> Result<(), Interrupt> {
     let options = host.untap_options(active);
     if options.choosable.is_empty() {
         // No decision: the host's forced list, as given; nothing to untap, no call
@@ -820,6 +834,7 @@ fn run_untap<H: TurnHost + ?Sized>(
         }
         return host.untap(active, &options.forced, choices);
     }
+    host.before_decision(choices.next_request_id().get());
     let chosen = ask_untap_set(active, &options.choosable, choices)?;
     let mut untapping = options.forced;
     untapping.extend(chosen);
@@ -913,6 +928,7 @@ fn cleanup_discard<H: TurnHost + ?Sized>(
     if size <= max_size {
         return Ok(());
     }
+    host.before_decision(choices.next_request_id().get());
     let excess = size - max_size;
     let k = usize::try_from(excess).unwrap_or(usize::MAX);
     let request = PendingChoiceRequest {
@@ -960,6 +976,17 @@ fn run_cleanup<H: TurnHost + ?Sized>(
     active: PlayerId,
     choices: &mut ChoiceContext<'_>,
 ) -> Result<SegmentReport, Interrupt> {
+    cleanup(host, state, registry, active, choices, false)
+}
+
+fn cleanup<H: TurnHost + ?Sized>(
+    host: &mut H,
+    state: &mut TurnState,
+    registry: &TurnBasedRegistry,
+    active: PlayerId,
+    choices: &mut ChoiceContext<'_>,
+    mut entered: bool,
+) -> Result<SegmentReport, Interrupt> {
     let segment = Segment::Step(Step::Cleanup);
     let mut steps: u32 = 0;
     let mut heartbeat_ran = false;
@@ -972,10 +999,15 @@ fn run_cleanup<H: TurnHost + ?Sized>(
         }
         steps += 1;
         // CR 500.6, CR 500.4.
-        host.begin_step(Step::Cleanup)?;
-        host.expire_effects(ExpiryPoint::BeginStep(Step::Cleanup))?;
+        if !entered {
+            host.begin_step(Step::Cleanup)?;
+            host.expire_effects(ExpiryPoint::BeginStep(Step::Cleanup))?;
+        }
+        entered = false;
         // CR 514.1, CR 703.4n.
-        cleanup_discard(host, active, choices)?;
+        for p in crate::format::thg::members(host.game(), active) {
+            cleanup_discard(host, p, choices)?;
+        }
         // CR 514.2, CR 703.4p: always, even if nothing was discarded.
         host.end_of_turn_cleanup()?;
         run_registry(host, registry, segment, active, choices)?;
@@ -997,7 +1029,7 @@ fn run_cleanup<H: TurnHost + ?Sized>(
         host.empty_mana_pools()?;
         // With no player in the game no pass cycle can complete, so CR 514.3a never starts
         // another cleanup step: the step ends here (F47).
-        if !needs_priority || nobody_left {
+        if !needs_priority || nobody_left || choices.segment_ended() {
             return Ok(SegmentReport {
                 segment,
                 heartbeat_ran,
@@ -1007,4 +1039,55 @@ fn run_cleanup<H: TurnHost + ?Sized>(
         // CR 514.3a: "Once the stack is empty and all players pass in succession, another
         // cleanup step begins."
     }
+}
+
+/// Resume only the interrupted work of an entered segment (REQ-API-004).
+pub(super) fn resume_segment<H: TurnHost + ?Sized>(
+    host: &mut H,
+    state: &mut TurnState,
+    registry: &TurnBasedRegistry,
+    segment: Segment,
+    choice: ChoiceType,
+    choices: &mut ChoiceContext<'_>,
+) -> Result<(), Interrupt> {
+    let active = active_player(host, "a suspended segment")?;
+    match (choice, segment) {
+        (ChoiceType::PriorityAction, _) => {
+            let player = host
+                .game()
+                .turn()
+                .priority_player()
+                .ok_or_else(|| procedure_error("missing priority player".into()))?;
+            let outcome = super::heartbeat::continue_heartbeat(
+                host,
+                &mut state.heartbeat,
+                choices,
+                player,
+                false,
+            )?;
+            if segment == Segment::Step(Step::Cleanup) && outcome == HeartbeatOutcome::StepEnds {
+                host.expire_effects(ExpiryPoint::EndStep(Step::Cleanup))?;
+                host.empty_mana_pools()?;
+                return run_cleanup(host, state, registry, active, choices).map(|_| ());
+            }
+        }
+        (ChoiceType::DeclareAttackers | ChoiceType::DeclareBlockers, Segment::Step(step)) => {
+            host.combat_step_actions(step, choices)?;
+            run_registry(host, registry, segment, active, choices)?;
+            heartbeat(host, state, choices)?;
+        }
+        (ChoiceType::SelectObjectsFromZone, Segment::Step(Step::Cleanup)) => {
+            return cleanup(host, state, registry, active, choices, true).map(|_| ());
+        }
+        _ => {
+            return Err(procedure_error(
+                "cannot resume inside a nested instruction".into(),
+            ));
+        }
+    }
+    if let Segment::Step(step) = segment {
+        host.expire_effects(ExpiryPoint::EndStep(step))?;
+        host.empty_mana_pools()?;
+    }
+    Ok(())
 }

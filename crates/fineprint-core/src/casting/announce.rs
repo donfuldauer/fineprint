@@ -156,6 +156,18 @@ pub trait CastState: Transactional {
     /// The cost options once `modes` (original indices) are chosen (CR 601.2b).
     fn cost_spec(&self, req: &CastRequest, modes: &[u32]) -> CostSpec;
 
+    /// Choose objects that affect the total before announcing targets.
+    /// Hosts without such costs do not issue any extra prompts.
+    fn choose_cost_objects(
+        &mut self,
+        _ctx: &mut ChoiceContext<'_>,
+        _req: &CastRequest,
+        _stack_object: ObjectId,
+        _costs: &CostChoice,
+    ) -> Result<(), Interrupt> {
+        Ok(())
+    }
+
     /// The target slots once `modes` and `costs` are chosen (CR 601.2c, 700.2c): one entry per
     /// instance of the word "target".
     ///
@@ -197,6 +209,20 @@ pub trait CastState: Transactional {
 
     /// The amount to divide among the targets, if any (CR 601.2d); `None`: nothing to divide.
     fn division_total(&self, req: &CastRequest, proposal: &Proposal) -> Option<u64>;
+
+    /// The target group sharing the amount, as an index into proposal.targets
+    /// (CR 601.2d, CR-049). The default covers all distinct targets.
+    fn division_slot(&self, _req: &CastRequest, _proposal: &Proposal) -> Option<usize> {
+        None
+    }
+
+    /// Divisions in instruction order. Each occurrence allocates independently.
+    fn division_groups(&self, req: &CastRequest, proposal: &Proposal) -> Vec<(Option<usize>, u64)> {
+        self.division_total(req, proposal)
+            .map(|n| (self.division_slot(req, proposal), n))
+            .into_iter()
+            .collect()
+    }
 
     /// CR 601.2a / 602.2a: puts the spell or ability on the stack as the topmost object with a
     /// new `ObjectId` and the caster as its controller, and returns that id. The real host moves
@@ -337,6 +363,15 @@ pub fn announce<S: CastState>(
     ctx: &mut ChoiceContext<'_>,
     request: &CastRequest,
 ) -> Result<AnnounceOutcome, Interrupt> {
+    announce_with_entwine(state, ctx, request, None)
+}
+
+pub(crate) fn announce_with_entwine<S: CastState>(
+    state: &mut S,
+    ctx: &mut ChoiceContext<'_>,
+    request: &CastRequest,
+    entwine: Option<String>,
+) -> Result<AnnounceOutcome, Interrupt> {
     // CR 601.3, 601.3a: the begin check, before step 0 changes anything.
     for entry in action_prohibitions(state.rule_set(), request) {
         if !state.prohibition_could_lapse(entry, request) {
@@ -348,7 +383,7 @@ pub fn announce<S: CastState>(
     // CR 734: step 0, the checkpoint.
     let mut txn = Transactions::new(state.clone());
     let id = txn.checkpoint();
-    let result = run(&mut txn, ctx, request);
+    let result = run(&mut txn, ctx, request, entwine);
     match result {
         Ok(Ok((stack_object, proposal))) => {
             txn.commit(id).map_err(txn_error)?;
@@ -396,6 +431,7 @@ fn run<S: CastState>(
     txn: &mut Transactions<S>,
     ctx: &mut ChoiceContext<'_>,
     req: &CastRequest,
+    entwine: Option<String>,
 ) -> Result<Result<(ObjectId, Proposal), Stop>, Interrupt> {
     // CR 601.2a, 602.2a: step 1, the object goes on the stack; no check happens here.
     let stack_object = txn.state_mut().put_on_stack(req);
@@ -403,7 +439,7 @@ fn run<S: CastState>(
 
     // CR 601.2b, 700.2: step 2, the modes.
     let modes = match state.mode_spec(req) {
-        Some(spec) => match ask_modes(state, ctx, req, stack_object, &spec)? {
+        Some(spec) => match ask_modes(state, ctx, req, stack_object, &spec, entwine)? {
             Some(modes) => modes,
             None => return Ok(Err((CastStep::Choices, StopReason::NoLegalMode))),
         },
@@ -413,6 +449,10 @@ fn run<S: CastState>(
     // CR 601.2b, 118.9: step 2, the costs, X and the symbols of the costs that will be paid.
     let spec = state.cost_spec(req, &modes);
     let costs = choose_costs(state, ctx, req, stack_object, &modes, &spec)?;
+
+    txn.state_mut()
+        .choose_cost_objects(ctx, req, stack_object, &costs)?;
+    let state = txn.state();
 
     // CR 601.2c: step 3, the targets.
     let mut slots = Vec::new();
@@ -450,10 +490,18 @@ fn run<S: CastState>(
         targets,
         division: None,
     };
-    if let Some(total) = state.division_total(req, &proposal) {
+    for (slot, total) in state.division_groups(req, &proposal) {
         let mut seen = BTreeSet::new();
-        let recipients: Vec<ChoiceTarget> = proposal
-            .targets
+        let groups = if let Some(i) = slot {
+            let group = proposal
+                .targets
+                .get(i)
+                .ok_or_else(|| procedure_error(format!("unknown division slot {i}")))?;
+            std::slice::from_ref(group)
+        } else {
+            proposal.targets.as_slice()
+        };
+        let recipients: Vec<ChoiceTarget> = groups
             .iter()
             .flatten()
             .copied()
@@ -469,7 +517,10 @@ fn run<S: CastState>(
                     },
                 )));
             }
-            proposal.division = Some(ask_division(ctx, req, stack_object, total, &recipients)?);
+            proposal
+                .division
+                .get_or_insert_with(Vec::new)
+                .extend(ask_division(ctx, req, stack_object, total, &recipients)?);
         }
     }
 
@@ -635,7 +686,7 @@ fn filter_admits<S: CastState>(
 /// Whether `target` is a legal target for this cast as far as the `TARGETING_RULE` entries say
 /// (CR 101.2, 702.11e): no applicable `PROHIBIT` entry remains after `IGNORE_HEXPROOF`
 /// permissions suppress the hexproof ones. The result is independent of entry order.
-fn targeting_allows<S: CastState>(
+pub(crate) fn targeting_allows<S: CastState>(
     state: &S,
     req: &CastRequest,
     stack_object: ObjectId,
@@ -853,6 +904,7 @@ fn ask_modes<S: CastState>(
     req: &CastRequest,
     stack_object: ObjectId,
     spec: &ModeSpec,
+    entwine: Option<String>,
 ) -> Result<Option<Vec<u32>>, Interrupt> {
     // CR 700.2a: an illegal mode can't be chosen; the request lists only the legal ones.
     let available: Vec<u32> = (0..spec.labels.len())
@@ -868,6 +920,23 @@ fn ask_modes<S: CastState>(
     };
     if available.is_empty() || (!spec.repeats_allowed && k < min) || max < min {
         return Ok(None);
+    }
+    // Entwine can select every printed mode or leave the ordinary
+    // choice intact. Never widen a one-mode prompt to permit partial sets.
+    if let Some(label) = entwine
+        && available.len() == spec.labels.len()
+        && k > max
+    {
+        let offer = CostSpec {
+            additional_costs: vec![label],
+            ..CostSpec::default()
+        };
+        if !ask_costs(ctx, req, stack_object, &offer)?
+            .additional
+            .is_empty()
+        {
+            return Ok(Some(available));
+        }
     }
     let pick = |list: &[String]| -> Vec<String> {
         available

@@ -28,6 +28,7 @@ pub mod fork;
 pub mod format;
 /// The DSL interpreter's expression layer: references, selectors, predicates and integer value expressions (REQ-DSL-003, REQ-ARCH-002).
 pub mod interp;
+pub mod interp_env;
 /// The keyword macro registry: keywords defined once as parameterized macros with their CR reference, expanding into generic AST nodes and keyword facts; the evergreen keywords (REQ-DSL-014).
 pub mod keywords;
 /// Who knows what, shuffle knowledge and the redacted per-player zones view (REQ-CORE-004).
@@ -62,6 +63,7 @@ pub mod sba;
 pub mod scenario;
 /// The root game-state value: players, turn position, PRNG, ID generators (REQ-CORE-001).
 pub mod state;
+pub mod support;
 /// Trigger detection: look-back classification, event matching, intervening-if, trigger limits and the waiting-trigger queue (REQ-EVENT-002).
 pub mod triggers;
 /// The turn structure: the priority-and-SBA heartbeat (REQ-TURN-001).

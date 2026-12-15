@@ -1,0 +1,66 @@
+{
+  "pzlVersion": 1,
+  "title": "Team 2 at 14 poison remains in play",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-SBA-001"
+  ],
+  "cr": [
+    "810.8a",
+    "704.6b"
+  ],
+  "format": "LIVE:two-headed-giant",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {}
+  },
+  "prngSeed": 130,
+  "players": [
+    {
+      "id": "p1",
+      "life": 30
+    },
+    {
+      "id": "p2",
+      "life": 30
+    },
+    {
+      "id": "p3",
+      "life": 30,
+      "counters": {
+        "poison": 14
+      }
+    },
+    {
+      "id": "p4",
+      "life": 30,
+      "counters": {
+        "poison": 14
+      }
+    }
+  ],
+  "battlefield": [],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [],
+  "assertions": [
+    {
+      "kind": "result",
+      "status": "IN_PROGRESS",
+      "losers": [],
+      "winners": []
+    },
+    {
+      "kind": "pendingChoice",
+      "chooser": "p1",
+      "choiceType": "PRIORITY_ACTION"
+    }
+  ]
+}

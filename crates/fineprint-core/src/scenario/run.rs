@@ -30,6 +30,21 @@ pub trait ScenarioHost {
     /// A message naming what the host cannot build.
     fn build(&mut self, setup: &Setup) -> Result<(), String>;
 
+    /// Apply an optional leading SETUP directive before the first choice.
+    ///
+    /// # Errors
+    /// Reject unrecognized initial state rather than silently losing it.
+    fn build_with_setup(
+        &mut self,
+        setup: &Setup,
+        initial: Option<&serde_json::Value>,
+    ) -> Result<(), String> {
+        if initial.is_some() {
+            return Err("host does not support SETUP".into());
+        }
+        self.build(setup)
+    }
+
     /// The pending choice, if any, as plain data.
     fn pending(&self) -> Option<ObservedChoice>;
 
@@ -146,14 +161,19 @@ pub fn run_scenario(scenario: &Scenario, host: &mut dyn ScenarioHost) -> Scenari
         outcomes: Vec::new(),
         script_error: None,
     };
-    if let Err(message) = host.build(&scenario.setup) {
+    let initial = scenario
+        .script
+        .first()
+        .filter(|s| s.expect.is_none() && s.answer["type"] == "SETUP")
+        .map(|s| &s.answer);
+    if let Err(message) = host.build_with_setup(&scenario.setup, initial) {
         report.script_error = Some(ScriptFailure {
             step: 0,
             message: format!("{BUILD_FAILURE_PREFIX}{message}"),
         });
         return report;
     }
-    report.script_error = play(scenario, host).err();
+    report.script_error = play(scenario, host, usize::from(initial.is_some())).err();
     let observed = host.observe();
     report.outcomes = evaluate_assertions(scenario, &observed);
     report.passed = report.script_error.is_none() && report.outcomes.iter().all(|o| o.passed);
@@ -161,8 +181,12 @@ pub fn run_scenario(scenario: &Scenario, host: &mut dyn ScenarioHost) -> Scenari
 }
 
 /// Plays the script; the first failure stops it.
-fn play(scenario: &Scenario, host: &mut dyn ScenarioHost) -> Result<(), ScriptFailure> {
-    for (step, s) in scenario.script.iter().enumerate() {
+fn play(
+    scenario: &Scenario,
+    host: &mut dyn ScenarioHost,
+    skip: usize,
+) -> Result<(), ScriptFailure> {
+    for (step, s) in scenario.script.iter().enumerate().skip(skip) {
         let fail = |message: String| ScriptFailure { step, message };
         let Some(pending) = host.pending() else {
             return Err(fail(

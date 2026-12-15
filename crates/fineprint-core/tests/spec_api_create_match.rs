@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! Spec tests: `create_match` and `validate_deck` of the public engine API (REQ-API-002).
-//! Black-box: written from the FP-077 brief only.
+//! Black-box: based on FP-077 and the multiplayer seat contract (CR-055).
 
 #[path = "spec_api_support.rs"]
 mod support;
@@ -65,35 +65,64 @@ fn sessions_are_independent() {
     );
 }
 
-/// REQ-API-002: exactly two seats are required in this unit (1 and 3 seats are refused), even
-/// when the format admits that many players.
+/// REQ-API-002, REQ-FMT-001. CR-055 intersects the engine's 2–32 seat range
+/// with the configured range. Rejected counts must leave initialization unchanged.
 #[test]
 fn unsupported_player_counts() {
-    let mut e = new_engine();
-    let mut f = tiny_format(TimeoutPolicy::AutoPass);
-    f.players.min = 1;
-    f.players.max = 4;
-    assert!(f.check().is_ok());
-    let one = vec![deck(&SEAT0_DECK)];
-    let three = vec![deck(&SEAT0_DECK), deck(&SEAT1_DECK), deck(&SEAT0_DECK)];
-    for decks in [one, three, Vec::new()] {
-        let n = decks.len();
-        let r = e.create_match(config_with(f.clone(), decks), 1);
-        assert!(
-            matches!(r, Err(ApiError::UnsupportedPlayerCount)),
-            "{n} seats: {r:?}"
-        );
-    }
-    // With the two-player format itself, 1 and 3 seats are also refused (any error is fine as
-    // long as no match is created; the dedicated variant is checked above).
-    for decks in [
-        vec![deck(&SEAT0_DECK)],
-        vec![deck(&SEAT0_DECK), deck(&SEAT1_DECK), deck(&SEAT0_DECK)],
+    use fineprint_core::view::Viewer;
+
+    let duel = tiny_format(TimeoutPolicy::AutoPass);
+    let mut small = duel.clone();
+    small.players.min = 1;
+    small.players.max = 4;
+    let mut multi = duel.clone();
+    multi.players = fineprint_core::format::multiplayer().players;
+    assert_eq!((multi.players.min, multi.players.max), (3, 32));
+    let mut wide = small.clone();
+    wide.players.max = 33;
+
+    for (format, rejected, accepted) in [
+        (duel, &[1, 3][..], &[2][..]),
+        (small, &[0, 1, 5], &[2, 3, 4]),
+        (multi, &[2], &[3]),
+        (wide, &[33], &[32]),
     ] {
-        assert!(
-            e.create_match(config_with(tiny_format(TimeoutPolicy::AutoPass), decks), 1)
-                .is_err()
-        );
+        format.check().expect("valid seat range");
+        let config = |n| {
+            let decks = [deck(&SEAT0_DECK), deck(&SEAT1_DECK)]
+                .into_iter()
+                .cycle()
+                .take(n)
+                .collect();
+            config_with(format.clone(), decks)
+        };
+        let mut engine = new_engine();
+        let mut control = new_engine();
+        for &n in rejected {
+            let result = engine.create_match(config(n), 1);
+            assert!(
+                matches!(result, Err(ApiError::UnsupportedPlayerCount)),
+                "{n} seats for {:?}: {result:?}",
+                format.players
+            );
+        }
+        for &n in accepted {
+            let id = start(engine.as_mut(), config(n), 1);
+            let clean = start(control.as_mut(), config(n), 1);
+            assert_eq!(bytes(engine.as_ref(), id), bytes(control.as_ref(), clean));
+            let choice = pending(engine.as_ref(), id).expect("opening choice");
+            assert_eq!(Some(choice.clone()), pending(control.as_ref(), clean));
+            let view = engine
+                .get_player_view(id, Viewer::Player(choice.chooser))
+                .unwrap();
+            assert_eq!(view.players.len(), n);
+            for (index, player) in view.players.iter().enumerate() {
+                assert_eq!(player.player_id, format!("PLAYER_{}", index + 1));
+                assert!(player.in_game);
+            }
+            step(engine.as_mut(), id);
+            assert!(pending(engine.as_ref(), id).is_some());
+        }
     }
 }
 
@@ -228,9 +257,15 @@ fn validate_deck_agrees_with_the_format_validator() {
         restatus(&base, "test.api_v_verified", SupportStatus::Verified),
     ];
     let rep = e.register_card_definitions(extra.clone());
-    assert!(rep.rejected.is_empty());
+    // REQ-ING-008. A declaration alone cannot put a VERIFIED card into the catalog.
+    assert_eq!(rep.rejected.len(), 1);
+    assert_eq!(rep.rejected[0].card_def_id, "test.api_v_verified");
     let mut all = library();
-    all.extend(extra);
+    all.extend(
+        extra
+            .into_iter()
+            .filter(|d| d.support_status != SupportStatus::Verified),
+    );
     let catalog = DefCatalog(all);
     let banlists = NoBanLists;
 
