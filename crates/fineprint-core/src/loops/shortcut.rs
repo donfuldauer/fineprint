@@ -703,7 +703,7 @@ impl ShortcutRound {
     ///
     /// # Errors
     /// [`ShortcutError::RoundFinished`], [`ShortcutError::OutOfTurn`],
-    /// [`ShortcutError::ShortenNotEarlier`]; the round is unchanged on error.
+    /// [`ShortcutError::ShortenNotEarlier`], [`ShortcutError::WrongPlayer`]; the round is unchanged on error.
     pub fn respond(
         &mut self,
         player: PlayerId,
@@ -719,6 +719,14 @@ impl ShortcutRound {
                     at_index,
                     current_end: self.current_end,
                 });
+            }
+            // CR 733.2b: the responder names their own different choice.
+            if self
+                .proposal
+                .step_at(at_index)
+                .is_none_or(|s| s.player != player)
+            {
+                return Err(ShortcutError::WrongPlayer);
             }
             // CR 733.2b: this place becomes the new ending point.
             self.current_end = at_index;
@@ -1284,8 +1292,22 @@ mod tests {
 
     #[test]
     fn shorten_by_second_and_both_req_loop_001_cr_733_2b() {
+        let proposal = propose(
+            (0..10)
+                .map(|i| {
+                    step(
+                        match i {
+                            3 | 4 => 3,
+                            6 => 2,
+                            _ => 1,
+                        },
+                        "pass",
+                    )
+                })
+                .collect(),
+        );
         let order = vec![p(1), p(2), p(3)];
-        let mut round = ShortcutRound::new(alternating(10), order.clone()).expect("round");
+        let mut round = ShortcutRound::new(proposal.clone(), order.clone()).expect("round");
         let o = agree(
             &mut round,
             &[
@@ -1294,9 +1316,9 @@ mod tests {
             ],
         );
         assert_eq!(o.end_index, 4);
-        assert_eq!(o.must_differ.as_ref().map(|m| m.player), Some(p(1)));
+        assert_eq!(o.must_differ.as_ref().map(|m| m.player), Some(p(3)));
 
-        let mut round = ShortcutRound::new(alternating(10), order.clone()).expect("round");
+        let mut round = ShortcutRound::new(proposal.clone(), order.clone()).expect("round");
         assert!(
             round
                 .respond(p(2), ShortcutResponse::Shorten { at_index: 6 })
@@ -1325,9 +1347,9 @@ mod tests {
         assert_eq!(
             o.must_differ,
             Some(MustDiffer {
-                player: p(2),
+                player: p(3),
                 index: 3,
-                proposed: st(2, "pass")
+                proposed: st(3, "pass")
             })
         );
         // Shortening at the full length is not earlier.
@@ -1339,7 +1361,15 @@ mod tests {
                 current_end: 10
             })
         );
-        // Shortening at 0 is allowed.
+        let before = round.clone();
+        assert_eq!(
+            round.respond(p(2), ShortcutResponse::Shorten { at_index: 0 }),
+            Err(ShortcutError::WrongPlayer)
+        );
+        assert_eq!(round, before);
+        // Index zero is legal when the responder owns the first step.
+        let mut round =
+            ShortcutRound::new(propose(vec![step(2, "act.a")]), vec![p(1), p(2), p(3)]).unwrap();
         let o = agree(
             &mut round,
             &[
@@ -1349,7 +1379,7 @@ mod tests {
         );
         assert_eq!(o.end_index, 0);
         assert_eq!(o.steps_to_take(), 0);
-        assert_eq!(o.must_differ.map(|m| m.proposed), Some(st(1, "act.a")));
+        assert_eq!(o.must_differ.map(|m| m.proposed), Some(st(2, "act.a")));
     }
 
     #[test]

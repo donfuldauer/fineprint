@@ -1435,6 +1435,7 @@ pub(super) fn write_tap(tap: &Tap, world: Option<World>) {
 /// The match procedure: [`advance`], recording the live world in `tap` when it suspends.
 pub(super) fn procedure(tap: Tap) -> Procedure {
     Box::new(move |w: &mut World, choices: &mut ChoiceContext<'_>| {
+        choices.supports_shortcuts = true;
         if w.game.player_count() > 2 {
             choices.departures.order = w.game.turn_order().to_vec();
             choices.departures.losses = w.play.nested_departures.clone();

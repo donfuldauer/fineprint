@@ -1124,6 +1124,14 @@ impl PendingChoiceRequest {
             (ChoicePayload::ShortcutResponse { sequence }, r) => match r {
                 ChoiceResponse::Shorten { at_index } => {
                     let n = u64::try_from(sequence.len()).unwrap_or(u64::MAX);
+                    // CR 733.2b. Enumerated shortcut menus list the chooser's
+                    // legal endpoints as numbers, alongside Yes for acceptance.
+                    if let ChoiceOptions::Enumerated(items) = &self.options
+                        && !i64::try_from(*at_index)
+                            .is_ok_and(|i| items.contains(&ChoiceOption::Number(i)))
+                    {
+                        return Err("shortening must name one of your own choices".into());
+                    }
                     if *at_index < n {
                         Ok(())
                     } else {

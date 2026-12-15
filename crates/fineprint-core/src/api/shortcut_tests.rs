@@ -155,7 +155,7 @@ fn req_loop_001_shortcut_shorten_interrupt_and_timeout() {
     for (response, count) in [
         (Some(ChoiceResponse::Shorten { at_index: 1 }), 1),
         (Some(ChoiceResponse::Accept), 1),
-        (None, 0),
+        (None, 1),
     ] {
         let (mut e, id, p, other) = setup();
         let next = if response == Some(ChoiceResponse::Accept) {
@@ -204,6 +204,7 @@ fn req_loop_001_shortcut_different_choice_and_land_events() {
     cfg.decks = vec![deck_of(&land.card_def_id, 5); 2];
     assert!(e.register_card_definitions(vec![land]).rejected.is_empty());
     let id = e.create_match(cfg, 17).expect("match");
+    let mut previous = None;
     for _ in 0..50 {
         let q = pending(&e, id);
         if let ChoicePayload::PriorityAction { actions, .. } = q.payload
@@ -211,17 +212,33 @@ fn req_loop_001_shortcut_different_choice_and_land_events() {
                 .into_iter()
                 .find(|a| matches!(a, ChoiceResponse::PlayLand { .. }))
         {
-            e.propose_shortcut(id, q.chooser, vec![(q.chooser, action.clone())])
-                .expect("propose");
+            let other = if q.chooser == P1 { P2 } else { P1 };
+            // Start one decision earlier, when the opponent has the last
+            // pass before the main phase.
+            let id = previous.expect("previous priority");
+            assert_eq!(pending(&e, id).chooser, other);
+            e.propose_shortcut(
+                id,
+                other,
+                vec![
+                    (other, ChoiceResponse::PassPriority),
+                    (q.chooser, action.clone()),
+                ],
+            )
+            .expect("propose");
             let mid = e.serialize_state(id).expect("save");
             let agreed = e.deserialize_state(&mid).expect("load");
             let accepted = answer(&mut e, agreed, ChoiceResponse::Accept).expect("accept");
             assert!(!accepted.events.is_empty());
-            answer(&mut e, id, ChoiceResponse::Shorten { at_index: 0 }).expect("shorten");
+            assert!(answer(&mut e, id, ChoiceResponse::Shorten { at_index: 0 }).is_err());
+            assert_eq!(e.serialize_state(id).unwrap(), mid);
+            answer(&mut e, id, ChoiceResponse::Shorten { at_index: 1 }).expect("shorten");
             assert!(answer(&mut e, id, action).is_err());
             answer(&mut e, id, ChoiceResponse::PassPriority).expect("different");
             return;
         }
+        let bytes = e.serialize_state(id).unwrap();
+        previous = Some(e.deserialize_state(&bytes).unwrap());
         play(&mut e, id, 1);
     }
     panic!("expected a playable land")
@@ -294,24 +311,35 @@ fn req_fmt_003_shortcut_skips_departed_seats() {
 
 // REQ-API-002, REQ-LOOP-001, REQ-TEST-001. CR 733.2b–c.
 #[test]
-fn req_api_002_shortcut_timeout_after_shortening_to_zero() {
+fn req_api_002_shortcut_timeout_after_shortening_past_responders_choice() {
     for policy in [
         TimeoutPolicy::AutoPass,
         TimeoutPolicy::AutoPassThenDefaultChoice,
     ] {
         let (mut e, id) = multiplayer_priority(policy, 3);
-        e.propose_shortcut(id, P1, vec![(P1, ChoiceResponse::PassPriority)])
-            .expect("propose");
+        e.propose_shortcut(
+            id,
+            P1,
+            vec![
+                (P1, ChoiceResponse::PassPriority),
+                (P2, ChoiceResponse::PassPriority),
+                (PlayerId::new(3), ChoiceResponse::PassPriority),
+            ],
+        )
+        .expect("propose");
         let first = pending(&e, id);
         let zero = ChoiceResponse::Shorten { at_index: 0 };
         assert_eq!(first.chooser, P2);
-        assert_eq!(first.default_on_timeout, zero);
-        first.validate(&zero).expect("can shorten");
-        answer(&mut e, id, zero.clone()).expect("shorten");
+        assert!(first.validate(&zero).is_err());
+        assert!(answer(&mut e, id, zero.clone()).is_err());
+        let own = ChoiceResponse::Shorten { at_index: 1 };
+        assert_eq!(first.default_on_timeout, own);
+        first.validate(&own).expect("can shorten");
+        answer(&mut e, id, own).expect("shorten");
         let last = pending(&e, id);
         assert_eq!(last.chooser, PlayerId::new(3));
         assert!(
-            matches!(&last.payload, crate::choice::ChoicePayload::ShortcutResponse { sequence } if sequence.is_empty())
+            matches!(&last.payload, crate::choice::ChoicePayload::ShortcutResponse { sequence } if sequence.len()==1)
         );
         assert_eq!(last.default_on_timeout, ChoiceResponse::Accept);
         last.validate(&last.default_on_timeout)
@@ -329,10 +357,10 @@ fn req_api_002_shortcut_timeout_after_shortening_to_zero() {
         );
         assert!(matches!(
             step.domain_events.last(),
-            Some(EngineDomainEvent::ShortcutApplied { iterations: 0, .. })
+            Some(EngineDomainEvent::ShortcutApplied { iterations: 1, .. })
         ));
         assert_eq!(pending(&e, id).choice_type, ChoiceType::PriorityAction);
-        assert_eq!(pending(&e, id).chooser, P1);
+        assert_eq!(pending(&e, id).chooser, P2);
         assert_eq!(
             e.serialize_state(id).unwrap(),
             e.serialize_state(restored).unwrap()
