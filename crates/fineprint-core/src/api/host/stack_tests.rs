@@ -342,3 +342,32 @@ fn req_cast_003_ability_copy_keeps_the_source_when_control_changes() {
         assert_eq!(w.play.stack[0].id, original);
     });
 }
+
+#[test]
+fn req_cast_002_nested_cast_selects_a_legal_face() {
+    use crate::choice::{ChoiceSession, Status};
+    use fineprint_dsl::card::{FaceKind, LayoutBehavior};
+    let (mut w, _, object) = setup("Instant");
+    let card = w.zones.object(object).expect("card").card;
+    let def = Arc::make_mut(&mut w.defs)
+        .get_mut(&card)
+        .expect("definition");
+    def.layout = LayoutBehavior::DfcModal;
+    let mut back = def.faces[0].clone();
+    back.face_kind = FaceKind::Back;
+    back.name = "test.back".into();
+    def.faces.push(back);
+    let mut session =
+        ChoiceSession::start(w, move |w, c| w.cast_nested(c, P1, object, Some(vec![])))
+            .expect("nested cast");
+    let request = session.pending().expect("choose a face").request_id;
+    session
+        .submit(request, ChoiceResponse::SelectModes { modes: vec![1] })
+        .expect("back");
+    let Status::Done { state, .. } = session.status() else {
+        panic!("unexpected pending choice")
+    };
+    let spell = state.play.stack.last().expect("back face cast");
+    assert!(state.play.back_faces.contains(&spell.id));
+    assert_eq!(state.face(spell.id).expect("cast face").name, "test.back");
+}

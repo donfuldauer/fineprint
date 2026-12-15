@@ -260,31 +260,81 @@ impl World {
             return Ok(());
         }
         self.play.rules = rules;
-        let Some(face) = self.face(object) else {
-            return Ok(());
-        };
-        if super::play::has_type(face, "Land") || !self.spell_supported(caster, object, face) {
-            return Ok(());
-        }
-        let req = CastRequest {
-            caster,
-            object,
-            kind: CastKind::Spell {
-                face_index: 0,
-                cast_mode: "NORMAL".into(),
-            },
-        };
         let was_reversed = self.play.reversed;
         let previous = self.play.nested_cost.take();
         self.play.nested_cost = alt.map(|nodes| (object, nodes));
-        let result = if self.affordable(&req, &self.available_pool(caster, None)) {
-            self.cast(&req, choices)
-        } else {
-            Ok(())
-        };
+        let result = self.choose_nested_face(choices, caster, object);
         self.play.nested_cost = previous;
         self.play.reversed = was_reversed;
         result
+    }
+
+    // CR 601.2a. Select only from legal spell faces. A printed land
+    // face does not prevent the player from casting the other face.
+    fn choose_nested_face(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        caster: PlayerId,
+        object: ObjectId,
+    ) -> Result<(), Interrupt> {
+        use crate::choice::*;
+        let options: Vec<_> = (0..=1)
+            .filter_map(|face_index| {
+                let face = self.face_at(object, face_index)?;
+                if super::play::has_type(face, "Land")
+                    || !self.spell_supported(caster, object, face)
+                {
+                    return None;
+                }
+                let req = CastRequest {
+                    caster,
+                    object,
+                    kind: CastKind::Spell {
+                        face_index,
+                        cast_mode: "NORMAL".into(),
+                    },
+                };
+                self.affordable(&req, &self.available_pool(caster, None))
+                    .then(|| (face.name.clone(), req))
+            })
+            .collect();
+        let selected = match options.as_slice() {
+            [] => return Ok(()),
+            [(_, req)] => req,
+            _ => {
+                let question = PendingChoiceRequest {
+                    request_id: choices.next_request_id(),
+                    chooser: caster,
+                    choice_type: ChoiceType::ChooseModes,
+                    reason: ChoiceReason {
+                        cr: "CR 601.2a".into(),
+                        source: Some(object),
+                    },
+                    min: 1,
+                    max: 1,
+                    hidden: false,
+                    reveal_to: vec![],
+                    default_on_timeout: ChoiceResponse::SelectModes { modes: vec![0] },
+                    options: ChoiceOptions::Validator(ValidatorContract {
+                        min: 1,
+                        max: 1,
+                        rule: ValidatorRule::Payload,
+                    }),
+                    payload: ChoicePayload::ChooseModes {
+                        labels: options.iter().map(|(name, _)| name.clone()).collect(),
+                        repeats_allowed: false,
+                        mode_costs: vec![],
+                    },
+                };
+                let answer = choices.ask(question.clone())?;
+                question.validate(&answer).map_err(failure)?;
+                let ChoiceResponse::SelectModes { modes } = answer else {
+                    return Err(failure("expected spell face".into()));
+                };
+                &options[modes[0] as usize].1
+            }
+        };
+        self.cast(selected, choices)
     }
 
     // CR 707.10b. Abilities have a separate stack identity but no card
