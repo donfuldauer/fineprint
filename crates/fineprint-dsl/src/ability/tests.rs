@@ -319,10 +319,10 @@ fn req_dsl_005_kind_selects_variant() {
 // ---------------------------------------------------------------------------------------------
 // Closed sets
 
-/// REQ-DSL-006: EventKind is closed with exactly the 57 names of the brief, in order.
+/// REQ-DSL-006: EventKind is closed with exactly the 58 names of the brief, in order.
 #[test]
 fn req_dsl_006_event_kind_closed_set() {
-    const NAMES: [&str; 57] = [
+    const NAMES: [&str; 58] = [
         "ZONE_CHANGE",
         "ENTERS",
         "DIES",
@@ -380,8 +380,9 @@ fn req_dsl_006_event_kind_closed_set() {
         "PLAYER_LOST",
         "PLANESWALKED",
         "SPECIAL_ACTION_TAKEN",
+        "MUTATED",
     ];
-    assert_eq!(EventKind::ALL.len(), 57);
+    assert_eq!(EventKind::ALL.len(), 58);
     let names: Vec<_> = EventKind::ALL.iter().map(|k| k.as_str()).collect();
     assert_eq!(names, NAMES);
     check_wire_enum(EventKind::ALL, EventKind::as_str, EventKind::from_wire);

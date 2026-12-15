@@ -260,6 +260,15 @@ impl Permanents {
         // CR 613.1b, CR 302.6: a new controller restarts continuous-control tracking.
         permanent.controller = new_controller;
         permanent.controlled_since = turn;
+        // CR 701.54a: the designation ends when another player gains control.
+        if permanent
+            .designations
+            .remove(crate::designations::RING_BEARER)
+            .is_some()
+        {
+            self.layer_change
+                .mark(crate::layers::Invalidation::Designation);
+        }
         // CR 506.4: a permanent whose controller changes is removed from combat.
         self.remove_from_combat(id)?;
         self.layer_change
