@@ -1442,3 +1442,14 @@ of the interrupted parent spell.
 
 Consumers affected: native registry and frozen key tests, format discovery,
 demo decks, session state and replay. No new choice or save wire variants.
+
+## CR-068 — Companion selection and designation (#329)
+Requested by: #329   Kind: additive   Status: open
+Change: add optional `PlayerDesignationsView.companion: Option<String>` (revealed definition id)
+and `companion_options: BTreeMap<String, String>` (owner-only pregame handle to definition id,
+wire `companionOptions`). Omit absent and empty fields and accept missing fields. Use the
+provided `GameStartHost::before_shuffle(&mut self, &mut ChoiceContext<'_>) -> Result<(), Interrupt>`
+hook shared with CR-067. Reuse PREGAME_ACTION with bounds 0..1 and SPECIAL_ACTION COMPANION.
+Why: REQ-NET-003 and CR 103.2b require an informed choice before shuffling while protecting
+unrevealed sideboard identities. CR 702.139 makes the selected companion public.
+Consumers affected: game-start hosts, state view builders, replay and client view consumers.
