@@ -994,3 +994,16 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | 17-hardening | #120 and #131 | task-executor | Codex | 2 | testing | Local isolated medians 1.71 and 1.57 ms, unchanged output digests, 35 ordering tests passed. Hosted measurement pending | 7620761 |
 | 17-hardening | #219 and #123 | task-executor | Codex | 1 | testing | Six repository tests passed. 87 of 87 M1 IDs referenced in crates and tests. Format, guards and 1952 rule citations clean | 92042a1 |
 | 18-multiplayer | #124–126 | task-executor | Codex | 1 | testing | 17 of 18 focused tests passed. Isolated a shared-engine test, rerun pending | 775b270, fe1e66a |
+| 12-api | #362 | Orchestrator | Codex | 2 | merged | All required checks green. Automatic review skipped | dae24f6 |
+| 18-multiplayer | #363 | work-verifier | Codex | 2 | pass | 13 additive contract requests only. Independent multiplayer log shows 24 passes including departures | 0a40fd7 |
+| 15-clients | #107 | task-executor | Codex | 2 | testing | 20 smoke and replay tests passed, independent synthetic demo deck recheck had no failures | ff0beb9 |
+| 05-sba | #260 | task-executor | Codex | 3 | testing | 47 damage tests passed after exercising simultaneous sacrifice order | 901f5da |
+| 12-api | #339 and #334 | task-executor | Codex | 2 | testing | 23 of 23 public API scripts passed including visible reflexive ability and merged token. Nine full-recompute token and live rule tests passed separately | 88b4116, e03c702 |
+| 12-api | #334 | task-executor | Codex | 3 | testing | 438 cached and 370 full-recompute + simulation payment and casting checks passed before final modal patch | c10e758 |
+| 16-regression | #106, #114 | Orchestrator | Codex | 3 | testing | Four replay logs passed ten checks each. Three of 174 scenarios failed, delayed Blitz, Dash and Warp changes pending investigation | 65c0e3a |
+| 18-multiplayer | #124–126 | task-executor | Codex | 2 | testing | 756 cached checks, 24 full-recompute checks including corrected refusal test | e668f3b |
+| 18-multiplayer | #127–129 | task-executor | Codex | 1 | testing | 22 isolated format checks passed including partner rules and identity. Live commander checks pending | f346136 |
+| 18-multiplayer | #130, #134 | fixture-author | Codex | 1 | testing | 33 synthetic scenarios parse. Six fixture tests passed. Live scenario run pending | 1081bd8 |
+| 18-multiplayer | #132 | task-executor | Codex | 1 | testing | Web and .NET builds and strict C syntax passed. Added dynamic seat matrix and five-seat handoff | 9f1cda0 |
+| 19-variants | #134, #135, #136 | task-executor | Codex | 1 | testing | Team, planar and scheme wiring in integration. Twenty generated planar and scheme smoke checks passed | dfe64a0, e574907 |
+| 18-multiplayer | #124–129, #132, #134 | Orchestrator | Codex | 1 | testing | Workspace and test targets compiled. Later changes and runtime verification pending | ffbbb87 |
