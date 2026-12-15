@@ -22,7 +22,7 @@ async function setup(page) {
 async function playLand(page) {
   const controls = await setup(page);
   const { button, pass, abilities, tap } = controls;
-  await button("Start game").click();
+  await button(/^Start game\b/).click();
   await expect(pass).toBeChecked();
   await expect(tap).toBeChecked();
   await expect(abilities).not.toBeChecked();
@@ -77,7 +77,7 @@ test("REQ-CAST-001 REQ-API-002 · manual override preserves pending targets and 
 
 test("REQ-API-005 REQ-NFR-003 · hold interrupts streamlined play before the queued pass", async ({ page }) => {
   const { button, pass, abilities, tap } = await setup(page);
-  await button("Start game").click();
+  await button(/^Start game\b/).click();
   await abilities.check();
   await page.clock.install({ time: new Date("2025-01-01T00:00:00Z") });
   await page.clock.pauseAt(new Date("2025-01-01T01:00:00Z"));
@@ -101,7 +101,7 @@ test("REQ-NET-003 · hotseat keeps setup manual and click payment private", asyn
     .getByRole("button", { name: "Human" }).click();
   await expect(preset).toBeDisabled();
   await expect(preset).not.toBeChecked();
-  await button("Start game").click();
+  await button(/^Start game\b/).click();
   await button("Show my hand").click();
   await expect(tap).not.toBeChecked();
   await expect(pass).not.toBeChecked();
