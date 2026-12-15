@@ -237,6 +237,20 @@ fn definition(
 }
 
 impl TokenHost for World {
+    fn remember_tokens(
+        &mut self,
+        source: Option<ObjectId>,
+        key: &str,
+        tokens: Vec<ObjectId>,
+    ) -> Result<(), ChoiceError> {
+        crate::effects::FlowHost::remember(
+            self,
+            source,
+            key,
+            fineprint_dsl::effect::MemoryStore::Memory,
+            crate::effects::Remembered::Objects(tokens),
+        )
+    }
     fn vocabulary(&self) -> &RulesVocabulary {
         self.vocabulary
     }

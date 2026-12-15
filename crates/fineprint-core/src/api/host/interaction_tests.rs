@@ -1068,3 +1068,49 @@ fn req_layer_001_token_copy_face_down_profile() {
         assert_eq!((view.power, view.toughness), (Some(2), Some(2)));
     });
 }
+
+/// REQ-DSL-010. Replacing an existing link with an empty creation clears it.
+#[test]
+fn req_dsl_010_link_created_tokens() {
+    let (w, id) = world(3, 0);
+    with_choices(w, |w, c| {
+        let mut ctx = environment::context(P1, id);
+        let mut create = Instruction::CreateToken {
+            token: fineprint_dsl::effect::TokenSource::Inline(
+                [("cardTypes".into(), json!(["Artifact"]))].into(),
+            ),
+            count: ValueExpressionAST::Literal(2),
+            modifiers: Some([("rememberAs".into(), json!("made"))].into()),
+            controller: None,
+        };
+        w.instruction(c, &ctx, &create).unwrap();
+        w.install_links(&mut ctx);
+        let made: Vec<_> = w
+            .permanents
+            .ids()
+            .into_iter()
+            .filter(|&o| o != id)
+            .map(Referent::Object)
+            .collect();
+        assert_eq!(made.len(), 2);
+        assert_eq!(ctx.linked["made"], made);
+        if let Instruction::CreateToken { count, .. } = &mut create {
+            *count = ValueExpressionAST::Literal(0);
+        }
+        w.instruction(c, &ctx, &create).unwrap();
+        w.install_links(&mut ctx);
+        assert!(ctx.linked["made"].is_empty());
+        w.instruction(
+            c,
+            &ctx,
+            &Instruction::CreateCopyToken {
+                of: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
+                except: Some([("rememberAs".into(), json!("made"))].into()),
+            },
+        )
+        .unwrap();
+        w.install_links(&mut ctx);
+        assert_eq!(ctx.linked["made"].len(), 1);
+        assert!(!made.contains(&ctx.linked["made"][0]));
+    });
+}
