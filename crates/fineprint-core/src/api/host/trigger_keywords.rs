@@ -40,6 +40,88 @@ pub(super) fn on_cast(script: &[Instruction]) -> bool {
 }
 
 impl World {
+    pub(super) fn sneak_target(&self, id: ObjectId) -> Option<crate::permanent::AttackTarget> {
+        let state = self.permanents.get(id)?.combat();
+        if let crate::permanent::AttackState::Attacking(target) = state.attack
+            && !state.blocked
+            && !state.removed_from_combat
+        {
+            return target;
+        }
+        None
+    }
+
+    pub(super) fn pay_teamwork(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        source: ObjectId,
+        minimum: i64,
+    ) -> Result<(), Interrupt> {
+        let eligible: BTreeMap<_, _> = self
+            .permanents
+            .ids()
+            .into_iter()
+            .filter_map(|id| {
+                let view = self.object(id)?;
+                (view.controller == Some(p)
+                    && !view.tapped
+                    && view.characteristics.card_types.contains("Creature"))
+                .then_some((id, view.power.unwrap_or_default()))
+            })
+            .collect();
+        let defaults: Vec<_> = eligible
+            .iter()
+            .filter_map(|(&id, &power)| (power > 0).then_some(id))
+            .collect();
+        let power = |objects: &[ObjectId]| {
+            objects
+                .iter()
+                .map(|id| i128::from(eligible.get(id).copied().unwrap_or_default()))
+                .sum::<i128>()
+        };
+        if power(&defaults) < i128::from(minimum) {
+            return Err(failure("teamwork total power is insufficient".into()));
+        }
+        if eligible.is_empty() {
+            return Ok(());
+        }
+        let min = u64::from(minimum > 0);
+        let max = eligible.len() as u64;
+        let request = PendingChoiceRequest {
+            request_id: c.next_request_id(),
+            chooser: p,
+            choice_type: ChoiceType::SelectObjectsFromZone,
+            reason: ChoiceReason {
+                cr: "CR 702.194a".into(),
+                source: Some(source),
+            },
+            min,
+            max,
+            hidden: false,
+            reveal_to: vec![],
+            default_on_timeout: ChoiceResponse::SubmitObjectSelection { objects: defaults },
+            options: ChoiceOptions::Validator(ValidatorContract {
+                min,
+                max,
+                rule: ValidatorRule::Payload,
+            }),
+            payload: ChoicePayload::SelectObjectsFromZone {
+                candidates: eligible.keys().copied().collect(),
+            },
+        };
+        let answer = c.ask(request.clone())?;
+        request.validate(&answer).map_err(failure)?;
+        let ChoiceResponse::SubmitObjectSelection { objects } = answer else {
+            return Err(failure("expected teamwork selection".into()));
+        };
+        if power(&objects) < i128::from(minimum) {
+            return Err(failure("teamwork total power is insufficient".into()));
+        }
+        self.apply_with_replacements(p, source, &CostAction::Tap, &objects, Some(c))?
+            .map_err(|e| failure(format!("teamwork: {e:?}")))?;
+        Ok(())
+    }
     pub(super) fn control_history(&mut self, id: ObjectId, p: PlayerId) {
         if self
             .play
@@ -428,6 +510,42 @@ mod tests {
         })
         .expect("damage");
         w.apply_damaged_counters(&before).expect("results");
+    }
+    #[test]
+    fn req_dsl_014_sneak_remembers_only_unblocked_attack_target() {
+        use crate::permanent::{AttackState, AttackTarget};
+        let (mut w, id) = world(0, 0);
+        assert_eq!(w.sneak_target(id), None);
+        let target = AttackTarget::Player(P2);
+        w.permanents
+            .set_attack(id, AttackState::Attacking(Some(target)))
+            .expect("attack");
+        assert_eq!(w.sneak_target(id), Some(target));
+        w.permanents.set_blocked(id, true).expect("blocked");
+        assert_eq!(w.sneak_target(id), None);
+    }
+    #[test]
+    fn req_dsl_014_teamwork_total_power_gate() {
+        let (mut w, id) = world(0, 0);
+        let card = w.zones.object(id).expect("permanent").card;
+        let f = &mut Arc::make_mut(&mut w.defs)
+            .get_mut(&card)
+            .expect("definition")
+            .faces[0];
+        f.card_types = vec!["Creature".into()];
+        f.power = Some(fineprint_dsl::expr::ValueExpressionAST::Literal(2));
+        w.permanents.set_tapped(id, false).expect("untap");
+        with_choices(w.clone(), |w, c| {
+            assert!(w.pay_teamwork(c, P1, id, 3).is_err())
+        });
+        let mut session =
+            ChoiceSession::start(w, move |w, c| w.pay_teamwork(c, P1, id, 2)).expect("pick");
+        let request = session.pending().expect("eligible").request_id;
+        session.submit_default(request).expect("pay");
+        let Status::Done { state, .. } = session.status() else {
+            panic!("not complete")
+        };
+        assert!(state.permanents.get(id).expect("creature").status().tapped);
     }
     #[test]
     fn req_dsl_014_echo_upkeep_boundary_and_reacquisition() {

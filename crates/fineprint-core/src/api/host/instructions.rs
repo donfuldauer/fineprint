@@ -399,7 +399,7 @@ impl World {
                     .get(*object)
                     .and_then(|m| m.spell_history())
                     .is_some_and(|h| {
-                        ["flashback", "harmonize", "jump_start"]
+                        ["flashback", "harmonize", "jump_start", "beam_me_up"]
                             .iter()
                             .any(|k| crate::keywords::was_cast_with(h, k))
                     });
