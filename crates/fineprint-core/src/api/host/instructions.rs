@@ -1,0 +1,816 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Instruction dispatch, replacement processing and expiry of registered effects.
+use super::*;
+use crate::effects::{
+    self, EffectHost, ExileReturn, ExpiryHook, PlayPermission, Prohibited, TurnEvent,
+};
+use crate::interp::{self, EvalContext, InterpEnv};
+use crate::knowledge::Knowledge;
+use crate::replacement::{BusReport, process_batch};
+use fineprint_base::ids::EffectId;
+use fineprint_dsl::ability::{CostAST, StepId};
+use fineprint_dsl::effect::{DurationAST, Instruction, TapAction};
+
+#[derive(Debug, Clone, Default)]
+pub(super) struct Hooks {
+    pub(super) current: Option<EvalContext>,
+    pub(super) flow: super::flow::Flow,
+    pub(super) token_id: Option<String>,
+    pub(super) token_copies: BTreeMap<CardId, (Option<crate::layers::CopiableValues>, bool)>,
+    shields: Vec<(EffectId, ExpiryHook)>,
+    returns: Vec<(ExileReturn, ExpiryHook)>,
+    pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
+}
+
+pub(super) fn supported(i: &Instruction) -> bool {
+    use Instruction::*;
+    let valid = |body: &[Instruction]| body.iter().all(supported);
+    match i {
+        If {
+            then, otherwise, ..
+        } => return valid(then) && otherwise.as_deref().is_none_or(valid),
+        ForEach { body, .. }
+        | Repeat { body, .. }
+        | RepeatWhile { body, .. }
+        | May { body, .. }
+        | Unless { body, .. } => return valid(body),
+        ChooseMode { modes, .. } => return modes.iter().all(|m| valid(&m.effect)),
+        Vote { .. } | Remember { .. } => return true,
+        CreateDelayedTrigger { effect, .. } => return valid(effect),
+        ReflexiveTrigger {
+            if_action_taken,
+            effect,
+        } => return valid(if_action_taken) && valid(effect),
+        _ => {}
+    }
+    if let NativeEffect(ast) = i {
+        return crate::native::NativeRegistry::builtin()
+            .check_instruction(ast)
+            .is_ok();
+    }
+    matches!(
+        i,
+        EmpowerJace { .. }
+            | SetDesignation { .. }
+            | Venture
+            | RingTempts
+            | IncreaseSpeed { .. }
+            | Transform { .. }
+            | Convert { .. }
+            | TurnFaceUp { .. }
+            | TurnFaceDown { .. }
+            | PhaseOut { .. }
+            | GainControl { .. }
+            | ExchangeControl { .. }
+            | Meld { .. }
+            | MutateMerge { .. }
+            | Manifest { .. }
+            | Cloak { .. }
+            | Explore { .. }
+            | Connive { .. }
+            | Discover { .. }
+            | Blight { .. }
+            | Waterbend { .. }
+            | CopySpellOrAbility { .. }
+            | ChangeTargets { .. }
+            | CastFrom { .. }
+            | Draw { .. }
+            | Attach { .. }
+            | Goad { .. }
+            | CreateContinuousEffect { .. }
+            | CreateToken { .. }
+            | CreatePredefinedToken { .. }
+            | CreateCopyToken { .. }
+            | Populate
+            | Amass { .. }
+            | Incubate { .. }
+            | Mill { .. }
+            | Discard { .. }
+            | Move { .. }
+            | SearchLibrary { .. }
+            | Shuffle { .. }
+            | Reveal { .. }
+            | LookAt { .. }
+            | PutOnTopOrBottom { .. }
+            | ExileUntil { .. }
+            | PlayPermissionGrant { .. }
+            | DealDamage { .. }
+            | Fight { .. }
+            | Bite { .. }
+            | GainLife { .. }
+            | LoseLife { .. }
+            | SetLife { .. }
+            | Prevent { .. }
+            | Regenerate { .. }
+            | Destroy { .. }
+            | Sacrifice { .. }
+            | CounterSpell { .. }
+            | PutCounters { .. }
+            | RemoveCounters { .. }
+            | MoveCounters { .. }
+            | Proliferate { .. }
+            | TapOrUntap { .. }
+    )
+}
+
+impl World {
+    pub(super) fn instruction(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        i: &Instruction,
+    ) -> Result<(), Interrupt> {
+        self.check_flow_budget(choices)?;
+        let mut local = ctx.clone();
+        self.install_links(&mut local);
+        let old = self.play.hooks.current.replace(local.clone());
+        let result = self.dispatch(choices, &local, i);
+        self.play.hooks.current = old;
+        result
+    }
+    fn dispatch(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        i: &Instruction,
+    ) -> Result<(), Interrupt> {
+        use Instruction::*;
+        if let SearchLibrary { player, .. } = i {
+            let players = interp::resolve_players(self, ctx, player)
+                .map_err(|e| failure(e.to_string()))?
+                .items;
+            for p in players {
+                self.during_search(p, choices)?;
+            }
+            self.play.hooks.current = Some(ctx.clone());
+        }
+        match i {
+            EmpowerJace { n } => self.empower_jace(choices, ctx, n)?,
+            SetDesignation { .. } | Venture | RingTempts | IncreaseSpeed { .. } => {
+                crate::designations::execute_designation_instruction(self, choices, ctx, i)?;
+                self.check_action()?;
+            }
+            Transform { .. }
+            | Convert { .. }
+            | TurnFaceUp { .. }
+            | TurnFaceDown { .. }
+            | PhaseOut { .. }
+            | GainControl { .. }
+            | ExchangeControl { .. }
+            | Meld { .. }
+            | MutateMerge { .. }
+            | Manifest { .. }
+            | Cloak { .. }
+            | Explore { .. }
+            | Connive { .. }
+            | Discover { .. }
+            | Blight { .. }
+            | Waterbend { .. } => crate::effects::execute_state_instruction(self, choices, ctx, i)?,
+            CopySpellOrAbility { .. } | ChangeTargets { .. } | CastFrom { .. } => {
+                self.stack_instruction(choices, ctx, i)?
+            }
+            NativeEffect(ast) => {
+                let report = crate::native::NativeRegistry::builtin().invoke(
+                    self,
+                    ast,
+                    ctx.controller,
+                    ctx.source,
+                    choices,
+                )?;
+                self.game.record_native(report.record);
+            }
+            Draw { .. }
+            | Mill { .. }
+            | Discard { .. }
+            | Move { .. }
+            | SearchLibrary { .. }
+            | Shuffle { .. }
+            | Reveal { .. }
+            | LookAt { .. }
+            | PutOnTopOrBottom { .. }
+            | ExileUntil { .. }
+            | PlayPermissionGrant { .. } => {
+                self.zone_action(choices, ctx, i)?;
+                if let Reveal {
+                    objects,
+                    choice: None,
+                    to: None,
+                } = i
+                {
+                    for object in interp::select_objects(self, ctx, objects)
+                        .map_err(|e| failure(e.to_string()))?
+                        .items
+                    {
+                        self.publish(Domain::CardRevealed { object });
+                    }
+                }
+                if let LookAt { objects, player } = i {
+                    let viewers = interp::resolve_players(self, ctx, player)
+                        .map_err(|e| failure(e.to_string()))?
+                        .items;
+                    for id in interp::select_objects(self, ctx, objects)
+                        .map_err(|e| failure(e.to_string()))?
+                        .items
+                    {
+                        if let Some(zone) = self
+                            .zones
+                            .object(id)
+                            .map(|o| crate::api::domain::zone(o.zone.kind()))
+                        {
+                            for &player in &viewers {
+                                self.publish(Domain::LookedAtCards {
+                                    player,
+                                    objects: vec![id],
+                                    zone,
+                                });
+                            }
+                        }
+                        if let Some(ZoneId::Library(owner)) = self.zones.object(id).map(|o| o.zone)
+                            && let Some(index) = self.library(owner).iter().position(|&o| o == id)
+                        {
+                            for &viewer in &viewers {
+                                self.play
+                                    .knowledge
+                                    .set_position_known(&self.zones, viewer, owner, index, id)
+                                    .map_err(|e| failure(format!("look: {e:?}")))?;
+                            }
+                        }
+                    }
+                }
+            }
+            DealDamage { .. }
+            | Fight { .. }
+            | Bite { .. }
+            | GainLife { .. }
+            | LoseLife { .. }
+            | SetLife { .. }
+            | Prevent { .. }
+            | Regenerate { .. }
+            | Destroy { .. }
+            | Sacrifice { .. }
+            | CounterSpell { .. } => effects::execute_damage_instruction(self, choices, ctx, i)?,
+            CreatePredefinedToken { .. }
+            | CreateCopyToken { .. }
+            | Populate
+            | Amass { .. }
+            | Incubate { .. } => effects::execute_token_instruction(self, choices, ctx, i)?,
+            CreateToken { token, .. } => {
+                self.play.hooks.token_id = match token {
+                    fineprint_dsl::effect::TokenSource::Def(id) => Some(id.clone()),
+                    _ => None,
+                };
+                let result = effects::execute_token_instruction(self, choices, ctx, i);
+                self.play.hooks.token_id = None;
+                result?;
+            }
+            CreateContinuousEffect {
+                effects: parts,
+                duration,
+                lock_affected_set,
+            } => {
+                let effects = self.action_parts(ctx, parts, duration)?;
+                if !effects.is_empty() {
+                    effects::execute_continuous_instruction(
+                        self,
+                        choices,
+                        ctx,
+                        &CreateContinuousEffect {
+                            effects,
+                            duration: duration.clone(),
+                            lock_affected_set: *lock_affected_set,
+                        },
+                    )?;
+                }
+            }
+            CreateDelayedTrigger { .. } | ReflexiveTrigger { .. } => {
+                effects::execute_continuous_instruction(self, choices, ctx, i)?;
+            }
+            If { .. }
+            | ForEach { .. }
+            | Repeat { .. }
+            | RepeatWhile { .. }
+            | May { .. }
+            | Unless { .. }
+            | ChooseMode { .. }
+            | Vote { .. }
+            | Remember { .. } => {
+                effects::execute_flow_instruction(self, choices, ctx, i)?;
+            }
+            Goad { objects } => {
+                // CR 701.15: each goader is independent and repetition is redundant.
+                for id in interp::select_objects(self, ctx, objects)
+                    .map_err(|e| failure(e.to_string()))?
+                    .items
+                {
+                    if self.permanents.get(id).is_some() {
+                        self.permanents
+                            .set_designation(
+                                id,
+                                &format!("goadedBy:{}", ctx.controller.get()),
+                                crate::state::DesignationValue::Flag,
+                            )
+                            .map_err(|e| failure(format!("goad: {e:?}")))?;
+                    }
+                }
+            }
+            Attach { objects, to } => {
+                let select = |sel| {
+                    interp::select_objects(self, ctx, sel)
+                        .map(|s| {
+                            s.items
+                                .into_iter()
+                                .filter(|id| self.permanents.get(*id).is_some())
+                                .collect::<Vec<_>>()
+                        })
+                        .map_err(|e| failure(e.to_string()))
+                };
+                if let [target] = select(to)?.as_slice() {
+                    let events = select(objects)?
+                        .into_iter()
+                        .filter(|id| self.legal_attachment(*id, *target))
+                        .map(|attachment| GameEvent::Attach {
+                            attachment,
+                            target: AttachTarget::Permanent(*target),
+                        })
+                        .collect::<Vec<_>>();
+                    if !events.is_empty() {
+                        self.emit(choices, EventBatch::from_events(events))?;
+                    }
+                }
+            }
+            TapOrUntap { objects, action } => {
+                let ids = interp::select_objects(self, ctx, objects)
+                    .map_err(|e| failure(e.to_string()))?
+                    .items;
+                let batch = ids
+                    .into_iter()
+                    .filter(|id| {
+                        self.permanents
+                            .get(*id)
+                            .is_some_and(|p| p.status().tapped == (*action == TapAction::Untap))
+                    })
+                    .map(|object| match action {
+                        TapAction::Tap => GameEvent::Tap { object },
+                        TapAction::Untap => GameEvent::Untap { object },
+                    })
+                    .collect();
+                self.emit(choices, EventBatch::from_events(batch))?;
+            }
+            PutCounters { .. }
+            | RemoveCounters { .. }
+            | MoveCounters { .. }
+            | Proliferate { .. } => effects::execute_counter_instruction(self, choices, ctx, i)?,
+        }
+        self.expire_flow(None)?;
+        self.check_action()
+    }
+    // CR 701.3a-b. The executor maintains both sides of the attachment,
+    // reattachment timestamps and detach records when either object leaves.
+
+    // CR 702.35a, 702.34a, 702.180a. Register transient, object-specific
+    // replacements for this batch, so the bus orders competing destinations.
+    fn cost_replacements(
+        &mut self,
+        registry: &mut ReplacementRegistry,
+        batch: &EventBatch,
+    ) -> Result<Vec<(EffectId, ObjectId, bool)>, Interrupt> {
+        use crate::replacement::{
+            Action, BusEventKind, EventMatcher, Modification, ReplacementEffect,
+        };
+        let mut ids = vec![];
+        for instance in batch.events() {
+            let GameEvent::ZoneChange { object, cause, .. } = instance.event() else {
+                continue;
+            };
+            let Some(record) = self.zones.object(*object) else {
+                continue;
+            };
+            let madness = matches!(record.zone, ZoneId::Hand(_))
+                && *cause == ZoneChangeCause::Discard
+                && self
+                    .face(*object)
+                    .is_some_and(|f| super::play::keyword(f, "MADNESS"));
+            let leaves = record.zone == ZoneId::Stack
+                && self
+                    .memories
+                    .get(*object)
+                    .and_then(|m| m.spell_history())
+                    .is_some_and(|h| {
+                        ["flashback", "harmonize", "jump_start", "beam_me_up"]
+                            .iter()
+                            .any(|k| crate::keywords::was_cast_with(h, k))
+                    });
+            if !madness && !leaves {
+                continue;
+            }
+            let mut matcher = EventMatcher::new(BusEventKind::ZoneChange);
+            matcher.affected_object = Some(*object);
+            matcher.from = Some(record.zone.kind());
+            if madness {
+                matcher.cause = Some(ZoneChangeCause::Discard)
+            }
+            let id = self.next_effect_id();
+            registry
+                .add(
+                    ReplacementEffect::new(
+                        id,
+                        matcher,
+                        Action::Modify(Modification::SetDestination(ZoneKind::Exile)),
+                    )
+                    .with_source(*object),
+                )
+                .map_err(|e| failure(e.to_string()))?;
+            ids.push((id, *object, madness));
+        }
+        Ok(ids)
+    }
+    pub(super) fn legal_attachment(&self, id: ObjectId, target: ObjectId) -> bool {
+        let host = AttachTarget::Permanent(target);
+        if id == target || self.permanents.attached_to(id) == Some(host) {
+            return false;
+        }
+        let (Some(source), Some(dest)) = (self.object(id), self.object(target)) else {
+            return false;
+        };
+        let s = &source.characteristics;
+        let types = &dest.characteristics.card_types;
+        if !self.attachment_rules_allow(id, host) {
+            return false;
+        }
+        if s.card_types.contains("Creature") || s.card_types.contains("Battle") {
+            return false;
+        }
+        if s.subtypes.contains("Aura") {
+            return self.sba_env.aura_can_enchant(id, host);
+        }
+        let equip_walker = types.contains("Planeswalker")
+            && self.play.hooks.current.as_ref().is_some_and(|ctx| {
+                ctx.source == Some(id)
+                    && ctx.chosen.contains_key("equipPlaneswalker")
+                    && dest.controller == Some(ctx.controller)
+            });
+        ((s.subtypes.contains("Equipment") && (types.contains("Creature") || equip_walker))
+            || (s.subtypes.contains("Fortification") && types.contains("Land")))
+            && self.sba_env.equipment_can_attach(id, host)
+    }
+
+    // CR 702.5c, 702.16c-d. Re-evaluate each restriction on attachment
+    // and again before the ordinary type-based attachment checks in SBAs.
+    pub(super) fn attachment_rules_allow(&self, id: ObjectId, host: AttachTarget) -> bool {
+        // CR 801.8, 801.9. Recheck attachments when the ring changes.
+        if let Some(source) = self.live_controller(id) {
+            let target = match host {
+                AttachTarget::Player(p) => Some(p),
+                AttachTarget::Permanent(o) => self.live_controller(o),
+            };
+            if target.is_some_and(|p| !self.influence(source, p)) {
+                return false;
+            }
+        }
+        let Ok(rules) = self.live_rules() else {
+            return false;
+        };
+        rules
+            .entries(fineprint_dsl::ability::RuleKind::SbaRule)
+            .iter()
+            .all(|r| {
+                let params = &r.modification.params;
+                match params.get("rule").and_then(serde_json::Value::as_str) {
+                    Some("PROTECTION") => {
+                        let AttachTarget::Permanent(target) = host else {
+                            return true;
+                        };
+                        !self.combat_selects(r, "host", target)
+                            || params.contains_key("attachments")
+                                && !self.combat_selects(r, "attachments", id)
+                    }
+                    Some("ENCHANT") if self.combat_selects(r, "attachment", id) => match host {
+                        AttachTarget::Permanent(target) => self.combat_selects(r, "object", target),
+                        AttachTarget::Player(player) => params.get("player").is_some_and(|v| {
+                            v.as_bool() == Some(true)
+                                || serde_json::from_value(v.clone()).is_ok_and(|s| {
+                                    crate::layers::PostLayerEnvironment::matches_player(
+                                        self,
+                                        &s,
+                                        r.controller,
+                                        r.source,
+                                        player,
+                                    )
+                                })
+                        }),
+                    },
+                    _ => true,
+                }
+            })
+    }
+
+    fn hook(&self, d: &DurationAST) -> Result<ExpiryHook, ChoiceError> {
+        let ctx = self
+            .play
+            .hooks
+            .current
+            .as_ref()
+            .ok_or_else(|| ChoiceError::Procedure("missing instruction context".into()))?;
+        effects::expiry_hook(self, ctx, d).map_err(|e| ChoiceError::Procedure(format!("{e:?}")))
+    }
+    pub(super) fn fire_hooks(&mut self, event: TurnEvent) -> Result<(), Interrupt> {
+        if let TurnEvent::TurnBegins { player, .. } = &event {
+            for id in self.permanents.ids() {
+                let _ = self
+                    .permanents
+                    .clear_designation(id, &format!("goadedBy:{}", player.get()));
+            }
+        }
+        self.expire_flow(Some(&event))?;
+        let absent = match event {
+            TurnEvent::TurnBegins { player, .. } if self.has_lost(player) => Some(player),
+            _ => None,
+        };
+        let expired = |h: &ExpiryHook| {
+            effects::hook_expires(h, &event)
+                || matches!(h,ExpiryHook::BeginningOfStep{player,..} if Some(*player)==absent)
+        };
+        self.play.hooks.grants.retain(|(_, h)| !expired(h));
+        self.play.hooks.shields.retain(|(id, h)| {
+            if expired(h) {
+                self.replacements.remove(*id);
+                false
+            } else {
+                true
+            }
+        });
+        let mut returns = Vec::new();
+        self.play.hooks.returns.retain(|(ret, h)| {
+            if expired(h) {
+                returns.push(*ret);
+                false
+            } else {
+                true
+            }
+        });
+        for ret in returns {
+            if self
+                .zones
+                .object(ret.object)
+                .is_some_and(|o| o.zone == ZoneId::Exile)
+            {
+                self.move_card(ret.object, ret.return_to, None, ZoneChangeCause::Other)?;
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn expire(&mut self, at: ExpiryPoint) -> Result<(), Interrupt> {
+        if self.game_over.is_some() {
+            return Ok(());
+        }
+        let step = match at {
+            ExpiryPoint::BeginPhase(Phase::PrecombatMain) => StepId::PrecombatMain,
+            ExpiryPoint::BeginPhase(Phase::PostcombatMain) => StepId::PostcombatMain,
+            ExpiryPoint::BeginStep(step) => match step {
+                Step::Untap => StepId::Untap,
+                Step::Upkeep => StepId::Upkeep,
+                Step::Draw => StepId::Draw,
+                Step::BeginningOfCombat => StepId::BeginningOfCombat,
+                Step::DeclareAttackers => StepId::DeclareAttackers,
+                Step::DeclareBlockers => StepId::DeclareBlockers,
+                Step::FirstStrikeDamage => StepId::FirstStrikeDamage,
+                Step::CombatDamage => StepId::CombatDamage,
+                Step::EndOfCombat => StepId::EndOfCombat,
+                Step::End => StepId::End,
+                Step::Cleanup => StepId::Cleanup,
+            },
+            ExpiryPoint::EndPhase(Phase::Combat) => {
+                self.finish_combat();
+                return self.fire_hooks(TurnEvent::CombatPhaseEnds);
+            }
+            _ => return Ok(()),
+        };
+        if let Some(active_player) = self.active_player() {
+            self.fire_hooks(TurnEvent::StepBegins {
+                step,
+                active_player,
+            })?;
+            self.phase_triggers(step);
+        }
+        Ok(())
+    }
+}
+impl EffectHost for World {
+    fn zones(&self) -> &Zones {
+        &self.zones
+    }
+    fn knowledge(&self) -> &Knowledge {
+        &self.play.knowledge
+    }
+    fn knowledge_mut(&mut self) -> &mut Knowledge {
+        &mut self.play.knowledge
+    }
+    fn emit(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        batch: EventBatch,
+    ) -> Result<BusReport, Interrupt> {
+        // Nested proposals (e.g. milling for dredge) have already been
+        // executed and observed when the rewritten batch is ready.
+        let mut entries = Vec::new();
+        let mut refused = BTreeMap::new();
+        let batch = self.apply_live_replacements(choices, batch, &mut entries, &mut refused)?;
+        let mut attachments = Vec::new();
+        let batch = self.choose_aura_hosts(choices, batch, &mut attachments)?;
+        let before = self.clone();
+        let mut registry = self.replacements.clone();
+        registry.command_choices = self.command_choices();
+        registry.declined_returns = refused;
+        let cost_effects = self.cost_replacements(&mut registry, &batch)?;
+        let protection = self.protection_effects(&batch, &mut registry)?;
+        let report = self
+            .with_context(|ctx| process_batch(ctx, &mut registry, &batch, false, choices))
+            .map_err(|e| match e {
+                BusInterrupt::Pending(r) => Interrupt::Pending(r),
+                BusInterrupt::Error(e) => failure(format!("replacement: {e}")),
+            })?;
+        if self
+            .format
+            .commander
+            .as_ref()
+            .is_some_and(|c| c.remove_perpetual_on_command_zone)
+        {
+            for executed in report.executed.iter().flat_map(|b| &b.events) {
+                if let crate::events::Outcome::ZoneChange(m) = executed.outcome
+                    && m.to == ZoneId::Command
+                    && self.is_commander(m.new)
+                {
+                    self.digital_clear(choices, m.new)?;
+                }
+            }
+        }
+        registry.command_choices.clear();
+        registry.declined_returns.clear();
+        if !self.play.command.leaders.is_empty() {
+            for event in batch.events() {
+                if let GameEvent::ZoneChange { object, .. } = event.event()
+                    && let Ok(p) = self.permanents.get_mut(*object)
+                {
+                    p.command_returns.clear();
+                }
+            }
+        }
+        for (id, old, madness) in cost_effects {
+            registry.remove(id);
+            if madness
+                && report.applications.contains(&id)
+                && let Some(record) = before.zones.object(old)
+                && let Some(new) = self.zones.object_of_card(record.card)
+                && self
+                    .zones
+                    .object(new)
+                    .is_some_and(|r| r.zone == ZoneId::Exile)
+            {
+                self.madness_trigger(new, record.owner)?;
+            }
+        }
+        for id in protection {
+            registry.remove(id);
+        }
+        self.replacements = registry;
+        for (card, target) in attachments {
+            if let Some(attachment) = self.zones.object_of_card(card)
+                && self.permanents.get(attachment).is_some()
+            {
+                self.attach_entrant(attachment, target)?;
+            }
+        }
+        self.ninja_entry(&before)?;
+        self.finish_token_copies()?;
+        self.apply_damaged_counters(&before)?;
+        self.observe_batches(&before)?;
+        for (card, plan) in entries {
+            if let Some(id) = self.zones.object_of_card(card)
+                && self.permanents.get(id).is_some()
+            {
+                self.complete_entry(choices, id, plan)?;
+            }
+        }
+        // A countered or moved spell no longer owns targets or a proposal.
+        let left: Vec<_> = self
+            .play
+            .stack
+            .iter()
+            .filter(|e| {
+                matches!(e.kind, crate::resolve::EntryKind::Spell(_))
+                    && self.zones.object(e.id).is_none()
+            })
+            .map(|e| e.id)
+            .collect();
+        for id in left {
+            self.pop_entry(id);
+        }
+        Ok(report)
+    }
+    fn registry_mut(&mut self) -> &mut ReplacementRegistry {
+        &mut self.replacements
+    }
+    fn next_effect_id(&mut self) -> EffectId {
+        self.game.issue_effect_id().unwrap_or_else(|e| {
+            self.play.error = Some(failure(e.to_string()));
+            EffectId::new(0)
+        })
+    }
+    fn random_below(&mut self, n: u64) -> u64 {
+        self.game.prng_mut().next_bounded(n).unwrap_or_default()
+    }
+    fn shuffle_library(&mut self, p: PlayerId) -> Result<(), ChoiceError> {
+        let mut cards = self.library(p);
+        self.game.prng_mut().shuffle(&mut cards);
+        self.set_library(p, cards)
+            .map_err(|e| ChoiceError::Procedure(format!("{e:?}")))
+    }
+    fn prohibited(&self, what: &Prohibited) -> bool {
+        match *what {
+            Prohibited::GainLife(p) => self.life_prohibited(p, 1),
+            Prohibited::LoseLife(p) => self.life_prohibited(p, -1),
+            Prohibited::Draw(p) => self.draw_prohibited(p),
+            Prohibited::Destroy(id) => self
+                .face(id)
+                .is_some_and(|f| super::play::keyword(f, "Indestructible")),
+            _ => false,
+        }
+    }
+    fn duration_already_ended(&self, d: &DurationAST, source: Option<ObjectId>) -> bool {
+        matches!(d, DurationAST::WhileSourceOnBattlefield)
+            && source.is_none_or(|o| self.permanents.get(o).is_none())
+    }
+    fn grant_play_permission(
+        &mut self,
+        g: PlayPermission,
+        d: &DurationAST,
+    ) -> Result<(), ChoiceError> {
+        let hook = self.hook(d)?;
+        self.play.hooks.grants.push((g, hook));
+        Ok(())
+    }
+    fn schedule_exile_return(
+        &mut self,
+        r: ExileReturn,
+        d: &DurationAST,
+    ) -> Result<(), ChoiceError> {
+        let hook = self.hook(d)?;
+        self.play.hooks.returns.push((r, hook));
+        Ok(())
+    }
+    fn expire_effect(&mut self, e: EffectId, d: &DurationAST) -> Result<(), ChoiceError> {
+        let hook = self.hook(d)?;
+        if !self.expire_flow_effect(e, &hook)? {
+            self.play.hooks.shields.push((e, hook));
+        }
+        Ok(())
+    }
+    fn clear_damage_and_remove_from_combat(&mut self, id: ObjectId) -> Result<(), ChoiceError> {
+        // CR 701.19a: the replacement itself submitted the tap event.
+        if self.permanents.get(id).is_some() {
+            self.permanents
+                .remove_from_combat(id)
+                .map_err(|e| ChoiceError::Procedure(e.to_string()))?;
+            self.events.markers_mut().heal(id);
+        }
+        Ok(())
+    }
+    fn pay_unless_cost(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        items: &[CostAST],
+        source: Option<ObjectId>,
+    ) -> Result<bool, Interrupt> {
+        use crate::casting::{CostBasis, determine_total_cost, optional_payment};
+        let Some(source) = source else {
+            return Ok(false);
+        };
+        // CR 118.12a. Resolve hybrid and Phyrexian choices before
+        // asking the player whether to pay the optional cost.
+        let answers = super::symbols::ask_symbols(
+            choices,
+            p,
+            source,
+            super::symbols::labels(items, false),
+            "CR 118.12a",
+        )?;
+        let extra = super::symbols::bases(items.to_vec(), None, &mut answers.iter());
+        let cost = determine_total_cost(
+            &CostBasis::free(vec![]),
+            &extra,
+            &crate::layers::CostStages::default(),
+            &[],
+        )
+        .map_err(|e| failure(format!("payment: {e:?}")))?;
+        // CR 733.6. The optional payment is an alternative to the loop,
+        // even when it is affordable. Restore the scope on suspension too.
+        let outer = std::mem::replace(&mut choices.paying_unless, true);
+        let result = optional_payment(self, choices, p, source, &cost);
+        choices.paying_unless = outer;
+        result
+    }
+}

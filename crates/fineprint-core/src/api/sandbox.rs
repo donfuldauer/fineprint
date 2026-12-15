@@ -1,0 +1,524 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Decision-boundary sandbox checkpoints (SRS 13.3).
+use super::*;
+use crate::sandbox::{SandboxCommand, SandboxRequest};
+
+fn rejected(error: impl fmt::Display) -> ApiError {
+    ApiError::IllegalResponse(error.to_string())
+}
+
+impl RulesEngine {
+    pub(super) fn sandbox_command(
+        &mut self,
+        id: MatchSessionId,
+        request: &SandboxRequest,
+    ) -> Result<StepResult, ApiError> {
+        let json = serde_json::to_string(request).map_err(rejected)?;
+        let s = self.sessions.get_mut(&id).ok_or(ApiError::UnknownSession)?;
+        let cards = Arc::clone(&s.origin.cards);
+        if let SandboxCommand::SpawnCard { card_def_id, .. } = &request.command
+            && !s.origin.cards.contains_key(card_def_id)
+            && let Some(def) = self.cards.get(card_def_id)
+        {
+            let catalog = Arc::make_mut(&mut s.origin.cards);
+            catalog.insert(card_def_id.clone(), def.clone());
+            World::include_tokens(catalog, &self.cards);
+        }
+        let mut step = s
+            .edit(request, json.clone())
+            .inspect_err(|_| s.origin.cards = cards)?;
+        step.domain_events = s.project_delta(id, Viewer::Spectator)?;
+        let hash = s.checkpoint();
+        if let Some(journal) = &mut s.journal {
+            journal
+                .actions
+                .push(ReplayAction::Sandbox { request: json });
+            journal.hashes.push(hash);
+        }
+        Ok(step)
+    }
+}
+
+impl Session {
+    pub(super) fn record_tick(&mut self) {
+        if let Some(chunk) = &self.chunk {
+            if self.origin.format.allow_engine_undo {
+                self.live.play.resume =
+                    Some(Arc::new((chunk.base().clone(), chunk.answers().to_vec())));
+            }
+            self.sandbox.record_tick(&self.live);
+        }
+    }
+
+    pub(super) fn edit(
+        &mut self,
+        request: &SandboxRequest,
+        json: String,
+    ) -> Result<StepResult, ApiError> {
+        if self.shortcut.is_some() {
+            return Err(rejected("finish shortcut negotiation before editing"));
+        }
+        let rewind = matches!(request.command, SandboxCommand::RewindToSnapshot { .. });
+        if rewind && !self.origin.format.allow_engine_undo {
+            return Err(rejected("engine undo is disabled by this format"));
+        }
+        if self.terminal.is_some() || (self.is_over() && !rewind) {
+            return Err(ApiError::GameOver);
+        }
+        self.sandbox.latch();
+        let mut mode = self.sandbox.clone();
+        let mut next = self.live.clone();
+        next.catalog = Arc::clone(&self.origin.cards);
+        let logged = self.live.events.log().len();
+        let tap = Arc::new(Mutex::new(None));
+        let mut immediate = request.clone();
+        immediate.run_sba_and_triggers_after = false;
+        let restored = if rewind {
+            mode.execute(&mut next, &immediate).map_err(rejected)?;
+            let saved = next.play.resume.take().ok_or(ApiError::NoPendingChoice)?;
+            Some(
+                ChoiceSession::replay(saved.0.clone(), procedure(Arc::clone(&tap)), &saved.1)
+                    .map_err(rejected)?,
+            )
+        } else {
+            None
+        };
+        let current = restored
+            .as_ref()
+            .or(self.chunk.as_ref())
+            .ok_or(ApiError::NoPendingChoice)?;
+        let req = current.pending().ok_or(ApiError::NoPendingChoice)?;
+        let movement = matches!(request.command, SandboxCommand::MoveObject { .. });
+        let mut fresh_tick = false;
+        let chunk = if request.run_sba_and_triggers_after || movement {
+            // Replay from a direct turn/opening boundary. A nested cast or
+            // resolution supplies only its already accepted action prefix.
+            let (mut anchor, answers) = if fork::boundary(req)
+                || matches!(
+                    req.choice_type,
+                    ChoiceType::MulliganDecision | ChoiceType::PregameAction
+                ) {
+                next.play.suspended = next.scheduler.is_some().then_some(req.choice_type);
+                (next, Vec::new())
+            } else {
+                let (anchor, start) = fork::before_action(current)?;
+                (anchor, current.answers()[start..].to_vec())
+            };
+            anchor.catalog = Arc::clone(&self.origin.cards);
+            anchor.play.resume = None;
+            if !movement && !rewind {
+                mode.execute(&mut anchor, &immediate).map_err(rejected)?;
+            }
+            anchor
+                .play
+                .interventions
+                .push(super::super::host::Intervention {
+                    movement: movement.then(|| request.command.clone()),
+                    settle: request.run_sba_and_triggers_after,
+                    answers,
+                });
+            let chunk =
+                ChoiceSession::start(anchor, procedure(Arc::clone(&tap))).map_err(rejected)?;
+            match chunk.status() {
+                Status::Pending(r) => {
+                    fresh_tick = r.choice_type != req.choice_type;
+                    next = read_tap(&tap).ok_or(ApiError::NoPendingChoice)?;
+                    Some(chunk)
+                }
+                Status::Done { state, .. } if state.game_over.is_some() => {
+                    next = state.clone();
+                    None
+                }
+                Status::Done { .. } => return Err(ApiError::NoPendingChoice),
+            }
+        } else if rewind {
+            restored
+        } else {
+            mode.execute(&mut next, request).map_err(rejected)?;
+            next.play.resume = None;
+            let answers = current.answers();
+            if fork::boundary(req)
+                || matches!(
+                    req.choice_type,
+                    ChoiceType::MulliganDecision | ChoiceType::PregameAction
+                )
+            {
+                let mut base = current.base().clone();
+                let index = req.request_id.get();
+                base.play.checkpoints.insert(index, Arc::new(next.clone()));
+                let chunk = ChoiceSession::replay(base, procedure(Arc::clone(&tap)), answers)
+                    .map_err(rejected)?;
+                if !read_tap(&tap)
+                    .ok_or(ApiError::NoPendingChoice)?
+                    .play
+                    .checkpoints
+                    .is_empty()
+                {
+                    return Err(rejected("sandbox checkpoint was not consumed"));
+                }
+                Some(chunk)
+            } else {
+                // Only commute a nested edit across an action prefix if doing
+                // so reproduces the edited world.
+                use crate::txn::Transactional;
+                let (mut anchor, start) = fork::before_action(current)?;
+                anchor.catalog = Arc::clone(&self.origin.cards);
+                mode.execute(&mut anchor, request).map_err(rejected)?;
+                let chunk =
+                    ChoiceSession::replay(anchor, procedure(Arc::clone(&tap)), &answers[start..])
+                        .map_err(rejected)?;
+                let reached = read_tap(&tap).ok_or(ApiError::NoPendingChoice)?;
+                if reached.state_hash() != next.state_hash()
+                    || chunk.pending().map(|r| r.choice_type) != Some(req.choice_type)
+                {
+                    return Err(rejected("edit would change the unfinished action"));
+                }
+                next = reached;
+                Some(chunk)
+            }
+        };
+        if rewind && let Some(journal) = &mut self.journal {
+            journal.native_archive.extend(
+                self.live
+                    .game
+                    .native_records()
+                    .iter()
+                    .skip(journal.native_start)
+                    .cloned(),
+            );
+            journal.native_start = next.game.native_records().len();
+            journal.rewound.extend(
+                self.live
+                    .defs
+                    .values()
+                    .map(|d| (d.card_def_id.clone(), d.definition_hash.clone())),
+            );
+        }
+        self.excluded = None;
+        self.chunk = chunk;
+        self.tap = tap;
+        self.sandbox = mode;
+        self.live = next;
+        self.control = self.live.play.control.clone();
+        if fresh_tick {
+            self.record_tick();
+        }
+        self.edits.push((self.answers.len(), json));
+        self.delta = if rewind {
+            Vec::new()
+        } else {
+            super::super::domain::collect(&self.live, logged, Vec::new(), Vec::new())
+        };
+        let events = if rewind {
+            Vec::new()
+        } else {
+            self.live
+                .events
+                .log()
+                .batches()
+                .iter()
+                .skip(logged)
+                .flat_map(|b| b.events.clone())
+                .collect()
+        };
+        Ok(self.result(events))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::test_support::*;
+    use crate::sandbox::PlayerMutation;
+    use crate::zones::ZoneId;
+    fn request(command: SandboxCommand) -> SandboxRequest {
+        SandboxRequest {
+            command,
+            run_sba_and_triggers_after: false,
+        }
+    }
+    fn set_life(n: i64) -> SandboxRequest {
+        request(SandboxCommand::MutatePlayer {
+            player: P1,
+            mutations: vec![PlayerMutation::SetLife(n)],
+        })
+    }
+    fn check(e: &RulesEngine, id: MatchSessionId, life: i64) {
+        for viewer in [Viewer::Player(P1), Viewer::Player(P2), Viewer::Spectator] {
+            assert!(e.get_player_view(id, viewer).expect("view").sandboxed);
+        }
+        assert!(e.get_omniscient_state(id).expect("omni").sandboxed);
+        assert_eq!(
+            e.session(id)
+                .expect("session")
+                .live
+                .game
+                .player(P1)
+                .expect("p1")
+                .life(),
+            life
+        );
+    }
+    #[test]
+    fn sandbox_independent_format_switches() {
+        for free in [false, true] {
+            for undo in [false, true] {
+                let mut engine = engine();
+                let mut conf = config(TimeoutPolicy::AutoPass);
+                conf.format.free_graveyard_reorder = free;
+                conf.format.allow_engine_undo = undo;
+                let id = engine.create_match(conf, 73).expect("session");
+                let bytes = engine.serialize_state(id).expect("save");
+                let copy = engine.deserialize_state(&bytes).expect("load");
+                for s in [id, copy] {
+                    assert_eq!(
+                        engine
+                            .session_mut(s)
+                            .expect("match")
+                            .live
+                            .zones
+                            .reorder_graveyard(P1, vec![])
+                            .is_ok(),
+                        free
+                    );
+                    let rewind = request(SandboxCommand::RewindToSnapshot { ticks: 0 });
+                    assert_eq!(engine.execute_sandbox_command(s, &rewind).is_ok(), undo);
+                    if undo {
+                        check(&engine, s, 20)
+                    } else {
+                        assert_eq!(engine.serialize_state(s).expect("unchanged"), bytes)
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn sandbox_history_round_trip_and_rewind() {
+        let mut e = engine();
+        let mut conf = config(TimeoutPolicy::AutoPass);
+        conf.format.allow_engine_undo = true;
+        let id = e.create_match(conf, 45).expect("session");
+        e.execute_sandbox_command(id, &set_life(31))
+            .expect("mulligan edit");
+        play(&mut e, id, 2);
+        check(&e, id, 31);
+        e.execute_sandbox_command(id, &set_life(44))
+            .expect("priority edit");
+        play(&mut e, id, 1);
+        check(&e, id, 44);
+        let rewind = request(SandboxCommand::RewindToSnapshot { ticks: 1 });
+        e.execute_sandbox_command(id, &rewind).expect("rewind");
+        check(&e, id, 31);
+        play(&mut e, id, 1);
+        check(&e, id, 31);
+        let log = e.export_replay_log(id).expect("export");
+        assert!(log.header.sandboxed);
+        let log = ReplayLog::decode(&log.encode().expect("encode")).expect("decode");
+        let mut loaded = RulesEngine::new();
+        let replayed = loaded
+            .load_replay_log(&log, &defs(), None)
+            .expect("replay")
+            .session
+            .expect("session");
+        check(&loaded, replayed, 31);
+        let bytes = e.serialize_state(id).expect("serialize");
+        let copy = e.deserialize_state(&bytes).expect("restore");
+        check(&e, copy, 31);
+        let mut lethal = set_life(0);
+        lethal.run_sba_and_triggers_after = true;
+        assert!(
+            e.execute_sandbox_command(copy, &lethal)
+                .expect("settle")
+                .game_over
+                .is_some()
+        );
+    }
+    #[test]
+    fn sandbox_replacement_and_bypass() {
+        let (mut e, id) = started(TimeoutPolicy::AutoPass, 23);
+        play(&mut e, id, 2);
+        e.execute_sandbox_command(
+            id,
+            &request(SandboxCommand::SpawnCard {
+                card_def_id: GREEN.into(),
+                zone: ZoneId::Battlefield,
+                position: Position::Bottom,
+                owner: P1,
+                controller: P1,
+                face_down: false,
+            }),
+        )
+        .expect("spawn");
+        let object = e
+            .session(id)
+            .expect("session")
+            .live
+            .zones
+            .contents(ZoneId::Battlefield)[0];
+        e.execute_sandbox_command(id,&request(SandboxCommand::InjectReplacementEffect{
+            node:serde_json::json!({"abilityId":"avoid","kind":"REPLACEMENT","match":{"event":"DIES","affected":{"ref":"SELF"}},"replaceWith":[{"op":"SKIP"}]}),
+            controller:P1, source:Some(object)
+        })).expect("replacement");
+        for bypass in [false, true] {
+            e.execute_sandbox_command(
+                id,
+                &request(SandboxCommand::MoveObject {
+                    object,
+                    to: ZoneId::Graveyard(P1),
+                    position: Position::Top,
+                    bypass_replacements: bypass,
+                    bypass_triggers: false,
+                }),
+            )
+            .expect("move");
+            assert_eq!(
+                e.session(id)
+                    .expect("session")
+                    .live
+                    .zones
+                    .object(object)
+                    .is_none(),
+                bypass
+            );
+        }
+    }
+
+    #[test]
+    fn sandbox_trigger_bypass_and_live_rules() {
+        use crate::turn::HeartbeatHost;
+        for bypass in [false, true] {
+            let (mut e, id) = started(TimeoutPolicy::AutoPass, 23);
+            play(&mut e, id, 2);
+            e.execute_sandbox_command(
+                id,
+                &request(SandboxCommand::SpawnCard {
+                    card_def_id: GREEN.into(),
+                    zone: ZoneId::Battlefield,
+                    position: Position::Bottom,
+                    owner: P1,
+                    controller: P1,
+                    face_down: false,
+                }),
+            )
+            .expect("spawn");
+            let object = e
+                .session(id)
+                .expect("session")
+                .live
+                .zones
+                .contents(ZoneId::Battlefield)[0];
+            e.execute_sandbox_command(
+                id,
+                &request(SandboxCommand::InjectContinuousEffect {
+                    node: serde_json::json!({"type":"RULE","kind":"ADDITIONAL_LAND_PLAY"}),
+                    controller: P1,
+                    source: Some(object),
+                }),
+            )
+            .expect("rule");
+            assert_eq!(
+                e.session(id)
+                    .expect("session")
+                    .live
+                    .play
+                    .rules
+                    .land_plays_allowed(P1),
+                2
+            );
+            e.execute_sandbox_command(id,&request(SandboxCommand::InjectTrigger{
+                node:serde_json::json!({"abilityId":"dies","kind":"TRIGGERED","trigger":{"mode":"EVENT","event":{"kind":"DIES","subject":{"ref":"SELF"}}},"effect":[{"op":"DRAW","player":{"ref":"CONTROLLER"},"count":{"LITERAL":1}}]}),
+                controller:P1,source:Some(object)
+            })).expect("trigger");
+            let mut move_card = request(SandboxCommand::MoveObject {
+                object,
+                to: ZoneId::Graveyard(P1),
+                position: Position::Top,
+                bypass_replacements: true,
+                bypass_triggers: bypass,
+            });
+            move_card.run_sba_and_triggers_after = true;
+            e.execute_sandbox_command(id, &move_card).expect("move");
+            assert_eq!(
+                e.session(id).expect("session").live.stack_is_empty(),
+                bypass
+            );
+        }
+    }
+
+    #[test]
+    fn req_api_003_optional_move_asks_affected_seat_and_restores() {
+        let (mut e, id) = started(TimeoutPolicy::AutoPass, 23);
+        play(&mut e, id, 2);
+        e.execute_sandbox_command(
+            id,
+            &request(SandboxCommand::SpawnCard {
+                card_def_id: GREEN.into(),
+                zone: ZoneId::Battlefield,
+                position: Position::Bottom,
+                owner: P2,
+                controller: P2,
+                face_down: false,
+            }),
+        )
+        .unwrap();
+        let object = e
+            .session(id)
+            .unwrap()
+            .live
+            .zones
+            .contents(ZoneId::Battlefield)[0];
+        e.execute_sandbox_command(id,&request(SandboxCommand::InjectReplacementEffect{
+            node:serde_json::json!({
+                "abilityId":"optional","kind":"REPLACEMENT","optional":true,
+                "match":{"event":"ZONE_CHANGE","affected":{"ref":"SELF"},"filters":{"to":"GRAVEYARD"}},
+                "replaceWith":[{"op":"SKIP"}]
+            }), controller:P1, source:Some(object)
+        })).unwrap();
+        e.execute_sandbox_command(
+            id,
+            &request(SandboxCommand::MoveObject {
+                object,
+                to: ZoneId::Graveyard(P2),
+                position: Position::Top,
+                bypass_replacements: false,
+                bypass_triggers: false,
+            }),
+        )
+        .unwrap();
+        let q = e.get_pending_choice(id).unwrap().unwrap();
+        assert_eq!(q.chooser, P2);
+        assert_eq!(q.choice_type, ChoiceType::ChooseOptionalTrigger);
+        let saved = e.serialize_state(id).unwrap();
+        let copy = e.deserialize_state(&saved).unwrap();
+        for (session, response, stays) in [
+            (id, ChoiceResponse::Yes, true),
+            (copy, ChoiceResponse::No, false),
+        ] {
+            e.submit_action(
+                session,
+                P2,
+                PlayerAction::Respond {
+                    request_id: q.request_id,
+                    response,
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                e.session(session)
+                    .unwrap()
+                    .live
+                    .zones
+                    .object(object)
+                    .is_some(),
+                stays
+            );
+            assert_eq!(
+                e.get_pending_choice(session).unwrap().unwrap().choice_type,
+                ChoiceType::PriorityAction
+            );
+        }
+    }
+}

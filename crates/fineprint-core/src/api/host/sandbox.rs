@@ -1,0 +1,578 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Sandbox actions use the same event bus and SBA loop as normal play.
+use super::*;
+use crate::effects::EffectHost;
+use crate::sandbox::{
+    SandboxApplied, SandboxCommand, SandboxComponents, SandboxError, SandboxHost, StateSandboxHost,
+};
+
+fn reject(message: impl std::fmt::Debug) -> SandboxError {
+    SandboxError::Rejected(format!("{message:?}"))
+}
+
+impl World {
+    pub(super) fn restore_edit(&mut self, index: u64) {
+        if let Some(snapshot) = self.play.checkpoints.remove(&index) {
+            let later = std::mem::take(&mut self.play.checkpoints);
+            *self = snapshot.as_ref().clone();
+            self.play.checkpoints = later;
+            // These are owned by the surrounding procedure until it suspends.
+            self.scheduler = None;
+            self.turn_state = TurnState::new();
+        }
+    }
+
+    pub(super) fn edit_components(
+        &mut self,
+        command: &SandboxCommand,
+    ) -> Result<SandboxApplied, SandboxError> {
+        let mut host = StateSandboxHost::new(SandboxComponents {
+            game: self.game.clone(),
+            zones: self.zones.clone(),
+            ids: self.ids.clone(),
+            permanents: self.permanents.clone(),
+            memories: self.memories.clone(),
+            lki: self.lki.clone(),
+            events: self.events.clone(),
+            knowledge: self.play.knowledge.clone(),
+            mana_pools: self.play.pools.clone(),
+            lands_played: self
+                .play
+                .lands
+                .iter()
+                .map(|(&p, &v)| (p, u32::try_from(v).unwrap_or_default()))
+                .collect(),
+        });
+        let spawn = if let SandboxCommand::SpawnCard { card_def_id, .. } = command {
+            let def = self
+                .catalog
+                .get(card_def_id)
+                .ok_or_else(|| reject("unknown definition"))?;
+            host = host.with_cards([def], self.format.card_policy.clone());
+            Some(def.clone())
+        } else {
+            None
+        };
+        if let SandboxCommand::MutatePermanent { object, mutations } = command {
+            use crate::sandbox::PermanentMutation;
+            let definition = |id| {
+                self.zones
+                    .object(id)
+                    .and_then(|o| self.defs.get(&o.card))
+                    .ok_or_else(|| reject("missing component"))
+            };
+            for mutation in mutations {
+                match mutation {
+                    PermanentMutation::Meld { partner } => {
+                        crate::layouts::MeldedPair::new(
+                            definition(*object)?,
+                            definition(*partner)?,
+                        )
+                        .map_err(reject)?;
+                    }
+                    PermanentMutation::SetTransformed(true)
+                        if definition(*object)?.layout
+                            != fineprint_dsl::card::LayoutBehavior::DfcNonmodal =>
+                    {
+                        return Err(reject(
+                            "transformation requires a nonmodal double-faced permanent",
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let applied = host.apply(command)?;
+        let c = host.components().clone();
+        self.game = c.game;
+        self.zones = c.zones;
+        self.ids = c.ids;
+        self.permanents = c.permanents;
+        self.memories = c.memories;
+        self.lki = c.lki;
+        self.events = c.events;
+        self.play.cursor = self.events.log().len();
+        self.play.knowledge = c.knowledge;
+        self.play.pools = c.mana_pools;
+        self.play.lands = c
+            .lands_played
+            .into_iter()
+            .map(|(p, v)| (p, i64::from(v)))
+            .collect();
+        if let (Some(id), Some(def)) = (applied.spawned, spawn) {
+            let card = self.zones.object(id).ok_or_else(|| reject(id))?.card;
+            Arc::make_mut(&mut self.defs).insert(card, def);
+            self.game
+                .stamp_object(id, crate::layers::StampReason::EntersZone)
+                .map_err(reject)?;
+        }
+        if matches!(
+            command,
+            SandboxCommand::MutatePermanent { .. } | SandboxCommand::SpawnCard { .. }
+        ) {
+            self.game = crate::layers::statics::rebuild(&Board::of(self).static_inputs(), false)
+                .map_err(reject)?;
+        }
+        if let SandboxCommand::JumpToPhaseStep {
+            clear_stack,
+            clear_combat,
+            ..
+        } = command
+        {
+            if *clear_stack {
+                self.play.stack.clear();
+            }
+            if *clear_combat {
+                self.finish_combat();
+            }
+        }
+        if let Some(injection) = host.injected().first() {
+            self.inject(injection)?;
+            // Distinguish engine-local roots with different ad hoc rule scripts.
+            let mut bytes = Vec::new();
+            self.play.injections.encode_canonical(&mut bytes);
+            serde_json::to_writer(&mut bytes, command).map_err(reject)?;
+            self.play.injections = Some(sha256(&bytes));
+        }
+        Ok(applied)
+    }
+}
+
+impl SandboxHost for World {
+    type Snapshot = Arc<World>;
+    fn snapshot(&self) -> Self::Snapshot {
+        Arc::new(self.clone())
+    }
+    fn restore(&mut self, snapshot: Self::Snapshot) {
+        *self = Arc::unwrap_or_clone(snapshot);
+    }
+    fn apply(&mut self, command: &SandboxCommand) -> Result<SandboxApplied, SandboxError> {
+        self.apply_with_choices(command, &mut ChoiceContext::interactive())
+            .map_err(reject)
+    }
+    fn run_sba_and_triggers(&mut self) -> Result<(), SandboxError> {
+        self.settle_edit(&mut ChoiceContext::interactive())
+            .map_err(reject)
+    }
+}
+
+impl World {
+    pub(super) fn intervene(
+        &mut self,
+        request: &Intervention,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        if let Some(command) = &request.movement {
+            self.apply_with_choices(command, choices)?;
+        }
+        if request.settle {
+            self.settle_edit(choices)?;
+        }
+        Ok(())
+    }
+
+    fn settle_edit(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        crate::turn::settle_before_priority(self, choices)?;
+        self.check_game_over();
+        Ok(())
+    }
+
+    fn apply_with_choices(
+        &mut self,
+        command: &SandboxCommand,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<SandboxApplied, Interrupt> {
+        let SandboxCommand::MoveObject {
+            object,
+            to,
+            position,
+            bypass_replacements,
+            bypass_triggers,
+        } = command
+        else {
+            return self
+                .edit_components(command)
+                .map_err(|e| failure(e.to_string()));
+        };
+        let before = self
+            .zones
+            .object(*object)
+            .ok_or_else(|| failure("unknown object".into()))?;
+        if to.owner().is_some_and(|p| p != before.owner) {
+            return Err(failure("wrong destination owner".into()));
+        }
+        let controlled = |z| matches!(z, ZoneKind::Battlefield | ZoneKind::Stack);
+        let event = GameEvent::ZoneChange {
+            object: *object,
+            request: MoveRequest {
+                to: to.kind(),
+                position: *position,
+                face_down: before.zone == *to && before.face_down,
+                controller: (controlled(before.zone.kind()) && controlled(to.kind()))
+                    .then_some(before.controller),
+            },
+            cause: ZoneChangeCause::Other,
+        };
+        self.play.suppress_triggers = *bypass_triggers;
+        let result = if *bypass_replacements {
+            self.execute_one(event)
+        } else {
+            self.emit(choices, EventBatch::from_events(vec![event]))
+                .map(|_| ())
+        };
+        self.play.suppress_triggers = false;
+        result?;
+        self.play.stack.retain(|e| {
+            !matches!(e.kind, crate::resolve::EntryKind::Spell(_))
+                || self.zones.object(e.id).is_some()
+        });
+        Ok(SandboxApplied::default())
+    }
+
+    fn inject(&mut self, node: &crate::sandbox::InjectedNode) -> Result<(), SandboxError> {
+        use crate::sandbox::InjectedKind;
+        use fineprint_dsl::ability::{Affected, StaticEffect};
+        use serde::Deserialize;
+        let source = node.source;
+        let controller = node.controller;
+        let mut ctx = crate::interp::EvalContext::new(controller);
+        ctx.source = source;
+        match node.kind {
+            InjectedKind::Trigger => {
+                let ability = fineprint_dsl::ability::TriggeredAbilityAST::deserialize(&node.node)
+                    .map_err(reject)?;
+                if !ability.effect.iter().all(super::instructions::supported) {
+                    return Err(reject("unavailable trigger instruction"));
+                }
+                let source = source.unwrap_or(ObjectId::new(0));
+                if self.play.injected.iter().any(|r| {
+                    r.source == source && r.ability.base.ability_id == ability.base.ability_id
+                }) {
+                    return Err(reject("duplicate trigger id"));
+                }
+                self.play
+                    .injected
+                    .push(crate::triggers::TriggerRegistration {
+                        source,
+                        controller,
+                        ability,
+                    });
+            }
+            InjectedKind::ContinuousEffect => match StaticEffect::deserialize(&node.node)
+                .map_err(reject)?
+            {
+                StaticEffect::Rule(modification) => {
+                    let timestamp = self.game.issue_timestamp().map_err(reject)?;
+                    let id =
+                        fineprint_base::ids::EffectId::new(self.play.injected_layers.len() as u64);
+                    self.play
+                        .injected_layers
+                        .register_rule(
+                            id,
+                            crate::layers::RuleEffect {
+                                timestamp,
+                                controller,
+                                source,
+                                origin: crate::layers::EffectOrigin::Resolved,
+                                players: crate::layers::PlayerAffected::Fixed(
+                                    [controller].into_iter().collect(),
+                                ),
+                                modification,
+                            },
+                        )
+                        .map_err(reject)?;
+                    self.play.rules = self.live_rules().map_err(reject)?;
+                }
+                StaticEffect::Char(c) => {
+                    let Affected::Selector(selector) = &c.affected else {
+                        return Err(reject("sameAsLayer requires a group"));
+                    };
+                    let affected = crate::interp::select_objects(self, &ctx, selector)
+                        .map_err(reject)?
+                        .items
+                        .into_iter()
+                        .collect();
+                    let modification = crate::layers::statics::compile(
+                        &Board::of(self).static_inputs(),
+                        &ctx,
+                        &Default::default(),
+                        &c,
+                    )
+                    .map_err(reject)?;
+                    let timestamp = self.game.stamp_resolved_effect().map_err(reject)?;
+                    self.game
+                        .register_effect(
+                            crate::layers::ContinuousEffect {
+                                source,
+                                controller,
+                                timestamp,
+                                layer: c.layer,
+                                is_cda: c.is_cda.unwrap_or(false),
+                                origin: crate::layers::EffectOrigin::Resolved,
+                                affected: crate::layers::Affected::Objects(affected),
+                                modification,
+                            },
+                            None,
+                        )
+                        .map_err(reject)?;
+                }
+                StaticEffect::Player(p) => {
+                    let players = crate::interp::resolve_players(self, &ctx, &p.affected)
+                        .map_err(reject)?
+                        .items;
+                    let timestamp = self.game.issue_timestamp().map_err(reject)?;
+                    let id =
+                        fineprint_base::ids::EffectId::new(self.play.injected_layers.len() as u64);
+                    self.play
+                        .injected_layers
+                        .register_player(
+                            id,
+                            crate::layers::PlayerPassEffect {
+                                source,
+                                controller,
+                                timestamp,
+                                origin: crate::layers::EffectOrigin::Resolved,
+                                affected: crate::layers::PlayerAffected::Fixed(
+                                    players.into_iter().collect(),
+                                ),
+                                modification: p.modification,
+                            },
+                        )
+                        .map_err(reject)?;
+                }
+            },
+            InjectedKind::ReplacementEffect => self.inject_replacement(&ctx, &node.node)?,
+        }
+        Ok(())
+    }
+    fn inject_replacement(
+        &mut self,
+        ctx: &crate::interp::EvalContext,
+        node: &serde_json::Value,
+    ) -> Result<(), SandboxError> {
+        use crate::replacement::{
+            Action, BusEventKind as K, EventMatcher, ReplacementEffect, tier_from_ability,
+        };
+        use fineprint_dsl::ability::{
+            EventKind, EventSubject, ReplacementAbilityAST, ReplacementOp,
+        };
+        use serde::Deserialize;
+        let a = ReplacementAbilityAST::deserialize(node).map_err(reject)?;
+        use fineprint_dsl::ability::{FilterValue, ShieldUses};
+        // Use the same continuous DSL rules as printed abilities for replacements
+        // that decide at event time, rather than freezing their object selector.
+        let live = match a.matcher.event {
+            EventKind::ZoneChange => {
+                matches!(a.replace_with.as_slice(), [ReplacementOp::Skip])
+                    || matches!(a.replace_with.as_slice(), [ReplacementOp::Instead{instructions}] if instructions.iter().all(super::instructions::supported))
+                    || matches!(a.replace_with.as_slice(), [ReplacementOp::ModifyEvent{set}] if set.len()==1 && matches!(set.get("to"),Some(FilterValue::Zone(_))))
+            }
+            EventKind::Drawn => {
+                matches!(a.replace_with.as_slice(),[ReplacementOp::ModifyEvent{set}] if matches!(set.get("dredge"),Some(FilterValue::Int(n)) if *n>0) || matches!(set.get("drawSelection"),Some(FilterValue::Name(n)) if n=="LAND_OR_NONLAND"))
+            }
+            EventKind::Enters => a.replace_with.iter().all(|op| match op {
+                ReplacementOp::Choose { choice, .. } => {
+                    choice.kind == fineprint_dsl::choice::ChoiceKind::CreatureType
+                }
+                ReplacementOp::ModifyEvent { set } => {
+                    set.contains_key("counterKind")
+                        || set.contains_key("copyFrom")
+                        || set.contains_key("controller")
+                }
+                _ => false,
+            }),
+            _ => false,
+        };
+        if live && a.shield.is_none() {
+            for (key, value) in a.matcher.filters.iter().flatten() {
+                let valid = match (a.matcher.event, key.as_str(), value) {
+                    (_, _, FilterValue::Any)
+                    | (EventKind::ZoneChange, "from" | "to", FilterValue::Zone(_)) => true,
+                    (EventKind::ZoneChange, "to", FilterValue::Name(n)) => n == "HAND_OR_LIBRARY",
+                    (EventKind::Drawn, "player", FilterValue::Name(n)) => n == "CONTROLLER",
+                    (EventKind::Enters, "controller", FilterValue::Name(n)) => {
+                        matches!(n.as_str(), "CONTROLLER" | "OPPONENT")
+                    }
+                    _ => false,
+                };
+                if !valid {
+                    return Err(reject("incompatible replacement filter"));
+                }
+            }
+            if a.matcher.event == EventKind::ZoneChange
+                && !matches!(a.matcher.affected, EventSubject::Object(_))
+            {
+                return Err(reject("zone changes require an object subject"));
+            }
+            let source = ctx.source.unwrap_or(ObjectId::new(0));
+            if self
+                .play
+                .injected_replacements
+                .iter()
+                .any(|(s, _, r)| *s == source && r.base.ability_id == a.base.ability_id)
+            {
+                return Err(reject("duplicate replacement id"));
+            }
+            self.play
+                .injected_replacements
+                .push((source, ctx.controller, a));
+            return Ok(());
+        }
+        let mut m = EventMatcher::new(K::ZoneChange);
+        match a.matcher.event {
+            EventKind::ZoneChange => {}
+            EventKind::Dies => {
+                m.from = Some(ZoneKind::Battlefield);
+                m.to = Some(ZoneKind::Graveyard);
+            }
+            EventKind::Enters => m.to = Some(ZoneKind::Battlefield),
+            EventKind::LeavesBattlefield => m.from = Some(ZoneKind::Battlefield),
+            EventKind::LeavesGraveyard => m.from = Some(ZoneKind::Graveyard),
+            EventKind::PutIntoGraveyard => m.to = Some(ZoneKind::Graveyard),
+            EventKind::Exiled => m.to = Some(ZoneKind::Exile),
+            EventKind::ReturnedToHand => m.to = Some(ZoneKind::Hand),
+            EventKind::Discarded => m.cause = Some(ZoneChangeCause::Discard),
+            EventKind::Milled => m.cause = Some(ZoneChangeCause::Mill),
+            EventKind::Sacrificed => m.cause = Some(ZoneChangeCause::Sacrifice),
+            EventKind::Destroyed => m.cause = Some(ZoneChangeCause::Destroy),
+            EventKind::Countered => m.cause = Some(ZoneChangeCause::CounterSpell),
+            EventKind::TokenCreated => m.kind = Some(K::CreateToken),
+            EventKind::Attached => m.kind = Some(K::Attach),
+            EventKind::Unattached => m.kind = Some(K::Unattach),
+            EventKind::TurnedFaceUp => m.kind = Some(K::TurnFaceUp),
+            EventKind::Drawn => m.kind = Some(K::Draw),
+            EventKind::DamageDealt => m.kind = Some(K::Damage),
+            EventKind::Tapped => m.kind = Some(K::Tap),
+            EventKind::Untapped => m.kind = Some(K::Untap),
+            EventKind::CountersPut => m.kind = Some(K::AddCounters),
+            EventKind::CountersRemoved => m.kind = Some(K::RemoveCounters),
+            _ => return Err(reject("unavailable replacement event")),
+        }
+        for (key, value) in a.matcher.filters.iter().flatten() {
+            match (key.as_str(), value) {
+                (_, FilterValue::Any) => {}
+                ("from", FilterValue::Zone(z)) => {
+                    m.from = Some(crate::effects::zone_kind(*z).ok_or_else(|| reject(z))?)
+                }
+                ("to", FilterValue::Zone(z)) => {
+                    m.to = Some(crate::effects::zone_kind(*z).ok_or_else(|| reject(z))?)
+                }
+                ("combat", FilterValue::Bool(b)) => m.combat = Some(*b),
+                ("amountBelow", FilterValue::Int(n)) => m.amount_below = Some(*n),
+                ("kind", FilterValue::Name(k)) => m.counter_kind = Some(k.clone()),
+                _ => return Err(reject("unavailable replacement filter")),
+            }
+        }
+        let mut consume = Vec::new();
+        let mut shield = match a.shield.as_ref().map(|v| v.uses) {
+            None => None,
+            Some(ShieldUses::Count(n)) => Some(crate::replacement::Shield::Uses(n)),
+            Some(ShieldUses::CounterBacked) => {
+                let source = ctx.source.ok_or_else(|| reject("missing counter source"))?;
+                let kind = a
+                    .shield
+                    .and_then(|s| s.counter_kind)
+                    .ok_or_else(|| reject("missing shield counter"))?;
+                m.requires_counter = Some((source, kind.clone()));
+                consume.push(GameEvent::RemoveCounters {
+                    target: crate::events::CounterTarget::Object(source),
+                    kind,
+                    amount: 1,
+                });
+                None
+            }
+        };
+        if a.optional == Some(true) {
+            return Err(reject("optional replacement requires a choice"));
+        }
+        let action = match a.replace_with.as_slice() {
+            [ReplacementOp::Skip] if !consume.is_empty() => Action::Instead(consume),
+            [ReplacementOp::Skip] => Action::Skip,
+            [ReplacementOp::ModifyEvent { set }] if set.len() == 1 => {
+                use crate::replacement::{AmountOp, Modification};
+                Action::Modify(match set.first_key_value().map(|(k, v)| (k.as_str(), v)) {
+                    Some(("to", FilterValue::Zone(z))) => Modification::SetDestination(
+                        crate::effects::zone_kind(*z).ok_or_else(|| reject(z))?,
+                    ),
+                    Some(("multiply", FilterValue::Int(n))) if *n >= 0 => {
+                        Modification::Amount(AmountOp::Mul(*n))
+                    }
+                    Some(("amount", FilterValue::Int(n))) if *n >= 0 => {
+                        Modification::Amount(AmountOp::Set(*n))
+                    }
+                    Some(("controller", FilterValue::Name(n))) if n == "CONTROLLER" => {
+                        Modification::SetController(ctx.controller)
+                    }
+                    Some(("copyFrom", FilterValue::Name(n))) if n == "SOURCE" => {
+                        Modification::EntersAsCopyOf(
+                            ctx.source.ok_or_else(|| reject("missing copy source"))?,
+                        )
+                    }
+                    Some(("faceDown", FilterValue::Bool(b))) => Modification::SetFaceDown(*b),
+                    _ => return Err(reject("unavailable replacement modification")),
+                })
+            }
+            [ReplacementOp::Prevent { amount }] => {
+                if let Some(expr) = amount {
+                    if shield.is_some() || !consume.is_empty() {
+                        return Err(reject("multiple shield limits"));
+                    }
+                    shield = Some(crate::replacement::Shield::Pool(
+                        crate::interp::eval_value(self, ctx, expr).map_err(reject)?,
+                    ));
+                }
+                Action::Prevent { then: consume }
+            }
+            _ => return Err(reject("unavailable replacement operation")),
+        };
+        let mut matches = Vec::new();
+        match &a.matcher.affected {
+            EventSubject::Object(sel) => {
+                for id in crate::interp::select_objects(self, ctx, sel)
+                    .map_err(reject)?
+                    .items
+                {
+                    matches.push(EventMatcher {
+                        affected_object: Some(id),
+                        ..m.clone()
+                    });
+                }
+            }
+            EventSubject::Players(group) => {
+                for id in crate::interp::resolve_players(
+                    self,
+                    ctx,
+                    &fineprint_dsl::expr::PlayerSelectorAST::Players(*group),
+                )
+                .map_err(reject)?
+                .items
+                {
+                    matches.push(EventMatcher {
+                        affected_player: Some(id),
+                        ..m.clone()
+                    });
+                }
+            }
+        }
+        if matches.is_empty() {
+            return Err(reject("replacement affects no objects or players"));
+        }
+        for matcher in matches {
+            let mut effect = ReplacementEffect::new(
+                self.game.issue_effect_id().map_err(reject)?,
+                matcher,
+                action.clone(),
+            );
+            effect.description.clone_from(&a.base.ability_id);
+            effect.shield = shield;
+            effect.source = ctx.source;
+            effect.tier = tier_from_ability(a.is_self_replacement, a.tier_hint);
+            effect.overrides_614_5 = a.overrides_614_5.unwrap_or(false);
+            self.replacements.add(effect).map_err(reject)?;
+        }
+        Ok(())
+    }
+}

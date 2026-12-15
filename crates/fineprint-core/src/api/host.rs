@@ -1,0 +1,1475 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! The engine-side host adapter of the API (REQ-API-001, REQ-API-002).
+//!
+//! [`World`] composes the real engine components ([`GameState`], [`Zones`], [`Permanents`],
+//! [`EventState`], the replacement registry and the state-based-action environment), the same
+//! ones the reference scenario host composes, and implements the [`GameStartHost`],
+//! [`HeartbeatHost`] and [`TurnHost`] seams over them. [`advance`] is the procedure a
+//! `ChoiceSession` runs: the game start first, then one whole turn per run
+//! ([`TurnScheduler::next_turn`] and [`run_planned_turn`]).
+//!
+//! # Game end
+//!
+//! A game of two ends as soon as at most one player has not lost (`LOST_THE_GAME`). From then
+//! on every player counts as having left the game (no one is asked anything) and every host
+//! operation is a no-op, so the rest of the turn runs without events and the run finishes.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use fineprint_base::encode::CanonicalEncode;
+use fineprint_base::hash::{Digest, sha256};
+use fineprint_base::ids::{CardId, IdGenerator, ObjectId, PlayerId};
+use fineprint_dsl::card::CardDefinitionDSL;
+use fineprint_dsl::expr::ObjectSelectorAST;
+use fineprint_dsl::vocab::RulesVocabulary;
+
+mod action_native;
+mod casual;
+mod combat;
+mod commander;
+mod companion;
+mod digital;
+mod subgame;
+mod unset;
+mod variants;
+pub(super) use commander::Command;
+mod layouts;
+mod loop_state;
+mod multiplayer;
+pub(crate) use layouts::room_base;
+#[path = "../turn/control_host.rs"]
+mod control_host;
+mod designation;
+mod environment;
+mod flow;
+#[cfg(test)]
+mod flow_tests;
+mod instructions;
+mod keywords_payments;
+mod payments;
+mod play;
+pub(super) use play::Intervention;
+mod puzzle;
+mod replacement;
+mod resolve;
+mod rules;
+#[cfg(test)]
+mod rules_tests;
+mod sagas;
+mod sandbox;
+pub(crate) mod smoke;
+mod specials;
+mod stack;
+mod state;
+mod symbols;
+mod tokens;
+mod trigger_keywords;
+mod triggers;
+use super::types::{GameOver, GameOverReason};
+use crate::choice::{ChoiceContext, ChoiceError, ChoiceResponse, Interrupt};
+use crate::events::{
+    EventBatch, EventContext, EventInstance, EventState, GameEvent, Phase, Step, ZoneChangeCause,
+};
+use crate::format::{FirstTurnDrawRule, FormatConfig};
+use crate::layers::{
+    CachedProvider as LayeredProvider, ContinuousEffects, LayerEnvironment, MatchContext,
+    ObjectBase,
+};
+use crate::layouts::{LayoutQuery, LayoutStatus, base_characteristics};
+use crate::memory::{LkiStore, MemoryTable};
+use crate::permanent::{AttachTarget, Permanents};
+use crate::replacement::{BusInterrupt, ReplacementRegistry};
+use crate::sba::{LOST_THE_GAME, SbaEnvironment, SbaOutcome, SbaRegistry, StoredSbaEnvironment};
+use crate::state::{GameEnvironment, GameState, ObjectWorld};
+use crate::triggers::TriggerPlacement;
+use crate::turn::{
+    ExpiryPoint, FollowUpId, GameStartHost, HeartbeatHost, SbaStage, StartOptions,
+    TurnBasedRegistry, TurnHost, TurnScheduler, TurnState, UntapOptions, run_planned_turn,
+    sba_pass_post_batch,
+};
+use crate::txn::Transactional;
+use crate::view::OmniscientEvent as Domain;
+use crate::zones::{MoveRequest, Position, ZoneId, ZoneKind, Zones};
+use play::Play;
+
+/// The prefix of every message about an operation the engine host cannot perform yet.
+pub const UNSUPPORTED: &str = "unsupported by the engine host: ";
+
+/// A procedure error carrying [`UNSUPPORTED`] and `what`.
+fn unsupported(what: &str) -> Interrupt {
+    Interrupt::Error(ChoiceError::Procedure(format!("{UNSUPPORTED}{what}")))
+}
+
+/// A procedure error carrying `message`.
+fn failure(message: String) -> Interrupt {
+    Interrupt::Error(ChoiceError::Procedure(format!("engine host: {message}")))
+}
+
+/// Every engine component of one match (REQ-API-002).
+#[derive(Clone, Debug)]
+pub(super) struct World {
+    pub(super) catalog: Arc<BTreeMap<String, CardDefinitionDSL>>,
+    pub(super) vocabulary: &'static RulesVocabulary,
+    pub(super) play: Play,
+    /// The root game state.
+    pub(super) game: GameState,
+    /// The zones.
+    pub(super) zones: Zones,
+    /// The object id generator of the zones.
+    pub(super) ids: IdGenerator<ObjectId>,
+    /// The permanents.
+    pub(super) permanents: Permanents,
+    /// Per-object memory.
+    pub(super) memories: MemoryTable,
+    /// Last known information.
+    pub(super) lki: LkiStore,
+    /// Object markers, the executed-event log, history, phase and step.
+    pub(super) events: EventState,
+    /// Registered replacement and prevention effects.
+    pub(super) replacements: ReplacementRegistry,
+    /// The state-based-action environment.
+    pub(super) sba_env: StoredSbaEnvironment,
+    /// The card definition of every card of the match.
+    pub(super) defs: Arc<BTreeMap<CardId, CardDefinitionDSL>>,
+    /// The format.
+    pub(super) format: Arc<FormatConfig>,
+    /// The game-start options.
+    pub(super) start: StartOptions,
+    /// The player who plays first, once the game start chose them.
+    pub(super) starting_player: Option<PlayerId>,
+    /// The turn sequencer's own state.
+    pub(super) turn_state: TurnState,
+    /// The turn scheduler; `None` until the game start finished.
+    pub(super) scheduler: Option<TurnScheduler>,
+    /// The end of the game, once it ended inside a run.
+    pub(super) game_over: Option<GameOver>,
+}
+
+/// The objects as the layer system and LKI read them.
+pub(super) struct Board<'a> {
+    planar: Option<(ObjectId, PlayerId)>,
+    game: &'a GameState,
+    zones: &'a Zones,
+    permanents: &'a Permanents,
+    base_controllers: &'a BTreeMap<ObjectId, PlayerId>,
+    events: &'a EventState,
+    defs: &'a BTreeMap<CardId, CardDefinitionDSL>,
+    back_faces: &'a std::collections::BTreeSet<ObjectId>,
+    vocab: Option<&'static RulesVocabulary>,
+}
+
+impl<'a> Board<'a> {
+    pub(super) fn of(w: &'a World) -> Board<'a> {
+        Board {
+            planar: w.play.variants.planar(),
+            game: &w.game,
+            zones: &w.zones,
+            permanents: &w.permanents,
+            base_controllers: &w.play.hooks.flow.base_controllers,
+            events: &w.events,
+            defs: &w.defs,
+            back_faces: &w.play.back_faces,
+            vocab: RulesVocabulary::bundled().ok(),
+        }
+    }
+}
+
+/// Apply the face selected by a modal play in zones where it matters.
+pub(crate) fn modal_query(
+    def: &CardDefinitionDSL,
+    mut query: LayoutQuery,
+    back: bool,
+) -> LayoutQuery {
+    use crate::layouts::{CastChoice, FaceUp};
+    if back && query.zone == ZoneKind::Stack {
+        use fineprint_dsl::card::LayoutBehavior;
+        match def.layout {
+            LayoutBehavior::Adventurer => query.cast = CastChoice::Adventure,
+            LayoutBehavior::Omen => query.cast = CastChoice::Omen,
+            _ => (),
+        }
+    }
+    if def.layout == fineprint_dsl::card::LayoutBehavior::DfcModal {
+        let face = if back { FaceUp::Back } else { FaceUp::Front };
+        match query.zone {
+            ZoneKind::Stack => query.cast = CastChoice::ModalFace(face),
+            ZoneKind::Battlefield => query.status.face_up = face,
+            _ => (),
+        }
+    }
+    query
+}
+
+impl ObjectWorld for Board<'_> {
+    fn layer_inputs(&self) -> Option<crate::layers::LayerInputs<'_>> {
+        Some((self.zones, self.permanents, self.events.markers()))
+    }
+
+    fn objects(&self) -> Vec<ObjectId> {
+        self.zones.all_object_ids()
+    }
+
+    fn base(&self, id: ObjectId) -> Option<ObjectBase> {
+        let record = self.zones.object(id)?;
+        let def = self.defs.get(&record.card)?;
+        let permanent = self.permanents.get(id);
+        let status = LayoutStatus {
+            face_up: if permanent.is_some_and(|p| p.transformed) {
+                crate::layouts::FaceUp::Back
+            } else {
+                crate::layouts::FaceUp::Front
+            },
+            flipped: permanent.is_some_and(|p| p.status().flipped),
+            ..LayoutStatus::default()
+        };
+        let kind = record.zone.kind();
+        let query = modal_query(
+            def,
+            LayoutQuery::new(kind).with_status(status),
+            self.back_faces.contains(&id),
+        );
+        let characteristics = if self.events.markers().is_prepare_spell(record.card) {
+            crate::layouts::prepare_spell_characteristics(def, self.vocab?).ok()?
+        } else if def.layout == fineprint_dsl::card::LayoutBehavior::Attraction {
+            // CR 718.1. A single printed face, including the face-up junkyard.
+            crate::objects::Characteristics::from_face(def.faces.first()?, self.vocab?).ok()?
+        } else if def.layout == fineprint_dsl::card::LayoutBehavior::Room {
+            crate::api::room_base(
+                def,
+                kind,
+                self.back_faces.contains(&id),
+                permanent,
+                self.vocab?,
+            )?
+        } else if let Some(p) = permanent.filter(|p| !p.components.is_empty()) {
+            crate::sandbox::combined(p, self.defs, query, self.vocab?)?
+        } else {
+            base_characteristics(def, &query, self.vocab?)
+                .ok()
+                .or_else(|| crate::support::smoke::characteristics(def, kind).ok())?
+        };
+        let controller = match permanent {
+            Some(p) => Some(
+                self.base_controllers
+                    .get(&id)
+                    .copied()
+                    .unwrap_or_else(|| p.controller()),
+            ),
+            None if kind == ZoneKind::Command => self
+                .planar
+                .filter(|&(plane, _)| plane == id)
+                .map(|(_, p)| p)
+                .or(Some(record.owner)),
+            None => record.rules_controller(),
+        };
+        Some(ObjectBase {
+            characteristics,
+            controller,
+            on_battlefield: kind == ZoneKind::Battlefield,
+        })
+    }
+
+    fn counters(&self, id: ObjectId) -> BTreeMap<String, i64> {
+        self.events.markers().counters(id)
+    }
+
+    fn attached_here(&self, id: ObjectId) -> Vec<ObjectId> {
+        self.permanents.attachments_of(AttachTarget::Permanent(id))
+    }
+
+    fn matches(&self, selector: &ObjectSelectorAST, ctx: &MatchContext<'_>) -> bool {
+        crate::layers::statics::matches(&self.static_inputs(), selector, ctx)
+    }
+}
+
+impl Board<'_> {
+    fn live_value(&self, id: ObjectId) -> Option<crate::layers::Evaluated> {
+        let effects = self.game.effects();
+        if effects.is_empty() {
+            return crate::layers::evaluate(effects, &GameEnvironment::new(self.game, self), id)
+                .ok();
+        }
+        crate::layers::evaluate_live(&self.static_inputs(), &[id], Some(id))
+            .remove(&id)
+            .map(|(v, _)| v)
+    }
+
+    fn static_inputs(&self) -> crate::layers::statics::Board<'_> {
+        crate::layers::statics::Board {
+            world: self,
+            game: self.game,
+            zones: self.zones,
+            permanents: self.permanents,
+            history: self.events.history(),
+        }
+    }
+}
+
+impl World {
+    /// Resolution order is last-in first-out, including abilities without cards.
+    pub(super) fn stack_entries(&self) -> &[crate::resolve::StackEntry] {
+        &self.play.stack
+    }
+
+    /// Runs `f` with an event context over this world (the LKI provider is the layer-evaluated
+    /// view of a snapshot taken first, as `EventContext` documents).
+    fn with_context<T>(&mut self, f: impl FnOnce(&mut EventContext<'_>) -> T) -> T {
+        let snap = self.clone();
+        let board = Board::of(&snap);
+        let env = GameEnvironment::new(&snap.game, &board);
+        let life_rule = |p, delta| snap.life_prohibited(p, delta);
+        let provider = LayeredProvider::new(snap.game.effects(), &env).with_life_rule(&life_rule);
+        let mut ctx = EventContext {
+            game: &mut self.game,
+            zones: &mut self.zones,
+            ids: &mut self.ids,
+            permanents: &mut self.permanents,
+            memories: &mut self.memories,
+            lki: &mut self.lki,
+            events: &mut self.events,
+            provider: &provider,
+        };
+        f(&mut ctx)
+    }
+
+    /// Executes `events` as one simultaneous batch (nothing when empty).
+    fn execute(&mut self, events: Vec<GameEvent>) -> Result<(), Interrupt> {
+        if events.is_empty() {
+            return Ok(());
+        }
+        let before = self.clone();
+        let batch = EventBatch::from_events(events);
+        self.with_context(|ctx| ctx.execute_batch(&batch).map(|_| ()))
+            .map_err(|e| failure(format!("event: {e}")))?;
+        self.observe_batches(&before)
+    }
+
+    /// Executes one event.
+    fn execute_one(&mut self, event: GameEvent) -> Result<(), Interrupt> {
+        if let GameEvent::Draw { player } = event
+            && self.draw_prohibited(player)
+        {
+            return Ok(());
+        }
+        let before = self.clone();
+        self.with_context(|ctx| ctx.execute(EventInstance::new(event)).map(|_| ()))
+            .map_err(|e| failure(format!("event: {e}")))?;
+        self.observe_batches(&before)
+    }
+
+    /// Whether `player` has lost the game (the `LOST_THE_GAME` designation).
+    fn has_lost(&self, player: PlayerId) -> bool {
+        self.game
+            .player(player)
+            .is_none_or(|p| p.designation(LOST_THE_GAME).is_some())
+    }
+
+    /// Records the end of the game when at most one player has not lost (a game of two).
+    fn check_game_over(&mut self) {
+        if self.game_over.is_some() {
+            return;
+        }
+        let order = self.game.turn_order().to_vec();
+        let (losers, remaining): (Vec<PlayerId>, Vec<PlayerId>) =
+            order.iter().partition(|&&p| self.has_lost(p));
+        if remaining.len() > 1
+            && !(crate::format::archenemy::enabled(&self.format)
+                && losers.iter().any(|p| p.get() == 1))
+            && !(crate::format::thg::enabled(&self.format)
+                && remaining.len() == 2
+                && crate::format::thg::partner(&self.game, remaining[0]) == Some(remaining[1]))
+        {
+            return;
+        }
+        let mut winners = remaining;
+        let mut losers = losers;
+        losers.retain(|p| !self.play.drawn.contains(p));
+        winners.sort_unstable();
+        losers.sort_unstable();
+        let reason = if winners.is_empty() {
+            GameOverReason::Draw
+        } else {
+            GameOverReason::StateBasedAction
+        };
+        self.game_over = Some(GameOver {
+            winners,
+            losers,
+            reason,
+        });
+    }
+
+    /// Ends the game outside a run: `loser` loses (CR 104.3a for a concession; a timeout under
+    /// the game-loss policy alike) and, in a game of two, the other player wins at once.
+    pub(super) fn end_by_loss(&mut self, loser: PlayerId, reason: GameOverReason) {
+        for loser in std::iter::once(loser).chain(crate::format::thg::partner(&self.game, loser)) {
+            if let Some(mut p) = self.game.player_mut(loser) {
+                p.set_designation(LOST_THE_GAME, crate::state::DesignationValue::Flag);
+            }
+        }
+        // Nobody holds priority after the game ended; a failure leaves the old value, which
+        // nothing reads any more.
+        let _ = self.game.set_priority_player(None);
+        let mut winners: Vec<PlayerId> = self
+            .game
+            .turn_order()
+            .iter()
+            .copied()
+            .filter(|&p| !self.has_lost(p))
+            .collect();
+        winners.sort_unstable();
+        let mut losers: Vec<PlayerId> = self
+            .game
+            .turn_order()
+            .iter()
+            .copied()
+            .filter(|&p| self.has_lost(p) && !self.play.drawn.contains(&p))
+            .collect();
+        losers.sort_unstable();
+        self.game_over = Some(GameOver {
+            winners,
+            losers,
+            reason,
+        });
+    }
+
+    /// Moves `cards` (in this order) to the bottom of their owners' libraries as one batch.
+    fn put_library_bottom(&mut self, cards: &[ObjectId]) -> Result<(), Interrupt> {
+        let events = cards
+            .iter()
+            .map(|&object| GameEvent::ZoneChange {
+                object,
+                request: MoveRequest {
+                    position: Position::Bottom,
+                    ..MoveRequest::new(ZoneKind::Library)
+                },
+                cause: ZoneChangeCause::Other,
+            })
+            .collect();
+        self.execute(events)
+    }
+}
+
+impl Transactional for World {
+    fn state_hash(&self) -> Digest {
+        let mut out = Vec::new();
+        self.game.state_hash().encode_canonical(&mut out);
+        self.zones.encode_canonical(&mut out);
+        self.permanents.encode_records(&mut out);
+        self.events.encode_canonical(&mut out);
+        self.play.encode(&self.permanents, &mut out);
+        sha256(&out)
+    }
+
+    fn priority_player(&self) -> Option<PlayerId> {
+        self.game.turn().priority_player()
+    }
+
+    fn carry_durable(mut restored: Self, before: &Self, after: &Self) -> Self {
+        // CR 734.1. Carry only the committed activation into the restored
+        // world, independent of reversible payments made before it.
+        use crate::casting::PayState;
+        for ((id, name), uses) in &after.play.used_game {
+            if before
+                .play
+                .used_game
+                .get(&(*id, name.clone()))
+                .copied()
+                .unwrap_or_default()
+                < *uses
+                && let Some(perm) = before.permanents.get(*id)
+                && restored
+                    .activate_mana_ability(perm.controller(), *id, name)
+                    .is_err()
+            {
+                restored.play.error = Some(failure(
+                    "durable mana activation could not be restored".into(),
+                ));
+            }
+        }
+        restored
+    }
+}
+
+impl GameStartHost for World {
+    fn before_shuffle(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        self.choose_companions(choices)?;
+        self.setup_variants(choices)
+    }
+    // CR 902.5, 902.5a. Recompute the same size for every mulligan.
+    fn starting_hand_size(&self, p: PlayerId) -> u32 {
+        self.format
+            .starting_hand_size
+            .saturating_add_signed(self.vanguard_modifiers(p).0)
+    }
+    fn before_decision(&mut self, request: u64) {
+        self.restore_edit(request);
+        if let Err(e) = self.apply_nested_losses(request) {
+            self.play.error = Some(e);
+        }
+    }
+
+    fn game(&self) -> &GameState {
+        &self.game
+    }
+
+    fn game_mut(&mut self) -> &mut GameState {
+        &mut self.game
+    }
+
+    fn format(&self) -> &FormatConfig {
+        &self.format
+    }
+
+    fn library(&self, player: PlayerId) -> Vec<ObjectId> {
+        self.zones.contents(ZoneId::Library(player))
+    }
+
+    /// Repositions every card (a library reposition keeps the object, no zone change).
+    fn set_library(&mut self, player: PlayerId, order: Vec<ObjectId>) -> Result<(), Interrupt> {
+        let mut current = self.zones.contents(ZoneId::Library(player));
+        let mut sorted = order.clone();
+        current.sort_unstable();
+        sorted.sort_unstable();
+        if current != sorted {
+            return Err(failure(
+                "the new library order is not a permutation".to_owned(),
+            ));
+        }
+        for object in order {
+            let request = MoveRequest {
+                position: Position::Bottom,
+                ..MoveRequest::new(ZoneKind::Library)
+            };
+            self.zones
+                .move_object(&mut self.ids, object, request)
+                .map_err(|e| failure(format!("library order: {e}")))?;
+        }
+        self.play
+            .knowledge
+            .shuffle_library(&self.zones, player, &[])
+            .map_err(|e| failure(format!("{e:?}")))?;
+        Ok(())
+    }
+
+    fn hand(&self, player: PlayerId) -> Vec<ObjectId> {
+        self.zones.contents(ZoneId::Hand(player))
+    }
+
+    fn draw_cards(
+        &mut self,
+        player: PlayerId,
+        count: u32,
+        _choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        for _ in 0..count {
+            self.execute_one(GameEvent::Draw { player })?;
+        }
+        Ok(())
+    }
+
+    fn return_hand_to_library(&mut self, player: PlayerId) -> Result<(), Interrupt> {
+        let hand = self.zones.contents(ZoneId::Hand(player));
+        self.put_library_bottom(&hand)
+    }
+
+    fn put_on_library_bottom(
+        &mut self,
+        player: PlayerId,
+        cards: &[ObjectId],
+    ) -> Result<(), Interrupt> {
+        let physical: Vec<_> = cards
+            .iter()
+            .filter_map(|&id| self.zones.object(id).map(|r| r.card))
+            .collect();
+        self.put_library_bottom(cards)?;
+        let library = self.library(player);
+        for card in physical {
+            if let Some(id) = self.zones.object_of_card(card)
+                && let Some(index) = library.iter().position(|&o| o == id)
+            {
+                self.play
+                    .knowledge
+                    .set_position_known(&self.zones, player, player, index, id)
+                    .map_err(|e| failure(format!("bottom: {e:?}")))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn set_starting_player(&mut self, player: PlayerId) -> Result<(), Interrupt> {
+        self.starting_player = Some(player);
+        Ok(())
+    }
+
+    fn set_player_life(&mut self, player: PlayerId, life: i64) -> Result<(), Interrupt> {
+        // CR 902.4.
+        let life = life.saturating_add(self.vanguard_modifiers(player).1);
+        let mut p = self
+            .game
+            .player_mut(player)
+            .ok_or_else(|| failure("unknown player".to_owned()))?;
+        p.set_life(
+            if crate::format::archenemy::enabled(&self.format) && player.get() == 1 {
+                40
+            } else {
+                life
+            },
+        );
+        Ok(())
+    }
+
+    fn pregame_eligible(&self, player: PlayerId) -> Vec<ObjectId> {
+        self.pregame(player)
+    }
+
+    fn perform_pregame_actions(
+        &mut self,
+        player: PlayerId,
+        cards: &[ObjectId],
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        self.pregame_action(player, cards, choices)
+    }
+}
+
+/// A state-based-action pass that found and did nothing.
+fn idle_sba() -> SbaOutcome {
+    SbaOutcome {
+        performed: false,
+        findings: Vec::new(),
+        executed: Vec::new(),
+        lost_players: Vec::new(),
+        loss_reasons: BTreeMap::new(),
+        ceased: Vec::new(),
+        unattached: Vec::new(),
+        removed_from_game: Vec::new(),
+        protectors_chosen: Vec::new(),
+        speed_set: Vec::new(),
+    }
+}
+
+impl HeartbeatHost for World {
+    fn loop_config(&self) -> Option<crate::loops::LoopConfig> {
+        if self.game_over.is_some() || self.play.loop_paused {
+            None
+        } else {
+            Some(Default::default())
+        }
+    }
+    fn loop_objects(&self) -> Vec<ObjectId> {
+        self.position_order()
+            .into_iter()
+            .flat_map(|zone| self.zones.contents(zone))
+            .chain(self.play.stack.iter().map(|e| e.id))
+            .collect()
+    }
+    fn loop_components(&self) -> crate::loops::LoopComponents {
+        self.loop_position()
+    }
+    fn loop_halt(&mut self, verdict: crate::loops::LoopVerdict) {
+        use crate::loops::LoopVerdict;
+        match verdict {
+            LoopVerdict::Continue => (),
+            // CR 104.4b. No player loses because of a mandatory loop.
+            LoopVerdict::MandatoryLoop(draw) => {
+                if self.exit_loop_group(draw.first_seen_step) {
+                    return;
+                }
+
+                self.game_over = Some(GameOver {
+                    winners: Vec::new(),
+                    losers: Vec::new(),
+                    reason: GameOverReason::Draw,
+                })
+            }
+            LoopVerdict::StepBudgetExceeded(fault) => {
+                self.play.loop_paused = true;
+                self.publish(crate::view::OmniscientEvent::EngineFault {
+                    kind: fault.kind,
+                    details: fault.details,
+                });
+            }
+        }
+    }
+    fn before_decision(&mut self, request: u64) {
+        self.restore_edit(request);
+        if let Err(e) = self.apply_nested_losses(request) {
+            self.play.error = Some(e);
+        }
+    }
+
+    fn game(&self) -> &GameState {
+        &self.game
+    }
+
+    fn game_mut(&mut self) -> &mut GameState {
+        &mut self.game
+    }
+
+    fn phase_and_step(&self) -> (Option<Phase>, Option<Step>) {
+        (self.events.phase(), self.events.step())
+    }
+
+    /// CR 800.4 (a player who left the game is skipped): once the game is over, every player
+    /// counts as having left it.
+    fn has_left_game(&self, player: PlayerId) -> bool {
+        self.play.loop_paused || self.game_over.is_some() || self.has_lost(player)
+    }
+
+    /// One real state-based-action pass through [`sba_pass_post_batch`], then the game-end
+    /// check. Nothing once the game is over.
+    fn sba_pass(&mut self, choices: &mut ChoiceContext<'_>) -> Result<SbaOutcome, BusInterrupt> {
+        if self.game_over.is_some() {
+            return Ok(idle_sba());
+        }
+        if self.format.players.range_of_influence.is_some()
+            || !self.format.players.seat_ranges.is_empty()
+        {
+            let step = choices
+                .loops
+                .as_ref()
+                .map_or(0, |d| d.steps().saturating_sub(1));
+            if step == 0 {
+                self.play.involved.clear();
+            }
+            for player in self
+                .play
+                .stack
+                .last()
+                .map(|e| e.controller)
+                .into_iter()
+                .chain(self.play.waiting.iter().map(|(t, _)| t.controller))
+                .chain(self.play.inherent.iter().map(|t| t.controller))
+            {
+                self.play.involved.insert(player, step);
+            }
+        }
+        let returned =
+            self.unset_sba(choices)? | self.variant_sba()? | self.command_returns(choices)?;
+        self.refresh_dungeons();
+        self.refresh_chapters();
+        let snap = self.clone();
+        let board = Board::of(&snap);
+        let env = GameEnvironment::new(&snap.game, &board);
+        let life_rule = |p, delta| snap.life_prohibited(p, delta);
+        let provider = LayeredProvider::new(snap.game.effects(), &env).with_life_rule(&life_rule);
+        let mut registry = SbaRegistry::standard();
+        if self.format.players.range_of_influence.is_some()
+            || !self.format.players.seat_ranges.is_empty()
+        {
+            let mut pairs = std::collections::BTreeSet::new();
+            for &source in self.game.turn_order() {
+                for &other in self.game.turn_order() {
+                    if self.influence(source, other) {
+                        pairs.insert((source, other));
+                    }
+                }
+            }
+            registry.scope_worlds(pairs);
+        }
+        let effects = snap.game.effects().clone();
+        let defs = Arc::clone(&self.defs);
+        let old_aura = self.sba_env.illegal_aura_targets.clone();
+        let old_equip = self.sba_env.illegal_equipment_targets.clone();
+        for id in self.permanents.ids() {
+            if let Some(target) = self.permanents.attached_to(id)
+                && !self.attachment_rules_allow(id, target)
+            {
+                self.sba_env.illegal_aura_targets.insert((id, target));
+                self.sba_env.illegal_equipment_targets.insert((id, target));
+            }
+        }
+        self.sba_env.cannot_lose = snap.loss_immunity()?;
+        if crate::format::thg::enabled(&self.format) {
+            self.sba_env.variant = crate::sba::GameVariant::TwoHeadedGiant;
+            registry.team_losses();
+            for seat in self.sba_env.cannot_lose.clone() {
+                self.sba_env
+                    .cannot_lose
+                    .extend(crate::format::thg::partner(&self.game, seat));
+            }
+        }
+        let view_env = self.sba_env.clone();
+        let mut post = |ctx: &EventContext<'_>,
+                        view: &mut dyn FnMut(
+            &ContinuousEffects,
+            &dyn LayerEnvironment,
+            &dyn SbaEnvironment,
+        )| {
+            let after = Board {
+                planar: snap.play.variants.planar(),
+                game: ctx.game,
+                zones: ctx.zones,
+                permanents: ctx.permanents,
+                base_controllers: &snap.play.hooks.flow.base_controllers,
+                events: ctx.events,
+                defs: &defs,
+                back_faces: &snap.play.back_faces,
+                vocab: RulesVocabulary::bundled().ok(),
+            };
+            let env = GameEnvironment::new(ctx.game, &after);
+            view(ctx.game.effects(), &env, &view_env);
+        };
+        self.replacements.command_choices = self.command_choices();
+        let out = {
+            let mut ctx = EventContext {
+                game: &mut self.game,
+                zones: &mut self.zones,
+                ids: &mut self.ids,
+                permanents: &mut self.permanents,
+                memories: &mut self.memories,
+                lki: &mut self.lki,
+                events: &mut self.events,
+                provider: &provider,
+            };
+            sba_pass_post_batch(
+                SbaStage {
+                    registry: &registry,
+                    ctx: &mut ctx,
+                    replacements: &mut self.replacements,
+                    effects: &effects,
+                    layer_env: &env,
+                    env: &mut self.sba_env,
+                    post_batch: &mut post,
+                },
+                choices,
+            )
+        };
+        self.replacements.command_choices.clear();
+        let mut out = out;
+        if let Ok(result) = &mut out {
+            result.performed |= returned;
+            self.command_losses(result);
+        }
+        self.sba_env.cannot_lose.clear();
+        if out.is_ok() {
+            use crate::designations::{DesignationChange, DesignationHost};
+            for p in snap.game.turn_order().iter().copied() {
+                if let Some(progress) = snap.dungeon_progress(p)
+                    && self.dungeon_progress(p).is_none()
+                {
+                    self.set_player_designation(p, "ventureMarker", None);
+                    self.record(DesignationChange::DungeonCompleted {
+                        player: p,
+                        dungeon: progress.dungeon,
+                    });
+                }
+            }
+        }
+        // CR 701.19a, 704.5g-h. Only consumed regeneration shields
+        // remove damage and take their permanent out of combat.
+        if out.is_ok() {
+            use crate::effects::EffectHost;
+            for id in snap.replacements.ids() {
+                if let Some(shield) = snap.replacements.get(id)
+                    && shield.description == crate::effects::REGENERATION_SHIELD
+                    && self.replacements.get(id).is_none()
+                    && let Some(object) = shield.matcher.affected_object
+                    && let Err(e) = self.clear_damage_and_remove_from_combat(object)
+                {
+                    self.play.error = Some(Interrupt::Error(e));
+                }
+            }
+        }
+        self.sba_env.illegal_aura_targets = old_aura;
+        self.sba_env.illegal_equipment_targets = old_equip;
+        if out.is_ok()
+            && let Err(e) = self.observe_batches(&snap)
+        {
+            self.play.error = Some(e);
+        }
+        if out.as_ref().is_ok_and(|o| !o.lost_players.is_empty()) {
+            if crate::format::thg::enabled(&self.format) {
+                for p in snap.game.turn_order().iter().copied() {
+                    if self.has_lost(p)
+                        && let Some(mate) = crate::format::thg::partner(&self.game, p)
+                        && let Some(mut player) = self.game.player_mut(mate)
+                    {
+                        player.set_designation(LOST_THE_GAME, crate::state::DesignationValue::Flag);
+                    }
+                }
+            } else if self.game.player_count() > 2
+                && let Err(e) = self.departures()
+            {
+                self.play.error = Some(e);
+            }
+            self.check_game_over();
+        }
+        out
+    }
+
+    fn place_triggers(
+        &mut self,
+        apnap: &[PlayerId],
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<TriggerPlacement, Interrupt> {
+        self.check_action()?;
+        self.play.rules = self.live_rules()?;
+        self.stack_waiting(apnap, choices)
+    }
+
+    fn stack_is_empty(&self) -> bool {
+        self.play.stack.is_empty()
+    }
+
+    fn resolve_top(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        let top = self
+            .play
+            .stack
+            .last()
+            .ok_or_else(|| unsupported("no stack object"))?;
+        let controller = top.controller;
+        if self.game.player_count() > 2 {
+            choices.departures.controllers.insert(top.id, controller);
+        }
+        let trigger = match &top.kind {
+            crate::resolve::EntryKind::Triggered(t) => {
+                t.source.map(|id| (id, t.ability_id.clone()))
+            }
+            _ => None,
+        };
+        let entrant = match &top.kind {
+            crate::resolve::EntryKind::Spell(facts)
+                if facts.permanent.is_some()
+                    && !crate::resolve::recheck_targets(self, top).all_illegal() =>
+            {
+                self.zones.object(top.id).map(|r| (top.id, r.card))
+            }
+            _ => None,
+        };
+        if let Some((id, _)) = entrant {
+            self.play.entry = self.plan_entry(choices, id, controller)?;
+        }
+        if let Some(crate::resolve::EntryKind::Triggered(t)) =
+            self.play.stack.last().map(|e| &e.kind)
+            && matches!(t.origin, crate::triggers::TriggerOrigin::Sourceless(_))
+        {
+            self.resolve_designation(choices, &t.clone())?;
+        }
+        let outcome = crate::resolve::resolve_top(self, choices)?;
+        if let Some((_, card)) = entrant {
+            let plan = std::mem::take(&mut self.play.entry);
+            if let Some(id) = self.zones.object_of_card(card)
+                && self.permanents.get(id).is_some()
+            {
+                self.complete_entry(choices, id, plan)?;
+            }
+        }
+        match outcome {
+            crate::resolve::ResolveOutcome::Resolved { object, .. } => {
+                self.publish(Domain::StackResolved { controller, object })
+            }
+            crate::resolve::ResolveOutcome::DidNotResolve { reason, .. } => {
+                use crate::resolve::NoResolveReason;
+                use crate::view::TriggerRemovedReason;
+                let reason = match reason {
+                    NoResolveReason::InterveningIfFalse => {
+                        Some(TriggerRemovedReason::InterveningIfFalse)
+                    }
+                    NoResolveReason::AllTargetsIllegal => {
+                        Some(TriggerRemovedReason::NoLegalTargets)
+                    }
+                    NoResolveReason::OptionalDeclined => None,
+                };
+                if let (Some((source, ability_id)), Some(reason)) = (trigger, reason) {
+                    self.publish(Domain::TriggerRemoved {
+                        controller,
+                        source,
+                        ability_id,
+                        reason,
+                    });
+                }
+            }
+            crate::resolve::ResolveOutcome::EmptyStack => {
+                return Err(unsupported("no stack object"));
+            }
+        }
+        self.check_action()
+    }
+
+    fn priority_actions(&self, player: PlayerId) -> Vec<ChoiceResponse> {
+        crate::actions::priority_actions(self, player)
+    }
+
+    fn take_action(
+        &mut self,
+        player: PlayerId,
+        action: &ChoiceResponse,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        self.perform(player, action, choices)
+    }
+    fn try_take_action(
+        &mut self,
+        player: PlayerId,
+        action: &ChoiceResponse,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<crate::turn::ActionOutcome, Interrupt> {
+        self.play.reversed = false;
+        self.take_action(player, action, choices)?;
+        Ok(if self.play.reversed {
+            crate::turn::ActionOutcome::RolledBack
+        } else {
+            crate::turn::ActionOutcome::Taken
+        })
+    }
+}
+
+impl TurnHost for World {
+    fn begin_turn(&mut self, active: PlayerId) -> Result<(), Interrupt> {
+        if self.game_over.is_some() {
+            return Ok(());
+        }
+        self.planar_turn(active)?;
+        self.play.seats_at_turn_start = self
+            .game
+            .turn_order()
+            .iter()
+            .copied()
+            .filter(|&p| !self.has_lost(p))
+            .collect();
+        self.play.lands.clear();
+        self.play.previous_casts.clear();
+        for (p, _) in &self.play.cast {
+            *self.play.previous_casts.entry(*p).or_default() += 1;
+        }
+        self.play.cast.clear();
+        self.play.read_ahead.clear();
+        self.play.grave_count = 0;
+        self.play.prowl.clear();
+        self.play.freerunning.clear();
+        self.play.discarded.clear();
+        self.play.died.clear();
+        self.play.used_turn.clear();
+        self.play.loyalty.clear();
+        // CR 302.6, 500.1. Advance the shared turn clock once before
+        // recording each member's control cutoff and expiring effects.
+        self.execute_one(GameEvent::TurnBegins { player: active })?;
+        for active in crate::format::thg::members(&self.game, active) {
+            self.play.control.begin_turn(active);
+            self.fire_hooks(crate::effects::TurnEvent::TurnBegins {
+                player: active,
+                turn: self.game.turn().turn_number(),
+            })?;
+            self.play
+                .turns
+                .insert(active, self.game.turn().turn_number());
+        }
+        Ok(())
+    }
+
+    fn begin_phase(&mut self, phase: Phase) -> Result<(), Interrupt> {
+        if self.game_over.is_some() {
+            return Ok(());
+        }
+        self.execute_one(GameEvent::PhaseBegins { phase })?;
+        self.scheme_phase(phase)?;
+        self.unset_phase(phase)
+    }
+
+    fn begin_step(&mut self, step: Step) -> Result<(), Interrupt> {
+        if self.game_over.is_some() {
+            return Ok(());
+        }
+        self.execute_one(GameEvent::StepBegins { step })?;
+        self.unset_step(step);
+        Ok(())
+    }
+
+    fn expire_effects(&mut self, at: ExpiryPoint) -> Result<(), Interrupt> {
+        self.expire(at)
+    }
+
+    fn empty_mana_pools(&mut self) -> Result<(), Interrupt> {
+        if self.play.pools.is_empty() {
+            return Ok(());
+        }
+        let rules = self.live_rules()?;
+        if self.events.phase() == Some(Phase::Combat)
+            && self.events.step() != Some(Step::EndOfCombat)
+        {
+            for (&p, pool) in &mut self.play.pools {
+                if Self::keep_mana(&rules, p) {
+                    continue;
+                }
+                for unit in pool.empty() {
+                    if unit
+                        .riders
+                        .iter()
+                        .any(|r| r.id == "keep_until_end_of_combat")
+                    {
+                        pool.add(unit);
+                    }
+                }
+            }
+        } else {
+            self.play.pools.retain(|&p, _| Self::keep_mana(&rules, p));
+        }
+        Ok(())
+    }
+
+    fn apply_phasing(&mut self, active: PlayerId) -> Result<(), Interrupt> {
+        self.phasing_step(active)
+    }
+
+    fn check_day_night(&mut self, previous_active: Option<PlayerId>) -> Result<(), Interrupt> {
+        if let Some(player) = previous_active {
+            let n = self
+                .play
+                .previous_casts
+                .get(&player)
+                .copied()
+                .unwrap_or_default();
+            crate::designations::apply_untap_day_night_check(self, &[n]);
+        }
+        self.check_action()
+    }
+
+    /// CR 701.43a. Exertions end at the next actual untap step of the exerting player.
+    fn untap_options(&self, active: PlayerId) -> UntapOptions {
+        if self.game_over.is_some() {
+            return UntapOptions::default();
+        }
+        let forced = self
+            .permanents
+            .ids()
+            .into_iter()
+            .filter(|&id| {
+                self.permanents.get(id).is_some_and(|p| {
+                    self.live_controller(id) == Some(active)
+                        && p.status().tapped
+                        && p.designation(&format!("exertedBy:{}", active.get()))
+                            .is_none()
+                })
+            })
+            .collect();
+        UntapOptions {
+            forced,
+            choosable: Vec::new(),
+        }
+    }
+
+    fn untap(
+        &mut self,
+        active: PlayerId,
+        permanents: &[ObjectId],
+        _choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        let key = format!("exertedBy:{}", active.get());
+        for id in self.permanents.ids() {
+            if self
+                .permanents
+                .get(id)
+                .is_some_and(|p| p.designation(&key).is_some())
+            {
+                self.permanents
+                    .clear_designation(id, &key)
+                    .map_err(|e| failure(format!("{e:?}")))?;
+            }
+        }
+        let events = permanents
+            .iter()
+            .map(|&object| GameEvent::Untap { object })
+            .collect();
+        self.execute(events)
+    }
+
+    fn skip_draw_step(&self, active: PlayerId) -> Result<bool, Interrupt> {
+        Ok(self
+            .live_rules()?
+            .applying(fineprint_dsl::ability::RuleKind::Skip, active)
+            .any(|e| {
+                e.modification
+                    .params
+                    .get("step")
+                    .is_some_and(|v| v == "DRAW")
+            }))
+    }
+
+    fn first_turn_draw_rule(&self) -> FirstTurnDrawRule {
+        self.format.first_turn_draw_rule
+    }
+
+    fn starting_player(&self) -> Option<PlayerId> {
+        self.starting_player
+    }
+
+    fn draw_card(
+        &mut self,
+        player: PlayerId,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        if self.game_over.is_some() || self.has_lost(player) {
+            return Ok(());
+        }
+        crate::effects::EffectHost::emit(
+            self,
+            choices,
+            EventBatch::from_events(vec![GameEvent::Draw { player }]),
+        )
+        .map(|_| ())
+    }
+
+    fn hand(&self, player: PlayerId) -> Vec<ObjectId> {
+        self.zones.contents(ZoneId::Hand(player))
+    }
+
+    /// The evaluated hand size limit, or no limit after the game ends.
+    fn max_hand_size(&self, player: PlayerId) -> Option<u64> {
+        if self.game_over.is_some() {
+            return None;
+        }
+        self.play
+            .rules
+            .hand_limit_from(player, 7 + i64::from(self.vanguard_modifiers(player).0))
+            .and_then(|n| u64::try_from(n).ok())
+    }
+
+    fn discard_cards(
+        &mut self,
+        _player: PlayerId,
+        cards: &[ObjectId],
+        _choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        let events = cards
+            .iter()
+            .map(|&object| GameEvent::ZoneChange {
+                object,
+                request: MoveRequest::new(ZoneKind::Graveyard),
+                cause: ZoneChangeCause::Discard,
+            })
+            .collect();
+        self.execute(events)
+    }
+
+    /// Clears damage and expires effects that end in cleanup.
+    fn end_of_turn_cleanup(&mut self) -> Result<(), Interrupt> {
+        // CR 702.171b. Saddled expires even if the permanent phased out.
+        for id in self.permanents.ids() {
+            self.permanents
+                .clear_designation(id, "saddled")
+                .map_err(|e| failure(format!("saddle cleanup: {e:?}")))?;
+        }
+        self.events.markers_mut().clear_all_damage();
+        self.fire_hooks(crate::effects::TurnEvent::CleanupStep)?;
+        Ok(())
+    }
+
+    fn sagas_with_chapter_abilities(&self, player: PlayerId) -> Vec<ObjectId> {
+        self.sagas(player)
+    }
+
+    fn add_lore_counters(
+        &mut self,
+        sagas: &[ObjectId],
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        use crate::effects::EffectHost;
+        let events = sagas
+            .iter()
+            .copied()
+            .filter_map(|id| self.entry_lore(id))
+            .collect::<Vec<_>>();
+        if events.len() != sagas.len() {
+            return Err(unsupported("lore counters on non-Saga"));
+        }
+        if !events.is_empty() {
+            self.emit(choices, EventBatch::from_events(events))?;
+        }
+        Ok(())
+    }
+
+    fn first_strike_damage_step(&self) -> bool {
+        self.needs_first_strike()
+    }
+
+    fn combat_step_actions(
+        &mut self,
+        step: Step,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        if self.game_over.is_some() {
+            return Ok(());
+        }
+        let active = self
+            .game
+            .turn()
+            .active_player()
+            .ok_or_else(|| failure("missing active player".into()))?;
+        self.combat_step(step, active, choices)
+    }
+
+    fn attackers_declared(&self) -> bool {
+        self.has_attackers()
+    }
+
+    fn perform_follow_up(
+        &mut self,
+        follow_up: FollowUpId,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        // CR 614.10b. Exactly once on the first boundary that actually occurs.
+        if choices.plan.is_none() {
+            return Err(unsupported("turn-skip follow-up outside a scheduled turn"));
+        }
+        let (ctx, effect) = choices.edit_turn(|plan, _| {
+            plan.take_follow_up(follow_up)
+                .ok_or_else(|| failure("unbound skip follow-up".into()))
+        })?;
+        for instruction in &effect {
+            self.instruction(choices, &ctx, instruction)?;
+        }
+        Ok(())
+    }
+}
+
+/// One run of the match procedure (REQ-API-001): the game start when it has not happened,
+/// otherwise one whole turn; nothing once the game is over.
+///
+/// # Errors
+/// `Interrupt::Pending` when a player must decide, or any error of the game start or the turn.
+pub(super) fn advance(w: &mut World, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+    // The newest command temporarily interrupts the previous decision.
+    // Resume the unfinished action after its edits have settled.
+    for edit in std::mem::take(&mut w.play.interventions).into_iter().rev() {
+        w.intervene(&edit, choices)?;
+        if w.game_over.is_some() {
+            return Ok(());
+        }
+        choices.resume_interrupted(edit.answers);
+    }
+    if w.game_over.is_some() {
+        return Ok(());
+    }
+    let Some(mut scheduler) = w.scheduler.take() else {
+        let options = w.start.clone();
+        let mut cursor = w.play.opening.take();
+        let result = crate::turn::start::run_from_cursor(w, &options, choices, &mut cursor);
+        if result.is_err() {
+            w.play.opening = cursor;
+        }
+        let report = result?;
+        w.scheduler = Some(TurnScheduler::new(report.starting_player));
+        return Ok(());
+    };
+    let registry = TurnBasedRegistry::standard();
+    if let Some(choice) = w.play.suspended.take() {
+        let mut turn_state = std::mem::take(&mut w.turn_state);
+        let result = crate::turn::control::resume_turn(
+            w,
+            &mut turn_state,
+            &registry,
+            &mut scheduler,
+            choice,
+            choices,
+        );
+        w.turn_state = turn_state;
+        w.scheduler = Some(scheduler);
+        return result.map(|_| ());
+    }
+    let order: Vec<_> = w
+        .game
+        .turn_order()
+        .iter()
+        .copied()
+        .filter(|&p| crate::format::thg::primary(&w.game, p) == p)
+        .collect();
+    let mut dropped = vec![];
+    let planned = {
+        let view: &World = w;
+        scheduler.next_turn_recording_departures(
+            &order,
+            &|p| !view.has_left_game(p),
+            false,
+            choices,
+            &mut dropped,
+        )?
+    };
+    for player in dropped {
+        w.fire_hooks(crate::effects::TurnEvent::TurnBegins {
+            player,
+            turn: w.game.turn().turn_number().saturating_add(1),
+        })?;
+    }
+    let Some(planned) = planned else {
+        w.scheduler = Some(scheduler);
+        w.check_game_over();
+        return Ok(());
+    };
+    let mut turn_state = std::mem::take(&mut w.turn_state);
+    let result = run_planned_turn(
+        w,
+        &mut turn_state,
+        &registry,
+        &mut scheduler,
+        &planned,
+        choices,
+    );
+    w.turn_state = turn_state;
+    w.scheduler = Some(scheduler);
+    result.map(|_| ())
+}
+
+/// The world a run suspended in: the live state while a choice is pending (a `ChoiceSession`
+/// shows its base state then).
+pub(super) type Tap = Arc<Mutex<Option<World>>>;
+
+/// The procedure type of a session's `ChoiceSession`.
+pub(super) type Procedure =
+    Box<dyn Fn(&mut World, &mut ChoiceContext<'_>) -> Result<(), Interrupt> + Send + Sync>;
+
+/// Reads the tap.
+pub(super) fn read_tap(tap: &Tap) -> Option<World> {
+    tap.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// Writes the tap.
+pub(super) fn write_tap(tap: &Tap, world: Option<World>) {
+    *tap.lock().unwrap_or_else(PoisonError::into_inner) = world;
+}
+
+/// The match procedure: [`advance`], recording the live world in `tap` when it suspends.
+pub(super) fn procedure(tap: Tap) -> Procedure {
+    Box::new(move |w: &mut World, choices: &mut ChoiceContext<'_>| {
+        if w.game.player_count() > 2 {
+            choices.departures.order = w.game.turn_order().to_vec();
+            choices.departures.losses = w.play.nested_departures.clone();
+            choices
+                .departures
+                .losses
+                .extend(w.play.departed.iter().map(|&p| (0, p)));
+        }
+        // CR 730.2. A checkpoint is local to this execution, never shared
+        // with a replay, a rejected submission or a fork of the session.
+        w.play.child_checkpoint =
+            crate::format::subgames::enabled(&w.format).then(|| Arc::new(Mutex::new(None)));
+        let result = advance(w, choices);
+        let checkpoint = w.play.child_checkpoint.take();
+        w.apply_nested_losses(choices.next_request_id().get())?;
+        if matches!(result, Err(Interrupt::Pending(_))) {
+            let pending = checkpoint
+                .as_ref()
+                .and_then(read_tap)
+                .unwrap_or_else(|| w.clone());
+            write_tap(&tap, Some(pending));
+        }
+        result
+    })
+}
+
+#[cfg(test)]
+#[path = "host_tests.rs"]
+mod host_tests;
+
+#[cfg(test)]
+mod symbols_tests;
+
+#[cfg(test)]
+mod interaction_tests;
+
+#[cfg(test)]
+mod state_tests;

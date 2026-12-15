@@ -1,0 +1,601 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Live keyword actions. All identities are selected from the resolving context.
+use super::*;
+use crate::effects::{self, EffectHost, ObjectChoice};
+use crate::events::CounterTarget;
+use crate::interp::{self, EvalContext, InterpEnv};
+use crate::memory::ChoiceValue;
+use crate::native::{NativeCall, NativeOutput};
+use fineprint_dsl::expr::PlayerSelectorAST;
+
+fn invalid() -> Interrupt {
+    failure("invalid keyword action parameter".into())
+}
+
+impl World {
+    pub(super) fn show_action_object(&mut self, object: ObjectId) -> Result<(), Interrupt> {
+        self.play
+            .knowledge
+            .reveal_to_all(&self.zones, object)
+            .map_err(|_| invalid())?;
+        self.publish(Domain::CardRevealed { object });
+        Ok(())
+    }
+
+    pub(super) fn run_action_native(
+        &mut self,
+        call: &NativeCall<'_>,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<NativeOutput, Interrupt> {
+        let mut ctx = self
+            .play
+            .hooks
+            .current
+            .clone()
+            .unwrap_or_else(|| EvalContext::new(call.controller));
+        ctx.controller = call.controller;
+        ctx.source = call.source;
+        let controller = ctx.controller;
+        let mut out = NativeOutput::default();
+        let mut batch = Vec::new();
+        let objects = |host: &Self, key: &str| -> Result<Vec<ObjectId>, Interrupt> {
+            let selector =
+                serde_json::from_value(call.params.get(key).ok_or_else(invalid)?.clone())
+                    .map_err(|_| invalid())?;
+            Ok(interp::select_objects(host, &ctx, &selector)
+                .map_err(|_| invalid())?
+                .items)
+        };
+        let id = call.key.id();
+        if crate::format::ext_unset::exclusive_action(id)
+            && !crate::format::ext_unset::enabled(&self.format)
+        {
+            return Err(unsupported(id));
+        }
+        match id {
+            "native.digital" => self.digital_action(&mut out, choices, &ctx, call.params)?,
+            // CR 701.31a–c, 901.11. A direct instruction neither rolls nor pays for the die.
+            "native.action.planeswalk" if call.params.is_empty() => {
+                if !crate::format::planechase::enabled(&self.format) {
+                    return Err(unsupported(id));
+                }
+                if self.play.variants.controller != Some(controller) {
+                    return Err(invalid());
+                }
+                self.planeswalk(false)?;
+            }
+            // CR 314.7, 701.32, 701.33. A supplied selector may identify
+            // one face-up scheme. A vanished reference never means "top".
+            "native.action.abandon" | "native.action.set_in_motion"
+                if call.params.keys().all(|k| k == "scheme") =>
+            {
+                if !crate::format::archenemy::enabled(&self.format) {
+                    return Err(unsupported(id));
+                }
+                let scheme = if call.params.is_empty() {
+                    None
+                } else {
+                    match objects(self, "scheme")?.as_slice() {
+                        [] => return Ok(out),
+                        [scheme] => Some(*scheme),
+                        _ => return Err(invalid()),
+                    }
+                };
+                if id == "native.action.abandon" {
+                    self.abandon_scheme(scheme.or(ctx.source).ok_or_else(invalid)?)?;
+                } else {
+                    self.set_in_motion(controller, scheme)?;
+                }
+            }
+            // CR 701.45a. Both v1 spellings keep their own journal key.
+            "native.action.assemble" | "native.action.assemble_a_contraption"
+                if call.params.is_empty() =>
+            {
+                self.open_supplement(choices, controller, true, ctx.source)?;
+            }
+            "native.action.open_an_attraction" if call.params.is_empty() => {
+                self.open_supplement(choices, controller, false, None)?;
+            }
+            "native.action.roll_to_visit_your_attractions" if call.params.is_empty() => {
+                self.visit_roll(controller)?
+            }
+            crate::format::subgames::START if call.params.is_empty() => {
+                self.start_subgame(controller, choices)?
+            }
+            // CR 701.69a. This is not regeneration and does not remove the permanent from combat.
+            "native.action.heal" | "native.damage.remove_all" if call.params.len() == 1 => {
+                for id in objects(self, "objects")? {
+                    self.events.markers_mut().heal(id);
+                }
+            }
+            // CR 701.3. Name the old host so simultaneous reattachment cannot be undone.
+            "native.permanent.unattach" if call.params.len() == 1 => {
+                for attachment in objects(self, "objects")? {
+                    if let Some(host) = self.permanents.attached_to(attachment) {
+                        batch.push(GameEvent::UnattachFrom { attachment, host });
+                    }
+                }
+            }
+            // CR 701.4a, 701.4b. Snapshot the selected quality before the reveal.
+            "native.action.behold" if call.params.len() == 1 => {
+                let candidates = objects(self, "quality")?
+                    .into_iter()
+                    .filter(|id| {
+                        self.zones
+                            .object(*id)
+                            .is_some_and(|o| o.zone == ZoneId::Hand(controller))
+                            || self
+                                .permanents
+                                .get(*id)
+                                .is_some_and(|p| p.controller() == controller)
+                    })
+                    .collect();
+                let selected = effects::choose_objects(
+                    self,
+                    choices,
+                    &ctx,
+                    ObjectChoice {
+                        spec: None,
+                        default_chooser: controller,
+                        candidates,
+                        min: 1,
+                        max: 1,
+                        cr: "CR 701.4a",
+                    },
+                )?;
+                if let Some(&id) = selected.first() {
+                    if self
+                        .zones
+                        .object(id)
+                        .is_some_and(|o| o.zone == ZoneId::Hand(controller))
+                    {
+                        self.show_action_object(id)?;
+                    }
+                    if let Some(source) = ctx.source {
+                        self.memories.get_mut_or_default(source).set_choice(
+                            "action.behold.chosen",
+                            ChoiceValue::Number(i64::try_from(id.get()).map_err(|_| invalid())?),
+                        );
+                    }
+                }
+            }
+            // CR 701.30a–d. Reveal both, decide in APNAP order, then reposition.
+            "native.action.clash" if call.params.keys().all(|k| k == "opponent") => {
+                let opponents = if let Some(raw) = call.params.get("opponent") {
+                    let sel: PlayerSelectorAST =
+                        serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
+                    interp::resolve_players(self, &ctx, &sel)
+                        .map_err(|_| invalid())?
+                        .items
+                } else {
+                    self.game.turn_order().to_vec()
+                };
+                let Some(other) = opponents
+                    .into_iter()
+                    .find(|&p| crate::interp::InterpEnv::opponents(self, p, controller))
+                else {
+                    return Ok(out);
+                };
+                let mut players = self.game.turn_order().to_vec();
+                if let Some(i) = players
+                    .iter()
+                    .position(|p| Some(*p) == self.active_player())
+                {
+                    players.rotate_left(i);
+                }
+                let mut revealed = Vec::new();
+                for p in players
+                    .into_iter()
+                    .filter(|&p| p == controller || p == other)
+                {
+                    if let Some(&id) = self.library(p).first() {
+                        self.show_action_object(id)?;
+                        revealed.push((p, id, self.object(id).ok_or_else(invalid)?.mana_value));
+                    }
+                }
+                let mut bottom = Vec::new();
+                for &(p, id, _) in &revealed {
+                    if effects::ask_yes_no(choices, &ctx, p, "CR 701.30a")? {
+                        bottom.push(id);
+                    }
+                }
+                if !bottom.is_empty() {
+                    self.put_library_bottom(&bottom)?;
+                }
+                if let Some(source) = ctx.source {
+                    let won = revealed.iter().any(|&(p, _, v)| {
+                        p == controller && revealed.iter().all(|&(q, _, w)| q == p || w < v)
+                    });
+                    self.memories
+                        .get_mut_or_default(source)
+                        .set_choice("action.clash.won", ChoiceValue::Number(i64::from(won)));
+                }
+            }
+            // CR 701.48a. A player may also decline both branches.
+            "native.action.learn" if call.params.is_empty() => {
+                let candidates = self.zones.contents(ZoneId::Hand(controller));
+                let chosen = effects::choose_objects(
+                    self,
+                    choices,
+                    &ctx,
+                    ObjectChoice {
+                        spec: None,
+                        default_chooser: controller,
+                        candidates,
+                        min: 0,
+                        max: 1,
+                        cr: "CR 701.48a",
+                    },
+                )?;
+                if let Some(&object) = chosen.first() {
+                    let report = self.emit(
+                        choices,
+                        EventBatch::from_events(vec![GameEvent::ZoneChange {
+                            object,
+                            request: MoveRequest::new(ZoneKind::Graveyard),
+                            cause: ZoneChangeCause::Discard,
+                        }]),
+                    )?;
+                    out.bus.push(report);
+                    if self.zones.object(object).is_none() {
+                        batch.push(GameEvent::Draw { player: controller });
+                    }
+                } else {
+                    use crate::zones::OutsidePool;
+                    for pool in [OutsidePool::Lesson, OutsidePool::Sideboard] {
+                        for card in self.zones.outside_cards(controller, pool) {
+                            if self
+                                .defs
+                                .get(&card)
+                                .and_then(|d| d.faces.first())
+                                .is_some_and(|f| f.subtypes.iter().any(|s| s == "Lesson"))
+                                && effects::ask_yes_no(choices, &ctx, controller, "CR 701.48a")?
+                            {
+                                let id = self
+                                    .zones
+                                    .enter_from_outside(
+                                        &mut self.ids,
+                                        controller,
+                                        card,
+                                        pool,
+                                        MoveRequest::new(ZoneKind::Hand),
+                                    )
+                                    .map_err(|_| invalid())?;
+                                self.show_action_object(id)?;
+                                return Ok(out);
+                            }
+                        }
+                    }
+                }
+            }
+            // CR 701.56a, 702.62. Only suspended cards may be chosen in exile.
+            "native.action.time_travel" if call.params.is_empty() => {
+                let candidates = self
+                    .permanents
+                    .ids()
+                    .into_iter()
+                    .filter(|&id| {
+                        self.permanents
+                            .get(id)
+                            .is_some_and(|p| p.controller() == controller)
+                    })
+                    .chain(
+                        self.zones
+                            .contents(ZoneId::Exile)
+                            .into_iter()
+                            .filter(|&id| {
+                                self.zones
+                                    .object(id)
+                                    .is_some_and(|o| o.owner == controller && !o.face_down)
+                                    && self.face(id).is_some_and(|f| play::keyword(f, "suspend"))
+                            }),
+                    )
+                    .filter(|&id| self.events.markers().counter(id, "time") > 0)
+                    .collect();
+                for id in effects::choose_objects(
+                    self,
+                    choices,
+                    &ctx,
+                    ObjectChoice {
+                        spec: None,
+                        default_chooser: controller,
+                        candidates,
+                        min: 0,
+                        max: usize::MAX,
+                        cr: "CR 701.56a",
+                    },
+                )? {
+                    let target = CounterTarget::Object(id);
+                    batch.push(
+                        if effects::ask_yes_no(choices, &ctx, controller, "CR 701.56a")? {
+                            GameEvent::AddCounters {
+                                target,
+                                kind: "time".into(),
+                                amount: 1,
+                            }
+                        } else {
+                            GameEvent::RemoveCounters {
+                                target,
+                                kind: "time".into(),
+                                amount: 1,
+                            }
+                        },
+                    );
+                }
+            }
+            "native.action.augment" if call.params.is_empty() => {
+                if let (Some(source), Some(Some(interp::Referent::Object(target)))) =
+                    (ctx.source, ctx.targets.first())
+                {
+                    self.join_host(source, *target)?;
+                }
+            }
+            "native.mana.add" => self.add_native_mana(call, &ctx)?,
+            _ => return Err(invalid()),
+        }
+        if !batch.is_empty() {
+            out.bus
+                .push(self.emit(choices, EventBatch::from_events(batch))?);
+        }
+        Ok(out)
+    }
+
+    // CR 106.3, 702.189a. Limit per-call expansion just as the fixed mana ability adapter does.
+    fn add_native_mana(
+        &mut self,
+        call: &NativeCall<'_>,
+        ctx: &EvalContext,
+    ) -> Result<(), Interrupt> {
+        use crate::mana::{ManaRider, ManaType, ManaUnit};
+        use fineprint_dsl::mana::ManaSymbol;
+        let source = ctx.source.ok_or_else(invalid)?;
+        let mut ast = fineprint_dsl::effect::NativeEffectAST::new(call.key.id(), 1);
+        ast.params = call.params.clone();
+        let output = ast.mana_production().ok_or_else(invalid)?;
+        let players = if let Some(raw) = call.params.get("player") {
+            let sel: PlayerSelectorAST =
+                serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
+            interp::resolve_players(self, ctx, &sel)
+                .map_err(|_| invalid())?
+                .items
+        } else {
+            vec![ctx.controller]
+        };
+        let keep = match call.params.get("keepUntil") {
+            None => false,
+            Some(v) if v == "END_OF_COMBAT" => true,
+            _ => return Err(invalid()),
+        };
+        let symbols = output.symbols.symbols();
+        if symbols.len().saturating_mul(output.amount.get() as usize) > 4096 {
+            return Err(invalid());
+        }
+        for p in players {
+            for symbol in (0..output.amount.get()).flat_map(|_| symbols) {
+                let t = match symbol {
+                    ManaSymbol::Colored(c) => ManaType::from_color(*c),
+                    ManaSymbol::Colorless => ManaType::Colorless,
+                    _ => return Err(invalid()),
+                };
+                let unit = ManaUnit::new(t, source);
+                self.play.pools.entry(p).or_default().add(if keep {
+                    unit.with_rider(ManaRider::new("keep_until_end_of_combat"))
+                } else {
+                    unit
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+impl World {
+    /// CR 701.35a, 701.43a. Resolve object references while the original
+    /// target and binding context exists, then use the regular duration host.
+    pub(super) fn action_parts(
+        &mut self,
+        ctx: &EvalContext,
+        parts: &[fineprint_dsl::ability::StaticEffect],
+        duration: &fineprint_dsl::effect::DurationAST,
+    ) -> Result<Vec<fineprint_dsl::ability::StaticEffect>, Interrupt> {
+        use fineprint_dsl::ability::{RuleKind, StaticEffect, StepId};
+        use fineprint_dsl::effect::DurationAST;
+        let mut out = Vec::new();
+        for part in parts {
+            if let StaticEffect::Char(c) = part
+                && c.modification.op == "ADD_ABILITIES"
+            {
+                let params = &c.modification.params;
+                let items = params
+                    .get("abilities")
+                    .and_then(|v| v.as_array())
+                    .filter(|a| !a.is_empty() && params.len() == 1)
+                    .ok_or_else(invalid)?;
+                for ability in items {
+                    let mut single = c.clone();
+                    single.modification.op = "ADD_ABILITY".into();
+                    single.modification.params =
+                        BTreeMap::from([("ability".into(), ability.clone())]);
+                    out.push(StaticEffect::Char(single));
+                }
+                continue;
+            }
+            let StaticEffect::Rule(r) = part else {
+                out.push(part.clone());
+                continue;
+            };
+            // CR 701.65a. Only the cards still in exile, by their new
+            // identities. A later exit and return cannot inherit this grant.
+            if matches!(r.kind,RuleKind::AltCostGrant|RuleKind::CastPermission)
+                && r.params.get("who").is_some_and(|v|v=="OWNER")
+                && r.params.get("from")==Some(&serde_json::json!(["EXILE"]))
+                && let Some(ids)=ctx.linked.get("action.airbend.exiled")
+                && let Some(raw)=r.params.get("objects")
+                && parts.iter().any(|part|matches!(part,StaticEffect::Rule(other) if other.kind!=r.kind && matches!(other.kind,RuleKind::AltCostGrant|RuleKind::CastPermission) && other.params==r.params))
+            {
+                if r.kind==RuleKind::AltCostGrant{
+                    let selector=serde_json::from_value(raw.clone()).map_err(|_|invalid())?;
+                    for id in interp::select_objects(self,ctx,&selector).map_err(|_|invalid())?.items{
+                        if ids.contains(&interp::Referent::Object(id)) && let Some(record)=self.zones.object(id) && record.zone==ZoneId::Exile{
+                            self.play.exiled.insert(id,(record.owner,self.game.turn().turn_number(),"AIRBEND".into()));
+                        }
+                    }
+                }
+                continue;
+            }
+            let key = match r.kind {
+                RuleKind::Prohibition
+                    if r.params.get("action").and_then(|a| a.as_str()) == Some("ACTIVATE") =>
+                {
+                    Some("sources")
+                }
+                RuleKind::AttackRestriction
+                    if matches!(duration, DurationAST::UntilYourNextTurn) =>
+                {
+                    Some("attackers")
+                }
+                RuleKind::BlockRestriction
+                    if matches!(duration, DurationAST::UntilYourNextTurn) =>
+                {
+                    Some("blockers")
+                }
+                RuleKind::UntapRule
+                    if r.params.get("untaps") == Some(&false.into())
+                        && matches!(duration,DurationAST::Until{step:StepId::Upkeep,whose} if interp::resolve_players(self,ctx,whose).is_ok_and(|p|p.items==[ctx.controller])) =>
+                {
+                    Some("objects")
+                }
+                _ => None,
+            };
+            let Some((key, raw)) = key.and_then(|k| r.params.get(k).map(|v| (k, v))) else {
+                out.push(part.clone());
+                continue;
+            };
+            let selector = serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
+            for id in interp::select_objects(self, ctx, &selector)
+                .map_err(|_| invalid())?
+                .items
+            {
+                if key == "objects" {
+                    if self.permanents.get(id).is_some() {
+                        self.permanents
+                            .set_designation(
+                                id,
+                                &format!("exertedBy:{}", ctx.controller.get()),
+                                crate::state::DesignationValue::Flag,
+                            )
+                            .map_err(|_| invalid())?;
+                    }
+                    continue;
+                }
+                let mut single = r.clone();
+                single.params.insert(
+                    if key == "sources" {
+                        "object".into()
+                    } else {
+                        format!("bound:{key}")
+                    },
+                    id.get().into(),
+                );
+                out.push(StaticEffect::Rule(single));
+            }
+        }
+        Ok(out)
+    }
+}
+
+impl World {
+    // CR 400.7, 701.65a, 701.70a. Capture card identities immediately
+    // before the move and link only the objects created in the expected zone.
+    pub(super) fn zone_action(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        i: &fineprint_dsl::effect::Instruction,
+    ) -> Result<(), Interrupt> {
+        use fineprint_dsl::effect::{Instruction, MemoryStore};
+        use fineprint_dsl::expr::{ReferenceAST, ValueExpressionAST, Zone};
+        // CR 701.22d, 701.25d: the closing reorder completes the macro,
+        // including when every examined card has already moved. Detect only
+        // after all ordering choices succeed. Ordinary reorders are silent.
+        if let Instruction::PutOnTopOrBottom {
+            objects: ObjectSelectorAST::Filter(filter),
+            player,
+            ..
+        } = i
+            && let Some(fineprint_dsl::expr::PredicateAST::SameAs {
+                reference: ReferenceAST::Remembered { key },
+            }) = filter.predicate.as_deref()
+        {
+            use fineprint_dsl::ability::EventKind;
+            let kind = match key.as_str() {
+                "action.scry.looked" => EventKind::Scry,
+                "action.surveil.looked" => EventKind::Surveil,
+                _ => return effects::execute_zone_instruction(self, choices, ctx, i),
+            };
+            let viewers = interp::resolve_players(self, ctx, player)
+                .map_err(|e| failure(e.to_string()))?
+                .items;
+            effects::execute_zone_instruction(self, choices, ctx, i)?;
+            let events = viewers
+                .into_iter()
+                .map(|p| crate::triggers::TriggerEvent::new(vec![kind]).with_player(p))
+                .collect::<Vec<_>>();
+            return self.detect_events(&events);
+        }
+        let (key, old, to) = match i {
+            Instruction::Move {
+                objects: ObjectSelectorAST::Ref(ReferenceAST::Remembered { key }),
+                to_zone: Zone::Exile,
+                ..
+            } if key == "action.airbend.exiled" => {
+                let objs = ctx
+                    .linked
+                    .get(key)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| match r {
+                        interp::Referent::Object(o) => Some(*o),
+                        _ => None,
+                    })
+                    .collect();
+                (key.as_str(), objs, ZoneKind::Exile)
+            }
+            Instruction::Discard {
+                count: ValueExpressionAST::Memory(k),
+                ..
+            } if k == "action.recruit.count" => (
+                "action.recruit.discarded",
+                self.zones.contents(ZoneId::Hand(ctx.controller)),
+                ZoneKind::Graveyard,
+            ),
+            _ => return effects::execute_zone_instruction(self, choices, ctx, i),
+        };
+        let cards: Vec<_> = old
+            .into_iter()
+            .filter_map(|id| self.zones.object(id).map(|o| (id, o.card)))
+            .collect();
+        effects::execute_zone_instruction(self, choices, ctx, i)?;
+        let mut moved: Vec<_> = cards
+            .into_iter()
+            .filter_map(|(old, card)| {
+                self.zones.object_of_card(card).filter(|&new| {
+                    old != new && self.zones.object(new).is_some_and(|o| o.zone.kind() == to)
+                })
+            })
+            .collect();
+        moved.sort_unstable();
+        moved.dedup();
+        effects::FlowHost::remember(
+            self,
+            ctx.source,
+            key,
+            MemoryStore::Memory,
+            effects::Remembered::Objects(moved),
+        )
+        .map_err(Interrupt::Error)
+    }
+}

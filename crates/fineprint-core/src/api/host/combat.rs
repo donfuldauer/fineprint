@@ -1,0 +1,2202 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Turn-based combat actions through the API (REQ-API-001, REQ-API-002, REQ-TURN-002).
+//! The choice session replays from the turn boundary. Declarations use the same transactions
+//! as casting so a suspended cost payment cannot publish a partially declared attack.
+
+use std::collections::BTreeSet;
+
+use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
+use fineprint_dsl::ability::{EventKind, RuleKind, StaticEffect};
+use fineprint_dsl::card::AbilityAST;
+use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, Zone};
+
+use super::{Board, Domain, World, failure};
+use crate::casting::PayError;
+use crate::choice::{
+    ChoiceContext, ChoiceError, ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceResponse,
+    ChoiceTarget, ChoiceType, Interrupt, PendingChoiceRequest, ValidatorContract, ValidatorRule,
+};
+use crate::combat::{
+    self, AttackCandidate, AttackHost, AttackOutcome, AttackState, Attacked, BlockCandidate,
+    BlockEvents, BlockHost, BlockOutcome, BlockState, CombatDamage, CombatantFacts, DamageHost,
+    DamageStart, DamageState, DamageStep, Declaration,
+};
+use crate::effects::EffectHost;
+use crate::events::{CounterTarget, DamageTarget, EventBatch, GameEvent, Step};
+use crate::interp::{EvalContext, resolve_players, select_objects};
+use crate::keywords::{KeywordFacts, KeywordRegistry};
+use crate::layers::{
+    EffectOrigin, Evaluated, PlayerAffected, PostLayerEnvironment, RuleEffect, RuleEntry, RuleSet,
+    build_rule_set, literal_of,
+};
+use crate::permanent::{AttackState as Attacking, AttackTarget};
+use crate::sba::SbaEnvironment;
+use crate::triggers::{EventField, TriggerEvent};
+use crate::txn::Transactions;
+
+/// Facts which must survive priority windows or are shared by the declaration callbacks.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Combat {
+    active: Option<PlayerId>,
+    defender: Option<PlayerId>,
+    single_defender: Option<PlayerId>,
+    declared: bool,
+    seen_blocked: BTreeSet<ObjectId>,
+    walkers: BTreeSet<ObjectId>,
+    bands: Vec<BTreeSet<ObjectId>>,
+    first: Option<DamageStart>,
+    rules: RuleSet,
+    triggers: Vec<TriggerEvent>,
+    damage: Vec<CombatDamage>,
+}
+
+fn keywords(card: &Evaluated) -> impl Iterator<Item = &fineprint_dsl::ability::KeywordInstanceAST> {
+    card.characteristics
+        .abilities
+        .iter()
+        .filter_map(|a| match a {
+            AbilityAST::Keyword(k) => Some(k),
+            _ => None,
+        })
+}
+
+fn has(card: &Evaluated, keyword: &str) -> bool {
+    keywords(card).any(|k| k.keyword == keyword)
+}
+
+// The built-in macro definitions are immutable. Expansions still belong to
+// the individual ability, and custom registries remain independent.
+pub(super) static ALL_KEYWORDS: std::sync::LazyLock<KeywordRegistry> =
+    std::sync::LazyLock::new(KeywordRegistry::with_all);
+
+fn facts(card: &Evaluated) -> KeywordFacts {
+    let mut facts = KeywordFacts::default();
+    for k in keywords(card) {
+        if let Ok(expansion) = ALL_KEYWORDS.expand(k) {
+            facts.merge(&expansion.facts);
+        }
+    }
+    facts
+}
+
+impl PostLayerEnvironment for World {
+    fn players(&self) -> Vec<PlayerId> {
+        self.game.turn_order().to_vec()
+    }
+
+    fn matches_player(
+        &self,
+        selector: &PlayerSelectorAST,
+        controller: PlayerId,
+        source: Option<ObjectId>,
+        candidate: PlayerId,
+    ) -> bool {
+        let mut ctx = EvalContext::new(controller);
+        ctx.source = source;
+        resolve_players(self, &ctx, selector).is_ok_and(|r| r.items.contains(&candidate))
+    }
+}
+
+impl World {
+    pub(super) fn combat_object(&self, id: ObjectId) -> Option<Evaluated> {
+        if self.permanents.get(id)?.status().phased_out {
+            return None;
+        }
+        Board::of(self).live_value(id)
+    }
+
+    /// Share a layer pass within one immutable inspection. Missing and unlisted
+    /// permanents are left for callers' individual lookups.
+    pub(super) fn evaluated_permanents(
+        &self,
+        ids: &[ObjectId],
+    ) -> std::collections::BTreeMap<ObjectId, Evaluated> {
+        let board = Board::of(self);
+        let mut values = crate::layers::evaluate_live(&board.static_inputs(), ids, None);
+        ids.iter()
+            .filter_map(|&id| {
+                if self.permanents.get(id)?.status().phased_out {
+                    return None;
+                }
+                values.remove(&id).map(|(v, _)| (id, v))
+            })
+            .collect()
+    }
+
+    fn combat_creatures(
+        &self,
+        owner: PlayerId,
+    ) -> impl Iterator<Item = (ObjectId, Evaluated)> + '_ {
+        self.permanents.ids().into_iter().filter_map(move |id| {
+            let card = self.combat_object(id)?;
+            (card
+                .controller
+                .is_some_and(|p| crate::format::thg::members(&self.game, owner).any(|q| p == q))
+                && card.characteristics.card_types.contains("Creature"))
+            .then_some((id, card))
+        })
+    }
+
+    /// Rebuild from the layer-evaluated board at every declaration and priority window.
+    pub(super) fn live_rules(&self) -> Result<RuleSet, Interrupt> {
+        let mut effects = self.live_player_effects()?;
+        for (_, rule) in self.play.hooks.flow.post.rule_effects() {
+            effects
+                .register_rule(EffectId::new(effects.len() as u64), rule.clone())
+                .map_err(|e| failure(format!("resolved rule: {e:?}")))?;
+        }
+        let board = Board::of(self);
+        let layers = self.game.effects();
+        // Share the immutable scan, retaining per-object fallback for unlisted IDs.
+        let ids = self.permanents.ids();
+        let mut evaluated = (!layers.is_empty()).then(|| self.evaluated_permanents(&ids));
+        for id in ids {
+            if self
+                .permanents
+                .get(id)
+                .is_none_or(|p| p.status().phased_out)
+            {
+                continue;
+            }
+            let Some(card) = evaluated
+                .as_mut()
+                .and_then(|m| m.remove(&id))
+                .or_else(|| board.live_value(id))
+            else {
+                continue;
+            };
+            let Some(controller) = card.controller else {
+                continue;
+            };
+            if self
+                .permanents
+                .get(id)
+                .is_some_and(|p| p.designation("Suspected").is_some())
+            {
+                for (kind, key) in [
+                    (RuleKind::Evasion, "attackers"),
+                    (RuleKind::BlockRestriction, "blockers"),
+                ] {
+                    let mut modification = fineprint_dsl::ability::RuleModification::new(kind);
+                    modification
+                        .params
+                        .insert(key.into(), serde_json::json!({"ref":"SELF"}));
+                    if kind == RuleKind::Evasion {
+                        modification.params.insert("minBlockers".into(), 2.into());
+                    }
+                    let effect = RuleEffect {
+                        source: Some(id),
+                        controller,
+                        timestamp: self
+                            .game
+                            .timestamps()
+                            .object_timestamp(id)
+                            .unwrap_or_else(|| Timestamp::new(id.get())),
+                        origin: EffectOrigin::Static { granted_at: None },
+                        players: PlayerAffected::Fixed(
+                            self.game.turn_order().iter().copied().collect(),
+                        ),
+                        modification,
+                    };
+                    effects
+                        .register_rule(EffectId::new(effects.len() as u64), effect)
+                        .map_err(|e| failure(format!("{e:?}")))?;
+                }
+            }
+            for ability in &card.characteristics.abilities {
+                let base = ability.base();
+                if base
+                    .functions_in
+                    .as_ref()
+                    .is_some_and(|zones| !zones.contains(&Zone::Battlefield))
+                {
+                    continue;
+                }
+                if let Some(predicate) = &base.condition {
+                    let mut ctx = EvalContext::new(controller);
+                    ctx.source = Some(id);
+                    let Some(subject) = crate::interp::InterpEnv::object(self, id) else {
+                        continue;
+                    };
+                    if !crate::interp::eval_predicate_object(self, &ctx, predicate, &subject)
+                        .unwrap_or(false)
+                    {
+                        continue;
+                    }
+                }
+                let rules = match ability {
+                    AbilityAST::Keyword(k) => {
+                        let Ok(expansion) = ALL_KEYWORDS.expand(k) else {
+                            continue;
+                        };
+                        expansion.rules().into_iter().cloned().collect::<Vec<_>>()
+                    }
+                    AbilityAST::Static(s) => s
+                        .effects
+                        .iter()
+                        .filter_map(|e| match e {
+                            StaticEffect::Rule(rule) => Some(rule.clone()),
+                            _ => None,
+                        })
+                        .collect(),
+                    _ => continue,
+                };
+                // CR 702.11, 702.16, 702.18: bind the protected object
+                // and expand the current player set into concrete caster ids.
+                let mut bound = Vec::new();
+                for mut m in rules {
+                    if m.kind == RuleKind::TargetingRule {
+                        if !m.params.contains_key("target_player")
+                            && !m.params.contains_key("target_object")
+                        {
+                            m.params.insert("target_object".into(), id.get().into());
+                        }
+                        if let Some(raw) = m.params.get("source_player")
+                            && !raw.is_u64()
+                        {
+                            if let Ok(selector) =
+                                serde_json::from_value::<PlayerSelectorAST>(raw.clone())
+                            {
+                                for &p in self.game.turn_order() {
+                                    if self.matches_player(&selector, controller, Some(id), p) {
+                                        let mut single = m.clone();
+                                        single
+                                            .params
+                                            .insert("source_player".into(), p.get().into());
+                                        bound.push(single);
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                    bound.push(m);
+                }
+                for modification in bound {
+                    let players = if let Some(raw) = modification.params.get("players") {
+                        let Ok(selector) = serde_json::from_value::<PlayerSelectorAST>(raw.clone())
+                        else {
+                            continue;
+                        };
+                        PlayerAffected::Selector(selector)
+                    } else if matches!(
+                        modification.kind,
+                        RuleKind::CastPermission
+                            | RuleKind::PlayPermission
+                            | RuleKind::TimingPermission
+                            | RuleKind::AdditionalLandPlay
+                            | RuleKind::MaxHandSize
+                            | RuleKind::AltCostGrant
+                            | RuleKind::PaymentMethod
+                            | RuleKind::CostReduction
+                    ) {
+                        PlayerAffected::Fixed(BTreeSet::from([controller]))
+                    } else {
+                        PlayerAffected::Fixed(self.game.turn_order().iter().copied().collect())
+                    };
+                    let effect = RuleEffect {
+                        source: Some(id),
+                        controller,
+                        timestamp: self
+                            .game
+                            .timestamps()
+                            .object_timestamp(id)
+                            .unwrap_or_else(|| Timestamp::new(id.get())),
+                        origin: EffectOrigin::Static { granted_at: None },
+                        players,
+                        modification,
+                    };
+                    let key = EffectId::new(effects.len() as u64);
+                    effects
+                        .register_rule(key, effect)
+                        .map_err(|e| failure(format!("live rule: {e:?}")))?;
+                }
+            }
+        }
+        Ok(build_rule_set(&effects, self))
+    }
+
+    pub(super) fn combat_selects(&self, entry: &RuleEntry, key: &str, id: ObjectId) -> bool {
+        if let Some(bound) = entry
+            .modification
+            .params
+            .get(&format!("bound:{key}"))
+            .and_then(serde_json::Value::as_u64)
+        {
+            return bound == id.get();
+        }
+        let Some(raw) = entry.modification.params.get(key) else {
+            return false;
+        };
+        let Ok(selector) = serde_json::from_value::<ObjectSelectorAST>(raw.clone()) else {
+            return false;
+        };
+        let mut context = EvalContext::new(entry.controller);
+        context.source = entry.source;
+        select_objects(self, &context, &selector).is_ok_and(|r| r.items.contains(&id))
+    }
+
+    // CR 702.16e, 615.1: compile prevention only for this batch. Register it
+    // on the replacement bus so other applicable effects still compete.
+    pub(super) fn protection_effects(
+        &self,
+        batch: &EventBatch,
+        registry: &mut crate::replacement::ReplacementRegistry,
+    ) -> Result<Vec<EffectId>, Interrupt> {
+        use crate::replacement::{Action, BusEventKind, EventMatcher, ReplacementEffect};
+        use fineprint_dsl::ability::{EventSubject, ReplacementOp};
+        let mut ids = Vec::new();
+        if !batch
+            .events()
+            .iter()
+            .any(|e| matches!(e.event(), GameEvent::Damage { .. }))
+        {
+            return Ok(ids);
+        }
+        let mut next = u64::MAX;
+        for id in self.permanents.ids() {
+            let Some(card) = self.combat_object(id) else {
+                continue;
+            };
+            let Some(controller) = card.controller else {
+                continue;
+            };
+            let ctx = super::environment::context(controller, id);
+            for keyword in keywords(&card) {
+                let Ok(exp) = ALL_KEYWORDS.expand(keyword) else {
+                    continue;
+                };
+                for r in exp.replacements() {
+                    if r.matcher.event != EventKind::DamageDealt
+                        || !matches!(
+                            r.replace_with.as_slice(),
+                            [ReplacementOp::Prevent { amount: None }]
+                        )
+                    {
+                        continue;
+                    }
+                    let EventSubject::Object(sel) = &r.matcher.affected else {
+                        continue;
+                    };
+                    let Ok(sources) = select_objects(self, &ctx, sel) else {
+                        continue;
+                    };
+                    while registry.get(EffectId::new(next)).is_some() {
+                        next = next.saturating_sub(1);
+                    }
+                    let key = EffectId::new(next);
+                    let mut matcher = EventMatcher::new(BusEventKind::Damage);
+                    matcher.affected_object = Some(id);
+                    registry
+                        .add(
+                            ReplacementEffect::new(key, matcher, Action::Prevent { then: vec![] })
+                                .with_source(id)
+                                .with_description("protection"),
+                        )
+                        .map_err(|e| failure(e.to_string()))?;
+                    registry.damage_sources.insert(
+                        key,
+                        sources
+                            .items
+                            .into_iter()
+                            .filter(|&o| {
+                                self.live_controller(o)
+                                    .is_none_or(|p| self.influence(controller, p))
+                            })
+                            .collect(),
+                    );
+                    ids.push(key);
+                }
+            }
+        }
+        Ok(ids)
+    }
+
+    fn defending_seats(&self) -> Vec<PlayerId> {
+        let order = self.game.turn_order();
+        let active = self.attacking_player();
+        let start = order.iter().position(|&p| p == active).unwrap_or(0);
+        order
+            .iter()
+            .cycle()
+            .skip(start + 1)
+            .take(order.len().saturating_sub(1))
+            .copied()
+            .filter(|&p| {
+                !crate::format::thg::allied(&self.game, active, p)
+                    && self.influence(active, p)
+                    && self
+                        .play
+                        .combat
+                        .single_defender
+                        .is_none_or(|selected| p == selected)
+            })
+            .collect()
+    }
+
+    fn defense(&self, target: AttackTarget) -> Option<PlayerId> {
+        match target {
+            AttackTarget::Player(p) => Some(p),
+            AttackTarget::Permanent(id) => self
+                .sba_env
+                .battle_protector(id)
+                .or_else(|| self.combat_object(id)?.controller),
+        }
+    }
+
+    pub(super) fn combat_defender(&self, attacker: ObjectId) -> Option<PlayerId> {
+        self.permanents.defending_player(attacker)
+    }
+
+    pub(super) fn has_attackers(&self) -> bool {
+        self.play.combat.declared || !DamageHost::attackers(self).is_empty()
+    }
+
+    pub(super) fn needs_first_strike(&self) -> bool {
+        combat::begin_damage(self).two_steps
+    }
+
+    pub(super) fn finish_combat(&mut self) {
+        combat::end_combat(&mut self.permanents);
+        self.play.combat = Combat::default();
+    }
+
+    pub(super) fn combat_step(
+        &mut self,
+        step: Step,
+        active: PlayerId,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        self.play.combat.active = Some(active);
+        match step {
+            Step::BeginningOfCombat if !self.format.players.attack_multiple_players => {
+                // CR 802.2. Without the multiple-defender option, choose one opponent.
+                self.restore_edit(choices.next_request_id().get());
+                if self.has_lost(active) {
+                    return Ok(());
+                }
+                let players = self.defending_seats();
+                if players.len() > 1 {
+                    let request = PendingChoiceRequest {
+                        request_id: choices.next_request_id(),
+                        chooser: active,
+                        choice_type: ChoiceType::ChoosePlayer,
+                        reason: ChoiceReason {
+                            cr: "CR 802.2".into(),
+                            source: None,
+                        },
+                        min: 1,
+                        max: 1,
+                        hidden: false,
+                        reveal_to: vec![],
+                        default_on_timeout: ChoiceResponse::SubmitPlayer { player: players[0] },
+                        options: ChoiceOptions::Validator(ValidatorContract {
+                            min: 1,
+                            max: 1,
+                            rule: ValidatorRule::Payload,
+                        }),
+                        payload: ChoicePayload::ChoosePlayer { players },
+                    };
+                    let answer = choices.ask(request.clone())?;
+                    request.validate(&answer).map_err(failure)?;
+                    if let ChoiceResponse::SubmitPlayer { player } = answer {
+                        self.play.combat.single_defender = Some(player);
+                    }
+                }
+            }
+            Step::DeclareAttackers => self.attack_step(choices)?,
+            Step::DeclareBlockers => {
+                self.play.combat.rules = self.live_rules()?;
+                for seat in self.defending_seats() {
+                    if crate::format::thg::primary(&self.game, seat) != seat {
+                        continue;
+                    }
+                    self.play.combat.defender = Some(seat);
+                    if !BlockHost::attackers(self).is_empty() {
+                        self.block_step(choices)?;
+                    }
+                }
+                self.play.combat.defender = None;
+            }
+            Step::FirstStrikeDamage | Step::CombatDamage => {
+                let (start, phase) = if step == Step::FirstStrikeDamage {
+                    let start = combat::begin_damage(self);
+                    self.play.combat.first = Some(start.clone());
+                    (start, DamageStep::First)
+                } else if let Some(start) = self.play.combat.first.take() {
+                    (start, DamageStep::Second)
+                } else {
+                    (combat::begin_damage(self), DamageStep::Only)
+                };
+                let mut txn = Transactions::new(self.clone());
+                combat::combat_damage_step(&mut txn, choices, &start, phase)?;
+                let damage = std::mem::take(&mut txn.state_mut().play.combat.damage);
+                self.apply_combat_damage(&damage, choices)?;
+            }
+            _ => {}
+        }
+        self.play.combat.rules = RuleSet::default();
+        let events = std::mem::take(&mut self.play.combat.triggers);
+        if !events.is_empty() {
+            self.detect_events(&events)?;
+        }
+        Ok(())
+    }
+
+    fn attack_step(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        self.play.combat.rules = self.live_rules()?;
+        let options = combat::attack_options(self);
+        if options.attackers.is_empty() {
+            return Ok(());
+        }
+        let id = choices.next_request_id();
+        self.restore_edit(id.get());
+        if self.has_lost(self.attacking_player()) {
+            return Ok(());
+        }
+        let options = combat::attack_options(self);
+        let answer = ask_declaration(
+            choices,
+            self.attacking_player(),
+            combat::declare_attackers_payload(&options),
+        )?;
+        let ChoiceResponse::SubmitAttackers { attacks } = answer else {
+            return Err(failure("expected attacks".into()));
+        };
+        let declaration = attacks
+            .into_iter()
+            .map(|(a, t)| {
+                (
+                    a,
+                    match t {
+                        ChoiceTarget::Object(o) => AttackTarget::Permanent(o),
+                        ChoiceTarget::Player(p) => AttackTarget::Player(p),
+                    },
+                )
+            })
+            .collect();
+        let mut txn = Transactions::new(self.clone());
+        if combat::check_declaration(self, &declaration).is_ok() {
+            txn.state_mut().announce_bands(choices, &declaration)?;
+        }
+        match combat::declare_attackers(&mut txn, choices, &declaration)? {
+            AttackOutcome::Declared { .. } => {
+                *self = txn
+                    .into_state()
+                    .map_err(|e| failure(format!("attack: {e:?}")))?;
+                Ok(())
+            }
+            other => Err(ChoiceError::Invalid {
+                request_id: id,
+                explanation: format!("attack: {other:?}"),
+            }
+            .into()),
+        }
+    }
+
+    // CR 702.22c-k. The same "bands with other" quality selector is
+    // applied to the holder and to each other creature in the group.
+    fn banding_right(&self, group: &BTreeSet<ObjectId>, declaration: bool) -> bool {
+        let Ok(rules) = self.live_rules() else {
+            return false;
+        };
+        let mut ordinary = BTreeSet::new();
+        for entry in rules.entries(RuleKind::DamageAssignment) {
+            let params = &entry.modification.params;
+            for &id in group {
+                if !self.combat_selects(entry, "objects", id) {
+                    continue;
+                }
+                match params.get("assignment").and_then(serde_json::Value::as_str) {
+                    Some("BANDING") => {
+                        ordinary.insert(id);
+                    }
+                    Some("BANDS_WITH_OTHER") => {
+                        let Some(q) = params
+                            .get("quality")
+                            .and_then(serde_json::Value::as_str)
+                            .and_then(|v| serde_json::from_str::<ObjectSelectorAST>(v).ok())
+                        else {
+                            continue;
+                        };
+                        let mut ctx = EvalContext::new(entry.controller);
+                        ctx.source = entry.source;
+                        if let Ok(selection) = select_objects(self, &ctx, &q) {
+                            let matches =
+                                group.iter().filter(|o| selection.items.contains(o)).count();
+                            if selection.items.contains(&id)
+                                && if declaration {
+                                    matches == group.len()
+                                } else {
+                                    matches >= 2
+                                }
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        !ordinary.is_empty() && (!declaration || ordinary.len() + 1 >= group.len())
+    }
+
+    // CR 508.1e and 702.22c-f. No card can be selected twice, bounding
+    // the number of optional prompts by the original attack count.
+    fn announce_bands(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        declaration: &Declaration,
+    ) -> Result<(), Interrupt> {
+        let mut remaining: BTreeSet<_> = declaration.keys().copied().collect();
+        while !remaining.is_empty()
+            && self
+                .play
+                .combat
+                .rules
+                .entries(RuleKind::DamageAssignment)
+                .iter()
+                .any(|e| {
+                    matches!(
+                        e.modification
+                            .params
+                            .get("assignment")
+                            .and_then(serde_json::Value::as_str),
+                        Some("BANDING" | "BANDS_WITH_OTHER")
+                    ) && remaining
+                        .iter()
+                        .any(|&id| self.combat_selects(e, "objects", id))
+                })
+        {
+            let candidates: Vec<_> = remaining.iter().copied().collect();
+            let max = candidates.len() as u64;
+            let request_id = choices.next_request_id();
+            let answer = choices.ask(PendingChoiceRequest {
+                request_id,
+                chooser: self.attacking_player(),
+                choice_type: ChoiceType::SelectObjectsFromZone,
+                reason: ChoiceReason {
+                    cr: "CR 508.1e".into(),
+                    source: None,
+                },
+                min: 0,
+                max,
+                hidden: false,
+                reveal_to: vec![],
+                default_on_timeout: ChoiceResponse::SubmitObjectSelection { objects: vec![] },
+                options: ChoiceOptions::Validator(ValidatorContract {
+                    min: 0,
+                    max,
+                    rule: ValidatorRule::Subset {
+                        candidates: candidates.clone(),
+                    },
+                }),
+                payload: ChoicePayload::SelectObjectsFromZone { candidates },
+            })?;
+            let ChoiceResponse::SubmitObjectSelection { objects } = answer else {
+                return Err(failure("expected a band".into()));
+            };
+            let Some(first) = objects.first() else { break };
+            let target = declaration.get(first);
+            let band: BTreeSet<_> = objects.iter().copied().collect();
+            if !band.is_subset(&remaining)
+                || band.len() != objects.len()
+                || band.iter().any(|id| declaration.get(id) != target)
+                || !self.banding_right(&band, true)
+            {
+                return Err(ChoiceError::Invalid {
+                    request_id,
+                    explanation: "illegal attacking band".into(),
+                }
+                .into());
+            }
+            remaining.retain(|id| !band.contains(id));
+            self.play.combat.bands.push(band);
+        }
+        Ok(())
+    }
+
+    fn block_step(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        let options = combat::block_options(self);
+        let id = choices.next_request_id();
+        let blocks = if options.blockers.is_empty() {
+            Vec::new()
+        } else {
+            self.restore_edit(id.get());
+            if self.has_lost(self.defending_player()) {
+                return Ok(());
+            }
+            let options = combat::block_options(self);
+            let answer = ask_declaration(
+                choices,
+                self.defending_player(),
+                combat::declare_blockers_payload(&options),
+            )?;
+            let ChoiceResponse::SubmitBlockers { blocks } = answer else {
+                return Err(failure("expected blocks".into()));
+            };
+            blocks
+        };
+        let declaration = blocks
+            .into_iter()
+            .map(|(b, attackers)| (b, attackers.into_iter().collect()))
+            .collect();
+        let mut txn = Transactions::new(self.clone());
+        match combat::declare_blockers(&mut txn, choices, &declaration)? {
+            BlockOutcome::Declared { unblocked, .. } => {
+                *self = txn
+                    .into_state()
+                    .map_err(|e| failure(format!("block: {e:?}")))?;
+                self.play.combat.triggers.extend(
+                    unblocked
+                        .into_iter()
+                        .map(|id| combat_event(EventKind::AttackerUnblocked, id)),
+                );
+                Ok(())
+            }
+            other => Err(ChoiceError::Invalid {
+                request_id: id,
+                explanation: format!("block: {other:?}"),
+            }
+            .into()),
+        }
+    }
+}
+
+fn ask_declaration(
+    choices: &mut ChoiceContext<'_>,
+    chooser: PlayerId,
+    payload: ChoicePayload,
+) -> Result<ChoiceResponse, Interrupt> {
+    let (choice_type, cr, max, default_on_timeout) = match &payload {
+        ChoicePayload::DeclareAttackers { attackers, .. } => (
+            ChoiceType::DeclareAttackers,
+            "CR 508.1",
+            attackers.len(),
+            ChoiceResponse::SubmitAttackers {
+                attacks: Vec::new(),
+            },
+        ),
+        ChoicePayload::DeclareBlockers { blockers } => (
+            ChoiceType::DeclareBlockers,
+            "CR 509.1",
+            blockers.len(),
+            ChoiceResponse::SubmitBlockers { blocks: Vec::new() },
+        ),
+        _ => return Err(failure("unexpected combat payload".into())),
+    };
+    let max = max as u64;
+    choices.ask(PendingChoiceRequest {
+        request_id: choices.next_request_id(),
+        chooser,
+        choice_type,
+        reason: ChoiceReason {
+            cr: cr.to_owned(),
+            source: None,
+        },
+        min: 0,
+        max,
+        hidden: false,
+        reveal_to: Vec::new(),
+        default_on_timeout,
+        options: ChoiceOptions::Validator(ValidatorContract {
+            min: 0,
+            max,
+            rule: ValidatorRule::Payload,
+        }),
+        payload,
+    })
+}
+
+fn combat_event(kind: EventKind, id: ObjectId) -> TriggerEvent {
+    TriggerEvent::new(vec![kind]).with_object(Some(id), Some(id))
+}
+
+impl Combat {
+    pub(super) fn encode(&self, permanents: &crate::permanent::Permanents, out: &mut Vec<u8>) {
+        use fineprint_base::encode::CanonicalEncode;
+        self.active.encode_canonical(out);
+        self.defender.encode_canonical(out);
+        self.declared.encode_canonical(out);
+        permanents.encode_defenders(out);
+        self.walkers.encode_canonical(out);
+        if !self.bands.is_empty() {
+            out.extend_from_slice(b"BANDS");
+            self.bands.encode_canonical(out);
+        }
+        self.first.is_some().encode_canonical(out);
+        if let Some(start) = &self.first {
+            start.two_steps.encode_canonical(out);
+            start.first_or_double_at_start.encode_canonical(out);
+        }
+    }
+}
+
+impl AttackHost for World {
+    fn rule_set(&self) -> &RuleSet {
+        &self.play.combat.rules
+    }
+
+    fn attacking_player(&self) -> PlayerId {
+        self.play
+            .combat
+            .active
+            .or_else(|| self.game.turn().active_player())
+            .unwrap_or_else(|| PlayerId::new(0))
+    }
+
+    fn candidates(&self) -> Vec<AttackCandidate> {
+        let active = self.attacking_player();
+        let turn = self.play.turns.get(&active).copied().unwrap_or_default();
+        self.combat_creatures(active)
+            .filter_map(|(id, card)| {
+                let p = self.permanents.get(id)?;
+                let key = facts(&card);
+                Some(AttackCandidate {
+                    id,
+                    tapped: p.status().tapped,
+                    is_battle: card.characteristics.card_types.contains("Battle"),
+                    has_haste: has(&card, "HASTE")
+                        || self
+                            .play
+                            .combat
+                            .rules
+                            .applying(RuleKind::HasteAsThough, card.controller.unwrap_or(active))
+                            .any(|e| self.combat_selects(e, "objects", id)),
+                    controlled_since_turn_began: p.controlled_continuously_since_start_of(turn),
+                    has_defender: key.defender,
+                    has_vigilance: key.vigilance,
+                })
+            })
+            .collect()
+    }
+
+    fn defending_players(&self) -> BTreeSet<PlayerId> {
+        self.defending_seats().into_iter().collect()
+    }
+
+    fn planeswalkers(&self) -> Vec<(ObjectId, PlayerId)> {
+        self.permanents
+            .ids()
+            .into_iter()
+            .filter_map(|id| {
+                let card = self.combat_object(id)?;
+                card.characteristics
+                    .card_types
+                    .contains("Planeswalker")
+                    .then_some((id, card.controller?))
+            })
+            .collect()
+    }
+
+    fn battles(&self) -> Vec<(ObjectId, PlayerId)> {
+        self.permanents
+            .ids()
+            .into_iter()
+            .filter_map(|id| {
+                let protector = self.sba_env.battle_protector(id)?;
+                self.combat_object(id)?
+                    .characteristics
+                    .card_types
+                    .contains("Battle")
+                    .then_some((id, protector))
+            })
+            .collect()
+    }
+
+    fn goaded_by(&self, creature: ObjectId) -> BTreeSet<PlayerId> {
+        use crate::state::DesignationValue;
+        let Some(p) = self.permanents.get(creature) else {
+            return BTreeSet::new();
+        };
+        self.game
+            .turn_order()
+            .iter()
+            .copied()
+            .filter(|player| {
+                p.designation(&format!("goadedBy:{}", player.get()))
+                    .is_some()
+                    || match p.designation("goadedBy") {
+                        Some(DesignationValue::Text(name)) => {
+                            name == &format!("p{}", player.get())
+                                || name == &format!("PLAYER_{}", player.get())
+                        }
+                        Some(DesignationValue::Int(i)) => {
+                            u64::try_from(*i).ok() == Some(player.get())
+                        }
+                        _ => false,
+                    }
+            })
+            .collect()
+    }
+
+    fn attacker_matches(&self, entry: &RuleEntry, creature: ObjectId) -> bool {
+        self.combat_selects(entry, "attackers", creature)
+    }
+
+    fn target_matches(&self, entry: &RuleEntry, _creature: ObjectId, target: AttackTarget) -> bool {
+        match target {
+            AttackTarget::Permanent(id) => self.combat_selects(entry, "attackTarget", id),
+            AttackTarget::Player(p) => entry
+                .modification
+                .params
+                .get("attackTarget")
+                .and_then(|v| serde_json::from_value::<PlayerSelectorAST>(v.clone()).ok())
+                .is_some_and(|s| self.matches_player(&s, entry.controller, entry.source, p)),
+        }
+    }
+}
+
+impl AttackState for World {
+    fn tap_creature(&mut self, id: ObjectId) -> Result<(), PayError> {
+        self.execute_one(GameEvent::Tap { object: id })
+            .map_err(|e| PayError::Illegal(format!("tap: {e:?}")))
+    }
+
+    fn set_attacking(&mut self, id: ObjectId, target: AttackTarget) {
+        if let AttackTarget::Permanent(o) = target
+            && let Some(player) = self.defense(target)
+        {
+            if self.permanents.attack_permanent(id, o, player).is_ok()
+                && self.sba_env.battle_protector(o).is_none()
+            {
+                self.play.combat.walkers.insert(id);
+            }
+        } else {
+            let _ = self
+                .permanents
+                .set_attack(id, Attacking::Attacking(Some(target)));
+        }
+    }
+
+    fn queue_attack_triggers(&mut self, declaration: &Declaration) {
+        self.play.combat.declared |= !declaration.is_empty();
+        for (&id, &target) in declaration {
+            self.publish(Domain::AttackDeclared {
+                attacker: id,
+                target: match target {
+                    AttackTarget::Permanent(o) => crate::view::Holder::Object(o),
+                    AttackTarget::Player(p) => crate::view::Holder::Player(p),
+                },
+            });
+            let mut event = combat_event(EventKind::Attacks, id);
+            if declaration.len() == 1 {
+                event.kinds.push(EventKind::AttacksAlone);
+            }
+            if let Some(player) = self.defense(target) {
+                event = event.with_field("defendingPlayer", EventField::Player(player));
+            }
+            let field = match target {
+                AttackTarget::Permanent(o) => EventField::Object(o),
+                AttackTarget::Player(p) => EventField::Player(p),
+            };
+            self.play
+                .combat
+                .triggers
+                .push(event.with_field("attackTarget", field));
+        }
+    }
+}
+
+impl BlockHost for World {
+    fn rule_set(&self) -> &RuleSet {
+        &self.play.combat.rules
+    }
+    fn defending_player(&self) -> PlayerId {
+        self.play
+            .combat
+            .defender
+            .unwrap_or_else(|| PlayerId::new(0))
+    }
+    fn candidates(&self) -> Vec<BlockCandidate> {
+        self.combat_creatures(self.defending_player())
+            .filter_map(|(id, card)| {
+                Some(BlockCandidate {
+                    id,
+                    tapped: self.permanents.get(id)?.status().tapped,
+                    is_battle: card.characteristics.card_types.contains("Battle"),
+                })
+            })
+            .collect()
+    }
+    fn attackers(&self) -> Vec<ObjectId> {
+        DamageHost::attackers(self)
+            .into_iter()
+            .filter(|id| {
+                self.combat_defender(*id).is_some_and(|p| {
+                    crate::format::thg::primary(&self.game, p) == self.defending_player()
+                })
+            })
+            .collect()
+    }
+    fn blocker_matches(&self, entry: &RuleEntry, blocker: ObjectId) -> bool {
+        self.combat_selects(entry, "blockers", blocker)
+    }
+    fn attacker_matches(&self, entry: &RuleEntry, attacker: ObjectId) -> bool {
+        self.combat_selects(entry, "attackers", attacker)
+    }
+    fn pair_matches(&self, entry: &RuleEntry, blocker: ObjectId, _attacker: ObjectId) -> bool {
+        self.combat_selects(entry, "blockedOnlyBy", blocker)
+    }
+}
+
+impl BlockState for World {
+    fn attacking_band(&self, attacker: ObjectId) -> BTreeSet<ObjectId> {
+        self.play
+            .combat
+            .bands
+            .iter()
+            .find(|band| band.contains(&attacker))
+            .map_or_else(
+                || BTreeSet::from([attacker]),
+                |band| {
+                    let live = DamageHost::attackers(self);
+                    band.iter()
+                        .copied()
+                        .filter(|id| live.contains(id))
+                        .collect()
+                },
+            )
+    }
+    fn set_blocking(&mut self, blocker: ObjectId, attackers: &BTreeSet<ObjectId>) {
+        let ids: Vec<_> = attackers
+            .iter()
+            .copied()
+            .filter(|&id| self.permanents.get(id).is_some())
+            .collect();
+        let _ = self.permanents.set_blocking(blocker, &ids);
+    }
+    fn set_blocked(&mut self, attacker: ObjectId, blocked: bool) {
+        // CR 702.22i applies even when an effect marks a creature blocked
+        // without declaring any blocking creature (outside the declaration).
+        if blocked {
+            for member in self.attacking_band(attacker) {
+                let _ = self.permanents.set_blocked(member, true);
+            }
+        } else {
+            let _ = self.permanents.set_blocked(attacker, false);
+        }
+    }
+    fn queue_block_triggers(&mut self, events: &BlockEvents) {
+        for &id in &events.blocks {
+            let mut event = combat_event(EventKind::Blocks, id);
+            if let Some((_, attacker)) = events.blocks_creature.iter().find(|(b, _)| *b == id) {
+                event = event.with_field("attacker", EventField::Object(*attacker));
+            }
+            self.play.combat.triggers.push(event);
+        }
+        // Each pair has its own "by" binding. The detector groups ONE_OR_MORE
+        // registrations across the simultaneous declaration, including multiple blockers.
+        let previous = self.play.combat.seen_blocked.clone();
+        for &(attacker, blocker) in &events.blocked_by {
+            self.play.combat.seen_blocked.insert(attacker);
+            self.publish(Domain::BlockDeclared { attacker, blocker });
+            self.play.combat.triggers.push(
+                combat_event(EventKind::BecomesBlocked, attacker)
+                    .with_field(
+                        "alreadyBlocked",
+                        EventField::Value(fineprint_dsl::ability::FilterValue::Bool(
+                            previous.contains(&attacker),
+                        )),
+                    )
+                    .with_field("by", EventField::Object(blocker)),
+            );
+        }
+    }
+}
+
+impl DamageHost for World {
+    fn active_player(&self) -> PlayerId {
+        self.attacking_player()
+    }
+    fn defending_players(&self) -> Vec<PlayerId> {
+        self.defending_seats()
+    }
+    fn attackers(&self) -> Vec<ObjectId> {
+        self.permanents
+            .ids()
+            .into_iter()
+            .filter(|&id| {
+                self.permanents
+                    .get(id)
+                    .is_some_and(|p| matches!(p.combat().attack, Attacking::Attacking(_)))
+            })
+            .collect()
+    }
+    fn blockers(&self) -> Vec<ObjectId> {
+        self.permanents
+            .ids()
+            .into_iter()
+            .filter(|&id| {
+                self.permanents
+                    .get(id)
+                    .is_some_and(|p| !p.combat().blocking.is_empty())
+            })
+            .collect()
+    }
+    fn facts(&self, creature: ObjectId) -> Option<CombatantFacts> {
+        let card = self.combat_object(creature)?;
+        if !card.characteristics.card_types.contains("Creature") {
+            return None;
+        }
+        let key = facts(&card);
+        Some(CombatantFacts {
+            controller: card.controller?,
+            power: card
+                .characteristics
+                .power
+                .as_ref()
+                .and_then(literal_of)
+                .unwrap_or(0),
+            toughness: card
+                .characteristics
+                .toughness
+                .as_ref()
+                .and_then(literal_of)
+                .unwrap_or(0),
+            marked_damage: u64::try_from(self.events.markers().damage(creature)).unwrap_or(0),
+            first_strike: key.first_strike,
+            double_strike: key.double_strike,
+            deathtouch: key.deathtouch,
+            trample: key.trample,
+        })
+    }
+    fn attacked(&self, attacker: ObjectId) -> Attacked {
+        match self.permanents.get(attacker).map(|p| p.combat().attack) {
+            Some(Attacking::Attacking(Some(AttackTarget::Player(player)))) => {
+                // CR 800.4e. The attacker remains attacking but assigns no player damage.
+                if self.has_lost(player) {
+                    Attacked::Nothing
+                } else {
+                    Attacked::Player(player)
+                }
+            }
+            Some(Attacking::Attacking(Some(AttackTarget::Permanent(id)))) => {
+                if self.play.combat.walkers.contains(&attacker) {
+                    let Some(controller) = self.combat_object(id).and_then(|e| e.controller) else {
+                        return Attacked::Nothing;
+                    };
+                    Attacked::Planeswalker {
+                        id,
+                        loyalty: u64::try_from(self.events.markers().counter(id, "loyalty"))
+                            .unwrap_or(0),
+                        controller,
+                    }
+                } else {
+                    Attacked::Battle { id }
+                }
+            }
+            Some(Attacking::Attacking(None)) if self.play.combat.walkers.contains(&attacker) => {
+                self.combat_defender(attacker)
+                    .filter(|&p| !self.has_lost(p))
+                    .map_or(Attacked::Nothing, |defending_player| {
+                        Attacked::RemovedPlaneswalker { defending_player }
+                    })
+            }
+            _ => Attacked::Nothing,
+        }
+    }
+    fn is_blocked(&self, attacker: ObjectId) -> bool {
+        self.permanents
+            .get(attacker)
+            .is_some_and(|p| p.combat().blocked)
+    }
+    fn blockers_of(&self, attacker: ObjectId) -> BTreeSet<ObjectId> {
+        self.blockers()
+            .into_iter()
+            .filter(|&b| self.blocking(b).contains(&attacker))
+            .collect()
+    }
+    fn blocking(&self, blocker: ObjectId) -> BTreeSet<ObjectId> {
+        self.permanents
+            .get(blocker)
+            .map(|p| p.combat().blocking.clone())
+            .unwrap_or_default()
+    }
+    fn banding_chooser(&self, attacker: ObjectId) -> Option<PlayerId> {
+        let blockers = self.blockers_of(attacker);
+        if blockers.is_empty() || !self.banding_right(&blockers, false) {
+            return None;
+        }
+        self.combat_defender(attacker)
+    }
+    fn blocks_banding(&self, blocker: ObjectId) -> bool {
+        let attackers = self.blocking(blocker);
+        !attackers.is_empty() && self.banding_right(&attackers, false)
+    }
+}
+
+impl DamageState for World {
+    fn deal_combat_damage(&mut self, damage: &[CombatDamage]) {
+        // The callback has no choice context. Flush the simultaneous batch immediately after
+        // the solver returns so replacement choices suspend the enclosing turn normally.
+        self.play.combat.damage.extend_from_slice(damage);
+    }
+}
+
+impl World {
+    fn apply_combat_damage(
+        &mut self,
+        damage: &[CombatDamage],
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        if damage.is_empty() {
+            return Ok(());
+        }
+        let events = damage
+            .iter()
+            .filter(|d| !matches!(d.target,DamageTarget::Player(p) if self.has_lost(p)))
+            .map(|d| {
+                Ok(GameEvent::Damage {
+                    source: Some(d.source),
+                    source_controller: self.combat_object(d.source).and_then(|c| c.controller),
+                    target: d.target,
+                    amount: i64::try_from(d.amount)
+                        .map_err(|_| failure("combat damage overflow".into()))?,
+                    combat: true,
+                })
+            })
+            .collect::<Result<Vec<_>, Interrupt>>()?;
+        self.emit(choices, EventBatch::from_events(events))?;
+        Ok(())
+    }
+
+    /// CR 120.3c, 120.3f and 120.3h. Resolve the results of the damage actually dealt
+    /// (after prevention and redirection), once for the whole newly executed batch.
+    /// The shared event executor clamps counter removal to the number held (CR 609.3).
+    pub(super) fn apply_damaged_counters(&mut self, before: &World) -> Result<(), Interrupt> {
+        let mut results = Vec::new();
+        for event in self
+            .events
+            .log()
+            .batches()
+            .iter()
+            .skip(before.events.log().len())
+            .flat_map(|b| &b.events)
+        {
+            let GameEvent::Damage {
+                source,
+                source_controller,
+                target,
+                amount,
+                combat,
+            } = *event.instance.event()
+            else {
+                continue;
+            };
+            if combat
+                && amount > 0
+                && let (Some(id), DamageTarget::Player(p)) = (source, target)
+                && before.is_commander(id)
+            {
+                for card in before.parts(id) {
+                    if before.play.command.leaders.contains_key(&card) {
+                        let dealt = self
+                            .play
+                            .command
+                            .damage
+                            .entry(p)
+                            .or_default()
+                            .entry(card)
+                            .or_default();
+                        *dealt = dealt.saturating_add(amount);
+                    }
+                }
+            }
+            let key = source
+                .and_then(|id| {
+                    before
+                        .combat_object(id)
+                        .map(|c| facts(&c))
+                        .or_else(|| {
+                            before
+                                .lki
+                                .get(id)
+                                .map(|r| crate::events::damage_keywords(r.characteristics()))
+                        })
+                        .or_else(|| {
+                            before.face(id).map(|f| {
+                                let mut key = KeywordFacts::default();
+                                for a in &f.abilities {
+                                    if let AbilityAST::Keyword(k) = a
+                                        && let Ok(e) = ALL_KEYWORDS.expand(k)
+                                    {
+                                        key.merge(&e.facts);
+                                    }
+                                }
+                                key
+                            })
+                        })
+                })
+                .unwrap_or_default();
+            if let DamageTarget::Object(target) = target
+                && let Some(card) = before.combat_object(target)
+                && self.permanents.get(target).is_some()
+            {
+                let types = &card.characteristics.card_types;
+                if key.deathtouch && types.contains("Creature") {
+                    self.sba_env.deathtouch.insert(target);
+                }
+                for (ty, kind) in [("Planeswalker", "loyalty"), ("Battle", "defense")] {
+                    if types.contains(ty) {
+                        results.push(GameEvent::RemoveCounters {
+                            target: CounterTarget::Object(target),
+                            kind: kind.to_owned(),
+                            amount,
+                        });
+                    }
+                }
+            }
+            if key.lifelink
+                && let Some(player) = source_controller
+            {
+                results.push(GameEvent::LifeChange {
+                    player,
+                    delta: amount,
+                });
+            }
+        }
+        if !results.is_empty() {
+            // Leave the event cursor untouched. The caller observes both the original
+            // damage and these results using its pre-damage snapshot.
+            let batch = EventBatch::from_events(results);
+            self.with_context(|ctx| ctx.execute_batch(&batch))
+                .map_err(|e| failure(format!("damage result: {e}")))?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::host::host_tests::world;
+    use crate::api::test_support::{P1, P2, defs};
+    use crate::choice::{ChoiceSession, Status};
+    use crate::layers::keyword_counter_ability;
+    use crate::zones::{MoveRequest, ZoneKind};
+    use std::sync::Arc;
+
+    fn board(attacker_keywords: &[&str], blocker_keywords: &[&str]) -> (World, ObjectId, ObjectId) {
+        let (mut w, a) = world(0, 0);
+        w.game.set_active_player(Some(P1)).expect("active");
+        w.game.set_turn_number(2);
+        w.play.turns.insert(P1, 2);
+        w.permanents.set_tapped(a, false).expect("untap");
+        let card = w.game.issue_card_id().expect("card");
+        let b = w
+            .zones
+            .create_object(
+                &mut w.ids,
+                card,
+                P2,
+                MoveRequest::new(ZoneKind::Battlefield),
+            )
+            .expect("blocker");
+        w.permanents.enter(b, P2, 2).expect("enters");
+        let original = w.zones.object(a).expect("attacker").card;
+        let map = Arc::make_mut(&mut w.defs);
+        map.insert(card, defs().remove(0));
+        for (id, ks) in [(original, attacker_keywords), (card, blocker_keywords)] {
+            let def = map.get_mut(&id).expect("fixture");
+            def.faces[0]
+                .abilities
+                .extend(ks.iter().map(|s| keyword_counter_ability(s)));
+        }
+        (w, a, b)
+    }
+
+    /// REQ-LAYER-001, REQ-LAYER-002, REQ-LAYER-005: compare competing
+    /// live applications with the opaque adapter's whole-universe order.
+    #[test]
+    fn req_layer_005_competing_live_selectors_match_full_order() {
+        use crate::layers::{
+            Affected, ContinuousEffect, LayerModification, evaluate_live, evaluate_with_order,
+        };
+        use crate::permanent::AttachTarget;
+        use crate::state::{GameEnvironment, GeneratingAbility};
+        use fineprint_dsl::ability::Layer;
+        use fineprint_dsl::expr::{ReferenceAST, SelectorFilter};
+        let (mut w, a, b) = board(&[], &[]);
+        let add = |w: &mut World, kind| {
+            let card = w.game.issue_card_id().unwrap();
+            Arc::make_mut(&mut w.defs).insert(card, defs().remove(0));
+            let id = w
+                .zones
+                .create_object(&mut w.ids, card, P1, MoveRequest::new(kind))
+                .unwrap();
+            if kind == ZoneKind::Battlefield {
+                w.permanents.enter(id, P1, 1).unwrap();
+            }
+            id
+        };
+        let source = add(&mut w, ZoneKind::Battlefield);
+        let other = add(&mut w, ZoneKind::Battlefield);
+        let grave = add(&mut w, ZoneKind::Graveyard);
+        let hidden = add(&mut w, ZoneKind::Hand);
+        let grant = keyword_counter_ability("flying");
+        for id in [source, other] {
+            let card = w.zones.object(id).unwrap().card;
+            Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0]
+                .abilities
+                .push(grant.clone());
+            w.permanents.attach(id, AttachTarget::Permanent(a)).unwrap();
+        }
+        let register = |w: &mut World, id, affected| {
+            let timestamp = w.game.stamp_resolved_effect().unwrap();
+            w.game
+                .register_effect(
+                    ContinuousEffect {
+                        source: Some(id),
+                        controller: P1,
+                        origin: EffectOrigin::Static { granted_at: None },
+                        timestamp,
+                        layer: Layer::L7c,
+                        is_cda: false,
+                        affected,
+                        modification: LayerModification::ModifyPt {
+                            power: 1,
+                            toughness: 2,
+                        },
+                    },
+                    Some(GeneratingAbility {
+                        source: id,
+                        ability: grant.clone(),
+                    }),
+                )
+                .unwrap()
+        };
+        let check = |w: &World, ids: &[ObjectId]| {
+            let adapter = Board::of(w);
+            let full = GameEnvironment::new(&w.game, &adapter);
+            let scoped = evaluate_live(&adapter.static_inputs(), ids, None);
+            assert!(!scoped.contains_key(&hidden));
+            for &id in ids {
+                let (value, order) = evaluate_with_order(w.game.effects(), &full, id).unwrap();
+                assert_eq!(scoped[&id].0, value);
+                assert_eq!(scoped[&id].1, order.steps);
+                assert_eq!(adapter.live_value(id).unwrap(), value);
+            }
+            scoped
+        };
+        for (id, r) in [
+            (source, ReferenceAST::Enchanted),
+            (other, ReferenceAST::Equipped),
+        ] {
+            register(&mut w, id, Affected::Selector(ObjectSelectorAST::Ref(r)));
+        }
+        assert_eq!(check(&w, &[a]).len(), 3);
+        w.permanents
+            .attach(other, AttachTarget::Permanent(b))
+            .unwrap();
+        assert!(check(&w, &[a]).contains_key(&b));
+        register(&mut w, source, Affected::Objects(BTreeSet::from([b])));
+        w.permanents.detach(other).unwrap();
+        check(&w, &[a, b]);
+        for zone in [Zone::Battlefield, Zone::Graveyard] {
+            register(
+                &mut w,
+                source,
+                Affected::Selector(ObjectSelectorAST::Filter(SelectorFilter {
+                    zones: Some(vec![zone]),
+                    count: None,
+                    ordering: None,
+                    predicate: None,
+                })),
+            );
+        }
+        assert!(check(&w, &[a]).contains_key(&grave));
+        let timestamp = w.game.stamp_resolved_effect().unwrap();
+        w.game
+            .register_effect(
+                ContinuousEffect {
+                    source: None,
+                    controller: P2,
+                    origin: EffectOrigin::Resolved,
+                    timestamp,
+                    layer: Layer::L6,
+                    is_cda: false,
+                    affected: Affected::Objects(BTreeSet::from([source])),
+                    modification: LayerModification::RemoveAllAbilities,
+                },
+                None,
+            )
+            .unwrap();
+        check(&w, &[a, b, grave]);
+    }
+
+    fn run(w: &mut World, c: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        w.combat_step(Step::DeclareAttackers, P1, c)?;
+        if w.has_attackers() {
+            w.combat_step(Step::DeclareBlockers, P1, c)?;
+            if w.needs_first_strike() {
+                w.combat_step(Step::FirstStrikeDamage, P1, c)?;
+            }
+            w.combat_step(Step::CombatDamage, P1, c)?;
+        }
+        Ok(())
+    }
+
+    fn attack(id: ObjectId) -> ChoiceResponse {
+        ChoiceResponse::SubmitAttackers {
+            attacks: vec![(id, ChoiceTarget::Player(P2))],
+        }
+    }
+
+    #[test]
+    fn req_turn_002_dsl_014_band_is_blocked_together() {
+        let (mut w, a, b) = board(&["BANDING"], &[]);
+        let card = w.game.issue_card_id().expect("card");
+        Arc::make_mut(&mut w.defs).insert(card, defs().remove(0));
+        let c = w
+            .zones
+            .create_object(
+                &mut w.ids,
+                card,
+                P1,
+                MoveRequest::new(ZoneKind::Battlefield),
+            )
+            .expect("create");
+        w.permanents.enter(c, P1, 1).expect("enter");
+        let mut s = ChoiceSession::start(w, run).expect("start");
+        s.submit(
+            s.pending().expect("attack").request_id,
+            ChoiceResponse::SubmitAttackers {
+                attacks: vec![(a, ChoiceTarget::Player(P2)), (c, ChoiceTarget::Player(P2))],
+            },
+        )
+        .expect("attack");
+        let id = s.pending().expect("band").request_id;
+        assert!(
+            s.submit(
+                id,
+                ChoiceResponse::SubmitObjectSelection { objects: vec![c] }
+            )
+            .is_err()
+        );
+        s.submit(
+            id,
+            ChoiceResponse::SubmitObjectSelection {
+                objects: vec![a, c],
+            },
+        )
+        .expect("band");
+        s.submit(
+            s.pending().expect("block").request_id,
+            ChoiceResponse::SubmitBlockers {
+                blocks: vec![(b, vec![c])],
+            },
+        )
+        .expect("block");
+        let req = s.pending().expect("assign");
+        assert_eq!(req.chooser, P1);
+        s.submit_default(req.request_id).expect("assign damage");
+        let Status::Done { state, .. } = s.status() else {
+            panic!("incomplete")
+        };
+        assert_eq!(state.blocking(b), BTreeSet::from([a, c]));
+        assert!(state.is_blocked(a) && state.is_blocked(c));
+        let mut later = state.clone();
+        later.set_blocked(a, false);
+        later.set_blocked(c, false);
+        later.set_blocked(a, true);
+        assert!(later.is_blocked(c));
+        later
+            .permanents
+            .remove_from_combat(c)
+            .expect("leave combat");
+        later.set_blocked(a, true);
+        assert!(!later.is_blocked(c));
+        assert_eq!(later.attacking_band(a), BTreeSet::from([a]));
+    }
+
+    #[test]
+    fn req_api_001_002_defender_decides_and_damage_is_simultaneous() {
+        let (w, a, b) = board(&[], &[]);
+        let mut session = ChoiceSession::start(w, run).expect("start");
+        let request = session.pending().expect("declare attackers");
+        assert_eq!(request.chooser, P1);
+        assert_eq!(request.choice_type, ChoiceType::DeclareAttackers);
+        let id = request.request_id;
+        assert!(session.submit(id, attack(b)).is_err());
+        session.submit(id, attack(a)).expect("attack");
+        let request = session.pending().expect("declare blockers");
+        assert_eq!(request.chooser, P2);
+        assert_eq!(request.choice_type, ChoiceType::DeclareBlockers);
+        let id = request.request_id;
+        session
+            .submit(
+                id,
+                ChoiceResponse::SubmitBlockers {
+                    blocks: vec![(b, vec![a])],
+                },
+            )
+            .expect("block");
+        let Status::Done { state, .. } = session.status() else {
+            panic!("damage pending")
+        };
+        let events = crate::api::domain::collect(state, 0, state.play.domain.clone(), Vec::new());
+        let attack = events
+            .iter()
+            .position(|e| matches!(e, Domain::AttackDeclared { .. }))
+            .expect("attack");
+        let block = events
+            .iter()
+            .position(|e| matches!(e, Domain::BlockDeclared { .. }))
+            .expect("block");
+        let damage = events
+            .iter()
+            .position(|e| matches!(e, Domain::DamageDealt { combat: true, .. }))
+            .expect("damage");
+        assert!(attack < block && block < damage);
+        assert_eq!(state.events.markers().damage(a), 2);
+        assert_eq!(state.events.markers().damage(b), 2);
+        assert_eq!(state.game.player(P2).expect("P2").life(), 20);
+        assert!(state.permanents.get(a).expect("attacker").status().tapped);
+        assert!(state.is_blocked(a));
+        let mut after = state.clone();
+        after.finish_combat();
+        assert!(after.blockers().is_empty());
+        assert!(!after.has_attackers());
+        assert!(!after.is_blocked(a));
+    }
+
+    #[test]
+    fn req_api_001_002_evasion_vigilance_double_strike_and_lifelink() {
+        let (w, a, _) = board(&["flying", "vigilance", "double strike", "lifelink"], &[]);
+        let session = ChoiceSession::replay(w, run, &[attack(a)]).expect("attack");
+        let Status::Done { state, .. } = session.status() else {
+            panic!("illegal block offered")
+        };
+        assert_eq!(state.game.player(P2).expect("P2").life(), 16);
+        assert_eq!(state.game.player(P1).expect("P1").life(), 24);
+        assert!(!state.permanents.get(a).expect("attacker").status().tapped);
+    }
+
+    #[test]
+    fn req_api_002_reach_and_deathtouch() {
+        let (w, a, b) = board(&["flying", "deathtouch"], &["reach"]);
+        let answers = [
+            attack(a),
+            ChoiceResponse::SubmitBlockers {
+                blocks: vec![(b, vec![a])],
+            },
+        ];
+        let session = ChoiceSession::replay(w, run, &answers).expect("block");
+        let Status::Done { state, .. } = session.status() else {
+            panic!("damage pending")
+        };
+        assert!(state.sba_env.deathtouch.contains(&b));
+        assert!(!state.sba_env.deathtouch.contains(&a));
+    }
+
+    /// REQ-TURN-002, CR 302.6. A creature entering during the previous
+    /// player's turn can attack, one entering this turn must wait.
+    #[test]
+    fn req_turn_002_control_cutoff_uses_current_turn() {
+        use crate::turn::TurnHost;
+        let (mut w, _, b) = board(&[], &[]);
+        w.begin_turn(P2).expect("next turn");
+        let card = w.game.issue_card_id().expect("card");
+        Arc::make_mut(&mut w.defs).insert(card, defs().remove(0));
+        let id = w
+            .zones
+            .create_object(
+                &mut w.ids,
+                card,
+                P2,
+                MoveRequest::new(ZoneKind::Battlefield),
+            )
+            .expect("own turn");
+        w.permanents
+            .enter(id, P2, w.game.turn().turn_number())
+            .expect("new creature");
+        let eligible = combat::attack_options(&w)
+            .attackers
+            .into_iter()
+            .map(|(object, _)| object)
+            .collect::<Vec<_>>();
+        assert_eq!(eligible, vec![b]);
+    }
+
+    #[test]
+    fn req_api_002_default_pass_sickness_defender_and_haste() {
+        for (keys, ready) in [
+            (&[][..], false),
+            (&["haste"][..], true),
+            (&["haste", "defender"][..], false),
+        ] {
+            let (mut w, _, _) = board(keys, &[]);
+            w.play.turns.clear();
+            let mut session = ChoiceSession::start(w, run).expect("start");
+            assert_eq!(session.pending().is_some(), ready);
+            if let Some(request) = session.pending() {
+                session.submit_default(request.request_id).expect("pass");
+            }
+            let Status::Done { state, .. } = session.status() else {
+                panic!("blocking without attacks")
+            };
+            assert!(!state.has_attackers());
+        }
+    }
+
+    #[test]
+    fn req_turn_002_thg_combined_attack_and_block() {
+        use crate::zones::{Zones, ZonesConfig};
+        let (mut w, _) = world(0, 0);
+        let third = w.game.add_player(20).expect("third player");
+        let fourth = w.game.add_player(20).unwrap();
+        crate::format::thg::install(&mut w.game);
+        w.zones = Zones::new(w.game.turn_order(), ZonesConfig::default());
+        w.permanents = crate::permanent::Permanents::new();
+        w.game.set_active_player(Some(P1)).expect("active");
+        w.game.set_turn_number(3);
+        w.play.turns.insert(P1, 3);
+        let mut create = |controller| {
+            let card = w.game.issue_card_id().expect("card");
+            Arc::make_mut(&mut w.defs).insert(card, defs().remove(0));
+            let id = w
+                .zones
+                .create_object(
+                    &mut w.ids,
+                    card,
+                    controller,
+                    MoveRequest::new(ZoneKind::Battlefield),
+                )
+                .expect("permanent");
+            w.permanents.enter(id, controller, 1).expect("enter");
+            id
+        };
+        let a = create(P1);
+
+        let b = create(P2);
+        let blocker = create(fourth);
+        let mut session = ChoiceSession::start(w, run).unwrap();
+        let id = session.pending().unwrap().request_id;
+        session
+            .submit(
+                id,
+                ChoiceResponse::SubmitAttackers {
+                    attacks: vec![
+                        (a, ChoiceTarget::Player(third)),
+                        (b, ChoiceTarget::Player(fourth)),
+                    ],
+                },
+            )
+            .unwrap();
+        let q = session.pending().unwrap();
+        assert_eq!(q.chooser, third);
+        session
+            .submit(
+                q.request_id,
+                ChoiceResponse::SubmitBlockers {
+                    blocks: vec![(blocker, vec![a])],
+                },
+            )
+            .unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("combat incomplete")
+        };
+        assert_eq!(state.events.markers().damage(blocker), 2);
+        assert_eq!(state.game.player(third).unwrap().life(), 18);
+        assert_eq!(state.game.player(fourth).unwrap().life(), 18);
+    }
+    #[test]
+    fn req_api_001_002_each_defender_controls_only_its_own_blocks() {
+        use crate::zones::{Zones, ZonesConfig};
+        let (mut w, _) = world(0, 0);
+        let third = w.game.add_player(20).expect("third player");
+        w.zones = Zones::new(w.game.turn_order(), ZonesConfig::default());
+        w.permanents = crate::permanent::Permanents::new();
+        w.game.set_active_player(Some(P1)).expect("active");
+        w.game.set_turn_number(3);
+        w.play.turns.insert(P1, 3);
+        let mut create = |controller| {
+            let card = w.game.issue_card_id().expect("card");
+            Arc::make_mut(&mut w.defs).insert(card, defs().remove(0));
+            let id = w
+                .zones
+                .create_object(
+                    &mut w.ids,
+                    card,
+                    controller,
+                    MoveRequest::new(ZoneKind::Battlefield),
+                )
+                .expect("permanent");
+            w.permanents.enter(id, controller, 1).expect("enter");
+            id
+        };
+        let a = create(P1);
+        let b = create(P1);
+        let second_blocker = create(P2);
+        let third_blocker = create(third);
+        let mut session = ChoiceSession::start(w, run).expect("start");
+        let id = session.pending().expect("declare").request_id;
+        session
+            .submit(
+                id,
+                ChoiceResponse::SubmitAttackers {
+                    attacks: vec![
+                        (a, ChoiceTarget::Player(third)),
+                        (b, ChoiceTarget::Player(P2)),
+                    ],
+                },
+            )
+            .expect("attack");
+        for (p, defender, attacker) in [(P2, second_blocker, b), (third, third_blocker, a)] {
+            let req = session.pending().expect("block");
+            assert_eq!(req.chooser, p);
+            assert_eq!(
+                req.payload,
+                ChoicePayload::DeclareBlockers {
+                    blockers: vec![(defender, vec![attacker], 1)]
+                }
+            );
+            let id = req.request_id;
+            if p == P2 {
+                session
+                    .submit(
+                        id,
+                        ChoiceResponse::SubmitBlockers {
+                            blocks: vec![(defender, vec![attacker])],
+                        },
+                    )
+                    .expect("block");
+            } else {
+                session.submit_default(id).expect("decline");
+            }
+        }
+        let Status::Done { state, .. } = session.status() else {
+            panic!("damage pending")
+        };
+        assert_eq!(state.game.player(third).expect("third").life(), 18);
+        assert_eq!(state.game.player(P2).expect("second").life(), 20);
+        assert_eq!(state.events.markers().damage(second_blocker), 2);
+        assert_eq!(state.events.markers().damage(third_blocker), 0);
+    }
+
+    #[test]
+    fn req_api_002_walker_or_protected_battle_is_a_target() {
+        for (ty, counter) in [("Planeswalker", "loyalty"), ("Battle", "defense")] {
+            let (mut w, a, target) = board(&[], &[]);
+            let card = w.zones.object(target).expect("target").card;
+            let face = &mut Arc::make_mut(&mut w.defs)
+                .get_mut(&card)
+                .expect("definition")
+                .faces[0];
+            face.card_types = vec![ty.to_owned()];
+            face.subtypes.clear();
+            face.power = None;
+            face.toughness = None;
+            if ty == "Battle" {
+                w.sba_env.set_battle_protector(target, P2);
+            }
+            w.execute_one(GameEvent::AddCounters {
+                target: crate::events::CounterTarget::Object(target),
+                kind: counter.to_owned(),
+                amount: 4,
+            })
+            .expect("initial counters");
+            let answers = [ChoiceResponse::SubmitAttackers {
+                attacks: vec![(a, ChoiceTarget::Object(target))],
+            }];
+            let session = ChoiceSession::replay(
+                w,
+                |w: &mut World, c: &mut ChoiceContext<'_>| {
+                    w.combat_step(Step::DeclareAttackers, P1, c)
+                },
+                &answers,
+            )
+            .expect("target permanent");
+            let Status::Done { state, .. } = session.status() else {
+                panic!("declaration pending")
+            };
+            assert_eq!(state.combat_defender(a), Some(P2));
+            assert_eq!(
+                state.attacked(a),
+                if ty == "Battle" {
+                    Attacked::Battle { id: target }
+                } else {
+                    Attacked::Planeswalker {
+                        id: target,
+                        loyalty: 4,
+                        controller: P2,
+                    }
+                }
+            );
+            let dealt =
+                ChoiceSession::start(state.clone(), |w: &mut World, c: &mut ChoiceContext<'_>| {
+                    w.combat_step(Step::CombatDamage, P1, c)
+                })
+                .expect("deal");
+            let Status::Done { state: after, .. } = dealt.status() else {
+                panic!("unexpected choice")
+            };
+            assert_eq!(after.events.markers().counter(target, counter), 2);
+            assert_eq!(after.events.markers().damage(target), 0);
+            assert_eq!(after.game.player(P2).expect("defender").life(), 20);
+            let mut removed = state.clone();
+            removed
+                .permanents
+                .leave(target)
+                .expect("removed before damage");
+            assert_eq!(removed.combat_defender(a), Some(P2));
+            assert_eq!(
+                removed.attacked(a),
+                if ty == "Battle" {
+                    Attacked::Nothing
+                } else {
+                    Attacked::RemovedPlaneswalker {
+                        defending_player: P2,
+                    }
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn req_api_002_illegal_group_can_be_retried_without_committing_blocks() {
+        let (w, a, b) = board(&["menace"], &[]);
+        let mut session = ChoiceSession::replay(w, run, &[attack(a)]).expect("attack");
+        let id = session.pending().expect("blockers").request_id;
+        assert!(
+            session
+                .submit(
+                    id,
+                    ChoiceResponse::SubmitBlockers {
+                        blocks: vec![(b, vec![a])]
+                    }
+                )
+                .is_err()
+        );
+        session.submit_default(id).expect("retry");
+        let Status::Done { state, .. } = session.status() else {
+            panic!("damage pending")
+        };
+        assert!(!state.is_blocked(a));
+        assert_eq!(state.game.player(P2).expect("P2").life(), 18);
+    }
+
+    /// REQ-LAYER-005, REQ-NFR-003: rebuilding a scan after a control
+    /// change or rollback must also rebuild both seats' legal mana offers.
+    #[test]
+    fn req_layer_005_mana_scan_tracks_control_and_phasing() {
+        use crate::layers::{Affected, ContinuousEffect, LayerModification};
+        use fineprint_dsl::ability::Layer;
+        let (mut w, id, other) = board(&[], &[]);
+        let card = w.zones.object(id).unwrap().card;
+        let face = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+        face.card_types = vec!["Land".into()];
+        face.subtypes = vec!["Forest".into()];
+        let check = |w: &World, controller: Option<PlayerId>| {
+            assert_eq!(w.live_controller(id), controller);
+            for p in [P1, P2] {
+                let ability_id = "intrinsic:Forest".to_string();
+                let offered = w.mana_abilities(p).contains(&(id, ability_id.clone()));
+                assert_eq!(offered, Some(p) == controller);
+                assert_eq!(
+                    crate::actions::priority_actions(w, p).contains(&ChoiceResponse::Activate {
+                        object: id,
+                        ability_id
+                    }),
+                    offered
+                );
+            }
+        };
+        let timestamp = w.game.stamp_resolved_effect().unwrap();
+        w.game
+            .register_effect(
+                ContinuousEffect {
+                    controller: P1,
+                    source: None,
+                    timestamp,
+                    layer: Layer::L7c,
+                    is_cda: false,
+                    origin: EffectOrigin::Resolved,
+                    affected: Affected::Objects(BTreeSet::from([other])),
+                    modification: LayerModification::ModifyPt {
+                        power: 1,
+                        toughness: 1,
+                    },
+                },
+                None,
+            )
+            .unwrap();
+        let saved = w.clone();
+        check(&w, Some(P1));
+        let timestamp = w.game.stamp_resolved_effect().unwrap();
+        let control = w
+            .game
+            .register_effect(
+                ContinuousEffect {
+                    controller: P2,
+                    source: None,
+                    timestamp,
+                    layer: Layer::L2,
+                    is_cda: false,
+                    origin: EffectOrigin::Resolved,
+                    affected: Affected::Objects(BTreeSet::from([id])),
+                    modification: LayerModification::SetController(P2),
+                },
+                None,
+            )
+            .unwrap();
+        check(&w, Some(P2));
+        w.permanents.set_phased_out(id, true).unwrap();
+        check(&w, None);
+        w.permanents.set_phased_out(id, false).unwrap();
+        assert!(w.game.remove_effect(control));
+        check(&w, Some(P1));
+        check(&saved, Some(P1));
+    }
+
+    #[test]
+    fn req_api_002_live_rules_honor_controller_player_selector_zone_and_condition() {
+        use fineprint_dsl::ability::{AbilityBase, RuleModification, StaticAbilityAST};
+        use fineprint_dsl::expr::PredicateAST;
+        let (mut w, a, _) = board(&[], &[]);
+        let card = w.zones.object(a).expect("source").card;
+        let face = &mut Arc::make_mut(&mut w.defs)
+            .get_mut(&card)
+            .expect("definition")
+            .faces[0];
+        for (key, condition, zone, players) in [
+            ("self", PredicateAST::IsCreature, Zone::Battlefield, None),
+            ("wrongZone", PredicateAST::IsCreature, Zone::Graveyard, None),
+            ("inactive", PredicateAST::IsLand, Zone::Battlefield, None),
+            (
+                "all",
+                PredicateAST::IsCreature,
+                Zone::Battlefield,
+                Some(serde_json::json!({"players":"ALL_PLAYERS"})),
+            ),
+            (
+                "invalid",
+                PredicateAST::IsCreature,
+                Zone::Battlefield,
+                Some(serde_json::json!(false)),
+            ),
+        ] {
+            let mut base = AbilityBase::new(key);
+            base.functions_in = Some(vec![zone]);
+            base.condition = Some(condition);
+            let mut rule = RuleModification::new(RuleKind::AdditionalLandPlay);
+            if let Some(value) = players {
+                rule.params.insert("players".into(), value);
+            }
+            face.abilities.push(AbilityAST::Static(StaticAbilityAST {
+                base,
+                effects: vec![StaticEffect::Rule(rule)],
+            }));
+        }
+        let rules = w.live_rules().expect("pass B");
+        assert_eq!(rules.land_plays_allowed(P1), 3);
+        assert_eq!(rules.land_plays_allowed(P2), 2);
+        // REQ-LAYER-005: with a live layer-2 controller change, read the
+        // shared board and rebuild from scratch when the source phases out.
+        let timestamp = w.game.stamp_resolved_effect().unwrap();
+        w.game
+            .register_effect(
+                crate::layers::ContinuousEffect {
+                    source: None,
+                    controller: P2,
+                    timestamp,
+                    layer: fineprint_dsl::ability::Layer::L2,
+                    is_cda: false,
+                    origin: EffectOrigin::Resolved,
+                    affected: crate::layers::Affected::Objects(BTreeSet::from([a])),
+                    modification: crate::layers::LayerModification::SetController(P2),
+                },
+                None,
+            )
+            .unwrap();
+        let rules = w.live_rules().expect("changed controller");
+        assert_eq!(rules.land_plays_allowed(P1), 2);
+        assert_eq!(rules.land_plays_allowed(P2), 3);
+        w.permanents.set_phased_out(a, true).unwrap();
+        let rules = w.live_rules().expect("phase out");
+        assert_eq!(rules.land_plays_allowed(P1), 1);
+        assert_eq!(rules.land_plays_allowed(P2), 1);
+    }
+
+    #[test]
+    fn req_dsl_014_targeting_consumes_live_static_rules() {
+        use crate::casting::{CastKind, CastRequest, targeting_allows};
+        for (kw, own) in [("SHROUD", false), ("HEXPROOF", true)] {
+            let (mut w, a, b) = board(&[], &[kw]);
+            w.play.rules = w.live_rules().expect("rules");
+            let mut req = CastRequest {
+                object: a,
+                caster: P1,
+                kind: CastKind::Ability {
+                    ability_id: "test".into(),
+                },
+            };
+            assert!(!targeting_allows(&w, &req, a, ChoiceTarget::Object(b)));
+            req.caster = P2;
+            assert_eq!(targeting_allows(&w, &req, a, ChoiceTarget::Object(b)), own);
+        }
+    }
+
+    #[test]
+    fn req_dsl_014_protection_prevents_only_matching_damage() {
+        let (mut w, a, b) = board(&[], &[]);
+        let card = w.zones.object(b).expect("target").card;
+        let face = &mut Arc::make_mut(&mut w.defs)
+            .get_mut(&card)
+            .expect("target")
+            .faces[0];
+        face.abilities.push(serde_json::from_value(serde_json::json!({
+          "kind":"KEYWORD","abilityId":"protect","keyword":"PROTECTION","params":{"from":"EVERYTHING"}
+        })).expect("keyword"));
+        assert!(!w.attachment_rules_allow(a, crate::permanent::AttachTarget::Permanent(b)));
+        let session = ChoiceSession::start(
+            w,
+            move |world: &mut World, choices: &mut ChoiceContext<'_>| {
+                world.apply_combat_damage(
+                    &[CombatDamage {
+                        source: a,
+                        target: DamageTarget::Object(b),
+                        amount: 1,
+                    }],
+                    choices,
+                )
+            },
+        )
+        .expect("damage");
+        let Status::Done { state, .. } = session.status() else {
+            panic!("expected mandatory prevention")
+        };
+        assert_eq!(state.events.markers().damage(b), 0);
+    }
+
+    #[test]
+    fn req_dsl_014_turn_002_rampage_groups_all_blockers_once() {
+        let (mut w, a, b) = board(&[], &[]);
+        let card = w.zones.object(a).expect("attacker").card;
+        let face = &mut Arc::make_mut(&mut w.defs)
+            .get_mut(&card)
+            .expect("attacker")
+            .faces[0];
+        face.abilities.push(
+            serde_json::from_value(serde_json::json!({
+              "kind":"KEYWORD","abilityId":"ramp","keyword":"RAMPAGE","params":{"n":1}
+            }))
+            .expect("keyword"),
+        );
+        let pair = |id| {
+            combat_event(EventKind::BecomesBlocked, a).with_field("by", EventField::Object(id))
+        };
+        let c = ObjectId::new(999);
+        w.detect_events(&[pair(b), pair(c)]).expect("detection");
+        assert_eq!(w.play.waiting.len(), 1);
+        assert_eq!(
+            w.play.waiting[0].0.bindings.get("$rampageBlockers"),
+            Some(&EventField::Objects(vec![b, c]))
+        );
+    }
+}
