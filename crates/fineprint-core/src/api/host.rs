@@ -371,7 +371,28 @@ impl Transactional for World {
         self.game.turn().priority_player()
     }
 
-    fn carry_durable(restored: Self, _before: &Self, _after: &Self) -> Self {
+    fn carry_durable(mut restored: Self, before: &Self, after: &Self) -> Self {
+        // CR 734.1. Carry only the committed activation into the restored
+        // world, independent of reversible payments made before it.
+        use crate::casting::PayState;
+        for ((id, name), uses) in &after.play.used_game {
+            if before
+                .play
+                .used_game
+                .get(&(*id, name.clone()))
+                .copied()
+                .unwrap_or_default()
+                < *uses
+                && let Some(perm) = before.permanents.get(*id)
+                && restored
+                    .activate_mana_ability(perm.controller(), *id, name)
+                    .is_err()
+            {
+                restored.play.error = Some(failure(
+                    "durable mana activation could not be restored".into(),
+                ));
+            }
+        }
         restored
     }
 }

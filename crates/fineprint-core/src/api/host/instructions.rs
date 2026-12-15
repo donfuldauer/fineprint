@@ -58,7 +58,7 @@ pub(super) fn supported(i: &Instruction) -> bool {
             | Prevent { .. }
             | Destroy { .. }
             | Sacrifice { .. }
-            | CounterSpell { unless: None, .. }
+            | CounterSpell { .. }
             | PutCounters { .. }
             | RemoveCounters { .. }
             | TapOrUntap { .. }
@@ -74,6 +74,15 @@ impl World {
     ) -> Result<(), Interrupt> {
         use Instruction::*;
         self.play.hooks.current = Some(ctx.clone());
+        if let SearchLibrary { player, .. } = i {
+            let players = interp::resolve_players(self, ctx, player)
+                .map_err(|e| failure(e.to_string()))?
+                .items;
+            for p in players {
+                self.during_search(p, choices)?;
+            }
+            self.play.hooks.current = Some(ctx.clone());
+        }
         match i {
             NativeEffect(ast) => {
                 crate::native::NativeRegistry::builtin().invoke(
@@ -431,11 +440,32 @@ impl EffectHost for World {
     }
     fn pay_unless_cost(
         &mut self,
-        _: &mut ChoiceContext<'_>,
-        _: PlayerId,
-        _: &[CostAST],
-        _: Option<ObjectId>,
+        choices: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        items: &[CostAST],
+        source: Option<ObjectId>,
     ) -> Result<bool, Interrupt> {
-        Err(unsupported("conditional counter payment"))
+        use crate::casting::{CostBasis, determine_total_cost, optional_payment};
+        let Some(source) = source else {
+            return Ok(false);
+        };
+        let mut extra = vec![];
+        for item in items {
+            match item {
+                CostAST::PayMana { mana } => extra.push(
+                    CostBasis::from_mana_cost(Some(mana), None, &[], vec![])
+                        .map_err(|e| failure(format!("payment: {e:?}")))?,
+                ),
+                _ => extra.push(CostBasis::free(vec![item.clone()])),
+            }
+        }
+        let cost = determine_total_cost(
+            &CostBasis::free(vec![]),
+            &extra,
+            &crate::layers::CostStages::default(),
+            &[],
+        )
+        .map_err(|e| failure(format!("payment: {e:?}")))?;
+        optional_payment(self, choices, p, source, &cost)
     }
 }

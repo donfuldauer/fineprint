@@ -199,6 +199,53 @@ impl World {
             }
         }
     }
+
+    // CR 702.21a. Preserve the binding through waiting, placement and resolution.
+    pub(super) fn targeted(
+        &mut self,
+        caster: PlayerId,
+        by: ObjectId,
+        target: ObjectId,
+    ) -> Result<(), Interrupt> {
+        let mut event = TriggerEvent::new(vec![fineprint_dsl::ability::EventKind::BecameTarget])
+            .with_object(Some(target), Some(target));
+        event.fields.insert("by".into(), EventField::Object(by));
+        self.detect_events(&[event])?;
+        let Some(perm) = self.permanents.get(target) else {
+            return Ok(());
+        };
+        let controller = perm.controller();
+        if !crate::casting::CastState::are_opponents(self, caster, controller) {
+            return Ok(());
+        }
+        let Some(f) = self.face(target) else {
+            return Ok(());
+        };
+        let mut pending = vec![];
+        for a in &f.abilities {
+            if let AbilityAST::Keyword(k) = a
+                && k.keyword.eq_ignore_ascii_case("WARD")
+                && let Ok(expanded) = crate::keywords::KeywordRegistry::evergreen().expand(k)
+            {
+                for trigger in expanded.triggered() {
+                    let waiting = WaitingTrigger {
+                        source: target,
+                        controller,
+                        ability_id: trigger.base.ability_id.clone(),
+                        look_back: None,
+                        event_indices: vec![],
+                        bindings: BTreeMap::from([("$wardTarget".into(), EventField::Object(by))]),
+                    };
+                    pending.push((
+                        PendingTrigger::from_waiting(waiting, trigger, TriggerOrigin::Event),
+                        trigger.clone(),
+                    ));
+                }
+            }
+        }
+        self.play.waiting.extend(pending);
+        Ok(())
+    }
     pub(super) fn detect_events(&mut self, events: &[TriggerEvent]) -> Result<(), Interrupt> {
         let snap = self.clone();
         self.observe(&snap, events)

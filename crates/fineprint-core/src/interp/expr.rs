@@ -341,6 +341,14 @@ pub fn eval_value(
             Ok(distinct(*attr, &views))
         }
         ValueExpressionAST::History(q) => eval_history(env, ctx, q),
+        // CR 601.2i. Additional instances of a keyword have separate history entries.
+        ValueExpressionAST::Memory(key) if key.starts_with("costPaid.") => Ok(ctx
+            .source
+            .and_then(|id| env.memory(id))
+            .and_then(|m| m.spell_history())
+            .map_or(0, |h| {
+                crate::keywords::paid_times(h, &key["costPaid.".len()..]) as i64
+            })),
         ValueExpressionAST::Memory(key) => Ok(ctx
             .source
             .and_then(|src| env.memory(src))
