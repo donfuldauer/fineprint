@@ -641,20 +641,6 @@ impl World {
     }
 
     fn can_pay_total(&self, req: &CastRequest, proposal: &Proposal, total: &LockedCost) -> bool {
-        if total.phyrexian_life() > 0 || !total.other().is_empty() {
-            let mut scratch = self.clone();
-            if (total.phyrexian_life() > 0
-                && scratch
-                    .pay_life(req.caster, total.phyrexian_life())
-                    .is_err())
-                || total
-                    .other()
-                    .iter()
-                    .any(|item| pay_cost_node(&mut scratch, req.caster, req.object, item).is_err())
-            {
-                return false;
-            }
-        }
         let ManaPart::Payable(cost) = total.mana() else {
             return false;
         };
@@ -666,40 +652,121 @@ impl World {
             ),
             CastKind::Ability { .. } => SpendPurpose::new(["ability"]),
         };
-        let mut used = std::collections::BTreeSet::new();
-        used.extend(proposal.costs.harmonize);
-        if matches!(req.kind, CastKind::Ability { .. })
-            && self.cost_nodes(req, None).contains(&CostAST::TapSource)
-        {
-            used.insert(req.object);
-        }
-        let pool = self.mana_pool(req.caster);
-        if crate::mana::plan_payment(pool, cost, &purpose).is_some() {
+        let player = req.caster;
+        let pool = self.mana_pool(player);
+        let other = !total.other().is_empty() || total.phyrexian_life() > 0;
+        if !other && crate::mana::plan_payment(pool, cost, &purpose).is_some() {
             return true;
         }
-        let mut sources = self.mana_sources(req.caster);
-        sources.retain(|s| !used.contains(&s.source));
-        let can_pay = |m: &ManaComponent, sources: &[ManaSource]| {
-            !crate::mana::preview_auto_tap(pool, sources, m, &purpose, 1).is_empty()
-        };
-        if can_pay(cost, &sources) {
-            return true;
-        }
-        if !matches!(req.kind, CastKind::Spell { .. }) {
-            return false;
-        }
-        let mut reduced = *cost;
-        for (m, offer) in self.methods_for(req.caster, req.object) {
-            for id in offer.eligible {
-                if !used.contains(&id)
-                    && let Ok(next) = self.substitute(m, id, &reduced)
-                {
-                    used.insert(id);
-                    reduced = next;
-                    sources.retain(|s| s.source != id);
-                    if can_pay(&reduced, &sources) {
-                        return true;
+        let mut sources = self.mana_sources(player);
+        sources.retain(|s| {
+            Some(s.source) != proposal.costs.harmonize
+                && self.activation(s.source, &s.ability_id).is_none_or(|a| {
+                    a.timing != Some(fineprint_dsl::ability::ActivationTiming::Sorcery)
+                })
+        });
+        let spell = matches!(req.kind, CastKind::Spell { .. });
+        let mut substitutions = Vec::new();
+        if spell && !cost.is_zero() {
+            for (method, offer) in self.methods_for(player, req.object) {
+                for id in offer.eligible {
+                    if id != req.object && Some(id) != proposal.costs.harmonize {
+                        substitutions.push((method, id));
                     }
+                }
+            }
+        }
+        // Try non-producers first, then backtrack when a particular convoke
+        // or improvise assignment would consume the only colored source.
+        substitutions.sort_by_key(|(_, id)| sources.iter().any(|s| s.source == *id));
+        substitutions.truncate(crate::mana::MAX_SOURCES);
+        let mut pending = vec![(0, *cost, Vec::<(Method, ObjectId)>::new())];
+        for _ in 0..4096 {
+            let Some((start, remaining, selected)) = pending.pop() else {
+                break;
+            };
+            let available: Vec<_> = sources
+                .iter()
+                .filter(|s| !selected.iter().any(|&(_, id)| id == s.source))
+                .cloned()
+                .collect();
+            let limit = if other { crate::mana::MAX_SOLUTIONS } else { 1 };
+            let plans =
+                crate::mana::preview_auto_tap(pool, &available, &remaining, &purpose, limit);
+            if !other && !plans.is_empty() {
+                return true;
+            }
+            for plan in plans {
+                // Pay mana first on one scratch board. A tapped artifact can
+                // subsequently be sacrificed, but never tapped a second time.
+                let mut scratch = self.clone();
+                let mut request = req.clone();
+                if spell
+                    && total.other().iter().any(|item| {
+                        matches!(
+                            item,
+                            CostAST::Discard { .. }
+                                | CostAST::Reveal { .. }
+                                | CostAST::ExileFromZone { .. }
+                        )
+                    })
+                {
+                    request.object = scratch.put_on_stack(req);
+                }
+                if let Some(id) = proposal.costs.harmonize
+                    && scratch.permanents.set_tapped(id, true).is_err()
+                {
+                    continue;
+                }
+                if plan.activations.iter().any(|a| {
+                    scratch
+                        .activate_mana_ability(player, a.source, &a.ability_id)
+                        .is_err()
+                }) {
+                    continue;
+                }
+                if selected.iter().any(|&(m, id)| {
+                    let action = if m == Method::Delve {
+                        CostAction::Exile {
+                            zone: Zone::Graveyard,
+                        }
+                    } else {
+                        CostAction::Tap
+                    };
+                    scratch
+                        .apply(player, request.object, &action, &[id])
+                        .is_err()
+                }) {
+                    continue;
+                }
+                let Some(payment) =
+                    crate::mana::plan_payment(scratch.mana_pool(player), &remaining, &purpose)
+                else {
+                    continue;
+                };
+                if scratch.pay_life(player, total.phyrexian_life()).is_err() {
+                    continue;
+                }
+                crate::mana::spend(scratch.mana_pool_mut(player), &payment);
+                let (early, late): (Vec<_>, Vec<_>) = total
+                    .other()
+                    .iter()
+                    .partition(|item| !scratch.cost_is_late(player, item));
+                if early
+                    .into_iter()
+                    .chain(late)
+                    .all(|item| scratch.preview_activation_cost(&request, item))
+                {
+                    return true;
+                }
+            }
+            for (i, &(m, id)) in substitutions.iter().enumerate().skip(start).rev() {
+                if !selected.iter().any(|&(_, used)| used == id)
+                    && let Ok(next) = self.substitute(m, id, &remaining)
+                {
+                    let mut next_selected = selected.clone();
+                    next_selected.push((m, id));
+                    pending.push((i + 1, next, next_selected));
                 }
             }
         }

@@ -363,6 +363,15 @@ pub fn announce<S: CastState>(
     ctx: &mut ChoiceContext<'_>,
     request: &CastRequest,
 ) -> Result<AnnounceOutcome, Interrupt> {
+    announce_with_entwine(state, ctx, request, None)
+}
+
+pub(crate) fn announce_with_entwine<S: CastState>(
+    state: &mut S,
+    ctx: &mut ChoiceContext<'_>,
+    request: &CastRequest,
+    entwine: Option<String>,
+) -> Result<AnnounceOutcome, Interrupt> {
     // CR 601.3, 601.3a: the begin check, before step 0 changes anything.
     for entry in action_prohibitions(state.rule_set(), request) {
         if !state.prohibition_could_lapse(entry, request) {
@@ -374,7 +383,7 @@ pub fn announce<S: CastState>(
     // CR 734: step 0, the checkpoint.
     let mut txn = Transactions::new(state.clone());
     let id = txn.checkpoint();
-    let result = run(&mut txn, ctx, request);
+    let result = run(&mut txn, ctx, request, entwine);
     match result {
         Ok(Ok((stack_object, proposal))) => {
             txn.commit(id).map_err(txn_error)?;
@@ -422,6 +431,7 @@ fn run<S: CastState>(
     txn: &mut Transactions<S>,
     ctx: &mut ChoiceContext<'_>,
     req: &CastRequest,
+    entwine: Option<String>,
 ) -> Result<Result<(ObjectId, Proposal), Stop>, Interrupt> {
     // CR 601.2a, 602.2a: step 1, the object goes on the stack; no check happens here.
     let stack_object = txn.state_mut().put_on_stack(req);
@@ -429,7 +439,7 @@ fn run<S: CastState>(
 
     // CR 601.2b, 700.2: step 2, the modes.
     let modes = match state.mode_spec(req) {
-        Some(spec) => match ask_modes(state, ctx, req, stack_object, &spec)? {
+        Some(spec) => match ask_modes(state, ctx, req, stack_object, &spec, entwine)? {
             Some(modes) => modes,
             None => return Ok(Err((CastStep::Choices, StopReason::NoLegalMode))),
         },
@@ -894,6 +904,7 @@ fn ask_modes<S: CastState>(
     req: &CastRequest,
     stack_object: ObjectId,
     spec: &ModeSpec,
+    entwine: Option<String>,
 ) -> Result<Option<Vec<u32>>, Interrupt> {
     // CR 700.2a: an illegal mode can't be chosen; the request lists only the legal ones.
     let available: Vec<u32> = (0..spec.labels.len())
@@ -909,6 +920,23 @@ fn ask_modes<S: CastState>(
     };
     if available.is_empty() || (!spec.repeats_allowed && k < min) || max < min {
         return Ok(None);
+    }
+    // Entwine can select every printed mode or leave the ordinary
+    // choice intact. Never widen a one-mode prompt to permit partial sets.
+    if let Some(label) = entwine
+        && available.len() == spec.labels.len()
+        && k > max
+    {
+        let offer = CostSpec {
+            additional_costs: vec![label],
+            ..CostSpec::default()
+        };
+        if !ask_costs(ctx, req, stack_object, &offer)?
+            .additional
+            .is_empty()
+        {
+            return Ok(Some(available));
+        }
     }
     let pick = |list: &[String]| -> Vec<String> {
         available

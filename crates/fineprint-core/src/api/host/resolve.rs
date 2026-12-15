@@ -826,9 +826,6 @@ impl CastState for World {
         };
         let (mut min, mut max) = (set.min, set.max);
         for rule in self.additional_rules(req) {
-            if rule.params.get("allModes").is_some_and(|v| v == true) {
-                max = set.modes.len() as u32;
-            }
             if let Some(count) = rule.params.get("chooseModes").and_then(|v| v.as_u64())
                 && let Ok(n) = u32::try_from(count)
             {

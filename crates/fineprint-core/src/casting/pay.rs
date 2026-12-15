@@ -1186,9 +1186,19 @@ pub(crate) fn optional_payment<S: PayState>(
             return Ok(false);
         };
         let mut paid = state.clone();
+        if cost.phyrexian_life() > 0 && paid.pay_life(p, cost.phyrexian_life()).is_err() {
+            return Ok(false);
+        }
         spend(paid.mana_pool_mut(p), &plan);
-        for item in cost.other() {
-            if paid.pay_cost_item(p, source, item).is_err() {
+        let (early, late): (Vec<_>, Vec<_>) = cost
+            .other()
+            .iter()
+            .partition(|item| !paid.cost_is_late(p, item));
+        for item in early.into_iter().chain(late) {
+            if paid
+                .pay_cost_item_with_choices(ctx, p, source, item)?
+                .is_err()
+            {
                 return Ok(false);
             }
         }

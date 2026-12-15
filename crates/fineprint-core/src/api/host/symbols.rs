@@ -226,6 +226,17 @@ pub(super) fn ask_mana(
 }
 
 impl World {
+    pub(super) fn entwine_cost(&self, req: &CastRequest) -> Option<String> {
+        let rule = self
+            .additional_rules(req)
+            .into_iter()
+            .find(|r| r.params.get("allModes").is_some_and(|v| v == true))?;
+        Some(format!(
+            "Entwine (all modes) {}",
+            mode_label(rule.cost.as_deref().unwrap_or_default())
+        ))
+    }
+
     pub(super) fn extra_nodes(
         &self,
         req: &CastRequest,

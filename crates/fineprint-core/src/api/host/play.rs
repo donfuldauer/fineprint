@@ -790,7 +790,7 @@ impl World {
         let AnnounceOutcome::Announced {
             stack_object,
             proposal,
-        } = casting::announce(txn.state_mut(), ctx, req)?
+        } = casting::announce_with_entwine(txn.state_mut(), ctx, req, self.entwine_cost(req))?
         else {
             return Err(failure("illegal proposal".into()));
         };

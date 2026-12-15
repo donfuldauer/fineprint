@@ -479,7 +479,7 @@ fn req_cast_001_automatic_mode_payments() {
     use crate::casting::{CastState, ManaPart, Proposal};
     use fineprint_dsl::ability::{AbilityAST, AbilityBase, KeywordInstanceAST};
     for (keyword_id, printed_max, max, modes, times) in [
-        ("ENTWINE", 1, 3, 3, 1),
+        ("ENTWINE", 1, 1, 3, 1),
         ("ESCALATE", 3, 3, 3, 2),
         ("SPREE", 3, 3, 2, 2),
         ("TIERED", 3, 1, 1, 1),
@@ -524,8 +524,103 @@ fn req_cast_001_automatic_mode_payments() {
         assert_eq!(additional[1].keyword, keyword_id);
         assert_eq!(additional[1].times, times as u64);
         if keyword_id == "ENTWINE" {
+            use crate::choice::{ChoicePayload, ChoiceSession};
+            main_phase(&mut w);
+            let run = |w: &mut World, ctx: &mut ChoiceContext<'_>| w.cast(&req, ctx);
+            for all in [false, true] {
+                let mut session = ChoiceSession::start(w.clone(), run).unwrap();
+                let first = session.pending().unwrap();
+                let ChoicePayload::ChooseCostsAndX {
+                    additional_costs, ..
+                } = &first.payload
+                else {
+                    panic!("entwine decision")
+                };
+                assert_eq!(additional_costs, &["Entwine (all modes) {1}"]);
+                let mut answer = first.default_on_timeout.clone();
+                if all && let ChoiceResponse::ConfigureCosts { additional, .. } = &mut answer {
+                    additional.push(0);
+                }
+                session.submit(first.request_id, answer).unwrap();
+                let next = session.pending().unwrap();
+                if all {
+                    assert!(
+                        matches!(&next.payload,ChoicePayload::ChooseCostsAndX { additional_costs,.. } if additional_costs == &["KICKER"])
+                    );
+                } else {
+                    assert!(matches!(&next.payload, ChoicePayload::ChooseModes { .. }));
+                    assert_eq!((next.min, next.max), (1, 1));
+                }
+            }
             p.modes.pop();
             assert_eq!(w.announced_bases(&req, &p).0.mana, ManaPart::Unpayable);
+        }
+    }
+}
+
+/// REQ-API-002. Preview spends the same tap only once. Sacrificing
+/// the already tapped mana source afterwards is still legal.
+#[test]
+fn req_cast_001_preview_shared_nonmana_resources() {
+    let (mut w, id) = world(1, 1);
+    let req = spell(&mut w, "{G}");
+    let land = face(&mut w, id);
+    land.card_types = vec!["Land".into()];
+    land.subtypes = vec!["Forest".into()];
+    w.permanents.set_tapped(id, false).unwrap();
+    for (kind, expected) in [("TAP_OBJECTS", false), ("SACRIFICE", true)] {
+        face(&mut w,req.object).abilities=vec![serde_json::from_value(json!({
+            "kind":"SPELL","abilityId":"m","effect":[],
+            "modes":{"min":1,"max":1,"modes":[{"id":"a","effect":[],"cost":[
+                {"cost":kind,"selector":{"zones":["BATTLEFIELD"],"pred":"IS_LAND"},"count":{"LITERAL":1}}
+            ]}]}
+        })).unwrap()];
+        assert_eq!(w.affordable(&req), expected);
+        assert!(!w.permanents.get(id).unwrap().status().tapped);
+        w.mana_pool_mut(P)
+            .add(crate::mana::ManaUnit::new(ManaType::Green, id));
+        assert!(w.affordable(&req));
+        w.mana_pool_mut(P).empty();
+    }
+}
+/// REQ-CAST-001, REQ-CORE-005. An optional Phyrexian payment charges
+/// its chooser atomically and can be declined by either seat.
+#[test]
+fn req_cast_001_optional_life_both_seats() {
+    use crate::casting::{CostBasis, determine_total_cost, optional_payment};
+    use crate::choice::{ChoiceSession, Status};
+    let (w, id) = world(1, 0);
+    let mut basis = CostBasis::free(vec![]);
+    basis.phyrexian_life = 2;
+    let cost =
+        determine_total_cost(&basis, &[], &crate::layers::CostStages::default(), &[]).unwrap();
+    for player in [P, PlayerId::new(2)] {
+        for decline in [false, true] {
+            let run = |world: &mut World, ctx: &mut ChoiceContext<'_>| {
+                optional_payment(world, ctx, player, id, &cost).map(|_| ())
+            };
+            let mut session = ChoiceSession::start(w.clone(), run).unwrap();
+            let request = session.pending().unwrap();
+            assert_eq!(request.chooser, player);
+            let response = if decline {
+                ChoiceResponse::DeclineOptionalPayment
+            } else {
+                ChoiceResponse::PayCosts {
+                    auto_pay: true,
+                    methods: vec![],
+                    mana_abilities: vec![],
+                }
+            };
+            session.submit(request.request_id, response).unwrap();
+            let replay = ChoiceSession::replay(w.clone(), run, session.answers()).unwrap();
+            assert_eq!(session.state_hash(), replay.state_hash());
+            let Status::Done { state, .. } = session.status() else {
+                panic!("payment not completed")
+            };
+            assert_eq!(
+                state.game.player(player).unwrap().life(),
+                if decline { 20 } else { 18 }
+            );
         }
     }
 }
