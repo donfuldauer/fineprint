@@ -815,13 +815,33 @@ jobs:
           done
           python clients/dotnet-demo/check.py
 
+  cli-demo:
+    name: cli-demo (${{ matrix.os }})
+    needs: changes
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4.2.2
+        if: needs.changes.outputs.code == 'true'
+      - name: Play each seat and verify the seeded Rust game and replay
+        if: needs.changes.outputs.code == 'true'
+        shell: bash
+        run: |
+          cargo run --locked --release -p xtask -- demo-db
+          cargo build --locked --release -p fineprint-cli
+          python clients/cli/check.py target/release/fineprint-cli
+
   main-status:
     name: main-status
     # Pull requests skip this job. On main (push, nightly, workflow_dispatch from main) a failed
     # run opens or comments on the `ci:main-broken` issue, and a passing run closes it, so a
     # Windows- or macOS-only break that the pull-request tier did not run is fixed first
     # (docs/DECISIONS.md "CI — PR tiers").
-    needs: [changes, c-abi, fmt, clippy, test, pzl, guards, req-coverage, differential, bench, wasm, web-demo, dotnet, dotnet-pack, dotnet-install, dotnet-demo]
+    needs: [changes, c-abi, fmt, clippy, test, pzl, guards, req-coverage, differential, bench, wasm, web-demo, dotnet, dotnet-pack, dotnet-install, dotnet-demo, cli-demo]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
