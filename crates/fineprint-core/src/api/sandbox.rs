@@ -27,16 +27,25 @@ impl RulesEngine {
             catalog.insert(card_def_id.clone(), def.clone());
             World::include_tokens(catalog, &self.cards);
         }
-        let mut step = s
-            .edit(request, json.clone())
-            .inspect_err(|_| s.origin.cards = cards)?;
+        let was_sandboxed = s.sandbox.sandboxed();
+        let mut step = s.edit(request, json.clone()).inspect_err(|_| {
+            s.origin.cards = cards;
+            if !was_sandboxed
+                && s.sandbox.sandboxed()
+                && let Some(journal) = &mut s.journal
+            {
+                journal.sandbox_latch_at = Some(journal.actions.len());
+            }
+        })?;
         step.domain_events = s.project_delta(id, Viewer::Spectator)?;
         let hash = s.checkpoint();
+        let trusted = s.match_checkpoint();
         if let Some(journal) = &mut s.journal {
             journal
                 .actions
                 .push(ReplayAction::Sandbox { request: json });
             journal.hashes.push(hash);
+            journal.match_hashes_v1.push(trusted);
         }
         Ok(step)
     }
@@ -261,6 +270,85 @@ mod tests {
                 .life(),
             life
         );
+    }
+
+    /// REQ-API-005, REQ-NFR-006: a pool edit can leave the projection hash unchanged.
+    #[test]
+    fn req_api_005_trusted_pool_checkpoint() {
+        use crate::mana::{ManaType, ManaUnit};
+        let (mut e, id) = started(TimeoutPolicy::AutoPass, 45);
+        let edit = |color| {
+            request(SandboxCommand::MutatePlayer {
+                player: P1,
+                mutations: vec![PlayerMutation::SetManaPool(vec![ManaUnit::new(
+                    color,
+                    fineprint_base::ids::ObjectId::new(5),
+                )])],
+            })
+        };
+        let before = e.replay_checkpoint(id).unwrap().unwrap();
+        e.execute_sandbox_command(id, &edit(ManaType::Red)).unwrap();
+        let after = e.replay_checkpoint(id).unwrap().unwrap();
+        assert_ne!(before, after);
+        let save = e.serialize_state(id).unwrap();
+        let restored = e.deserialize_state(&save).unwrap();
+        assert_eq!(e.replay_checkpoint(restored).unwrap(), Some(after.clone()));
+        for viewer in [Viewer::Player(P1), Viewer::Player(P2), Viewer::Spectator] {
+            assert!(
+                !e.get_player_view(id, viewer)
+                    .unwrap()
+                    .to_json()
+                    .unwrap()
+                    .contains(&after)
+            );
+        }
+        let log = e.export_replay_log(id).unwrap();
+        assert_eq!(log.match_hashes_v1, [before, after]);
+        let mut log = ReplayLog::decode(&log.encode().unwrap()).unwrap();
+        RulesEngine::new()
+            .load_replay_log(&log, &defs(), None)
+            .unwrap();
+        let valid = log.actions[0].clone();
+        log.actions[0] = ReplayAction::Sandbox {
+            request: serde_json::to_string(&edit(ManaType::Green)).unwrap(),
+        };
+        assert!(
+            matches!(RulesEngine::new().load_replay_log(&log,&defs(),None),Err(ReplayError::Diverged{applied:1,expected,..}) if expected == log.match_hashes_v1[1])
+        );
+        log.actions[0] = valid;
+        log.match_hashes_v1.pop();
+        assert!(log.encode().is_err());
+        log.match_hashes_v1.clear();
+        let legacy = ReplayLog::decode(&log.encode().unwrap()).unwrap();
+        assert!(legacy.match_hashes_v1.is_empty());
+        RulesEngine::new()
+            .load_replay_log(&legacy, &defs(), None)
+            .unwrap();
+    }
+
+    /// REQ-CORE-006, REQ-NFR-006: a hidden library reorder changes the trusted
+    /// checkpoint without adding a library-order oracle to player views.
+    #[test]
+    fn req_nfr_006_trusted_library_checkpoint() {
+        use crate::zones::{MoveRequest, Position, ZoneKind};
+        let (mut e, id) = started(TimeoutPolicy::AutoPass, 45);
+        let before = e.replay_checkpoint(id).unwrap().unwrap();
+        let public = e.get_player_view(id, Viewer::Spectator).unwrap();
+        let w = &mut e.session_mut(id).unwrap().live;
+        let top = w.zones.contents(ZoneId::Library(P1))[0];
+        w.zones
+            .move_object(
+                &mut w.ids,
+                top,
+                MoveRequest {
+                    position: Position::Bottom,
+                    ..MoveRequest::new(ZoneKind::Library)
+                },
+            )
+            .unwrap();
+        assert_ne!(w.zones.contents(ZoneId::Library(P1))[0], top);
+        assert_eq!(e.get_player_view(id, Viewer::Spectator).unwrap(), public);
+        assert_ne!(e.replay_checkpoint(id).unwrap().unwrap(), before);
     }
     #[test]
     fn sandbox_independent_format_switches() {

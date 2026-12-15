@@ -117,8 +117,12 @@ impl<E: IRulesEngine> ReplayRecorder<E> {
             definition_hashes.insert(entry.card_def_id.clone(), hash.clone());
         }
         let mut native_records = Vec::new();
+        let mut match_hashes_v1 = Vec::new();
+        let mut sandbox_latch_at = None;
         if let Ok(native) = self.inner.export_replay_log(session) {
             native_records = native.native_records;
+            match_hashes_v1 = native.match_hashes_v1;
+            sandbox_latch_at = native.sandbox_latch_at;
             definition_hashes.extend(native.header.definition_hashes);
         }
         let sandboxed = self
@@ -143,6 +147,8 @@ impl<E: IRulesEngine> ReplayRecorder<E> {
             actions: rec.actions.clone(),
             state_hashes: rec.state_hashes.clone(),
             native_records,
+            match_hashes_v1,
+            sandbox_latch_at,
         })
     }
 
@@ -195,6 +201,10 @@ fn submitted(defs: &[CardDefinitionDSL]) -> Vec<(String, String, bool)> {
 }
 
 impl<E: IRulesEngine> IRulesEngine for ReplayRecorder<E> {
+    fn replay_checkpoint(&self, session: MatchSessionId) -> Result<Option<String>, ApiError> {
+        self.inner.replay_checkpoint(session)
+    }
+
     fn fork_match(
         &mut self,
         session: MatchSessionId,

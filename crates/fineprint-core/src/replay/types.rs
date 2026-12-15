@@ -91,6 +91,11 @@ pub struct ReplayLog {
     /// `actions.len() + 1` omniscient state hashes (`0x` + 64 lowercase hex): entry `i` is the
     /// hash after the first `i` actions, entry 0 right after `create_match`.
     pub state_hashes: Vec<String>,
+    /// Trusted V1 playable-state fingerprints, one per state hash. Empty on legacy logs.
+    /// Never disclose these hashes to an untrusted client.
+    pub match_hashes_v1: Vec<String>,
+    /// Number of actions before a rejected sandbox edit first latched sandbox mode.
+    pub sandbox_latch_at: Option<usize>,
     /// Every resolved native on the recorded timeline (REQ-DSL-015).
     pub native_records: Vec<crate::native::NativeRecord>,
 }

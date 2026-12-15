@@ -50,6 +50,10 @@ struct LogWire {
     actions: Vec<ActionWire>,
     state_hashes: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    match_hashes_v1: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sandbox_latch_at: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     native_records: Vec<crate::native::NativeRecord>,
 }
 
@@ -185,6 +189,8 @@ impl From<&ReplayLog> for LogWire {
             starting_player: log.starting_player.map(PlayerId::get),
             actions: log.actions.iter().map(ActionWire::from).collect(),
             state_hashes: log.state_hashes.clone(),
+            match_hashes_v1: log.match_hashes_v1.clone(),
+            sandbox_latch_at: log.sandbox_latch_at,
             native_records: log.native_records.clone(),
         }
     }
@@ -209,6 +215,8 @@ impl From<LogWire> for ReplayLog {
             starting_player: w.starting_player.map(PlayerId::new),
             actions: w.actions.into_iter().map(ReplayAction::from).collect(),
             state_hashes: w.state_hashes,
+            match_hashes_v1: w.match_hashes_v1,
+            sandbox_latch_at: w.sandbox_latch_at,
             native_records: w.native_records,
         }
     }
@@ -250,6 +258,18 @@ pub(super) fn validate(log: &ReplayLog) -> Result<(), ReplayError> {
         return malformed(format!(
             "state hash {i} is not \"0x\" followed by 64 lowercase hex digits"
         ));
+    }
+    if !log.match_hashes_v1.is_empty()
+        && (log.match_hashes_v1.len() != log.state_hashes.len()
+            || log.match_hashes_v1.iter().any(|h| !is_state_hash(h)))
+    {
+        return malformed("invalid V1 match checkpoints".to_owned());
+    }
+    if log
+        .sandbox_latch_at
+        .is_some_and(|i| i > log.actions.len() || !log.header.sandboxed)
+    {
+        return malformed("invalid sandbox latch boundary".to_owned());
     }
     if !is_hex64(&log.header.format_hash, "sha256:") {
         return malformed(

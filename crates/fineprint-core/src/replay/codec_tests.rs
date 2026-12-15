@@ -173,6 +173,8 @@ pub(super) fn synthetic_log() -> ReplayLog {
         starting_player: None,
         actions,
         state_hashes,
+        match_hashes_v1: Vec::new(),
+        sandbox_latch_at: None,
         native_records: Vec::new(),
     }
 }

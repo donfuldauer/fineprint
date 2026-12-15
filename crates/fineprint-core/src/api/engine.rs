@@ -79,6 +79,15 @@ const NOT_IMPLEMENTED: [&str; 4] = [
 /// function of the engine's state and its arguments (R3); a call that returns an error changes
 /// nothing except for the sticky marker on attempted sandbox commands.
 pub trait IRulesEngine {
+    /// Trusted V1 match checkpoint for replay verification (REQ-API-005).
+    /// Never send this digest to a player. Engines without V1 support return None.
+    ///
+    /// # Errors
+    /// An implementation with checkpoint support rejects unknown sessions.
+    fn replay_checkpoint(&self, _session: MatchSessionId) -> Result<Option<String>, ApiError> {
+        Ok(None)
+    }
+
     /// Branch the match at its current decision (REQ-API-004). A determinization
     /// starts an independent search. Its saves require this engine's root store.
     ///
@@ -326,6 +335,8 @@ struct Journal {
     native_start: usize,
     actions: Vec<ReplayAction>,
     hashes: Vec<String>,
+    match_hashes_v1: Vec<String>,
+    sandbox_latch_at: Option<usize>,
 }
 
 /// One match.
@@ -905,6 +916,23 @@ impl Session {
         }
     }
 
+    // CR-075: this fingerprint includes private components and must stay out of views.
+    fn match_checkpoint(&self) -> String {
+        use crate::txn::Transactional;
+        use fineprint_base::{encode::CanonicalEncode, hash::sha256};
+        let w = &self.live;
+        let mut bytes = b"fineprint-match-v1".to_vec();
+        w.state_hash().encode_canonical(&mut bytes);
+        w.memories.encode_canonical(&mut bytes);
+        w.lki.encode_canonical(&mut bytes);
+        (w.defs.len() as u64).encode_canonical(&mut bytes);
+        for (card, def) in w.defs.iter() {
+            card.encode_canonical(&mut bytes);
+            def.definition_hash.encode_canonical(&mut bytes);
+        }
+        format!("0x{}", sha256(&bytes).to_hex())
+    }
+
     fn checkpoint(&self) -> String {
         format!("0x{}", self.live.game.state_hash().to_hex())
     }
@@ -935,9 +963,11 @@ impl Session {
         step.domain_events = self.project_delta(id, Viewer::Player(player))?;
         if self.journal.is_some() {
             let hash = self.checkpoint();
+            let trusted = self.match_checkpoint();
             if let Some(journal) = &mut self.journal {
                 journal.actions.push(action);
                 journal.hashes.push(hash);
+                journal.match_hashes_v1.push(trusted);
             }
         }
         Ok(step)
@@ -1371,6 +1401,10 @@ mod fork;
 pub use fork::ForkOptions;
 
 impl IRulesEngine for RulesEngine {
+    fn replay_checkpoint(&self, session: MatchSessionId) -> Result<Option<String>, ApiError> {
+        Ok(Some(self.session(session)?.match_checkpoint()))
+    }
+
     fn fork_match(
         &mut self,
         session: MatchSessionId,
@@ -1431,6 +1465,8 @@ impl IRulesEngine for RulesEngine {
             starting_player: s.origin.starting_player,
             actions: journal.actions.clone(),
             state_hashes: journal.hashes.clone(),
+            match_hashes_v1: journal.match_hashes_v1.clone(),
+            sandbox_latch_at: journal.sandbox_latch_at,
             native_records: journal
                 .native_archive
                 .iter()
@@ -1625,6 +1661,8 @@ impl IRulesEngine for RulesEngine {
             native_start: 0,
             actions: Vec::new(),
             hashes: vec![session.checkpoint()],
+            match_hashes_v1: vec![session.match_checkpoint()],
+            sandbox_latch_at: None,
         });
         self.insert(session)
     }

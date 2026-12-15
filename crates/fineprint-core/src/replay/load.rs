@@ -139,6 +139,19 @@ fn checkpoint<E: IRulesEngine + ?Sized>(
             actual,
         });
     }
+    if let Some(expected) = log.match_hashes_v1.get(applied) {
+        let trusted = engine
+            .replay_checkpoint(session)
+            .map_err(ReplayError::Api)?
+            .ok_or_else(|| ReplayError::Malformed("V1 match checkpoints unavailable".into()))?;
+        if trusted != *expected {
+            return Err(ReplayError::Diverged {
+                applied,
+                expected: expected.clone(),
+                actual: trusted,
+            });
+        }
+    }
     Ok(actual)
 }
 
