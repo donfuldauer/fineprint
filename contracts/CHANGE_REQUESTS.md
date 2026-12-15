@@ -1071,3 +1071,30 @@ procedure continues to record each share against its chosen recipient
 and rechecks legality on resolution under CR 608.2b.
 
 Existing implementors remain source compatible. No choice schema changes.
+
+## CR-052 — Host rule parameters and live queries (#121, #334)
+
+REQ-DSL-008/009/013, REQ-TURN-003, REQ-EVENT-001. Additive interpretation
+of the existing RuleModification params map at the SRS §14.4.3 owners.
+Use the existing players selector and uppercase action convention.
+Unknown parameter sets confer no new behavior. No new discriminants.
+
+* SKIP with step DRAW omits the entire step before its beginning (CR 614.10).
+  The turn host can answer this query immediately before the step.
+* MANA_RULE with action KEEP_MANA preserves unspent mana at step and phase
+  boundaries (CR 106.4).
+* LIFE_RULE with action CANT_GAIN_LIFE or CANT_LOSE_LIFE forbids that
+  change. DRAW_RULE with action CANT_DRAW or a nonnegative integer
+  maxPerTurn limits individual draws (CR 101.2, 119.8, 121.2b).
+* ZONE_RULE with zone GRAVEYARD and action LOSE_ABILITIES suppresses the
+  affected players' graveyard card abilities there (CR 113.6).
+* WIN_LOSE_RULE with action CANT_LOSE prevents state-based game loss.
+  Pass immunity to the SBA registry through its environment. CANT_WIN
+  cannot prevent victory as last player remaining (CR 104.2a).
+* PAYMENT_METHOD uses existing method labels or keyword ids. Optional
+  spells selector restricts the grant. STATION_SUBSTITUTE names a
+  characteristic POWER or TOUGHNESS, with optional creatures selector
+  for the tapped creature (CR 702.184c).
+
+The rule's lifetime and player scope continue to come from pass B.
+These parameters do not change keyword-specific payloads.
