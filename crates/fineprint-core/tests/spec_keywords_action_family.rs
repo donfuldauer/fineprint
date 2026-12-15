@@ -342,6 +342,14 @@ fn req_dsl_014_b3_missing_required_params() {
     );
 }
 
+/// Include optional counts explicitly in the boundary and variation checks.
+/// Keep the ordinary parameter generator testing omission (CR 701.55a, CR 701.55c).
+fn counted_params(id: &str, n: u64) -> Option<Value> {
+    let mut params = obj(valid_params(id, n));
+    params.insert("n".into(), json!(n));
+    Some(Value::Object(params))
+}
+
 /// REQ-DSL-014 (B4; CR 701.22b, 701.25c, 701.63b: N of 0 does nothing, so 0 is refused): every
 /// `n` accepts 1, 2, 7 and 2^53 - 1 and refuses 0, 2^53, 2^64 - 1, -1, 1.5 and non-integers.
 #[test]
@@ -369,8 +377,8 @@ fn req_dsl_014_b4_n_bounds_and_shape() {
     ];
     for id in N_IDS {
         for n in good {
-            let r = ok(id, valid_params(id, n));
-            check_shape(id, &obj(valid_params(id, n)), &r);
+            let r = ok(id, counted_params(id, n));
+            check_shape(id, &obj(counted_params(id, n)), &r);
         }
         for b in &bad {
             let mut p = obj(valid_params(id, 2));
@@ -695,7 +703,7 @@ fn req_dsl_014_c2_n_appears_and_matters() {
         let rs: Vec<Vec<Instruction>> = [1u64, 2, 7]
             .iter()
             .map(|&n| {
-                let r = ok(id, valid_params(id, n));
+                let r = ok(id, counted_params(id, n));
                 assert!(has_number(&Value::Array(vals(&r)), n), "{id}: {n} appears");
                 r
             })
