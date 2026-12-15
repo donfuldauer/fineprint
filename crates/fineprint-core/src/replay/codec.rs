@@ -329,7 +329,7 @@ pub(super) fn encode_bounded(log: &ReplayLog, max: usize) -> Result<Vec<u8>, Rep
         len: DIGEST_LEN,
         max,
     };
-    rmp_serde::write_named(&mut output, &LogWire::from(log))
+    rmp_serde::encode::write_named(&mut output, &LogWire::from(log))
         .map_err(|e| ReplayError::Malformed(e.to_string()))?;
     if output.len > max {
         return Err(ReplayError::TooLarge {
