@@ -101,6 +101,9 @@ fn unsupported(what: impl fmt::Display) -> String {
 /// The engine components of one scenario run.
 #[derive(Clone, Debug)]
 struct World {
+    chain: Option<script::Chain>,
+    shortcut: Option<(PlayerId, usize)>,
+    loop_draw: bool,
     // Only isolated smoke and client test paths opt into single-spell resolution.
     smoke_action: Option<ChoiceResponse>,
     smoke_layout: bool,
@@ -569,6 +572,40 @@ impl Transactional for World {
 }
 
 impl HeartbeatHost for World {
+    fn loop_config(&self) -> Option<crate::loops::LoopConfig> {
+        self.chain.as_ref().map(|c| c.config)
+    }
+    fn loop_components(&self) -> crate::loops::LoopComponents {
+        let mut data = Vec::new();
+        self.events.phase().encode_canonical(&mut data);
+        self.events.step().encode_canonical(&mut data);
+        self.zones.encode_canonical(&mut data);
+        self.permanents.encode_canonical(&mut data);
+        self.events.markers().encode_canonical(&mut data);
+        if let Some(chain) = &self.chain {
+            chain.source.encode_canonical(&mut data);
+            chain.remaining.encode_canonical(&mut data);
+            chain.unless.encode_canonical(&mut data);
+            // Only the rank of the cardless ability on this stack matters.
+            chain.entry.map(|_| 1u64).encode_canonical(&mut data);
+        }
+        BTreeMap::from([("scenario".into(), data)])
+    }
+    fn loop_halt(&mut self, verdict: crate::loops::LoopVerdict) {
+        use crate::loops::LoopVerdict;
+        let event_type = match verdict {
+            LoopVerdict::Continue => return,
+            LoopVerdict::MandatoryLoop(_) => {
+                self.loop_draw = true;
+                "MANDATORY_LOOP".into()
+            }
+            LoopVerdict::StepBudgetExceeded(fault) => fault.kind,
+        };
+        self.journal.push(ObservedEvent {
+            event_type,
+            fields: BTreeMap::new(),
+        });
+    }
     fn game(&self) -> &GameState {
         &self.game
     }
@@ -653,10 +690,13 @@ impl HeartbeatHost for World {
     }
 
     fn stack_is_empty(&self) -> bool {
-        self.zones.is_empty(ZoneId::Stack)
+        self.zones.is_empty(ZoneId::Stack) && self.chain.as_ref().is_none_or(|c| c.entry.is_none())
     }
 
-    fn resolve_top(&mut self, _choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+    fn resolve_top(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        if self.chain.is_some() {
+            return script::resolve_chain(self, choices);
+        }
         let Some(control) = self.trial_control else {
             return Err(interrupt(unsupported(
                 "resolving the top object of the stack (lands with the resolution unit)",
@@ -1170,6 +1210,9 @@ impl StateHost {
             None
         };
         let mut world = World {
+            chain: None,
+            shortcut: None,
+            loop_draw: false,
             smoke_action,
             smoke_layout: setup.format == smoke::FORMAT || setup.format == "LIVE",
             trial_control: self
@@ -1574,7 +1617,9 @@ fn result(w: &World, order: &[PlayerId]) -> ObservedResult {
         .filter(|&&p| !lost(p))
         .map(|&p| w.player_name(p))
         .collect();
-    let status = if losers.is_empty() {
+    let status = if w.loop_draw {
+        "DRAWN"
+    } else if losers.is_empty() {
         "IN_PROGRESS"
     } else if remaining.len() == 1 {
         "WON"
@@ -1652,6 +1697,9 @@ impl ScenarioHost for StateHost {
             let live = setup.format == "LIVE";
             let procedure: Procedure =
                 Box::new(move |w: &mut World, ch: &mut ChoiceContext<'_>| {
+                    if let Some((p, n)) = w.shortcut {
+                        script::negotiate(w, p, n, ch)?;
+                    }
                     let mut hb = std::mem::take(&mut w.hb);
                     let r = if live {
                         w.run_live(segment, ch)

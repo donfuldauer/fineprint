@@ -47,7 +47,9 @@ use fineprint_base::ids::{EffectId, Timestamp};
 use fineprint_dsl::ability::Layer;
 
 use super::{LoopComponents, LoopError};
-use crate::layers::{EffectOrigin, effect_links};
+use crate::layers::{Affected, CounterHolder, EffectOrigin, effect_links};
+use fineprint_base::ids::ObjectId;
+type ObjectRanks = BTreeMap<ObjectId, ObjectId>;
 use crate::state::GameState;
 
 /// The leaves of the rules-relevant tree: path to payload, ascending path order.
@@ -124,25 +126,51 @@ fn effect_ranks(game: &GameState) -> BTreeMap<EffectId, u64> {
 }
 
 /// The `/game/timestamp_order` payload (module documentation).
-fn timestamp_order_payload(game: &GameState, ts: &BTreeMap<Timestamp, u64>) -> Vec<u8> {
+fn timestamp_order_payload(
+    game: &GameState,
+    ts: &BTreeMap<Timestamp, u64>,
+    ranks: &ObjectRanks,
+) -> Vec<u8> {
+    let rank = |id: ObjectId| ranks.get(&id).copied().unwrap_or(id);
     let entries = game.timestamps().entries();
     let mut out = Vec::new();
     put_len(
         &mut out,
         entries.objects.len() + entries.counters.len() + entries.stickers.len(),
     );
-    for (id, t) in entries.objects {
+    let objects: BTreeMap<_, _> = entries
+        .objects
+        .iter()
+        .map(|(&id, t)| (rank(id), t))
+        .collect();
+    for (id, t) in objects {
         put_variant(&mut out, 0);
         id.encode_canonical(&mut out);
         rank_of(ts, t).encode_canonical(&mut out);
     }
-    for ((holder, kind), t) in entries.counters {
+    let counters: BTreeMap<_, _> = entries
+        .counters
+        .iter()
+        .map(|((holder, kind), t)| {
+            let h = match *holder {
+                CounterHolder::Object(id) => CounterHolder::Object(rank(id)),
+                other => other,
+            };
+            ((h, kind), t)
+        })
+        .collect();
+    for ((holder, kind), t) in counters {
         put_variant(&mut out, 1);
         holder.encode_canonical(&mut out);
         kind.encode_canonical(&mut out);
         rank_of(ts, t).encode_canonical(&mut out);
     }
-    for ((host, sticker), t) in entries.stickers {
+    let stickers: BTreeMap<_, _> = entries
+        .stickers
+        .iter()
+        .map(|(&(id, n), t)| ((rank(id), n), t))
+        .collect();
+    for ((host, sticker), t) in stickers {
         put_variant(&mut out, 2);
         host.encode_canonical(&mut out);
         sticker.encode_canonical(&mut out);
@@ -156,14 +184,16 @@ fn effects_payload(
     game: &GameState,
     ts: &BTreeMap<Timestamp, u64>,
     ids: &BTreeMap<EffectId, u64>,
+    ranks: &ObjectRanks,
 ) -> Vec<u8> {
+    let rank = |id: ObjectId| ranks.get(&id).copied().unwrap_or(id);
     let effects = game.effects();
     let links = effect_links(effects);
     let mut out = Vec::new();
     put_len(&mut out, effects.len());
     for (id, effect) in effects.iter() {
         rank_of(ids, &id).encode_canonical(&mut out);
-        effect.source.encode_canonical(&mut out);
+        effect.source.map(rank).encode_canonical(&mut out);
         effect.controller.encode_canonical(&mut out);
         rank_of(ts, &effect.timestamp).encode_canonical(&mut out);
         put_variant(&mut out, layer_tag(effect.layer));
@@ -177,7 +207,11 @@ fn effects_payload(
             }
             EffectOrigin::Resolved => put_variant(&mut out, 1),
         }
-        effect.affected.encode_canonical(&mut out);
+        match &effect.affected {
+            Affected::Objects(set) => Affected::Objects(set.iter().copied().map(rank).collect())
+                .encode_canonical(&mut out),
+            other => other.encode_canonical(&mut out),
+        }
         effect.modification.encode_canonical(&mut out);
         links
             .get(&id)
@@ -188,13 +222,21 @@ fn effects_payload(
 }
 
 /// The `/game/generators` payload (module documentation).
-fn generators_payload(game: &GameState, ids: &BTreeMap<EffectId, u64>) -> Vec<u8> {
+fn generators_payload(
+    game: &GameState,
+    ids: &BTreeMap<EffectId, u64>,
+    ranks: &ObjectRanks,
+) -> Vec<u8> {
     let generators = game.effect_generators();
     let mut out = Vec::new();
     put_len(&mut out, generators.len());
     for (id, generator) in generators {
         rank_of(ids, id).encode_canonical(&mut out);
-        generator.encode_canonical(&mut out);
+        ranks
+            .get(&generator.source)
+            .unwrap_or(&generator.source)
+            .encode_canonical(&mut out);
+        crate::layers::put_typed(&mut out, &generator.ability);
     }
     out
 }
@@ -204,6 +246,14 @@ fn generators_payload(game: &GameState, ids: &BTreeMap<EffectId, u64>) -> Vec<u8
 /// # Errors
 /// [`LoopError::InvalidComponentName`] for the first (ascending) invalid component name.
 pub(super) fn leaves(game: &GameState, components: &LoopComponents) -> Result<Leaves, LoopError> {
+    ranked_leaves(game, components, &ObjectRanks::new())
+}
+
+pub(super) fn ranked_leaves(
+    game: &GameState,
+    components: &LoopComponents,
+    ranks: &ObjectRanks,
+) -> Result<Leaves, LoopError> {
     for name in components.keys() {
         check_name(name)?;
     }
@@ -245,15 +295,15 @@ pub(super) fn leaves(game: &GameState, components: &LoopComponents) -> Result<Le
     let ids = effect_ranks(game);
     out.insert(
         named(&["game", "timestamp_order"]),
-        timestamp_order_payload(game, &ts),
+        timestamp_order_payload(game, &ts, ranks),
     );
     out.insert(
         named(&["game", "effects"]),
-        effects_payload(game, &ts, &ids),
+        effects_payload(game, &ts, &ids, ranks),
     );
     out.insert(
         named(&["game", "generators"]),
-        generators_payload(game, &ids),
+        generators_payload(game, &ids, ranks),
     );
     for (name, payload) in components {
         out.insert(named(&["host", name]), payload.clone());

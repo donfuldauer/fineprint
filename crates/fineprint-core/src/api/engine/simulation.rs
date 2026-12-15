@@ -79,6 +79,11 @@ impl RulesEngine {
             }
             match result {
                 Ok(()) => {
+                    if next.play.loop_paused {
+                        return Err(ApiError::Internal(
+                            crate::loops::STEP_BUDGET_EXCEEDED.into(),
+                        ));
+                    }
                     if let Some(over) = next.game_over {
                         return Ok(over);
                     }

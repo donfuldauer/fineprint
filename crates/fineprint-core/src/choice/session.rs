@@ -75,6 +75,10 @@ pub struct ChoiceContext<'a> {
     /// Sandbox settlement and test hook (F95): answer every unrecorded ask with its `default_on_timeout` instead of
     /// suspending, so a unit test can drive a long procedure in one run.
     auto_default: bool,
+    pub(crate) loops: Option<crate::loops::LoopDetector>,
+    pub(crate) shortcut_passes: u64,
+    pub(crate) paying_unless: bool,
+    pub(crate) loop_halted: bool,
     pub(crate) plan: Option<crate::turn::TurnScheduler>,
 }
 
@@ -89,6 +93,10 @@ impl<'a> ChoiceContext<'a> {
             #[cfg(feature = "simulation")]
             inline: None,
             auto_default: false,
+            loops: None,
+            shortcut_passes: 0,
+            paying_unless: false,
+            loop_halted: false,
             plan: None,
         }
     }
@@ -143,6 +151,35 @@ impl ChoiceContext<'_> {
     /// not pass [`PendingChoiceRequest::validate`]). A malformed request is never published,
     /// whether the ask is replayed or live.
     pub fn ask(&mut self, request: PendingChoiceRequest) -> Result<ChoiceResponse, Interrupt> {
+        self.ask_related(request, false)
+    }
+
+    pub(crate) fn ask_related(
+        &mut self,
+        request: PendingChoiceRequest,
+        unless: bool,
+    ) -> Result<ChoiceResponse, Interrupt> {
+        let forced = matches!(&request.options, ChoiceOptions::Enumerated(options) if options.len()==1 && request.min==1 && request.max==1);
+        let answer = self.ask_inner(request)?;
+        if let Some(detector) = self.loops.as_mut() {
+            use crate::loops::AnswerRelation::*;
+            // CR 733.5, 733.6. A pass and declining the alternative continue the
+            // current procedure. Taking an outside action starts a new window.
+            let relation = match answer {
+                ChoiceResponse::PassPriority => CalledForByLoop,
+                ChoiceResponse::No if unless => CalledForByLoop,
+                ChoiceResponse::Yes if unless => UnlessAlternative,
+                ChoiceResponse::DeclineOptionalPayment if self.paying_unless => CalledForByLoop,
+                ChoiceResponse::PayCosts { .. } if self.paying_unless => UnlessAlternative,
+                _ if forced => CalledForByLoop,
+                _ => Unrelated,
+            };
+            detector.record_continuation(relation);
+        }
+        Ok(answer)
+    }
+
+    fn ask_inner(&mut self, request: PendingChoiceRequest) -> Result<ChoiceResponse, Interrupt> {
         if self.suspended.is_some() {
             let e = ChoiceError::Procedure(
                 "ask called after the run suspended: propagate Interrupt::Pending".to_owned(),

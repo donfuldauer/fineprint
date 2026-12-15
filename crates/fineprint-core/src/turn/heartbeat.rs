@@ -110,6 +110,21 @@ const PRIORITY_CR: &str = "CR 117.3";
 /// Every method must be a deterministic function of the host and the answers (R3): a
 /// `ChoiceSession` re-runs the heartbeat from its base state after every accepted answer.
 pub trait HeartbeatHost {
+    /// REQ-LOOP-001. Only hosts able to describe the whole position participate.
+    fn loop_config(&self) -> Option<crate::loops::LoopConfig> {
+        None
+    }
+    /// Non-monotonic rules state beyond GameState, in canonical order.
+    fn loop_components(&self) -> crate::loops::LoopComponents {
+        Default::default()
+    }
+    /// Live object addresses in canonical zone order, for dense ranks.
+    fn loop_objects(&self) -> Vec<fineprint_base::ids::ObjectId> {
+        Vec::new()
+    }
+    /// Apply a draw or pause. A budget fault is never a game result.
+    fn loop_halt(&mut self, _verdict: crate::loops::LoopVerdict) {}
+
     /// Apply any host checkpoint for this decision before deriving the menu.
     fn before_decision(&mut self, _request: u64) {}
 
@@ -483,13 +498,54 @@ pub fn settle_before_priority<H: HeartbeatHost + ?Sized>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
 ) -> Result<SettleReport, Interrupt> {
+    settle_for(host, choices, None)
+}
+
+fn settle_for<H: HeartbeatHost + ?Sized>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    intended: Option<PlayerId>,
+) -> Result<SettleReport, Interrupt> {
     let mut report = SettleReport::default();
     let mut iterations = 0usize;
     loop {
         // Step 1, CR 704.3: "If any state-based actions are performed as a result of a check,
         // the check is repeated" (T1); otherwise go to step 2 (T2).
         loop {
-            tick(&mut iterations)?;
+            if choices.loop_halted {
+                return Ok(report);
+            }
+            if let Some(config) = host.loop_config() {
+                use crate::loops::{LoopDetector, LoopVerdict};
+                let detector = choices
+                    .loops
+                    .get_or_insert_with(|| LoopDetector::new(config));
+                detector.set_objects(host.loop_objects());
+                let components = host.loop_components();
+                // The previous passer is not the next holder. Normalize on
+                // a snapshot so nobody gains priority during settlement.
+                let projection;
+                let game = if intended.is_some() && host.game().turn().priority_player() != intended
+                {
+                    let mut g = host.game().clone();
+                    g.set_priority_player(intended)
+                        .map_err(|e| procedure_error(e.to_string()))?;
+                    projection = g;
+                    &projection
+                } else {
+                    host.game()
+                };
+                let verdict = detector
+                    .observe(game, &components)
+                    .map_err(|e| procedure_error(e.to_string()))?;
+                if verdict != LoopVerdict::Continue {
+                    choices.loop_halted = true;
+                    host.loop_halt(verdict);
+                    return Ok(report);
+                }
+            } else {
+                tick(&mut iterations)?;
+            }
             let outcome = host.sba_pass(choices).map_err(Interrupt::from)?;
             report.sba_passes += 1;
             if !outcome.performed {
@@ -503,7 +559,9 @@ pub fn settle_before_priority<H: HeartbeatHost + ?Sized>(
         if apnap.is_empty() {
             return Ok(report);
         }
-        tick(&mut iterations)?;
+        if host.loop_config().is_none() {
+            tick(&mut iterations)?;
+        }
         let placement = host.place_triggers(&apnap, choices)?;
         report.triggers_stacked += placement.stacked.len();
         // CR 603.3c, CR 603.3d: a removed trigger went on the stack first, so it counts as
@@ -574,7 +632,12 @@ fn ask_priority<H: HeartbeatHost + ?Sized>(
             actions: actions.clone(),
         },
     };
-    let response = choices.ask(request)?;
+    let response = if choices.shortcut_passes > 0 {
+        choices.shortcut_passes -= 1;
+        ChoiceResponse::PassPriority
+    } else {
+        choices.ask(request)?
+    };
     // R12: the session validated the answer; never trust it blindly anyway.
     if response != ChoiceResponse::PassPriority && !actions.contains(&response) {
         return Err(procedure_error(format!(
@@ -629,6 +692,7 @@ pub fn run_heartbeat<H: HeartbeatHost + ?Sized>(
     choices: &mut ChoiceContext<'_>,
 ) -> Result<HeartbeatOutcome, Interrupt> {
     // A new step starts a new pass sequence.
+    choices.loops = None;
     state.passed.clear();
     // CR 117.3a, CR 800.4j: the active player, or the next player still in the game.
     let Some(intended) = active_or_next(host) else {
@@ -656,7 +720,11 @@ pub(super) fn continue_heartbeat<H: HeartbeatHost + ?Sized>(
         }
         // Steps 1 and 2 (CR 117.5).
         if settle {
-            settle_before_priority(host, choices)?;
+            settle_for(host, choices, Some(intended))?;
+        }
+        if choices.loop_halted {
+            set_priority(host, None)?;
+            return Ok(HeartbeatOutcome::NoPlayerInGame);
         }
         settle = true;
         state.forget_departed(host);

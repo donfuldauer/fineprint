@@ -16998,3 +16998,23 @@ the work of the batch executor.
 **Rationale** — A band does not increase a blocker's declared capacity. Damage from another simultaneous attacker counts toward lethal even when that attacker has a larger object ID. Grouped blocker events must preserve the list that a resolving trigger counts.
 
 **Alternatives** — Adding band IDs to every attack reply changes ordinary replay bytes. Rebuilding bands from current keywords loses announcements when abilities change.
+
+## #331 FP-192 — Heartbeat observation and suspension
+
+**Decision.** Observe the host projection at each settlement iteration. The
+choice context owns the visited window, which is rebuilt by deterministic
+re-execution after suspension. Rank live objects in zone order. Treat a pass
+and declining the alternative in an unless instruction as continuing the
+observed position. Settlement checks the ensuing transition. A different
+voluntary action opens a new window. Only the host that knows the complete
+position opts in. The ledger contributes current-turn occurrence flags.
+Budget exhaustion publishes a fault and retains the paused world. The
+disposable simulator reports the fault kind in its error channel.
+
+**Rationale.** CR 733.6 allows the player to decline the alternative and CR
+104.4b supplies the draw result. Replaying answers recreates the same
+window without putting detector bookkeeping into the replay or state hash.
+
+**Alternatives.** An iteration limit alone cannot distinguish a repeating
+position from a finite chain. Using each object's allocation id would miss
+repetition when a stack ability is re-created.
