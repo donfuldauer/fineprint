@@ -989,3 +989,41 @@ The entry modification classifier reads `MODIFY_EVENT.set` structurally.
 in controller, copy, back-face order determines a declared tier hint.
 No new instruction discriminants or changes to opaque extension decoding.
 Consumers include the DSL linter, ingest, synthetic library and live mana host.
+
+## CR-044 — Trigger snapshots, occurrence selection and shared limits (#182)
+
+Requested by FP-144, REQ-EVENT-002. Status: accepted for integration.
+
+- Add StateTriggers::check_with_memory with the current turn and the same MemoryTable
+  as event detection. Keep check as a single-turn standalone tracker.
+- PendingTrigger gains an optional executable ability snapshot and alternative
+  eligible event bindings for a one-shot delayed trigger. Direct constructors
+  supply None and an empty list for synthetic triggers with no executable.
+- Before ordering triggers, the controller selects among simultaneous matching
+  occurrences using CHOOSE_MODES (one index, first eligible on timeout).
+- PlacementEnv gains a default whole-target predicate. Placement searches for
+  a legal default and rejects illegal combinations.
+
+The registration may be consumed before resolution. Keeping executable data and
+alternatives on the pending trigger avoids a second lifetime-bound lookup.
+Consumers: stack placement, heartbeat, resolver, API host and test fixtures.
+No additional choice wire types.
+
+## CR-045 — Live keyword actions and proposed DSL extensions (#327, #329)
+
+For REQ-DSL-014 and REQ-DSL-015, add a default-rejecting keyword action hook to
+NativeHost. The built-in registry routes supported version-one action, damage,
+attachment and mana operations to this hook. Existing turn and custom native
+hosts need no changes. Parameters are interpreted as selectors in the resolving
+context. Choices use the active choice session and native calls retain their
+existing replay journal representation.
+
+Proposed next DSL minor (pending version owner): add HistoryQuery variants for
+battlefield-to-graveyard permanent counts and discard this turn, UNBLOCKED and
+SAME_NAME predicates, a minimum totalPower expression on TAP_OBJECTS, an
+as-enters instruction sequence for DEVOUR and a pairing operation for SOULBOND.
+Also propose player attachment and detach, named discard, life/zone/value/text
+exchange, regeneration shields, nonlibrary searches, face-down pile shuffling,
+vote counts, amass subtype, dungeon quality and repeated connive. Old readers
+must reject rather than misinterpret unknown operations. Until adopted, partial
+fits should use existing expressible operations or report unsupported inputs.
