@@ -504,6 +504,66 @@ mod tests {
         });
     }
     #[test]
+    fn req_dsl_014_entry_devour_and_amplify_resolve_controller_choices() {
+        use crate::choice::{ChoiceSession, Status};
+        for (keyword, key, sacrifice) in [
+            ("DEVOUR", "devour.devoured", true),
+            ("AMPLIFY", "amplify.revealed", false),
+        ] {
+            let (mut w, source) = world(0, 3);
+            let hand = w.zones.contents(ZoneId::Hand(P1));
+            let id = hand[0];
+            for &card in &hand[..2] {
+                let key = w.zones.object(card).expect("object").card;
+                Arc::make_mut(&mut w.defs).get_mut(&key).expect("def").faces[0]
+                    .subtypes
+                    .push("Bear".into());
+            }
+            grant(&mut w, id, keyword, json!({"n":2}));
+            let stack = w
+                .move_card(id, ZoneKind::Stack, Some(P1), ZoneChangeCause::Other)
+                .expect("cast");
+            let mut session =
+                ChoiceSession::start(w, move |w: &mut World, c: &mut ChoiceContext<'_>| {
+                    let plan = w.plan_entry(c, stack, P1)?;
+                    let new = w.move_card(
+                        stack,
+                        ZoneKind::Battlefield,
+                        Some(P1),
+                        ZoneChangeCause::Other,
+                    )?;
+                    w.complete_entry(c, new, plan)?;
+                    Ok::<ObjectId, Interrupt>(new)
+                })
+                .expect("session");
+            let request = session.pending().expect("entry choice");
+            session
+                .submit(
+                    request.request_id,
+                    ChoiceResponse::SubmitObjectSelection {
+                        objects: vec![if sacrifice { source } else { hand[1] }],
+                    },
+                )
+                .expect("choose");
+            let Status::Done { state, .. } = session.status() else {
+                panic!("entry")
+            };
+            let new = state
+                .zones
+                .contents(ZoneId::Battlefield)
+                .into_iter()
+                .find(|&o| o != source)
+                .expect("entrant");
+            assert_eq!(state.events.markers().counter(new, "+1/+1"), 2);
+            assert_eq!(state.zones.object(source).is_none(), sacrifice);
+            assert_eq!(
+                state.memories.get(new).and_then(|m| m.choice(key)),
+                Some(&crate::memory::ChoiceValue::Number(1))
+            );
+        }
+    }
+
+    #[test]
     fn req_dsl_014_entry_time_counters_trigger_only_on_the_last_removal() {
         let (mut w, _) = world(0, 1);
         let id = w.zones.contents(ZoneId::Hand(P1))[0];

@@ -166,6 +166,7 @@ pub(super) struct Entry {
     copy: Option<ObjectId>,
     values: Vec<(String, String)>,
     counters: Vec<(String, i64)>,
+    counts: BTreeMap<String, i64>,
 }
 
 impl World {
@@ -211,6 +212,8 @@ impl World {
                                 | "BLOODTHIRST"
                                 | "SUNBURST"
                                 | "UNLEASH"
+                                | "AMPLIFY"
+                                | "DEVOUR"
                         )
                         && let Ok(e) = crate::keywords::KeywordRegistry::with_all().expand(k)
                     {
@@ -467,10 +470,84 @@ impl World {
         Ok(EventBatch::new(events))
     }
 
+    // CR 702.38a, CR 702.82a. Resolve the choice against this entrant's
+    // proposed controller. Only actual sacrifices count toward devour.
+    fn entry_choice(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        object: ObjectId,
+        controller: PlayerId,
+        choice: &fineprint_dsl::choice::ChoiceSpec,
+        sacrifice: bool,
+    ) -> Result<i64, Interrupt> {
+        use crate::interp::InterpEnv;
+        let Some(fineprint_dsl::choice::ChoiceCandidates::Selector(selector)) = &choice.candidates
+        else {
+            return Err(unsupported("missing entry choice selector"));
+        };
+        let ctx = environment::context(controller, object);
+        let mut candidates = crate::interp::select_objects(self, &ctx, selector)
+            .map_err(|e| failure(format!("entry candidates: {e:?}")))?
+            .items;
+        if !sacrifice {
+            let entrant = self
+                .object(object)
+                .ok_or_else(|| failure("missing entrant".into()))?;
+            candidates.retain(|id| {
+                self.object(*id).is_some_and(|candidate| {
+                    self.vocabulary.subtypes_of("Creature").any(|ty| {
+                        entrant.characteristics.subtypes.contains(ty)
+                            && candidate.characteristics.subtypes.contains(ty)
+                    })
+                })
+            });
+        }
+        let selected = crate::effects::choose_objects(
+            self,
+            c,
+            &ctx,
+            crate::effects::ObjectChoice {
+                spec: Some(choice),
+                default_chooser: controller,
+                candidates,
+                min: 0,
+                max: usize::MAX,
+                cr: if sacrifice {
+                    "CR 702.82a"
+                } else {
+                    "CR 702.38a"
+                },
+            },
+        )?;
+        if sacrifice && !selected.is_empty() {
+            self.emit(
+                c,
+                EventBatch::from_events(
+                    selected
+                        .iter()
+                        .map(|&object| GameEvent::ZoneChange {
+                            object,
+                            request: MoveRequest::new(ZoneKind::Graveyard),
+                            cause: ZoneChangeCause::Sacrifice,
+                        })
+                        .collect(),
+                ),
+            )?;
+            return Ok(selected
+                .iter()
+                .filter(|id| self.zones.object(**id).is_none())
+                .count() as i64);
+        }
+        for &id in &selected {
+            self.show_action_object(id)?;
+        }
+        Ok(selected.len() as i64)
+    }
+
     // CR 614.12 and CR 616.1b–g. Recompute eligibility after each
     // replacement using the projected controller and copiable values.
     pub(super) fn plan_entry(
-        &self,
+        &mut self,
         c: &mut ChoiceContext<'_>,
         object: ObjectId,
         mut controller: PlayerId,
@@ -546,8 +623,17 @@ impl World {
             if !accepted {
                 continue;
             }
+            let mut chosen = BTreeMap::new();
             for op in &rule.ability.replace_with {
                 match op {
+                    ReplacementOp::Choose { choice, store }
+                        if matches!(store.as_str(), "amplify.revealed" | "devour.devoured") =>
+                    {
+                        let sacrifice = matches!(rule.field("sacrifice"),Some(Field::Name(key)) if key == store);
+                        let n = self.entry_choice(c, object, controller, choice, sacrifice)?;
+                        chosen.insert(store, n);
+                        *plan.counts.entry(store.clone()).or_default() += n;
+                    }
                     ReplacementOp::ModifyEvent { set } => {
                         if matches!(set.get("controller"),Some(Field::Name(n)) if n=="CONTROLLER") {
                             controller = rule.controller;
@@ -575,6 +661,7 @@ impl World {
                                         })
                                         .count() as i64
                                 }
+                                Some(Field::Name(key)) if chosen.contains_key(key) => chosen[key],
                                 None => 1,
                                 _ => return Err(unsupported("unknown entry counter multiplier")),
                             };
@@ -644,6 +731,11 @@ impl World {
             self.memories
                 .get_mut_or_default(id)
                 .set_choice(&key, crate::memory::ChoiceValue::CreatureType(value));
+        }
+        for (key, n) in plan.counts {
+            self.memories
+                .get_mut_or_default(id)
+                .set_choice(&key, crate::memory::ChoiceValue::Number(n));
         }
         for (kind, amount) in plan.counters {
             self.emit(

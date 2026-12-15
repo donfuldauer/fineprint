@@ -16,7 +16,7 @@ fn invalid() -> Interrupt {
 }
 
 impl World {
-    fn show_action_object(&mut self, object: ObjectId) -> Result<(), Interrupt> {
+    pub(super) fn show_action_object(&mut self, object: ObjectId) -> Result<(), Interrupt> {
         self.play
             .knowledge
             .reveal_to_all(&self.zones, object)
