@@ -133,7 +133,10 @@ impl Session {
                 ChoiceSession::start(anchor, procedure(Arc::clone(&tap))).map_err(rejected)?;
             match chunk.status() {
                 Status::Pending(r) => {
-                    fresh_tick = r.choice_type != req.choice_type;
+                    // A movement can interrupt another prompt of exactly
+                    // the same kind. Nested prompts are distinct decisions,
+                    // even if their text and chooser happen to be identical.
+                    fresh_tick = r != req || (movement && !fork::boundary(r));
                     next = read_tap(&tap).ok_or(ApiError::NoPendingChoice)?;
                     Some(chunk)
                 }
@@ -351,7 +354,7 @@ mod tests {
         assert_ne!(e.replay_checkpoint(id).unwrap().unwrap(), before);
     }
     #[test]
-    fn sandbox_independent_format_switches() {
+    fn req_api_003_sandbox_independent_format_switches() {
         for free in [false, true] {
             for undo in [false, true] {
                 let mut engine = engine();
@@ -384,7 +387,7 @@ mod tests {
         }
     }
     #[test]
-    fn sandbox_history_round_trip_and_rewind() {
+    fn req_api_003_sandbox_history_round_trip_and_rewind() {
         let mut e = engine();
         let mut conf = config(TimeoutPolicy::AutoPass);
         conf.format.allow_engine_undo = true;
@@ -425,7 +428,7 @@ mod tests {
         );
     }
     #[test]
-    fn sandbox_replacement_and_bypass() {
+    fn req_api_003_sandbox_replacement_and_bypass() {
         let (mut e, id) = started(TimeoutPolicy::AutoPass, 23);
         play(&mut e, id, 2);
         e.execute_sandbox_command(
@@ -475,7 +478,7 @@ mod tests {
     }
 
     #[test]
-    fn sandbox_trigger_bypass_and_live_rules() {
+    fn req_api_003_sandbox_trigger_bypass_and_live_rules() {
         use crate::turn::HeartbeatHost;
         for bypass in [false, true] {
             let (mut e, id) = started(TimeoutPolicy::AutoPass, 23);
@@ -607,6 +610,122 @@ mod tests {
                 e.get_pending_choice(session).unwrap().unwrap().choice_type,
                 ChoiceType::PriorityAction
             );
+        }
+    }
+
+    // REQ-API-003, REQ-EVENT-001. CR 400.5, 608.2c.
+    #[test]
+    fn req_api_003_sandbox_stack_edits_resolve_in_order() {
+        let (mut e, id) = started(TimeoutPolicy::AutoPass, 23);
+        play(&mut e, id, 2);
+        e.execute_sandbox_command(
+            id,
+            &request(SandboxCommand::SpawnCard {
+                card_def_id: GREEN.into(),
+                zone: ZoneId::Stack,
+                position: Position::Bottom,
+                owner: P1,
+                controller: P2,
+                face_down: false,
+            }),
+        )
+        .unwrap();
+        let object = e.session(id).unwrap().live.zones.contents(ZoneId::Hand(P1))[0];
+        e.execute_sandbox_command(
+            id,
+            &request(SandboxCommand::MoveObject {
+                object,
+                to: ZoneId::Stack,
+                position: Position::Top,
+                bypass_replacements: true,
+                bypass_triggers: true,
+            }),
+        )
+        .unwrap();
+        let w = &e.session(id).unwrap().live;
+        assert_eq!(w.stack_entries().len(), 2);
+        assert_eq!(w.stack_entries()[0].controller, P2);
+        assert_eq!(w.stack_entries()[1].controller, P1);
+        assert_eq!(
+            w.zones.contents(ZoneId::Stack),
+            [w.stack_entries()[1].id, w.stack_entries()[0].id]
+        );
+        let bytes = e.serialize_state(id).unwrap();
+        let copy = e.deserialize_state(&bytes).unwrap();
+        assert_eq!(play(&mut e, id, 4), play(&mut e, copy, 4));
+        let w = &e.session(id).unwrap().live;
+        assert!(w.stack_entries().is_empty());
+        assert_eq!(w.zones.contents(ZoneId::Battlefield).len(), 2);
+    }
+
+    // REQ-API-003. CR 616.1. Distinct replacements can have identical prompt types.
+    #[test]
+    fn req_api_003_sandbox_nested_optional_rewind() {
+        let mut e = engine();
+        let mut cfg = config(TimeoutPolicy::AutoPass);
+        cfg.format.allow_engine_undo = true;
+        let id = e.create_match(cfg, 23).unwrap();
+        play(&mut e, id, 2);
+        let mut objects = Vec::new();
+        for owner in [P1, P2] {
+            e.execute_sandbox_command(
+                id,
+                &request(SandboxCommand::SpawnCard {
+                    card_def_id: GREEN.into(),
+                    zone: ZoneId::Battlefield,
+                    position: Position::Bottom,
+                    owner,
+                    controller: owner,
+                    face_down: false,
+                }),
+            )
+            .unwrap();
+            let object = *e
+                .session(id)
+                .unwrap()
+                .live
+                .zones
+                .contents(ZoneId::Battlefield)
+                .last()
+                .unwrap();
+            objects.push((object, owner));
+            e.execute_sandbox_command(id,&request(SandboxCommand::InjectReplacementEffect{
+                node:serde_json::json!({
+                    "abilityId":"optional","kind":"REPLACEMENT","optional":true,
+                    "match":{"event":"ZONE_CHANGE","affected":{"ref":"SELF"},"filters":{"to":"GRAVEYARD"}},
+                    "replaceWith":[{"op":"SKIP"}]
+                }),controller:owner,source:Some(object)
+            })).unwrap();
+        }
+        for (object, owner) in objects {
+            e.execute_sandbox_command(
+                id,
+                &request(SandboxCommand::MoveObject {
+                    object,
+                    to: ZoneId::Graveyard(owner),
+                    position: Position::Top,
+                    bypass_replacements: false,
+                    bypass_triggers: false,
+                }),
+            )
+            .unwrap();
+            let q = e.get_pending_choice(id).unwrap().unwrap();
+            assert_eq!(q.choice_type, ChoiceType::ChooseOptionalTrigger);
+            assert_eq!(q.chooser, owner);
+        }
+        let bytes = e.serialize_state(id).unwrap();
+        let copy = e.deserialize_state(&bytes).unwrap();
+        for session in [id, copy] {
+            let q = e
+                .execute_sandbox_command(
+                    session,
+                    &request(SandboxCommand::RewindToSnapshot { ticks: 1 }),
+                )
+                .unwrap()
+                .pending
+                .unwrap();
+            assert_eq!(q.choice_type, ChoiceType::ChooseOptionalTrigger);
+            assert_eq!(q.chooser, P1);
         }
     }
 }

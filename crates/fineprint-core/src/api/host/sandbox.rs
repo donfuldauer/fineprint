@@ -25,6 +25,62 @@ impl World {
         }
     }
 
+    // CR 400.5, 608.2c. A sandbox insertion has no cast or cast-trigger
+    // event. Keep the top-first zone and bottom-first resolution stack aligned.
+    fn register_sandbox_spell(
+        &mut self,
+        id: ObjectId,
+        position: Position,
+    ) -> Result<(), SandboxError> {
+        use crate::casting::{CastKind, CastRequest};
+        use crate::resolve::{EntryKind, PermanentSpellKind, SpellFacts, StackEntry};
+        let obj = self
+            .zones
+            .object(id)
+            .ok_or_else(|| reject("missing stack object"))?;
+        let (controller, owner) = (obj.controller, obj.owner);
+        let (facts, script) = if obj.face_down {
+            (
+                SpellFacts::permanent(PermanentSpellKind::Plain),
+                super::resolve::Script::default(),
+            )
+        } else {
+            let face = self.face(id).ok_or_else(|| reject("missing stack face"))?;
+            let script = self.script(&CastRequest {
+                object: id,
+                caster: controller,
+                kind: CastKind::Spell {
+                    face_index: 0,
+                    cast_mode: "NORMAL".into(),
+                },
+            });
+            if script.modes.is_some() || script.slots.iter().any(|s| s.min > 0) {
+                return Err(reject("stack edit requires explicit targets or modes"));
+            }
+            (super::resolve::spell_facts(face), script)
+        };
+        let len = self.play.stack.len();
+        let index = match position {
+            Position::Top => len,
+            Position::Bottom => 0,
+            Position::Index(n) => len.saturating_sub(n),
+        };
+        self.play.stack.insert(
+            index,
+            StackEntry {
+                id,
+                source: Some(id),
+                controller,
+                owner,
+                kind: EntryKind::Spell(facts),
+                targets: vec![],
+                instructions: vec![],
+                has_intervening_if: false,
+            },
+        );
+        self.bind(id, script, &[]).map_err(reject)
+    }
+
     pub(super) fn edit_components(
         &mut self,
         command: &SandboxCommand,
@@ -91,6 +147,15 @@ impl World {
         self.zones = c.zones;
         self.ids = c.ids;
         self.permanents = c.permanents;
+        if let SandboxCommand::MutatePermanent { object, mutations } = command
+            && mutations
+                .iter()
+                .any(|m| matches!(m, crate::sandbox::PermanentMutation::SetController(_)))
+            && let Some(base) = self.play.hooks.flow.base_controllers.get_mut(object)
+            && let Some(edited) = self.permanents.get(*object)
+        {
+            *base = edited.controller();
+        }
         self.memories = c.memories;
         self.lki = c.lki;
         self.events = c.events;
@@ -105,6 +170,14 @@ impl World {
         if let (Some(id), Some(def)) = (applied.spawned, spawn) {
             let card = self.zones.object(id).ok_or_else(|| reject(id))?.card;
             Arc::make_mut(&mut self.defs).insert(card, def);
+            if let SandboxCommand::SpawnCard {
+                zone: ZoneId::Stack,
+                position,
+                ..
+            } = command
+            {
+                self.register_sandbox_spell(id, *position)?;
+            }
             self.game
                 .stamp_object(id, crate::layers::StampReason::EntersZone)
                 .map_err(reject)?;
@@ -204,6 +277,7 @@ impl World {
         if to.owner().is_some_and(|p| p != before.owner) {
             return Err(failure("wrong destination owner".into()));
         }
+        let card = before.card;
         let controlled = |z| matches!(z, ZoneKind::Battlefield | ZoneKind::Stack);
         let event = GameEvent::ZoneChange {
             object: *object,
@@ -225,10 +299,19 @@ impl World {
         };
         self.play.suppress_triggers = false;
         result?;
-        self.play.stack.retain(|e| {
-            !matches!(e.kind, crate::resolve::EntryKind::Spell(_))
-                || self.zones.object(e.id).is_some()
-        });
+        if self.zones.object(*object).is_none() {
+            self.pop_entry(*object);
+        }
+        if let Some(id) = self.zones.object_of_card(card)
+            && id != *object
+            && self
+                .zones
+                .object(id)
+                .is_some_and(|o| o.zone == ZoneId::Stack)
+        {
+            self.register_sandbox_spell(id, *position)
+                .map_err(|e| failure(e.to_string()))?;
+        }
         Ok(SandboxApplied::default())
     }
 
@@ -362,6 +445,37 @@ impl World {
         use serde::Deserialize;
         let a = ReplacementAbilityAST::deserialize(node).map_err(reject)?;
         use fineprint_dsl::ability::{FilterValue, ShieldUses};
+        if a.matcher.event == EventKind::Enters {
+            for op in &a.replace_with {
+                if let ReplacementOp::ModifyEvent { set } = op {
+                    let counter = matches!(set.get("counterKind"),Some(FilterValue::Name(k)) if !k.trim().is_empty());
+                    let amount = set.contains_key("amount") || set.contains_key("counterCount");
+                    let from = set.contains_key("counterCountFrom");
+                    let valid = !set.is_empty()
+                        && counter == (amount || from)
+                        && !(from && amount)
+                        && !(set.contains_key("amount") && set.contains_key("counterCount"))
+                        && set.iter().all(|(key, v)| match (key.as_str(), v) {
+                            ("controller", FilterValue::Name(n)) => n == "CONTROLLER",
+                            ("copyFrom", FilterValue::Name(n)) => {
+                                n == "SOURCE" && ctx.source.is_some()
+                            }
+                            ("counterKind", _) => counter,
+                            ("amount" | "counterCount", FilterValue::Int(n)) => *n > 0,
+                            ("counterCountFrom", FilterValue::Name(n)) => {
+                                matches!(n.as_str(), "X" | "CHOSEN_CHAPTER")
+                            }
+                            ("counterMultiplier", FilterValue::Name(n)) => {
+                                amount && n == "COLORS_SPENT_TO_CAST"
+                            }
+                            _ => false,
+                        });
+                    if !valid {
+                        return Err(reject("invalid entry modification"));
+                    }
+                }
+            }
+        }
         // Use the same continuous DSL rules as printed abilities for replacements
         // that decide at event time, rather than freezing their object selector.
         let live = match a.matcher.event {
@@ -491,6 +605,11 @@ impl World {
         let action = match a.replace_with.as_slice() {
             [ReplacementOp::Skip] if !consume.is_empty() => Action::Instead(consume),
             [ReplacementOp::Skip] => Action::Skip,
+            [ReplacementOp::ModifyEvent { .. }] if !consume.is_empty() => {
+                return Err(reject(
+                    "counter-backed modification cannot spend its counter",
+                ));
+            }
             [ReplacementOp::ModifyEvent { set }] if set.len() == 1 => {
                 use crate::replacement::{AmountOp, Modification};
                 Action::Modify(match set.first_key_value().map(|(k, v)| (k.as_str(), v)) {
@@ -574,5 +693,69 @@ impl World {
             self.replacements.add(effect).map_err(reject)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::host_tests::world;
+    use super::*;
+    use crate::api::test_support::{P1, P2};
+    use fineprint_dsl::effect::DurationAST;
+    use serde_json::json;
+
+    // REQ-API-003. CR 611.2c. Control expiry exposes the edited base.
+    #[test]
+    fn req_api_003_sandbox_controller_survives_expiry() {
+        let (mut w, id) = world(3, 0);
+        w.play.hooks.current = Some(super::super::environment::context(P1, id));
+        w.change_controllers(&[(id, P2)], &DurationAST::UntilEndOfTurn, Some(id))
+            .unwrap();
+        w.edit_components(&SandboxCommand::MutatePermanent {
+            object: id,
+            mutations: vec![crate::sandbox::PermanentMutation::SetController(P2)],
+        })
+        .unwrap();
+        w.end_of_turn_cleanup().unwrap();
+        assert_eq!(w.permanents.get(id).unwrap().controller(), P2);
+    }
+
+    // REQ-API-003, REQ-EVENT-001. CR 614.12. Reject before installing the rule.
+    #[test]
+    fn req_api_003_sandbox_rejects_incomplete_modifications() {
+        let (mut w, id) = world(3, 0);
+        let ctx = super::super::environment::context(P1, id);
+        let entry = |set: serde_json::Value| {
+            json!({
+                "kind":"REPLACEMENT","abilityId":"charge",
+                "match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+                "replaceWith":[{"op":"MODIFY_EVENT","set":set}]
+            })
+        };
+        for set in [
+            json!({"counterKind":"charge","counterCountFrom":"unknown"}),
+            json!({"controller":"unknown"}),
+            json!({"copyFrom":"unknown"}),
+            json!({"counterKind":"charge","amount":-1}),
+        ] {
+            assert!(w.inject_replacement(&ctx, &entry(set)).is_err());
+            assert!(w.play.injected_replacements.is_empty());
+        }
+        w.inject_replacement(&ctx, &entry(json!({"counterKind":"charge","amount":2})))
+            .unwrap();
+        let mut shield = json!({
+            "kind":"REPLACEMENT","abilityId":"shield",
+            "shield":{"uses":"COUNTER_BACKED","counterKind":"shield"},
+            "match":{"event":"DIES","affected":{"ref":"SELF"}},
+            "replaceWith":[{"op":"MODIFY_EVENT","set":{"amount":1}}]
+        });
+        assert!(
+            w.inject_replacement(&ctx, &shield)
+                .unwrap_err()
+                .to_string()
+                .contains("counter-backed")
+        );
+        shield["replaceWith"] = json!([{"op":"SKIP"}]);
+        w.inject_replacement(&ctx, &shield).unwrap();
     }
 }

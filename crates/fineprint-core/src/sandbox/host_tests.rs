@@ -522,11 +522,8 @@ fn req_api_003_mutate_permanent_damage() {
     mutate(&mut h, a, vec![PermanentMutation::SetDamage(4)]).expect("same");
     mutate(&mut h, a, vec![PermanentMutation::SetDamage(1)]).expect("down");
     assert_eq!((damage(&h, a), damage(&h, b)), (1, 3));
-    // The repeated assignment was a no-op. Lowering damage replays one
-    // trigger-invisible batch containing both positive marks.
-    assert_eq!(h.components().events.log().len(), start + 3);
-    let batch = &h.components().events.log().batches()[start + 2];
-    assert_eq!(batch.events.len(), 2);
+    // REQ-EVENT-001. Lowering a mark deals no damage to either permanent.
+    assert_eq!(h.components().events.log().len(), start + 2);
     assert!(h.trigger_visible_batches().is_empty());
     mutate(&mut h, b, vec![PermanentMutation::SetDamage(0)]).expect("zero");
     assert_eq!((damage(&h, a), damage(&h, b)), (1, 0));
@@ -651,6 +648,21 @@ fn req_api_003_mutate_permanent_components() {
                 },
             )
         };
+        if !meld {
+            assert_rejected_unchanged(
+                &mut h,
+                &SandboxCommand::MutatePermanent {
+                    object: target,
+                    mutations: vec![
+                        mutation.clone(),
+                        PermanentMutation::SetMemoryChoice {
+                            key: "removed".into(),
+                            value: ChoiceValue::Number(1),
+                        },
+                    ],
+                },
+            );
+        }
         mutate(&mut h, target, vec![mutation]).expect("combine");
         let perm = h.components().permanents.get(a).expect("combined");
         assert_eq!(perm.melded, meld);
