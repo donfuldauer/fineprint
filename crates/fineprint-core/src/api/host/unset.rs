@@ -283,18 +283,24 @@ mod tests {
         f.abilities=(1..=6).map(|n|serde_json::from_value(json!({"kind":"TRIGGERED","abilityId":format!("light{n}"),"trigger":{"mode":"EVENT","event":{"kind":"ROLLED_DIE","subject":{"ref":"SELF"},"filters":{"variant":format!("VISIT_{n}")}}},"effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]})).unwrap()).collect();
         d
     }
-    struct Cards;
-    impl CardCatalog for Cards {
-        fn card_facts(&self, _: &str) -> Option<CardFacts> {
-            None
-        }
-    }
     #[test]
     fn req_obj_002_deck_policy() {
+        use crate::format::{
+            BanList, BanListRef, BanListSource, DeckEntry, DeckIssueCode, validate_deck,
+        };
         struct Catalog(BTreeMap<String, CardDefinitionDSL>);
+        impl BanListSource for Catalog {
+            fn ban_list(&self, _: &BanListRef) -> Option<&BanList> {
+                None
+            }
+        }
         impl CardCatalog for Catalog {
             fn card_facts(&self, id: &str) -> Option<CardFacts> {
-                Cards.card_facts(id)
+                self.0.get(id).map(|_| CardFacts {
+                    support_status: fineprint_dsl::card::SupportStatus::Verified,
+                    digital_only: false,
+                    is_basic_land: false,
+                })
             }
             fn definition(&self, id: &str) -> Option<&CardDefinitionDSL> {
                 self.0.get(id)
@@ -311,7 +317,17 @@ mod tests {
         assert!(ext_unset::validate(&deck, &catalog).is_err());
         deck.command_zone.push("1".into());
         assert!(ext_unset::validate(&deck, &catalog).is_err());
-        assert!(!enabled(&crate::format::multiplayer()));
+        deck.command_zone.clear();
+        deck.main.push(DeckEntry {
+            card_def_id: "0".into(),
+            count: 1,
+        });
+        for format in [crate::format::multiplayer(), ext_unset::preset()] {
+            let result = validate_deck(&deck, &format, &catalog, &catalog);
+            assert!(result.errors.iter().any(
+                |e| e.code == DeckIssueCode::NotLegal && e.card_def_id.as_deref() == Some("0")
+            ));
+        }
     }
     #[test]
     fn req_obj_002_visit_and_junkyard() {
@@ -371,5 +387,70 @@ mod tests {
             state.permanents.get(p2).unwrap().designation("sector"),
             Some(&DesignationValue::Text("alpha".into()))
         );
+    }
+
+    #[test]
+    fn req_obj_002_augment_join_requires_live_unaugmented_host() {
+        let (mut w, target) = world(1, 1);
+        let source = w.zones.contents(ZoneId::Hand(P1))[0];
+        let mut d = defs().remove(0);
+        let f = &mut d.faces[0];
+        f.card_types = vec!["Creature".into()];
+        f.subtypes.clear();
+        f.abilities = vec![
+            serde_json::from_value(json!({
+                "kind":"KEYWORD", "keyword":"HOST", "abilityId":"host", "params":{}
+            }))
+            .unwrap(),
+        ];
+        Arc::make_mut(&mut w.defs).insert(w.zones.object(target).unwrap().card, d);
+        assert!(!w.can_augment(target));
+        w.format = Arc::new(ext_unset::preset());
+        assert!(w.can_augment(target));
+        w.join_host(source, source).unwrap();
+        assert_eq!(w.zones.object(source).unwrap().zone, ZoneId::Hand(P1));
+        w.join_host(source, target).unwrap();
+        assert!(w.zones.object(source).is_none());
+        assert_eq!(w.permanents.get(target).unwrap().components.len(), 2);
+        assert!(!w.can_augment(target));
+    }
+
+    #[test]
+    fn req_obj_002_sprocket_choice_and_crank() {
+        let (mut w, _) = world(1, 0);
+        w.format = Arc::new(ext_unset::preset());
+        let mut d = ride(0);
+        d.layout = LayoutBehavior::Normal;
+        let f = &mut d.faces[0];
+        f.subtypes = vec!["Contraption".into()];
+        f.abilities =
+            vec![serde_json::from_value(json!({
+            "kind":"TRIGGERED", "abilityId":"machine",
+            "trigger":{"mode":"EVENT","event":{"kind":"DESIGNATION_GAINED",
+                "subject":{"ref":"SELF"},"filters":{"variant":"CRANK"}}},
+            "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]
+        })).unwrap()];
+        let card = w.game.issue_card_id().unwrap();
+        Arc::make_mut(&mut w.defs).insert(card, d);
+        w.play.variants.decks.insert(P1, vec![card]);
+        let mut session = ChoiceSession::start(w, |w: &mut World, c: &mut ChoiceContext<'_>| {
+            w.open_supplement(c, P1, true)?;
+            w.crank(c, P1)?;
+            w.crank(c, P1)
+        })
+        .unwrap();
+        let sprocket = session.pending().unwrap();
+        assert_eq!(sprocket.chooser, P1);
+        session.submit_default(sprocket.request_id).unwrap();
+        let crank = session.pending().unwrap();
+        assert_eq!(crank.chooser, P1);
+        session
+            .submit(crank.request_id, ChoiceResponse::Yes)
+            .unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("extra choice")
+        };
+        assert_eq!(state.play.waiting.len(), 1);
+        assert_eq!(state.play.variants.cranks[&P1], 2);
     }
 }
