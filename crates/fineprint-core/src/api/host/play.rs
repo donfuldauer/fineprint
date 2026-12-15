@@ -42,6 +42,8 @@ pub(crate) struct Play {
     pub(crate) ante: crate::format::ante::Ante,
     pub(crate) command: Command,
     pub(super) digital: super::digital::Digital,
+    pub(crate) companion_options: BTreeMap<PlayerId, BTreeMap<ObjectId, String>>,
+    pub(super) companions: BTreeMap<PlayerId, (ObjectId, CardId)>,
     pub(super) seats_at_turn_start: Vec<PlayerId>,
     pub(crate) nested_departures: Vec<(u64, PlayerId)>,
     pub(super) involved: BTreeMap<PlayerId, u64>,
@@ -155,6 +157,14 @@ impl Play {
         if !self.sneak.is_empty() {
             out.extend_from_slice(b"sneak-target");
             self.sneak.encode_canonical(out);
+        }
+        if !self.companion_options.is_empty() {
+            out.extend_from_slice(b"companion-options");
+            self.companion_options.encode_canonical(out);
+        }
+        if !self.companions.is_empty() {
+            out.extend_from_slice(b"companions");
+            self.companions.encode_canonical(out);
         }
         self.lands.encode_canonical(out);
         self.pools.encode_canonical(out);
@@ -1259,6 +1269,16 @@ impl World {
     }
     fn specials(&self, p: PlayerId) -> Vec<SpecialCandidate> {
         let mut out = vec![];
+        if let Some(&(object, _)) = self.play.companions.get(&p)
+            && !self.payable_routes(p, object, "COMPANION").is_empty()
+        {
+            out.push(SpecialCandidate {
+                kind: "COMPANION".into(),
+                object,
+                could_begin_to_cast: false,
+                available: true,
+            });
+        }
         if let Some(object) = self.play.variants.plane
             && !self.payable_routes(p, object, "ROLL_PLANAR_DIE").is_empty()
         {
@@ -1322,6 +1342,9 @@ impl World {
         let Some(route) = self.pay_special(p, id, action_kind, choices)? else {
             return Ok(());
         };
+        if action_kind == "COMPANION" {
+            return self.take_companion(p, id);
+        }
         if action_kind == "ROLL_PLANAR_DIE" {
             return self.roll_planar(p, id);
         }

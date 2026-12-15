@@ -17123,3 +17123,29 @@ remains the generic DSL payload as in #35 FP-034.
 Alternatives. Freezing every set at resolution would ignore the explicit
 option. Accepting selectors directly in the registry would change its
 existing contract and discard the parent instruction's bindings.
+
+## #329 Companion reveal and conditions
+
+REQ-NET-003 §15.3 groups Companion with opening-hand actions. CR 103.2b
+and 702.139a–b (2026-11-06) place the optional reveal before shuffling.
+Use PREGAME_ACTION then and again at CR 103.6 for opening-hand actions.
+Evaluate the submitted main list with commanders included. A private
+request uses local handles for sideboard options. Only the selected card
+receives an outside identity and becomes public.
+
+The DSL condition name uses its final dot-separated component as a deck
+predicate. Supported predicates are `even_mana_values`, `odd_mana_values`
+(nonlands), `singleton_nonlands`, `permanents_mana_value_le_2`,
+`nonlands_mana_value_ge_3`, `min_plus_twenty`, `no_repeated_mana_symbols`,
+`shared_card_type` (nonlands), `permanents_activated_abilities` and
+`creatures_with_<subtype>_or_<subtype>` (any number of alternatives).
+An unrecognized predicate never grants a reveal.
+
+Client mapping. For a PREGAME_ACTION with reason 103.2b, resolve each
+eligible object wire id against the owner's
+`players[].designations.companionOptions` map. Display that definition
+and submit its handle in SUBMIT_PREGAME.objects, or an empty list to pass.
+The public `players[].designations.companion` field identifies the
+revealed definition after the request closes. Later SPECIAL_ACTION
+requests of kind COMPANION include a fresh handle. Submit that action
+unchanged and use the resulting hand object's id for subsequent plays.

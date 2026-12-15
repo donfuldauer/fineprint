@@ -56,6 +56,13 @@ impl Route {
 
 impl World {
     fn action_routes(&self, p: PlayerId, id: ObjectId, kind: &str) -> Vec<Route> {
+        if kind == "COMPANION" && self.can_take_companion(p, id) {
+            return ManaCostDSL::parse("{3}")
+                .ok()
+                .map(|m| Route::mana(kind, m))
+                .into_iter()
+                .collect();
+        }
         if kind == "ROLL_PLANAR_DIE" && self.play.variants.plane == Some(id) {
             return ManaCostDSL::parse(&format!("{{{}}}", self.play.variants.rolls))
                 .ok()

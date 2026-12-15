@@ -31,6 +31,7 @@ mod action_native;
 mod casual;
 mod combat;
 mod commander;
+mod companion;
 mod digital;
 mod subgame;
 mod unset;
@@ -483,6 +484,7 @@ impl Transactional for World {
 
 impl GameStartHost for World {
     fn before_shuffle(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        self.choose_companions(choices)?;
         self.setup_variants(choices)
     }
     // CR 902.5, 902.5a. Recompute the same size for every mulligan.

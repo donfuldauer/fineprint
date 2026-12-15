@@ -241,7 +241,20 @@ pub fn validate_deck(
         ));
     }
     // CR 100.4a (constructed sideboard limit; formats may modify, CR 100.4)
-    if side_total > u64::from(format.deck.max_sideboard) {
+    let commander_companion = format.commander.as_ref().is_some_and(|f| f.enabled)
+        && side_total == 1
+        && side.keys().all(|key| {
+            catalog
+                .definition(key)
+                .and_then(|card| card.faces.first())
+                .is_some_and(|face| {
+                    face.abilities.iter().any(|a| {
+                        matches!(a, fineprint_dsl::ability::AbilityAST::Keyword(k)
+                        if k.keyword.eq_ignore_ascii_case("Companion"))
+                    })
+                })
+        });
+    if side_total > u64::from(format.deck.max_sideboard) && !commander_companion {
         all.push(issue(
             DeckIssueCode::SideboardTooLarge,
             IssueSeverity::Error,

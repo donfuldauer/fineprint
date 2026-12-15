@@ -519,6 +519,9 @@ impl Session {
             game_over: None,
         };
         world.play.command = command;
+        for (&owner, deck) in players.iter().zip(&origin.decks) {
+            world.register_companions(owner, deck).map_err(internal)?;
+        }
         world.play.variants.decks = supplements;
         if crate::format::archenemy::enabled(&world.format) {
             world.start.starting_player = Some(players[0]);
@@ -1699,6 +1702,18 @@ impl IRulesEngine for RulesEngine {
                 other => internal(other),
             })?;
         view.zones.ante = s.live.ante_view();
+        if let Viewer::Player(p) = viewer
+            && let Some(options) = s.live.play.companion_options.get(&p)
+            && let Some(owner) = view
+                .players
+                .iter_mut()
+                .find(|o| o.player_id == crate::view::player_wire(p))
+        {
+            owner.designations.companion_options = options
+                .iter()
+                .map(|(&id, name)| (crate::view::object_wire(id), name.clone()))
+                .collect();
+        }
         Ok(view)
     }
 }

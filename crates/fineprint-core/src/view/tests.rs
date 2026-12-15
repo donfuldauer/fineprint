@@ -1014,6 +1014,8 @@ fn req_net_002_player_designations() {
     assert_eq!(
         p2.designations,
         PlayerDesignationsView {
+            companion: None,
+            companion_options: BTreeMap::new(),
             speed: Some(3),
             citys_blessing: true,
             ring_tempt_count: 2,

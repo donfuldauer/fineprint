@@ -68,6 +68,12 @@ pub struct ManaPoolEntryView {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlayerDesignationsView {
+    /// Publicly revealed companion definition id, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub companion: Option<String>,
+    /// Before reveal, only the choosing seat can identify eligible options.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub companion_options: BTreeMap<String, String>,
     /// The player's speed, or `null` if they have none.
     pub speed: Option<i64>,
     /// Whether the player has the city's blessing.

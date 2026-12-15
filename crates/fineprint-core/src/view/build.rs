@@ -265,6 +265,11 @@ impl<'a> Builder<'a> {
                         .unwrap_or_default(),
                     counters: s.counters().clone(),
                     designations: PlayerDesignationsView {
+                        companion: match s.designation("companion") {
+                            Some(DesignationValue::Text(name)) => Some(name.clone()),
+                            _ => None,
+                        },
+                        companion_options: BTreeMap::new(),
                         speed: int(SPEED),
                         citys_blessing: s.designation(CITYS_BLESSING).is_some(),
                         ring_tempt_count: int(RING_TEMPT_COUNT).unwrap_or(0),
