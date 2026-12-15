@@ -47,7 +47,13 @@ fn combat_triggers(world: &World, id: ObjectId) -> Vec<TriggeredAbilityAST> {
                     .get_or_insert_with(crate::keywords::KeywordRegistry::with_all)
                     .expand(k)
                 {
-                    out.extend(exp.triggered().into_iter().cloned());
+                    // The payment adapter installs these one-shot effects as
+                    // the permanent resolves. Registering the generated
+                    // enters wrapper too schedules a second copy.
+                    out.extend(exp.triggered().into_iter().filter(|t| {
+                        !(matches!(k.keyword.as_str(),"DASH"|"BLITZ"|"WARP")
+                            && matches!(t.effect.as_slice(),[fineprint_dsl::effect::Instruction::CreateDelayedTrigger{..}]))
+                    }).cloned());
                 }
             }
             _ => {}

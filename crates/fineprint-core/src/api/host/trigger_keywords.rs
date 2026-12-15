@@ -512,6 +512,36 @@ mod tests {
         w.apply_damaged_counters(&before).expect("results");
     }
     #[test]
+    fn req_dsl_014_payment_delayed_trigger_is_registered_once() {
+        for key in ["DASH", "WARP", "BLITZ"] {
+            let (mut w, id) = world(0, 0);
+            w.game.set_active_player(Some(P1)).expect("active");
+            grant(
+                &mut w,
+                id,
+                key,
+                json!({"cost":{"cost":"PAY_MANA","mana":"{1}"}}),
+            );
+            let mut h = crate::memory::SpellHistory::default();
+            crate::keywords::record_spell_history(&mut h, Some(key), &[]);
+            w.memories
+                .get_mut_or_default(id)
+                .set_spell_history(h.clone());
+            w.detect_events(&[crate::triggers::TriggerEvent::new(vec![
+                fineprint_dsl::ability::EventKind::Enters,
+            ])
+            .with_object(None, Some(id))])
+                .expect("detect");
+            assert!(w.play.waiting.is_empty(), "{key}");
+            w.cost_entry(id, P1, &h, BTreeMap::new()).expect("entry");
+            w.phase_triggers(fineprint_dsl::ability::StepId::End);
+            assert_eq!(w.play.waiting.len(), 1, "{key}");
+            w.play.waiting.clear();
+            w.phase_triggers(fineprint_dsl::ability::StepId::End);
+            assert!(w.play.waiting.is_empty(), "{key}");
+        }
+    }
+    #[test]
     fn req_dsl_014_read_ahead_crossing() {
         let (mut w, id) = world(2, 0);
         let card = w.zones.object(id).expect("source").card;
