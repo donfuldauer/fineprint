@@ -24,7 +24,7 @@ use crate::choice::{
     ENUMERATION_LIMIT, OrderDestination, PendingChoiceRequest, RequestId, ValidatorContract,
     ValidatorRule,
 };
-use crate::zones::{MoveRequest, Position, ZoneId, ZoneKind, Zones};
+use crate::zones::{MoveRequest, Position, ZoneId, Zones};
 
 /// One owner's simultaneous graveyard entry (REQ-ZONE-001, CR 404.3): two or more nontoken
 /// cards one batch puts on top of that owner's graveyard.
@@ -279,6 +279,16 @@ pub(super) fn arrange(
                 .ok_or(EventError::UnknownObject(*old))
         })
         .collect::<Result<_, _>>()?;
+    place_block(zones, ids, zone, &block)
+}
+
+// CR 400.5: permute only this group's slots, preserving unrelated occupants.
+fn place_block(
+    zones: &mut Zones,
+    ids: &mut IdGenerator<ObjectId>,
+    zone: ZoneId,
+    block: &[ObjectId],
+) -> Result<(), EventError> {
     let members: BTreeSet<ObjectId> = block.iter().copied().collect();
     let current = zones.contents(zone);
     if let Some(&missing) = block.iter().find(|id| !current.contains(id)) {
@@ -291,41 +301,221 @@ pub(super) fn arrange(
         .filter(|(_, id)| members.contains(id))
         .map(|(i, _)| i)
         .collect();
-    if slots.iter().zip(&block).all(|(&i, id)| current[i] == *id) {
+    if slots.iter().zip(block).all(|(&i, id)| current[i] == *id) {
         return Ok(());
     }
     // First every card of the group to the bottom, then each to its slot, top first: when
     // card `i` goes to `slots[i]`, everything above that slot is already final (CR 400.5: the
     // other objects keep their relative order).
-    for &id in &block {
+    for &id in block {
         reposition(zones, ids, id, Position::Bottom)?;
     }
-    for (&slot, &id) in slots.iter().zip(&block) {
+    for (&slot, &id) in slots.iter().zip(block) {
         reposition(zones, ids, id, Position::Index(slot))?;
     }
     Ok(())
 }
 
-/// CR 400.7, CR 400.5: a same-zone reposition in a graveyard (same object, same face).
+/// CR 400.7, CR 400.5: a same-zone reposition in an ordered zone (same identity, controller and face).
 fn reposition(
     zones: &mut Zones,
     ids: &mut IdGenerator<ObjectId>,
     id: ObjectId,
     position: Position,
 ) -> Result<(), EventError> {
-    let face_down = zones
-        .object(id)
-        .ok_or(EventError::UnknownObject(id))?
-        .face_down;
+    let record = zones.object(id).ok_or(EventError::UnknownObject(id))?;
     zones.move_object(
         ids,
         id,
         MoveRequest {
-            to: ZoneKind::Graveyard,
+            to: record.zone.kind(),
             position,
-            face_down,
-            controller: None,
+            face_down: record.face_down,
+            controller: record.rules_controller(),
         },
     )?;
+    Ok(())
+}
+
+// CR 401.4, 405.3. Key by final id so even a reposition within a library
+// contributes only its last placement. Choices use pre-batch identities.
+#[derive(Default)]
+struct Arrivals {
+    libraries: BTreeMap<(PlayerId, OrderDestination), BTreeMap<ObjectId, ObjectId>>,
+    stack: BTreeMap<PlayerId, BTreeMap<ObjectId, ObjectId>>,
+}
+
+impl Arrivals {
+    fn collect(zones: &Zones, markers: &ObjectMarkers, events: &[ExecutedEvent]) -> Self {
+        let mut result = Self::default();
+        let mut seen = BTreeSet::new();
+        for event in events.iter().rev() {
+            let Outcome::ZoneChange(m) = event.outcome else {
+                continue;
+            };
+            if !seen.insert(m.new) {
+                continue;
+            }
+            let Some(record) = zones.object(m.new) else {
+                continue;
+            };
+            let GameEvent::ZoneChange { request, .. } = event.instance.event() else {
+                continue;
+            };
+            match m.to {
+                ZoneId::Library(owner) if !markers.is_token(record.card) => {
+                    let dest = match request.position {
+                        Position::Top => OrderDestination::Top,
+                        Position::Bottom => OrderDestination::Bottom,
+                        Position::Index(_) => continue,
+                    };
+                    result
+                        .libraries
+                        .entry((owner, dest))
+                        .or_default()
+                        .insert(m.new, m.old);
+                }
+                ZoneId::Stack if m.old != m.new => {
+                    result
+                        .stack
+                        .entry(record.controller)
+                        .or_default()
+                        .insert(m.new, m.old);
+                }
+                _ => {}
+            }
+        }
+        result
+    }
+}
+
+// CR 401.4, 405.3. Top-first within the named block. The public stack uses
+// the top list, with its CR reason distinguishing it from a private library.
+fn choose_block<E: From<crate::choice::Interrupt>>(
+    choices: &mut crate::choice::ChoiceContext<'_>,
+    player: PlayerId,
+    zone: ZoneId,
+    destination: OrderDestination,
+    current: &[ObjectId],
+    entries: &BTreeMap<ObjectId, ObjectId>,
+) -> Result<Vec<ObjectId>, E> {
+    let default_order: Vec<_> = current
+        .iter()
+        .filter_map(|id| entries.get(id).copied())
+        .collect();
+    if default_order.len() < 2 {
+        return Ok(entries.keys().copied().collect());
+    }
+    let by_old: BTreeMap<_, _> = entries.iter().map(|(&new, &old)| (old, new)).collect();
+    let group = GraveyardOrderGroup {
+        owner: player,
+        cards: by_old.keys().copied().collect(),
+        default_order,
+    };
+    let mut req = group.request(choices.next_request_id());
+    req.hidden = zone != ZoneId::Stack;
+    req.reason.cr = if req.hidden { "CR 401.4" } else { "CR 405.3" }.to_owned();
+    req.payload = ChoicePayload::OrderCards {
+        cards: group.cards,
+        destinations: vec![destination],
+    };
+    let bottom = destination == OrderDestination::Bottom;
+    let (top, bottom_list) = if bottom {
+        (vec![], group.default_order)
+    } else {
+        (group.default_order, vec![])
+    };
+    req.default_on_timeout = ChoiceResponse::SubmitOrdering {
+        top,
+        bottom: bottom_list,
+        graveyard: vec![],
+    };
+    let ChoiceResponse::SubmitOrdering {
+        top,
+        bottom: bottom_list,
+        ..
+    } = choices.ask(req)?
+    else {
+        return Err(
+            crate::choice::Interrupt::Error(crate::choice::ChoiceError::Procedure(
+                "expected ordering".into(),
+            ))
+            .into(),
+        );
+    };
+    let selected = if bottom { bottom_list } else { top };
+    if !is_permutation(&selected, &by_old.keys().copied().collect::<Vec<_>>()) {
+        return Err(
+            crate::choice::Interrupt::Error(crate::choice::ChoiceError::Procedure(
+                "invalid ordering".into(),
+            ))
+            .into(),
+        );
+    }
+    Ok(selected.iter().map(|old| by_old[old]).collect())
+}
+
+// CR 404.3, 401.4, 405.3. The bus rolls back the whole batch on any
+// interruption, including a later owner's still-pending choice.
+pub(crate) fn order_arrivals<E: From<EventError> + From<crate::choice::Interrupt>>(
+    ctx: &mut super::EventContext<'_>,
+    events: &[ExecutedEvent],
+    apnap: &[PlayerId],
+    choices: &mut crate::choice::ChoiceContext<'_>,
+) -> Result<(), E> {
+    let groups = groups_of(ctx.zones, ctx.events.markers(), events);
+    if !groups.is_empty() {
+        let renamed = events
+            .iter()
+            .filter_map(|e| match e.outcome {
+                Outcome::ZoneChange(m) => Some((m.old, m.new)),
+                _ => None,
+            })
+            .collect();
+        for group in groups {
+            let answer = choices.ask(group.request(choices.next_request_id()))?;
+            arrange(
+                ctx.zones,
+                ctx.ids,
+                &group.order_from_response(&answer)?,
+                &renamed,
+            )?;
+        }
+    }
+    let arrivals = Arrivals::collect(ctx.zones, ctx.events.markers(), events);
+    for ((player, destination), entries) in arrivals.libraries {
+        if entries.len() < 2 {
+            continue;
+        }
+        let zone = ZoneId::Library(player);
+        let block = choose_block::<E>(
+            choices,
+            player,
+            zone,
+            destination,
+            &ctx.zones.contents(zone),
+            &entries,
+        )?;
+        place_block(ctx.zones, ctx.ids, zone, &block)?;
+    }
+    if !arrivals.stack.is_empty() {
+        let current = ctx.zones.contents(ZoneId::Stack);
+        let mut groups: Vec<_> = arrivals.stack.into_iter().collect();
+        groups.sort_by_key(|(p, _)| apnap.iter().position(|id| id == p).unwrap_or(apnap.len()));
+        let mut blocks = Vec::new();
+        for (player, entries) in groups {
+            blocks.push(choose_block::<E>(
+                choices,
+                player,
+                ZoneId::Stack,
+                OrderDestination::Top,
+                &current,
+                &entries,
+            )?);
+        }
+        // Ask in APNAP order, place the active player's block lowest.
+        let block: Vec<_> = blocks.into_iter().rev().flatten().collect();
+        place_block(ctx.zones, ctx.ids, ZoneId::Stack, &block)?;
+    }
     Ok(())
 }

@@ -651,7 +651,7 @@ impl Bus<'_, '_, '_> {
     /// [`EventContext::execute_batch_with_entry_copies`]: there is no separate `BecomeCopy`
     /// event and the copy is not offered to replacement effects (distinct from the CR 614.12
     /// look-ahead, a later unit).
-    fn execute(&mut self, planned: Vec<Planned>) -> Result<(), BusError> {
+    fn execute(&mut self, planned: Vec<Planned>) -> Result<(), BusInterrupt> {
         if planned.is_empty() {
             return Ok(());
         }
@@ -681,6 +681,16 @@ impl Bus<'_, '_, '_> {
             self.ctx
                 .execute_batch_with_entry_copies(&batch, &entry_copies)?
         };
+        // CR 404.3, 401.4, 405.3: only final destinations count, including SBA batches.
+        if executed.events.len() > 1 {
+            let apnap = self.player_order();
+            crate::events::order_arrivals::<BusInterrupt>(
+                self.ctx,
+                &executed.events,
+                &apnap,
+                self.choices,
+            )?;
+        }
         // CR 400.7: a moved object is a new object; its old id is retired for later batches.
         for ev in &executed.events {
             if let crate::events::Outcome::ZoneChange(m) = &ev.outcome
