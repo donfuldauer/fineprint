@@ -42,6 +42,7 @@ export function phaseDisplay(view: View) {
 
 let preview: HTMLElement | undefined;
 let owner: HTMLButtonElement | undefined;
+const dismissed = new WeakSet<HTMLButtonElement>();
 
 /** Remove any floating card before a drag or viewer transition. */
 export function clearCardPreview() {
@@ -51,7 +52,8 @@ export function clearCardPreview() {
 }
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && preview) {
+  if (e.key === "Escape" && preview && owner) {
+    dismissed.add(owner);
     clearCardPreview();
     e.stopImmediatePropagation();
   }
@@ -200,9 +202,14 @@ export function card(c: CardView, pack: Pack): HTMLButtonElement {
       inspect();
     }
   });
-  tile.addEventListener("pointerenter", (e) => {
-    if (e.pointerType === "mouse" && !e.buttons) show();
-  });
+  // A newly drawn card can already be under the pointer when a land
+  // leaves the hand. Recover on motion even without a fresh enter event.
+  function hover(e: PointerEvent) {
+    if (e.pointerType === "mouse" && !e.buttons && owner !== tile && !dismissed.has(tile))
+      show();
+  }
+  tile.addEventListener("pointerenter", hover);
+  tile.addEventListener("pointermove", hover);
   // Assistive technology may move focus without a preceding key event.
   // Ignore pointer focus and the browser returning focus after inspection.
   tile.addEventListener("focus", () => {
@@ -210,7 +217,10 @@ export function card(c: CardView, pack: Pack): HTMLButtonElement {
   });
   tile.addEventListener("pointerdown", hide);
   tile.addEventListener("click", hide, true);
-  tile.addEventListener("pointerleave", hide);
+  tile.addEventListener("pointerleave", () => {
+    dismissed.delete(tile);
+    hide();
+  });
   tile.addEventListener("blur", hide);
   tile.addEventListener("dragstart", hide);
   return tile;
