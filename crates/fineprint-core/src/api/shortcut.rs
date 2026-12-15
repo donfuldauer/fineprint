@@ -53,7 +53,15 @@ impl Session {
                 payload,
             });
         }
-        let mut request = self.chunk.as_ref()?.pending()?.clone();
+        Some(self.project_request(self.chunk.as_ref()?.pending()?.clone(), request_id))
+    }
+
+    /// Use the same public request shape for interactive answers and local bots.
+    pub(super) fn project_request(
+        &self,
+        mut request: PendingChoiceRequest,
+        request_id: RequestId,
+    ) -> PendingChoiceRequest {
         request.request_id = request_id;
         if let ChoicePayload::PriorityAction {
             can_pass,
@@ -73,7 +81,7 @@ impl Session {
                 }
             }
         }
-        Some(request)
+        request
     }
 
     pub(super) fn propose(

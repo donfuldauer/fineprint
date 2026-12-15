@@ -11,7 +11,7 @@ publish = false
 [dependencies]
 # The `.pzl` runner (`cargo xtask pzl`) runs scenarios on the engine (docs/DECISIONS.md
 # "#51 FP-049 — The runner command lives in xtask").
-fineprint-core.workspace = true
+fineprint-core = { workspace = true, features = ["simulation"] }
 fineprint-ingest.workspace = true
 fineprint-dsl.workspace = true
 fineprint-bot.workspace = true

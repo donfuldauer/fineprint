@@ -51,6 +51,9 @@ use crate::view::{
 };
 use crate::zones::{MoveRequest, Position, ZoneKind, Zones, ZonesConfig};
 
+#[cfg(feature = "simulation")]
+mod simulation;
+
 /// The only number of seats this version supports.
 pub const SUPPORTED_SEATS: usize = 2;
 
