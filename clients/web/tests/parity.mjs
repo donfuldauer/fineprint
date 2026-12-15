@@ -10,6 +10,7 @@ const output = execFileSync(
   "cargo",
   [
     "run",
+    "--release",
     "--quiet",
     "--locked",
     "-p",
@@ -18,6 +19,7 @@ const output = execFileSync(
     "web_parity",
     "--",
     resolve("public/demo"),
+    "--matrix",
   ],
   { stderr: "inherit" },
 );

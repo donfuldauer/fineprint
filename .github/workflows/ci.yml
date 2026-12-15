@@ -551,7 +551,7 @@ jobs:
     name: web-demo (Chromium, Firefox, WebKit)
     needs: changes
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4.2.2
         if: needs.changes.outputs.code == 'true'

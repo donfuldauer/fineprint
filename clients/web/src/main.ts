@@ -177,6 +177,7 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
     subgame: "A nested game can temporarily take over the table. Finish it to resume the original game.",
   };
   let pool = pack.decks;
+  let defaultDecks: number[] = [];
   function showDecks() {
     art.replaceChildren();
     for (const [i, choice] of choices.slice(0, 4).entries()) {
@@ -211,7 +212,7 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
     for (let i = 0; i < n; i++) {
       const current = (choices[i] ??= {
         human: i === 0,
-        deck: i % pool.length,
+        deck: defaultDecks[i] ?? i % pool.length,
       });
       const who = el("div", "segmented");
       who.setAttribute("aria-label", "Player " + (i + 1) + " control");
@@ -283,8 +284,15 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
             JSON.stringify(x.deck) === JSON.stringify(listing.deck),
         ) === i,
     );
+    // The native reference uses the original deck order, including repeated
+    // listings and the separate command deck on the first Archenemy seat.
+    defaultDecks = listings.map((listing) =>
+      pool.findIndex((entry) =>
+        entry.name === listing.name &&
+        JSON.stringify(entry.deck) === JSON.stringify(listing.deck)),
+    );
     choices.forEach((choice, i) => {
-      choice.deck = i % pool.length;
+      choice.deck = defaultDecks[i] ?? i % pool.length;
     });
     count.replaceChildren();
     for (let i = min; i <= max; i++)

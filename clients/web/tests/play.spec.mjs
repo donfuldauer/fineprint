@@ -248,3 +248,89 @@ test("REQ-NFR-003 · mixed multiplayer clears the previous hand before a bot tur
   }
   expect(seen).toEqual(new Set(["PLAYER_1", "PLAYER_3"]));
 });
+
+function display(value) {
+  return value.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_.-]/g, " ")
+    .toLowerCase().replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+// REQ-TEST-001, REQ-NFR-003. The Rust runner enumerates the public format
+// registry independently. A missing browser entry or empty reference must fail.
+test("REQ-CORE-006 · each registered table completes at its native outcome", async ({page}) => {
+  test.setTimeout(2_700_000);
+  const { matrix } = JSON.parse(readFileSync("target/parity.json", "utf8"));
+  expect(matrix.length).toBeGreaterThan(0);
+  await lobby(page);
+  const formats = await page.getByLabel("Format").locator("option").allTextContents();
+  expect(formats).toEqual(matrix.map(({mode}) => display(mode)));
+  expect(new Set(formats).size).toBe(formats.length);
+  for (const {mode, seats: count, game} of matrix) {
+    await test.step(mode, async () => {
+      await page.getByLabel("Format").selectOption({ label: display(mode) });
+      await expect(seats(page)).toHaveCount(count);
+      await seats(page).first().getByRole("button", {name:"Bot"}).click();
+      await page.getByLabel("Seed", { exact: true }).fill(String(game.seed));
+      await start(page);
+      await expect(page.locator("main")).toHaveAttribute("data-format", mode);
+      await expect(page.locator("main")).toHaveAttribute("data-viewer", "SPECTATOR");
+      await expect(page.locator(".hand, .decision")).toHaveCount(0);
+      const terminal = page.locator(".hash, .error:not(:empty)");
+      await expect(terminal).toBeVisible({timeout: 420_000});
+      await expect(terminal).toHaveText(game.hash);
+      const names = game.result.winners.map((winner) => "Player " + winner);
+      const verdict = names.length
+        ? names.join(" & ") + (names.length > 1 ? " win" : " wins")
+        : "Draw";
+      await expect(page.locator(".result h2")).toHaveText(verdict);
+      await expect(page.locator(".result p")).toHaveText(
+        display(game.result.reason) + " · " + game.decisions + " decisions",
+      );
+      await page.getByText("New match").click();
+      await expect(page.locator("main.lobby")).toBeVisible();
+      await expect(page.locator(".hand,.result,.events")).toHaveCount(0);
+    });
+  }
+});
+
+// REQ-FMT-003. Start a fresh table for each departing seat. Concession
+// must work whether or not that seat is the game's starting player.
+test("REQ-NET-002 · each seat can leave every table in private", async ({page}) => {
+  test.setTimeout(900_000);
+  await lobby(page);
+  const picker = page.getByLabel("Format");
+  const formats = await picker.locator("option").allTextContents();
+  expect(formats.length).toBeGreaterThan(0);
+  for (const format of formats) {
+    await picker.selectOption({ label: format });
+    const count = await seats(page).count();
+    expect(count).toBeGreaterThanOrEqual(2);
+    for (let i = 1; i <= count; i++) {
+      await test.step(format + " · Player " + i, async () => {
+        await picker.selectOption({ label: format });
+        for (let j = 1; j < count; j++)
+          await seats(page).nth(j).getByText("Human").click();
+        await start(page);
+        for (let step = 0; step < count; step++) {
+          const key = await openSeat(page);
+          if (key === "PLAYER_" + i) break;
+          await page.getByRole("button", { name: "Keep hand" }).click();
+          while (await page.locator('[data-choice="PREGAME_ACTION"]').isVisible())
+            await page.getByRole("button", { name: "Confirm selection" }).click();
+        }
+        await expect(page.locator(".hand")).toHaveAttribute("data-hand", "PLAYER_" + i);
+        page.once("dialog", (dialog) => dialog.accept());
+        await page.getByRole("button", { name: "Concede" }).click();
+        await expect(page.locator(".error:not(:empty),.hand,.decision,dialog")).toHaveCount(0);
+        if (await page.locator(".result").count()) {
+          await expect(page.locator(".result h2")).not.toContainText("Player " + i);
+          await page.getByText("New match").click();
+        } else {
+          await expect(page.locator(".handoff")).toBeVisible();
+          await expect(page.locator(".handoff h2")).not.toContainText("Player " + i);
+          await page.getByRole("button", {name:"End match"}).click();
+        }
+        await expect(page.locator("main.lobby")).toBeVisible();
+      });
+    }
+  }
+});
