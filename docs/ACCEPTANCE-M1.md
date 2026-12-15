@@ -4,7 +4,8 @@
 toolchain, clients and tests into `main` at
 [`1b266002040ee04079feb2482eaa57091226e7ac`](https://github.com/donfuldauer/fineprint/commit/1b266002040ee04079feb2482eaa57091226e7ac).
 The [main workflow](https://github.com/donfuldauer/fineprint/actions/runs/49493794786)
-is the source for the results below unless another revision is named.
+covers `1b26600`, including the 87 requirement mappings below. The Learn fix
+landed later on the acceptance branch and has separate evidence.
 
 ## What the evidence covers
 
@@ -125,6 +126,27 @@ for 111 CodeRabbit items and eight other automated findings across
 All threads were resolved. CodeRabbit reached its review limit before
 completing every area. The [P6](PROCESS.md) disposition is **unreviewed
 (review limit)**. The gate received no reviewed tag.
+
+## Supplemental Learn regression
+
+The cumulative acceptance review found that Learn failed to offer eligible
+Lessons from a submitted sideboard. The public API regression
+[`req_dsl_015_live_learn_sideboards`](../crates/fineprint-core/tests/spec_keyword_actions_live.rs)
+expected one private prompt on the first attempt and observed zero.
+It passed locally after [the correction](https://github.com/donfuldauer/fineprint/commit/874d1b047ba36b57871df0d2b34c781a27d6fa98)
+on the acceptance branch at `874d1b0` ([#371](https://github.com/donfuldauer/fineprint/pull/371)).
+
+The test exercises each seat as chooser. Only that player can answer the
+prompt. Duplicate Lessons remain available until each copy is taken. The
+opponent sees revealed selections, while a guest spectator sees no card
+identities in the player's hand. Neither sees the private menu. A saved
+sampled match excludes the other player's private sideboard cards.
+Restoring a save and loading a replay both reproduce the pending choice.
+Replaying the completed sequence reproduces its state hash.
+
+The [final checks for PR #370](https://github.com/donfuldauer/fineprint/pull/370/checks)
+provide supplemental CI evidence for the acceptance branch. The 38 main jobs
+reported above predate this correction.
 
 ## Requirement evidence
 
