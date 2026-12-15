@@ -61,368 +61,89 @@ impl World {
     }
 }
 
-fn role_ability(base: AbilityBase, text: &str) -> Option<AbilityAST> {
-    use fineprint_dsl::ability::{
-        Affected, CharacteristicEffect, EventKind, EventMatcher, EventSubject, Layer, Modification,
-        PtValue, StaticAbilityAST, StaticEffect, Trigger, TriggeredAbilityAST,
-    };
-    let trigger = |base: AbilityBase, kind, intervening_if, effect| {
-        let mut event = EventMatcher::new(kind);
-        event.subject = Some(EventSubject::Object(ObjectSelectorAST::Ref(
-            ReferenceAST::SelfRef,
-        )));
-        AbilityAST::Triggered(TriggeredAbilityAST {
-            base,
-            trigger: Trigger::Event(event),
-            intervening_if,
-            optional: None,
-            limit: None,
-            targets: None,
-            modes: None,
-            effect,
-        })
-    };
-    if text == "enchant creature" {
-        let mut k = KeywordInstanceAST::new(base, "ENCHANT");
-        k.params = Some([("what".into(), "CREATURE".into())].into());
-        return Some(AbilityAST::Keyword(k));
-    }
-    if text
-        == "When this token is put into a graveyard from the battlefield, each opponent loses 1 life."
-    {
-        return Some(trigger(
-            base,
-            EventKind::Dies,
-            None,
-            vec![Instruction::LoseLife {
-                player: PlayerSelectorAST::Ref(ReferenceAST::EachOpponent),
-                amount: ValueExpressionAST::Literal(1),
-            }],
-        ));
-    }
-    let tail = text.strip_prefix("Enchanted creature ")?;
-    let part = |layer, modification| {
-        StaticEffect::Char(CharacteristicEffect {
-            layer,
-            affected: Affected::Selector(ObjectSelectorAST::Ref(ReferenceAST::Enchanted)),
-            modification,
-            is_cda: None,
-        })
-    };
-    let mut effects = vec![];
-    let granted = match tail {
-        "gets +1/+1 and has trample." => Some(AbilityAST::Keyword(KeywordInstanceAST::new(
-            AbilityBase::new("grant.trample"),
-            "TRAMPLE",
-        ))),
-        "gets +1/+1 and has ward {1}." => {
-            let mut ward = KeywordInstanceAST::new(AbilityBase::new("grant.ward"), "WARD");
-            ward.params = Some(
-                [(
-                    "cost".into(),
-                    serde_json::json!([{"cost":"PAY_MANA","mana":"{1}"}]),
-                )]
-                .into(),
-            );
-            Some(AbilityAST::Keyword(ward))
-        }
-        "gets +1/+1 and has ‘Whenever this creature attacks, scry 1.’" => {
-            let mut k = KeywordInstanceAST::new(AbilityBase::new("look"), "SCRY");
-            k.params = Some([("n".into(), 1.into())].into());
-            Some(trigger(
-                AbilityBase::new("grant.look"),
-                EventKind::Attacks,
-                None,
-                crate::keywords::expand_action(&k).ok()?,
-            ))
-        }
-        "has ‘Whenever this creature attacks, if its toughness is 3 or less, put a +1/+1 counter on it.’" =>
-        {
-            let check = PredicateAST::Toughness {
-                cmp: fineprint_dsl::expr::Cmp::Le,
-                value: Box::new(ValueExpressionAST::Literal(3)),
-            };
-            Some(trigger(
-                AbilityBase::new("grant.grow"),
-                EventKind::Attacks,
-                Some(check),
-                vec![Instruction::PutCounters {
-                    objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
-                    kind: "+1/+1".into(),
-                    count: ValueExpressionAST::Literal(1),
-                }],
-            ))
-        }
-        _ => None,
-    };
-    if let Some(granted) = granted {
-        let mut m = Modification::new("ADD_ABILITIES");
-        m.params
-            .insert("abilities".into(), serde_json::json!([granted]));
-        effects.push(part(Layer::L6, m));
-    }
-    let set = tail == "has base power and toughness 1/1.";
-    if set || tail.starts_with("gets +1/+1") {
-        let n = if tail.ends_with("for each enchantment you control.") {
-            PtValue::Expr(ValueExpressionAST::Count(Box::new(
-                ObjectSelectorAST::Filter(SelectorFilter {
-                    zones: Some(vec![Zone::Battlefield]),
-                    count: None,
-                    ordering: None,
-                    predicate: Some(Box::new(PredicateAST::And(vec![
-                        PredicateAST::HasCardType {
-                            value: fineprint_dsl::expr::WordRef::Name("Enchantment".into()),
-                        },
-                        PredicateAST::ControlledBy {
-                            player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
-                        },
-                    ]))),
-                }),
-            )))
-        } else {
-            PtValue::Int(1)
-        };
-        let mut m = Modification::new(if set { "SET_BASE_PT" } else { "MODIFY_PT" });
-        m.power = Some(n.clone());
-        m.toughness = Some(n);
-        effects.push(part(if set { Layer::L7b } else { Layer::L7c }, m));
-    }
-    (!effects.is_empty()).then_some(AbilityAST::Static(StaticAbilityAST { base, effects }))
-}
+// CR 111.10. The data file parallels the bundled vocabulary by rule
+// letter, face, then ability position. A single ability may have multiple
+// mana choices. Compile the lookup once, without parsing printed sentences.
+type TokenAbilities = BTreeMap<&'static str, Vec<AbilityAST>>;
+static TOKEN_ABILITIES: std::sync::LazyLock<Result<TokenAbilities, String>> =
+    std::sync::LazyLock::new(load_abilities);
 
-fn token_abilities(i: usize, text: &str) -> Vec<AbilityAST> {
-    use fineprint_dsl::ability::{ActivatedAbilityAST, CostAST};
-    use fineprint_dsl::mana::ManaCostDSL;
-    let base = AbilityBase::new(format!("token{i}"));
-    if let Some(a) = role_ability(base.clone(), text) {
-        return vec![a];
-    }
-    let player = PlayerSelectorAST::Ref(ReferenceAST::Controller);
-    let this = ObjectSelectorAST::Ref(ReferenceAST::SelfRef);
-    let one = ValueExpressionAST::Literal(1);
-    // CR 111.10. Compile the vocabulary's activation syntax, including
-    // the transforming front face of the CR 701.53a token.
-    if let Some((price, effect)) = text.split_once(": ") {
-        let cost = price
-            .split(", ")
-            .map(|term| {
-                Some(match term {
-                    "{T}" => CostAST::TapSource,
-                    "Sacrifice this token" => CostAST::Sacrifice {
-                        selector: this.clone(),
-                        count: one.clone(),
-                    },
-                    "Discard a card" => CostAST::Discard {
-                        selector: serde_json::from_value(serde_json::json!({"zones":["HAND"]}))
-                            .ok()?,
-                        count: one.clone(),
-                        random: None,
-                    },
-                    _ => CostAST::PayMana {
-                        mana: ManaCostDSL::parse(term).ok()?,
-                    },
-                })
-            })
-            .collect::<Option<Vec<_>>>();
-        // CR 605.1a. Expose each colour choice as a distinct production
-        // vector on the same permanent, with the same activation costs.
-        let symbols: &[&str] = match effect {
-            "Add one mana of any color." => &["W", "U", "B", "R", "G"],
-            "Add {R} or {G}." => &["R", "G"],
-            "Add {C}. This mana can’t be spent to cast a nonartifact spell." => &["C"],
-            _ => &[],
-        };
-        if let Some(cost) = &cost
-            && !symbols.is_empty()
-        {
-            return symbols
-                .iter()
-                .map(|symbol| {
-                    let mut base = AbilityBase::new(format!("token{i}:{symbol}"));
-                    base.is_mana_ability = Some(true);
-                    let mut native =
-                        fineprint_dsl::effect::NativeEffectAST::new("native.mana.add", 1);
-                    native
-                        .params
-                        .insert("mana".into(), format!("{{{symbol}}}").into());
-                    if *symbol == "C" {
-                        native
-                            .params
-                            .insert("exceptNonartifactSpells".into(), true.into());
-                    }
-                    AbilityAST::Activated(ActivatedAbilityAST {
-                        base,
-                        cost: cost.clone(),
-                        timing: None,
-                        limits: None,
-                        activate_only_if: None,
-                        is_loyalty: None,
-                        targets: None,
-                        modes: None,
-                        effect: vec![Instruction::NativeEffect(native)],
-                    })
-                })
-                .collect();
+fn load_abilities() -> Result<TokenAbilities, String> {
+    type FaceAbilities = Vec<Vec<AbilityAST>>;
+    let mut data: BTreeMap<String, Vec<FaceAbilities>> = serde_json::from_str(include_str!(
+        "../../../../fineprint-dsl/data/token_abilities.json"
+    ))
+    .map_err(|e| e.to_string())?;
+    let vocabulary = RulesVocabulary::bundled().map_err(|e| e.to_string())?;
+    let mut table = BTreeMap::new();
+    for token in &vocabulary.predefined_tokens {
+        let faces = data
+            .remove(&token.letter)
+            .ok_or_else(|| format!("missing token {}", token.letter))?;
+        if faces.len() != token.faces.len() {
+            return Err(format!("invalid face count for token {}", token.letter));
         }
-        if let Some(cost) = cost
-            && let Some((timing, targets, effect)) = token_effect(effect, player, this, one)
-        {
-            return vec![AbilityAST::Activated(ActivatedAbilityAST {
-                base,
-                cost,
-                timing,
-                limits: None,
-                activate_only_if: None,
-                is_loyalty: None,
-                targets,
-                modes: None,
-                effect,
-            })];
-        }
-    }
-    vec![AbilityAST::Keyword(KeywordInstanceAST::new(
-        base,
-        text.to_ascii_uppercase().replace(' ', "_"),
-    ))]
-}
-
-use fineprint_dsl::ability::{ActivationTiming, TargetSlotAST};
-use fineprint_dsl::expr::{PlayerSelectorAST, PredicateAST, ReferenceAST, SelectorFilter, Zone};
-
-type TokenEffect = (
-    Option<ActivationTiming>,
-    Option<Vec<TargetSlotAST>>,
-    Vec<Instruction>,
-);
-
-fn token_effect(
-    text: &str,
-    player: PlayerSelectorAST,
-    this: ObjectSelectorAST,
-    one: ValueExpressionAST,
-) -> Option<TokenEffect> {
-    let (text, timing) = text
-        .strip_suffix(" Activate only as a sorcery.")
-        .map_or((text, None), |t| (t, Some(ActivationTiming::Sorcery)));
-    let mut targets = None;
-    let effect = match text {
-        "Transform this token." => vec![Instruction::Transform { objects: this }],
-        "Draw a card." => vec![Instruction::Draw { player, count: one }],
-        "You gain 3 life." => vec![Instruction::GainLife {
-            player,
-            amount: ValueExpressionAST::Literal(3),
-        }],
-        "Exile the top card of your library. You may play that card this turn." => {
-            use fineprint_dsl::expr::{Direction, OrderKey, Ordering};
-            let top = ObjectSelectorAST::Filter(SelectorFilter {
-                zones: Some(vec![Zone::Library]),
-                count: Some(Box::new(one)),
-                ordering: Some(Ordering {
-                    by: OrderKey::ZonePosition,
-                    direction: Direction::Asc,
-                }),
-                predicate: Some(Box::new(PredicateAST::OwnedBy {
-                    player: player.clone(),
-                })),
-            });
-            vec![
-                Instruction::Move {
-                    objects: top,
-                    to_zone: Zone::Exile,
-                    position: None,
-                    face_down: None,
-                    tapped: None,
-                    under_control_of: None,
-                    transformed: None,
-                    choice: None,
-                },
-                Instruction::PlayPermissionGrant {
-                    objects: ObjectSelectorAST::Ref(ReferenceAST::Bound {
-                        var: "$newlyMoved".into(),
-                    }),
-                    duration: fineprint_dsl::effect::DurationAST::UntilEndOfTurn,
-                    who: player,
-                    also_as: None,
-                },
-            ]
-        }
-        "Search your library for a basic land card, put it onto the battlefield tapped, then shuffle." =>
-        {
-            let basic = PredicateAST::HasSupertype {
-                value: fineprint_dsl::expr::WordRef::Name("Basic".into()),
-            };
-            let selector = ObjectSelectorAST::Filter(SelectorFilter {
-                zones: Some(vec![Zone::Library]),
-                count: None,
-                ordering: None,
-                predicate: Some(Box::new(PredicateAST::And(vec![
-                    PredicateAST::IsLand,
-                    basic,
-                ]))),
-            });
-            vec![
-                Instruction::SearchLibrary {
-                    player: player.clone(),
-                    selector,
-                    count: one,
-                    to_zone: Zone::Battlefield,
-                    position: None,
-                    choice: None,
-                },
-                Instruction::TapOrUntap {
-                    objects: ObjectSelectorAST::Ref(ReferenceAST::Bound {
-                        var: "$newlyMoved".into(),
-                    }),
-                    action: fineprint_dsl::effect::TapAction::Tap,
-                },
-                Instruction::Shuffle { player },
-            ]
-        }
-        "Scry 1, then draw a card." => {
-            let mut k = KeywordInstanceAST::new(AbilityBase::new("look"), "SCRY");
-            k.params = Some([("n".into(), 1.into())].into());
-            let mut steps = crate::keywords::expand_action(&k).ok()?;
-            steps.push(Instruction::Draw { player, count: one });
-            steps
-        }
-        "Target creature you control explores." | "Put a +1/+1 counter on target creature." => {
-            let explore = text.starts_with("Target");
-            let pred = if explore {
-                PredicateAST::And(vec![
-                    PredicateAST::IsCreature,
-                    PredicateAST::ControlledBy { player },
-                ])
-            } else {
-                PredicateAST::IsCreature
-            };
-            targets = Some(vec![TargetSlotAST {
-                slot: 0,
-                min: 1,
-                max: 1,
-                selector: ObjectSelectorAST::Filter(SelectorFilter {
-                    zones: Some(vec![Zone::Battlefield]),
-                    count: None,
-                    ordering: None,
-                    predicate: Some(Box::new(pred)),
-                }),
-            }]);
-            let objects = ObjectSelectorAST::Ref(ReferenceAST::Target { slot: 0 });
-            vec![if explore {
-                Instruction::Explore { objects }
-            } else {
-                Instruction::PutCounters {
-                    objects,
-                    kind: "+1/+1".into(),
-                    count: one,
+        for (face, groups) in token.faces.iter().zip(faces) {
+            if groups.len() != face.abilities.len() {
+                return Err(format!("invalid ability count for token {}", token.letter));
+            }
+            for (text, abilities) in face.abilities.iter().zip(groups) {
+                if abilities.is_empty()
+                    || table
+                        .get(text.as_str())
+                        .is_some_and(|old| old != &abilities)
+                {
+                    return Err(format!("invalid ability for token {}", token.letter));
                 }
-            }]
+                table.insert(text.as_str(), abilities);
+            }
         }
-        _ => return None,
-    };
-    Some((timing, targets, effect))
+    }
+    if !data.is_empty() {
+        return Err("unexpected token ability data".into());
+    }
+    Ok(table)
 }
 
-fn inline(f: &TokenFaceSpec) -> CardFaceDSL {
+fn token_abilities(i: usize, text: &str) -> Result<Vec<AbilityAST>, ChoiceError> {
+    let table = TOKEN_ABILITIES
+        .as_ref()
+        .map_err(|e| ChoiceError::Procedure(e.clone()))?;
+    let Some(mut abilities) = table.get(text).cloned() else {
+        // Inline keyword phrases outside the predefined vocabulary.
+        return Ok(vec![AbilityAST::Keyword(KeywordInstanceAST::new(
+            AbilityBase::new(format!("token{i}")),
+            text.to_ascii_uppercase().replace(' ', "_"),
+        ))]);
+    };
+    // Inline specifications may list the same ability at another index.
+    for ability in &mut abilities {
+        let base = match ability {
+            AbilityAST::Spell(a) => &mut a.base,
+            AbilityAST::Activated(a) => &mut a.base,
+            AbilityAST::Triggered(a) => &mut a.base,
+            AbilityAST::Static(a) => &mut a.base,
+            AbilityAST::Replacement(a) => &mut a.base,
+            AbilityAST::Keyword(a) => &mut a.base,
+        };
+        let suffix = base
+            .ability_id
+            .split_once(':')
+            .map_or("", |(_, suffix)| suffix);
+        base.ability_id = if suffix.is_empty() {
+            format!("token{i}")
+        } else {
+            format!("token{i}:{suffix}")
+        };
+    }
+    Ok(abilities)
+}
+
+fn inline(f: &TokenFaceSpec) -> Result<CardFaceDSL, ChoiceError> {
+    let mut abilities = Vec::new();
+    for (i, text) in f.abilities.iter().enumerate() {
+        abilities.extend(token_abilities(i, text)?);
+    }
     let colors = f.colors.iter().fold(0, |mask, color| {
         mask | match color.as_str() {
             "white" => 1,
@@ -433,7 +154,7 @@ fn inline(f: &TokenFaceSpec) -> CardFaceDSL {
             _ => 0,
         }
     });
-    CardFaceDSL {
+    Ok(CardFaceDSL {
         face_kind: FaceKind::Main,
         name: f.name.clone(),
         mana_cost: None,
@@ -442,19 +163,14 @@ fn inline(f: &TokenFaceSpec) -> CardFaceDSL {
         supertypes: f.supertypes.clone(),
         subtypes: f.subtypes.clone(),
         text: Default::default(),
-        abilities: f
-            .abilities
-            .iter()
-            .enumerate()
-            .flat_map(|(i, s)| token_abilities(i, s))
-            .collect(),
+        abilities,
         power: f.power.map(ValueExpressionAST::Literal),
         toughness: f.toughness.map(ValueExpressionAST::Literal),
         loyalty: None,
         defense: None,
         hand_modifier: None,
         life_modifier: None,
-    }
+    })
 }
 
 fn copy_face(v: &CopiableValues) -> CardFaceDSL {
@@ -565,8 +281,8 @@ impl TokenHost for World {
                 .ok_or_else(|| ChoiceError::Procedure("unknown token".into()))?,
             None => definition(
                 LayoutBehavior::Token,
-                inline(&spec.front),
-                spec.back.as_ref().map(inline),
+                inline(&spec.front)?,
+                spec.back.as_ref().map(inline).transpose()?,
             )?,
         };
         self.issue_token(def)
@@ -714,5 +430,29 @@ impl World {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    // CR 111.10. Every predefined ability has a typed expansion. Preserve
+    // distinct activation identities even if an inline token repeats one.
+    fn req_sub_001_predefined_token_abilities_cover_vocabulary() {
+        let table = load_abilities().unwrap();
+        assert!(!table.is_empty());
+        for (text, abilities) in table {
+            let first = token_abilities(0, text).unwrap();
+            let second = token_abilities(1, text).unwrap();
+            assert_eq!(first.len(), abilities.len());
+            let ids = first
+                .iter()
+                .chain(&second)
+                .map(|a| &a.base().ability_id)
+                .collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(ids.len(), 2 * abilities.len());
+        }
     }
 }
