@@ -1033,7 +1033,7 @@ impl BlockState for World {
             .map_or_else(
                 || BTreeSet::from([attacker]),
                 |band| {
-                    let live = BlockHost::attackers(self);
+                    let live = DamageHost::attackers(self);
                     band.iter()
                         .copied()
                         .filter(|id| live.contains(id))
@@ -1050,7 +1050,15 @@ impl BlockState for World {
         let _ = self.permanents.set_blocking(blocker, &ids);
     }
     fn set_blocked(&mut self, attacker: ObjectId, blocked: bool) {
-        let _ = self.permanents.set_blocked(attacker, blocked);
+        // CR 702.22i applies even when an effect marks a creature blocked
+        // without declaring any blocking creature (outside the declaration).
+        if blocked {
+            for member in self.attacking_band(attacker) {
+                let _ = self.permanents.set_blocked(member, true);
+            }
+        } else {
+            let _ = self.permanents.set_blocked(attacker, false);
+        }
     }
     fn queue_block_triggers(&mut self, events: &BlockEvents) {
         for &id in &events.blocks {
@@ -1405,6 +1413,18 @@ mod tests {
         };
         assert_eq!(state.blocking(b), BTreeSet::from([a, c]));
         assert!(state.is_blocked(a) && state.is_blocked(c));
+        let mut later = state.clone();
+        later.set_blocked(a, false);
+        later.set_blocked(c, false);
+        later.set_blocked(a, true);
+        assert!(later.is_blocked(c));
+        later
+            .permanents
+            .remove_from_combat(c)
+            .expect("leave combat");
+        later.set_blocked(a, true);
+        assert!(!later.is_blocked(c));
+        assert_eq!(later.attacking_band(a), BTreeSet::from([a]));
     }
 
     #[test]
