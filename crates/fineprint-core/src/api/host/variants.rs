@@ -317,6 +317,34 @@ mod tests {
         c
     }
 
+    // CR 901.6. Control changes even if the plane remains face up.
+    #[test]
+    fn req_obj_002_planar_activation_follows_controller() {
+        use crate::actions::ActionHost;
+        let (mut w, _) = world(2, 0);
+        w.format = Arc::new(crate::format::planechase::preset());
+        let card = supplementary(&mut w, P1, "Plane", None, false);
+        let face = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+        face.abilities.push(
+            serde_json::from_value(json!({
+                "kind":"ACTIVATED", "abilityId":"planar-gain", "functionsIn":["COMMAND"],
+                "cost":[{"cost":"PAY_MANA", "mana":"{0}"}],
+                "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]
+            }))
+            .unwrap(),
+        );
+        for (active, other) in [(P1, P2), (P2, P1)] {
+            w.planar_turn(active).unwrap();
+            let can_activate = |p| {
+                w.ability_candidates(p)
+                    .iter()
+                    .any(|a| a.ability_id == "planar-gain")
+            };
+            assert!(can_activate(active));
+            assert!(!can_activate(other));
+        }
+    }
+
     // CR 901.5, 901.11 and 704.6f. Outgoing trigger retains its printed instructions.
     #[test]
     fn req_obj_002_event_002_sba_001_planeswalk() {
