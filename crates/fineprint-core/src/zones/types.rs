@@ -261,7 +261,7 @@ pub struct Moved {
     pub to: ZoneId,
 }
 
-/// Configuration of the zone container (REQ-ZONE-001). Stand-in for the format configuration.
+/// Configuration of the zone container (REQ-ZONE-001). Sourced from the match format.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ZonesConfig {
     /// Allow players to reorder their graveyards freely (REQ-ZONE-001 item 4, the CR 404.2
