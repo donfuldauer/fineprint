@@ -619,7 +619,7 @@ Consumers affected: `api/engine.rs` (trait and `RulesEngine`), the view and repl
 bindings, which wrap the method later.
 
 ## CR-025 — IRulesEngine (SRS 13.2): fork_match with determinizeFor (REQ-API-004)
-Requested by: #85 FP-083   Kind: additive   Status: open (owner FP-077 #79)
+Requested by: #85 FP-083   Kind: additive   Status: applied by #347 FP-201 (see docs/DECISIONS.md)
 Change: one method appended to `fineprint_core::api::IRulesEngine`, implemented on `RulesEngine`:
 `fn fork_match(&mut self, session: MatchSessionId, opts: ForkOptions) -> Result<MatchSessionId, ApiError>`
 (`forkMatch`, SRS 13.2 and 13.4), with `pub struct ForkOptions { pub determinize_for: Option<PlayerId>, pub fork_salt:
@@ -647,6 +647,13 @@ Consumers affected: `api/engine.rs` (trait, `RulesEngine`, `World`, `Session`) (
 `LkiStore::retain` shipped with #85 FP-083), any other
 `IRulesEngine` implementor (`ReplayRecorder` delegates and must decide how a forked session records), and the FFI, .NET
 and WebAssembly bindings, which wrap the method later.
+
+Resolution (#347): `ForkOptions` also carries `unknown_card_prior: UnknownCardPrior` (default empty).
+`ReplayRecorder` delegates without recording search sessions. A determinized session uses a new optional
+`forkRoot` key in the session envelope, absent on ordinary saves. It addresses an immutable sampled state
+in the same engine. Only subsequent actions are replayed. The original session, its submitted decks, seed,
+answers and rewind snapshots are unnecessary. No existing replay or network state hash changes.
+Binding spelling: `forkMatch(session, {determinizeFor?, forkSalt?, unknownCardPrior?: {lists: {PLAYER_n: {cardDefId: count}}}})`.
 
 ## CR-026 — PayState and state-checked auto-tap (REQ-API-002, REQ-CAST-001, REQ-CORE-005)
 Requested by: #292 FP-182   Kind: breaking (request sequence for opt-in hosts)   Status: open
