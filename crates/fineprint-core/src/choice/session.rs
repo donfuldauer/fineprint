@@ -42,6 +42,20 @@ impl fmt::Display for Interrupt {
     }
 }
 
+#[cfg(feature = "simulation")]
+type Answerer<'a> =
+    dyn FnMut(&PendingChoiceRequest) -> Result<ChoiceResponse, ChoiceError> + Send + Sync + 'a;
+
+#[cfg(feature = "simulation")]
+struct Inline<'a>(&'a mut Answerer<'a>);
+
+#[cfg(feature = "simulation")]
+impl fmt::Debug for Inline<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Inline")
+    }
+}
+
 /// The ask channel of one procedure run (REQ-NET-003).
 ///
 /// It replays the recorded answers in order and suspends at the first unanswered ask. A
@@ -56,6 +70,8 @@ pub struct ChoiceContext<'a> {
     suspended: Option<Digest>,
     /// A protocol misuse seen in this run (reported even if the procedure swallows it).
     misuse: Option<ChoiceError>,
+    #[cfg(feature = "simulation")]
+    inline: Option<Inline<'a>>,
     /// Test hook (F95): answer every unrecorded ask with its `default_on_timeout` instead of
     /// suspending, so a unit test can drive a long procedure in one run.
     #[cfg(test)]
@@ -70,9 +86,25 @@ impl<'a> ChoiceContext<'a> {
             position: 0,
             suspended: None,
             misuse: None,
+            #[cfg(feature = "simulation")]
+            inline: None,
             #[cfg(test)]
             auto_default: false,
         }
+    }
+
+    /// Drive the same asks synchronously in a disposable simulation.
+    #[cfg(feature = "simulation")]
+    pub(crate) fn inline(answer: &'a mut Answerer<'a>) -> Self {
+        Self {
+            inline: Some(Inline(answer)),
+            ..Self::new(&[], &[])
+        }
+    }
+
+    #[cfg(feature = "simulation")]
+    pub(crate) fn protocol_error(&self) -> Option<ChoiceError> {
+        self.misuse.clone()
     }
 
     /// Test hook (F95): a context with no recorded answers that answers every ask with the
@@ -142,6 +174,13 @@ impl ChoiceContext<'_> {
                 }
                 self.position += 1;
                 Ok(answer.clone())
+            }
+            #[cfg(feature = "simulation")]
+            _ if self.inline.is_some() => {
+                let inline = self.inline.as_mut().ok_or(ChoiceError::NotPending)?;
+                let response = (inline.0)(&request)?;
+                self.position += 1;
+                Ok(response)
             }
             #[cfg(test)]
             _ if self.auto_default => {
