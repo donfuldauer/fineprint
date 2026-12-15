@@ -280,15 +280,16 @@ pub fn select_objects(
             }
             Ok(out)
         }
-        ObjectSelectorAST::Filter(filter) => select_filtered(env, ctx, filter),
+        ObjectSelectorAST::Filter(filter) => select_filtered(env, ctx, filter, None),
     }
 }
 
 /// The filter form of [`select_objects`].
-fn select_filtered(
+pub(crate) fn select_filtered(
     env: &dyn InterpEnv,
     ctx: &EvalContext,
     filter: &SelectorFilter,
+    snapshot: Option<&ObjectView>,
 ) -> Result<Resolution<ObjectId>, InterpError> {
     let default_zones = [Zone::Battlefield];
     let zones: &[Zone] = filter.zones.as_deref().unwrap_or(&default_zones);
@@ -297,9 +298,20 @@ fn select_filtered(
     for zone in zones {
         ids.extend(env.objects_in(*zone));
     }
+    // A referenced departed object competes in its previous zone, before
+    // predicate, ordering and count are applied to the candidate set.
+    if let Some(view) = snapshot
+        && zones.contains(&view.zone)
+    {
+        ids.insert(view.id);
+    }
     let mut views = Vec::new();
     for id in ids {
-        let Some(view) = env.object(id) else {
+        let Some(view) = snapshot
+            .filter(|v| v.id == id)
+            .cloned()
+            .or_else(|| env.object(id))
+        else {
             continue;
         };
         let keep = match &filter.predicate {

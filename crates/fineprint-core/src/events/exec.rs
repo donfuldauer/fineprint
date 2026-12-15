@@ -646,7 +646,10 @@ impl EventContext<'_> {
             .get(object)
             .filter(|p| {
                 !p.command_returns.is_empty()
-                    && matches!(request.to, ZoneKind::Hand | ZoneKind::Library)
+                    && matches!(
+                        request.to,
+                        ZoneKind::Hand | ZoneKind::Library | ZoneKind::Graveyard | ZoneKind::Exile
+                    )
             })
             .map(|p| &p.command_returns);
         let primary_request = if self

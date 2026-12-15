@@ -38,6 +38,7 @@ mod types;
 mod tests;
 
 pub use expr::{compare, eval_predicate_object, eval_predicate_player, eval_value};
+pub(crate) use resolve::select_filtered;
 pub use resolve::{partition_possible, resolve_players, resolve_reference, select_objects};
 pub use types::{
     ChosenValue, EvalContext, Ignored, InterpEnv, InterpError, ObjectView, Partition, PlayerStat,
