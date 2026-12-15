@@ -511,6 +511,43 @@ impl World {
         }
         Ok(())
     }
+
+    // CR 702.35a-b. Only the actual discard replacement creates this trigger.
+    pub(super) fn madness_trigger(
+        &mut self,
+        source: ObjectId,
+        controller: PlayerId,
+    ) -> Result<(), Interrupt> {
+        let Some(keyword) = self.face(source).and_then(|f| {
+            f.abilities.iter().find_map(|a| match a {
+                AbilityAST::Keyword(k) if k.keyword == "MADNESS" => Some(k),
+                _ => None,
+            })
+        }) else {
+            return Ok(());
+        };
+        let expansion = crate::keywords::KeywordRegistry::with_costs()
+            .expand(keyword)
+            .map_err(|e| failure(e.to_string()))?;
+        for a in expansion.triggered() {
+            let w = WaitingTrigger {
+                source,
+                controller,
+                ability_id: a.base.ability_id.clone(),
+                look_back: None,
+                event_indices: vec![],
+                bindings: BTreeMap::from([(
+                    "$discardedToExile".into(),
+                    EventField::Object(source),
+                )]),
+            };
+            self.play.waiting.push((
+                PendingTrigger::from_waiting(w, a, TriggerOrigin::Event),
+                a.clone(),
+            ));
+        }
+        Ok(())
+    }
     fn end_cost_triggers(&mut self) {
         for (source, (controller, a)) in std::mem::take(&mut self.play.delayed_costs) {
             let waiting = WaitingTrigger {

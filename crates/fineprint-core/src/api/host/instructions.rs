@@ -261,6 +261,64 @@ impl World {
     }
     // CR 701.3a-b. The executor maintains both sides of the attachment,
     // reattachment timestamps and detach records when either object leaves.
+
+    // CR 702.35a, 702.34a, 702.180a. Register transient, object-specific
+    // replacements for this batch, so the bus orders competing destinations.
+    fn cost_replacements(
+        &mut self,
+        registry: &mut ReplacementRegistry,
+        batch: &EventBatch,
+    ) -> Result<Vec<(EffectId, ObjectId, bool)>, Interrupt> {
+        use crate::replacement::{
+            Action, BusEventKind, EventMatcher, Modification, ReplacementEffect,
+        };
+        let mut ids = vec![];
+        for instance in batch.events() {
+            let GameEvent::ZoneChange { object, cause, .. } = instance.event() else {
+                continue;
+            };
+            let Some(record) = self.zones.object(*object) else {
+                continue;
+            };
+            let madness = matches!(record.zone, ZoneId::Hand(_))
+                && *cause == ZoneChangeCause::Discard
+                && self
+                    .face(*object)
+                    .is_some_and(|f| super::play::keyword(f, "MADNESS"));
+            let leaves = record.zone == ZoneId::Stack
+                && self
+                    .memories
+                    .get(*object)
+                    .and_then(|m| m.spell_history())
+                    .is_some_and(|h| {
+                        ["flashback", "harmonize"]
+                            .iter()
+                            .any(|k| crate::keywords::was_cast_with(h, k))
+                    });
+            if !madness && !leaves {
+                continue;
+            }
+            let mut matcher = EventMatcher::new(BusEventKind::ZoneChange);
+            matcher.affected_object = Some(*object);
+            matcher.from = Some(record.zone.kind());
+            if madness {
+                matcher.cause = Some(ZoneChangeCause::Discard)
+            }
+            let id = self.next_effect_id();
+            registry
+                .add(
+                    ReplacementEffect::new(
+                        id,
+                        matcher,
+                        Action::Modify(Modification::SetDestination(ZoneKind::Exile)),
+                    )
+                    .with_source(*object),
+                )
+                .map_err(|e| failure(e.to_string()))?;
+            ids.push((id, *object, madness));
+        }
+        Ok(ids)
+    }
     fn legal_attachment(&self, id: ObjectId, target: ObjectId) -> bool {
         let host = AttachTarget::Permanent(target);
         if id == target || self.permanents.attached_to(id) == Some(host) {
@@ -375,12 +433,27 @@ impl EffectHost for World {
     ) -> Result<BusReport, Interrupt> {
         let before = self.clone();
         let mut registry = self.replacements.clone();
+        let cost_effects = self.cost_replacements(&mut registry, &batch)?;
         let report = self
             .with_context(|ctx| process_batch(ctx, &mut registry, &batch, false, choices))
             .map_err(|e| match e {
                 BusInterrupt::Pending(r) => Interrupt::Pending(r),
                 BusInterrupt::Error(e) => failure(format!("replacement: {e}")),
             })?;
+        for (id, old, madness) in cost_effects {
+            registry.remove(id);
+            if madness
+                && report.applications.contains(&id)
+                && let Some(record) = before.zones.object(old)
+                && let Some(new) = self.zones.object_of_card(record.card)
+                && self
+                    .zones
+                    .object(new)
+                    .is_some_and(|r| r.zone == ZoneId::Exile)
+            {
+                self.madness_trigger(new, record.owner)?;
+            }
+        }
         self.replacements = registry;
         self.apply_damaged_counters(&before)?;
         self.observe_batches(&before)?;
