@@ -532,6 +532,7 @@ mod tests {
         });
     }
     #[test]
+    // CR 702.109a, 702.185a, 702.152a.
     fn req_dsl_014_payment_delayed_trigger_is_registered_once() {
         for key in ["DASH", "WARP", "BLITZ"] {
             let (mut w, id) = world(0, 0);
@@ -562,6 +563,7 @@ mod tests {
         }
     }
     #[test]
+    // CR 702.155a, 715.2b.
     fn req_dsl_014_read_ahead_crossing() {
         let (mut w, id) = world(2, 0);
         let card = w.zones.object(id).expect("source").card;
@@ -583,6 +585,7 @@ mod tests {
         assert_eq!(w.play.waiting.len(), 2);
     }
     #[test]
+    // CR 702.156a.
     fn req_dsl_014_ravenous_cast_x() {
         for n in [4, 5] {
             let (mut w, id) = world(1, 0);
@@ -613,6 +616,7 @@ mod tests {
         }
     }
     #[test]
+    // CR 702.150a.
     fn req_dsl_014_compleated_life_choice() {
         let (mut w, id) = world(0, 0);
         grant(&mut w, id, "COMPLEATED", json!(null));
@@ -624,6 +628,7 @@ mod tests {
         });
     }
     #[test]
+    // CR 702.119a, 702.48a.
     fn req_dsl_014_sacrifice_announced_before_payment() {
         for keyword in ["EMERGE", "OFFERING"] {
             let (mut w, id) = world(0, 1);
@@ -674,6 +679,7 @@ mod tests {
         }
     }
     #[test]
+    // CR 702.190a.
     fn req_dsl_014_sneak_remembers_only_unblocked_attack_target() {
         use crate::permanent::{AttackState, AttackTarget};
         let (mut w, id) = world(0, 0);
@@ -687,6 +693,7 @@ mod tests {
         assert_eq!(w.sneak_target(id), None);
     }
     #[test]
+    // CR 702.194a.
     fn req_dsl_014_teamwork_total_power_gate() {
         let (mut w, id) = world(0, 0);
         let card = w.zones.object(id).expect("permanent").card;
@@ -710,6 +717,7 @@ mod tests {
         assert!(state.permanents.get(id).expect("creature").status().tapped);
     }
     #[test]
+    // CR 702.30a.
     fn req_dsl_014_echo_upkeep_boundary_and_reacquisition() {
         let (mut w, id) = world(0, 0);
         grant(
@@ -736,6 +744,7 @@ mod tests {
         assert_eq!(w.play.waiting.len(), 1);
     }
     #[test]
+    // CR 702.62a.
     fn req_dsl_014_suspend_haste_expires_on_first_loss() {
         let (mut w, id) = world(0, 0);
         w.grant_suspend_haste(id, P1).expect("haste");
@@ -747,6 +756,7 @@ mod tests {
         assert!(!w.has_live_haste(id));
     }
     #[test]
+    // CR 702.76a, 702.173a.
     fn req_dsl_014_prowl_freerunning_lki_and_reset() {
         let (mut w, id) = world(0, 1);
         let spell = w.zones.contents(ZoneId::Hand(P1))[0];
@@ -774,6 +784,7 @@ mod tests {
         assert_eq!(w.play.grave_count, 0);
     }
     #[test]
+    // CR 702.173a.
     fn req_dsl_014_commander_enables_freerunning_without_assassin() {
         let (mut w, id) = world(0, 0);
         let card = w.zones.object(id).unwrap().card;
@@ -789,6 +800,7 @@ mod tests {
     }
 
     #[test]
+    // CR 702.187b.
     fn req_dsl_014_mayhem_bound_to_discarded_incarnation() {
         let (mut w, _) = world(0, 1);
         let card = w.zones.contents(ZoneId::Hand(P1))[0];
@@ -811,6 +823,7 @@ mod tests {
         assert!(w.cost_rules(returned, 0).is_empty());
     }
     #[test]
+    // CR 608.2h, 702.164b, 702.15b, 702.90b, 702.80a.
     fn req_dsl_014_damage_keywords_use_lki_once() {
         let (mut w, id) = world(0, 0);
         grant(&mut w, id, "TOXIC", json!({"n":3}));
@@ -831,6 +844,7 @@ mod tests {
         assert_eq!(w.game.player(P1).expect("player").life(), 26);
     }
     #[test]
+    // CR 702.73a, 702.114a.
     fn req_layer_001_cdas_apply_in_multiple_zones() {
         let (mut w, id) = world(0, 0);
         for k in ["CHANGELING", "DEVOID"] {
@@ -846,6 +860,7 @@ mod tests {
         }
     }
     #[test]
+    // CR 702.40a, 707.10.
     fn req_dsl_014_storm_captures_count_and_copy_ceases() {
         let (mut w, id) = world(0, 0);
         grant(&mut w, id, "STORM", json!(null));
@@ -895,6 +910,7 @@ mod tests {
         });
     }
     #[test]
+    // CR 702.79a, 702.93a.
     fn req_dsl_014_persist_and_undying_follow_only_the_dead_card() {
         for (kw, kind) in [("PERSIST", "-1/-1"), ("UNDYING", "+1/+1")] {
             let (mut w, id) = world(0, 0);
@@ -918,6 +934,7 @@ mod tests {
         }
     }
     #[test]
+    // CR 702.79a, 702.93a.
     fn req_event_001_redirected_persist_and_undying_never_receive_counters() {
         use crate::replacement::{
             Action, BusEventKind, EventMatcher, Modification, ReplacementEffect,
@@ -949,6 +966,7 @@ mod tests {
         }
     }
     #[test]
+    // CR 702.41a, 702.43a.
     fn req_dsl_014_affinity_and_modular_in_the_stack_zone() {
         let (mut w, _) = world(0, 1);
         let id = w.zones.contents(ZoneId::Hand(P1))[0];
@@ -999,6 +1017,7 @@ mod tests {
         });
     }
     #[test]
+    // CR 702.62a.
     fn req_dsl_014_suspend_functions_only_in_exile() {
         let (mut w, permanent) = world(0, 1);
         w.game.set_active_player(Some(P1)).expect("active");
@@ -1052,6 +1071,7 @@ mod tests {
     }
 
     #[test]
+    // CR 702.104a, 702.136a.
     fn req_dsl_014_entry_remembers_tribute_opponent_and_independent_riot_choices() {
         use crate::choice::{ChoiceSession, Status};
         for (keyword, params, chooser, n) in [
@@ -1117,6 +1137,7 @@ mod tests {
     }
 
     #[test]
+    // CR 702.82a, 702.38a.
     fn req_dsl_014_entry_devour_and_amplify_resolve_controller_choices() {
         use crate::choice::{ChoiceSession, Status};
         for (keyword, key, sacrifice) in [
@@ -1177,6 +1198,7 @@ mod tests {
     }
 
     #[test]
+    // CR 702.63a.
     fn req_dsl_014_entry_time_counters_trigger_only_on_the_last_removal() {
         let (mut w, _) = world(0, 1);
         let id = w.zones.contents(ZoneId::Hand(P1))[0];
@@ -1201,6 +1223,7 @@ mod tests {
     }
 
     #[test]
+    // CR 702.54a, 702.44a.
     fn req_dsl_014_entry_history_checks_opponent_damage_and_colors_spent() {
         for (keyword, player, expected) in [
             ("BLOODTHIRST", P1, 0),
@@ -1249,6 +1272,7 @@ mod tests {
     }
 
     #[test]
+    // CR 702.191a.
     fn req_dsl_014_increment_reads_actual_spending() {
         for amount in [2, 3] {
             let (mut w, creature) = world(0, 1);
@@ -1273,6 +1297,7 @@ mod tests {
         }
     }
     #[test]
+    // CR 702.85a.
     fn req_dsl_014_cascade_exiles_prefix_and_casts_without_mana() {
         let (mut w, source) = world(3, 0);
         let library = w.zones.contents(ZoneId::Library(P1));

@@ -1476,6 +1476,7 @@ mod registration_tests {
     }
 
     #[test]
+    // CR 613.1f, 603.2.
     fn req_layer_005_registration_grants_and_controller() {
         let (mut w, id) = world(1, 0);
         let attach = w
