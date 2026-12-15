@@ -184,6 +184,19 @@ impl World {
             let fineprint_dsl::effect::Instruction::NativeEffect(n) = instruction else {
                 return None;
             };
+            if n.id == "native.mana.reveal_top"
+                && n.version == 1
+                && a.effect.len() == 1
+                && n.params.get("life")?.as_u64().is_some()
+            {
+                let mana = ManaCostDSL::parse(n.params.get("mana")?.as_str()?).ok()?;
+                let [fineprint_dsl::mana::ManaSymbol::Colored(c)] = mana.symbols() else {
+                    return None;
+                };
+                // Only a potential single unit. Actual production depends on the reveal,
+                // never on inspecting the concealed library in a priority menu.
+                return Some(vec![ManaType::from_color(*c)]);
+            }
             if !matches!(
                 n.id.as_str(),
                 "test.add_mana" | "add_mana" | "core.add_mana"
@@ -386,6 +399,126 @@ impl World {
     }
 
     // One checkpoint covers announcement, locking the cost, the mana window and payment.
+
+    // CR 734.1. Searching creates a private casting window, with the normal
+    // proposal and nested payment transactions. Passing resumes selection.
+    pub(super) fn during_search(
+        &mut self,
+        p: PlayerId,
+        ctx: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        use crate::choice::*;
+        for _ in 0..256 {
+            let actions: Vec<_> = self
+                .library(p)
+                .into_iter()
+                .filter(|&id| {
+                    self.cost_rules(id, 0).iter().any(|r| {
+                        r.kind == fineprint_dsl::ability::RuleKind::CastPermission
+                            && r.params.get("duringSearch").is_some_and(|v| v == true)
+                            && r.params
+                                .get("from")
+                                .and_then(|v| v.as_array())
+                                .is_some_and(|a| a.iter().any(|z| z == "LIBRARY"))
+                    }) && self
+                        .face(id)
+                        .is_some_and(|f| !has_type(f, "Land") && self.spell_supported(p, id, f))
+                })
+                .map(|object| ChoiceResponse::InitiateCast {
+                    object,
+                    face_index: 0,
+                    cast_mode: "SEARCH".into(),
+                })
+                .collect();
+            if actions.is_empty() {
+                return Ok(());
+            }
+            let request = PendingChoiceRequest {
+                request_id: ctx.next_request_id(),
+                chooser: p,
+                choice_type: ChoiceType::PriorityAction,
+                reason: ChoiceReason {
+                    cr: "CR 734.1".into(),
+                    source: None,
+                },
+                min: 1,
+                max: 1,
+                hidden: true,
+                reveal_to: vec![],
+                default_on_timeout: ChoiceResponse::PassPriority,
+                options: ChoiceOptions::Validator(ValidatorContract {
+                    min: 1,
+                    max: 1,
+                    rule: ValidatorRule::Payload,
+                }),
+                payload: ChoicePayload::PriorityAction {
+                    actions,
+                    can_pass: true,
+                    can_propose_shortcut: false,
+                },
+            };
+            let response = ctx.ask(request.clone())?;
+            request.validate(&response).map_err(failure)?;
+            if response == ChoiceResponse::PassPriority {
+                return Ok(());
+            }
+            self.perform(p, &response, ctx)?;
+            self.play.reversed = false;
+        }
+        Err(failure("search decision limit reached".into()))
+    }
+
+    // CR 601.2f. Choose a permutation of the reductions before minimums apply.
+    fn choose_reduction_order(
+        ctx: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        id: ObjectId,
+        order: Vec<casting::ReductionStep>,
+    ) -> Result<Vec<casting::ReductionStep>, Interrupt> {
+        use crate::choice::*;
+        if order.len() < 2 {
+            return Ok(order);
+        }
+        let n = order.len() as u64;
+        let request = PendingChoiceRequest {
+            request_id: ctx.next_request_id(),
+            chooser: p,
+            choice_type: ChoiceType::ChooseModes,
+            reason: ChoiceReason {
+                cr: "CR 601.2f".into(),
+                source: Some(id),
+            },
+            min: n,
+            max: n,
+            hidden: false,
+            reveal_to: vec![],
+            default_on_timeout: ChoiceResponse::SelectModes {
+                modes: (0..order.len() as u32).collect(),
+            },
+            options: ChoiceOptions::Validator(ValidatorContract {
+                min: n,
+                max: n,
+                rule: ValidatorRule::Payload,
+            }),
+            payload: ChoicePayload::ChooseModes {
+                labels: order
+                    .iter()
+                    .map(|r| format!("Reduction {:?}", r.id))
+                    .collect(),
+                repeats_allowed: false,
+                mode_costs: vec![],
+            },
+        };
+        let answer = ctx.ask(request.clone())?;
+        request.validate(&answer).map_err(failure)?;
+        let ChoiceResponse::SelectModes { modes } = answer else {
+            return Err(failure("expected reduction order".into()));
+        };
+        Ok(modes
+            .into_iter()
+            .map(|i| order[i as usize].clone())
+            .collect())
+    }
     fn cast(&mut self, req: &CastRequest, ctx: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
         let prepared = self.prepared_cast_source(req.object, req.caster);
         let mut txn = Transactions::new(self.clone());
@@ -398,12 +531,39 @@ impl World {
             return Err(failure("illegal proposal".into()));
         };
         txn.state_mut().check_action()?;
+        let spec = txn.state().keyword_cost_spec(req);
+        let (alternative, additional) = txn.state().chosen_costs(req, &proposal);
+        if (!spec.alternative_costs.is_empty() && alternative.is_none())
+            || crate::keywords::check_cost_choice(
+                &alternative.as_deref().into_iter().collect::<Vec<_>>(),
+                &additional,
+            )
+            .is_err()
+        {
+            return Err(failure("invalid keyword cost choice".into()));
+        }
         let live = txn.state();
         let basis = live.cost_basis(req, stack_object, &proposal);
         let order = live.reduction_order(req, stack_object, &proposal);
-        let cost = casting::determine_total_cost(&basis, &[], live.cost_stages(), &order)
+        let order = Self::choose_reduction_order(ctx, req.caster, stack_object, order)?;
+        let extra = live.additional_cost_bases(req, stack_object, &proposal);
+        let cost = casting::determine_total_cost(&basis, &extra, live.cost_stages(), &order)
             .map_err(|e| failure(format!("cost: {e:?}")))?;
         let history = live.base_history(req, stack_object, &proposal);
+        // CR 702.180b. The tap is part of this transaction, so cancellation restores it.
+        if let Some(id) = proposal.costs.harmonize {
+            let power = crate::interp::InterpEnv::object(live, id)
+                .and_then(|o| o.power)
+                .unwrap_or(0);
+            txn.state_mut()
+                .memories
+                .get_mut_or_default(stack_object)
+                .set_choice(
+                    "harmonize.tappedPower",
+                    crate::memory::ChoiceValue::Number(power),
+                );
+            txn.state_mut().execute_one(GameEvent::Tap { object: id })?;
+        }
         let result =
             casting::pay_total_cost(&mut txn, cp, ctx, req.caster, stack_object, &cost, history)?;
         *self = txn
@@ -483,6 +643,43 @@ impl ActionHost for World {
             .into_iter()
             .map(|o| (o, Zone::Hand, "NORMAL", None))
             .collect();
+        // CR 601.2b, 702.180a. An alternative with a zone restriction grants
+        // permission only from that zone.
+        for object in self.zones.contents(ZoneId::Hand(p)) {
+            for rule in self.cost_rules(object, 0) {
+                if rule.kind == fineprint_dsl::ability::RuleKind::AltCostGrant
+                    && rule.params.get("from").is_none_or(|v| {
+                        v.as_array()
+                            .is_some_and(|zs| zs.iter().any(|z| z == "HAND"))
+                    })
+                    && let Some(name) = rule.params.get("keyword").and_then(|v| v.as_str())
+                    && let Some(mode) = crate::keywords::COST_IDS
+                        .iter()
+                        .copied()
+                        .find(|&s| s == name)
+                {
+                    origins.push((object, Zone::Hand, mode, None));
+                }
+            }
+        }
+        for object in self.zones.contents(ZoneId::Graveyard(p)) {
+            for rule in self.cost_rules(object, 0) {
+                if rule.kind == fineprint_dsl::ability::RuleKind::AltCostGrant
+                    && rule
+                        .params
+                        .get("from")
+                        .and_then(|v| v.as_array())
+                        .is_some_and(|a| a.iter().any(|z| z == "GRAVEYARD"))
+                    && let Some(name) = rule.params.get("keyword").and_then(|v| v.as_str())
+                    && let Some(mode) = crate::keywords::COST_IDS
+                        .iter()
+                        .copied()
+                        .find(|&s| s == name)
+                {
+                    origins.push((object, Zone::Graveyard, mode, Some(mode.into())));
+                }
+            }
+        }
         for object in self.zones.contents(ZoneId::Exile) {
             if self.prepared_cast_source(object, p).is_some() {
                 origins.push((object, Zone::Exile, "NORMAL", Some("PREPARED".into())));
@@ -771,7 +968,7 @@ impl World {
     ) -> Option<ManaCostDSL> {
         match mode {
             "PLOT" => ManaCostDSL::parse("{0}").ok(),
-            "FORETELL" => self.special_cost(object, mode),
+            name if crate::keywords::cost_kind(name).is_some() => self.special_cost(object, mode),
             _ => self.face_at(object, face_index)?.mana_cost.clone(),
         }
     }
