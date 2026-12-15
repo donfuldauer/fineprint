@@ -404,3 +404,115 @@ test("REQ-NET-002 · each seat can leave every table in private", async ({page})
     }
   }
 });
+
+function autoPass(page) {
+  return page.getByRole("checkbox", { name: "Auto-pass when I have no actions" });
+}
+
+test("REQ-CAST-001 · cancel targeting above a bot spell, then recast and pay", async ({
+  page,
+}) => {
+  await lobby(page);
+  await start(page);
+  const form = page.locator(".decision");
+  const button = (name) => form.getByRole("button", { name }).first();
+  const phase = page.locator(".phase");
+  await button("Keep hand").click();
+
+  // Seed 42. Leave the bot's Sentinel on the stack and respond with Heat Arc.
+  for (let step = 0; step < 40; step++) {
+    await expect(form).toBeVisible();
+    if ((await phase.textContent()).includes("Stack · 1")) break;
+    const land = button(/^Play Red Source/);
+    await (await land.isVisible() ? land : button("Pass priority")).click();
+  }
+  await expect(phase).toContainText("Turn 4");
+  await expect(phase).toContainText("Stack · 1");
+  await expect(page.locator(".side[data-active]")).toHaveAttribute("data-seat", "PLAYER_2");
+  await expect(button(/^Cast Heat Arc/)).toBeVisible();
+  const original = await page.locator("main").innerText();
+  const cancel = button("Cancel cast");
+  await button(/^Cast Heat Arc/).click();
+  await button("Confirm targets").click();
+  await expect(form.getByRole("alert")).toContainText("Choose at least 1");
+  await cancel.click();
+  await expect(button(/^Cast Heat Arc/)).toBeVisible();
+  expect(await page.locator("main").innerText()).toBe(original);
+
+  await button(/^Cast Heat Arc/).click();
+  await button("Player 2").click();
+  await cancel.click();
+  await expect(button(/^Cast Heat Arc/)).toBeVisible();
+  expect(await page.locator("main").innerText()).toBe(original);
+
+  await button(/^Cast Heat Arc/).click();
+  await button("Player 2").click();
+  await button("Confirm targets").click();
+  await button(/^Red Source/).click();
+  await button("Pay selected").click();
+  await button("Auto-pay").click();
+  await expect(phase).toContainText("Stack · 2");
+  await expect(page.locator(".hand")).not.toContainText("Heat Arc");
+  await expect(page.locator('[data-seat="PLAYER_1"] .card').filter({ hasText: "Tapped" })).toHaveCount(1);
+  await expect(button("Pass priority")).toBeVisible();
+  await expect(button(/^Cancel/)).toHaveCount(0);
+});
+
+test("REQ-API-002 REQ-API-005 · auto-pass only empty priority and return to manual play", async ({
+  page,
+}) => {
+  await lobby(page);
+  await start(page);
+  const option = autoPass(page);
+  const form = page.locator(".decision");
+  const pass = form.getByRole("button", { name: "Pass priority" });
+  await expect(option).not.toBeChecked();
+  await form.getByRole("button", { name: "Keep hand" }).click();
+  await expect(pass).toBeVisible();
+  await expect(page.locator(".phase")).toContainText("Upkeep");
+  await expect(form.getByRole("button")).toHaveCount(1);
+  await option.check();
+  const land = form.getByRole("button", { name: /^Play Red Source/ }).first();
+  await expect(land).toBeVisible();
+  await expect(option).toBeChecked();
+  await land.click();
+  await form.getByRole("button", { name: /^Cast Heat Arc/ }).click();
+  await expect(form.getByRole("button", { name: "Confirm targets" })).toBeVisible();
+  await form.getByRole("button", { name: "Cancel cast" }).click();
+  await expect(option).toBeChecked();
+  await option.uncheck();
+  await form.getByRole("button", { name: /^Cast Heat Arc/ }).click();
+  await form.getByRole("button", { name: "Player 2" }).click();
+  await form.getByRole("button", { name: "Confirm targets" }).click();
+  await form.getByRole("button", { name: /^Red Source/ }).click();
+  await form.getByRole("button", { name: "Pay selected" }).click();
+  await form.getByRole("button", { name: "Auto-pay" }).click();
+  await expect(pass).toBeVisible();
+  await expect(form.getByRole("button")).toHaveCount(1);
+  await expect(page.locator(".phase")).toContainText("Stack · 1");
+  await expect(option).not.toBeChecked();
+});
+
+test("REQ-NET-003 REQ-API-002 · auto-pass belongs to one private seat", async ({
+  page,
+}) => {
+  await lobby(page);
+  await seats(page).nth(1).getByRole("button", { name: "Human" }).click();
+  await start(page);
+  const option = autoPass(page);
+  expect(await openSeat(page)).toBe("PLAYER_1");
+  await option.check();
+  await page.getByRole("button", { name: "Keep hand" }).click();
+  await expect(option).toHaveCount(0);
+  expect(await openSeat(page)).toBe("PLAYER_2");
+  await expect(option).not.toBeChecked();
+  await page.getByRole("button", { name: "Keep hand" }).click();
+  // Player 1's empty upkeep priority passes privately. Player 2 must still act.
+  await expect(page.getByRole("button", { name: "Pass priority" })).toBeVisible();
+  await expect(page.locator(".hand")).toHaveAttribute("data-hand", "PLAYER_2");
+  await expect(option).not.toBeChecked();
+  await page.getByRole("button", { name: "Pass priority" }).click();
+  expect(await openSeat(page)).toBe("PLAYER_1");
+  await expect(option).toBeChecked();
+  await expect(page.getByRole("button", { name: /^Play Red Source/ }).first()).toBeVisible();
+});
