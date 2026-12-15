@@ -1112,3 +1112,20 @@ after a loss. Different seats may have different influence distances.
 Consumers affected: Rust struct literals add `seat_ranges: Vec::new()`.
 Bindings, clients, replay and setup use the same format JSON. Older strict
 readers reject the optional member. Existing two-seat encodings are unchanged.
+
+## CR-056 — SessionWire: replay nonterminal losses (#125)
+Requested by: #125   Kind: additive   Status: open
+
+Change: add `departures: Vec<(usize, usize, TerminalWire)>` to the private
+session save envelope. Entries contain the preceding answer count, preceding
+sandbox edit count and existing concession or timeout loss record, in execution
+order. Default to empty and omit when empty. Keep final game-ending concessions
+and timeout losses in the existing `terminal` field. Reject out-of-order,
+duplicate and unknown-seat entries. Replay reconstructs departed player state.
+
+Why: REQ-FMT-003 and REQ-API-002 require continuing after a seat leaves a
+multiplayer session, including after restoring the pending decision.
+
+Consumers affected: session serialization, load validation and fork roots.
+Existing two-player saves retain identical bytes. Older strict readers reject
+saves with nonterminal departures. No public replay action changes.
