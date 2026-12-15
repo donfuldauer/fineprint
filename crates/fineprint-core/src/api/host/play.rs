@@ -230,6 +230,49 @@ impl Play {
                 t.target.encode_canonical(out);
             }
         }
+        // REQ-CORE-005. Grant order is observable when enumerating legal plays.
+        if !self.hooks.grants.is_empty() {
+            use crate::effects::ExpiryHook;
+            out.extend_from_slice(b"play-grants");
+            (self.hooks.grants.len() as u64).encode_canonical(out);
+            for (g, expiry) in &self.hooks.grants {
+                g.object.encode_canonical(out);
+                g.who.encode_canonical(out);
+                g.also_as.encode_canonical(out);
+                g.source.encode_canonical(out);
+                g.granted_by.encode_canonical(out);
+                match expiry {
+                    ExpiryHook::EndOfTurnCleanup => out.push(0),
+                    ExpiryHook::EndOfCombatPhase => out.push(1),
+                    ExpiryHook::BeginningOfStep { step, player } => {
+                        out.push(2);
+                        step.as_str().encode_canonical(out);
+                        player.encode_canonical(out);
+                    }
+                    ExpiryHook::BeginningOfNextTurnOf { player, after_turn } => {
+                        out.push(3);
+                        player.encode_canonical(out);
+                        after_turn.encode_canonical(out);
+                    }
+                    ExpiryHook::WhilePredicateHolds(pred) => {
+                        out.push(4);
+                        fineprint_dsl::canonical::to_canonical_vec(pred)
+                            .unwrap_or_else(|_| serde_json::to_vec(pred).unwrap_or_default())
+                            .encode_canonical(out);
+                    }
+                    ExpiryHook::SourceLeavesBattlefield(object) => {
+                        out.push(5);
+                        object.encode_canonical(out);
+                    }
+                    ExpiryHook::PlayerStopsControlling { player, object } => {
+                        out.push(6);
+                        player.encode_canonical(out);
+                        object.encode_canonical(out);
+                    }
+                    ExpiryHook::Never => out.push(7),
+                }
+            }
+        }
     }
 }
 
@@ -405,17 +448,10 @@ impl World {
         let mut out = Vec::new();
         let ids = self.permanents.ids();
         let layers = self.game.effects();
-        let mut evaluated = layers
-            .iter()
-            .any(|(_, e)| e.layer == fineprint_dsl::ability::Layer::L2)
-            .then(|| {
-                let board = Board::of(self);
-                crate::layers::evaluate_listed(
-                    layers,
-                    &GameEnvironment::new(&self.game, &board),
-                    &ids,
-                )
-            });
+        let mut evaluated = (!layers.is_empty()).then(|| {
+            let board = Board::of(self);
+            crate::layers::evaluate_listed(layers, &GameEnvironment::new(&self.game, &board), &ids)
+        });
         for id in ids {
             let Some(perm) = self.permanents.get(id) else {
                 continue;
@@ -432,10 +468,16 @@ impl World {
             {
                 continue;
             }
-            let controller = evaluated
+            let live = evaluated
                 .as_mut()
-                .and_then(|m| m.remove(&id))
+                .and_then(|m| m.remove(&id).or_else(|| self.combat_object(id)));
+            let controller = live
+                .as_ref()
                 .map_or_else(|| self.live_controller(id), |v| v.controller);
+            let creature = live.as_ref().map_or_else(
+                || has_type(face, "Creature"),
+                |v| v.characteristics.card_types.contains("Creature"),
+            );
             if controller != Some(p) {
                 continue;
             }
@@ -443,7 +485,7 @@ impl World {
                 let name = format!("intrinsic:{s}");
                 if !perm.status().tapped
                     && self.production(id, &name).is_some()
-                    && (!has_type(face, "Creature")
+                    && (!creature
                         || self.has_live_haste(id)
                         || perm.controlled_continuously_since_start_of(
                             self.play.turns.get(&p).copied().unwrap_or_default(),
@@ -536,8 +578,8 @@ impl World {
         choices: &mut ChoiceContext<'_>,
         p: PlayerId,
         object: ObjectId,
-    ) -> Result<(), Interrupt> {
-        crate::effects::EffectHost::emit(
+    ) -> Result<bool, Interrupt> {
+        let report = crate::effects::EffectHost::emit(
             self,
             choices,
             EventBatch::from_events(vec![GameEvent::ZoneChange {
@@ -549,7 +591,14 @@ impl World {
                 cause: ZoneChangeCause::Other,
             }]),
         )?;
-        Ok(())
+        Ok(report
+            .executed
+            .iter()
+            .flat_map(|batch| &batch.events)
+            .any(|event| {
+                matches!(event.outcome, crate::events::Outcome::ZoneChange(m)
+                if m.old == object && m.to == ZoneId::Battlefield)
+            }))
     }
 
     pub(super) fn perform(
@@ -564,8 +613,13 @@ impl World {
                 if *face_index == 1 {
                     self.play.play_back = Some(*object);
                 }
-                self.put_onto_battlefield(choices, p, *object)?;
-                *self.play.lands.entry(p).or_default() += 1;
+                // CR 116.2a, 305.2a, 614.6, 712.9. A skipped or redirected
+                // movement never puts this land onto the battlefield.
+                let entered = self.put_onto_battlefield(choices, p, *object);
+                self.play.play_back = None;
+                if entered? {
+                    *self.play.lands.entry(p).or_default() += 1;
+                }
             }
             ChoiceResponse::InitiateCast {
                 object,

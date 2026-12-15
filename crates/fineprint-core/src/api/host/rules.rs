@@ -115,8 +115,21 @@ impl World {
         let mut count = card.power;
         for e in self.live_rules()?.applying(RuleKind::StationSubstitute, p) {
             let params = &e.modification.params;
-            if params.contains_key("creatures") && !self.combat_selects(e, "creatures", tapped) {
-                continue;
+            if let Some(raw) = params.get("creatures") {
+                let matched = match serde_json::from_value(raw.clone()) {
+                    Ok(fineprint_dsl::expr::ObjectSelectorAST::Filter(filter))
+                        if !params.contains_key("bound:creatures") =>
+                    {
+                        let mut ctx = crate::interp::EvalContext::new(e.controller);
+                        ctx.source = e.source;
+                        crate::interp::select_filtered(self, &ctx, &filter, Some(&card))
+                            .is_ok_and(|r| r.items.contains(&tapped))
+                    }
+                    _ => self.combat_selects(e, "creatures", tapped),
+                };
+                if !matched {
+                    continue;
+                }
             }
             match params.get("characteristic").and_then(|v| v.as_str()) {
                 Some("TOUGHNESS") => count = card.toughness,

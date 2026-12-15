@@ -162,6 +162,7 @@ fn battle(restore: bool) -> Vec<u8> {
 }
 
 /// REQ-API-001, REQ-API-002. Payment, stack, attack, and end state survive replay.
+/// CR 305.1, 601.2, 602.2, 508.1, 510.2.
 #[test]
 fn req_api_001_002_land_cast_activate_combat() {
     let final_state = battle(false);
@@ -171,6 +172,7 @@ fn req_api_001_002_land_cast_activate_combat() {
 
 /// REQ-CORE-004, REQ-NET-002. Only the player looking sees the other hand and
 /// library order. A shuffle clears positions. Session restoration replays knowledge.
+/// CR 701.20a, 701.20e, 701.24a.
 #[test]
 fn req_core_004_net_002_look_reveal_and_shuffle() {
     use crate::view::{HandEntryView, Viewer};
@@ -292,6 +294,7 @@ fn req_core_004_net_002_look_reveal_and_shuffle() {
 
 /// REQ-API-002. The target chosen by the caster survives priority passes and
 /// the resolving instant deals noncombat damage to the selected player.
+/// CR 601.2c, 608.2b.
 #[test]
 fn req_api_002_choose_target_and_resolve() {
     let mut engine = RulesEngine::new();
@@ -367,6 +370,7 @@ fn req_api_002_choose_target_and_resolve() {
 
 /// REQ-API-002. Opening actions, special actions and a later cast use the
 /// same physical cards. Plot grants no cast in the turn it was taken.
+/// CR 702.170a, 702.170b.
 #[test]
 fn req_api_002_pregame_plot_then_cast() {
     let mut engine = RulesEngine::new();

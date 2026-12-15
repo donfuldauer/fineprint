@@ -799,7 +799,6 @@ impl World {
     ) -> ActivationFacts {
         let key = (id, a.base.ability_id.clone());
         let perm = self.permanents.get(id);
-        let face = self.face(id);
         let limits = a.limits.as_ref().map(|v| ActivationLimit {
             per_turn: v.iter().filter_map(|l| l.per_turn).min(),
             per_game: v.iter().filter_map(|l| l.per_game).min(),
@@ -832,7 +831,9 @@ impl World {
                 .cost
                 .iter()
                 .any(|c| matches!(c, CostAST::TapSource | CostAST::UntapSource)),
-            is_creature: face.is_some_and(|f| has_type(f, "Creature")),
+            is_creature: self
+                .combat_object(id)
+                .is_some_and(|v| v.characteristics.card_types.contains("Creature")),
             has_haste: self.has_live_haste(id),
             controlled_since_turn: perm.map_or(0, |v| v.controlled_since_turn()),
             controller_turn: self.play.turns.get(&p).copied().unwrap_or_default(),
