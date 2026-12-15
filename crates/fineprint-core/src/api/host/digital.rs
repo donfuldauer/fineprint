@@ -685,4 +685,58 @@ Ok::<(),Interrupt>(())
         assert_eq!(state.play.hooks.grants[0].0.object, exile[0]);
         assert_eq!(state.play.hooks.grants[0].0.who, P1);
     }
+
+    // REQ-FMT-004. EXT-DIGITAL 1.0. A stale static must expire on return from the stack.
+    #[test]
+    fn req_fmt_004_clear_stack_commander_statics() {
+        use crate::choice::{ChoiceSession, Status};
+        use crate::layers::{Affected, ContinuousEffect, EffectOrigin, LayerModification};
+        use fineprint_dsl::ability::Layer;
+        let (mut w, id) = world(0, 0);
+        let mut format = crate::format::commander();
+        format
+            .commander
+            .as_mut()
+            .unwrap()
+            .remove_perpetual_on_command_zone = true;
+        w.format = Arc::new(format);
+        let card = w.zones.object(id).unwrap().card;
+        w.play.command.leaders.insert(card, P1);
+        let spell = w
+            .move_card(id, ZoneKind::Stack, Some(P1), ZoneChangeCause::Other)
+            .unwrap();
+        w.digital_edit(card, |edit| edit.power = 1).unwrap();
+        let timestamp = w.game.stamp_resolved_effect().unwrap();
+        let stale = w
+            .game
+            .register_effect(
+                ContinuousEffect {
+                    source: None,
+                    controller: P1,
+                    origin: EffectOrigin::Static { granted_at: None },
+                    timestamp,
+                    layer: Layer::L6,
+                    is_cda: false,
+                    affected: Affected::Objects([spell].into_iter().collect()),
+                    modification: LayerModification::RemoveAllAbilities,
+                },
+                None,
+            )
+            .unwrap();
+        let session = ChoiceSession::replay(
+            w,
+            |w: &mut World, c: &mut ChoiceContext<'_>| {
+                w.digital_clear(c, spell)?;
+                w.move_card(spell, ZoneKind::Command, None, ZoneChangeCause::Other)?;
+                Ok::<_, Interrupt>(())
+            },
+            &[ChoiceResponse::Yes],
+        )
+        .unwrap();
+        let Status::Done { state, .. } = session.status() else {
+            panic!("unexpected choice")
+        };
+        assert!(!state.play.digital.edits.contains_key(&card));
+        assert!(state.game.effects().get(stale).is_none());
+    }
 }

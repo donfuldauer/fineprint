@@ -15,6 +15,9 @@ impl SpellTrial {
         segment: Segment,
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
+        if !self.zones.is_empty(ZoneId::Stack) {
+            return Err(unsupported("LIVE requires pre-cast inputs in hand"));
+        }
         let active = self
             .game
             .turn()
@@ -64,50 +67,7 @@ impl SpellTrial {
                 .turns
                 .insert(player, world.game.turn().turn_number());
         }
-        if format.commander.as_ref().is_some_and(|rules| rules.enabled) {
-            let mut signatures = Vec::new();
-            for id in world.zones.contents(ZoneId::Command).into_iter().chain(
-                world.permanents.ids().into_iter().filter(|id| {
-                    world.permanents.get(*id).is_some_and(|p| {
-                        p.designation("commander") == Some(&crate::state::DesignationValue::Flag)
-                    })
-                }),
-            ) {
-                let Some(o) = world.zones.object(id) else {
-                    continue;
-                };
-                if crate::format::community::active(format)
-                    && world
-                        .defs
-                        .get(&o.card)
-                        .and_then(|def| def.faces.first())
-                        .is_some_and(|face| {
-                            face.card_types
-                                .iter()
-                                .any(|t| matches!(t.as_str(), "Instant" | "Sorcery"))
-                        })
-                {
-                    signatures.push((o.card, o.owner));
-                } else {
-                    world.play.command.leaders.insert(o.card, o.owner);
-                }
-            }
-            for (card, owner) in signatures {
-                let leader = world
-                    .play
-                    .command
-                    .leaders
-                    .iter()
-                    .find(|(_, p)| **p == owner)
-                    .and_then(|(id, _)| world.defs.get(id))
-                    .ok_or_else(|| failure("signature requires a leader".into()))?;
-                world
-                    .play
-                    .command
-                    .signatures
-                    .insert(card, leader.card_def_id.clone());
-            }
-        }
+        world.puzzle_leaders(format)?;
         // CR 901.4, 904.4. In exact setups the first plane is already
         // exposed. The remaining supplemental cards are in top-first order.
         let planar = crate::format::planechase::enabled(&world.format);
@@ -145,9 +105,6 @@ impl SpellTrial {
             }
         }
         let result = (|| {
-            if !world.zones.is_empty(ZoneId::Stack) {
-                return Err(unsupported("LIVE requires pre-cast inputs in hand"));
-            }
             world.play.suspended = Some(match segment {
                 Segment::Step(Step::DeclareAttackers) => ChoiceType::DeclareAttackers,
                 _ => {
@@ -188,5 +145,121 @@ impl SpellTrial {
         self.defs = world.defs;
         *env = world.sba_env;
         result
+    }
+}
+
+impl World {
+    fn puzzle_leaders(&mut self, format: &FormatConfig) -> Result<(), Interrupt> {
+        if format.commander.as_ref().is_some_and(|rules| rules.enabled) {
+            let mut signatures = Vec::new();
+            for id in self.zones.contents(ZoneId::Command).into_iter().chain(
+                self.permanents.ids().into_iter().filter(|id| {
+                    self.permanents.get(*id).is_some_and(|p| {
+                        p.designation("commander") == Some(&crate::state::DesignationValue::Flag)
+                    })
+                }),
+            ) {
+                let Some(o) = self.zones.object(id) else {
+                    continue;
+                };
+                if self.defs.get(&o.card).is_some_and(|def| {
+                    matches!(
+                        def.layout,
+                        fineprint_dsl::card::LayoutBehavior::Planar
+                            | fineprint_dsl::card::LayoutBehavior::Scheme
+                    )
+                }) {
+                    continue;
+                }
+                if crate::format::community::active(format)
+                    && self
+                        .defs
+                        .get(&o.card)
+                        .and_then(|def| def.faces.first())
+                        .is_some_and(|face| {
+                            face.card_types
+                                .iter()
+                                .any(|t| matches!(t.as_str(), "Instant" | "Sorcery"))
+                        })
+                {
+                    signatures.push((o.card, o.owner));
+                } else {
+                    self.play.command.leaders.insert(o.card, o.owner);
+                }
+            }
+            for (card, owner) in signatures {
+                let leader = self
+                    .play
+                    .command
+                    .leaders
+                    .iter()
+                    .find(|(_, p)| **p == owner)
+                    .and_then(|(id, _)| self.defs.get(id))
+                    .ok_or_else(|| failure("signature requires a leader".into()))?;
+                self.play
+                    .command
+                    .signatures
+                    .insert(card, leader.card_def_id.clone());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::host_tests::{with_choices, world};
+    use super::*;
+    use crate::api::test_support::{P1, defs};
+    use fineprint_dsl::card::LayoutBehavior;
+
+    // REQ-TEST-001, REQ-FMT-002. CR 903.3, 904.2.
+    #[test]
+    fn req_test_001_supplement_setup_and_stack_rejection() {
+        let (mut w, _) = world(1, 0);
+        w.game.set_active_player(Some(P1)).unwrap();
+        let mut format = crate::format::commander();
+        format.format_id = "archenemy".into();
+        for layout in [LayoutBehavior::Planar, LayoutBehavior::Scheme] {
+            let mut def = defs().remove(0);
+            def.layout = layout;
+            let card = w.game.issue_card_id().unwrap();
+            Arc::make_mut(&mut w.defs).insert(card, def);
+            let obj = w
+                .zones
+                .create_object(&mut w.ids, card, P1, MoveRequest::new(ZoneKind::Command))
+                .unwrap();
+            w.puzzle_leaders(&format).unwrap();
+            assert!(!w.is_commander(obj));
+            assert!(!w.can_cast_command(obj, P1));
+        }
+        let card = w.game.issue_card_id().unwrap();
+        Arc::make_mut(&mut w.defs).insert(card, defs().remove(0));
+        w.zones
+            .create_object(&mut w.ids, card, P1, MoveRequest::new(ZoneKind::Stack))
+            .unwrap();
+        with_choices(w, |w, c| {
+            let mut trial = SpellTrial {
+                game: w.game.clone(),
+                zones: w.zones.clone(),
+                ids: w.ids.clone(),
+                permanents: w.permanents.clone(),
+                memories: w.memories.clone(),
+                lki: w.lki.clone(),
+                events: w.events.clone(),
+                replacements: w.replacements.clone(),
+                defs: w.defs.clone(),
+            };
+            assert!(
+                trial
+                    .resume_script(&mut w.sba_env, &format, Segment::PrecombatMain, c)
+                    .is_err()
+            );
+            assert_eq!(
+                trial.zones.contents(ZoneId::Command),
+                w.zones.contents(ZoneId::Command)
+            );
+            assert_eq!(trial.game.state_hash(), w.game.state_hash());
+        });
     }
 }

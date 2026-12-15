@@ -720,6 +720,14 @@ impl World {
                 }
                 let entered = match event.outcome {
                     crate::events::Outcome::ZoneChange(m) => {
+                        // REQ-FMT-004. Recompile after clearing perpetual edits
+                        // even when neither side of the move is a battlefield or graveyard.
+                        refresh |= m.to == ZoneId::Command
+                            && self
+                                .format
+                                .commander
+                                .as_ref()
+                                .is_some_and(|f| f.remove_perpetual_on_command_zone);
                         refresh |= [m.from.kind(), m.to.kind()]
                             .iter()
                             .any(|z| matches!(z, ZoneKind::Battlefield | ZoneKind::Graveyard));
