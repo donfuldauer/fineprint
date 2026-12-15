@@ -56,6 +56,9 @@ fn combat_triggers(world: &World, id: ObjectId) -> Vec<TriggeredAbilityAST> {
     out
 }
 
+fn echo(pred: &PredicateAST) -> bool {
+    matches!(pred, PredicateAST::Compare {lhs,..} if matches!(lhs.as_ref(),fineprint_dsl::expr::ValueExpressionAST::Memory(key) if key=="history.cameUnderControlSinceLastUpkeep"))
+}
 struct Views<'a> {
     before: &'a World,
     after: &'a World,
@@ -202,6 +205,10 @@ impl TriggerEnv for Views<'_> {
         fields: &BTreeMap<String, EventField>,
     ) -> bool {
         let w = self.at(v);
+        if echo(pred) {
+            return fields.get("$echoController") == Some(&EventField::Player(r.controller))
+                || w.play.upkeep_control.get(&r.source) != Some(&r.controller);
+        }
         // CR 702.100c: missing creature characteristics cannot win a comparison.
         if let Some(EventField::Object(entrant)) = fields.get("$evolveCreature")
             && [*entrant, r.source].iter().any(|&id| {
@@ -377,6 +384,15 @@ impl World {
         self.observe(&snap, events)
     }
     fn observe(&mut self, before: &World, events: &[TriggerEvent]) -> Result<(), Interrupt> {
+        for event in events {
+            if event
+                .kinds
+                .contains(&fineprint_dsl::ability::EventKind::ControlChanged)
+                && let (Some(id), Some(player)) = (event.subject_post, event.subject_player)
+            {
+                self.control_history(id, player);
+            }
+        }
         let mut memory = self.memories.clone();
         self.designation_events(before, events);
         let waiting = detect_with_pre_event_memory(
@@ -399,7 +415,14 @@ impl World {
                 .or_else(|| self.triggered(t.source, &t.ability_id))
             {
                 // CR 702.40a. Store the count before priority can change it.
-                if super::trigger_keywords::storm(&a.effect) {
+                if super::trigger_keywords::gravestorm(&a.effect) {
+                    t.bindings.insert(
+                        "$storm".into(),
+                        EventField::Value(fineprint_dsl::ability::FilterValue::Int(
+                            self.play.grave_count,
+                        )),
+                    );
+                } else if super::trigger_keywords::storm(&a.effect) {
                     t.bindings.insert(
                         "$storm".into(),
                         EventField::Value(fineprint_dsl::ability::FilterValue::Int(
@@ -423,12 +446,63 @@ impl World {
         self.expire_flow(None)?;
         self.expire_face_down()?;
         self.expire_cost_layers();
+        let mut transfers = Vec::new();
         let mut refresh = false;
         for batch in self.events.log().batches().iter().skip(self.play.cursor) {
             for event in &batch.events {
+                // Snapshot evaluated subtypes before lethal damage removes the source.
+                if let GameEvent::Damage {
+                    source: Some(id),
+                    source_controller: Some(p),
+                    target: crate::events::DamageTarget::Player(_),
+                    combat: true,
+                    amount,
+                } = *event.instance.event()
+                    && amount > 0
+                    && let Some(c) = before.combat_object(id)
+                {
+                    if c.characteristics.card_types.contains("Creature")
+                        && c.characteristics.subtypes.contains("Assassin")
+                    {
+                        self.play.freerunning.insert(p);
+                    }
+                    self.play
+                        .prowl
+                        .entry(p)
+                        .or_default()
+                        .extend(c.characteristics.subtypes);
+                }
                 // CR 712.6e. Only the chosen play and its resolving
                 // permanent inherit the back face. Every later move resets it.
                 if let crate::events::Outcome::ZoneChange(m) = event.outcome {
+                    if matches!(
+                        event.instance.event(),
+                        GameEvent::ZoneChange {
+                            cause: ZoneChangeCause::Discard,
+                            ..
+                        }
+                    ) && m.to.kind() == ZoneKind::Graveyard
+                    {
+                        self.play.discarded.insert(m.new);
+                    }
+                    if m.from == ZoneId::Battlefield && m.to.kind() == ZoneKind::Graveyard {
+                        self.play.grave_count = self.play.grave_count.saturating_add(1);
+                    }
+                    if m.old != m.new {
+                        self.play.upkeep_control.remove(&m.old);
+                        if let Some((controller, effect)) = self.play.suspend_haste.remove(&m.old) {
+                            self.game.remove_effect(effect);
+                            if m.from == ZoneId::Stack
+                                && m.to == ZoneId::Battlefield
+                                && self
+                                    .permanents
+                                    .get(m.new)
+                                    .is_some_and(|o| o.controller() == controller)
+                            {
+                                transfers.push((m.new, controller));
+                            }
+                        }
+                    }
                     // Component residencies were allocated by the event layer.
                     if m.from == ZoneId::Battlefield
                         && m.from != m.to
@@ -478,6 +552,9 @@ impl World {
                         .map_err(|e| failure(e.to_string()))?;
                 }
             }
+        }
+        for (id, p) in transfers {
+            self.grant_suspend_haste(id, p)?;
         }
         if refresh {
             self.game = crate::layers::statics::rebuild(&Board::of(self).static_inputs(), false)
@@ -872,6 +949,28 @@ impl World {
         }
         if !self.play.hooks.flow.delayed.is_empty() {
             self.fire_delayed(&self.clone(), &waiting);
+        }
+        if at == StepId::Upkeep {
+            // The intervening-if is relative to the preceding real upkeep, even
+            // when that boundary advances before the trigger resolves.
+            for t in &mut waiting {
+                if self
+                    .triggered(t.source, &t.ability_id)
+                    .is_some_and(|a| a.intervening_if.as_ref().is_some_and(echo))
+                {
+                    t.bindings
+                        .insert("$echoController".into(), EventField::Player(t.controller));
+                }
+            }
+            for id in self.permanents.ids() {
+                if self
+                    .permanents
+                    .get(id)
+                    .is_some_and(|o| o.controller() == active)
+                {
+                    self.play.upkeep_control.insert(id, active);
+                }
+            }
         }
         self.enqueue(waiting, TriggerOrigin::Event);
     }

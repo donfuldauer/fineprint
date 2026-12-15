@@ -35,6 +35,12 @@ pub(crate) struct Intervention {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
+    pub(super) grave_count: i64,
+    pub(super) prowl: BTreeMap<PlayerId, BTreeSet<String>>,
+    pub(super) freerunning: BTreeSet<PlayerId>,
+    pub(super) discarded: BTreeSet<ObjectId>,
+    pub(super) upkeep_control: BTreeMap<ObjectId, PlayerId>,
+    pub(super) suspend_haste: BTreeMap<ObjectId, (PlayerId, fineprint_base::ids::EffectId)>,
     pub(super) phased_under: BTreeMap<ObjectId, PlayerId>,
     pub(super) previous_casts: BTreeMap<PlayerId, i64>,
     pub(super) face_down_effects: BTreeMap<ObjectId, fineprint_base::ids::EffectId>,
@@ -350,7 +356,7 @@ impl World {
                 let name = format!("intrinsic:{s}");
                 if !perm.status().tapped
                     && (!has_type(face, "Creature")
-                        || keyword(face, "haste")
+                        || self.has_live_haste(id)
                         || perm.controlled_continuously_since_start_of(
                             self.play.turns.get(&p).copied().unwrap_or_default(),
                         ))
@@ -803,7 +809,22 @@ impl ActionHost for World {
             })
         });
         let mut out = vec![];
-        for (object, zone, permission) in hand.chain(grants) {
+        let discarded = self
+            .play
+            .discarded
+            .iter()
+            .copied()
+            .filter(|&object| {
+                self.zones
+                    .object(object)
+                    .is_some_and(|o| o.zone == ZoneId::Graveyard(p))
+                    && self.cost_rules(object, 0).iter().any(|r| {
+                        r.kind == fineprint_dsl::ability::RuleKind::PlayPermission
+                            && r.params.get("keyword").is_some_and(|k| k == "MAYHEM")
+                    })
+            })
+            .map(|object| (object, Zone::Graveyard, Some("MAYHEM".to_owned())));
+        for (object, zone, permission) in hand.chain(grants).chain(discarded) {
             for face_index in 0..=1 {
                 if self
                     .face_at(object, face_index)
@@ -849,6 +870,11 @@ impl ActionHost for World {
         }
         for object in self.zones.contents(ZoneId::Graveyard(p)) {
             for rule in self.cost_rules(object, 0) {
+                if rule.kind == fineprint_dsl::ability::RuleKind::PlayPermission
+                    && rule.params.get("keyword").is_some_and(|k| k == "MAYHEM")
+                {
+                    origins.push((object, Zone::Graveyard, "NORMAL", Some("MAYHEM".into())));
+                }
                 if rule.kind == fineprint_dsl::ability::RuleKind::CastPermission
                     && rule
                         .params

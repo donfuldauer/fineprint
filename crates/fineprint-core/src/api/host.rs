@@ -899,6 +899,10 @@ impl TurnHost for World {
             *self.play.previous_casts.entry(*p).or_default() += 1;
         }
         self.play.cast.clear();
+        self.play.grave_count = 0;
+        self.play.prowl.clear();
+        self.play.freerunning.clear();
+        self.play.discarded.clear();
         self.play.died.clear();
         self.play.used_turn.clear();
         self.play.loyalty.clear();

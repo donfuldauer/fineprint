@@ -56,11 +56,30 @@ impl World {
                     if keywords::cost_kind(&k.keyword).is_some()
                         || matches!(k.keyword.as_str(), "AFFINITY" | "MORPH") =>
                 {
+                    // Costs are checked before proposal and again from the proposed face.
+                    let player = self
+                        .zones
+                        .object(id)
+                        .map(|o| o.controller)
+                        .or_else(|| self.lki(id).map(|o| o.controller.unwrap_or(o.owner)));
+                    if (k.keyword == "MAYHEM" && !self.play.discarded.contains(&id))
+                        || (k.keyword == "FREERUNNING"
+                            && !player.is_some_and(|p| self.play.freerunning.contains(&p)))
+                    {
+                        continue;
+                    }
                     if let Ok(mut e) = keywords::KeywordRegistry::with_all().expand(k) {
                         // CR 601.2b. Conditions on the generated ability (such
                         // as surge or spectacle) gate the cost itself.
                         e.abilities.retain(|a| {
                             a.base().condition.as_ref().is_none_or(|pred| {
+                                if k.keyword == "PROWL" {
+                                    return player
+                                        .and_then(|p| self.play.prowl.get(&p))
+                                        .is_some_and(|types| {
+                                            face.subtypes.iter().any(|s| types.contains(s))
+                                        });
+                                }
                                 self.object(id)
                                     .or_else(|| self.lki(id))
                                     .is_some_and(|subject| {
@@ -513,7 +532,7 @@ impl World {
                 .iter()
                 .any(|c| matches!(c, CostAST::TapSource | CostAST::UntapSource)),
             is_creature: face.is_some_and(|f| has_type(f, "Creature")),
-            has_haste: face.is_some_and(|f| keyword(f, "Haste")),
+            has_haste: self.has_live_haste(id),
             controlled_since_turn: perm.map_or(0, |v| v.controlled_since_turn()),
             controller_turn: self.play.turns.get(&p).copied().unwrap_or_default(),
             timing_context: self.timing(p),

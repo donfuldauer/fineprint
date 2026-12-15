@@ -1653,7 +1653,7 @@ fn expand_suspend(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         Some(at_least(self_counters(TIME), 1)),
         vec![remove_one_from_self(TIME)],
     );
-    let cast = triggered(
+    let mut cast = triggered(
         base_in(a, 2, &[Zone::Exile]),
         last_counter_removed(TIME),
         Some(self_in(Zone::Exile)),
@@ -1663,6 +1663,7 @@ fn expand_suspend(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             alt_cost: None,
         }],
     );
+    cast.optional = Some(true);
     let haste = keyword_rule(a, RuleKind::HasteAsThough, None, &self_ref(), vec![])?;
     Ok(expansion(vec![
         static_rules(base_in(a, 0, &[Zone::Hand]), vec![grant]),
