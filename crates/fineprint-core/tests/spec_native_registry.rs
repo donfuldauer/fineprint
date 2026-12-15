@@ -8,6 +8,7 @@
 //! conservatively; SRS §6.2 / CR 613.8 dependency). Black-box: written from the work-item brief
 //! only. Synthetic ids only (R5).
 
+mod spec_api_support;
 mod spec_native_support;
 
 use std::collections::BTreeSet;
@@ -285,13 +286,18 @@ fn req_dsl_015_registry_builtin_holds_frozen_ids() {
     assert_eq!(
         r.keys().cloned().collect::<Vec<_>>(),
         vec![
+            key("native.action.abandon", 1),
+            key("native.action.assemble", 1),
             key("native.action.assemble_a_contraption", 1),
+            key("native.action.augment", 1),
             key("native.action.behold", 1),
             key("native.action.clash", 1),
             key("native.action.heal", 1),
             key("native.action.learn", 1),
             key("native.action.open_an_attraction", 1),
+            key("native.action.planeswalk", 1),
             key("native.action.roll_to_visit_your_attractions", 1),
+            key("native.action.set_in_motion", 1),
             key("native.action.time_travel", 1),
             key("native.copy.cast_copy_of_card", 1),
             key("native.damage.remove_all", 1),
@@ -529,4 +535,143 @@ fn req_dsl_015_check_instruction_ignores_unrelated_registrations() {
     }
     let set: BTreeSet<NativeKey> = many.keys().cloned().collect();
     assert_eq!(set.len(), 3);
+}
+
+fn variant_action(name: &str) -> Vec<fineprint_dsl::effect::Instruction> {
+    use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
+    fineprint_core::keywords::expand_action(&KeywordInstanceAST::new(
+        AbilityBase::new("test.variant.a0"),
+        name,
+    ))
+    .expect("parameterless variant action")
+}
+
+/// REQ-DSL-014, REQ-DSL-015. CR 701.31a, 701.32a, 701.33a, 701.45a.
+/// A known action on a host without variant procedures must never silently succeed.
+#[test]
+fn req_dsl_014_015_variant_macros_require_action_host() {
+    use fineprint_core::choice::ChoiceError;
+    use fineprint_dsl::effect::Instruction;
+
+    let registry = NativeRegistry::builtin();
+    for name in ["ABANDON", "ASSEMBLE", "PLANESWALK", "SET_IN_MOTION"] {
+        let expanded = variant_action(name);
+        let [Instruction::NativeEffect(call)] = expanded.as_slice() else {
+            panic!("expected one native instruction for {name}");
+        };
+        let id = format!("native.action.{}", name.to_ascii_lowercase());
+        let spec = registry
+            .check_instruction(call)
+            .expect("registered expansion");
+        assert_eq!(spec.key(), &key(&id, 1));
+        assert!(matches!(registry.check_instruction(&ast(&id, 2)),
+            Err(NativeError::Unknown(k)) if k == key(&id, 2)));
+        for seat in [P1, P2] {
+            let (host, result) = invoke(&registry, Host::new(), call, seat, None);
+            assert!(
+                matches!(result, Err(ChoiceError::Procedure(message))
+                if message.contains(&spec.key().to_string())),
+                "{name}"
+            );
+            assert!(host.emitted.is_empty());
+        }
+    }
+}
+
+/// REQ-DSL-014, REQ-DSL-015, REQ-API-002. CR 701.31a, 701.31b.
+/// Cast a spell containing the real expansion and restore it while on the stack.
+#[test]
+fn req_dsl_014_015_planeswalk_changes_plane_after_restore() {
+    use fineprint_core::api::{IRulesEngine, RulesEngine};
+    use fineprint_core::choice::{ChoicePayload, ChoiceResponse};
+    use fineprint_core::view::Viewer;
+    use fineprint_dsl::mana::ManaCostDSL;
+    use serde_json::json;
+    use spec_api_support::{
+        GREEN_2_2, bytes, config_with, deck, def, pending, respond, run_until, start, step,
+    };
+
+    let mut spell = def(GREEN_2_2);
+    spell.card_def_id = "test.planar_action".into();
+    let face = &mut spell.faces[0];
+    face.card_types = vec!["Instant".into()];
+    face.power = None;
+    face.toughness = None;
+    face.mana_cost = Some(ManaCostDSL::parse("{0}").unwrap());
+    face.abilities = vec![
+        serde_json::from_value(json!({
+            "kind":"SPELL","abilityId":"test.variant.a0","effect":variant_action("PLANESWALK")
+        }))
+        .unwrap(),
+    ];
+
+    let mut format = fineprint_core::format::preset("planechase").unwrap();
+    format.banlist_ref = None;
+    format.deck.max_copies = 60;
+    let mut decks = vec![deck(&[(&spell.card_def_id, 60)]); 2];
+    let mut definitions = vec![spell.seal().unwrap()];
+    for (i, seat) in decks.iter_mut().enumerate() {
+        for j in 0..10 {
+            let mut plane = def(include_str!(
+                "../../../tests/fixtures/cards/layouts/plane_empty.json"
+            ));
+            plane.card_def_id = format!("test.plane_{i}_{j}");
+            plane.faces[0].name = plane.card_def_id.clone();
+            seat.command_zone.push(plane.card_def_id.clone());
+            definitions.push(plane.seal().unwrap());
+        }
+    }
+    for active in [P1, P2] {
+        let mut engine = RulesEngine::new();
+        let registration = engine.register_card_definitions(definitions.clone());
+        assert!(registration.rejected.is_empty(), "{registration:?}");
+        let mut config = config_with(format.clone(), decks.clone());
+        config.starting_player = Some(active);
+        let id = start(&mut engine, config, 478);
+        let priority = |req: &fineprint_core::choice::PendingChoiceRequest| {
+            matches!(req.payload, ChoicePayload::PriorityAction { .. })
+        };
+        let req = run_until(&mut engine, id, priority);
+        assert_eq!(req.chooser, active);
+        let ChoicePayload::PriorityAction { actions, .. } = req.payload else {
+            unreachable!()
+        };
+        let cast = actions
+            .into_iter()
+            .find(|a| matches!(a, ChoiceResponse::InitiateCast { .. }))
+            .unwrap();
+        respond(&mut engine, id, active, req.request_id, cast).unwrap();
+        run_until(&mut engine, id, priority);
+        let view = |engine: &RulesEngine, id, player| {
+            json!(engine.get_player_view(id, Viewer::Player(player)).unwrap())
+        };
+        let before = view(&engine, id, active);
+        assert_eq!(before["zones"]["stack"].as_array().unwrap().len(), 1);
+        let plane = |v: &serde_json::Value| {
+            v["zones"]["command"][0]["cardDefId"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let mut restored = RulesEngine::new();
+        let loaded = restored.deserialize_state(&bytes(&engine, id)).unwrap();
+        for _ in 0..12 {
+            for seat in [P1, P2] {
+                assert_eq!(view(&engine, id, seat), view(&restored, loaded, seat));
+            }
+            assert_eq!(pending(&engine, id), pending(&restored, loaded));
+            let current = view(&engine, id, active);
+            if current["zones"]["stack"] == json!([]) {
+                break;
+            }
+            step(&mut engine, id);
+            step(&mut restored, loaded);
+        }
+        let after = view(&engine, id, active);
+        assert_eq!(after["zones"]["stack"], json!([]));
+        assert_ne!(plane(&after), plane(&before));
+        for seat in [P1, P2] {
+            assert_eq!(plane(&view(&restored, loaded, seat)), plane(&after));
+        }
+    }
 }
