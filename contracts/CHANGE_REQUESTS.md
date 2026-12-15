@@ -1008,3 +1008,22 @@ The registration may be consumed before resolution. Keeping executable data and
 alternatives on the pending trigger avoids a second lifetime-bound lookup.
 Consumers: stack placement, heartbeat, resolver, API host and test fixtures.
 No additional choice wire types.
+
+## CR-045 — Live keyword actions and proposed DSL extensions (#327, #329)
+
+For REQ-DSL-014 and REQ-DSL-015, add a default-rejecting keyword action hook to
+NativeHost. The built-in registry routes supported version-one action, damage,
+attachment and mana operations to this hook. Existing turn and custom native
+hosts need no changes. Parameters are interpreted as selectors in the resolving
+context. Choices use the active choice session and native calls retain their
+existing replay journal representation.
+
+Proposed next DSL minor (pending version owner): add HistoryQuery variants for
+battlefield-to-graveyard permanent counts and discard this turn, UNBLOCKED and
+SAME_NAME predicates, a minimum totalPower expression on TAP_OBJECTS, an
+as-enters instruction sequence for DEVOUR and a pairing operation for SOULBOND.
+Also propose player attachment and detach, named discard, life/zone/value/text
+exchange, regeneration shields, nonlibrary searches, face-down pile shuffling,
+vote counts, amass subtype, dungeon quality and repeated connive. Old readers
+must reject rather than misinterpret unknown operations. Until adopted, partial
+fits should use existing expressible operations or report unsupported inputs.
