@@ -29,7 +29,7 @@ fn req_ing_009_valid_ability_fixtures_decode() {
         with(
             &good_triggered_mana("a", "RESOLVED"),
             "effect",
-            json!([search_library()]),
+            json!([production(), search_library()]),
         ),
         with(&good_activated_mana("a"), "isManaAbility", json!(false)),
         without(&good_activated_mana("a"), "isManaAbility"),
@@ -88,14 +88,14 @@ fn req_ing_009_valid_ability_fixtures_decode() {
     ];
     for t in ["CONTROL_ETB", "COPY_ETB", "BACK_FACE_ETB"] {
         valid.push(with(
-            &replacement("a", "ENTERS", json!([modify_event()])),
+            &replacement("a", "ENTERS", json!([entry_op(t)])),
             "tierHint",
             json!(t),
         ));
         for b in [true, false] {
             valid.push(with(
                 &with(
-                    &replacement("a", "ENTERS", json!([modify_event()])),
+                    &replacement("a", "ENTERS", json!([entry_op(t)])),
                     "tierHint",
                     json!(t),
                 ),

@@ -15,7 +15,7 @@ issues extend it. The engine's own tests never use real cards (R5, REQ-NFR-004).
 - All cards: layout `NORMAL`, `supportStatus` `AUTO_PARSED` (never `VERIFIED`, R11), source origin
   `PARSER`, `oracleTextHash` 64 zeros, `rulesBaseline` `test-baseline`, legality
   `{"testformat": "LEGAL"}`. LITERAL text tokens are neutral invented strings starting `test `.
-- Mana abilities use `NATIVE_EFFECT` `test.add_mana` v1 (the DSL has no add-mana instruction).
+- Mana abilities use `NATIVE_EFFECT` `native.mana.add` v1 with typed production symbols (CR-043).
   `ENCHANT` and `EQUIP` keywords carry opaque params until keyword macros exist.
 
 ## Why real cards are forbidden

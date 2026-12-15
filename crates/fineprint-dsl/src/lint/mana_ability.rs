@@ -4,9 +4,7 @@
 
 //! `FPL-MANA-ABILITY` (REQ-ING-009): a declared `isManaAbility: true` must be consistent with
 //! CR 605.1a (activated) and CR 605.1b (triggered). Only typed abilities are checked; `None` and
-//! `false` are never findings, because this DSL baseline has no add-mana instruction, so "could
-//! add mana" cannot be decided from structure (docs/DECISIONS.md, "#16 FP-015 — Mana-ability
-//! check baseline").
+//! `false` are never findings. Production is checked structurally (CR-043).
 
 use serde_json::Value;
 
@@ -64,9 +62,37 @@ fn requires_target(targets: Option<&Vec<TargetSlotAST>>, modes: Option<&ModeSetA
         })
 }
 
-/// Whether the ability has no instruction at all (top-level `effect` and every mode's).
-fn no_effect<T>(effect: &[T], modes: Option<&ModeSetAST>) -> bool {
-    effect.is_empty() && modes.is_none_or(|m| m.modes.iter().all(|mode| mode.effect.is_empty()))
+/// Only instructions executable during this resolution count (CR 605.1a, 605.1b).
+fn produces(effect: &[crate::effect::Instruction], modes: Option<&ModeSetAST>) -> bool {
+    use crate::effect::Instruction;
+    let mut stack: Vec<_> = effect.iter().collect();
+    if let Some(modes) = modes {
+        stack.extend(modes.modes.iter().flat_map(|m| &m.effect));
+    }
+    while let Some(i) = stack.pop() {
+        match i {
+            Instruction::NativeEffect(n) if n.mana_production().is_some() => return true,
+            Instruction::If {
+                then, otherwise, ..
+            } => {
+                stack.extend(then);
+                stack.extend(otherwise.iter().flatten());
+            }
+            Instruction::ForEach { body, .. }
+            | Instruction::Repeat { body, .. }
+            | Instruction::RepeatWhile { body, .. }
+            | Instruction::May { body, .. }
+            | Instruction::Unless { body, .. } => stack.extend(body),
+            Instruction::ChooseMode { modes, .. } => {
+                stack.extend(modes.iter().flat_map(|m| &m.effect))
+            }
+            Instruction::ReflexiveTrigger {
+                if_action_taken, ..
+            } => stack.extend(if_action_taken),
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Whether a cost node (COMPOSITE included) satisfies `pred`, walked iteratively.
@@ -191,9 +217,9 @@ fn activated(act: &ActivatedAbilityAST, a: &AbilityFacts<'_>, fail: &mut impl Fn
         );
     }
     // CR 605.1a: it could add mana; with no instruction at all it cannot.
-    if no_effect(&act.effect, act.modes.as_ref()) {
+    if !produces(&act.effect, act.modes.as_ref()) {
         fail(
-            "isManaAbility is true but the ability has no effect to add mana (CR 605.1a)"
+            "isManaAbility is true but the ability has no mana-producing instruction (CR 605.1a)"
                 .to_owned(),
         );
     }
@@ -220,9 +246,9 @@ fn triggered(trig: &TriggeredAbilityAST, fail: &mut impl FnMut(String)) {
         );
     }
     // CR 605.1b: it could add mana; with no instruction at all it cannot.
-    if no_effect(&trig.effect, trig.modes.as_ref()) {
+    if !produces(&trig.effect, trig.modes.as_ref()) {
         fail(
-            "isManaAbility is true but the ability has no effect to add mana (CR 605.1b)"
+            "isManaAbility is true but the ability has no mana-producing instruction (CR 605.1b)"
                 .to_owned(),
         );
     }

@@ -317,7 +317,7 @@ definition may therefore require additional work before all of its abilities fun
 | Designations and keyword actions | `SET_DESIGNATION`, `VENTURE`, `RING_TEMPTS`, `INCREASE_SPEED`, `EMPOWER_JACE`, `EXPLORE`, `CONNIVE`, `DISCOVER`, `BLIGHT`, `WATERBEND` |
 | Persistent effects and triggers | `CREATE_CONTINUOUS_EFFECT`, `CREATE_DELAYED_TRIGGER`, `REFLEXIVE_TRIGGER`, and predicate-dependent expiry |
 | Script control and memory | `IF`, `FOR_EACH`, `REPEAT`, `REPEAT_WHILE`, `MAY`, `UNLESS`, `CHOOSE_MODE`, `VOTE`, `REMEMBER`. Ability-level modes use the casting pipeline separately. |
-| Native effects | General `NATIVE_EFFECT` dispatch. The mana adapter recognizes only fixed WUBRGC production from a tap ability using version 1 of `test.add_mana`, `core.add_mana` or `add_mana`, plus intrinsic basic land abilities. |
+| Native effects | General `NATIVE_EFFECT` dispatch. The mana adapter recognizes only fixed WUBRGC production from a tap ability using version 1 of `native.mana.add` (up to 4096 units per activation), `test.add_mana`, `core.add_mana` or `add_mana`, plus intrinsic basic land abilities. |
 
 Costs use the existing announcement and payment pipeline with printed mana, X, fixed
 cost changes and the supported activation cost nodes. The adapter does not yet offer

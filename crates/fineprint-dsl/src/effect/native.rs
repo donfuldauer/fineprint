@@ -146,3 +146,63 @@ impl Serialize for NativeEffectAST {
 }
 
 deserialize_via_from_json!(NativeEffectAST);
+
+/// Typed projection of the fixed and conditional mana producers (CR-043).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManaProduction {
+    /// One unit per printed WUBRGC symbol.
+    pub symbols: crate::mana::ManaCostDSL,
+    /// Number of repetitions of the printed sequence.
+    pub amount: std::num::NonZeroU32,
+}
+
+impl ManaProduction {
+    pub(crate) fn parse<'a>(
+        id: &str,
+        version: u64,
+        param: impl Fn(&str) -> Option<&'a Value>,
+    ) -> Option<Self> {
+        use crate::mana::{ManaCostDSL, ManaSymbol};
+        if version != 1
+            || !matches!(
+                id,
+                "native.mana.add"
+                    | "native.mana.reveal_top"
+                    | "test.add_mana"
+                    | "core.add_mana"
+                    | "add_mana"
+            )
+        {
+            return None;
+        }
+        let symbols = ManaCostDSL::parse(param("mana")?.as_str()?).ok()?;
+        if symbols.symbols().is_empty()
+            || !symbols
+                .symbols()
+                .iter()
+                .all(|s| matches!(s, ManaSymbol::Colored(_) | ManaSymbol::Colorless))
+        {
+            return None;
+        }
+        let amount = match param("amount") {
+            None => std::num::NonZeroU32::MIN,
+            Some(n) => std::num::NonZeroU32::new(n.as_u64()?.try_into().ok()?)?,
+        };
+        if id == "native.mana.reveal_top"
+            && (!matches!(symbols.symbols(), [ManaSymbol::Colored(_)])
+                || param("life")?.as_u64().is_none()
+                || amount.get() != 1)
+        {
+            return None;
+        }
+        Some(Self { symbols, amount })
+    }
+}
+
+impl NativeEffectAST {
+    /// Return the typed output of a recognized mana producer (REQ-ING-009).
+    #[must_use]
+    pub fn mana_production(&self) -> Option<ManaProduction> {
+        ManaProduction::parse(&self.id, self.version.into(), |key| self.params.get(key))
+    }
+}

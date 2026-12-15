@@ -216,28 +216,28 @@ impl World {
             let fineprint_dsl::effect::Instruction::NativeEffect(n) = instruction else {
                 return None;
             };
-            if n.id == "native.mana.reveal_top"
-                && n.version == 1
-                && a.effect.len() == 1
-                && n.params.get("life")?.as_u64().is_some()
-            {
-                let mana = ManaCostDSL::parse(n.params.get("mana")?.as_str()?).ok()?;
-                let [fineprint_dsl::mana::ManaSymbol::Colored(c)] = mana.symbols() else {
-                    return None;
-                };
-                // Only a potential single unit. Actual production depends on the reveal,
-                // never on inspecting the concealed library in a priority menu.
-                return Some(vec![ManaType::from_color(*c)]);
+            let output = n.mana_production()?;
+            if n.id == "native.mana.reveal_top" && a.effect.len() != 1 {
+                return None;
             }
-            if !matches!(
-                n.id.as_str(),
-                "test.add_mana" | "add_mana" | "core.add_mana"
-            ) || n.version != 1
+            // This adapter only services fixed production paid to the controller.
+            // Reveal production is a potential unit until activation, never a peek.
+            if let Some(player) = n.params.get("player")
+                && player != &serde_json::json!({"ref":"CONTROLLER"})
             {
                 return None;
             }
-            let cost = ManaCostDSL::parse(n.params.get("mana")?.as_str()?).ok()?;
-            for symbol in cost.symbols() {
+            let amount = usize::try_from(output.amount.get()).ok()?;
+            let symbols = output.symbols.symbols();
+            // Keep the expanded output bounded even for untrusted native parameters.
+            if units
+                .len()
+                .checked_add(symbols.len().checked_mul(amount)?)?
+                > 4096
+            {
+                return None;
+            }
+            for symbol in (0..amount).flat_map(|_| symbols) {
                 use fineprint_dsl::mana::ManaSymbol;
                 units.push(match symbol {
                     ManaSymbol::Colored(c) => ManaType::from_color(*c),

@@ -1,7 +1,7 @@
 {
   "cardDefId": "test.mana_land_colorless",
   "colorIdentity": 0,
-  "definitionHash": "44150acc98bbb7713ca2377d5c085c6f14a6630137ba1666843543bfee7f7e25",
+  "definitionHash": "7eefe19fdc1e8b8c3694a8ede526da10ea05cee6c8cfe09f12271e24179dbcdd",
   "digitalOnly": false,
   "dslVersion": "1.0",
   "faces": [
@@ -16,7 +16,7 @@
           ],
           "effect": [
             {
-              "id": "test.add_mana",
+              "id": "native.mana.add",
               "op": "NATIVE_EFFECT",
               "params": {
                 "mana": "{C}"
