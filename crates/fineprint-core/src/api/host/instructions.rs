@@ -629,6 +629,15 @@ impl EffectHost for World {
                 BusInterrupt::Pending(r) => Interrupt::Pending(r),
                 BusInterrupt::Error(e) => failure(format!("replacement: {e}")),
             })?;
+        if !self.play.command.leaders.is_empty() {
+            for event in batch.events() {
+                if let GameEvent::ZoneChange { object, .. } = event.event()
+                    && let Ok(p) = self.permanents.get_mut(*object)
+                {
+                    p.command_returns.clear();
+                }
+            }
+        }
         for (id, old, madness) in cost_effects {
             registry.remove(id);
             if madness

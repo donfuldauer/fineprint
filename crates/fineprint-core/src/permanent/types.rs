@@ -149,6 +149,8 @@ pub struct Permanent {
     pub(crate) transformed: bool,
     pub(crate) melded: bool,
     pub(crate) hidden_parts: BTreeSet<fineprint_base::ids::CardId>,
+    // Chosen physical cards in a pending component departure. Cleared at the event boundary.
+    pub(crate) command_returns: BTreeSet<fineprint_base::ids::CardId>,
     pub(crate) components: Vec<fineprint_base::ids::CardId>,
     pub(super) id: ObjectId,
     pub(super) controller: PlayerId,
@@ -175,6 +177,7 @@ impl Permanent {
             transformed: false,
             melded: false,
             hidden_parts: BTreeSet::new(),
+            command_returns: BTreeSet::new(),
             components: Vec::new(),
             id,
             controller,

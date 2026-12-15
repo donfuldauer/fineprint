@@ -601,6 +601,7 @@ impl World {
                             continue;
                         };
                         *request = updated;
+                        self.component_returns(c, *object, request.to)?;
                         if request.to == ZoneKind::Battlefield
                             && !request.face_down
                             && let Some(record) = self.zones.object(*object).copied()

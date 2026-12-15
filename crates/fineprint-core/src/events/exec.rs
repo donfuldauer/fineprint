@@ -640,7 +640,25 @@ impl EventContext<'_> {
             // into existence during this batch; capture it just before its own move.
             LkiMode::On(_) => self.capture(object, &request)?,
         };
-        let moved = self.zones.move_object(self.ids, object, request)?;
+        // A command-zone replacement on one component never redirects the others.
+        let returning = self
+            .permanents
+            .get(object)
+            .filter(|p| {
+                !p.command_returns.is_empty()
+                    && matches!(request.to, ZoneKind::Hand | ZoneKind::Library)
+            })
+            .map(|p| &p.command_returns);
+        let primary_request = if self
+            .zones
+            .object(object)
+            .is_some_and(|o| returning.is_some_and(|s| s.contains(&o.card)))
+        {
+            MoveRequest::new(ZoneKind::Command)
+        } else {
+            request
+        };
+        let moved = self.zones.move_object(self.ids, object, primary_request)?;
         if moved.old == moved.new {
             // CR 400.7: a same-zone reposition is not a zone change: no LKI belongs to it (an
             // id pre-captured for a later departure in the batch is reported by that event).
@@ -675,7 +693,12 @@ impl EventContext<'_> {
                 let (card, owner) = (primary.card, primary.owner);
                 for &part in &permanent.components {
                     if part != card {
-                        self.zones.create_object(self.ids, part, owner, request)?;
+                        let dest = if returning.is_some_and(|s| s.contains(&part)) {
+                            MoveRequest::new(ZoneKind::Command)
+                        } else {
+                            request
+                        };
+                        self.zones.create_object(self.ids, part, owner, dest)?;
                     }
                 }
             }

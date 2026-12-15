@@ -123,8 +123,8 @@ impl World {
         if self.play.command.signatures.contains_key(&o.card) && m.to != ZoneKind::Stack {
             return Ok(MoveRequest::new(ZoneKind::Command));
         }
-        if self.parts(id).len() == 1
-            && self.is_commander(id)
+        if self.is_commander(id)
+            && self.parts(id).len() == 1
             && (matches!(m.to, ZoneKind::Hand | ZoneKind::Library)
                 || community::active(&self.format)
                     && matches!(m.to, ZoneKind::Graveyard | ZoneKind::Exile))
@@ -133,6 +133,32 @@ impl World {
             return Ok(MoveRequest::new(ZoneKind::Command));
         }
         Ok(m)
+    }
+    pub(super) fn component_returns(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        id: ObjectId,
+        to: ZoneKind,
+    ) -> Result<(), Interrupt> {
+        if !matches!(to, ZoneKind::Hand | ZoneKind::Library) || !self.is_commander(id) {
+            return Ok(());
+        }
+        let parts = self.parts(id);
+        if parts.len() < 2 {
+            return Ok(());
+        }
+        for card in parts {
+            if let Some(&owner) = self.play.command.leaders.get(&card)
+                && Self::choose_command(c, id, owner)?
+            {
+                self.permanents
+                    .get_mut(id)
+                    .map_err(|e| failure(e.to_string()))?
+                    .command_returns
+                    .insert(card);
+            }
+        }
+        Ok(())
     }
     pub(super) fn command_returns(&mut self, c: &mut ChoiceContext<'_>) -> Result<bool, Interrupt> {
         if self.play.command.leaders.is_empty() {
@@ -318,6 +344,51 @@ mod tests {
             let result = w.sba_pass(c).unwrap();
             assert!(result.lost_players.contains(&P2));
         });
+    }
+
+    #[test]
+    fn req_fmt_002_merged_component_returns() {
+        use crate::effects::EffectHost;
+        for primary in [false, true] {
+            let (mut w, id) = world(2, 1);
+            let other = w.zones.contents(ZoneId::Hand(P1))[0];
+            let a = w.zones.object(id).unwrap().card;
+            let b = w.zones.object(other).unwrap().card;
+            w.zones.fold_component(other).unwrap();
+            w.permanents.get_mut(id).unwrap().components = vec![a, b];
+            let (leader, normal) = if primary { (a, b) } else { (b, a) };
+            w.play.command.leaders.insert(leader, P1);
+            w.format = Arc::new(format::commander());
+            let session = ChoiceSession::replay(
+                w,
+                |w: &mut World, c: &mut ChoiceContext<'_>| {
+                    w.emit(
+                        c,
+                        EventBatch::from_events(vec![GameEvent::ZoneChange {
+                            object: id,
+                            request: MoveRequest::new(ZoneKind::Hand),
+                            cause: ZoneChangeCause::Other,
+                        }]),
+                    )?;
+                    Ok::<_, Interrupt>(())
+                },
+                &[ChoiceResponse::Yes],
+            )
+            .unwrap();
+            let Status::Done { state, .. } = session.status() else {
+                panic!("extra choice")
+            };
+            for (card, zone) in [(leader, ZoneId::Command), (normal, ZoneId::Hand(P1))] {
+                assert_eq!(
+                    state
+                        .zones
+                        .object(state.zones.object_of_card(card).unwrap())
+                        .unwrap()
+                        .zone,
+                    zone
+                );
+            }
+        }
     }
 
     #[test]
