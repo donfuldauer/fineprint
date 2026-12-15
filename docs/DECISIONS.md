@@ -16699,6 +16699,47 @@ payments, including those with extra unspent triggered mana. Other costs can sti
 Separate ids per output cannot represent one selectable ability. Filtering only the requested
 number of raw solutions would hide later valid candidates at small limits.
 
+## #221 FP-162 — Retained combat defenders and the interpreter
+
+**Decision.** The permanent container records the defending player by attacker object id
+when an attack is assigned. A changed target replaces the recorded defender. Losing either
+object, phasing or removing an attacker from combat preserves the entry until combat is
+cleared. The combat adapter supplies a battle's protector or a planeswalker's evaluated
+controller. The shared state interpreter reads the same entry as combat damage assignment.
+
+**Rationale.** An attacker's own permanent record can disappear before its ability resolves.
+An attacker can also remain in combat after its target leaves. A lookup keyed by the old
+object id covers both situations and never applies to a later incarnation of the card.
+The API hash serializes the map at the same position as the former combat adapter did.
+For standalone container encoding, a nonempty map is introduced by an escaped zero,
+a byte sequence that cannot be a canonical length, then the ordered map and the permanent
+records. With no defenders the original count and records remain byte-identical.
+
+**Alternatives.** Storing the entry only on the attacker would lose it when that object
+leaves. Reconstructing the defending player from the current controller would misattribute
+abilities after control changes. Maintaining a separate host map would require two
+sources to stay synchronized.
+
+## #82 FP-080 — Inspecting visible effects and prospective responses
+
+**Decision.** The read-only inspection calls are additive methods on `RulesEngine`, leaving
+existing trait implementations compatible. `inspect_object` takes an explicit player or
+spectator viewer. It returns the projected object, ordered layer steps (including visible
+steps that did not apply), timestamps, operation names, P/T operands and relevant pass-B rules.
+Both hidden and absent objects return no breakdown. Inspection withholds effects whose sources
+the viewer cannot identify. The scenario host exposes the same ordering for named test objects.
+The scenario compiler's supported battlefield characteristic effects and non-recursive selector
+evaluation are shared with the match and its projected views.
+
+**Rationale.** The evaluator's own order includes the actual dependency decisions. Sending
+the underlying DSL or copy payload would disclose unprojected data. Legality uses the priority
+queries plus a replay of the current procedure on a separate tap for validated answers.
+A failed procedural check exposes no internal diagnostic string. Auto-tap uses the state-checked
+solver with the current stack object, filtering activation sources by the player's view.
+
+**Alternatives.** Reconstructing order from timestamps alone loses dependencies. Simulating a
+submission on the original session would mutate its journal and request sequence.
+
 ## #100 FP-098 and #336 FP-195 — Client database v1
 
 **Decision.** Use an FPDB magic and version byte 1, followed by the 32-byte SHA-256
@@ -16723,3 +16764,25 @@ the host's ban policy. Coverage reflects the effective registered database.
 **Alternatives.** A root over definitions alone would leave tests and source
 metadata outside the signature. A platform-specific signing library would impose
 its key management and algorithm policy on every embedding, including WASM.
+
+## #334 FP-193 and #107 — Modal plays, chapters and token definitions
+
+**Decision.** A modal play carries the selected face through the stack and
+battlefield by object identity. A fresh object in another zone uses its front
+face. Saga chapters use a self-referencing COUNTERS_PUT event with a positive
+integer chapter filter. Each lore increase queues the numbers crossed by that
+event. Both waiting and stacked chapter abilities defer the final sacrifice.
+
+The session captures reachable token definitions in the starting catalog.
+Inline tokens derive a stable definition identifier by hashing the template
+with a fixed placeholder identifier. Each token still gets fresh card and
+object identities. Attachments and token creation use the event bus, so
+replacement, trigger, and state-based action handling share the play history.
+
+**Rationale.** A replay on an empty registry must reconstruct the chosen face,
+pending triggers, token characteristics and attachment links from the same
+starting definitions and responses.
+
+**Alternatives.** Keying faces by card identity would retain a previous face
+after a zone change. Looking up token names in the current registry would
+depend on definitions added or removed after the match began.

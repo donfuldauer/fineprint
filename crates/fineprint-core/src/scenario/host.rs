@@ -795,6 +795,24 @@ impl StateHost {
         self.current().map(|w| w.state_hash())
     }
 
+    /// Inspect the ordered effects on a named scenario object (REQ-API-002).
+    /// Scenario data is trusted and all its objects are identified.
+    ///
+    /// # Errors
+    /// The scenario is unbuilt, the object is absent or its layer evaluation fails.
+    pub fn inspect_layers(&self, name: &str) -> Result<Vec<crate::api::LayerContribution>, String> {
+        let world = self.current().ok_or("scenario is unbuilt")?;
+        let id = world
+            .zones
+            .all_object_ids()
+            .into_iter()
+            .find(|&id| world.object_name_in(&world.zones, id).as_deref() == Some(name))
+            .ok_or("unknown scenario object")?;
+        let board = Board::of(&world);
+        let env = GameEnvironment::new(&world.game, &board);
+        crate::api::contributions(&env, id, |_| true).map_err(|e| e.to_string())
+    }
+
     /// The current world: the live state of the session, or the built state.
     fn current(&self) -> Option<World> {
         let run = self.run.as_ref()?;

@@ -8,8 +8,8 @@
 //! the city's blessing (CR 702.131), plus the generic `SET_DESIGNATION` instruction over the
 //! open designation registry (SRS §3.1).
 //!
-//! Everything here is pure library code behind one host seam, [`DesignationHost`]. The real
-//! game state implements it in the integration unit; tests implement it with synthetic fakes.
+//! Designation procedures use [`DesignationHost`]. The [`venture_from_outside`] adapter
+//! also supports choosing and entering a dungeon directly from the owner's real zone storage.
 //! A designation change has no `GameEvent` (contracts/), so every change is a pinned host
 //! bookkeeping call followed by [`DesignationHost::record`] with a [`DesignationChange`]; see
 //! docs/DECISIONS.md, "#62 FP-060". The inherent sourceless triggers of the monarch, the
@@ -45,7 +45,7 @@ mod speed;
 pub use day_night::{
     apply_untap_day_night_check, day_night_check, daybound_nightbound_check, set_day_night_to,
 };
-pub use dungeon::venture;
+pub use dungeon::{venture, venture_from_outside};
 pub use instruction::execute_designation_instruction;
 pub use player::{
     become_monarch, initiative_combat_damage_triggers, initiative_upkeep_trigger,

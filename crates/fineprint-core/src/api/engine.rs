@@ -5,6 +5,9 @@
 //! [`IRulesEngine`] and its implementation [`RulesEngine`] (REQ-API-001, REQ-API-002,
 //! REQ-ARCH-000).
 
+#[path = "inspect.rs"]
+pub(crate) mod inspect;
+
 use core::fmt;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -286,6 +289,8 @@ impl Session {
             }
         }
         let world = World {
+            catalog: Arc::clone(&origin.cards),
+            vocabulary: fineprint_dsl::vocab::RulesVocabulary::bundled().map_err(internal)?,
             game,
             zones,
             ids,
@@ -377,6 +382,7 @@ impl Session {
         )
         .with_events(&w.events)
         .with_play_state(&w.play.pools, &w.play.lands, &w.play.rules)
+        .with_back_faces(&w.play.back_faces)
         .with_format(&w.format)
         .with_state_version(self.state_version())
         .with_match_id(&format!("match-{}", id.0))
@@ -906,6 +912,7 @@ impl IRulesEngine for RulesEngine {
                 }
             }
         }
+        World::include_tokens(&mut cards, &self.cards);
         let origin = Origin {
             format: config.format,
             decks: config.decks,

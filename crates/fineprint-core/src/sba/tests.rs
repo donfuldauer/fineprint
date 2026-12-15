@@ -36,7 +36,7 @@ use crate::replacement::{
 };
 use crate::state::{DesignationValue, GameState};
 use crate::txn::Transactional;
-use crate::zones::{MoveRequest, ZoneId, ZoneKind, Zones, ZonesConfig};
+use crate::zones::{MoveRequest, OutsidePool, ZoneId, ZoneKind, Zones, ZonesConfig};
 
 // ---------------------------------------------------------------------------------------------
 // Harness
@@ -3059,6 +3059,118 @@ fn sba_704_5t_dungeon() {
     assert_eq!(w.lki.get(done).unwrap().zone(), ZoneId::Command);
     assert!(w.zones.object(pending).is_some());
     assert!(w.zones.object(elsewhere).is_some());
+
+    // REQ-SUB-003, CR 701.49c: the same card is available to the owner on the next venture.
+    let pool = OutsidePool::Dungeon;
+    assert_eq!(w.zones.outside_cards(p(1), pool), [card]);
+    assert!(w.zones.outside_cards(p(2), pool).is_empty());
+    let other = w.card(noncreature("test.dungeon_d", "Dungeon"));
+    w.zones.add_outside_card(p(1), pool, other).unwrap();
+    let layout = |id: &str| crate::designations::DungeonLayout {
+        dungeon: id.to_owned(),
+        rooms: vec![crate::designations::DungeonRoom {
+            id: "start".to_owned(),
+            exits: vec![],
+        }],
+    };
+    let first = layout("test.dungeon_a");
+    let second = layout("test.dungeon_d");
+    let mut session = ChoiceSession::start(w, |w: &mut World, ch: &mut ChoiceContext<'_>| {
+        crate::designations::venture_from_outside(
+            &mut w.zones,
+            &mut w.ids,
+            ch,
+            &crate::interp::EvalContext::new(p(1)),
+            p(1),
+            |id| {
+                if id == card {
+                    Some(&first)
+                } else if id == other {
+                    Some(&second)
+                } else {
+                    None
+                }
+            },
+        )
+    })
+    .unwrap();
+    let request = session.pending().unwrap();
+    assert_eq!(request.chooser, p(1));
+    session
+        .submit(
+            request.request_id,
+            ChoiceResponse::SubmitChoiceValue {
+                value: crate::choice::ChoiceValue::Text(first.dungeon.clone()),
+            },
+        )
+        .unwrap();
+    let Status::Done {
+        state: w,
+        output: Some((next, progress)),
+    } = session.status()
+    else {
+        panic!("expected a dungeon entry");
+    };
+    assert_eq!(progress.dungeon, first.dungeon);
+    assert_eq!(progress.room, "start");
+    assert_ne!(*next, done);
+    assert_eq!(w.card_of(*next), card);
+    assert_eq!(w.zone_of_card(card), Some(ZoneId::Command));
+    assert_eq!(w.zones.outside_cards(p(1), pool), [other]);
+    assert!(w.clone().found_by("704.5t").is_empty());
+}
+
+// REQ-SUB-003, CR 701.49a: filter ineligible layouts before choosing. A malformed
+// layout must not consume a card. Copies of a single eligible dungeon do not prompt.
+#[test]
+fn sba_704_5t_dungeon_pool_filter_and_validate_before_entry() {
+    use crate::designations::{DungeonLayout, DungeonRoom, venture_from_outside};
+    let mut w = World::new();
+    let pool = OutsidePool::Dungeon;
+    for n in [3, 2, 1] {
+        w.zones
+            .add_outside_card(p(1), pool, CardId::new(n))
+            .unwrap();
+    }
+    let ctx = crate::interp::EvalContext::new(p(1));
+    let layout = DungeonLayout {
+        dungeon: "test.synthetic".to_owned(),
+        rooms: vec![DungeonRoom {
+            id: "top".to_owned(),
+            exits: vec![],
+        }],
+    };
+    let invalid = DungeonLayout {
+        rooms: Vec::new(),
+        ..layout.clone()
+    };
+    let session = ChoiceSession::start(w, |w: &mut World, ch: &mut ChoiceContext<'_>| {
+        let before = w.zones.clone();
+        assert!(
+            venture_from_outside(&mut w.zones, &mut w.ids, ch, &ctx, p(1), |_| None)?.is_none()
+        );
+        assert!(matches!(
+            venture_from_outside(&mut w.zones, &mut w.ids, ch, &ctx, p(1), |_| Some(&invalid)),
+            Err(Interrupt::Error(_))
+        ));
+        assert_eq!(w.zones, before);
+        venture_from_outside(&mut w.zones, &mut w.ids, ch, &ctx, p(1), |card| {
+            (card != CardId::new(1)).then_some(&layout)
+        })
+    })
+    .unwrap();
+    let Status::Done {
+        state,
+        output: Some((object, _)),
+    } = session.status()
+    else {
+        panic!("expected automatic dungeon entry");
+    };
+    assert_eq!(state.zones.object_of_card(CardId::new(2)), Some(*object));
+    assert_eq!(
+        state.zones.outside_cards(p(1), pool),
+        [CardId::new(1), CardId::new(3)]
+    );
 }
 
 // REQ-SBA-001, CR 704.5t, CR 704.3: a completed dungeon removed in the same pass as a move:

@@ -136,11 +136,32 @@ pub(super) fn run(d: &CardDefinitionDSL) -> Result<(), String> {
 /// # Errors
 /// Unsupported layouts, zones, keyword parameters and impossible plays.
 pub fn plan(d: &CardDefinitionDSL) -> Result<Plan, String> {
-    let chars = |zone| characteristics(d, zone);
+    plan_face(d, 0)
+}
+
+fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
+    let chars = |zone| {
+        if d.layout == LayoutBehavior::DfcModal {
+            let q = crate::api::modal_query(d, LayoutQuery::new(zone), index == 1);
+            return base_characteristics(
+                d,
+                &q,
+                RulesVocabulary::bundled().map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string());
+        }
+        characteristics(d, zone)
+    };
     let initial = placement(d);
     let mut registry = None;
     let mut seen = std::collections::BTreeSet::new();
-    for a in d.faces.iter().flat_map(|f| &f.abilities) {
+    for a in d
+        .faces
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| d.layout != LayoutBehavior::DfcModal || *i == index as usize)
+        .flat_map(|(_, f)| &f.abilities)
+    {
         if !seen.insert(&a.base().ability_id) {
             return Err("duplicate ability id".into());
         }
@@ -208,7 +229,11 @@ pub fn plan(d: &CardDefinitionDSL) -> Result<Plan, String> {
             target: None,
         });
     }
-    let land = chars(ZoneKind::Hand)?.card_types.contains("Land");
+    let land = if d.layout == LayoutBehavior::DfcModal {
+        chars(ZoneKind::Battlefield)?.card_types.contains("Land")
+    } else {
+        chars(ZoneKind::Hand)?.card_types.contains("Land")
+    };
     let c = chars(if land {
         ZoneKind::Battlefield
     } else {
@@ -244,13 +269,21 @@ pub fn plan(d: &CardDefinitionDSL) -> Result<Plan, String> {
 }
 
 fn check(d: &CardDefinitionDSL) -> Result<(), String> {
+    check_face(d, 0)?;
+    if d.layout == LayoutBehavior::DfcModal {
+        check_face(d, 1)?;
+    }
+    Ok(())
+}
+
+fn check_face(d: &CardDefinitionDSL, face_index: u32) -> Result<(), String> {
     let Plan {
         placement,
         land,
         destination: expected,
         target,
         ..
-    } = plan(d)?;
+    } = plan_face(d, face_index)?;
     let player = PlayerId::new(1);
     let mut game = GameState::new(1, 2, 20).map_err(|e| e.to_string())?;
     game.set_active_player(Some(player))
@@ -321,7 +354,7 @@ fn check(d: &CardDefinitionDSL) -> Result<(), String> {
         events: Default::default(),
         replacements: Default::default(),
     }
-    .resolve(false)?;
+    .resolve_face(false, face_index)?;
     let zone = trial
         .zones
         .object_of_card(card)

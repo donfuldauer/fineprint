@@ -64,8 +64,14 @@ impl ObjectWorld for Board<'_> {
             ..LayoutStatus::default()
         };
         let kind = record.zone.kind();
-        let query = LayoutQuery::new(kind).with_status(status);
-        let characteristics = base_characteristics(def, &query, self.vocab?).ok()?;
+        let query = crate::api::modal_query(
+            def,
+            LayoutQuery::new(kind).with_status(status),
+            self.src.back_faces.is_some_and(|s| s.contains(&id)),
+        );
+        let characteristics = base_characteristics(def, &query, self.vocab?)
+            .ok()
+            .or_else(|| crate::support::smoke::characteristics(def, kind).ok())?;
         let controller = match permanent {
             Some(p) => Some(p.controller()),
             None => record.rules_controller(),
@@ -90,10 +96,16 @@ impl ObjectWorld for Board<'_> {
             .attachments_of(AttachTarget::Permanent(id))
     }
 
-    /// No general selector matcher exists in the engine yet (the engine hosts answer `false`
-    /// too), so a selector effect applies to nothing here.
-    fn matches(&self, _selector: &ObjectSelectorAST, _ctx: &MatchContext<'_>) -> bool {
-        false
+    fn matches(&self, selector: &ObjectSelectorAST, ctx: &MatchContext<'_>) -> bool {
+        let empty = crate::events::History::default();
+        let board = crate::layers::statics::Board {
+            world: self,
+            game: self.src.game,
+            zones: self.src.zones,
+            permanents: self.src.permanents,
+            history: self.src.events.map_or(&empty, |e| e.history()),
+        };
+        crate::layers::statics::matches(&board, selector, ctx)
     }
 }
 
