@@ -70,9 +70,7 @@ impl World {
                 Some((chapter(&a)?, a))
             })
             .collect::<Vec<_>>();
-        if abilities.is_empty() {
-            return None;
-        }
+        // CR 715.3a still grants entry lore to a Saga with no chapters.
         Some(Saga {
             controller: card.controller?,
             abilities,
@@ -83,7 +81,10 @@ impl World {
         self.permanents
             .ids()
             .into_iter()
-            .filter(|&id| self.saga(id).is_some_and(|s| s.controller == player))
+            .filter(|&id| {
+                self.saga(id)
+                    .is_some_and(|s| s.controller == player && !s.abilities.is_empty())
+            })
             .collect()
     }
 
@@ -134,9 +135,12 @@ impl World {
             let Some(saga) = self.saga(id) else {
                 continue;
             };
-            if let Some(n) = saga.abilities.iter().map(|(n, _)| *n).max() {
-                self.sba_env.saga_final_chapter.insert(id, n);
-            }
+            // CR 715.2d, 704.5s: chapterless Sagas have final number zero
+            // but are excluded from the sacrifice check.
+            let Some(n) = saga.abilities.iter().map(|(n, _)| *n).max() else {
+                continue;
+            };
+            self.sba_env.saga_final_chapter.insert(id, n);
             let pending = |t: &PendingTrigger| {
                 t.source == Some(id)
                     && saga

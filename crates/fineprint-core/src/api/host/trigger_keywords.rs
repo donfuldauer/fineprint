@@ -592,9 +592,32 @@ mod tests {
         w.crossed(id, 0, 2);
         assert_eq!(w.play.waiting.len(), 1);
         w.play.waiting.clear();
+        // CR 702.155a restricts the entire first turn to exact chapter numbers.
+        w.crossed(id, 0, 1);
+        w.crossed(id, 1, 2);
+        assert_eq!(w.play.waiting.len(), 2);
+        w.play.waiting.clear();
         w.begin_turn(P2).expect("next turn");
         w.crossed(id, 0, 2);
         assert_eq!(w.play.waiting.len(), 2);
+    }
+    #[test]
+    // CR 715.3a, 715.3c, 704.5s.
+    fn req_dsl_014_chapterless_saga() {
+        let (mut w, id) = world(0, 0);
+        let card = w.zones.object(id).unwrap().card;
+        let mut saga = CardDefinitionDSL::from_json(include_bytes!(
+            "../../../../../tests/fixtures/cards/demo/lore_draw.json"
+        ))
+        .unwrap();
+        saga.faces[0].abilities.clear();
+        Arc::make_mut(&mut w.defs).insert(card, saga);
+        assert!(w.entry_lore(id).is_some());
+        assert!(!w.sagas(P1).contains(&id));
+        w.crossed(id, 0, 2);
+        assert!(w.play.waiting.is_empty());
+        w.refresh_chapters();
+        assert!(!w.sba_env.saga_final_chapter.contains_key(&id));
     }
     #[test]
     // CR 702.156a.
