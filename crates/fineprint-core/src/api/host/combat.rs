@@ -67,14 +67,15 @@ fn has(card: &Evaluated, keyword: &str) -> bool {
     keywords(card).any(|k| k.keyword == keyword)
 }
 
+// The built-in macro definitions are immutable. Expansions still belong to
+// the individual ability, and custom registries remain independent.
+pub(super) static ALL_KEYWORDS: std::sync::LazyLock<KeywordRegistry> =
+    std::sync::LazyLock::new(KeywordRegistry::with_all);
+
 fn facts(card: &Evaluated) -> KeywordFacts {
     let mut facts = KeywordFacts::default();
-    let mut registry = None;
     for k in keywords(card) {
-        if let Ok(expansion) = registry
-            .get_or_insert_with(KeywordRegistry::with_all)
-            .expand(k)
-        {
+        if let Ok(expansion) = ALL_KEYWORDS.expand(k) {
             facts.merge(&expansion.facts);
         }
     }
@@ -147,7 +148,6 @@ impl World {
                 .register_rule(EffectId::new(effects.len() as u64), rule.clone())
                 .map_err(|e| failure(format!("resolved rule: {e:?}")))?;
         }
-        let mut registry = None;
         let board = Board::of(self);
         let layers = self.game.effects();
         // Share the immutable scan, retaining per-object fallback for unlisted IDs.
@@ -229,10 +229,7 @@ impl World {
                 }
                 let rules = match ability {
                     AbilityAST::Keyword(k) => {
-                        let Ok(expansion) = registry
-                            .get_or_insert_with(KeywordRegistry::with_all)
-                            .expand(k)
-                        else {
+                        let Ok(expansion) = ALL_KEYWORDS.expand(k) else {
                             continue;
                         };
                         expansion.rules().into_iter().cloned().collect::<Vec<_>>()
@@ -359,7 +356,6 @@ impl World {
         {
             return Ok(ids);
         }
-        let mut macros = None;
         let mut next = u64::MAX;
         for id in self.permanents.ids() {
             let Some(card) = self.combat_object(id) else {
@@ -370,10 +366,7 @@ impl World {
             };
             let ctx = super::environment::context(controller, id);
             for keyword in keywords(&card) {
-                let Ok(exp) = macros
-                    .get_or_insert_with(KeywordRegistry::with_all)
-                    .expand(keyword)
-                else {
+                let Ok(exp) = ALL_KEYWORDS.expand(keyword) else {
                     continue;
                 };
                 for r in exp.replacements() {
@@ -1328,10 +1321,9 @@ impl World {
                         .or_else(|| {
                             before.face(id).map(|f| {
                                 let mut key = KeywordFacts::default();
-                                let registry = KeywordRegistry::with_all();
                                 for a in &f.abilities {
                                     if let AbilityAST::Keyword(k) = a
-                                        && let Ok(e) = registry.expand(k)
+                                        && let Ok(e) = ALL_KEYWORDS.expand(k)
                                     {
                                         key.merge(&e.facts);
                                     }

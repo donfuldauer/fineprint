@@ -11,6 +11,13 @@ use crate::keywords::PaymentMethod;
 use crate::layers::RuleSet;
 use fineprint_dsl::ability::RuleKind;
 
+impl RuleSet {
+    pub(super) fn graveyard_abilities_lost(&self, p: PlayerId) -> bool {
+        self.applying(RuleKind::ZoneRule, p)
+            .any(|e| Self::removes_graveyard_abilities(&e.modification))
+    }
+}
+
 impl World {
     pub(super) fn life_prohibited(&self, p: PlayerId, delta: i64) -> bool {
         let action = match delta.cmp(&0) {
@@ -70,11 +77,8 @@ impl World {
     }
 
     pub(super) fn graveyard_abilities_lost(&self, p: PlayerId) -> bool {
-        self.live_rules().is_ok_and(|rules| {
-            rules
-                .applying(RuleKind::ZoneRule, p)
-                .any(|e| RuleSet::removes_graveyard_abilities(&e.modification))
-        })
+        self.live_rules()
+            .is_ok_and(|rules| rules.graveyard_abilities_lost(p))
     }
 
     pub(super) fn granted_methods(&self, p: PlayerId, id: ObjectId) -> Vec<PaymentMethod> {

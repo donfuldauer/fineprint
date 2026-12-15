@@ -38,11 +38,26 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
 // CR 603.2: discover printed and keyword-generated abilities together.
 #[derive(Default)]
 struct TriggerScan {
-    registry: Option<crate::keywords::KeywordRegistry>,
+    rules: Option<Result<crate::layers::RuleSet, Interrupt>>,
     suppressed: BTreeMap<PlayerId, bool>,
 }
 
 impl TriggerScan {
+    // The same immutable event view serves every graveyard. A failed rule
+    // scan leaves abilities active for every owner, as in the one-off query.
+    fn graveyard_suppressed(
+        &mut self,
+        player: PlayerId,
+        load: impl FnOnce() -> Result<crate::layers::RuleSet, Interrupt>,
+    ) -> bool {
+        *self.suppressed.entry(player).or_insert_with(|| {
+            self.rules
+                .get_or_insert_with(load)
+                .as_ref()
+                .is_ok_and(|rules| rules.graveyard_abilities_lost(player))
+        })
+    }
+
     fn combat_triggers(
         &mut self,
         world: &World,
@@ -57,10 +72,7 @@ impl TriggerScan {
             |a: &&AbilityAST| matches!(a, AbilityAST::Keyword(k) if k.keyword == "SOULBOND");
         for ability in world
             .active_faces_with(id, |player| {
-                *self
-                    .suppressed
-                    .entry(player)
-                    .or_insert_with(|| world.graveyard_abilities_lost(player))
+                self.graveyard_suppressed(player, || world.live_rules())
             })
             .into_iter()
             .flat_map(|face| &face.abilities)
@@ -74,11 +86,7 @@ impl TriggerScan {
             match ability {
                 AbilityAST::Triggered(t) => out.push(t.clone()),
                 AbilityAST::Keyword(k) if k.keyword != "WARD" => {
-                    if let Ok(exp) = self
-                        .registry
-                        .get_or_insert_with(crate::keywords::KeywordRegistry::with_all)
-                        .expand(k)
-                    {
+                    if let Ok(exp) = super::combat::ALL_KEYWORDS.expand(k) {
                         // The payment adapter installs these one-shot effects as
                         // the permanent resolves. Registering the generated
                         // enters wrapper too schedules a second copy.
@@ -1335,6 +1343,8 @@ mod registration_tests {
             .unwrap(),
         );
         let mut scan = TriggerScan::default();
+        assert!(scan.combat_triggers(&before, land, None).is_empty());
+        assert!(scan.rules.is_none());
         let mut expected = Vec::new();
         for player in [P1, P2] {
             for source in before.zones.contents(ZoneId::Graveyard(player)) {
@@ -1347,6 +1357,7 @@ mod registration_tests {
                 });
             }
         }
+        assert!(matches!(scan.rules, Some(Ok(_))));
         assert_eq!(scan.suppressed, BTreeMap::from([(P1, true), (P2, false)]));
         let views = Views {
             before: &before,
@@ -1355,6 +1366,46 @@ mod registration_tests {
         assert_eq!(views.registrations(StateView::PreEvent), expected[2..]);
         assert_eq!(views.registrations(StateView::PostEvent), expected);
         assert_eq!(views.registrations(StateView::PreEvent), expected[2..]);
+    }
+
+    #[test]
+    fn req_layer_005_graveyard_scan_builds_once_even_on_error() {
+        let (world, _) = world(0, 0);
+        for fail in [false, true] {
+            let mut loads = 0;
+            let mut scan = TriggerScan::default();
+            for p in [P1, P2, P2, P1] {
+                assert!(!scan.graveyard_suppressed(p, || {
+                    loads += 1;
+                    if fail {
+                        Err(failure("test".into()))
+                    } else {
+                        world.live_rules()
+                    }
+                }));
+            }
+            assert_eq!(loads, 1);
+            assert_eq!(scan.suppressed.len(), 2);
+            assert_eq!(scan.rules.unwrap().is_err(), fail);
+        }
+    }
+
+    #[test]
+    fn req_dsl_014_shared_builtins_preserve_independent_expansions() {
+        use crate::api::host::combat::ALL_KEYWORDS;
+        use crate::keywords::KeywordRegistry;
+        let fresh = KeywordRegistry::with_all();
+        assert_eq!(ALL_KEYWORDS.ids(), fresh.ids());
+        let empty = KeywordRegistry::new();
+        for keyword in ["SOULBOND", "LIFELINK", "FLYING"] {
+            let AbilityAST::Keyword(k) = keyword_counter_ability(keyword) else {
+                unreachable!()
+            };
+            let expansion = fresh.expand(&k).unwrap();
+            assert_eq!(ALL_KEYWORDS.expand(&k).unwrap(), expansion);
+            assert!(empty.expand(&k).is_err());
+            assert_eq!(ALL_KEYWORDS.expand(&k).unwrap(), expansion);
+        }
     }
 
     #[test]
