@@ -34,6 +34,7 @@ mod environment;
 mod instructions;
 mod payments;
 mod play;
+mod puzzle;
 mod resolve;
 mod sagas;
 mod sandbox;

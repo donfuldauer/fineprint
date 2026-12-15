@@ -641,15 +641,27 @@ deterministic (R3). `ScenarioHost` is the seam: later units give hosts more abil
 The reference host `StateHost` (load cards with `add_card_json`) builds the exact state on
 `GameState`, `Zones`, `Permanents` and `EventState`, evaluates characteristics through the layer
 system and drives answers through `ChoiceSession` and the priority heartbeat with the real
-state-based-action pass. Supported now: every setup member except face-down objects;
-`PRIORITY_ACTION` answered with `PASS_PRIORITY` in the current step (the step ends when every
-player still in the game passes with an empty stack; the host does not advance to the next
-step); real state-based actions before each priority. Everything else fails loudly with a message
-starting `unsupported by the reference host:` that names the item: face-down objects, battlefield
-objects with static, triggered or replacement abilities, unsupported layouts, priority held by a
-non-active player at setup, resolving a stack object, every action (casting, activating, playing a
-land, special actions) and every answer other than `PASS_PRIORITY` and the field-less answers.
-Format, rules baseline and card-database version are metadata. Every card must be loaded and its
+state-based-action pass. A regular script operates on one heartbeat. The reserved
+`LIVE` format instead uses the engine's turn driver from the specified segment
+through cleanup. Start a combat script at `DECLARE_ATTACKERS` for the declaration
+prompt. For other segments, start at active player priority with an empty stack.
+All answers use the fields of the session response wire form (snake case).
+For example, `{"type":"INITIATE_CAST","object":"card","face_index":0,"cast_mode":"NORMAL"}`
+starts a cast and `{"type":"SUBMIT_ATTACKERS","attacks":[["unit",{"player":"p2"}]]}`
+declares one attacker. ID strings name the current incarnation of a setup card.
+The applicable live host action, layout and effect support limits still apply.
+
+A single leading step without `expect` may have `answer.type` equal to `SETUP`.
+The host applies it before asking any questions. It takes optional object-to-value
+maps `damage`, `counterLimits` (counter kind to limit), `finalChapter`, `protectors`
+(player ID), and optional lists of IDs `deathtouch`, `emptyDraw` (players),
+`tokens`, `cardCopies`, `spellCopies`, `bottommost`. The optional ordered `events`
+list accepts `{"attach":{"attachment":"gear","target":"unit"}}`,
+`{"unattach":"gear"}` or `{"leave":"unit"}` (move to graveyard). Every removed
+link produces an `UNATTACHED` observation with `attachment` and `host`.
+Battle protector is observable as the `protector` designation.
+
+Every card must be loaded and its
 `definitionHash` must equal the scenario's (R11).
 
 Observed zones are keyed `<player>/<zone>` for the per-player zones and `battlefield`, `stack`,

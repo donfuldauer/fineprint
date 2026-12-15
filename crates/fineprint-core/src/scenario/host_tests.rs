@@ -658,3 +658,35 @@ fn static_layer_snapshots_are_independent_of_library_order() {
         assert_eq!(a.observe(), b.observe());
     }
 }
+
+#[test]
+fn req_test_001_setup_event_only_before_priority() {
+    use serde_json::json;
+    let mut input: serde_json::Value = serde_json::from_str(&sample()).unwrap();
+    input["script"] = json!([{"answer":{"type":"SETUP","events":[{"attach":{"attachment":"o1","target":"o5"}},{"leave":"o5"}]}}]);
+    input["priority"] = json!(null);
+    input["assertions"] = json!([{"kind":"events","events":[{"type":"UNATTACHED","fields":{"attachment":"o1","host":"o5"}}]}]);
+    let correct = run_text(&input.to_string());
+    assert!(correct.passed, "{}", correct.to_text());
+    input["assertions"][0]["events"][0]["fields"]["host"] = json!("o1");
+    let wrong = run_text(&input.to_string());
+    assert!(wrong.script_error.is_none() && !wrong.outcomes[0].passed);
+    input["script"][0]["answer"]["damage"] = json!({"missing":1});
+    assert!(run_text(&input.to_string()).script_error.is_some());
+}
+
+#[test]
+fn req_test_001_live_answers_validate_aliases_and_advance() {
+    use serde_json::json;
+    let mut input: serde_json::Value = serde_json::from_str(&sample()).unwrap();
+    input["format"] = json!("LIVE");
+    input["turn"]["phase"] = json!("COMBAT");
+    input["turn"]["step"] = json!("DECLARE_ATTACKERS");
+    input["script"] = json!([{"expect":{"chooser":"p1","choiceType":"DECLARE_ATTACKERS"},"answer":{"type":"SUBMIT_ATTACKERS","attacks":[["o5",{"player":"p2"}]]}}]);
+    input["assertions"] =
+        json!([{"kind":"pendingChoice","chooser":"p1","choiceType":"PRIORITY_ACTION"}]);
+    let correct = run_text(&input.to_string());
+    assert!(correct.passed, "{}", correct.to_text());
+    input["script"][0]["answer"]["attacks"][0][0] = json!("missing");
+    assert!(run_text(&input.to_string()).script_error.is_some());
+}

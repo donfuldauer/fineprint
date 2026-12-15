@@ -19,24 +19,10 @@
 //!   must equal the scenario's (R11).
 //! - Unconditional battlefield static CHAR effects with supported selectors and modifications
 //!   (type, color, text, ability removal and P/T changes, including sameAsLayer groups).
-//! - Choices: `PRIORITY_ACTION`, answered with `PASS_PRIORITY`, through the heartbeat of the
-//!   current step, with real state-based actions before each priority (the heartbeat's settle).
-//!   The step ends when every player in the game passes with an empty stack; the host does not
-//!   move to the next step.
-//!
-//! - Only the reserved generated smoke format opts into one prepaid cast or
-//!   land play from hand and the isolated API resolver. See REQ-ING-010(a).
-//!
-//! Everything else fails loudly with a message that starts `unsupported by the reference
-//! host:` and names the item: face-down objects, battlefield objects with unsupported static, triggered or
-//! replacement abilities, layouts the
-//! layout module does not support, priority held by a player other than the active player at
-//! setup, resolving a stack object, taking any action (casting, activating, playing a land,
-//! special actions: they land with the action and casting units), and every answer type but
-//! `PASS_PRIORITY` and the field-less answers (`YES`, `NO`, ...).
-//!
-//! The format id, rules baseline and card-database version are carried as metadata; the host
-//! does not select a `FormatConfig` from them.
+//! - Ordinary scenarios run one heartbeat, including all state-based action choices.
+//!   The LIVE format uses the API host and the turn driver for a full segment script.
+//!   A leading SETUP directive supplies transient markers and initial event inputs.
+//!   Generated smoke tests use their isolated prepaid resolver (REQ-ING-010).
 //!
 //! # Observed events
 //!
@@ -48,6 +34,7 @@
 //! `TOP_RESOLVED` or `STEP_ENDS`), and `STEP_ENDS {phase, step?}` when the heartbeat ends the
 //! step.
 
+mod script;
 mod statics;
 
 use std::cell::RefCell;
@@ -300,10 +287,61 @@ impl World {
         }
     }
 
+    fn run_live(
+        &mut self,
+        segment: crate::turn::steps::Segment,
+        ch: &mut ChoiceContext<'_>,
+    ) -> Result<HeartbeatOutcome, Interrupt> {
+        let before = self.zones.clone();
+        let offset = self.events.log().len();
+        let mut trial = crate::api::SpellTrial {
+            game: self.game.clone(),
+            zones: before.clone(),
+            ids: self.ids.clone(),
+            permanents: self.permanents.clone(),
+            memories: self.memories.clone(),
+            lki: self.lki.clone(),
+            events: self.events.clone(),
+            replacements: self.replacements.clone(),
+            defs: Arc::clone(&self.defs),
+        };
+        let result = trial.resume_script(&mut self.sba_env, segment, ch);
+        self.defs = Arc::clone(&trial.defs);
+        self.game = trial.game;
+        self.zones = trial.zones;
+        self.ids = trial.ids;
+        self.permanents = trial.permanents;
+        self.memories = trial.memories;
+        self.lki = trial.lki;
+        self.replacements = trial.replacements;
+        for batch in &trial.events.log().batches()[offset..] {
+            self.journal_batch(batch, &before);
+        }
+        self.events = trial.events;
+
+        result.map(|()| HeartbeatOutcome::StepEnds)
+    }
+
     fn journal_batch(&mut self, batch: &ExecutedBatch, before: &Zones) {
         for e in &batch.events {
             let observed = self.map_event(e.instance.event(), &e.outcome, before);
             self.journal.push(observed);
+            for link in &e.unattached {
+                let host = match link.host {
+                    AttachTarget::Permanent(id) => self.object_name(id, before),
+                    AttachTarget::Player(p) => self.player_name(p),
+                };
+                self.journal.push(ObservedEvent {
+                    event_type: "UNATTACHED".into(),
+                    fields: BTreeMap::from([
+                        (
+                            "attachment".into(),
+                            json!(self.object_name(link.attachment, before)),
+                        ),
+                        ("host".into(), json!(host)),
+                    ]),
+                });
+            }
         }
     }
 
@@ -954,7 +992,7 @@ impl StateHost {
                     super::error::quote(&o.card)
                 ));
             };
-            if o.zone == ZoneName::Battlefield {
+            if o.zone == ZoneName::Battlefield && setup.format != "LIVE" {
                 for face in &def.faces {
                     for a in &face.abilities {
                         if matches!(a, AbilityAST::Triggered(_) | AbilityAST::Replacement(_)) {
@@ -1233,6 +1271,16 @@ impl StateHost {
         // in the same order as the first pass: each ends later than every setup event and in
         // exactly the authored relative order (docs/DECISIONS.md "Gate 06-turn F35").
         world.stamp_battlefield(&stamped)?;
+        for (_, index, id) in stamped {
+            world.sba_env.world_since.insert(
+                id,
+                setup.battlefield[index].timestamp.unwrap_or(index as u64),
+            );
+            world.sba_env.attachment_since.insert(
+                id,
+                setup.battlefield[index].timestamp.unwrap_or(index as u64),
+            );
+        }
         statics::refresh(&mut world)?;
         if let Some(p) = &setup.priority
             && *p != setup.turn.active_player
@@ -1347,6 +1395,12 @@ impl StateHost {
                         .map(|(k, v)| (k.clone(), designation_json(v)))
                         .collect(),
                 );
+            }
+            if let Some(&p) = w.sba_env.battle_protectors.get(&id) {
+                o.designations
+                    .entry(name.clone())
+                    .or_default()
+                    .insert("protector".into(), json!(w.player_name(p)));
             }
             if let Ok(e) = evaluate(w.game.effects(), &env, id) {
                 o.characteristics.insert(
@@ -1566,15 +1620,32 @@ fn simple_response(t: &str) -> Option<ChoiceResponse> {
 
 impl ScenarioHost for StateHost {
     fn build(&mut self, setup: &Setup) -> Result<(), String> {
+        self.build_with_setup(setup, None)
+    }
+    fn build_with_setup(&mut self, setup: &Setup, initial: Option<&Value>) -> Result<(), String> {
         self.run = None;
-        let built = self.build_world(setup)?;
+        let mut built = self.build_world(setup)?;
+        if let Some(initial) = initial {
+            script::initialize(&mut built, initial)?;
+        }
         let tap: Rc<RefCell<Option<World>>> = Rc::new(RefCell::new(None));
         let session = if setup.priority.is_some() {
             let cell = Rc::clone(&tap);
+            use crate::turn::steps::Segment;
+            let segment = match step_of(setup.turn.step) {
+                Some(s) => Segment::Step(s),
+                None if setup.turn.phase == PhaseName::PrecombatMain => Segment::PrecombatMain,
+                None => Segment::PostcombatMain,
+            };
+            let live = setup.format == "LIVE";
             let procedure: Procedure =
                 Box::new(move |w: &mut World, ch: &mut ChoiceContext<'_>| {
                     let mut hb = std::mem::take(&mut w.hb);
-                    let r = run_heartbeat(w, &mut hb, ch);
+                    let r = if live {
+                        w.run_live(segment, ch)
+                    } else {
+                        run_heartbeat(w, &mut hb, ch)
+                    };
                     w.hb = hb;
                     if let Err(Interrupt::Pending(_)) = &r {
                         *cell.borrow_mut() = Some(w.clone());
@@ -1605,6 +1676,7 @@ impl ScenarioHost for StateHost {
     }
 
     fn answer(&mut self, chooser: &str, answer: &Value) -> Result<(), String> {
+        let snapshot = self.current();
         let Some(run) = self.run.as_mut() else {
             return Err("the setup was not built".to_owned());
         };
@@ -1635,18 +1707,14 @@ impl ScenarioHost for StateHost {
             .smoke_action
             .as_ref()
             .filter(|a| a.wire_name() == t);
-        let Some(response) = simple_response(t).or_else(|| smoke.cloned()) else {
-            return Err(unsupported(format!(
-                "the answer type {}",
-                super::error::quote(t)
-            )));
+        let response = if let Some(r) = simple_response(t).or_else(|| smoke.cloned()) {
+            if map.len() != 1 {
+                return Err(format!("answer {t} takes no parameters"));
+            }
+            r
+        } else {
+            script::response(snapshot.as_ref().ok_or("no world")?, t, map.clone())?
         };
-        if let Some(extra) = map.keys().find(|k| *k != "type") {
-            return Err(format!(
-                "answer {t} has no field {}",
-                super::error::quote(extra)
-            ));
-        }
         let saved = run.tap.borrow().clone();
         match session.submit(pending.request_id, response) {
             Ok(()) => Ok(()),

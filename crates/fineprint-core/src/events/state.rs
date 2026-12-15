@@ -177,7 +177,7 @@ impl ObjectMarkers {
     }
 
     /// Marks `card` as a token.
-    pub(super) fn mark_token(&mut self, card: CardId) {
+    pub(crate) fn mark_token(&mut self, card: CardId) {
         Arc::make_mut(&mut self.tokens).insert(card);
     }
 
