@@ -441,6 +441,7 @@ mod tests {
         ));
     }
 
+    /// CR 601.2c. The trial budget bounds the number of fixtures.
     /// REQ-ING-010a, REQ-TEST-001. Allow distinct targets up to the drain limit.
     #[test]
     fn req_ing_010a_trial_stack_target_count() {
@@ -458,6 +459,7 @@ mod tests {
         );
     }
 
+    // CR 700.2a, 700.2c, 121.1.
     // REQ-ING-010a, REQ-NFR-004, REQ-TEST-001. Check both players' zones.
     #[test]
     fn req_ing_010a_modal_draw_needs_no_response_fixture() {
@@ -468,6 +470,7 @@ mod tests {
         assert_eq!(result.defs.len(), 2);
     }
 
+    // CR 700.2a, 601.2c, 115.5, 701.6a.
     // REQ-ING-010a. A required response counters a real opposing spell.
     #[test]
     fn req_ing_010a_response_needs_a_legal_stack_object() {
