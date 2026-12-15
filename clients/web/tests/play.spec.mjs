@@ -458,6 +458,14 @@ test("REQ-CAST-001 · cancel targeting above a bot spell, then recast and pay", 
   await button("Pay selected").click();
   await button("Auto-pay").click();
   await expect(phase).toContainText("Stack · 2");
+  const entries = page.locator(".stack-entry");
+  await expect(entries).toHaveCount(2);
+  await expect(entries.first().locator(".stack-summary")).toContainText("Heat Arc");
+  await expect(entries.last().locator(".stack-summary")).toContainText("Sentinel");
+  await expect(entries.first().locator(".stack-targets")).toContainText("Player 2");
+  await expect(entries.last().locator(".stack-targets")).toContainText("No targets");
+  await expect(page.locator('.hud[data-player="PLAYER_2"]')).toHaveClass(/\bstack-target\b/);
+  await expect(page.locator('.stack-arrow[data-to="PLAYER_2"]')).toHaveCount(1);
   await expect(page.locator(".hand")).not.toContainText("Heat Arc");
   await expect(page.locator('[data-seat="PLAYER_1"] .card').filter({ hasText: "Tapped" })).toHaveCount(1);
   await expect(button("Pass priority")).toBeVisible();
