@@ -1242,3 +1242,23 @@ history conditions to distinguish teammates from opponents.
 
 Consumers affected: live interpreter, static queries, EachOpponent and
 opponent damage checks. No serialized state or schema changes.
+
+## CR-064 — Supplementary command decks (#135, #136)
+Requested by: #135, #136   Kind: additive   Status: open
+
+Change: register optional planechase and archenemy formats. Within these
+presets only, commandZone on DeckSubmission lists supplemental card IDs
+outside main, in deck order before shuffle. Planechase requires a planar
+deck per player. Archenemy uses the first seat as the archenemy, with a
+scheme deck. Other seats have no supplementary deck. Use ROLL_PLANAR_DIE
+and the face-up plane ID for a roll. Register CHAOS_ENSUES, SCHEME_SET
+and PHENOMENON_ENCOUNTERED as trigger events on the corresponding
+command cards, and PLANESWALKED with prior-state matching on departure.
+
+Why: REQ-OBJ-002, REQ-SBA-001 and REQ-EVENT-002 require supplementary
+cards with separate hidden order, public command objects and live triggers.
+
+Consumers affected: format validation, DSL event readers, game startup,
+host actions, trigger dispatch, client deck packs and replay. Existing
+presets and submission wire shapes stay unchanged. Older engines reject
+the new format IDs and event names.
