@@ -56,7 +56,7 @@ pub(super) fn occurrence(kind: EventKind, p: PlayerId, id: ObjectId, label: &str
 impl World {
     // CR 901.4, 901.7a, 904.4. The hidden portion is a private
     // sequence of physical cards; only the current public object is addressable.
-    fn refresh_supplements(&mut self) -> Result<(), Interrupt> {
+    pub(super) fn refresh_supplements(&mut self) -> Result<(), Interrupt> {
         self.game = crate::layers::statics::rebuild(&Board::of(self).static_inputs(), false)
             .map_err(|e| unsupported(&e))?;
         Ok(())

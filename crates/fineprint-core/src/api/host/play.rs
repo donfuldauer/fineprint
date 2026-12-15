@@ -1181,7 +1181,15 @@ impl ActionHost for World {
                 let Some(record) = self.zones.object(object) else {
                     continue;
                 };
-                if record.controller != p
+                // CR 901.6, 902.6, 905.5. An active plane can belong to a
+                // different player than the one whose turn it is.
+                let controller = self
+                    .play
+                    .variants
+                    .planar()
+                    .filter(|&(plane, _)| plane == object)
+                    .map_or(record.owner, |(_, seat)| seat);
+                if controller != p
                     || record.face_down
                     || !self.defs.get(&record.card).is_some_and(|d| {
                         matches!(

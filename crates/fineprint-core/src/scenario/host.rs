@@ -208,6 +208,16 @@ impl ObjectWorld for Board<'_> {
         };
         let controller = match permanent {
             Some(p) => Some(p.controller()),
+            // CR 315.6, 902.6. The generic zone record only supplies
+            // controllers for spells and permanents. LIVE supplementary
+            // command objects must agree with the match adapter at setup.
+            None if kind == ZoneKind::Command && self.smoke_layout => {
+                if def.layout == fineprint_dsl::card::LayoutBehavior::Planar {
+                    self.game.turn().active_player().or(Some(record.owner))
+                } else {
+                    Some(record.owner)
+                }
+            }
             None => record.rules_controller(),
         };
         Some(ObjectBase {

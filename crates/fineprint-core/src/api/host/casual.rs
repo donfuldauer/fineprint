@@ -86,6 +86,7 @@ impl World {
                     }
                 }
             }
+            self.refresh_supplements()?;
         }
         if self.format.ante {
             // CR 407.2, 407.4. The owner contributes exactly one card after
@@ -204,7 +205,8 @@ impl World {
         self.play
             .knowledge
             .reveal_to_all(&self.zones, id)
-            .map_err(err)
+            .map_err(err)?;
+        self.refresh_supplements()
     }
 
     // CR 702.106e. Mandatory disclosure is a reveal of the card, not
