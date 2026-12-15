@@ -775,6 +775,18 @@ fn collect_evidence_and_forage() {
     assert_row(
         "FORAGE",
         &out,
+        &["IF", "CHOOSE_MODE"],
+        &["Food", "EXILE", "GRAVEYARD"],
+    );
+    let [Instruction::If { then, .. }] = out.as_slice() else {
+        panic!("graveyard condition")
+    };
+    let [Instruction::If { then, .. }] = then.as_slice() else {
+        panic!("food condition")
+    };
+    assert_row(
+        "FORAGE",
+        then,
         &["CHOOSE_MODE", "MOVE", "SACRIFICE"],
         &["Food", "EXILE", "GRAVEYARD"],
     );

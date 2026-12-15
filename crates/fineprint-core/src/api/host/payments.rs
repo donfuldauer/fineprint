@@ -1199,7 +1199,14 @@ mod keyword_tests {
     /// its own count even if the card has the same keyword twice.
     #[test]
     fn req_dsl_014_instance_replicate_conspire() {
-        for name in ["REPLICATE", "CONSPIRE"] {
+        let mana = Some(BTreeMap::from([(
+            "cost".into(),
+            serde_json::json!({"cost":"PAY_MANA","mana":"{1}"}),
+        )]));
+        for (name, params, slots) in [
+            ("REPLICATE", mana, vec![1, 3, 5]),
+            ("CONSPIRE", None, vec![1]),
+        ] {
             let (mut w, id) = setup(name);
             let card = w.zones.object(id).unwrap().card;
             let f = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
@@ -1207,12 +1214,7 @@ mod keyword_tests {
                 .into_iter()
                 .map(|label| {
                     let mut k = KeywordInstanceAST::new(AbilityBase::new(label), name);
-                    if name == "REPLICATE" {
-                        k.params = Some(BTreeMap::from([(
-                            "cost".into(),
-                            serde_json::json!({"cost":"PAY_MANA","mana":"{1}"}),
-                        )]));
-                    }
+                    k.params = params.clone();
                     AbilityAST::Keyword(k)
                 })
                 .collect();
@@ -1222,11 +1224,7 @@ mod keyword_tests {
                     .add(ManaUnit::new(crate::mana::ManaType::Colorless, id));
             }
             let mut proposal = Proposal::default();
-            proposal.costs.additional = if name == "REPLICATE" {
-                vec![1, 3, 5]
-            } else {
-                vec![1]
-            };
+            proposal.costs.additional = slots;
             let count = proposal.costs.additional.len();
             assert_eq!(w.keyword_cost_spec(&req).additional_costs.len(), 2 * count);
             assert_eq!(w.additional_cost_bases(&req, id, &proposal).len(), count);
