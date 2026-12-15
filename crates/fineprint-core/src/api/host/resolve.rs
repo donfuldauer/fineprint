@@ -1092,7 +1092,13 @@ impl ResolveState for World {
                         .any(|r| r.slot == *slot && r.target == *target)
                 })
                 .collect::<Vec<_>>();
-            return crate::effects::announced_damage(self, choices, &ctx, source, legal);
+            return crate::effects::announced_damage(
+                self,
+                choices,
+                &ctx,
+                source,
+                legal.into_iter(),
+            );
         }
         // CR 702.21a. The trigger refers to its original spell or ability.
         // Ability objects are cardless and so cannot be found by a zones query.
