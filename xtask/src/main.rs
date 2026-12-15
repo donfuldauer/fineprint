@@ -4,7 +4,7 @@
 
 //! Repository automation for Fine Print.
 //!
-//! Commands: `coverage [--input <file>]`, `guard <headers|card-data|card-branch|all>`,
+//! Commands: `parser-coverage <cache-dir>`, `coverage [--input <file>]`, `guard <headers|card-data|card-branch|all>`,
 //! `cr <fetch|index|check>`, `pzl [--cards <dir>] <path>...` and
 //! `golden <record|check> [options]` (replay logs, REQ-API-005).
 //! Run as `cargo xtask <command>` (alias in `.cargo/config.toml`).
@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 mod coverage;
+mod coverage_report;
 mod cr;
 mod demo_db;
 mod golden;
@@ -22,12 +23,13 @@ mod pzl;
 
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask <command>\n  coverage [--input <llvm-cov-summary.json>]\n  guard <headers|card-data|card-branch|all>\n  cr <fetch|index|check> [options]\n  pzl [--cards <dir>] <path.pzl|dir>...\n  demo-db [--games <count>] [--seed <first>]\n  golden record [--cards <dir>] --out <dir> <seed>...\n  golden check [--cards <dir>] [--runs <n>] <path.fpreplay|dir>...";
+const USAGE: &str = "usage: cargo xtask <command>\n  parser-coverage <cache-dir>\n  coverage [--input <llvm-cov-summary.json>]\n  guard <headers|card-data|card-branch|all>\n  cr <fetch|index|check> [options]\n  pzl [--cards <dir>] <path.pzl|dir>...\n  demo-db [--games <count>] [--seed <first>]\n  golden record [--cards <dir>] --out <dir> <seed>...\n  golden check [--cards <dir>] [--runs <n>] <path.fpreplay|dir>...";
 
 /// Dispatch a command line (without the program name) and return the exit code.
 fn dispatch(args: &[String]) -> u8 {
     match args.split_first() {
         Some((cmd, rest)) if cmd == "demo-db" => demo_db::run(rest),
+        Some((cmd, rest)) if cmd == "parser-coverage" => coverage_report::run(rest),
         Some((cmd, rest)) if cmd == "coverage" => coverage::run(rest),
         Some((cmd, rest)) if cmd == "guard" => guard::run(rest),
         Some((cmd, rest)) if cmd == "cr" => cr::run(rest),
