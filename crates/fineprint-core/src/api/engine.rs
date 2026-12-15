@@ -671,6 +671,7 @@ impl Session {
             knowledge,
             &w.defs,
         )
+        .with_priority(self.pending())
         .with_planar(w.play.variants.planar())
         .with_stack(w.stack_entries())
         .with_command_damage(&w.play.command.damage)

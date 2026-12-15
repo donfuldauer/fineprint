@@ -134,6 +134,7 @@ impl std::error::Error for ViewError {}
 /// trusted side and only the results of [`project_view`] go to clients.
 #[derive(Clone)]
 pub struct ViewSource<'a> {
+    activations: Vec<(PlayerId, fineprint_base::ids::ObjectId, String)>,
     planar: Option<(fineprint_base::ids::ObjectId, PlayerId)>,
     stack: &'a [crate::resolve::StackEntry],
     command_damage: Option<&'a BTreeMap<PlayerId, BTreeMap<CardId, i64>>>,
@@ -173,6 +174,28 @@ impl fmt::Debug for ViewSource<'_> {
 }
 
 impl<'a> ViewSource<'a> {
+    /// Only the current priority choice can supply activation highlights.
+    pub(crate) fn with_priority(
+        mut self,
+        pending: Option<crate::choice::PendingChoiceRequest>,
+    ) -> Self {
+        use crate::choice::{ChoicePayload, ChoiceResponse};
+        if let Some(request) = pending
+            && let ChoicePayload::PriorityAction { actions, .. } = request.payload
+        {
+            self.activations = actions
+                .into_iter()
+                .filter_map(|action| match action {
+                    ChoiceResponse::Activate { object, ability_id } => {
+                        Some((request.chooser, object, ability_id))
+                    }
+                    _ => None,
+                })
+                .collect();
+        }
+        self
+    }
+
     /// A source over the given components, with no event state (phase and step `null`, no
     /// counters or damage), no format (rules baseline [`crate::format::RULES_BASELINE`]),
     /// state version 0, match id `match-0`, not sandboxed.
@@ -194,6 +217,7 @@ impl<'a> ViewSource<'a> {
             defs,
             events: None,
             stack: &[],
+            activations: Vec::new(),
             planar: None,
             command_damage: None,
             control: None,

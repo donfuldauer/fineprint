@@ -33,7 +33,8 @@ use crate::format::RULES_BASELINE;
 use crate::knowledge::{HandView, Knowledge, ObjectView, PlayerZonesView, ZonesView};
 use crate::layers::{
     DEFAULT_LAND_PLAYS, DEFAULT_MAX_HAND_SIZE, Evaluated, LayerCache, LayerModification,
-    MatchContext, ObjectBase, OrderItem, evaluate, evaluate_with_order, keyword_id, literal_of,
+    MatchContext, ObjectBase, OrderItem, OrderRecord, evaluate, evaluate_with_order, keyword_id,
+    literal_of,
 };
 use crate::layouts::{LayoutQuery, LayoutStatus, base_characteristics};
 use crate::mana::{ManaPool, ManaType};
@@ -350,14 +351,13 @@ impl<'a> Builder<'a> {
 
     /// The effect that granted `ability` to `id` in layer 6, if one did (the last such effect
     /// in application order).
-    fn granted_by(&self, id: ObjectId, ability: &AbilityAST) -> Option<EffectId> {
-        let env = GameEnvironment::new(self.src.game, &self.board);
+    fn granted_by(&self, order: &OrderRecord, ability: &AbilityAST) -> Option<EffectId> {
         let effects = self.src.game.effects();
-        let (_, order) = evaluate_with_order(effects, &env, id).ok()?;
         order
             .steps
             .iter()
             .rev()
+            .filter(|step| step.applied)
             .filter_map(|s| match &s.item {
                 OrderItem::Effect(eid) => Some(*eid),
                 OrderItem::Counter(_) => None,
@@ -374,8 +374,9 @@ impl<'a> Builder<'a> {
         id: ObjectId,
         evaluated: &Characteristics,
         base: Option<&Characteristics>,
-        activatable: Option<bool>,
+        activation_viewer: Option<PlayerId>,
     ) -> Vec<AbilityDescriptorView> {
+        let mut order = None;
         evaluated
             .abilities
             .iter()
@@ -385,7 +386,15 @@ impl<'a> Builder<'a> {
                 let granted = if printed {
                     None
                 } else {
-                    self.granted_by(id, a)
+                    order
+                        .get_or_insert_with(|| {
+                            let env = GameEnvironment::new(self.src.game, &self.board);
+                            evaluate_with_order(self.src.game.effects(), &env, id)
+                                .ok()
+                                .map(|(_, order)| order)
+                        })
+                        .as_ref()
+                        .and_then(|order| self.granted_by(order, a))
                 };
                 AbilityDescriptorView {
                     ability_id: b.ability_id.clone(),
@@ -396,7 +405,11 @@ impl<'a> Builder<'a> {
                         _ => None,
                     },
                     is_activatable_now: match a {
-                        AbilityAST::Activated(_) => activatable,
+                        AbilityAST::Activated(_) => activation_viewer.map(|viewer| {
+                            self.src.activations.iter().any(|(actor, object, ability)| {
+                                *actor == viewer && *object == id && *ability == b.ability_id
+                            })
+                        }),
                         _ => None,
                     },
                     granted_by: granted.map(effect_wire),
@@ -410,7 +423,7 @@ impl<'a> Builder<'a> {
         &self,
         id: ObjectId,
         on_battlefield: bool,
-        activatable: Option<bool>,
+        activation_viewer: Option<PlayerId>,
     ) -> Option<EvaluatedCharacteristicsView> {
         let evaluated = self.evaluated.get(&id)?;
         let c = &evaluated.characteristics;
@@ -431,7 +444,29 @@ impl<'a> Builder<'a> {
         Some(EvaluatedCharacteristicsView {
             name: (!names.is_empty()).then(|| names.join(" // ")),
             mana_cost: c.mana_cost.as_ref().map(ToString::to_string),
-            mana_value: evaluated.mana_value(ManaValueContext::OffStack),
+            mana_value: evaluated.mana_value(
+                if self
+                    .src
+                    .zones
+                    .object(id)
+                    .is_some_and(|r| r.zone == ZoneId::Stack)
+                {
+                    let x = self
+                        .src
+                        .memories
+                        .get(id)
+                        .and_then(|m| m.spell_history())
+                        .and_then(|h| h.x_value)
+                        .and_then(|x| u32::try_from(x).ok())
+                        .unwrap_or_default();
+                    ManaValueContext::OnStack(crate::objects::VariableValues {
+                        x,
+                        ..Default::default()
+                    })
+                } else {
+                    ManaValueContext::OffStack
+                },
+            ),
             colors: color_letters(c.colors.bits()),
             card_types: c.card_types.iter().map(|t| t.to_uppercase()).collect(),
             subtypes: c.subtypes.iter().cloned().collect(),
@@ -439,7 +474,7 @@ impl<'a> Builder<'a> {
             toughness,
             base_power,
             base_toughness,
-            abilities: self.abilities(id, c, base.as_ref(), activatable),
+            abilities: self.abilities(id, c, base.as_ref(), activation_viewer),
         })
     }
 
@@ -543,8 +578,8 @@ impl<'a> Builder<'a> {
             // R11: the support status is the loaded definition's, never set or upgraded here.
             let def = self.def_of(record.card);
             let activatable = match audience {
-                Audience::Omniscient => Some(false),
-                Audience::Player(p) if p == controller => Some(false),
+                Audience::Omniscient => Some(controller),
+                Audience::Player(p) if p == controller => Some(controller),
                 Audience::Player(_) | Audience::Spectator => None,
             };
             entry.card_id = Some(card_wire(record.card));

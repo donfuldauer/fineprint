@@ -740,8 +740,7 @@ fn req_net_002_omniscient_lists_everything() {
 // -------------------------------------------------------------------------------------------
 
 /// REQ-NET-002: ability descriptors carry ids, kinds, spans and keyword ids; an ACTIVATED
-/// ability carries `isActivatableNow: false` for its controller (no legality query exists
-/// yet) and nothing for anyone else; never rules text.
+/// ability carries `isActivatableNow: false` for its controller without a priority offer and nothing for anyone else; never rules text.
 #[test]
 fn req_net_002_ability_descriptors() {
     let f = Fixture::new();
@@ -812,11 +811,28 @@ fn req_net_002_granted_ability_names_effect() {
                 is_cda: false,
                 origin: EffectOrigin::Resolved,
                 affected: Affected::Objects(BTreeSet::from([f.p1_creature])),
-                modification: LayerModification::AddAbility(flying),
+                modification: LayerModification::AddAbility(flying.clone()),
             },
             None,
         )
         .expect("registers");
+    // A later grant of the same ability to another object is not this one's source.
+    let ts = f.game.issue_timestamp().unwrap();
+    f.game
+        .register_effect(
+            ContinuousEffect {
+                source: None,
+                controller: P1,
+                timestamp: ts,
+                layer: Layer::L6,
+                is_cda: false,
+                origin: EffectOrigin::Resolved,
+                affected: Affected::Objects(BTreeSet::from([f.p2_land])),
+                modification: LayerModification::AddAbility(flying),
+            },
+            None,
+        )
+        .unwrap();
     let creature = on_field(&f.view(Viewer::Player(P2)), f.p1_creature);
     let abilities = &creature
         .evaluated_characteristics
@@ -1406,4 +1422,27 @@ fn req_net_002_core_004_mixed_stack_keeps_private_sources_hidden() {
         &restored.zones.stack,
         &omniscient_state(&f.src()).unwrap().zones.stack,
     );
+}
+
+/// REQ-NET-002: spell history contributes its announced X only while on the stack.
+#[test]
+fn req_net_002_stack_announced_mana_value() {
+    let mut f = Fixture::new();
+    let spell = f.add(GREEN, P1, Fixture::to(ZoneKind::Stack));
+    for id in [spell, f.p1_creature] {
+        let card = f.zones.object(id).unwrap().card;
+        f.defs.get_mut(&card).unwrap().faces[0].mana_cost =
+            Some(fineprint_dsl::mana::ManaCostDSL::parse("{X}{G}").unwrap());
+        f.memories
+            .get_mut_or_default(id)
+            .set_spell_history(crate::memory::SpellHistory {
+                x_value: Some(4),
+                ..Default::default()
+            });
+    }
+    let v = f.view(Viewer::Player(P2));
+    let value =
+        |entry: &ObjectEntryView| entry.evaluated_characteristics.as_ref().unwrap().mana_value;
+    assert_eq!(value(&v.zones.stack[0]), 5);
+    assert_eq!(value(&on_field(&v, f.p1_creature)), 1);
 }
