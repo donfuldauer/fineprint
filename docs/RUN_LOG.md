@@ -1033,3 +1033,5 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | 15-clients | #107 | Orchestrator | Codex | 1 | integration | Owned integration file xtask/Cargo.toml supplies dependencies for the seeded simulation harness and deck builder | 55db005 |
 | 14-bindings | #106, #132 | Orchestrator | Codex | 1 | integration | Owned integration file xtask/src/golden/modes.rs is the separate registered-mode golden corpus module | a3bd55b |
 | 17-hardening | #219 | Orchestrator | Codex | 2 | testing | Clippy workspace all-targets passed with warnings denied on 197712f. Formatting and guards clean at 6dfe790. Partner rule citation indexed after verification | 375f923 |
+| 19-variants | #140 | Orchestrator | Codex | 1 | integration | Owned docs/EXT-DIGITAL.md as the separately versioned source and behavior specification for the optional digital extension | 3425244 |
+| 01-foundations | #249, #252 | fixture-author | Codex | 1 | pass | Four synthetic land payment scenarios passed on the 728ab72 engine, exercising both seats | 3425244 |
