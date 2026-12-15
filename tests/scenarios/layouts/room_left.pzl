@@ -1,0 +1,113 @@
+{
+  "pzlVersion": 1,
+  "title": "Only the second special action triggers the full unlock ability",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-OBJ-002"
+  ],
+  "cr": [
+    "709.5e",
+    "709.5h",
+    "709.5i"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.split_hall": "15a5fa3145d50d975bbb9a1a9e37c84adfde27c0aeb7e4d821046a1afe91351b"
+    }
+  },
+  "prngSeed": 116,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "room",
+      "card": "test.split_hall",
+      "owner": "p1"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "SPECIAL_ACTION",
+        "kind": "UNLOCK_LEFT",
+        "object": "room"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "SPECIAL_ACTION",
+        "kind": "UNLOCK_RIGHT",
+        "object": "room"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "life",
+      "player": "p1",
+      "equals": 21
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    },
+    {
+      "kind": "events",
+      "events": [
+        {
+          "type": "LIFE_CHANGE",
+          "fields": {
+            "player": "p1",
+            "delta": 1
+          }
+        }
+      ]
+    }
+  ]
+}

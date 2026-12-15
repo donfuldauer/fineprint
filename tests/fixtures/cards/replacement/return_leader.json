@@ -1,0 +1,134 @@
+{
+  "cardDefId": "test.return_leader",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.return_leader",
+      "cardTypes": [
+        "Creature"
+      ],
+      "subtypes": [],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "manaCost": "{2}",
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "textSpan": [
+            0,
+            0
+          ],
+          "kind": "REPLACEMENT",
+          "functionsIn": [
+            "BATTLEFIELD"
+          ],
+          "replaceWith": [
+            {
+              "op": "MODIFY_EVENT",
+              "set": {
+                "to": "COMMAND"
+              }
+            }
+          ],
+          "match": {
+            "event": "ZONE_CHANGE",
+            "affected": {
+              "ref": "SELF"
+            },
+            "filters": {
+              "to": "HAND_OR_LIBRARY"
+            }
+          },
+          "optional": true,
+          "overrides614_5": true
+        },
+        {
+          "abilityId": "a1",
+          "textSpan": [
+            1,
+            1
+          ],
+          "kind": "REPLACEMENT",
+          "functionsIn": [
+            "BATTLEFIELD"
+          ],
+          "replaceWith": [
+            {
+              "op": "MODIFY_EVENT",
+              "set": {
+                "to": "LIBRARY"
+              }
+            }
+          ],
+          "match": {
+            "event": "ZONE_CHANGE",
+            "affected": {
+              "ref": "SELF"
+            },
+            "filters": {
+              "to": "HAND"
+            }
+          }
+        },
+        {
+          "abilityId": "a2",
+          "textSpan": [
+            2,
+            2
+          ],
+          "kind": "ACTIVATED",
+          "cost": [
+            {
+              "cost": "TAP_SOURCE"
+            }
+          ],
+          "effect": [
+            {
+              "op": "MOVE",
+              "objects": {
+                "ref": "SELF"
+              },
+              "toZone": "HAND"
+            }
+          ]
+        }
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        },
+        {
+          "id": "t1",
+          "kind": "LITERAL",
+          "text": "test ability 1"
+        },
+        {
+          "id": "t2",
+          "kind": "LITERAL",
+          "text": "test ability 2"
+        }
+      ],
+      "power": {
+        "LITERAL": 2
+      },
+      "toughness": {
+        "LITERAL": 2
+      }
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "30322ca1d8b235457a472ddd07370ff0ab94d76e48dfc8980dd8735eabcaf71f"
+}

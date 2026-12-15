@@ -1,0 +1,64 @@
+{
+  "cardDefId": "test.water_altar",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.water_altar",
+      "cardTypes": [
+        "Artifact"
+      ],
+      "subtypes": [],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "manaCost": "{2}",
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "textSpan": [
+            0,
+            0
+          ],
+          "kind": "ACTIVATED",
+          "cost": [
+            {
+              "cost": "WATERBEND",
+              "mana": "{2}"
+            }
+          ],
+          "effect": [
+            {
+              "op": "PUT_COUNTERS",
+              "objects": {
+                "ref": "SELF"
+              },
+              "kind": "charge",
+              "count": {
+                "LITERAL": 1
+              }
+            }
+          ]
+        }
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "37dcd18ff9d06b4847e594e94b2020b3fdb57e7fcb0c88a0e3595148b7f5a331"
+}

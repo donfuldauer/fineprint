@@ -1,0 +1,85 @@
+{
+  "cardDefId": "test.split_hall",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.split_hall",
+      "cardTypes": [
+        "Enchantment"
+      ],
+      "subtypes": [
+        "Room"
+      ],
+      "supertypes": [],
+      "faceKind": "LEFT_HALF",
+      "manaCost": "{0}",
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "textSpan": [
+            0,
+            0
+          ],
+          "kind": "TRIGGERED",
+          "trigger": {
+            "mode": "EVENT",
+            "event": {
+              "kind": "DESIGNATION_GAINED",
+              "subject": {
+                "ref": "SELF"
+              },
+              "filters": {
+                "kind": "FULLY_UNLOCKED"
+              }
+            }
+          },
+          "effect": [
+            {
+              "op": "GAIN_LIFE",
+              "player": {
+                "ref": "CONTROLLER"
+              },
+              "amount": {
+                "LITERAL": 1
+              }
+            }
+          ]
+        }
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        }
+      ]
+    },
+    {
+      "name": "test.split_hall",
+      "cardTypes": [
+        "Enchantment"
+      ],
+      "subtypes": [
+        "Room"
+      ],
+      "supertypes": [],
+      "faceKind": "RIGHT_HALF",
+      "manaCost": "{0}",
+      "abilities": [],
+      "text": []
+    }
+  ],
+  "layout": "ROOM",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "15a5fa3145d50d975bbb9a1a9e37c84adfde27c0aeb7e4d821046a1afe91351b"
+}

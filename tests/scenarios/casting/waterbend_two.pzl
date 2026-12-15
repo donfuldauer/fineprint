@@ -1,0 +1,124 @@
+{
+  "pzlVersion": 1,
+  "title": "Tap one creature and one artifact to pay a waterbend cost",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-CAST-001"
+  ],
+  "cr": [
+    "601.2h",
+    "701.67a",
+    "701.67b"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed",
+      "test.water_altar": "37dcd18ff9d06b4847e594e94b2020b3fdb57e7fcb0c88a0e3595148b7f5a331"
+    }
+  },
+  "prngSeed": 114,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "hand": [],
+        "graveyard": [],
+        "library": []
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "two",
+      "card": "test.water_altar",
+      "owner": "p1"
+    },
+    {
+      "id": "one",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p1"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "ACTIVATE",
+        "object": "two",
+        "ability_id": "a0"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "events",
+      "events": [
+        {
+          "type": "TAP",
+          "fields": {
+            "object": "one"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "events",
+      "events": [
+        {
+          "type": "TAP",
+          "fields": {
+            "object": "two"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "counters",
+      "target": "two",
+      "counter": "charge",
+      "equals": 1
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "cardDefId": "test.search_device",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.search_device",
+      "cardTypes": [
+        "Artifact"
+      ],
+      "subtypes": [],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "manaCost": "{2}",
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "textSpan": [
+            0,
+            0
+          ],
+          "kind": "ACTIVATED",
+          "cost": [
+            {
+              "cost": "TAP_SOURCE"
+            }
+          ],
+          "effect": [
+            {
+              "op": "SEARCH_LIBRARY",
+              "player": {
+                "ref": "CONTROLLER"
+              },
+              "selector": {
+                "zones": [
+                  "LIBRARY"
+                ],
+                "pred": "IS_LAND"
+              },
+              "count": {
+                "LITERAL": 1
+              },
+              "toZone": "HAND"
+            }
+          ]
+        }
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "525726ed8db5bc9518e48800aef9d838a1391ff67ac36d78bf45e6434b2d670c"
+}
