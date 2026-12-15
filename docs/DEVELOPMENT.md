@@ -317,23 +317,40 @@ A chapter is a self-referencing `COUNTERS_PUT` trigger with a positive integer i
 number from below, including multiple crossings in one event. Register named
 token definitions alongside the deck so the session can retain them for replay.
 
-### Remaining adapter work
+### Live instruction coverage and limits
 
-The following gaps concern the API host. Individual engine modules can already support
-operations that still need host integration. Consult `api/host/instructions.rs::supported`
-for the current instruction filter. The host excludes unsupported spell and activation
-scripts from its offers and skips unsupported trigger scripts. A successfully registered
-definition may therefore require additional work before all of its abilities function.
+The API host checks nested scripts and native calls in
+`api/host/instructions.rs::supported`. It excludes unsupported spell and
+activation scripts from offers and skips unsupported trigger scripts.
+Registration alone does not guarantee that every ability will run.
 
-| Area | Forms still outside the adapter |
+The two-seat sessions in `tests/spec_api_live_matrix.rs` exercise the following
+operations through the public API.
+
+| Area | Exercised behavior |
 | --- | --- |
-| Damage and counters | Several independent divisions on one stack object |
-| Tokens and copies | Role enchantment effects and complex predefined token ability text |
-| Layouts and control | `TRANSFORM`, `CONVERT`, `TURN_FACE_UP`, `TURN_FACE_DOWN`, `PHASE_OUT`, `GAIN_CONTROL`, `EXCHANGE_CONTROL`, `GOAD`, `MELD`, `MUTATE_MERGE`, `MANIFEST`, `CLOAK` |
-| Designations and keyword actions | `SET_DESIGNATION`, `VENTURE`, `RING_TEMPTS`, `INCREASE_SPEED`, `EMPOWER_JACE`, `EXPLORE`, `CONNIVE`, `DISCOVER`, `BLIGHT`, `WATERBEND` |
-| Persistent effects and triggers | `CREATE_CONTINUOUS_EFFECT`, `CREATE_DELAYED_TRIGGER`, `REFLEXIVE_TRIGGER`, and predicate-dependent expiry |
-| Script control and memory | `IF`, `FOR_EACH`, `REPEAT`, `REPEAT_WHILE`, `MAY`, `UNLESS`, `CHOOSE_MODE`, `VOTE`, `REMEMBER`. Ability-level modes use the casting pipeline separately. |
-| Native effects | Unregistered operations and arbitrary player-defined mana programs. The live mana adapter resolves intrinsic lands, fixed WUBRGC output (up to 4096 units per activation) and the registered reveal-top producer. |
+| Layouts and control | Transform, convert, turn face up or down, phase out, gain and exchange control, goad, meld, mutate merge, manifest and cloak |
+| Designations and keyword actions | Set designations, venture, Ring tempts, increase speed, empower, explore, connive, discover, blight and waterbend |
+| Effects and triggers | Create continuous effects, delayed triggers and reflexive triggers |
+| Script control and memory | `IF`, `FOR_EACH`, `REPEAT`, `REPEAT_WHILE`, `MAY`, `UNLESS`, `CHOOSE_MODE`, `VOTE` and `REMEMBER` |
+
+The flow tests in `api/host/flow_tests.rs` also cover predicate-dependent
+expiry, remembered objects after zone changes and the step budget for loops.
+A ballot records one choice per voter. Multiple votes per player still need
+the additional DSL form described in CR-045. Instruction-level mode choices
+are separate from modes chosen during casting.
+
+The host tests in `api/host/interaction_tests.rs` cover independent damage
+divisions with overlapping targets, Role attachment and layer changes, and
+predefined token activation restrictions. Complex token text outside the
+compiled vocabulary still needs an explicit ability definition.
+
+Native calls require a registered operation and version. Use a priority
+action to activate an ability. The standalone `native.action.activate` macro
+lacks the proposal needed for announcement and payment. The mana adapter
+handles intrinsic lands, fixed WUBRGC output (up to 4096 units per activation)
+and the registered reveal-top producer. Arbitrary mana programs remain
+unsupported.
 
 Costs use the announcement and payment pipeline. Choose hybrid and Phyrexian
 symbols in written order, including symbols on selected modes and additional
