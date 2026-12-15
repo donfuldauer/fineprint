@@ -3,6 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 import type {
+  Answer,
   CardView,
   GameOver,
   Integer,
@@ -12,6 +13,7 @@ import type {
   View,
 } from "@fineprint/wasm";
 import type { Pack } from "./main";
+import { CastDraft } from "./cast";
 import { landscape } from "./art";
 import { decision } from "./choices";
 import { button, el, name, player, seat, title } from "./ui";
@@ -19,6 +21,7 @@ import { button, el, name, player, seat, title } from "./ui";
 interface Game {
   app: HTMLElement;
   engine: RulesEngine;
+  database: Uint8Array;
   session: Integer;
   players: Integer[];
   humans: Set<Integer>;
@@ -258,6 +261,11 @@ function board(view: View, pack: Pack, humans: Set<Integer>, format: string) {
   return board;
 }
 
+function passOnly(q: PendingChoice) {
+  return q.choiceType === "PRIORITY_ACTION" && q.payload.canPass &&
+    q.payload.actions.every((action) => action === "passPriority");
+}
+
 // This is a trusted, single-device host. A shared screen must not carry an old player's
 // private HTML, dialogs or decisions through a handoff. Only public labels enter the log.
 export function play(game: Game) {
@@ -268,6 +276,12 @@ export function play(game: Game) {
   let fast = humans.size === 0;
   let submissions = 0;
   const history: string[] = [];
+  const autoPass = new Set<Integer>();
+  let draft: CastDraft | undefined;
+  function discardDraft() {
+    draft?.engine.free();
+    draft = undefined;
+  }
   const error = el("p", "error");
   error.role = "alert";
   game.info(title(format) + "  ·  Seed " + seed);
@@ -275,6 +289,8 @@ export function play(game: Game) {
   app.dataset.format = format;
   function leave() {
     stopped = true;
+    window.clearTimeout(timer);
+    discardDraft();
     game.restart();
   }
   function clearView() {
@@ -297,6 +313,27 @@ export function play(game: Game) {
       );
     }
   }
+  function submit(q: PendingChoice, response: Answer) {
+    const step = engine.submitAction(session, q.chooser, {
+      requestId: q.requestId,
+      response,
+    });
+    record(step, q);
+  }
+  function answer(q: PendingChoice, response: Answer) {
+    if (q.choiceType === "PRIORITY_ACTION" &&
+        typeof response === "object" && "initiateCast" in response) {
+      draft = new CastDraft(engine.serializeState(session), game.database);
+    }
+    if (!draft) {
+      submit(q, response);
+      return;
+    }
+    if (draft.stillChoosing(q, response)) return;
+    const { answers } = draft;
+    discardDraft();
+    for (const action of answers) submit(action.choice, action.response);
+  }
   function finish(result: GameOver, hash: string) {
     return el(
       "section",
@@ -317,7 +354,8 @@ export function play(game: Game) {
     );
   }
   function draw(q: PendingChoice | null, over: GameOver | null) {
-    const view = engine.getPlayerView(session, viewer ?? "SPECTATOR");
+    const match = draft ?? game;
+    const view = match.engine.getPlayerView(match.session, viewer ?? "SPECTATOR");
     clearView();
     const bot = q && !humans.has(q.chooser);
     const rail = el("aside", "rail");
@@ -347,22 +385,40 @@ export function play(game: Game) {
         q,
         view,
         (response) => {
+          if (!form.isConnected) return;
           try {
-            record(
-              engine.submitAction(session, q.chooser, {
-                requestId: q.requestId,
-                response,
-              }),
-              q,
-            );
+            answer(q, response);
             render();
           } catch (err) {
+            // A rejected answer leaves the pending choice intact. If the
+            // initial cast or live replay failed, return to the live prompt.
+            if (!draft?.answers.length) {
+              discardDraft();
+              render();
+            }
             error.textContent = String(err);
           }
         },
         pack.cards,
       );
-      rail.append(form);
+      if (draft) {
+        form.append(button("Cancel cast", () => {
+          if (!form.isConnected) return;
+          discardDraft();
+          render();
+        }));
+      }
+      const toggle = el("input");
+      toggle.type = "checkbox";
+      toggle.checked = autoPass.has(q.chooser);
+      toggle.onchange = () => {
+        if (!toggle.isConnected) return;
+        if (toggle.checked) autoPass.add(q.chooser);
+        else autoPass.delete(q.chooser);
+        // Preserve selections on all other prompts.
+        if (passOnly(q)) render();
+      };
+      rail.append(form, el("label", "autopass", toggle, "Auto-pass when I have no actions"));
     }
     rail.append(error);
     const log = el(
@@ -401,6 +457,7 @@ export function play(game: Game) {
               if (window.confirm(seat(you) + ", concede this game?")) {
                 try {
                   engine.concede(session, you);
+                  discardDraft();
                   viewer = null;
                   history.push(seat(you) + " conceded");
                   render();
@@ -431,10 +488,43 @@ export function play(game: Game) {
     window.clearTimeout(timer);
     if (stopped) return;
     try {
-      const q = engine.getPendingChoice(session);
+      const match = draft ?? game;
+      const q = match.engine.getPendingChoice(match.session);
       const over = engine.getGameOver(session);
       if (!over && !q)
         throw new Error("The engine returned no decision or outcome.");
+      // REQ-API-005. Submit an ordinary recorded pass without revealing
+      // another hand or asking for a private handoff just to pass.
+      if (!over && q && autoPass.has(q.chooser) && passOnly(q)) {
+        if (viewer !== q.chooser) {
+          viewer = null;
+          clearView();
+          delete app.dataset.viewer;
+          app.append(el("section", "panel handoff",
+            el("h2", "", seat(q.chooser) + " is passing"),
+            button("Hold priority", () => {
+              autoPass.delete(q.chooser);
+              render();
+            }),
+          ));
+        } else {
+          draw(q, null);
+        }
+        timer = window.setTimeout(() => {
+          if (stopped || !autoPass.has(q.chooser)) return;
+          try {
+            if (submissions >= 100_000)
+              throw new Error("The 100,000 decision safety limit was reached.");
+            submit(q, "passPriority");
+            render();
+          } catch (err) {
+            autoPass.delete(q.chooser);
+            render();
+            if (viewer === q.chooser) error.textContent = String(err);
+          }
+        }, 180);
+        return;
+      }
       if (over || (humans.size > 1 && q && viewer !== q.chooser)) viewer = null;
       if (!over && q && humans.has(q.chooser) && viewer !== q.chooser) {
         viewer = null;
@@ -493,6 +583,7 @@ export function play(game: Game) {
         fast ? 0 : 300,
       );
     } catch (err) {
+      discardDraft();
       clearView();
       delete app.dataset.viewer;
       error.textContent = String(err);

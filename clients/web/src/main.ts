@@ -346,6 +346,7 @@ function lobby(engine: RulesEngine, collection: Collection, formats: Format[]) {
         const humans = new Set(players.filter((_, i) => choices[i].human));
         play({
           app,
+          database: collection.db,
           engine,
           session,
           humans,

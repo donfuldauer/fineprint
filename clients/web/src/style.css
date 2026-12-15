@@ -632,6 +632,25 @@ summary:hover {
 .ordered button {
   padding: 0.4rem;
 }
+.autopass {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 44px;
+  color: var(--muted);
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+.autopass input {
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--gold);
+  cursor: pointer;
+}
 .log {
   border-top: 1px solid var(--line);
   padding-top: 1rem;
