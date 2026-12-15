@@ -26,23 +26,49 @@ function choose(controls: Control[], subject: string, dropped = false) {
   if (!enabled.length) return;
   clearCardPreview();
   if (enabled.length === 1) return submit(enabled[0]);
+  picker(subject, enabled.map((option) => {
+    const slot = option.dataset.slot;
+    const prefix = slot === undefined ? "" : "Target " + (Number(slot) + 1) + " · ";
+    return {
+      label: prefix + option.textContent,
+      selected: option.getAttribute("aria-pressed") === "true",
+      select: () => submit(option),
+    };
+  }));
+}
+
+function picker(subject: string, items: { label: string; selected: boolean; select(): void }[]) {
   const dialog = el("dialog", "action-picker");
   dialog.setAttribute("aria-label", "Choose an action");
   dialog.append(el("h2", "", subject));
-  for (const option of enabled) {
-    const slot = option.dataset.slot;
-    const prefix = slot === undefined ? "" : "Target " + (Number(slot) + 1) + " · ";
-    const selected = option.getAttribute("aria-pressed") === "true";
-    dialog.append(button(prefix + option.textContent + (selected ? " · Selected" : ""), () => {
+  for (const item of items) {
+    dialog.append(button(item.label + (item.selected ? " · Selected" : ""), () => {
       if (!dialog.open || !dialog.isConnected) return;
       dialog.close();
-      submit(option);
+      item.select();
     }));
   }
   dialog.append(button("Back", () => dialog.close(), "quiet"));
   dialog.onclose = () => dialog.remove();
   document.body.append(dialog);
   dialog.showModal();
+}
+
+// The rail's select contains Hold back followed by the offered defenders.
+// Changing it never submits an attack.
+function attack(select: HTMLSelectElement, subject: string, signal: AbortSignal) {
+  function set(index: number) {
+    if (signal.aborted || !select.isConnected || select.disabled) return;
+    select.selectedIndex = index;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  clearCardPreview();
+  if (select.length === 2) return set(select.selectedIndex ? 0 : 1);
+  picker(subject, Array.from(select.options, (option) => ({
+    label: option.text,
+    selected: option.selected,
+    select: () => set(option.index),
+  })));
 }
 
 const dragType = "application/x-fineprint-card";
@@ -145,6 +171,10 @@ export function connectBoard(mat: HTMLElement, form: HTMLFormElement, cancel?: C
     if (!options.has(key)) options.set(key, []);
     options.get(key)!.push(control);
   }
+  const attackers = new Map(Array.from(
+    form.querySelectorAll<HTMLSelectElement>("select[data-attacker]"),
+    (control) => [control.dataset.attacker!, control] as const,
+  ));
   const field = mat.querySelector<HTMLElement>(".mine > .battlefield")!;
   const draggable = cardDrops(field, signal);
   let hasCast = false;
@@ -152,15 +182,20 @@ export function connectBoard(mat: HTMLElement, form: HTMLFormElement, cancel?: C
   const selections: (() => void)[] = [];
   for (const tile of mat.querySelectorAll<HTMLElement>(".card[data-object], .hud[data-player]")) {
     const person = tile.dataset.player;
-    const actions = options.get(person ?? tile.dataset.object!);
-    if (!actions?.length) continue;
+    const key = person ?? tile.dataset.object!;
+    const actions = options.get(key) ?? [];
+    const attacker = attackers.get(key);
+    if (!actions.length && !attacker) continue;
     const subject = person ? seat(person) : tile.querySelector("b")?.textContent ?? "Card";
-    const kind = actions[0].dataset.direct!;
-    const label = actions.length > 1 ? "Choose" : title(kind);
+    const kind = attacker ? "attack" : actions[0].dataset.direct!;
+    if ((attacker || kind === "block") && !field.contains(tile)) continue;
+    const label = actions.length > 1 && kind !== "block" ? "Choose" : title(kind);
     const badge = el("span", "action-badge", label);
     tile.classList.add(kind === "target" ? "targetable" : "playable");
     tile.append(badge);
-    tile.onclick = () => choose(actions, subject);
+    const inspect = tile.onclick;
+    tile.onclick = () => attacker ? attack(attacker, subject, signal) : choose(actions, subject);
+    signal.addEventListener("abort", () => { tile.onclick = inspect; });
     if (person) {
       tile.classList.add("target-player");
       tile.role = "button";
@@ -173,10 +208,12 @@ export function connectBoard(mat: HTMLElement, form: HTMLFormElement, cancel?: C
         }
       };
     }
-    if (actions.length > 1) tile.setAttribute("aria-haspopup", "dialog");
-    if (kind === "target" || kind === "mana") {
+    if (actions.length > 1 || (attacker && attacker.length > 2))
+      tile.setAttribute("aria-haspopup", "dialog");
+    if (kind === "target" || kind === "mana" || kind === "block" || attacker) {
       selections.push(() => {
-        const selected = actions.some((c) => c.getAttribute("aria-pressed") === "true");
+        const selected = attacker ? attacker.selectedIndex > 0 :
+          actions.some((c) => c.getAttribute("aria-pressed") === "true");
         tile.classList.toggle("selected", selected);
         tile.setAttribute("aria-pressed", String(selected));
         badge.textContent = (selected ? "✓ " : "") + label;
@@ -192,6 +229,7 @@ export function connectBoard(mat: HTMLElement, form: HTMLFormElement, cancel?: C
     }
   }
   const sync = () => selections.forEach((update) => update());
+  form.addEventListener("change", sync, { signal });
   const observer = new MutationObserver(sync);
   observer.observe(form, { attributes: true, attributeFilter: ["aria-pressed"], subtree: true });
   sync();
@@ -200,7 +238,7 @@ export function connectBoard(mat: HTMLElement, form: HTMLFormElement, cancel?: C
   if (form.dataset.choice === "PRIORITY_ACTION") {
     const tip = hasCast
       ? (hasLand ? "Drag a land to play it. " : "") +
-        "Drag a spell onto your battlefield to auto-tap. Tap the spell to pay manually."
+        "Drag a spell onto your battlefield to auto-tap. Clicks use your auto-tap setting."
       : hasLand ? "Tap a lit card or drag a land onto your battlefield."
       : mat.querySelector(".playable") ? "Tap a lit card to use its action." : "";
     form.querySelector("h2")?.after(el("p", "hint", tip,

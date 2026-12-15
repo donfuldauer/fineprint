@@ -264,6 +264,10 @@ export function decision(
       else send(answer);
     }, cls);
     bindAction(control, answer);
+    if (answer === "passPriority") {
+      control.setAttribute("aria-label", text);
+      control.dataset.cue = view.zones.stack.length ? "Stack in play" : "Next";
+    }
     options.append(control);
   };
   function confirm(text: string, read: () => Answer) {
@@ -383,7 +387,7 @@ export function decision(
         if (event.target instanceof HTMLButtonElement && event.target.dataset.direct === "target")
           error.textContent = "";
       };
-      note("Select targets here or on the table. Select again to undo.");
+      note("Tap targets here or on the table, then confirm. Tap again to undo.");
       const slots = q.payload.slots.map((s, i) => {
         note("Target " + (i + 1));
         const items = q.payload.mayKeepIllegal
@@ -456,9 +460,19 @@ export function decision(
       const { attackers } = q.payload;
       const controls: HTMLSelectElement[] = [];
       if (attackers.length) {
-        note("Pick a defender for each attacker, then confirm your lineup.");
+        note("Tap creatures to attack or hold back. Confirm with Declare attackers.");
+        const count = el("small", "combat-count");
+        count.setAttribute("aria-live", "polite");
+        const update = () => {
+          const n = controls.filter((control) => control.selectedIndex > 0).length;
+          count.textContent = n + (n === 1 ? " attacker" : " attackers") + " selected";
+        };
+        form.addEventListener("change", update);
+        update();
+        form.append(count);
         const setAll = (index: number) => {
           for (const control of controls) control.selectedIndex = index;
+          form.dispatchEvent(new Event("change"));
         };
         if (attackers.every(([, targets]) => targets.length === 1))
           form.append(button("Attack all", () => setAll(1)));
@@ -466,6 +480,7 @@ export function decision(
       }
       const options = attackers.map(([id, targets]) => {
         const s = select(["Hold back", ...targets.map(target)]);
+        if (targets.length) s.dataset.attacker = "OBJ_" + id;
         controls.push(s);
         form.append(field(object(id), s));
         return (): [Integer, Target][] =>
@@ -477,10 +492,15 @@ export function decision(
       break;
     }
     case "DECLARE_BLOCKERS": {
-      note("Choose which attackers each creature blocks, then confirm.");
+      note("Tap your blockers to assign or remove blocks. Confirm with Declare blockers.");
       const blocks = q.payload.blockers.map(([id, ids, cap]) => {
         note(object(id));
-        const read = subset(form, ids, object, 0, cap);
+        const read = subset(form, ids, object, 0, cap, undefined, (control) => {
+          if (cap > 0) {
+            control.dataset.direct = "block";
+            control.dataset.object = "OBJ_" + id;
+          }
+        });
         return (): [Integer, Integer[]] => [id, read()];
       });
       confirm("Declare blockers", () => ({

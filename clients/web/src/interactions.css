@@ -99,3 +99,12 @@
   margin-bottom: 0.25rem;
   color: var(--gold);
 }
+.decision [data-cue]::after {
+  content: " · " attr(data-cue);
+  font-size: 0.85em;
+  font-weight: 650;
+}
+.combat-count {
+  color: var(--gold);
+  font-weight: 750;
+}
