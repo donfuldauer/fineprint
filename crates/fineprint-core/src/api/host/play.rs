@@ -786,8 +786,12 @@ impl ActionHost for World {
                 ));
             }
         }
+        // Alternate costs are chosen by index during announcement. Repeated
+        // instances share one cast action for each mode.
+        let mut seen = std::collections::BTreeSet::new();
         origins
             .into_iter()
+            .filter(|(object, _, mode, _)| seen.insert((*object, *mode)))
             .flat_map(|(object, zone, mode, permission)| {
                 (0..=1).map(move |index| (object, zone, mode, permission.clone(), index))
             })

@@ -204,20 +204,32 @@ impl World {
     /// mana cost cannot reuse the first payment's mana, and reductions apply
     /// before deciding whether a spell should appear in the priority menu.
     pub(super) fn affordable(&self, req: &CastRequest, pool: &ManaPool) -> bool {
-        let proposal = Proposal {
-            costs: CostChoice {
-                harmonize: self
-                    .keyword_cost_spec(req)
-                    .harmonize_candidates
-                    .into_iter()
-                    .max_by_key(|&id| self.object(id).and_then(|o| o.power).unwrap_or(0)),
-                x: Some(0),
-                ..CostChoice::default()
-            },
-            ..Proposal::default()
-        };
-        let basis = self.cost_basis(req, req.object, &proposal);
-        let extra = self.additional_cost_bases(req, req.object, &proposal);
+        let spec = self.keyword_cost_spec(req);
+        let harmonize = spec
+            .harmonize_candidates
+            .into_iter()
+            .max_by_key(|&id| self.object(id).and_then(|o| o.power).unwrap_or(0));
+        (0..spec.alternative_costs.len().max(1)).any(|i| {
+            let alternative = if spec.alternative_costs.is_empty() {
+                None
+            } else {
+                u32::try_from(i).ok()
+            };
+            let proposal = Proposal {
+                costs: CostChoice {
+                    alternative,
+                    harmonize,
+                    x: Some(0),
+                    ..CostChoice::default()
+                },
+                ..Proposal::default()
+            };
+            self.affordable_proposal(req, pool, &proposal)
+        })
+    }
+    fn affordable_proposal(&self, req: &CastRequest, pool: &ManaPool, proposal: &Proposal) -> bool {
+        let basis = self.cost_basis(req, req.object, proposal);
+        let extra = self.additional_cost_bases(req, req.object, proposal);
         let stages = self.play.rules.cost_stages(req.caster);
         let Ok(total) =
             determine_total_cost(&basis, &extra, &stages, &Self::reduction_steps(&stages))
@@ -316,7 +328,11 @@ impl World {
             self.play.loyalty.insert(id);
         }
     }
-    pub(super) fn cost_nodes(&self, request: &CastRequest) -> Vec<CostAST> {
+    pub(super) fn cost_nodes(
+        &self,
+        request: &CastRequest,
+        alternative: Option<u32>,
+    ) -> Vec<CostAST> {
         match &request.kind {
             CastKind::Ability { ability_id } => self
                 .activation(request.object, ability_id)
@@ -330,11 +346,12 @@ impl World {
                     && let Some(nodes) = self
                         .cost_rules(request.object, *face_index)
                         .into_iter()
-                        .find(|r| {
+                        .filter(|r| {
                             r.kind == RuleKind::AltCostGrant
                                 && r.params.get("keyword").and_then(|v| v.as_str())
                                     == Some(cast_mode)
                         })
+                        .nth(alternative.unwrap_or(0) as usize)
                         .and_then(|r| r.cost)
                 {
                     return nodes;
@@ -373,13 +390,15 @@ impl ActivateState for World {
         }
     }
     fn cost_basis(&self, req: &CastRequest, _: ObjectId, prop: &Proposal) -> CostBasis {
-        let mut costs = self.cost_nodes(req);
+        let mut costs = self.cost_nodes(req, prop.costs.alternative);
         let mana = costs.iter().find_map(|c| match c {
             CostAST::PayMana { mana } => Some(mana.clone()),
             _ => None,
         });
         costs.retain(|c| !matches!(c, CostAST::PayMana { .. }));
-        if mana.is_none() && matches!(req.kind, CastKind::Ability { .. }) {
+        if mana.is_none()
+            && (matches!(req.kind, CastKind::Ability { .. }) || prop.costs.alternative.is_some())
+        {
             return CostBasis::free(costs);
         }
         let mut basis = CostBasis::from_mana_cost(mana.as_ref(), prop.costs.x, &[], costs)
@@ -402,7 +421,7 @@ impl ActivateState for World {
         _: ObjectId,
         prop: &Proposal,
     ) -> Vec<CostBasis> {
-        let mut nodes = self.cost_nodes(req);
+        let mut nodes = self.cost_nodes(req, prop.costs.alternative);
         let mut more = vec![];
         if let CastKind::Spell { face_index, .. } = req.kind {
             let extra = self
@@ -458,6 +477,11 @@ impl ActivateState for World {
         };
         let (alt, additional) = self.chosen_costs(req, prop);
         keywords::record_spell_history(&mut h, alt.as_deref(), &additional);
+        if let Some(i) = prop.costs.alternative
+            && self.keyword_cost_spec(req).alternative_costs.len() > 1
+        {
+            h.costs_paid.push(format!("alternative.{i}"));
+        }
         for &i in &prop.costs.additional {
             h.additional_costs.insert(format!("instance.{i}"), true);
         }
@@ -1003,6 +1027,33 @@ mod keyword_tests {
             ),
             Ok(2)
         );
+    }
+    #[test]
+    fn req_cast_001_alternative_cost_per_instance() {
+        let (mut w, id) = setup("DASH");
+        let card = w.zones.object(id).unwrap().card;
+        let f = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+        let AbilityAST::Keyword(mut other) = f.abilities[0].clone() else {
+            unreachable!()
+        };
+        other.base.ability_id = "a1".into();
+        other.params.as_mut().unwrap().insert(
+            "cost".into(),
+            serde_json::json!([{"cost":"PAY_MANA","mana":"{0}"}]),
+        );
+        f.abilities.push(AbilityAST::Keyword(other));
+        let request = req(id, "DASH");
+        assert!(w.affordable(&request, w.mana_pool(request.caster)));
+        let mut proposal = Proposal::default();
+        for (index, generic) in [(0, 1), (1, 0)] {
+            proposal.costs.alternative = Some(index);
+            let ManaPart::Payable(cost) = w.cost_basis(&request, id, &proposal).mana else {
+                unreachable!()
+            };
+            assert_eq!(cost.generic, generic);
+            let history = w.base_history(&request, id, &proposal);
+            assert!(history.costs_paid.contains(&format!("alternative.{index}")));
+        }
     }
     #[test]
     fn req_cast_002_req_dsl_014_delayed_at_entry() {

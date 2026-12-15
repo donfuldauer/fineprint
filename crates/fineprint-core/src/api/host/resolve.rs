@@ -545,7 +545,7 @@ impl CastState for World {
         })
     }
     fn cost_spec(&self, req: &CastRequest, _: &[u32]) -> CostSpec {
-        let x = self.cost_nodes(req).iter().any(|cost| match cost {
+        let x = self.cost_nodes(req, None).iter().any(|cost| match cost {
             fineprint_dsl::ability::CostAST::PayMana { mana } => {
                 mana.symbols().contains(&ManaSymbol::Variable(Variable::X))
             }
