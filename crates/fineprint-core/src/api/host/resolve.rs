@@ -250,13 +250,15 @@ impl World {
             return script.supported();
         }
         let ctx = context(req.caster, req.object);
-        let fill = |slot: &TargetSlotAST| slot.min as usize <= self.candidates(&ctx, slot).len();
+        let fill = |slot: &TargetSlotAST, effect: &[Instruction]| {
+            slot.min as usize <= self.script_candidates(&ctx, slot, effect).len()
+        };
         script.supported()
-            && script.slots.iter().all(fill)
+            && script.slots.iter().all(|s| fill(s, &script.effect))
             && script.modes.is_none_or(|set| {
                 set.modes
                     .iter()
-                    .filter(|m| m.targets.iter().flatten().all(fill))
+                    .filter(|m| m.targets.iter().flatten().all(|s| fill(s, &m.effect)))
                     .count()
                     >= set.min as usize
             })
@@ -603,7 +605,15 @@ impl CastState for World {
             ChoiceTarget::Player(p) => p,
             ChoiceTarget::Object(o) => self
                 .object(o)
-                .map_or(PlayerId::new(0), |v| v.controller.unwrap_or(v.owner)),
+                .map(|v| v.controller.unwrap_or(v.owner))
+                .or_else(|| {
+                    self.play
+                        .stack
+                        .iter()
+                        .find(|e| e.id == o)
+                        .map(|e| e.controller)
+                })
+                .unwrap_or(PlayerId::new(0)),
         }
     }
     fn mode_spec(&self, req: &CastRequest) -> Option<ModeSpec> {
@@ -639,14 +649,14 @@ impl CastState for World {
         }
         let mut ctx = context(req.caster, req.object);
         ctx.x = costs.x.and_then(|n| i64::try_from(n).ok());
-        self.script(req)
-            .select(modes)
+        let script = self.script(req).select(modes);
+        script
             .slots
             .iter()
             .map(|s| TargetSlotSpec {
                 min: s.min.into(),
                 max: s.max.into(),
-                candidates: self.candidates(&ctx, s),
+                candidates: self.script_candidates(&ctx, s, &script.effect),
             })
             .collect()
     }
@@ -722,7 +732,14 @@ impl ResolveState for World {
     fn target_in_original_zone(&self, _: &StackEntry, t: &TargetRecord) -> bool {
         match t.target {
             ChoiceTarget::Player(p) => !self.has_lost(p),
-            ChoiceTarget::Object(o) => self.zones.object(o).is_some(),
+            ChoiceTarget::Object(o) => {
+                self.zones.object(o).is_some()
+                    || self
+                        .play
+                        .stack
+                        .iter()
+                        .any(|e| e.id == o && !matches!(e.kind, EntryKind::Spell(_)))
+            }
         }
     }
     fn target_still_matches(&self, e: &StackEntry, t: &TargetRecord, _: SourceView) -> bool {
@@ -734,8 +751,12 @@ impl ResolveState for World {
             .and_then(|p| p.costs.x)
             .and_then(|n| i64::try_from(n).ok());
         self.play.slots.get(&e.id).is_some_and(|v| {
-            v.iter()
-                .any(|s| s.slot == t.slot && self.candidates(&ctx, s).contains(&t.target))
+            v.iter().any(|s| {
+                s.slot == t.slot
+                    && self
+                        .script_candidates(&ctx, s, &e.instructions)
+                        .contains(&t.target)
+            })
         })
     }
     fn intervening_if_holds(&self, e: &StackEntry, _: SourceView) -> bool {

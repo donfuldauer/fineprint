@@ -639,10 +639,20 @@ impl EffectHost for World {
         self.finish_token_copies()?;
         self.apply_damaged_counters(&before)?;
         self.observe_batches(&before)?;
-        self.play.stack.retain(|e| {
-            !matches!(e.kind, crate::resolve::EntryKind::Spell(_))
-                || self.zones.object(e.id).is_some()
-        });
+        // A countered or moved spell no longer owns targets or a proposal.
+        let left: Vec<_> = self
+            .play
+            .stack
+            .iter()
+            .filter(|e| {
+                matches!(e.kind, crate::resolve::EntryKind::Spell(_))
+                    && self.zones.object(e.id).is_none()
+            })
+            .map(|e| e.id)
+            .collect();
+        for id in left {
+            self.pop_entry(id);
+        }
         Ok(report)
     }
     fn registry_mut(&mut self) -> &mut ReplacementRegistry {

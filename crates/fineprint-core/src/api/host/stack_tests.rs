@@ -292,3 +292,53 @@ fn req_cast_003_cast_card_copy_retains_original_and_expires_after_resolution() {
         assert_eq!(w.zones.contents(ZoneId::Exile), [exiled]);
     });
 }
+
+#[test]
+fn req_cast_003_ability_copy_keeps_the_source_when_control_changes() {
+    use crate::resolve::StackEntry;
+    let (mut w, source, object) = setup("Instant");
+    let original = w.ids.issue().expect("ability identity");
+    w.play.stack.push(StackEntry {
+        id: original,
+        source: Some(source),
+        controller: P2,
+        owner: P2,
+        kind: EntryKind::Activated,
+        targets: vec![],
+        instructions: vec![],
+        has_intervening_if: false,
+    });
+    face_mut(&mut w, object).abilities.push(
+        serde_json::from_value(json!({
+            "kind":"SPELL","abilityId":"duplicate",
+            "targets":[{"slot":0,"min":1,"max":1,"selector":{"zones":["STACK"]}}],
+            "effect":[{"op":"COPY_SPELL_OR_ABILITY","objects":{"ref":"TARGET","slot":0}}]
+        }))
+        .expect("response"),
+    );
+    let req = request(object, "NORMAL");
+    assert!(w.can_announce(&req));
+    let slots = CastState::target_slots(&w, &req, &[], &CostChoice::default());
+    assert_eq!(slots[0].candidates, [ChoiceTarget::Object(original)]);
+    let id = w.put_on_stack(&req);
+    w.finish_entry(
+        &req,
+        id,
+        &Proposal {
+            targets: vec![slots[0].candidates.clone()],
+            ..Default::default()
+        },
+    )
+    .expect("cast");
+    with_choices(w, |w, c| {
+        w.resolve_top(c).expect("copy");
+        assert_eq!(w.play.stack.len(), 2);
+        let copy = w.play.stack.last().expect("copy");
+        assert_ne!(copy.id, original);
+        assert_eq!((copy.controller, copy.owner), (P1, P1));
+        assert_eq!(copy.source, Some(source));
+        assert!(w.zones.object(copy.id).is_none());
+        w.resolve_top(c).expect("ability");
+        assert_eq!(w.play.stack[0].id, original);
+    });
+}

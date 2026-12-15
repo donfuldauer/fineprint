@@ -41,13 +41,10 @@ impl CopyState for World {
         })
     }
     fn target_slots(&self, id: ObjectId, p: PlayerId) -> Vec<TargetSlotSpec> {
-        let source = self
-            .play
-            .stack
-            .iter()
-            .find(|e| e.id == id)
-            .and_then(|e| e.source)
-            .unwrap_or(id);
+        let Some(entry) = self.play.stack.iter().find(|e| e.id == id) else {
+            return vec![];
+        };
+        let source = entry.source.unwrap_or(id);
         let mut ctx = super::environment::context(p, source);
         ctx.x = self
             .play
@@ -63,7 +60,11 @@ impl CopyState for World {
             .map(|s| TargetSlotSpec {
                 min: s.min.into(),
                 max: s.max.into(),
-                candidates: self.candidates(&ctx, s),
+                candidates: self
+                    .script_candidates(&ctx, s, &entry.instructions)
+                    .into_iter()
+                    .filter(|t| *t != ChoiceTarget::Object(id))
+                    .collect(),
             })
             .collect()
     }
@@ -208,7 +209,6 @@ impl World {
             }
             facts.is_copy = true;
             entry.source = Some(id);
-            entry.owner = p;
             id
         } else {
             self.ids.issue().map_err(|e| failure(e.to_string()))?
@@ -219,6 +219,10 @@ impl World {
         entry.targets.clear();
         entry.id = id;
         entry.controller = p;
+        entry.owner = p;
+        if let EntryKind::Triggered(trigger) = &mut entry.kind {
+            trigger.controller = p;
+        }
         self.play.stack.push(entry);
         self.play.slots.insert(
             id,
@@ -283,6 +287,30 @@ impl World {
         result
     }
 
+    // CR 707.10b. Abilities have a separate stack identity but no card
+    // in the stack zone. Only include them for an unrestricted stack slot
+    // used by an instruction accepting a spell or ability.
+    pub(super) fn script_candidates(
+        &self,
+        ctx: &EvalContext,
+        slot: &TargetSlotAST,
+        script: &[Instruction],
+    ) -> Vec<ChoiceTarget> {
+        let mut out = self.candidates(ctx, slot);
+        if let ObjectSelectorAST::Filter(filter)=&slot.selector
+            && filter.predicate.is_none() && filter.count.is_none()
+            && filter.zones.as_ref().is_some_and(|z|z.contains(&Zone::Stack))
+            && script.iter().any(|i|matches!(i,
+                Instruction::CopySpellOrAbility{objects:ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::Target{slot:s}),..}
+                | Instruction::ChangeTargets{objects:ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::Target{slot:s}),..}
+                if *s==slot.slot)){
+            out.extend(self.play.stack.iter().filter(|e|!matches!(e.kind,EntryKind::Spell(_))).map(|e|ChoiceTarget::Object(e.id)));
+            out.sort();
+            out.dedup();
+        }
+        out
+    }
+
     pub(super) fn stack_instruction(
         &mut self,
         choices: &mut ChoiceContext<'_>,
@@ -295,9 +323,17 @@ impl World {
             | Instruction::CastFrom { objects, .. } => objects,
             _ => return Err(failure("expected stack instruction".into())),
         };
-        let ids = interp::select_objects(self, ctx, objects)
-            .map_err(|e| failure(e.to_string()))?
-            .items;
+        let ids = if let ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::Target { slot }) =
+            objects
+            && let Some(Some(interp::Referent::Object(target))) = ctx.targets.get(*slot as usize)
+            && self.play.stack.iter().any(|entry| entry.id == *target)
+        {
+            vec![*target]
+        } else {
+            interp::select_objects(self, ctx, objects)
+                .map_err(|e| failure(e.to_string()))?
+                .items
+        };
         for id in ids {
             match i {
                 Instruction::CopySpellOrAbility { new_targets, .. } => {
