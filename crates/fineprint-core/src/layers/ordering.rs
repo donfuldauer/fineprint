@@ -112,6 +112,197 @@ fn item_of(step: &Step<'_>) -> OrderItem {
 /// A registered effect is considered on every object. Counters belong to one bearer.
 type BoardStep<'a> = (Keyed<'a>, Option<ObjectId>);
 
+/// REQ-LAYER-005: avoid cloning a board full of ability trees for each dependency
+/// probe. For the steps below the output, when applicable, is a fixed set union,
+/// list append/clear, or declared P/T delta. None can change P/T presence or
+/// control. Thus the only possible dependencies are applicability and existence.
+/// Keep the general relation for mixed operations, dependency loops and records.
+fn reversible(step: Step<'_>) -> bool {
+    match step {
+        Step::Counter(..) => true,
+        Step::Effect(_, e) => matches!(
+            e.modification,
+            LayerModification::AddTypes { .. }
+                | LayerModification::AddAbility(_)
+                | LayerModification::RemoveAllAbilities
+                | LayerModification::ModifyPt { .. }
+        ),
+    }
+}
+
+/// Snapshot only the generator's existence and controller. If the trial changes
+/// existence we already have a dependency, even if the affected set is empty.
+/// Otherwise no other object can affect this candidate's selector.
+struct Probe<'s> {
+    step: Step<'s>,
+    source: Option<(EffectId, ObjectId)>,
+    exists: bool,
+    controller: Option<fineprint_base::ids::PlayerId>,
+}
+
+impl<'s> Probe<'s> {
+    fn new(step: Step<'s>, env: &dyn LayerEnvironment, slots: &Slots<'_>) -> Self {
+        let source = generator(&step);
+        let view = source
+            .and_then(|(_, id)| slots.get(&id))
+            .map(|s| &s.scratch.state);
+        let exists = source.is_none_or(|(eid, id)| env.generating_ability_exists(eid, id, view));
+        Self {
+            step,
+            source,
+            exists,
+            controller: view.and_then(|v| v.controller),
+        }
+    }
+
+    fn applies(
+        &self,
+        env: &dyn LayerEnvironment,
+        id: ObjectId,
+        slot: &super::board::Slot<'_>,
+    ) -> bool {
+        let Step::Effect(eid, e) = self.step else {
+            return true;
+        };
+        if matches!(e.affected, Affected::SameAsLayer(_)) {
+            return slot.locks.linked_applies(eid);
+        }
+        self.exists
+            && super::pipeline::matches_affected(
+                e,
+                env,
+                id,
+                &slot.scratch.state,
+                self.controller.unwrap_or(e.controller),
+            )
+    }
+
+    fn depends_on(
+        &self,
+        other: &Self,
+        env: &dyn LayerEnvironment,
+        id: ObjectId,
+        slot: &mut super::board::Slot<'_>,
+    ) -> bool {
+        if !other.applies(env, id, slot) {
+            return false;
+        }
+        let before = self.applies(env, id, slot);
+        let saved = save(&mut slot.scratch, other.step);
+        apply_step(&mut slot.scratch, &other.step);
+        let changed = self.source.is_some_and(|(eid, source)| {
+            source == id
+                && self.exists != env.generating_ability_exists(eid, id, Some(&slot.scratch.state))
+        }) || before != self.applies(env, id, slot);
+        restore(&mut slot.scratch, saved);
+        changed
+    }
+}
+
+fn fast_candidate(
+    steps: &[BoardStep<'_>],
+    remaining: &[usize],
+    env: &dyn LayerEnvironment,
+    slots: &mut Slots<'_>,
+) -> Option<usize> {
+    if remaining.first().is_some_and(|&i| steps[i].1.is_some()) {
+        return Some(0);
+    }
+    if !remaining.iter().all(|&i| reversible(steps[i].0.1)) {
+        return None;
+    }
+    let probes: Vec<_> = remaining
+        .iter()
+        .map(|&idx| (Probe::new(steps[idx].0.1, env, slots), steps[idx].1))
+        .collect();
+    probes
+        .iter()
+        .enumerate()
+        .position(|(i, (dependent, bearer))| {
+            bearer.is_some()
+                || probes.iter().enumerate().all(|(j, (other, owner))| {
+                    if i == j || is_cda(&other.step) != is_cda(&dependent.step) {
+                        return true;
+                    }
+                    if let Some(id) = owner {
+                        return slots
+                            .get_mut(id)
+                            .is_none_or(|slot| !dependent.depends_on(other, env, *id, slot));
+                    }
+                    slots
+                        .iter_mut()
+                        .all(|(&id, slot)| !dependent.depends_on(other, env, id, slot))
+                })
+        })
+}
+
+/// Only the fields written by a reversible trial. Set unions borrow the
+/// modification's new elements so overlapping grants survive the rollback.
+enum Saved<'a> {
+    Types(Vec<&'a String>, Vec<&'a String>, Vec<&'a String>),
+    Abilities(usize),
+    Cleared(Vec<fineprint_dsl::card::AbilityAST>),
+    Pt(Option<(i64, i64)>),
+}
+
+fn save<'a>(s: &mut Scratch, step: Step<'a>) -> Saved<'a> {
+    let c = &mut s.state.characteristics;
+    match step {
+        Step::Effect(_, e) => match &e.modification {
+            LayerModification::AddTypes {
+                supertypes,
+                card_types,
+                subtypes,
+            } => Saved::Types(
+                supertypes
+                    .iter()
+                    .filter(|x| !c.supertypes.contains(*x))
+                    .collect(),
+                card_types
+                    .iter()
+                    .filter(|x| !c.card_types.contains(*x))
+                    .collect(),
+                subtypes
+                    .iter()
+                    .filter(|x| !c.subtypes.contains(*x))
+                    .collect(),
+            ),
+            LayerModification::RemoveAllAbilities => {
+                Saved::Cleared(std::mem::take(&mut c.abilities))
+            }
+            LayerModification::AddAbility(_) => Saved::Abilities(c.abilities.len()),
+            _ => Saved::Pt(s.pt),
+        },
+        Step::Counter(kind, _) if super::pipeline::keyword_counter_keyword(kind).is_some() => {
+            Saved::Abilities(c.abilities.len())
+        }
+        Step::Counter(..) => Saved::Pt(s.pt),
+    }
+}
+
+fn restore(s: &mut Scratch, saved: Saved<'_>) {
+    let c = &mut s.state.characteristics;
+    match saved {
+        Saved::Types(sup, card, sub) => {
+            for t in sup {
+                c.supertypes.remove(t);
+            }
+            for t in card {
+                c.card_types.remove(t);
+            }
+            for t in sub {
+                c.subtypes.remove(t);
+            }
+        }
+        Saved::Abilities(n) => c.abilities.truncate(n),
+        Saved::Cleared(items) => c.abilities = items,
+        Saved::Pt(pt) => {
+            s.pt = pt;
+            super::pipeline::write_layer_7_start(&mut s.state, pt);
+        }
+    }
+}
+
 /// Apply one step to the entire board at a time (CR 613.8a-c). All its candidates see the
 /// same source, even if the step itself modifies that source. Lock-in remains per object.
 pub(super) fn run_layer(
@@ -129,8 +320,10 @@ pub(super) fn run_layer(
     let mut delayed = vec![false; steps.len()];
     for mut remaining in [cdas, others] {
         while !remaining.is_empty() {
+            let fast = fast_candidate(&steps, &remaining, env, slots);
             let mut relation = Relation::new(&steps, &remaining, env, slots);
-            let candidate = (0..remaining.len()).find(|&i| relation.independent(i));
+            let candidate =
+                fast.or_else(|| (0..remaining.len()).find(|&i| relation.independent(i)));
             let (pick, from_loop) = match candidate {
                 Some(i) => (i, false),
                 None => (find_loop(&relation.matrix()), true),
@@ -455,7 +648,7 @@ pub(super) fn relation_probe(
     let remaining: Vec<usize> = (0..steps.len()).collect();
     let n = remaining.len();
     let reference = dependencies_reference(&steps, &remaining, env, id, scratch, locks);
-    let slots = BTreeMap::from([(
+    let mut slots = BTreeMap::from([(
         id,
         super::board::Slot {
             on_battlefield: true,
@@ -481,6 +674,13 @@ pub(super) fn relation_probe(
         (0..n).find(|&i| fresh.independent(i))
     };
     let reference_candidate = (0..n).find(|&i| !reference[i].iter().any(|&d| d));
+    if remaining.iter().all(|&i| reversible(steps[i].0.1)) {
+        assert_eq!(
+            fast_candidate(&steps, &remaining, env, &mut slots),
+            reference_candidate
+        );
+        assert_eq!(&slots[&id].scratch, scratch);
+    }
     RelationProbe {
         reference,
         forward,
