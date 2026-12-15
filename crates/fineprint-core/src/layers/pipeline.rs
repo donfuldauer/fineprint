@@ -502,12 +502,14 @@ pub fn evaluate(
 ///
 /// Multiple effects in the same layer can instead depend on changes to *any*
 /// object. Copy and face-down steps can introduce a nonliteral P/T, which
-/// needs the full view. Use the original universe for all these cases.
+/// needs the full view. Use the original universe unless the live adapter
+/// can bound all competing steps for every possible trial state.
 fn read_universe(
     effects: &ContinuousEffects,
     env: &dyn LayerEnvironment,
     requested: &[ObjectId],
     extra: Option<ObjectId>,
+    live: Option<&super::statics::Board<'_>>,
 ) -> super::board::Universe {
     let full = || {
         let mut ids = env.objects();
@@ -519,13 +521,20 @@ fn read_universe(
             .collect()
     };
     let mut layers = Vec::new();
+    let mut competing = false;
     let mut needed: std::collections::BTreeSet<_> = requested.iter().copied().collect();
     for (_, effect) in effects.iter() {
-        if matches!(effect.layer, Layer::L1a | Layer::L1b) || layers.contains(&effect.layer) {
+        if matches!(effect.layer, Layer::L1a | Layer::L1b) {
             return full();
         }
+        competing |= layers.contains(&effect.layer);
         layers.push(effect.layer);
         needed.extend(effect.source);
+    }
+    if competing
+        && !live.is_some_and(|board| super::statics::include_candidates(board, &mut needed))
+    {
+        return full();
     }
     let counters = layers.contains(&Layer::L6) || layers.contains(&Layer::L7c);
     let mut ids = env.objects();
@@ -551,6 +560,19 @@ fn read_universe(
     out
 }
 
+/// Only for an adapter implementing `statics::matches`. The source board is
+/// immutable for the entire pass. Use `extra` solely for a single-object read.
+pub(crate) fn evaluate_live(
+    board: &super::statics::Board<'_>,
+    requested: &[ObjectId],
+    extra: Option<ObjectId>,
+) -> super::board::BoardResult {
+    let env = crate::state::GameEnvironment::new(board.game, board.world);
+    let effects = board.game.effects();
+    let universe = read_universe(effects, &env, requested, extra, Some(board));
+    run_board(effects, &env, universe, Layer::ALL)
+}
+
 /// One immutable snapshot for a scan. Unlisted IDs need an individual query:
 /// adding two unlisted objects at once could change either one's universe.
 pub(crate) fn evaluate_listed(
@@ -558,7 +580,7 @@ pub(crate) fn evaluate_listed(
     env: &dyn LayerEnvironment,
     requested: &[ObjectId],
 ) -> BTreeMap<ObjectId, Evaluated> {
-    let universe = read_universe(effects, env, requested, None);
+    let universe = read_universe(effects, env, requested, None, None);
     run_board(effects, env, universe, Layer::ALL)
         .into_iter()
         .map(|(id, (value, _))| (id, value))
@@ -598,7 +620,7 @@ pub fn evaluate_with_order(
             universe_for(env, id)?
         }
     } else {
-        read_universe(effects, env, &[id], Some(id))
+        read_universe(effects, env, &[id], Some(id), None)
     };
     let mut board = run_board(effects, env, universe, Layer::ALL);
     let (evaluated, steps) = board.remove(&id).ok_or(LayerError::UnknownObject(id))?;

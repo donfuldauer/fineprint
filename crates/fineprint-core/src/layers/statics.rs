@@ -91,6 +91,53 @@ fn selector(
     resolve_selector_words(sel, text).map_err(|e| unsupported(format!("STATIC selector: {e}")))
 }
 
+/// A conservative candidate set for the live adapter's `matches` below.
+/// These bounds depend only on immutable zone and attachment relationships.
+/// In particular, don't pre-test a filter against *current* characteristics:
+/// another step in the layer can change which objects match it.
+pub(super) fn include_candidates(board: &Board<'_>, needed: &mut BTreeSet<ObjectId>) -> bool {
+    use crate::permanent::AttachTarget;
+    for (_, effect) in board.game.effects().iter() {
+        match &effect.affected {
+            Affected::Objects(ids) => needed.extend(ids),
+            Affected::SameAsLayer(_) => return false,
+            Affected::Selector(ObjectSelectorAST::Ref(ReferenceAST::SelfRef)) => {
+                let Some(source) = effect.source else {
+                    return false;
+                };
+                needed.insert(source);
+            }
+            Affected::Selector(ObjectSelectorAST::Ref(
+                ReferenceAST::Equipped | ReferenceAST::Enchanted,
+            )) => {
+                let Some(source) = effect.source else {
+                    return false;
+                };
+                if let Some(AttachTarget::Permanent(target)) = board.permanents.attached_to(source)
+                {
+                    needed.insert(target);
+                }
+            }
+            Affected::Selector(ObjectSelectorAST::Filter(filter)) => {
+                match filter.zones.as_deref() {
+                    None | Some([Zone::Battlefield]) => needed.extend(board.permanents.ids()),
+                    Some([Zone::Graveyard]) => {
+                        needed.extend(board.zones.all_object_ids().into_iter().filter(|&id| {
+                            board
+                                .zones
+                                .object(id)
+                                .is_some_and(|record| record.zone.kind() == ZoneKind::Graveyard)
+                        }))
+                    }
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
 pub(crate) fn matches(
     board: &Board<'_>,
     selector: &ObjectSelectorAST,

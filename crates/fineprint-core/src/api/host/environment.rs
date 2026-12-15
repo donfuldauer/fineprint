@@ -99,7 +99,7 @@ impl InterpEnv for World {
             && self.limited_influence(ctx.controller).is_some()
         {
             ids.retain(|&id| {
-                self.interp_env().object(id).is_some_and(|o| {
+                InterpEnv::object(self, id).is_some_and(|o| {
                     self.influence(ctx.controller, o.controller.unwrap_or(o.owner))
                 })
             });
@@ -107,7 +107,8 @@ impl InterpEnv for World {
         ids
     }
     fn object(&self, id: ObjectId) -> Option<ObjectView> {
-        self.interp_env().object(id)
+        self.interp_env()
+            .object_with(id, |board| board.live_value(id))
     }
     fn lki(&self, id: ObjectId) -> Option<ObjectView> {
         self.interp_env().lki(id)

@@ -102,42 +102,18 @@ fn complete(mut v: ObjectView) -> ObjectView {
     v
 }
 
-impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
-    fn opponents(&self, first: PlayerId, second: PlayerId) -> bool {
-        !crate::format::thg::allied(self.game, first, second)
-    }
-    fn players(&self) -> Vec<PlayerId> {
-        self.game.turn_order().to_vec()
-    }
-    fn active_player(&self) -> Option<PlayerId> {
-        self.game.turn().active_player()
-    }
-    fn turn_number(&self) -> u64 {
-        self.game.turn().turn_number()
-    }
-    fn objects_in(&self, z: Zone) -> Vec<ObjectId> {
-        self.zones
-            .all_object_ids()
-            .into_iter()
-            .filter(|id| {
-                self.zones
-                    .object(*id)
-                    .is_some_and(|o| zone(o.zone.kind()) == z)
-                    && !self
-                        .permanents
-                        .get(*id)
-                        .is_some_and(|p| p.status().phased_out)
-            })
-            .collect()
-    }
-    fn object(&self, id: ObjectId) -> Option<ObjectView> {
+impl<W: ObjectWorld> StateInterpEnv<'_, W> {
+    pub(crate) fn object_with(
+        &self,
+        id: ObjectId,
+        read: impl FnOnce(&W) -> Option<crate::layers::Evaluated>,
+    ) -> Option<ObjectView> {
         let record = self.zones.object(id)?;
         let perm = self.permanents.get(id);
         if perm.is_some_and(|p| p.status().phased_out) {
             return None;
         }
-        let env = GameEnvironment::new(self.game, &self.world);
-        let ev = crate::layers::evaluate(self.game.effects(), &env, id).ok()?;
+        let ev = read(&self.world)?;
         let mv = ev.mana_value(mana_context(record.zone.kind(), self.memory(id)));
         let mut v = ObjectView::new(
             id,
@@ -170,6 +146,42 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
         v.was_cast = self.memory(id).and_then(Memory::spell_history).is_some();
         v.counters = self.events.markers().counters(id);
         Some(complete(v))
+    }
+}
+
+impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
+    fn opponents(&self, first: PlayerId, second: PlayerId) -> bool {
+        !crate::format::thg::allied(self.game, first, second)
+    }
+    fn players(&self) -> Vec<PlayerId> {
+        self.game.turn_order().to_vec()
+    }
+    fn active_player(&self) -> Option<PlayerId> {
+        self.game.turn().active_player()
+    }
+    fn turn_number(&self) -> u64 {
+        self.game.turn().turn_number()
+    }
+    fn objects_in(&self, z: Zone) -> Vec<ObjectId> {
+        self.zones
+            .all_object_ids()
+            .into_iter()
+            .filter(|id| {
+                self.zones
+                    .object(*id)
+                    .is_some_and(|o| zone(o.zone.kind()) == z)
+                    && !self
+                        .permanents
+                        .get(*id)
+                        .is_some_and(|p| p.status().phased_out)
+            })
+            .collect()
+    }
+    fn object(&self, id: ObjectId) -> Option<ObjectView> {
+        self.object_with(id, |world| {
+            let env = GameEnvironment::new(self.game, world);
+            crate::layers::evaluate(self.game.effects(), &env, id).ok()
+        })
     }
     fn lki(&self, id: ObjectId) -> Option<ObjectView> {
         let r = self.lki.get(id)?;

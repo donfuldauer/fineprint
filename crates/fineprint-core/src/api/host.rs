@@ -287,6 +287,17 @@ impl ObjectWorld for Board<'_> {
 }
 
 impl Board<'_> {
+    fn live_value(&self, id: ObjectId) -> Option<crate::layers::Evaluated> {
+        let effects = self.game.effects();
+        if effects.is_empty() {
+            return crate::layers::evaluate(effects, &GameEnvironment::new(self.game, self), id)
+                .ok();
+        }
+        crate::layers::evaluate_live(&self.static_inputs(), &[id], Some(id))
+            .remove(&id)
+            .map(|(v, _)| v)
+    }
+
     fn static_inputs(&self) -> crate::layers::statics::Board<'_> {
         crate::layers::statics::Board {
             world: self,

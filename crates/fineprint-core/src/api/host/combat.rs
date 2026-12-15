@@ -30,11 +30,10 @@ use crate::interp::{EvalContext, resolve_players, select_objects};
 use crate::keywords::{KeywordFacts, KeywordRegistry};
 use crate::layers::{
     EffectOrigin, Evaluated, PlayerAffected, PostLayerEnvironment, RuleEffect, RuleEntry, RuleSet,
-    build_rule_set, evaluate, evaluate_listed, literal_of,
+    build_rule_set, literal_of,
 };
 use crate::permanent::{AttackState as Attacking, AttackTarget};
 use crate::sba::SbaEnvironment;
-use crate::state::GameEnvironment;
 use crate::triggers::{EventField, TriggerEvent};
 use crate::txn::Transactions;
 
@@ -105,13 +104,25 @@ impl World {
         if self.permanents.get(id)?.status().phased_out {
             return None;
         }
+        Board::of(self).live_value(id)
+    }
+
+    /// Share a layer pass within one immutable inspection. Missing and unlisted
+    /// permanents are left for callers' individual lookups.
+    pub(super) fn evaluated_permanents(
+        &self,
+        ids: &[ObjectId],
+    ) -> std::collections::BTreeMap<ObjectId, Evaluated> {
         let board = Board::of(self);
-        evaluate(
-            self.game.effects(),
-            &GameEnvironment::new(&self.game, &board),
-            id,
-        )
-        .ok()
+        let mut values = crate::layers::evaluate_live(&board.static_inputs(), ids, None);
+        ids.iter()
+            .filter_map(|&id| {
+                if self.permanents.get(id)?.status().phased_out {
+                    return None;
+                }
+                values.remove(&id).map(|(v, _)| (id, v))
+            })
+            .collect()
     }
 
     fn combat_creatures(
@@ -138,11 +149,10 @@ impl World {
         }
         let mut registry = None;
         let board = Board::of(self);
-        let env = GameEnvironment::new(&self.game, &board);
         let layers = self.game.effects();
         // Share the immutable scan, retaining per-object fallback for unlisted IDs.
         let ids = self.permanents.ids();
-        let mut evaluated = (!layers.is_empty()).then(|| evaluate_listed(layers, &env, &ids));
+        let mut evaluated = (!layers.is_empty()).then(|| self.evaluated_permanents(&ids));
         for id in ids {
             if self
                 .permanents
@@ -154,7 +164,7 @@ impl World {
             let Some(card) = evaluated
                 .as_mut()
                 .and_then(|m| m.remove(&id))
-                .or_else(|| evaluate(layers, &env, id).ok())
+                .or_else(|| board.live_value(id))
             else {
                 continue;
             };
@@ -1406,6 +1416,125 @@ mod tests {
                 .extend(ks.iter().map(|s| keyword_counter_ability(s)));
         }
         (w, a, b)
+    }
+
+    /// REQ-LAYER-001, REQ-LAYER-002, REQ-LAYER-005: compare competing
+    /// live applications with the opaque adapter's whole-universe order.
+    #[test]
+    fn req_layer_005_competing_live_selectors_match_full_order() {
+        use crate::layers::{
+            Affected, ContinuousEffect, LayerModification, evaluate_live, evaluate_with_order,
+        };
+        use crate::permanent::AttachTarget;
+        use crate::state::{GameEnvironment, GeneratingAbility};
+        use fineprint_dsl::ability::Layer;
+        use fineprint_dsl::expr::{ReferenceAST, SelectorFilter};
+        let (mut w, a, b) = board(&[], &[]);
+        let add = |w: &mut World, kind| {
+            let card = w.game.issue_card_id().unwrap();
+            Arc::make_mut(&mut w.defs).insert(card, defs().remove(0));
+            let id = w
+                .zones
+                .create_object(&mut w.ids, card, P1, MoveRequest::new(kind))
+                .unwrap();
+            if kind == ZoneKind::Battlefield {
+                w.permanents.enter(id, P1, 1).unwrap();
+            }
+            id
+        };
+        let source = add(&mut w, ZoneKind::Battlefield);
+        let other = add(&mut w, ZoneKind::Battlefield);
+        let grave = add(&mut w, ZoneKind::Graveyard);
+        let hidden = add(&mut w, ZoneKind::Hand);
+        let grant = keyword_counter_ability("flying");
+        for id in [source, other] {
+            let card = w.zones.object(id).unwrap().card;
+            Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0]
+                .abilities
+                .push(grant.clone());
+            w.permanents.attach(id, AttachTarget::Permanent(a)).unwrap();
+        }
+        let register = |w: &mut World, id, affected| {
+            let timestamp = w.game.stamp_resolved_effect().unwrap();
+            w.game
+                .register_effect(
+                    ContinuousEffect {
+                        source: Some(id),
+                        controller: P1,
+                        origin: EffectOrigin::Static { granted_at: None },
+                        timestamp,
+                        layer: Layer::L7c,
+                        is_cda: false,
+                        affected,
+                        modification: LayerModification::ModifyPt {
+                            power: 1,
+                            toughness: 2,
+                        },
+                    },
+                    Some(GeneratingAbility {
+                        source: id,
+                        ability: grant.clone(),
+                    }),
+                )
+                .unwrap()
+        };
+        let check = |w: &World, ids: &[ObjectId]| {
+            let adapter = Board::of(w);
+            let full = GameEnvironment::new(&w.game, &adapter);
+            let scoped = evaluate_live(&adapter.static_inputs(), ids, None);
+            assert!(!scoped.contains_key(&hidden));
+            for &id in ids {
+                let (value, order) = evaluate_with_order(w.game.effects(), &full, id).unwrap();
+                assert_eq!(scoped[&id].0, value);
+                assert_eq!(scoped[&id].1, order.steps);
+                assert_eq!(adapter.live_value(id).unwrap(), value);
+            }
+            scoped
+        };
+        for (id, r) in [
+            (source, ReferenceAST::Enchanted),
+            (other, ReferenceAST::Equipped),
+        ] {
+            register(&mut w, id, Affected::Selector(ObjectSelectorAST::Ref(r)));
+        }
+        assert_eq!(check(&w, &[a]).len(), 3);
+        w.permanents
+            .attach(other, AttachTarget::Permanent(b))
+            .unwrap();
+        assert!(check(&w, &[a]).contains_key(&b));
+        register(&mut w, source, Affected::Objects(BTreeSet::from([b])));
+        w.permanents.detach(other).unwrap();
+        check(&w, &[a, b]);
+        for zone in [Zone::Battlefield, Zone::Graveyard] {
+            register(
+                &mut w,
+                source,
+                Affected::Selector(ObjectSelectorAST::Filter(SelectorFilter {
+                    zones: Some(vec![zone]),
+                    count: None,
+                    ordering: None,
+                    predicate: None,
+                })),
+            );
+        }
+        assert!(check(&w, &[a]).contains_key(&grave));
+        let timestamp = w.game.stamp_resolved_effect().unwrap();
+        w.game
+            .register_effect(
+                ContinuousEffect {
+                    source: None,
+                    controller: P2,
+                    origin: EffectOrigin::Resolved,
+                    timestamp,
+                    layer: Layer::L6,
+                    is_cda: false,
+                    affected: Affected::Objects(BTreeSet::from([source])),
+                    modification: LayerModification::RemoveAllAbilities,
+                },
+                None,
+            )
+            .unwrap();
+        check(&w, &[a, b, grave]);
     }
 
     fn run(w: &mut World, c: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {

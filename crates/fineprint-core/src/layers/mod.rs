@@ -220,12 +220,12 @@ pub use facedown::{
 };
 pub use lockin::{ForAsLongAsWindow, resolve_affected_set};
 pub use ordering::{OrderItem, OrderRecord, OrderStep, Selection};
-pub(crate) use pipeline::evaluate_listed;
 pub use pipeline::{
     Evaluated, KEYWORD_COUNTER_KINDS, LayerEnvironment, MatchContext, ObjectBase, evaluate,
     evaluate_all, evaluate_with_order, keyword_counter_ability, keyword_counter_keyword,
     keyword_id, literal, literal_of, pt_counter_delta,
 };
+pub(crate) use pipeline::{evaluate_listed, evaluate_live};
 pub use post::{
     AppliedPlayerEffect, CostStages, DEFAULT_LAND_PLAYS, DEFAULT_MAX_HAND_SIZE, PlayerAffected,
     PlayerPassEffect, PlayerProperties, PostLayerEffects, PostLayerEnvironment, RuleEffect,
