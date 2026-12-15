@@ -1094,3 +1094,5 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | Contract | #372 | work-verifier | Codex | 2 | findings addressed | Corrected the generated token subtype and structured subtype comparison. Added import regression coverage. Final verification recorded on PR | 9e60ba4, 2250190 |
 | Contract | #374 round 1 | work-classifier | Codex | 2 | routed | Import reference handling and versioned data probes | c5a9ca9 |
 | Contract | #374 round 1 | task-executor | Codex | 2 | implemented | Preserved names during subtype normalization and checked the resulting self-reference tokens and typed triggers. Checked upstream headings and the state version probe independently | 8e59df0, 0cca3e5, f036b21 |
+| Contract | #374 round 2 | work-classifier | Codex | 1 | routed | Scenario alignment check and negative samples | 86fdad4 |
+| Contract | #374 round 2 | task-executor | Codex | 1 | pass | Updated 47 definition hashes and three malformed derivatives in 44 negative fixtures. Both alignment tests passed. Other bytes preserved | 54c3f1d |
