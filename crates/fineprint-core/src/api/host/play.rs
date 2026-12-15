@@ -158,6 +158,21 @@ impl Play {
             out.extend_from_slice(b"sneak-target");
             self.sneak.encode_canonical(out);
         }
+        if self.grave_count != 0
+            || !self.prowl.is_empty()
+            || !self.freerunning.is_empty()
+            || !self.discarded.is_empty()
+            || !self.upkeep_control.is_empty()
+            || !self.suspend_haste.is_empty()
+        {
+            out.extend_from_slice(b"keyword-history");
+            self.grave_count.encode_canonical(out);
+            self.prowl.encode_canonical(out);
+            self.freerunning.encode_canonical(out);
+            self.discarded.encode_canonical(out);
+            self.upkeep_control.encode_canonical(out);
+            self.suspend_haste.encode_canonical(out);
+        }
         if !self.companion_options.is_empty() {
             out.extend_from_slice(b"companion-options");
             self.companion_options.encode_canonical(out);

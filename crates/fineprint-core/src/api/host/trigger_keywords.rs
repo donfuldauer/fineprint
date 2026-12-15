@@ -754,6 +754,21 @@ mod tests {
         assert_eq!(w.play.grave_count, 0);
     }
     #[test]
+    fn req_dsl_014_commander_enables_freerunning_without_assassin() {
+        let (mut w, id) = world(0, 0);
+        let card = w.zones.object(id).unwrap().card;
+        let face = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+        face.card_types = vec!["Artifact".into(), "Creature".into()];
+        face.subtypes = vec!["Equipment".into(), "Warrior".into()];
+        w.play.command.leaders.insert(card, P2);
+        damage(&mut w, id, DamageTarget::Player(P2), true);
+        assert!(w.play.freerunning.contains(&P1));
+        assert!(!w.play.freerunning.contains(&P2));
+        assert!(w.play.prowl[&P1].contains("Warrior"));
+        assert!(!w.play.prowl[&P1].contains("Equipment"));
+    }
+
+    #[test]
     fn req_dsl_014_mayhem_bound_to_discarded_incarnation() {
         let (mut w, _) = world(0, 1);
         let card = w.zones.contents(ZoneId::Hand(P1))[0];

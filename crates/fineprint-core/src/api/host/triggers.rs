@@ -533,15 +533,16 @@ impl World {
                     && let Some(c) = before.combat_object(id)
                 {
                     if c.characteristics.card_types.contains("Creature")
-                        && c.characteristics.subtypes.contains("Assassin")
+                        && (c.characteristics.subtypes.contains("Assassin")
+                            || before.is_commander(id))
                     {
                         self.play.freerunning.insert(p);
                     }
-                    self.play
-                        .prowl
-                        .entry(p)
-                        .or_default()
-                        .extend(c.characteristics.subtypes);
+                    for kind in c.characteristics.subtypes {
+                        if self.vocabulary.is_subtype_of("Creature", &kind) {
+                            self.play.prowl.entry(p).or_default().insert(kind);
+                        }
+                    }
                 }
                 // CR 712.6e. Only the chosen play and its resolving
                 // permanent inherit the back face. Every later move resets it.
