@@ -1529,3 +1529,120 @@ SRS §8.2 citation correction for the next edit. CR 400.7j concerns finding
 an object moved to a public zone. Tapping does not move a creature.
 Use CR 702.122b–e and 702.171c for contributors per activation, CR 608.2h
 for current or last known information and CR 608.2i for historical queries.
+
+## CR-074 — SessionWire shortcut cancellations at a departure (#219, #335, #125)
+Requested by: #219   Kind: additive   Status: open
+
+Change: extend CR-031 and CR-056 with an optional unsigned
+`cancelledByDeparture` on each private match-session v1 `shortcuts` entry.
+Write the zero-based index in `departures` only when that nonterminal
+departure cancelled this proposal before its first response. Replay the
+proposal immediately before that departure at the same answer and edit
+boundary. Reject inconsistent indices, order or answer boundaries. When
+absent, retain the previous order after departures and edits at that answer
+boundary. A proposal that already received a response has its order fixed
+by the answer history and needs no field.
+
+Why: REQ-API-002 and REQ-LOOP-001 require the same pending decision,
+request id and state version on restore. The answer count alone cannot
+order proposal, cancellation and renewed proposal without an intervening
+answer.
+
+Consumers affected: private session save and restore. Other saves retain
+their bytes. Older strict readers reject the new field. Older ambiguous
+saves lack the information needed to infer cancellation and retain legacy
+interpretation. No public API, replay log or state hash format changes.
+
+## CR-075 — Trusted playable-state replay checkpoints (#219)
+Requested by: #219   Kind: additive   Status: open
+
+Change: retain the CR-021 component hash on both projections and in
+`stateHashes`, including the existing final hash reported by bindings.
+Never project the trusted match fingerprint into player or spectator
+views. Add a trusted-only `IRulesEngine::replay_checkpoint(session)`
+returning `Result<Option<String>, ApiError>` (default `Ok(None)` for
+engines without this facility), implemented by RulesEngine and forwarded
+by ReplayRecorder. Add `ReplayLog::match_hashes_v1: Vec<String>` encoded as
+`matchHashesV1`. Empty means legacy absent and is omitted. Otherwise
+require a digest at creation and after every accepted replay action, each
+`0x` and 64 lowercase hex digits. Check both streams for every applied
+checkpoint, rejecting a mismatch or an unavailable requested digest.
+No trusted digest is interpreted as a client hash. Logs and databases
+remain untrusted inputs. Legacy logs without this extension retain their
+existing checks and cannot establish the stronger guarantee.
+
+V1 uses SHA-256 over the fixed bytes `fineprint-match-v1` followed by
+canonical encodings of the world's transactional digest (game, zones,
+permanent records, events, and play including mana pools, stack entries
+and active grants), memory table, last known information and the
+ordered card-id to definition-hash mapping. Session handles, viewer,
+transport counters, caches and journal data are excluded.
+Extend the transactional play encoding after stack records only for
+nonempty grants with literal bytes `play-grants`, canonical u64 count,
+then for each grant in insertion order the canonical object, who,
+also_as, source, granted_by and expiry. Expiry uses u8 tags 0 cleanup,
+1 end of combat, 2 beginning of step (step string, player), 3 beginning
+of next turn (player, after_turn), 4 predicate (canonical DSL JSON bytes
+as a byte vector), 5 source leaves (object), 6 control ends (player,
+object), 7 never. Inside combat records immediately after defender, encode single_defender only when present as literal bytes `SINGLE-DEFENDER` and canonical PlayerId. Grant-free transactional bytes without single_defender remain unchanged.
+
+Why: REQ-NFR-006, REQ-CORE-006 and REQ-API-005 require deterministic
+playback to detect divergences outside GameState, including a changed
+mana pool or zone order, without introducing a hidden-information oracle
+in client messages.
+Consumers affected: the Rust replay codec and constructors, recording
+engines and trusted replay verification. Previously produced files remain
+readable. Older strict readers need updating for the additional field.
+
+## CR-076 — Strict replay pins, transactions and sandbox transitions (#219)
+Requested by: #219   Kind: additive   Status: open
+
+Change: extend v1 replay recording and verification for REQ-API-005 and
+REQ-API-003. Pin all submitted deck definitions, including sideboards and
+command zones, all definitions instantiated through the recorded prefix,
+and the entire name catalog in Conspiracy where it determines decisions.
+Extra supplied definitions remain legal when unused. Reject a missing
+required pin even when state hashes agree. Check the complete pin set
+needed by each loaded prefix, without requiring a later object to have
+already been instantiated. Previously incomplete logs must be regenerated.
+
+Record optional top-level unsigned `sandboxLatchAt` (`sandbox_latch_at:
+Option<usize>` in Rust), omitted when absent. Record the accepted action
+count at which a rejected sandbox command first marked the match sandboxed.
+This metadata adds neither an action nor a checkpoint. Restore the latch
+at that boundary including on prefix loads ending there. Reject conflicting
+markers, out-of-range indices and full replay sandbox status mismatches.
+Existing logs with reproducible status and no marker retain their meaning.
+Older strict readers reject the extra field when present.
+
+Replay loading through both entry points commits registrations and the
+new session only on success. The free loader delegates to the engine's
+object-safe load method. Custom engines must implement transactional load
+to support replay, otherwise fail closed. A replay recorder delegates
+this operation and propagates inner export errors.
+
+Why: rejected loads must not pollute the registry or leak sessions. A
+matching component hash alone does not verify all required definitions,
+a pending name choice or a sandbox flag.
+
+Consumers affected: Rust engine and recorder, v1 replay constructors and
+codec, bindings that consume replay errors. No new action variant.
+
+## CR-079 — Public face-down departure disclosures (#219, #125)
+Requested by: #219   Kind: additive   Status: open
+
+Change: extend CR-022 and CR-029 with a trusted
+`OmniscientEvent::FaceDownRevealed { object: ObjectId, card_def_id: String }`
+and projected `EngineDomainEvent::FaceDownRevealed { object_id: String,
+card_def_id: String }` tagged `FaceDownRevealedEvent` with `objectId` and
+`cardDefId`. Snapshot only compulsory public face-down battlefield and
+stack reveals at player departure or game end. All viewers including
+spectators see this last public object ID and definition even after the
+object has left the game. Never carry an internal physical card ID.
+
+Why: REQ-CORE-004 and REQ-NET-004 require revealing the departing
+player's face-down permanents and spells. Existing CardRevealedEvent
+redacts vanished objects and cannot carry a definition.
+
+Consumers affected: exhaustive event matches and strict wire decoders.
+Existing event variants, save and replay encodings are unchanged.
