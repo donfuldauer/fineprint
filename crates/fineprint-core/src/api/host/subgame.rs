@@ -22,14 +22,30 @@ impl World {
             let mut child =
                 crate::api::engine::child_world(self, seed).map_err(|e| failure(e.to_string()))?;
             child.play.inline_subgames = true;
-            let saved = c.plan.take();
-            while child.game_over.is_none() {
-                advance(&mut child, c)?;
-                if child.play.loop_paused {
-                    return Err(unsupported("subgame loop"));
+            // CR 730.1a. Keep only the shared prompt stream. Even an
+            // unanswered child mulligan must unwind through the parent plan.
+            let plan = c.plan.take();
+            let loops = c.loops.take();
+            let halted = std::mem::take(&mut c.loop_halted);
+            let passes = std::mem::take(&mut c.shortcut_passes);
+            let unless = std::mem::take(&mut c.paying_unless);
+            let departures = std::mem::take(&mut c.departures);
+            let result = (|| {
+                while child.game_over.is_none() {
+                    advance(&mut child, c)?;
+                    if child.play.loop_paused {
+                        return Err(unsupported("subgame loop"));
+                    }
                 }
-            }
-            c.plan = saved;
+                Ok(())
+            })();
+            c.plan = plan;
+            c.loops = loops;
+            c.loop_halted = halted;
+            c.shortcut_passes = passes;
+            c.paying_unless = unless;
+            c.departures = departures;
+            result?;
             self.play.returned_children += 1;
         }
         if self.play.returned_children == 0 {
