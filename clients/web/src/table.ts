@@ -19,6 +19,7 @@ import { board } from "./board";
 import { clearCardPreview } from "./card";
 import { Combat } from "./combat";
 import { connectStack } from "./stack";
+import { connectBlocks } from "./block-links";
 import { connectBoard } from "./interactions";
 import "./interactions.css";
 import { decision } from "./choices";
@@ -126,6 +127,18 @@ export function play(game: Game) {
   let proposal: { name?: string; chooser: Integer; autoTap: boolean } | undefined;
   let disconnect: (() => void) | undefined;
   let unlinkStack: (() => void) | undefined;
+  let unlinkBlocks: (() => void) | undefined;
+  function attachLinks(mat: HTMLElement) {
+    unlinkStack = connectStack(mat);
+    unlinkBlocks = connectBlocks(mat);
+  }
+  function detachLinks() {
+    combat.disconnect();
+    unlinkBlocks?.();
+    unlinkBlocks = undefined;
+    unlinkStack?.();
+    unlinkStack = undefined;
+  }
   const combat = new Combat(pack, humans);
   let observed = -1;
   let stackKey = "";
@@ -158,8 +171,7 @@ export function play(game: Game) {
     game.restart();
   }
   function clearView() {
-    unlinkStack?.();
-    unlinkStack = undefined;
+    detachLinks();
     disconnect?.();
     disconnect = undefined;
     clearCardPreview();
@@ -234,7 +246,7 @@ export function play(game: Game) {
     const rail = el("aside", "rail");
     const entries = demoStack(match.engine, match.session, viewer ?? "SPECTATOR");
     const mat = board(view, pack, humans, format, entries);
-    const readout = combat.decorate(mat, view);
+    let declaration: HTMLFormElement | undefined;
     if (over) rail.append(finish(over, view.stateHash));
     else if (flow) rail.append(flow);
     else if (q && bot) {
@@ -290,10 +302,15 @@ export function play(game: Game) {
         form.append(cancel);
       }
       disconnect = connectBoard(mat, form, cancel);
+      if (q.choiceType === "DECLARE_BLOCKERS") declaration = form;
       if (hold) rail.append(hold);
       rail.append(form, preferences(q));
     }
-    rail.append(error, readout);
+    const readout = combat.decorate(mat, view);
+    const actions = declaration?.querySelector(".actions");
+    if (actions) actions.before(readout);
+    rail.append(error);
+    if (!actions) rail.append(readout);
     if (activity) rail.append(el("div", "activity",
       el("h3", "", "Latest event"), el("span", "", activity)));
 
@@ -363,7 +380,7 @@ export function play(game: Game) {
     }
     app.dataset.viewer = view.viewerId ?? "SPECTATOR";
     app.append(mat, rail);
-    unlinkStack = connectStack(mat);
+    attachLinks(mat);
   }
   let timer = 0;
 
@@ -385,10 +402,10 @@ export function play(game: Game) {
         clearCardPreview();
         const view = engine.getPlayerView(session, you);
         const mat = board(view, pack, humans, format, demoStack(engine, session, you));
-        unlinkStack?.();
+        detachLinks();
         app.querySelector(".mat")?.replaceWith(mat);
         app.querySelector(".combat-readout")?.replaceWith(combat.decorate(mat, view));
-        unlinkStack = connectStack(mat);
+        attachLinks(mat);
       } else schedule();
     });
     const panel = el("section", "flow-status",

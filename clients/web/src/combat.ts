@@ -107,49 +107,119 @@ export class Combat {
     return block ? "blocks" : attack ? "attack" : undefined;
   }
 
-  // The same number on both sides identifies a fight even without color.
+  private changes?: AbortController;
+
+  disconnect() {
+    this.changes?.abort();
+    this.changes = undefined;
+  }
+
+  // Only committed assignments come from the viewer. Drafts live exclusively
+  // on this decision's board and never enter observe() or the combat report.
   decorate(mat: HTMLElement, view: View) {
-    const tiles = new Map(Array.from(
-      mat.querySelectorAll<HTMLElement>(".battlefield .card[data-object]"),
-      (tile) => [tile.dataset.object!, tile],
-    ));
-    const lanes = attacks(view);
+    this.disconnect();
     const report = el("div", "combat-readout");
+    const lanes = attacks(view);
     if (lanes.length) {
-      const summary = el("section", "combat-summary", el("h3", "", "Combat"));
-      lanes.forEach(({ card, target, blockers }, index) => {
-        const lane = String(index + 1);
+      const tiles = new Map(Array.from(
+        mat.querySelectorAll<HTMLElement>(".battlefield .card[data-object]"),
+        (tile) => [tile.dataset.object!, tile],
+      ));
+      const heading = el("h3");
+      const counts = el("span", "combat-totals");
+      counts.setAttribute("aria-live", "polite");
+      const list = el("div", "combat-pairs");
+      const summary = el("section", "combat-summary", heading, counts, list);
+      const rows = lanes.map(({ card, target, blockers }, i) => {
+        const lane = i + 1;
         const attacker = tiles.get(card.objectId);
-        const row = el("div", "combat-pair",
-          el("strong", "", lane + " · " + this.label(card) + " → " + this.defender(view, target)),
-        );
         if (attacker) {
           attacker.classList.add("attacking");
           attacker.classList.toggle("blocked", !!state(card)?.blocked || !!blockers.length);
           attacker.dataset.blockers = blockers.map((c) => c.objectId).join(" ");
-          attacker.append(el("span", "combat-badge", "Attack " + lane));
         }
-        const partners = [attacker];
         for (const blocker of blockers) {
-          row.append(el("span", "", seat(blocker.controllerId) + " blocks with " + this.label(blocker)));
           const tile = tiles.get(blocker.objectId);
           if (!tile) continue;
           tile.classList.add("blocking");
           tile.dataset.blocking = state(blocker)!.blocking.filter((id) => tiles.has(id)).join(" ");
-          tile.append(el("span", "combat-badge", "Block " + lane));
-          partners.push(tile);
         }
-        const group = [...partners, row].filter((t): t is HTMLElement => !!t);
-        for (const member of group) {
-          for (const event of ["pointerenter", "pointerleave", "focus", "blur"]) {
-            member.addEventListener(event, () => {
-              for (const node of group)
-                node.classList.toggle("combat-focus", event === "pointerenter" || event === "focus");
-            });
+        const assignment = el("span", "combat-assignment");
+        const row = el("div", "combat-pair",
+          el("span", "combat-number", String(lane)),
+          el("strong", "", seat(card.controllerId) + " · " + this.label(card) + " → " + this.defender(view, target)),
+          assignment,
+        );
+        row.dataset.attacker = card.objectId;
+        row.tabIndex = 0;
+        list.append(row);
+        return { lane, card, blockers, row, assignment };
+      });
+
+      function badge(tile: HTMLElement, text: string, draft: boolean) {
+        const bar = tile.querySelector<HTMLElement>(".combat-badge") ?? el("span", "combat-badge");
+        bar.textContent = text;
+        bar.classList.toggle("provisional", draft);
+        if (!bar.parentElement) tile.append(bar);
+      }
+
+      const refresh = () => {
+        const drafting = mat.dataset.blockDraft === "true";
+        summary.dataset.draft = String(drafting);
+        heading.textContent = drafting ? "Draft blocks" : "Combat";
+        const drafts = new Map<string, CardView[]>();
+        if (drafting) {
+          for (const card of view.zones.battlefield) {
+            const ids = tiles.get(card.objectId)?.dataset.draftBlocking;
+            if (!ids) continue;
+            for (const id of ids.split(" ")) {
+              if (!drafts.has(id)) drafts.set(id, []);
+              drafts.get(id)!.push(card);
+            }
           }
         }
-        summary.append(row);
-      });
+        let open = 0;
+        const assignments = new Map<string, number[]>();
+        for (const { lane, card, blockers, row, assignment } of rows) {
+          const id = card.objectId;
+          const pending = (drafts.get(id) ?? []).filter((c) => !blockers.includes(c));
+          const paired = [...blockers, ...pending];
+          const blocked = !!state(card)?.blocked || !!paired.length;
+          const draft = pending.length > 0;
+          if (!blocked) open++;
+          row.dataset.state = draft ? "draft" : blocked ? "blocked" : "unblocked";
+          const assigned = (cards: CardView[]) =>
+            cards.map((b) => this.label(b) + " · " + seat(b.controllerId)).join(", ");
+          assignment.textContent = paired.length ? [
+            blockers.length ? "Blocked by " + assigned(blockers) : "",
+            draft ? "Draft · " + assigned(pending) : "",
+          ].filter(Boolean).join(" / ") : blocked ? "Blocked · blocker left" : "Unblocked";
+          const tile = tiles.get(id);
+          if (tile) {
+            const status = draft ? "Draft" : blocked ? "Blocked" : "Open";
+            badge(tile, lane + " · " + status, draft);
+          }
+          for (const blocker of paired) {
+            if (!assignments.has(blocker.objectId)) assignments.set(blocker.objectId, []);
+            assignments.get(blocker.objectId)!.push(lane);
+          }
+        }
+        for (const [id, tile] of tiles) {
+          const numbers = assignments.get(id);
+          if (numbers) {
+            const draft = drafting && !!tile.dataset.draftBlocking;
+            badge(tile, (draft ? "Draft " : "Block ") + numbers.join(", "), draft);
+          } else if (!tile.classList.contains("attacking")) {
+            tile.querySelector(".combat-badge")?.remove();
+          }
+        }
+        const n = assignments.size;
+        counts.textContent = rows.length + (rows.length === 1 ? " attacker" : " attackers") +
+          " · " + n + (n === 1 ? " blocker" : " blockers") + " · " + open + " unblocked";
+      };
+      this.changes = new AbortController();
+      mat.addEventListener("blockchange", refresh, { signal: this.changes.signal });
+      refresh();
       report.append(summary);
     }
     if (this.last) {
