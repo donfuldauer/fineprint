@@ -17,6 +17,39 @@ pub(super) fn context(controller: PlayerId, object: ObjectId) -> EvalContext {
     ctx
 }
 
+/// CR 800.4i. Player records retain life, speed and counters. Preserve
+/// numeric information derived from objects before those objects leave.
+#[derive(Clone, Debug)]
+pub(super) struct LastPlayerInfo {
+    hand: usize,
+    library: usize,
+    graveyard: usize,
+    symbols: Vec<String>,
+}
+
+impl World {
+    pub(super) fn remember_departing_player(&mut self, p: PlayerId) {
+        let mut symbols = Vec::new();
+        for id in self.permanents.ids() {
+            if let Some(view) = self.object(id)
+                && view.controller == Some(p)
+                && let Some(cost) = view.characteristics.mana_cost
+            {
+                symbols.extend(cost.symbols().iter().map(ToString::to_string));
+            }
+        }
+        self.play.last_players.insert(
+            p,
+            LastPlayerInfo {
+                hand: self.zones.len(ZoneId::Hand(p)),
+                library: self.zones.len(ZoneId::Library(p)),
+                graveyard: self.zones.len(ZoneId::Graveyard(p)),
+                symbols,
+            },
+        );
+    }
+}
+
 impl World {
     fn interp_env(&self) -> StateInterpEnv<'_, Board<'_>> {
         StateInterpEnv {
@@ -80,9 +113,24 @@ impl InterpEnv for World {
         self.interp_env().lki(id)
     }
     fn player_stat(&self, p: PlayerId, stat: &PlayerStat) -> Option<i64> {
+        if let Some(info) = self.play.last_players.get(&p) {
+            match stat {
+                PlayerStat::HandSize => return i64::try_from(info.hand).ok(),
+                PlayerStat::LibrarySize => return i64::try_from(info.library).ok(),
+                PlayerStat::GraveyardSize => return i64::try_from(info.graveyard).ok(),
+                _ => {}
+            }
+        }
         self.interp_env().player_stat(p, stat)
     }
     fn devotion(&self, p: PlayerId, colors: &[String]) -> i64 {
+        if let Some(info) = self.play.last_players.get(&p) {
+            return info
+                .symbols
+                .iter()
+                .filter(|s| colors.iter().any(|c| s.contains(c)))
+                .count() as i64;
+        }
         self.interp_env().devotion(p, colors)
     }
     fn has_max_speed(&self, p: PlayerId) -> bool {

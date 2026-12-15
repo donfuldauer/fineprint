@@ -49,6 +49,7 @@ pub(crate) struct Play {
     pub(crate) nested_departures: Vec<(u64, PlayerId)>,
     pub(super) involved: BTreeMap<PlayerId, u64>,
     pub(super) drawn: BTreeSet<PlayerId>,
+    pub(super) last_players: BTreeMap<PlayerId, super::environment::LastPlayerInfo>,
     pub(super) departed: BTreeSet<PlayerId>,
     pub(super) sneak: BTreeMap<ObjectId, Option<crate::permanent::AttackTarget>>,
     pub(super) announced_sacrifices: BTreeMap<ObjectId, Vec<super::payments::Sacrifice>>,

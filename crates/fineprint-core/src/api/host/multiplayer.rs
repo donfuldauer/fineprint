@@ -147,6 +147,12 @@ impl World {
     /// been installed. Remove owned objects without zone-change triggers.
     pub(super) fn departures(&mut self) -> Result<(), Interrupt> {
         let seats = self.game.turn_order().to_vec();
+        // CR 800.4i. Snapshot simultaneous departures on the same board.
+        for &p in &seats {
+            if self.has_lost(p) && !self.play.departed.contains(&p) {
+                self.remember_departing_player(p);
+            }
+        }
         for &p in &seats {
             if !self.has_lost(p) || !self.play.departed.insert(p) {
                 continue;
@@ -278,5 +284,19 @@ mod tests {
             w.play.drawn.into_iter().collect::<Vec<_>>(),
             vec![P1, P2, PlayerId::new(5)]
         );
+    }
+
+    /// REQ-FMT-003. A later query reads sizes after all objects have gone.
+    #[test]
+    fn req_fmt_003_departure_zone_sizes() {
+        use crate::interp::{InterpEnv, PlayerStat};
+        let (mut w, _) = world(5, 2);
+        w.game.add_player(20).expect("third");
+        w.lose_seat(P1).expect("exit");
+        assert_eq!(w.zones.len(ZoneId::Hand(P1)), 0);
+        assert_eq!(w.zones.len(ZoneId::Library(P1)), 0);
+        assert_eq!(w.player_stat(P1, &PlayerStat::HandSize), Some(2));
+        assert_eq!(w.player_stat(P1, &PlayerStat::LibrarySize), Some(5));
+        assert_eq!(w.player_stat(P2, &PlayerStat::LibrarySize), Some(5));
     }
 }
