@@ -121,24 +121,67 @@ fn departed_seat_skipped_in_turn_order() {
     assert_priority(e.as_ref(), id, P4);
 }
 
+fn propose_passes(e: &mut dyn IRulesEngine, id: MatchSessionId) {
+    let passes = [P1, P2, P3]
+        .into_iter()
+        .map(|p| (p, ChoiceResponse::PassPriority))
+        .collect();
+    e.propose_shortcut(id, P1, passes).unwrap();
+}
+
+fn reject_shortening(
+    e: &mut dyn IRulesEngine,
+    id: MatchSessionId,
+    q: &PendingChoiceRequest,
+    at_index: u64,
+) {
+    let saved = bytes(e, id);
+    let response = ChoiceResponse::Shorten { at_index };
+    assert!(q.validate(&response).is_err());
+    assert!(respond(e, id, q.chooser, q.request_id, response).is_err());
+    assert_eq!(bytes(e, id), saved);
+    assert_eq!(&vote(e, id, q.chooser), q);
+}
+
+/// REQ-API-002, REQ-LOOP-001, CR 733.2b, CR 733.2c. P3 can shorten at
+/// their own pass after P2 accepts, but cannot choose either earlier pass.
+#[test]
+fn later_responder_shortens_at_own_choice() {
+    let (mut e, id) = table(TimeoutPolicy::AutoPass, 3);
+    propose_passes(e.as_mut(), id);
+    let q = vote(e.as_ref(), id, P2);
+    respond(e.as_mut(), id, P2, q.request_id, ChoiceResponse::Accept).unwrap();
+    let q = vote(e.as_ref(), id, P3);
+    reject_shortening(e.as_mut(), id, &q, 0);
+    reject_shortening(e.as_mut(), id, &q, 1);
+    let own = ChoiceResponse::Shorten { at_index: 2 };
+    assert_eq!(q.default_on_timeout, own);
+    q.validate(&own).unwrap();
+    let result = respond(e.as_mut(), id, P3, q.request_id, own).unwrap();
+    assert_applied(&result.domain_events, 2);
+    assert_priority(e.as_ref(), id, P3);
+}
+
 fn timeout_after_shortening(policy: TimeoutPolicy) {
     let (mut e, id) = table(policy, 3);
-    proposal(e.as_mut(), id);
+    propose_passes(e.as_mut(), id);
     let q = vote(e.as_ref(), id, P2);
-    let zero = ChoiceResponse::Shorten { at_index: 0 };
-    assert_eq!(q.default_on_timeout, zero);
-    q.validate(&zero).unwrap();
-    respond(e.as_mut(), id, P2, q.request_id, zero.clone()).unwrap();
+    reject_shortening(e.as_mut(), id, &q, 0);
+    reject_shortening(e.as_mut(), id, &q, 2);
+    let own = ChoiceResponse::Shorten { at_index: 1 };
+    assert_eq!(q.default_on_timeout, own);
+    q.validate(&own).unwrap();
+    respond(e.as_mut(), id, P2, q.request_id, own).unwrap();
     let last = vote(e.as_ref(), id, P3);
     assert_ne!(last.request_id, q.request_id);
     assert!(
-        matches!(&last.payload, ChoicePayload::ShortcutResponse{sequence} if sequence.is_empty())
+        matches!(&last.payload, ChoicePayload::ShortcutResponse{sequence} if sequence.len()==1)
     );
+    // Only the proposer's step remains. P3 cannot shorten at zero or
+    // restore a step that was already removed from the proposal.
+    reject_shortening(e.as_mut(), id, &last, 0);
+    reject_shortening(e.as_mut(), id, &last, 2);
     let saved = bytes(e.as_ref(), id);
-    assert!(last.validate(&zero).is_err());
-    assert!(respond(e.as_mut(), id, P3, last.request_id, zero).is_err());
-    assert_eq!(bytes(e.as_ref(), id), saved);
-    assert_eq!(vote(e.as_ref(), id, P3), last);
     let twin = e.deserialize_state(&saved).unwrap();
     assert_eq!(vote(e.as_ref(), twin, P3), last);
     let accepted = respond(
@@ -149,25 +192,27 @@ fn timeout_after_shortening(policy: TimeoutPolicy) {
         ChoiceResponse::Accept,
     )
     .unwrap();
-    let timed = e.submit_timeout(id, P3).expect("accept empty prefix");
+    let timed = e
+        .submit_timeout(id, P3)
+        .expect("accept the remaining proposer pass");
     assert_eq!(fp(&timed), fp(&accepted));
-    assert_applied(&timed.domain_events, 0);
-    assert_applied(&accepted.domain_events, 0);
+    assert_applied(&timed.domain_events, 1);
+    assert_applied(&accepted.domain_events, 1);
     assert_eq!(bytes(e.as_ref(), id), bytes(e.as_ref(), twin));
-    assert_priority(e.as_ref(), id, P1);
+    assert_priority(e.as_ref(), id, P2);
     assert_eq!(last.default_on_timeout, ChoiceResponse::Accept);
     last.validate(&last.default_on_timeout).unwrap();
 }
 
 /// REQ-API-002, REQ-LOOP-001, CR 733.2b, CR 733.2c.
 #[test]
-fn auto_pass_accepts_empty_prefix() {
+fn auto_pass_accepts_when_no_own_step_remains() {
     timeout_after_shortening(TimeoutPolicy::AutoPass);
 }
 
 /// REQ-API-002, REQ-LOOP-001, CR 733.2b, CR 733.2c.
 #[test]
-fn auto_pass_then_default_accepts_empty_prefix() {
+fn auto_pass_then_default_accepts_when_no_own_step_remains() {
     timeout_after_shortening(TimeoutPolicy::AutoPassThenDefaultChoice);
 }
 
@@ -176,14 +221,14 @@ fn auto_pass_then_default_accepts_empty_prefix() {
 #[test]
 fn game_loss_timeout_cancels_vote() {
     let (mut e, id) = table(TimeoutPolicy::GameLoss, 3);
-    proposal(e.as_mut(), id);
+    propose_passes(e.as_mut(), id);
     let q = vote(e.as_ref(), id, P2);
     respond(
         e.as_mut(),
         id,
         P2,
         q.request_id,
-        ChoiceResponse::Shorten { at_index: 0 },
+        ChoiceResponse::Shorten { at_index: 1 },
     )
     .unwrap();
     vote(e.as_ref(), id, P3);

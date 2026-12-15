@@ -495,12 +495,25 @@ fn single_shorten_by_each_responder_req_loop_001_req_net_003() {
         let order = players(n);
         for &proposer in &order {
             let responders = expected_responders(&order, proposer);
-            for r in 0..responders.len() {
-                for at in [0u64, 5, 11] {
+            for (r, &responder) in responders.iter().enumerate() {
+                for at in 0..12u64 {
                     let mut resps = vec![ShortcutResponse::Accept; responders.len()];
                     resps[r] = ShortcutResponse::Shorten { at_index: at };
                     let prop = alternating(proposer, &order, 12);
                     let expected_step = prop.step_at(at).unwrap();
+                    if expected_step.player != responder {
+                        let mut round = ShortcutRound::new(prop, order.clone()).unwrap();
+                        for &earlier in &responders[..r] {
+                            round.respond(earlier, ShortcutResponse::Accept).unwrap();
+                        }
+                        assert_eq!(
+                            round.respond(responder, dup(&resps[r])),
+                            Err(ShortcutError::WrongPlayer)
+                        );
+                        assert_eq!(round.next_responder(), Some(responder));
+                        assert_eq!(round.current_end(), 12);
+                        continue;
+                    }
                     let outcome = run_round(prop, &order, &resps);
                     // CR 733.2b: the named place becomes the new ending point.
                     assert_eq!(outcome.end_index, at);
@@ -523,65 +536,65 @@ fn single_shorten_by_each_responder_req_loop_001_req_net_003() {
 #[test]
 fn two_shortenings_req_loop_001_req_net_003() {
     let order = players(3);
-    // First at 7 then at 3 -> end 3 (CR 733.2b: smallest ending point wins).
+    // First at 7 then at 2 -> end 2 (CR 733.2b: smallest ending point wins).
     let outcome = run_round(
         alternating(p(1), &order, 12),
         &order,
         &[
             ShortcutResponse::Shorten { at_index: 7 },
-            ShortcutResponse::Shorten { at_index: 3 },
+            ShortcutResponse::Shorten { at_index: 2 },
         ],
     );
-    assert_eq!(outcome.end_index, 3);
+    assert_eq!(outcome.end_index, 2);
     assert!(outcome.shortened);
-    assert_eq!(outcome.must_differ.as_ref().unwrap().index, 3);
+    assert_eq!(outcome.must_differ.as_ref().unwrap().index, 2);
 
-    // First at 3, then a Shorten at 7 is rejected; the round is unchanged.
+    // First at 4, then a Shorten at 8 is rejected; the round is unchanged.
     for proposer in order.clone() {
         let rs = expected_responders(&order, proposer);
+        let actors = [proposer, rs[0], rs[1]];
         let mut round =
-            ShortcutRound::new(alternating(proposer, &order, 12), order.clone()).unwrap();
+            ShortcutRound::new(alternating(proposer, &actors, 12), order.clone()).unwrap();
         assert_eq!(
             round
-                .respond(rs[0], ShortcutResponse::Shorten { at_index: 3 })
+                .respond(rs[0], ShortcutResponse::Shorten { at_index: 4 })
                 .unwrap(),
             RoundStatus::Pending {
                 next_responder: rs[1]
             }
         );
         assert_eq!(
-            round.respond(rs[1], ShortcutResponse::Shorten { at_index: 7 }),
+            round.respond(rs[1], ShortcutResponse::Shorten { at_index: 8 }),
             Err(ShortcutError::ShortenNotEarlier {
-                at_index: 7,
-                current_end: 3
+                at_index: 8,
+                current_end: 4
             })
         );
         // Equal to the current end is not earlier either.
         assert_eq!(
-            round.respond(rs[1], ShortcutResponse::Shorten { at_index: 3 }),
+            round.respond(rs[1], ShortcutResponse::Shorten { at_index: 4 }),
             Err(ShortcutError::ShortenNotEarlier {
-                at_index: 3,
-                current_end: 3
+                at_index: 4,
+                current_end: 4
             })
         );
         assert_eq!(round.next_responder(), Some(rs[1]));
         // The same player can still respond validly.
-        let prop = alternating(proposer, &order, 12);
+        let prop = alternating(proposer, &actors, 12);
         match round.respond(rs[1], ShortcutResponse::Accept).unwrap() {
             RoundStatus::Agreed(o) => {
-                assert_eq!(o.end_index, 3);
+                assert_eq!(o.end_index, 4);
                 assert!(o.shortened);
                 let md = o.must_differ.unwrap();
-                assert_eq!(md.index, 3);
-                assert_eq!(md.proposed, prop.step_at(3).unwrap());
+                assert_eq!(md.index, 4);
+                assert_eq!(md.proposed, prop.step_at(4).unwrap());
             }
             other => panic!("expected Agreed, got {other:?}"),
         }
     }
 }
 
-/// REQ-LOOP-001 item 4, REQ-NET-003, CR 733.2b: Shorten at `total_len` is rejected; at 0 it is
-/// accepted.
+/// REQ-LOOP-001 item 4, REQ-NET-003, CR 733.2b: reject out-of-bounds indices and the proposer’s initial decision.
 #[test]
 fn shorten_bounds_req_loop_001_req_net_003() {
     let order = players(2);
@@ -601,18 +614,24 @@ fn shorten_bounds_req_loop_001_req_net_003() {
         })
     );
     assert_eq!(round.next_responder(), Some(p(2)));
+    assert_eq!(
+        round.respond(p(2), ShortcutResponse::Shorten { at_index: 0 }),
+        Err(ShortcutError::WrongPlayer)
+    );
+    assert_eq!(round.next_responder(), Some(p(2)));
+    assert_eq!(round.current_end(), 12);
     match round
-        .respond(p(2), ShortcutResponse::Shorten { at_index: 0 })
+        .respond(p(2), ShortcutResponse::Shorten { at_index: 1 })
         .unwrap()
     {
         RoundStatus::Agreed(o) => {
-            assert_eq!(o.end_index, 0);
+            assert_eq!(o.end_index, 1);
             assert!(o.shortened);
-            assert_eq!(o.steps_to_take(), 0);
+            assert_eq!(o.steps_to_take(), 1);
             let md = o.must_differ.unwrap();
-            assert_eq!(md.index, 0);
-            assert_eq!(md.player, p(1));
-            assert_eq!(md.proposed, step(p(1), "test.c0"));
+            assert_eq!(md.index, 1);
+            assert_eq!(md.player, p(2));
+            assert_eq!(md.proposed, step(p(2), "test.c1"));
         }
         other => panic!("expected Agreed, got {other:?}"),
     }
@@ -646,7 +665,7 @@ fn rejected_responses_change_nothing_req_loop_001_req_net_003() {
     );
     assert_eq!(round.next_responder(), Some(p(1)));
     round
-        .respond(p(1), ShortcutResponse::Shorten { at_index: 9 })
+        .respond(p(1), ShortcutResponse::Shorten { at_index: 8 })
         .unwrap();
     // A rejected out-of-turn Shorten does not lower the end.
     assert_eq!(
@@ -657,7 +676,7 @@ fn rejected_responses_change_nothing_req_loop_001_req_net_003() {
         RoundStatus::Agreed(o) => o,
         other => panic!("expected Agreed, got {other:?}"),
     };
-    assert_eq!(outcome.end_index, 9);
+    assert_eq!(outcome.end_index, 8);
     assert_eq!(round.next_responder(), None);
     // After agreement.
     for who in [p(1), p(2), p(3), p(4)] {
@@ -716,68 +735,63 @@ fn round_construction_errors_req_loop_001_req_net_003() {
 #[test]
 fn shortened_shortcut_forces_different_choice_req_loop_001() {
     let order = players(3);
-    // Alternating p1, p2, p3, ...: index 5 belongs to p3.
-    for (proposer, shortener_pos) in [(p(1), 0usize), (p(2), 1usize), (p(1), 1), (p(3), 0)] {
+    for proposer in order.clone() {
         let responders = expected_responders(&order, proposer);
-        let mut resps = vec![ShortcutResponse::Accept; responders.len()];
-        resps[shortener_pos] = ShortcutResponse::Shorten { at_index: 5 };
-        let outcome = run_round(alternating(proposer, &order, 12), &order, &resps);
-        // CR 733.2c
-        let md = outcome.must_differ.clone().expect("shortened");
-        assert_eq!(md.player, p(3));
-        assert_eq!(md.index, 5);
-        assert_eq!(md.proposed, step(p(3), "test.c5"));
-        assert_eq!(outcome.forbidden_choice(), Some(&step(p(3), "test.c5")));
-        assert_eq!(
-            outcome.check_choice(&step(p(3), "test.c5")),
-            Err(ShortcutError::SameChoiceAsProposed)
-        );
-        assert_eq!(outcome.check_choice(&step(p(3), "test.other")), Ok(()));
-        assert_eq!(outcome.check_choice(&step(p(3), "test.c4")), Ok(()));
-        assert_eq!(
-            outcome.check_choice(&step(p(1), "test.other")),
-            Err(ShortcutError::WrongPlayer)
-        );
-        assert_eq!(
-            outcome.check_choice(&step(p(2), "test.c5")),
-            Err(ShortcutError::WrongPlayer)
-        );
+        for (pos, &shortener) in responders.iter().enumerate() {
+            let mut resps = vec![ShortcutResponse::Accept; responders.len()];
+            let at_index = 4 + pos as u64;
+            let actors = [proposer, responders[0], responders[1]];
+            resps[pos] = ShortcutResponse::Shorten { at_index };
+            let outcome = run_round(alternating(proposer, &actors, 12), &order, &resps);
+            let md = outcome.must_differ.as_ref().expect("shortened");
+            let proposed = step(shortener, &format!("test.c{at_index}"));
+            assert_eq!(md.player, shortener);
+            assert_eq!(md.index, at_index);
+            assert_eq!(md.proposed, proposed);
+            assert_eq!(outcome.forbidden_choice(), Some(&proposed));
+            assert_eq!(
+                outcome.check_choice(&proposed),
+                Err(ShortcutError::SameChoiceAsProposed)
+            );
+            for choice in ["test.other", "test.c3"] {
+                assert_eq!(outcome.check_choice(&step(shortener, choice)), Ok(()));
+            }
+            for &other in &order {
+                if other != shortener {
+                    assert_eq!(
+                        outcome.check_choice(&step(other, "test.other")),
+                        Err(ShortcutError::WrongPlayer)
+                    );
+                    assert_eq!(
+                        outcome.check_choice(&step(other, &proposed.choice)),
+                        Err(ShortcutError::WrongPlayer)
+                    );
+                }
+            }
+        }
     }
-    // Case where the owner at the end index is neither the proposer nor the shortener: proposer
-    // p1 (active), shortener p2, owner p3; and proposer p2 (not active), shortener p3, owner
-    // p1 at index 3.
-    let outcome = run_round(
-        alternating(p(2), &order, 12),
-        &order,
-        &[
-            ShortcutResponse::Shorten { at_index: 3 },
-            ShortcutResponse::Accept,
-        ],
-    );
-    let md = outcome.must_differ.unwrap();
-    assert_eq!(md.player, p(1));
-    assert_ne!(md.player, p(2));
-    assert_ne!(md.player, p(3));
-
     // Two players, opponent shortens, both seat orders.
     let two = players(2);
     for proposer in [p(1), p(2)] {
         let opponent = expected_responders(&two, proposer)[0];
         assert_ne!(opponent, proposer);
         let outcome = run_round(
-            alternating(proposer, &two, 10),
+            alternating(proposer, &[proposer, opponent], 10),
             &two,
-            &[ShortcutResponse::Shorten { at_index: 4 }],
+            &[ShortcutResponse::Shorten { at_index: 5 }],
         );
         let md = outcome.must_differ.clone().unwrap();
-        assert_eq!(md.player, p(1));
+        assert_eq!(md.player, opponent);
         assert_eq!(
-            outcome.check_choice(&step(p(1), "test.c4")),
+            outcome.check_choice(&step(opponent, "test.c5")),
             Err(ShortcutError::SameChoiceAsProposed)
         );
-        assert_eq!(outcome.check_choice(&step(p(1), "test.break_loop")), Ok(()));
         assert_eq!(
-            outcome.check_choice(&step(p(2), "test.break_loop")),
+            outcome.check_choice(&step(opponent, "test.break_loop")),
+            Ok(())
+        );
+        assert_eq!(
+            outcome.check_choice(&step(proposer, "test.break_loop")),
             Err(ShortcutError::WrongPlayer)
         );
     }
@@ -834,12 +848,12 @@ fn cursor_yields_agreed_steps_req_loop_001() {
     for resps in [
         vec![ShortcutResponse::Accept, ShortcutResponse::Accept],
         vec![
-            ShortcutResponse::Shorten { at_index: 8 },
+            ShortcutResponse::Shorten { at_index: 5 },
             ShortcutResponse::Accept,
         ],
         vec![
             ShortcutResponse::Accept,
-            ShortcutResponse::Shorten { at_index: 0 },
+            ShortcutResponse::Shorten { at_index: 2 },
         ],
     ] {
         let items = vec![
@@ -1551,7 +1565,7 @@ fn determinism_req_core_001_req_loop_001() {
     let resps = [
         ShortcutResponse::Accept,
         ShortcutResponse::Shorten { at_index: 15 },
-        ShortcutResponse::Shorten { at_index: 6 },
+        ShortcutResponse::Shorten { at_index: 8 },
     ];
     let build = || {
         propose_shortcut(
@@ -1574,7 +1588,7 @@ fn determinism_req_core_001_req_loop_001() {
     let a = run_round(build(), &order, &resps);
     let b = run_round(build(), &order, &resps);
     assert_eq!(a, b);
-    assert_eq!(a.end_index, 6);
+    assert_eq!(a.end_index, 8);
     let (pa, pb) = (build(), build());
     let (mut ca, mut cb) = (ShortcutCursor::new(&pa, &a), ShortcutCursor::new(&pb, &b));
     loop {
@@ -1764,7 +1778,21 @@ fn robustness_random_trees_req_loop_001_req_net_003() {
                     at_index: rng.next(),
                 },
             };
-            if let Ok(RoundStatus::Agreed(o)) = round.respond(who, resp) {
+            // CR 733.2b: a shortening is legal only at an earlier choice of this responder.
+            let end = round.current_end();
+            let valid = match &resp {
+                ShortcutResponse::Accept => true,
+                ShortcutResponse::Shorten { at_index } => {
+                    *at_index < end && prop.step_at(*at_index).unwrap().player == who
+                }
+            };
+            let result = round.respond(who, resp);
+            assert_eq!(result.is_ok(), valid, "case {case}");
+            if !valid {
+                assert_eq!(round.next_responder(), Some(who));
+                assert_eq!(round.current_end(), end);
+            }
+            if let Ok(RoundStatus::Agreed(o)) = result {
                 outcome = Some(o);
             }
         }
