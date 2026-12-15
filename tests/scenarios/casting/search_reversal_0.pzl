@@ -15,13 +15,13 @@
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.basic_forest_control": "3e84cd6dc07bf3beac9699a11eb0a4294af82bee7906f2d6c252cab39d9f32d0",
-      "test.basic_island": "62b2e17e3780223107d598c7de66e5b16e282aed852ba3e5b3659e7b8a39c84e",
-      "test.basic_mountain": "012ce4a411ea56b5a868850542a853a29eedfcaf9621347d82b7d831b11c6e04",
-      "test.reveal_device": "cde6c681ebe3680cc197df108a943102de28234cf19567e15e346967e694f971",
-      "test.search_device": "525726ed8db5bc9518e48800aef9d838a1391ff67ac36d78bf45e6434b2d670c",
-      "test.search_unit": "50a195c7a47de040e5873cb3e8cc191fcbecc3757fe2a0d2466f2f92893cbbe5",
-      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+      "test.basic_forest_control": "84b7703d759ccea56681bca351d10cf8d78c620a703321be09537cf027e3701b",
+      "test.basic_island": "ce4653e824c7d04413e3b69c73b1215bb7577bbe8fc5da3793037f20dccb6dfd",
+      "test.basic_mountain": "898a9bd07ce13990b65db5b9289f50c764f5848b590dc52e8687258531910762",
+      "test.reveal_device": "a8ed928af7cc9940d541971236d587abfb13c1b90777da23566e46dae3df3aa5",
+      "test.search_device": "f105e240f44fde62a06d268e1ecb3709c7ff94120ba1822697c3a9c83fd862dc",
+      "test.search_unit": "74413423a32635b7d9a7c5b920c8a350d01e8ff772e7dcc471e8295546d46dd2",
+      "test.vanilla_colorless_2_2": "75ff46ca65b4a93f69e1dc07e675c03b1547233676bcdc46736c3812fb687102"
     }
   },
   "prngSeed": 114,

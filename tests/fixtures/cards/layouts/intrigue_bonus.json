@@ -1,25 +1,23 @@
 {
-  "cardDefId": "test.vanguard_bonus",
-  "dslVersion": "1.0",
-  "definitionHash": "b635d77655e9b08ce319fe41ec3923fcb34df92ca6d589285a440f6f63049e90",
+  "cardDefId": "test.intrigue_bonus",
+  "dslVersion": "2.0",
+  "definitionHash": "39aa22d06322dea2bc10277d8205fd3b856a5e53dd73afdad136aa4e5fcc4bf8",
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "layout": "VANGUARD",
+  "layout": "INTRIGUE",
   "faces": [
     {
       "faceKind": "MAIN",
-      "name": "test.vanguard_bonus",
+      "name": "test.intrigue_bonus",
       "supertypes": [],
       "cardTypes": [
-        "Vanguard"
+        "Intrigue"
       ],
       "subtypes": [],
-      "handModifier": 1,
-      "lifeModifier": 2,
       "text": [],
       "abilities": [
         {

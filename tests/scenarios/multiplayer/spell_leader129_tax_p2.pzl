@@ -1,41 +1,42 @@
 {
   "pzlVersion": 1,
-  "title": "Signature Spell resolves and returns with independent tax (p1)",
+  "title": "Two mana pay the second Signature Spell tax (p2)",
   "requirements": [
     "REQ-TEST-001",
     "REQ-FMT-005"
   ],
   "cr": [],
-  "format": "LIVE:oathbreaker",
+  "format": "LIVE:spell-leader",
   "rulesBaseline": "test-baseline",
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.oath129_leader": "edb6d1799b132d5d5a1123956e1d54efe7a5d457d2adbedaa566ec12a3c31cc0",
-      "test.oath129_signature": "697952ec9a04753346246d5bc137608d07f881148a55a3506000535dfbc5346e"
+      "test.spell_leader129_leader": "b0f3c796cd6934ff153db4ecc73bcf4931ceb0d1928191e17d4db94ddef3f944",
+      "test.spell_leader129_signature": "5ee9c6cf81d46ed15abb4105c17ffd5b6adca1c332e445f7b7527c2c11a1d4be",
+      "test.mana_land_colorless": "4255bcde757b1b6f70ac3d5767e5135847325b7c64753fc41c84a3f800018a6a"
     }
   },
   "prngSeed": 130,
   "players": [
     {
       "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
       "life": 20,
       "zones": {
         "command": [
           {
             "id": "leader",
-            "card": "test.oath129_leader"
+            "card": "test.spell_leader129_leader"
           },
           {
             "id": "signature",
-            "card": "test.oath129_signature"
+            "card": "test.spell_leader129_signature"
           }
         ]
       }
-    },
-    {
-      "id": "p2",
-      "life": 20
     },
     {
       "id": "p3",
@@ -46,19 +47,30 @@
       "life": 20
     }
   ],
-  "battlefield": [],
+  "battlefield": [
+    {
+      "id": "land0",
+      "card": "test.mana_land_colorless",
+      "owner": "p2"
+    },
+    {
+      "id": "land1",
+      "card": "test.mana_land_colorless",
+      "owner": "p2"
+    }
+  ],
   "stack": [],
   "turn": {
     "number": 4,
-    "activePlayer": "p1",
+    "activePlayer": "p2",
     "phase": "PRECOMBAT_MAIN",
     "step": "MAIN"
   },
-  "priority": "p1",
+  "priority": "p2",
   "script": [
     {
       "expect": {
-        "chooser": "p1",
+        "chooser": "p2",
         "choiceType": "PRIORITY_ACTION"
       },
       "answer": {
@@ -70,15 +82,6 @@
     },
     {
       "expect": {
-        "chooser": "p1",
-        "choiceType": "PRIORITY_ACTION"
-      },
-      "answer": {
-        "type": "PASS_PRIORITY"
-      }
-    },
-    {
-      "expect": {
         "chooser": "p2",
         "choiceType": "PRIORITY_ACTION"
       },
@@ -107,6 +110,15 @@
     {
       "expect": {
         "chooser": "p1",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "chooser": "p2",
         "choiceType": "PRIORITY_ACTION"
       },
       "answer": {
@@ -118,11 +130,84 @@
     },
     {
       "expect": {
+        "chooser": "p2",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "chooser": "p3",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "chooser": "p4",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
         "chooser": "p1",
         "choiceType": "PRIORITY_ACTION"
       },
       "answer": {
         "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "ACTIVATE",
+        "object": "land0",
+        "ability_id": "a0"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "ACTIVATE",
+        "object": "land1",
+        "ability_id": "a0"
+      }
+    },
+    {
+      "expect": {
+        "chooser": "p2",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "INITIATE_CAST",
+        "object": "signature",
+        "face_index": 0,
+        "cast_mode": "NORMAL"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PAY_MANA_AND_COSTS",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PAY_COSTS",
+        "auto_pay": true,
+        "methods": [],
+        "mana_abilities": []
       }
     },
     {
@@ -146,6 +231,15 @@
     {
       "expect": {
         "chooser": "p4",
+        "choiceType": "PRIORITY_ACTION"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "chooser": "p1",
         "choiceType": "PRIORITY_ACTION"
       },
       "answer": {
@@ -160,12 +254,14 @@
       "contents": [
         "signature"
       ],
-      "owner": "p1"
+      "owner": "p2"
     },
     {
       "kind": "zone",
       "zone": "battlefield",
       "contents": [
+        "land0",
+        "land1",
         "leader"
       ]
     },
@@ -176,7 +272,7 @@
     },
     {
       "kind": "pendingChoice",
-      "chooser": "p1",
+      "chooser": "p2",
       "choiceType": "PRIORITY_ACTION",
       "options": [
         "PASS_PRIORITY"
@@ -184,13 +280,13 @@
     },
     {
       "kind": "life",
-      "player": "p1",
-      "equals": 21
+      "player": "p2",
+      "equals": 22
     },
     {
       "kind": "zone",
       "zone": "graveyard",
-      "owner": "p1",
+      "owner": "p2",
       "contents": []
     }
   ]

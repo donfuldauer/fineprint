@@ -2,7 +2,7 @@
   "cardDefId": "test.departure_observer",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.departure_observer",
@@ -63,10 +63,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "34882b12a6de0115dfc81ba2fc4dfb9c14c847ab216964a388580b9055f45b0e"
+  "definitionHash": "c3d4bdfa9a1a35f98d9622cd07b1d876bee973ebbaf63ff5e3858b1cf0be6591"
 }

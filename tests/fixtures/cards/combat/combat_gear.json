@@ -2,7 +2,7 @@
   "cardDefId": "test.combat_gear",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.combat_gear",
@@ -25,7 +25,7 @@
           "kind": "KEYWORD",
           "keyword": "EQUIP",
           "params": {
-            "planeswalker": true,
+            "luminary": true,
             "cost": [
               {
                 "cost": "PAY_MANA",
@@ -49,10 +49,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "607689d3fbcb3d9c32d42ed83f8130c7247efc93c16ba9aa9ed8331080aa2a04"
+  "definitionHash": "b089e71780cfe5e49dd16c6eaa1d6e572ca57cca7144c6e0f93e9bcf74eb6657"
 }

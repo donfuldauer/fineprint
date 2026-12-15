@@ -22,7 +22,7 @@
 //! File-name checks apply to every path: a tracked file is rejected when it ends in `.fpdb` or
 //! `.cr.txt`, or its name matches a bulk-data shape (case-insensitive, see `BULK_NAMES`).
 //! Content checks are skipped under `docs/` and `.github/ISSUE_TEMPLATE`; elsewhere a file is
-//! rejected when it is a `.json` file with an `oracle_text` or `oracleText` key, or has five or
+//! rejected when it is a `.json` file with a rules text key (including import spellings), or has five or
 //! more lines that start with a rules-number shape (three digits, a dot, digits, optional
 //! letter, optional dot, a space) followed by prose of at least three words. Content scans
 //! apply to valid UTF-8 files; a file of 5 MiB or more outside the exempt directories is an
@@ -32,7 +32,7 @@
 //!
 //! Only `.rs` files under `crates/fineprint-core/` are scanned. After a lexical pass that blanks
 //! comments and string contents, a line is rejected when it compares card identity (an
-//! identifier among `card_def_id`, `cardDefId`, `card_name`, `name`, `def_id`, `definition_id`,
+//! member of `CARD_IDENTS`, including `source_id`, `sourceId`, `card_def_id` and `name`,
 //! which also covers `.name()` and `.card_def_id()`) with a string literal:
 //!
 //! - `x.card_def_id == "..."`, `"..." != card.name` (either operand order, raw strings too);
@@ -92,7 +92,7 @@ pub const CARD_BRANCH_ALLOWED_PATHS: [&str; 1] = ["crates/fineprint-core/src/sup
 pub const ALLOW_MARKER: &str = "// guard-allow: card-branch (";
 
 /// Identifiers that denote card identity.
-const CARD_IDENTS: [&str; 11] = [
+const CARD_IDENTS: [&str; 13] = [
     "card_def_id",
     "cardDefId",
     "card_name",
@@ -101,6 +101,8 @@ const CARD_IDENTS: [&str; 11] = [
     "card_definition_id",
     "oracle_id",
     "oracleId",
+    "source_id",
+    "sourceId",
     "name",
     "def_id",
     "definition_id",
@@ -317,6 +319,8 @@ pub fn check_card_data_content(path: &str, content: Option<&str>) -> Vec<Violati
         let keys = [
             concat!("\"oracle", "_text\""),
             concat!("\"oracle", "Text\""),
+            "\"rules_text\"",
+            "\"rulesText\"",
         ];
         let mut first: Option<usize> = None;
         for key in keys {
@@ -331,7 +335,7 @@ pub fn check_card_data_content(path: &str, content: Option<&str>) -> Vec<Violati
             out.push(violation(
                 path,
                 Some(line_of(content, idx)),
-                "JSON carries an Oracle text key (card data must not be committed)",
+                "JSON carries a rules text key (card data must not be committed)",
             ));
         }
     }
@@ -1191,7 +1195,7 @@ mod tests {
         );
         assert_eq!(data_violations("AtomicCards.json", "{}"), 1);
         assert_eq!(data_violations("x/AllPrintings.JSON", "{}"), 1);
-        for k in ["oracle_text", "oracleText"] {
+        for k in ["oracle_text", "oracleText", "rules_text", "rulesText"] {
             let body = format!("{{\n  \"{k}\" : \"x\"\n}}");
             let v = check_card_data_content("data/cards.json", Some(&body));
             assert_eq!(v.len(), 1, "{k}");
@@ -1289,7 +1293,7 @@ mod tests {
             }],
         );
         assert_eq!(v.len(), 1);
-        assert!(v[0].message.contains("Oracle text key"), "{}", v[0]);
+        assert!(v[0].message.contains("rules text key"), "{}", v[0]);
         let files = vec![
             SourceFile {
                 path: "bin.json".to_string(),
@@ -1312,6 +1316,8 @@ mod tests {
     #[test]
     fn req_dsl_013_multiline_identity_branches() {
         for source in [
+            "if card.sourceId == \"test.a\" {}",
+            "if card.source_id == \"test.a\" {}",
             "if def.card_def_id\n    ==\n  \"test.a\" {}",
             "if \"test.a\" !=\n    card.cardName {}",
             "if matches!(\ncard.oracle_id,\n\"test.a\"\n) {}",

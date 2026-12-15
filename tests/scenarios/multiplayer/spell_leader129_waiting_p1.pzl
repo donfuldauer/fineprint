@@ -1,19 +1,18 @@
 {
   "pzlVersion": 1,
-  "title": "Cast a physical leader from the command zone in brawl",
+  "title": "Spell Leader still on the stack denies Signature Spell (p1)",
   "requirements": [
     "REQ-TEST-001",
-    "REQ-FMT-002"
+    "REQ-FMT-005"
   ],
-  "cr": [
-    "903.8"
-  ],
-  "format": "LIVE:brawl",
+  "cr": [],
+  "format": "LIVE:spell-leader",
   "rulesBaseline": "test-baseline",
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.leader_2_2": "b3f9d63ec53716959efb61702136767bf1bf51cff8cad2e19c7c0cf149fb04f3"
+      "test.spell_leader129_leader": "b0f3c796cd6934ff153db4ecc73bcf4931ceb0d1928191e17d4db94ddef3f944",
+      "test.spell_leader129_signature": "5ee9c6cf81d46ed15abb4105c17ffd5b6adca1c332e445f7b7527c2c11a1d4be"
     }
   },
   "prngSeed": 130,
@@ -25,13 +24,25 @@
         "command": [
           {
             "id": "leader",
-            "card": "test.leader_2_2"
+            "card": "test.spell_leader129_leader"
+          },
+          {
+            "id": "signature",
+            "card": "test.spell_leader129_signature"
           }
         ]
       }
     },
     {
       "id": "p2",
+      "life": 20
+    },
+    {
+      "id": "p3",
+      "life": 20
+    },
+    {
+      "id": "p4",
       "life": 20
     }
   ],
@@ -47,8 +58,8 @@
   "script": [
     {
       "expect": {
-        "choiceType": "PRIORITY_ACTION",
-        "chooser": "p1"
+        "chooser": "p1",
+        "choiceType": "PRIORITY_ACTION"
       },
       "answer": {
         "type": "INITIATE_CAST",
@@ -56,49 +67,47 @@
         "face_index": 0,
         "cast_mode": "NORMAL"
       }
-    },
-    {
-      "expect": {
-        "choiceType": "PRIORITY_ACTION",
-        "chooser": "p1"
-      },
-      "answer": {
-        "type": "PASS_PRIORITY"
-      }
-    },
-    {
-      "expect": {
-        "choiceType": "PRIORITY_ACTION",
-        "chooser": "p2"
-      },
-      "answer": {
-        "type": "PASS_PRIORITY"
-      }
     }
   ],
   "assertions": [
     {
       "kind": "zone",
       "zone": "command",
-      "contents": [],
+      "contents": [
+        "signature"
+      ],
       "owner": "p1"
     },
     {
       "kind": "zone",
       "zone": "battlefield",
+      "contents": []
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
       "contents": [
         "leader"
       ]
     },
     {
-      "kind": "zone",
-      "zone": "stack",
-      "contents": []
-    },
-    {
       "kind": "pendingChoice",
       "chooser": "p1",
-      "choiceType": "PRIORITY_ACTION"
+      "choiceType": "PRIORITY_ACTION",
+      "options": [
+        "PASS_PRIORITY"
+      ]
+    },
+    {
+      "kind": "life",
+      "player": "p1",
+      "equals": 20
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "owner": "p1",
+      "contents": []
     }
   ]
 }

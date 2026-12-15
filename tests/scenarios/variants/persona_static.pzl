@@ -1,6 +1,6 @@
 {
   "pzlVersion": 1,
-  "title": "A face-up vanguard modifies another player\u2019s creature from command",
+  "title": "A face-up persona modifies another player\u2019s creature from command",
   "requirements": [
     "REQ-TEST-001",
     "REQ-OBJ-002"
@@ -10,14 +10,14 @@
     "902.6",
     "902.7"
   ],
-  "format": "LIVE:vanguard",
+  "format": "LIVE:persona",
   "rulesBaseline": "test-baseline",
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.vanguard_bonus": "b635d77655e9b08ce319fe41ec3923fcb34df92ca6d589285a440f6f63049e90",
-      "test.vanguard_offset": "c639c9e97afc40e76b0329f01a2f5ec4da1f27840fb5034e8cce347285748f8b",
-      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+      "test.persona_bonus": "d8ae494190a4b55846861e781cf4b579fce8fcc9f9eab4c77f14cc07457a3a72",
+      "test.persona_offset": "02f5b0ba655e10f695753549de68d44f725afdfb8f4a4a7336ec7d5d8007391f",
+      "test.vanilla_colorless_2_2": "75ff46ca65b4a93f69e1dc07e675c03b1547233676bcdc46736c3812fb687102"
     }
   },
   "prngSeed": 135,
@@ -29,7 +29,7 @@
         "command": [
           {
             "id": "bonus",
-            "card": "test.vanguard_bonus"
+            "card": "test.persona_bonus"
           }
         ]
       }
@@ -41,7 +41,7 @@
         "command": [
           {
             "id": "offset",
-            "card": "test.vanguard_offset"
+            "card": "test.persona_offset"
           }
         ]
       }

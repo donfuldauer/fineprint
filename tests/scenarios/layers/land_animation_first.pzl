@@ -16,11 +16,11 @@
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.draw_two": "2de8baeed4d632a5c76d70d79b199cd1a29d97f128e1ca463f1dbea8614e134a",
-      "test.land_base_three": "3d933b0255f51364a6aa162b360411aa975ab31a642933c3e28439537576a884",
-      "test.mana_land_colorless": "7eefe19fdc1e8b8c3694a8ede526da10ea05cee6c8cfe09f12271e24179dbcdd",
-      "test.vanilla_green_2_2": "e8744f6f3091b0523468ddb9b545c8a7213bdc9828ed949e50d7ea6450b2ffa4",
-      "test.vanilla_red_3_1": "95dfd5ff727c2f0f8f8666ea89e93754a852dd19baf66f631ff39f525abf06f3"
+      "test.draw_two": "24095e18ed88ff85d6c0030a004271ac768819a9d09da24816f0d07579874f88",
+      "test.land_base_three": "dbffc3ab5727aefefe5f32d77595088e49ca4947e52808e21700c000b0fbb3db",
+      "test.mana_land_colorless": "4255bcde757b1b6f70ac3d5767e5135847325b7c64753fc41c84a3f800018a6a",
+      "test.vanilla_green_2_2": "6033481311b12e0eede2e8f88e6628e396bf802579030d7b2958bedc5e328fd3",
+      "test.vanilla_red_3_1": "787f8d4e0994afc61e94ec8884c66bbc8b50a2b2aa75897358ea1bcf94ff3465"
     }
   },
   "prngSeed": 112,

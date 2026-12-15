@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.digital_seek",
-  "dslVersion": "1.0",
-  "definitionHash": "31dbb990d69a60a83fe3f1e2efcb36e014dcfe2f24f540afa1141e578e4910d6",
+  "dslVersion": "2.0",
+  "definitionHash": "f230f23b0186be3dc3ec972d921659fe77adac3843ec4621a326a988a91dfe9b",
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

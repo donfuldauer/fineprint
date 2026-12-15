@@ -1,6 +1,6 @@
 {
   "pzlVersion": 1,
-  "title": "Trample can pass excess beyond a planeswalker",
+  "title": "Trample can pass excess beyond a luminary",
   "requirements": [
     "REQ-TEST-001",
     "REQ-TURN-002"
@@ -14,8 +14,8 @@
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.sba_walker": "d79a4009592586fcc12e2c449c63972ff45ea6fae983888aa9126352c45edc35",
-      "test.walker_trample": "8caea65de349f699374f79a2afcc1259b30e7e3d09056444ed4f129d59e4d68b"
+      "test.sba_luminary": "438470dc43f98350df407f5a0602b0a54990055820d50a578701cae9767583d9",
+      "test.luminary_trample": "99337f04b3149b96493605a4c5b3ed0df061b8dfdfaa5bf7302326b47e315cfb"
     }
   },
   "prngSeed": 115,
@@ -32,12 +32,12 @@
   "battlefield": [
     {
       "id": "a",
-      "card": "test.walker_trample",
+      "card": "test.luminary_trample",
       "owner": "p1"
     },
     {
-      "id": "walker",
-      "card": "test.sba_walker",
+      "id": "luminary",
+      "card": "test.sba_luminary",
       "owner": "p2",
       "counters": {
         "loyalty": 2
@@ -64,7 +64,7 @@
           [
             "a",
             {
-              "object": "walker"
+              "object": "luminary"
             }
           ]
         ]
@@ -116,7 +116,7 @@
         "assignments": [
           [
             {
-              "object": "walker"
+              "object": "luminary"
             },
             2
           ],
@@ -140,7 +140,7 @@
       "kind": "zone",
       "zone": "graveyard",
       "contents": [
-        "walker"
+        "luminary"
       ],
       "owner": "p2"
     }

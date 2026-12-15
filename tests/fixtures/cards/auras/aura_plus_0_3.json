@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.aura_plus_0_3",
   "colorIdentity": 2,
-  "definitionHash": "55a8424b4d4ba4820cb9796e1cbf31662ec4bb5dc7e11a0de8b7c8f1e3d05bd2",
+  "definitionHash": "045f9730a81d0564b8fb57efb3ef831565c9d3a26d20cfca078a5244bfd8eaf1",
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [
@@ -109,7 +109,7 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

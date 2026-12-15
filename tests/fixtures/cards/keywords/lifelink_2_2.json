@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.lifelink_2_2",
   "colorIdentity": 1,
-  "definitionHash": "e5f6e5370b0f3a381fec9a703e2a28a25e35fb3b2ce89e153ea8d76ded4b2963",
+  "definitionHash": "f2b8c71a0906f59fcd85c834eade666720751d46ef881ac7db14f6e7ff3a1072",
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [
@@ -45,7 +45,7 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

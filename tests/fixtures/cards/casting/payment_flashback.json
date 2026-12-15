@@ -2,7 +2,7 @@
   "cardDefId": "test.payment_flashback",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.payment_flashback",
@@ -70,10 +70,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "41cf3bf465c6d127351ca1c1ac0394003e03edc472a7e71dc6bafda19de65b4a"
+  "definitionHash": "6643c40bc6712132e6d0536d6b45bb7bf1abc591ffda6db5e4a370288a90a29d"
 }

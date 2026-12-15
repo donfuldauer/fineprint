@@ -2,7 +2,7 @@
   "cardDefId": "test.recover_draw",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.recover_draw",
@@ -64,10 +64,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "9723aab9f26aaa92be5b74b718b5fa5e9336d08a4aa4344225788b7006d0bc49"
+  "definitionHash": "c3f39519d4dcbc278e3045fc2ff4f55d8a529997a84159ceca9c7396b8e04b2d"
 }

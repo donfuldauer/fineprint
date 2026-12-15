@@ -2,7 +2,7 @@
   "cardDefId": "test.adventure_unit",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.adventure_unit",
@@ -66,10 +66,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "a12bd6a3f5113c123c9088a8e78dced63f5fa30eaeda71c5e0b6c60520bf5f10"
+  "definitionHash": "1ad6ea12ba31e65a75142b7460c5239fbe558914554ae0fe4b1de6c0fa08f405"
 }

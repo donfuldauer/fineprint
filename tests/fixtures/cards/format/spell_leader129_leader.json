@@ -1,13 +1,13 @@
 {
-  "cardDefId": "test.oath129_leader",
+  "cardDefId": "test.spell_leader129_leader",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
-      "name": "test.oath129_leader",
+      "name": "test.spell_leader129_leader",
       "cardTypes": [
-        "Planeswalker"
+        "Luminary"
       ],
       "subtypes": [],
       "supertypes": [
@@ -25,10 +25,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "edb6d1799b132d5d5a1123956e1d54efe7a5d457d2adbedaa566ec12a3c31cc0"
+  "definitionHash": "b0f3c796cd6934ff153db4ecc73bcf4931ceb0d1928191e17d4db94ddef3f944"
 }

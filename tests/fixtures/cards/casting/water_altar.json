@@ -2,7 +2,7 @@
   "cardDefId": "test.water_altar",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.water_altar",
@@ -55,10 +55,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "37dcd18ff9d06b4847e594e94b2020b3fdb57e7fcb0c88a0e3595148b7f5a331"
+  "definitionHash": "90c24fdb8da7dcdf500f452119ea3a83baf86e670fc9bdb166436e181019f6e3"
 }

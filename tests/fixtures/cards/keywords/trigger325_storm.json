@@ -2,7 +2,7 @@
   "cardDefId": "test.trigger325_storm",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.trigger325_storm",
@@ -62,10 +62,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "d548b3a5660171d839901b04df9ecf2e648d2c96c3ad7c5578814ffc6fcb82f6"
+  "definitionHash": "7d7d3ad40eb4a090bea067a4ca874a7077abe6849ebd20fb921644ba0a83007a"
 }

@@ -2,7 +2,7 @@
   "cardDefId": "test.team_blocker",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.team_blocker",
@@ -44,10 +44,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "7e125eaf1f9615577086eeebf3f56cd2c174d3d86c5f620a3c06f8e157c8a1d5"
+  "definitionHash": "c5a934968259222378611c083bcd0d303eb6b01e228774f83a35d4b291184ce6"
 }

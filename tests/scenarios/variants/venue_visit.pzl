@@ -1,70 +1,53 @@
 {
   "pzlVersion": 1,
-  "title": "Cast a physical leader from the command zone in commander",
+  "title": "A lit visit resolves exactly once at the start of precombat main",
   "requirements": [
     "REQ-TEST-001",
-    "REQ-FMT-002"
+    "REQ-OBJ-002"
   ],
   "cr": [
-    "903.8"
+    "718.4",
+    "701.52a",
+    "505.5"
   ],
-  "format": "LIVE:commander",
+  "format": "LIVE:carnival",
   "rulesBaseline": "test-baseline",
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.leader_2_2": "b3f9d63ec53716959efb61702136767bf1bf51cff8cad2e19c7c0cf149fb04f3"
+      "test.visit_every_roll": "7b37e7d684c9bd692c9dd84be9c268fd8caf597338f21b8d6baab8083bf0871a"
     }
   },
-  "prngSeed": 130,
+  "prngSeed": 135,
   "players": [
     {
       "id": "p1",
-      "life": 40,
-      "zones": {
-        "command": [
-          {
-            "id": "leader",
-            "card": "test.leader_2_2"
-          }
-        ]
-      }
+      "life": 20,
+      "zones": {}
     },
     {
       "id": "p2",
-      "life": 40
-    },
-    {
-      "id": "p3",
-      "life": 40
-    },
-    {
-      "id": "p4",
-      "life": 40
+      "life": 20,
+      "zones": {}
     }
   ],
-  "battlefield": [],
+  "battlefield": [
+    {
+      "id": "ride",
+      "card": "test.visit_every_roll",
+      "owner": "p1",
+      "controller": "p1"
+    }
+  ],
   "stack": [],
   "turn": {
     "number": 4,
     "activePlayer": "p1",
-    "phase": "PRECOMBAT_MAIN",
-    "step": "MAIN"
+    "phase": "BEGINNING",
+    "step": "DRAW"
   },
   "priority": "p1",
   "script": [
-    {
-      "expect": {
-        "choiceType": "PRIORITY_ACTION",
-        "chooser": "p1"
-      },
-      "answer": {
-        "type": "INITIATE_CAST",
-        "object": "leader",
-        "face_index": 0,
-        "cast_mode": "NORMAL"
-      }
-    },
     {
       "expect": {
         "choiceType": "PRIORITY_ACTION",
@@ -86,7 +69,7 @@
     {
       "expect": {
         "choiceType": "PRIORITY_ACTION",
-        "chooser": "p3"
+        "chooser": "p1"
       },
       "answer": {
         "type": "PASS_PRIORITY"
@@ -95,7 +78,7 @@
     {
       "expect": {
         "choiceType": "PRIORITY_ACTION",
-        "chooser": "p4"
+        "chooser": "p2"
       },
       "answer": {
         "type": "PASS_PRIORITY"
@@ -104,27 +87,21 @@
   ],
   "assertions": [
     {
-      "kind": "zone",
-      "zone": "command",
-      "contents": [],
-      "owner": "p1"
+      "kind": "life",
+      "player": "p1",
+      "equals": 21
     },
     {
       "kind": "zone",
       "zone": "battlefield",
       "contents": [
-        "leader"
+        "ride"
       ]
     },
     {
       "kind": "zone",
       "zone": "stack",
       "contents": []
-    },
-    {
-      "kind": "pendingChoice",
-      "chooser": "p1",
-      "choiceType": "PRIORITY_ACTION"
     }
   ]
 }

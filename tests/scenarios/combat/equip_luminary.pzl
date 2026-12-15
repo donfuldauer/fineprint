@@ -1,6 +1,6 @@
 {
   "pzlVersion": 1,
-  "title": "Equip a planeswalker as a creature then detach at the state check",
+  "title": "Equip a luminary as a creature then detach at the state check",
   "requirements": [
     "REQ-TEST-001",
     "REQ-TURN-002"
@@ -14,9 +14,9 @@
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.combat_gear": "607689d3fbcb3d9c32d42ed83f8130c7247efc93c16ba9aa9ed8331080aa2a04",
-      "test.sba_walker": "d79a4009592586fcc12e2c449c63972ff45ea6fae983888aa9126352c45edc35",
-      "test.basic_forest_control": "3e84cd6dc07bf3beac9699a11eb0a4294af82bee7906f2d6c252cab39d9f32d0"
+      "test.combat_gear": "b089e71780cfe5e49dd16c6eaa1d6e572ca57cca7144c6e0f93e9bcf74eb6657",
+      "test.sba_luminary": "438470dc43f98350df407f5a0602b0a54990055820d50a578701cae9767583d9",
+      "test.basic_forest_control": "84b7703d759ccea56681bca351d10cf8d78c620a703321be09537cf027e3701b"
     }
   },
   "prngSeed": 115,
@@ -37,8 +37,8 @@
       "owner": "p1"
     },
     {
-      "id": "walker",
-      "card": "test.sba_walker",
+      "id": "luminary",
+      "card": "test.sba_luminary",
       "owner": "p1",
       "counters": {
         "loyalty": 3
@@ -91,7 +91,7 @@
         "targets": [
           [
             {
-              "object": "walker"
+              "object": "luminary"
             }
           ]
         ]
@@ -133,7 +133,7 @@
       "kind": "zone",
       "zone": "battlefield",
       "contents": [
-        "walker",
+        "luminary",
         "gear",
         "land0"
       ],
@@ -146,7 +146,7 @@
           "type": "ATTACH",
           "fields": {
             "attachment": "gear",
-            "target": "walker"
+            "target": "luminary"
           }
         }
       ]
@@ -158,7 +158,7 @@
           "type": "UNATTACHED",
           "fields": {
             "attachment": "gear",
-            "host": "walker"
+            "host": "luminary"
           }
         }
       ]

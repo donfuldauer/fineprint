@@ -2,7 +2,7 @@
   "cardDefId": "test.reduce_one",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.reduce_one",
@@ -49,10 +49,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "b67ae5d307bae4641b08ba41c691ea628c9f14e107002005d155fc9460b14f95"
+  "definitionHash": "5da96b096c33ef64f144be535a0ccfcc60a7d5c6807a7aa9eba04dfc90194e11"
 }

@@ -2,7 +2,7 @@
   "cardDefId": "test.payment_warp",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.payment_warp",
@@ -52,10 +52,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "fe62694ae20acc0877a37a3db1e6558f119dc853b5ba0b93cd6e81ebf3fac4b1"
+  "definitionHash": "38cd5a7b84b5cf499cae9eb473a46d60c6e227f4218a092733f83b9c37012fe0"
 }

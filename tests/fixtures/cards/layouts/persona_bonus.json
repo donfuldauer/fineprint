@@ -1,23 +1,25 @@
 {
-  "cardDefId": "test.conspiracy_bonus",
-  "dslVersion": "1.0",
-  "definitionHash": "318a2552f2370189f5f7e4b91246720d1385a010747b099315b4076f1fc406ed",
+  "cardDefId": "test.persona_bonus",
+  "dslVersion": "2.0",
+  "definitionHash": "d8ae494190a4b55846861e781cf4b579fce8fcc9f9eab4c77f14cc07457a3a72",
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "layout": "CONSPIRACY",
+  "layout": "PERSONA",
   "faces": [
     {
       "faceKind": "MAIN",
-      "name": "test.conspiracy_bonus",
+      "name": "test.persona_bonus",
       "supertypes": [],
       "cardTypes": [
-        "Conspiracy"
+        "Persona"
       ],
       "subtypes": [],
+      "handModifier": 1,
+      "lifeModifier": 2,
       "text": [],
       "abilities": [
         {

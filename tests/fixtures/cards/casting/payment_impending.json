@@ -2,7 +2,7 @@
   "cardDefId": "test.payment_impending",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "name": "test.payment_impending",
@@ -54,10 +54,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "eebb13460749f46a7ea7333c988a2302b0eae7a877f029b821d65475b7d0bea0"
+  "definitionHash": "931f85a3e24b3c3976c63a6d81eba032e741793fbd387c0734d2ff165a5a0852"
 }

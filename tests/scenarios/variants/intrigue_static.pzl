@@ -1,6 +1,6 @@
 {
   "pzlVersion": 1,
-  "title": "A face-up conspiracy modifies another player\u2019s creature from command",
+  "title": "A face-up intrigue modifies another player\u2019s creature from command",
   "requirements": [
     "REQ-TEST-001",
     "REQ-OBJ-002"
@@ -9,13 +9,13 @@
     "905.4",
     "905.5"
   ],
-  "format": "LIVE:conspiracy",
+  "format": "LIVE:intrigue",
   "rulesBaseline": "test-baseline",
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.conspiracy_bonus": "318a2552f2370189f5f7e4b91246720d1385a010747b099315b4076f1fc406ed",
-      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+      "test.intrigue_bonus": "39aa22d06322dea2bc10277d8205fd3b856a5e53dd73afdad136aa4e5fcc4bf8",
+      "test.vanilla_colorless_2_2": "75ff46ca65b4a93f69e1dc07e675c03b1547233676bcdc46736c3812fb687102"
     }
   },
   "prngSeed": 135,
@@ -27,7 +27,7 @@
         "command": [
           {
             "id": "bonus",
-            "card": "test.conspiracy_bonus"
+            "card": "test.intrigue_bonus"
           }
         ]
       }

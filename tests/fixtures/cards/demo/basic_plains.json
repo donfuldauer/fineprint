@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.basic_plains",
   "colorIdentity": 0,
-  "definitionHash": "34be04512944d6b0c0c4cd356776139026a13b9508e1038ec9f5a5c4206c9ba7",
+  "definitionHash": "76b7f62d66c1c571ddff69cec9d52d08976259b2362278df7c4a99efa1c4edc9",
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [],
@@ -26,7 +26,7 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

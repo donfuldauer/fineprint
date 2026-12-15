@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.plane_empty",
-  "dslVersion": "1.0",
-  "definitionHash": "4a12efe743bfe93de4b5b6e538942cb947efd6e311d5c37d37c51399113d048d",
+  "dslVersion": "2.0",
+  "definitionHash": "394cfaedef5c9992cdfd7d6283033a3872bb77e338e492555012b8b027cc2680",
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

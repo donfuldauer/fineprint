@@ -1,11 +1,11 @@
 {
-  "cardDefId": "test.oath129_signature",
+  "cardDefId": "test.spell_leader129_signature",
   "colorIdentity": 0,
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
-      "name": "test.oath129_signature",
+      "name": "test.spell_leader129_signature",
       "cardTypes": [
         "Instant"
       ],
@@ -48,10 +48,10 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "697952ec9a04753346246d5bc137608d07f881148a55a3506000535dfbc5346e"
+  "definitionHash": "5ee9c6cf81d46ed15abb4105c17ffd5b6adca1c332e445f7b7527c2c11a1d4be"
 }

@@ -11,7 +11,7 @@
   "cardDatabase": {
     "version": "synthetic-library-1",
     "definitionHashes": {
-      "test.digital_seek": "31dbb990d69a60a83fe3f1e2efcb36e014dcfe2f24f540afa1141e578e4910d6"
+      "test.digital_seek": "f230f23b0186be3dc3ec972d921659fe77adac3843ec4621a326a988a91dfe9b"
     }
   },
   "prngSeed": 135,

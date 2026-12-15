@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.lore_draw",
   "colorIdentity": 2,
-  "definitionHash": "82f930b4be44201f6c18796c2d36609a60c1e96ad1f4faa745139593a276d258",
+  "definitionHash": "ff7bf7b831c36e1b78bcece5998a306c6e81052bac6048106fc1b732a10001ea",
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [
@@ -129,7 +129,7 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },

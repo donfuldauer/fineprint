@@ -1,10 +1,10 @@
 # Multiplayer regressions
 
 Run `cargo xtask pzl tests/scenarios/multiplayer` from the workspace root.
-The scripts use the live priority loop with four seats, except for the two-seat Brawl cast.
+The scripts use the live priority loop with four seats, except for the two-seat Short Leader cast.
 Each file pins the definitions it uses. The command return cases deliberately split control
 and ownership, so only the owner may answer. The unmarked 21-power creature provides a
-control for the commander damage case.
+control for the leader damage case.
 
 ## Departures
 
@@ -37,7 +37,7 @@ The matrix also lists separate live scripts and Rust tests outside this seven-te
 - `priority_from_*` rotates the active seat through the table.
 - `monarch_exit_*`, `initiative_exit_*` and `skip_lost_successor` check role succession.
 - `combat_goad` attacks another opponent while the goading player remains in the game.
-- `commander_cast` and `brawl_cast` play from the command zone.
+- `leader_cast` and `short_leader_cast` play from the command zone.
 - `return_graveyard_*` and `return_hand_*` exercise both answers for each return procedure.
 - `combat_leader` and `combat_ordinary` compare marked and unmarked physical cards.
 - `team_*` checks each team's life and poison boundaries. `combat_team` checks shared life.

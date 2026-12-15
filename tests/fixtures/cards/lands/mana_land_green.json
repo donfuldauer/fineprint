@@ -1,9 +1,9 @@
 {
   "cardDefId": "test.mana_land_green",
   "colorIdentity": 16,
-  "definitionHash": "692b72ae1971efed1a372a4ee5d8897bd83df00c738a12496efa979dd7ba179f",
+  "definitionHash": "6fe3d773e2e48b07473f57bd2d125ce02ecbec85780f335e8bdaa6bd7a5ba4d6",
   "digitalOnly": false,
-  "dslVersion": "1.0",
+  "dslVersion": "2.0",
   "faces": [
     {
       "abilities": [
@@ -53,7 +53,7 @@
     "testformat": "LEGAL"
   },
   "source": {
-    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "rulesTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
     "origin": "PARSER",
     "rulesBaseline": "test-baseline"
   },
