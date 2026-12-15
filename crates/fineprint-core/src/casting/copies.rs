@@ -462,15 +462,15 @@ fn choose_new_targets<S: CopyState>(
         return Ok(original.proposal.clone());
     }
     // CR 707.10c: any original target may be kept, even if illegal; a new one must be legal.
-    // Keeping every target is always allowed, so the bounds always admit the original count.
+    // The count chosen for each slot is a copied decision, even when it was zero.
     let slots: Vec<TargetSlot> = specs
         .iter()
         .zip(current)
         .map(|(spec, cur)| {
             let n = usize_to_u64(cur.len());
             TargetSlot {
-                min: spec.min.min(n),
-                max: spec.max.max(n),
+                min: n,
+                max: n,
                 legal: ascending(&spec.candidates),
                 current: cur.clone(),
             }

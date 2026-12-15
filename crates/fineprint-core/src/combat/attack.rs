@@ -1024,6 +1024,52 @@ impl<S: PayState> PayState for NoCastHooks<S> {
             .apply_payment_method(player, stack_object, offer, objects, remaining)
     }
 
+    fn mana_output_count(&self, player: PlayerId, source: ObjectId, ability_id: &str) -> usize {
+        self.inner.mana_output_count(player, source, ability_id)
+    }
+
+    fn activate_mana_with_choices(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        source: ObjectId,
+        ability_id: &str,
+        output: usize,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        self.inner
+            .activate_mana_with_choices(ctx, player, source, ability_id, output)
+    }
+
+    fn apply_payment_method_with_choices(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        stack_object: ObjectId,
+        offer: &PaymentMethodOffer,
+        objects: &[ObjectId],
+        remaining: &ManaComponent,
+    ) -> Result<Result<ManaComponent, PayError>, Interrupt> {
+        self.inner.apply_payment_method_with_choices(
+            ctx,
+            player,
+            stack_object,
+            offer,
+            objects,
+            remaining,
+        )
+    }
+
+    fn pay_cost_item_with_choices(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        stack_object: ObjectId,
+        item: &CostAST,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        self.inner
+            .pay_cost_item_with_choices(ctx, player, stack_object, item)
+    }
+
     // No spell is cast: the host's cast hooks are never reached.
     fn record_cast(&mut self, _player: PlayerId, _stack_object: ObjectId, _history: SpellHistory) {}
 
