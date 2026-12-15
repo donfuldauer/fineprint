@@ -684,13 +684,144 @@ jobs:
           npm run test:browser
           npm pack --dry-run
 
+  dotnet:
+    name: dotnet (${{ matrix.rid }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, rid: linux-x64, lib: libfineprint_ffi.so }
+          - { os: windows-latest, rid: win-x64, lib: fineprint_ffi.dll }
+          - { os: macos-latest, rid: osx-arm64, lib: libfineprint_ffi.dylib }
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-dotnet@v4.3.1
+        with:
+          dotnet-version: 10.0.x
+      - name: Build and stage native runtime
+        shell: bash
+        run: |
+          cargo build --locked --release -p fineprint-ffi
+          mkdir -p bindings/dotnet/native/${{ matrix.rid }}
+          cp target/release/${{ matrix.lib }} bindings/dotnet/native/${{ matrix.rid }}/
+      - name: Exercise native API and enforce managed coverage
+        run: dotnet test bindings/dotnet/FinePrint.Tests -c Release -p:CollectCoverage=true -p:Threshold=75 -p:ThresholdType=line
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: dotnet-runtime-${{ matrix.rid }}
+          path: bindings/dotnet/native/
+          if-no-files-found: error
+          retention-days: 2
+
+      - name: Generate a synthetic game and native Rust hash
+        if: runner.os == 'Linux'
+        run: |
+          cargo run --locked --release -p xtask -- demo-db
+          cargo run --locked --release -p fineprint-bindings --example web_parity -- target/demo > target/demo/reference.json
+      - uses: actions/upload-artifact@v4.6.2
+        if: runner.os == 'Linux'
+        with:
+          name: dotnet-synthetic-reference
+          path: |
+            target/demo/demo.fpdb
+            target/demo/decks.json
+            target/demo/reference.json
+          if-no-files-found: error
+          retention-days: 1
+
+  dotnet-pack:
+    runs-on: ubuntu-latest
+    needs: dotnet
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-dotnet@v4.3.1
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          pattern: dotnet-runtime-*
+          merge-multiple: true
+          path: bindings/dotnet/native/
+      - run: dotnet pack bindings/dotnet/FinePrint.Core -c Release -o packages
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: fineprint-nuget
+          path: packages/*.nupkg
+          if-no-files-found: error
+          retention-days: 2
+
+  dotnet-install:
+    name: dotnet-install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    needs: dotnet-pack
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/setup-dotnet@v4.3.1
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: fineprint-nuget
+          path: packages/
+      - name: Install into a clean app and exercise runtime resolution
+        shell: bash
+        run: |
+          dotnet new console -o fresh --no-restore
+          cd fresh
+          dotnet add package FinePrint.Core --version 0.1.0 --source ../packages
+          printf '%s\n' 'using FinePrint;' 'using IRulesEngine engine = new RulesEngine();' 'Console.WriteLine(engine.GetEngineInfo().RulesBaseline);' > Program.cs
+          dotnet run --no-restore
+
+  dotnet-demo:
+    name: dotnet-demo (${{ matrix.os }})
+    needs: dotnet-pack
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-dotnet@v4.3.1
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: fineprint-nuget
+          path: packages/
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: dotnet-synthetic-reference
+          path: target/demo/
+      - name: Compare seeded game to Rust and interact with both seats
+        shell: bash
+        run: |
+          dotnet restore clients/dotnet-demo --source packages
+          dotnet build clients/dotnet-demo -c Release --no-restore
+          demo=clients/dotnet-demo/bin/Release/net10.0/FinePrint.Demo.dll
+          dotnet "$demo" --db target/demo/demo.fpdb --decks target/demo/decks.json --seed 42 > game.jsonl
+          for seat in 1 2; do
+            printf 'concede\n' | dotnet "$demo" --human "$seat" > "seat-$seat.txt"
+          done
+          python clients/dotnet-demo/check.py
+
   main-status:
     name: main-status
     # Pull requests skip this job. On main (push, nightly, workflow_dispatch from main) a failed
     # run opens or comments on the `ci:main-broken` issue, and a passing run closes it, so a
     # Windows- or macOS-only break that the pull-request tier did not run is fixed first
     # (docs/DECISIONS.md "CI — PR tiers").
-    needs: [changes, c-abi, fmt, clippy, test, pzl, guards, req-coverage, differential, bench, wasm, web-demo]
+    needs: [changes, c-abi, fmt, clippy, test, pzl, guards, req-coverage, differential, bench, wasm, web-demo, dotnet, dotnet-pack, dotnet-install, dotnet-demo]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5

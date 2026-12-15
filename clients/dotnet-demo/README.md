@@ -1,0 +1,17 @@
+# Fine Print console demo
+
+Install the .NET 10 SDK. Build the local NuGet package as described in
+[the binding guide](../../bindings/dotnet/README.md). Run these commands at the repository root.
+
+```sh
+cargo xtask demo-db
+dotnet restore clients/dotnet-demo --source bindings/dotnet/packages
+dotnet run --project clients/dotnet-demo --no-restore -- --seed 42
+dotnet run --project clients/dotnet-demo --no-restore -- --human 2
+```
+
+The default match plays both seats automatically and prints the public event stream followed by the outcome, decision count, seed and final spectator hash. The CI check uses the same Rust reference as the browser client.
+
+Use `--list` for presets. Supply `--format ID`, `--db FILE.fpdb` and `--decks FILE.json` for a local collection. The deck file uses the generated manifest shape with a formatId and one entry containing a deck per seat. The local demo clears the external ban list reference. It does not validate tournament eligibility.
+
+Choose human seats using one-based numbers such as `--human 1,3` or `--human all`. Each human receives only their player view and request. On a shared terminal, pass control at the prompt and avoid session recording and scrollback. This local console relies on trusted participants. Enter a listed number for an offered action or use Enter for the displayed default. For structured decisions supply the response alone, for example `{"selectModes":{"modes":[0]}}` or `{"selectTargets":{"targets":[[{"player":2}]]}}`. The [portable schema](../../bindings/wasm-js/src/index.ts) lists response variants. Use `view` to inspect the seat projection, `bot` for one automated decision, or `concede` to leave the game.

@@ -121,8 +121,11 @@ impl World {
                 .activation(request.object, ability_id)
                 .map(|a| a.cost.clone())
                 .unwrap_or_default(),
-            CastKind::Spell { cast_mode, .. } => self
-                .alternative_cost(request.object, cast_mode)
+            CastKind::Spell {
+                cast_mode,
+                face_index,
+            } => self
+                .alternative_cost(request.object, cast_mode, *face_index)
                 .map(|mana| vec![CostAST::PayMana { mana }])
                 .unwrap_or_default(),
         }

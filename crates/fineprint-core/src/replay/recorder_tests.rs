@@ -304,3 +304,65 @@ fn req_api_005_trait_roundtrip_and_drift() {
     assert!(drift.session.is_none());
     assert!(!drift.drift.is_empty());
 }
+
+/// REQ-API-005, REQ-ING-008: replay may refer to already verified content,
+/// but reusing a log or a hash cannot install or replace verification evidence.
+#[test]
+fn req_api_005_trusted_override_is_idempotent_only() {
+    use crate::format::RULES_BASELINE;
+    use crate::support::{CardOverride, Change};
+    use serde_json::json;
+
+    let mut db = defs();
+    let mut d = db.remove(0);
+    d.source.rules_baseline = RULES_BASELINE.into();
+    let d = d.seal().unwrap();
+    let mut native = RulesEngine::new();
+    native.register_card_definitions(vec![d.clone(), db[0].clone()]);
+    let test = serde_json::to_vec(&json!({
+        "pzlVersion":1,"title":"replay evidence","requirements":["REQ-ING-010"],"cr":[],
+        "format":"testformat","rulesBaseline":RULES_BASELINE,
+        "cardDatabase":{"version":"1","definitionHashes":{(GREEN):d.definition_hash}},
+        "prngSeed":1,"players":[{"id":"p1","life":20},{"id":"p2","life":20}],
+        "battlefield":[{"id":"o","owner":"p1","card":GREEN}],"stack":[],
+        "turn":{"number":1,"activePlayer":"p1","phase":"PRECOMBAT_MAIN","step":"MAIN"},
+        "priority":"p1","script":[],
+        "assertions":[{"kind":"characteristics","object":"o","expect":{"power":2}}]
+    }))
+    .unwrap();
+    let change = CardOverride {
+        oracle_id: GREEN.into(),
+        oracle_text_hash: d.source.oracle_text_hash,
+        override_source: Some("client".into()),
+        change: Change::TestsOnly,
+        tests: vec![test],
+    };
+    assert_eq!(
+        native
+            .register_card_overrides(vec![change])
+            .coverage
+            .verified,
+        1
+    );
+    let trusted = native.card_definition(GREEN).unwrap().clone();
+    let id = native
+        .create_match(config(TimeoutPolicy::AutoPass), 42)
+        .unwrap();
+    native.concede(id, P1).unwrap();
+    let log = native.export_replay_log(id).unwrap();
+    db.push(trusted.clone());
+    let loaded = native.load_replay_log(&log, &db, None).unwrap();
+    assert_eq!(loaded.state_hash.as_deref(), Some(log.final_state_hash()));
+    assert!(matches!(
+        RulesEngine::new().load_replay_log(&log, &db, None),
+        Err(ReplayError::DatabaseRejected(_))
+    ));
+    let mut fabricated = trusted.clone();
+    fabricated.source.verified_by = Some(vec!["f".repeat(64)]);
+    let mut altered = trusted.clone();
+    altered.faces[0].name = "Changed".into();
+    let rejected =
+        native.register_card_definitions(vec![fabricated.seal().unwrap(), altered.seal().unwrap()]);
+    assert_eq!(rejected.rejected.len(), 2);
+    assert_eq!(native.card_definition(GREEN), Some(&trusted));
+}

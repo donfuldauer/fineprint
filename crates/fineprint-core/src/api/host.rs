@@ -33,8 +33,10 @@ mod instructions;
 mod payments;
 mod play;
 mod resolve;
+mod sagas;
 mod sandbox;
 pub(crate) mod smoke;
+mod tokens;
 mod triggers;
 use super::types::{GameOver, GameOverReason};
 use crate::choice::{ChoiceContext, ChoiceError, ChoiceResponse, Interrupt};
@@ -78,6 +80,8 @@ fn failure(message: String) -> Interrupt {
 /// Every engine component of one match (REQ-API-002).
 #[derive(Clone, Debug)]
 pub(super) struct World {
+    pub(super) catalog: Arc<BTreeMap<String, CardDefinitionDSL>>,
+    pub(super) vocabulary: &'static RulesVocabulary,
     pub(super) play: Play,
     /// The root game state.
     pub(super) game: GameState,
@@ -120,6 +124,7 @@ pub(super) struct Board<'a> {
     permanents: &'a Permanents,
     events: &'a EventState,
     defs: &'a BTreeMap<CardId, CardDefinitionDSL>,
+    back_faces: &'a std::collections::BTreeSet<ObjectId>,
     vocab: Option<&'static RulesVocabulary>,
 }
 
@@ -131,9 +136,28 @@ impl<'a> Board<'a> {
             permanents: &w.permanents,
             events: &w.events,
             defs: &w.defs,
+            back_faces: &w.play.back_faces,
             vocab: RulesVocabulary::bundled().ok(),
         }
     }
+}
+
+/// Apply the face selected by a modal play in zones where it matters.
+pub(crate) fn modal_query(
+    def: &CardDefinitionDSL,
+    mut query: LayoutQuery,
+    back: bool,
+) -> LayoutQuery {
+    use crate::layouts::{CastChoice, FaceUp};
+    if def.layout == fineprint_dsl::card::LayoutBehavior::DfcModal {
+        let face = if back { FaceUp::Back } else { FaceUp::Front };
+        match query.zone {
+            ZoneKind::Stack => query.cast = CastChoice::ModalFace(face),
+            ZoneKind::Battlefield => query.status.face_up = face,
+            _ => (),
+        }
+    }
+    query
 }
 
 impl ObjectWorld for Board<'_> {
@@ -155,9 +179,11 @@ impl ObjectWorld for Board<'_> {
             ..LayoutStatus::default()
         };
         let kind = record.zone.kind();
-        let query = LayoutQuery::new(kind).with_status(status);
-        // The play host currently casts the ordinary main face or left half.
-        // Some layout selectors require that choice even for the default play.
+        let query = modal_query(
+            def,
+            LayoutQuery::new(kind).with_status(status),
+            self.back_faces.contains(&id),
+        );
         let characteristics = if let Some(p) = permanent.filter(|p| !p.components.is_empty()) {
             crate::sandbox::combined(p, self.defs, query, self.vocab?)?
         } else {
@@ -511,6 +537,7 @@ impl HeartbeatHost for World {
         if self.game_over.is_some() {
             return Ok(idle_sba());
         }
+        self.refresh_chapters();
         let snap = self.clone();
         let board = Board::of(&snap);
         let env = GameEnvironment::new(&snap.game, &board);
@@ -531,6 +558,7 @@ impl HeartbeatHost for World {
                 permanents: ctx.permanents,
                 events: ctx.events,
                 defs: &defs,
+                back_faces: &snap.play.back_faces,
                 vocab: RulesVocabulary::bundled().ok(),
             };
             let env = GameEnvironment::new(ctx.game, &after);
@@ -803,16 +831,28 @@ impl TurnHost for World {
         Ok(())
     }
 
-    fn sagas_with_chapter_abilities(&self, _player: PlayerId) -> Vec<ObjectId> {
-        Vec::new()
+    fn sagas_with_chapter_abilities(&self, player: PlayerId) -> Vec<ObjectId> {
+        self.sagas(player)
     }
 
     fn add_lore_counters(
         &mut self,
-        _sagas: &[ObjectId],
-        _choices: &mut ChoiceContext<'_>,
+        sagas: &[ObjectId],
+        choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
-        Err(unsupported("lore counters"))
+        use crate::effects::EffectHost;
+        let events = sagas
+            .iter()
+            .copied()
+            .filter_map(|id| self.entry_lore(id))
+            .collect::<Vec<_>>();
+        if events.len() != sagas.len() {
+            return Err(unsupported("lore counters on non-Saga"));
+        }
+        if !events.is_empty() {
+            self.emit(choices, EventBatch::from_events(events))?;
+        }
+        Ok(())
     }
 
     fn first_strike_damage_step(&self) -> bool {

@@ -60,9 +60,15 @@ impl Script {
 }
 
 impl World {
+    fn request_face(&self, req: &CastRequest) -> Option<&CardFaceDSL> {
+        match req.kind {
+            CastKind::Spell { face_index, .. } => self.face_at(req.object, face_index),
+            CastKind::Ability { .. } => self.face(req.object),
+        }
+    }
     pub(super) fn script(&self, req: &CastRequest) -> Script {
         let mut out = Script::default();
-        if let Some(face) = self.face(req.object) {
+        if let Some(face) = self.request_face(req) {
             for a in &face.abilities {
                 match (a, &req.kind) {
                     (AbilityAST::Spell(a), CastKind::Spell { .. }) => {
@@ -136,6 +142,7 @@ impl World {
             })
     }
     pub(super) fn spell_supported(&self, p: PlayerId, object: ObjectId, f: &CardFaceDSL) -> bool {
+        let face_index = u32::from(f.face_kind == fineprint_dsl::card::FaceKind::Back);
         if f.subtypes.iter().any(|s| s == "Aura") {
             // Aura entry is performed by the permanent resolver. Accept only
             // an unambiguous attachment of the source to one required target.
@@ -143,7 +150,7 @@ impl World {
                 caster: p,
                 object,
                 kind: CastKind::Spell {
-                    face_index: 0,
+                    face_index,
                     cast_mode: "NORMAL".into(),
                 },
             });
@@ -191,7 +198,7 @@ impl World {
             caster: p,
             object,
             kind: CastKind::Spell {
-                face_index: 0,
+                face_index,
                 cast_mode: "NORMAL".into(),
             },
         })
@@ -250,11 +257,14 @@ impl World {
             .ok_or_else(|| failure("unknown source".into()))?
             .owner;
         let (id, source, kind) = match req.kind {
-            CastKind::Spell { .. } => {
+            CastKind::Spell { face_index, .. } => {
                 let face = self
-                    .face(req.object)
+                    .request_face(req)
                     .ok_or_else(|| failure("unknown spell".into()))?;
                 let facts = spell_facts(face);
+                if face_index == 1 {
+                    self.play.play_back = Some(req.object);
+                }
                 let id = self.move_card(
                     req.object,
                     ZoneKind::Stack,
@@ -361,7 +371,7 @@ impl CastState for World {
         })
     }
     fn source_has_quality(&self, req: &CastRequest, _: ObjectId, q: &str) -> bool {
-        self.face(req.object)
+        self.request_face(req)
             .is_some_and(|f| has_type(f, q) || keyword(f, q) || f.subtypes.iter().any(|s| s == q))
     }
     fn prohibition_applies(

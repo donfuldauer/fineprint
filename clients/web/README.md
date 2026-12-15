@@ -31,4 +31,4 @@ npx --no-install playwright install --with-deps chromium firefox webkit
 npm test
 ```
 
-The native example drives a full seeded bot match through the shared Rust binding and records its final hash, decision count and outcome in `target/parity.json`. Playwright drives the built web app against those expectations, tests private decisions across the engine's advertised formats, plays each seat against a bot, and imports both malformed and valid databases. All demo definitions are synthetic.
+The native example drives a full seeded bot match through the shared Rust binding and records its final hash, decision count and outcome in `target/parity.json`. Playwright drives the built web app against those expectations, plays lands from every private seat in all advertised formats, plays each seat against a bot, and imports both malformed and valid databases. All demo definitions are synthetic.

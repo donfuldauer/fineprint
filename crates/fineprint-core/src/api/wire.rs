@@ -14,8 +14,10 @@
 //! - `seed`, `format`, `decks`, `startingPlayer`: the match configuration;
 //! - `cards`: the RFC 8785 canonical JSON of every card definition the decks name, ascending
 //!   `cardDefId` (re-loaded with the strict loader, so every `definitionHash` is re-verified);
-//! - `answers`: every answer the match accepted, in order (passes included: a replay never
+//! - `answers`: every external answer the match accepted, in order (passes included: a replay never
 //!   depends on yield settings);
+//! - `shortcuts`: optional proposals indexed by external answer count. Replaying
+//!   the final response runs the agreed steps again.
 //! - `terminal`: a concession or a timeout loss that ended the game outside the choice
 //!   protocol, if any;
 //! - `state`: `GameState::serialize` of the live state, checked against the state the replay
@@ -50,6 +52,15 @@ pub(super) const MAGIC: &str = "fineprint.match-session";
 /// The envelope's format version.
 pub(super) const FORMAT_VERSION: u32 = 1;
 
+/// Proposals at a manual answer boundary, including a pending proposal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ShortcutWire {
+    pub(super) at: usize,
+    pub(super) player: u64,
+    pub(super) sequence: Vec<(u64, AnswerWire)>,
+}
+
 /// The serialized session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -69,6 +80,8 @@ pub(super) struct SessionWire {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) edits: Vec<(usize, String)>,
     pub(super) answers: Vec<AnswerWire>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) shortcuts: Vec<ShortcutWire>,
     pub(super) terminal: Option<TerminalWire>,
     pub(super) state: Vec<u8>,
 }

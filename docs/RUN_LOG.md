@@ -917,3 +917,7 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | 14-bindings | #104 FP-102 | task-executor | Codex | 1 | done | 589 native checkpoints matched Node and three browsers, bindings 94.33%, WASM 97.44% | Remaining facade work pending |
 | 15-clients | #107, #111 | fixture-author and task-executor | Codex | 1 | testing | Two 60-card decks validated, all 20 response controls passed three browsers | Full-game sweep pending |
 | 04-layers | #242, #251 | task-executor | Codex | 2 | testing | Aligned two state tests with dependency order following CI failure | 507aa2f |
+| 12-api | #341, #343 CR-029 | task-executor | Codex | 1 | done | Event projection and answer compatibility contract | Runtime pending |
+| 12-api | #353 | work-verifier | Codex | 1 | pass | 2/2 documentation requirements, guard on 1062 files, diff and paths clean | 5a44b4b |
+| 12-api | #353 | Orchestrator | Codex | 1 | merged | Required CI green, no review findings | 1ad3902 |
+| 15-clients | #111 FP-109 | task-executor | Codex | 2 | testing | Chromium human seats and format handoffs passed | Use unique seed and seat controls following CI failure |

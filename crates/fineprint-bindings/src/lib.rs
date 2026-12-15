@@ -66,6 +66,31 @@ struct Action {
     request_id: u64,
     response: ChoiceResponse,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProposedStep {
+    player: Value,
+    response: ChoiceResponse,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Proposal {
+    sequence: Vec<ProposedStep>,
+}
+
+fn shortcut(v: &Value) -> Result<Vec<(PlayerId, ChoiceResponse)>, String> {
+    let steps = if v.is_array() {
+        decode(v.clone())?
+    } else {
+        decode::<Proposal>(v.clone())?.sequence
+    };
+    steps
+        .into_iter()
+        .map(|s| Ok((player(&s.player)?, s.response)))
+        .collect()
+}
+
 fn action(v: Value) -> Result<PlayerAction, String> {
     let a: Action = decode(v)?;
     Ok(PlayerAction::Respond {
@@ -389,11 +414,15 @@ impl Engine {
                 .preview_auto_tap(session(s)?, player(p)?, &cost(mana)?)
                 .map(|plans| Value::Array(plans.iter().map(solution).collect()))
                 .map_err(err),
+            ("proposeShortcut", [s, p, proposal]) => e
+                .propose_shortcut(session(s)?, player(p)?, shortcut(proposal)?)
+                .map(step)
+                .map_err(err),
             ("executeSandboxCommand", [s, request]) => e
                 .execute_sandbox_command(session(s)?, &decode(request.clone())?)
                 .map(step)
                 .map_err(err),
-            ("proposeShortcut" | "forkMatch", _) => Err(format!("{UNSUPPORTED}{method}")),
+            ("forkMatch", _) => Err(format!("{UNSUPPORTED}{method}")),
             _ => Err(format!("unknown method or invalid argument list: {method}")),
         }
     }

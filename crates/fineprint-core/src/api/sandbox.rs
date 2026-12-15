@@ -56,6 +56,9 @@ impl Session {
         request: &SandboxRequest,
         json: String,
     ) -> Result<StepResult, ApiError> {
+        if self.shortcut.is_some() {
+            return Err(rejected("finish shortcut negotiation before editing"));
+        }
         let rewind = matches!(request.command, SandboxCommand::RewindToSnapshot { .. });
         if rewind && !self.origin.format.allow_engine_undo {
             return Err(rejected("engine undo is disabled by this format"));
@@ -97,6 +100,7 @@ impl Session {
             }
             Some(chunk)
         };
+        self.excluded = None;
         self.chunk = chunk;
         self.tap = tap;
         self.sandbox = mode;

@@ -25,8 +25,19 @@ impl SpellTrial {
     /// Run once with instructions, or as a negative control with the same cast and
     /// targets but no effect. A control still makes the same final zone change.
     pub(crate) fn resolve(self, control: bool) -> Result<Self, String> {
+        self.resolve_face(control, 0)
+    }
+
+    pub(crate) fn resolve_face(self, control: bool, face_index: u32) -> Result<Self, String> {
         let format = crate::format::preset("modern").ok_or("missing format preset")?;
         let mut world = World {
+            catalog: Arc::new(
+                self.defs
+                    .values()
+                    .map(|d| (d.card_def_id.clone(), d.clone()))
+                    .collect(),
+            ),
+            vocabulary: RulesVocabulary::bundled().map_err(|e| e.to_string())?,
             game: self.game,
             zones: self.zones,
             ids: self.ids,
@@ -47,7 +58,7 @@ impl SpellTrial {
             scheduler: None,
             game_over: None,
         };
-        world.prepare_trial(control)?;
+        world.prepare_trial(control, face_index)?;
         let mut session = ChoiceSession::start(world, resolve_top).map_err(|e| e.to_string())?;
         for _ in 0..64 {
             let Some(request) = session.pending() else {
@@ -85,13 +96,16 @@ impl SpellTrial {
 }
 
 impl World {
-    fn prepare_trial(&mut self, control: bool) -> Result<(), String> {
+    fn prepare_trial(&mut self, control: bool, face_index: u32) -> Result<(), String> {
         let [id] = self.zones.contents(ZoneId::Stack)[..] else {
             return Err("expected one spell".into());
         };
         let o = *self.zones.object(id).ok_or("missing spell")?;
         let p = o.controller;
-        let face = self.face(id).ok_or("missing spell face")?;
+        if face_index == 1 {
+            self.play.back_faces.insert(id);
+        }
+        let face = self.face_at(id, face_index).ok_or("missing spell face")?;
         if !self.spell_supported(p, id, face) {
             return Err("unsupported spell or missing legal targets".into());
         }
@@ -100,7 +114,7 @@ impl World {
             caster: p,
             object: id,
             kind: CastKind::Spell {
-                face_index: 0,
+                face_index,
                 cast_mode: "NORMAL".into(),
             },
         };
