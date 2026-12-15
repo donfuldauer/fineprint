@@ -842,6 +842,8 @@ fn perform_findings(
     let mut executed: Vec<ExecutedBatch> = Vec::new();
     if !moves.is_empty() {
         // CR 704.3, CR 704.7, CR 704.8: one simultaneous event through the bus.
+        // CR 404.3: the bus asks each owner after replacements. Asking here
+        // would include redirected cards or ask twice.
         let batch = EventBatch::from_events(moves);
         let report = if refresh_follow_ups {
             // Gate 06-turn F6/F13: each `Prevent` follow-up batch is resolved and executed with
