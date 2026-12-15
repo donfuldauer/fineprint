@@ -215,6 +215,7 @@ impl World {
     }
     pub(super) fn candidates(&self, ctx: &EvalContext, slot: &TargetSlotAST) -> Vec<ChoiceTarget> {
         let mut out = self.raw_candidates(ctx, slot);
+        out.retain(|&target| self.influence(ctx.controller, self.target_controller(target)));
         if let Some(id) = ctx.source
             && self.permanents.get(id).is_none()
             && let Some(face) = self.face(id)

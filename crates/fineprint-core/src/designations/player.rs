@@ -199,3 +199,31 @@ fn fire_for(holder: PlayerId, ability: SourcelessAbility) -> Option<PendingTrigg
     registered.register(holder, ability.kind());
     registered.fire(holder, holder, ability)
 }
+
+/// CR 726.4, 727.4. Successors start with the active seat, even when
+/// several players lose simultaneously. If no seat qualifies, clear the title.
+pub(crate) fn transfer_on_exit<H: DesignationHost>(
+    host: &mut H,
+    departed: PlayerId,
+    successors: &[PlayerId],
+    eligible: impl Fn(PlayerId) -> bool,
+) -> Option<PendingTrigger> {
+    if host.monarch() == Some(departed) {
+        if let Some(p) = successors.iter().copied().find(|&p| eligible(p)) {
+            become_monarch(host, p);
+        } else {
+            host.sourceless_mut()
+                .unregister(departed, SourcelessKind::Monarch);
+            host.set_monarch(None);
+        }
+    }
+    if host.initiative() == Some(departed) {
+        if let Some(&p) = successors.first() {
+            return take_initiative(host, p);
+        }
+        host.sourceless_mut()
+            .unregister(departed, SourcelessKind::Initiative);
+        host.set_initiative(None);
+    }
+    None
+}

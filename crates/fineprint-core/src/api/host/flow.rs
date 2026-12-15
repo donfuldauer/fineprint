@@ -167,6 +167,16 @@ impl World {
         let mut changed = std::collections::BTreeSet::new();
         loop {
             let mut remove = Vec::new();
+            // CR 800.4a. Expire control even when the original effect had no duration.
+            remove.extend(
+                self.game
+                    .effects()
+                    .iter()
+                    .filter_map(|(id, e)| match e.modification {
+                        LayerModification::SetController(p) if self.has_lost(p) => Some(id),
+                        _ => None,
+                    }),
+            );
             for (&id, (hook, ctx)) in &self.play.hooks.flow.expiry {
                 let expired = match hook {
                     ExpiryHook::WhilePredicateHolds(pred) => {

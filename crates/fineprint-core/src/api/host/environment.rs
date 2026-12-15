@@ -35,16 +35,40 @@ impl World {
 
 impl InterpEnv for World {
     fn players(&self) -> Vec<PlayerId> {
-        self.interp_env().players()
+        self.interp_env()
+            .players()
+            .into_iter()
+            .filter(|&p| {
+                !self.has_lost(p)
+                    && self
+                        .play
+                        .hooks
+                        .current
+                        .as_ref()
+                        .is_none_or(|ctx| self.influence(ctx.controller, p))
+            })
+            .collect()
     }
     fn active_player(&self) -> Option<PlayerId> {
-        self.interp_env().active_player()
+        self.interp_env()
+            .active_player()
+            .filter(|&p| !self.has_lost(p))
     }
     fn turn_number(&self) -> u64 {
         self.interp_env().turn_number()
     }
     fn objects_in(&self, z: Zone) -> Vec<ObjectId> {
-        self.interp_env().objects_in(z)
+        let mut ids = self.interp_env().objects_in(z);
+        if let Some(ctx) = &self.play.hooks.current
+            && self.limited_influence(ctx.controller).is_some()
+        {
+            ids.retain(|&id| {
+                self.interp_env().object(id).is_some_and(|o| {
+                    self.influence(ctx.controller, o.controller.unwrap_or(o.owner))
+                })
+            });
+        }
+        ids
     }
     fn object(&self, id: ObjectId) -> Option<ObjectView> {
         self.interp_env().object(id)

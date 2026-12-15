@@ -460,6 +460,16 @@ impl World {
     // CR 702.5c, 702.16c-d. Re-evaluate each restriction on attachment
     // and again before the ordinary type-based attachment checks in SBAs.
     pub(super) fn attachment_rules_allow(&self, id: ObjectId, host: AttachTarget) -> bool {
+        // CR 801.8, 801.9. Recheck attachments when the ring changes.
+        if let Some(source) = self.live_controller(id) {
+            let target = match host {
+                AttachTarget::Player(p) => Some(p),
+                AttachTarget::Permanent(o) => self.live_controller(o),
+            };
+            if target.is_some_and(|p| !self.influence(source, p)) {
+                return false;
+            }
+        }
         let Ok(rules) = self.live_rules() else {
             return false;
         };

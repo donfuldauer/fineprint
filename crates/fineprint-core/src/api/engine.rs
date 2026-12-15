@@ -54,8 +54,10 @@ use crate::zones::{MoveRequest, Position, ZoneKind, Zones, ZonesConfig};
 #[cfg(feature = "simulation")]
 mod simulation;
 
-/// The only number of seats this version supports.
+/// Minimum seat count.
 pub const SUPPORTED_SEATS: usize = 2;
+/// Maximum seats per session to bound untrusted setup and solver inputs.
+pub const MAX_SEATS: usize = 32;
 
 /// The most cards one main deck may put into a library (a guard against untrusted counts).
 pub const MAX_LIBRARY_CARDS: u64 = 1_000;
@@ -65,13 +67,11 @@ pub const MAX_LIBRARY_CARDS: u64 = 1_000;
 const MAX_RUNS: usize = 100_000;
 
 /// The rules areas the API cannot run yet (REQ-ARCH-000), in a fixed order.
-const NOT_IMPLEMENTED: [&str; 6] = [
+const NOT_IMPLEMENTED: [&str; 4] = [
     "alternate casting costs and layouts",
     "special actions outside supported abilities",
     "triggered abilities outside supported events",
     "continuous effects",
-    "multiplayer combat",
-    "games of more than two players",
 ];
 
 /// The public engine API (REQ-API-002, SRS 13.2), a synchronous state-transition library
@@ -327,6 +327,7 @@ struct Session {
     root: Option<Arc<fork::Root>>,
     sandbox: crate::sandbox::SandboxMode<Arc<World>>,
     edits: Vec<(usize, String)>,
+    departures: Vec<(usize, usize, TerminalWire)>,
     delta: Vec<crate::view::OmniscientEvent>,
     journal: Option<Journal>,
     origin: Origin,
@@ -354,7 +355,7 @@ fn internal(e: impl fmt::Display) -> ApiError {
 impl Session {
     /// Builds the world of `origin` and runs it up to the first decision.
     fn open(origin: Origin) -> Result<Session, ApiError> {
-        let mut game = GameState::new(origin.seed, SUPPORTED_SEATS, origin.format.starting_life)
+        let mut game = GameState::new(origin.seed, origin.decks.len(), origin.format.starting_life)
             .map_err(internal)?;
         let players = game.turn_order().to_vec();
         let mut zones = Zones::new(
@@ -439,6 +440,7 @@ impl Session {
             root,
             sandbox: crate::sandbox::SandboxMode::with_default_capacity(),
             edits: Vec::new(),
+            departures: Vec::new(),
             delta: Vec::new(),
             journal: None,
             origin,
@@ -512,7 +514,8 @@ impl Session {
             self.answers
                 .len()
                 .saturating_add(self.shortcuts.len())
-                .saturating_add(self.edits.len()),
+                .saturating_add(self.edits.len())
+                .saturating_add(self.departures.len()),
         )
         .unwrap_or(u64::MAX);
         self.root
@@ -627,6 +630,56 @@ impl Session {
         Ok(events)
     }
 
+    /// CR 800.4a. Replay the current chunk with a departure at the current
+    /// decision boundary. Previously accepted choices remain unchanged.
+    fn leave(&mut self, terminal: Terminal) -> Result<StepResult, ApiError> {
+        let (player, wire, reason) = match terminal {
+            Terminal::Concede(p) => (
+                p,
+                TerminalWire::Concede(p.get()),
+                crate::view::PlayerLeftReason::Conceded,
+            ),
+            Terminal::TimeoutLoss(p) => (
+                p,
+                TerminalWire::TimeoutLoss(p.get()),
+                crate::view::PlayerLeftReason::TimedOut,
+            ),
+        };
+        self.check_player(player)?;
+        if self.is_over() || self.live.eliminated(player) {
+            return Err(ApiError::GameOver);
+        }
+        if self
+            .players
+            .iter()
+            .filter(|&&p| !self.live.eliminated(p))
+            .count()
+            <= 2
+        {
+            return Ok(self.end(terminal));
+        }
+        let mut next = self.live.clone();
+        next.lose_seat(player)
+            .map_err(|e| ApiError::Internal(format!("departure: {e:?}")))?;
+        let chunk = self.chunk.as_ref().ok_or(ApiError::NoPendingChoice)?;
+        let mut base = chunk.base().clone();
+        let index = u64::try_from(chunk.answers().len()).map_err(internal)?;
+        base.play.checkpoints.insert(index, Arc::new(next));
+        let tap = Arc::new(Mutex::new(None));
+        let chunk = ChoiceSession::replay(base, procedure(Arc::clone(&tap)), chunk.answers())
+            .map_err(internal)?;
+        self.chunk = Some(chunk);
+        self.tap = tap;
+        self.shortcut = None;
+        self.excluded = None;
+        self.departures
+            .push((self.answers.len(), self.edits.len(), wire));
+        self.settle()?;
+        self.delta = vec![crate::view::OmniscientEvent::PlayerLeftGame { player, reason }];
+        self.record_tick();
+        Ok(self.result(Vec::new()))
+    }
+
     /// Ends the game outside the choice protocol.
     fn end(&mut self, terminal: Terminal) -> StepResult {
         let (player, reason) = match terminal {
@@ -714,6 +767,7 @@ impl Session {
             cards,
             sandboxed: self.sandbox.sandboxed(),
             edits: self.edits.clone(),
+            departures: self.departures.clone(),
             answers: self.answers.iter().map(AnswerWire::from).collect(),
             shortcuts: self.shortcuts.clone(),
             terminal: self.terminal.map(|t| match t {
@@ -782,8 +836,14 @@ fn check_config(
 ) -> Result<(), ApiError> {
     format.check().map_err(|_| ApiError::InvalidFormat)?;
     let seats = u32::try_from(decks.len()).unwrap_or(u32::MAX);
-    if decks.len() != SUPPORTED_SEATS || seats < format.players.min || seats > format.players.max {
+    if !(SUPPORTED_SEATS..=MAX_SEATS).contains(&decks.len())
+        || seats < format.players.min
+        || seats > format.players.max
+    {
         return Err(ApiError::UnsupportedPlayerCount);
+    }
+    if !format.players.seat_ranges.is_empty() && format.players.seat_ranges.len() != decks.len() {
+        return Err(ApiError::InvalidFormat);
     }
     if let Some(p) = starting_player
         && !(1..=seats).any(|i| PlayerId::new(u64::from(i)) == p)
@@ -991,9 +1051,26 @@ impl RulesEngine {
             Session::open(origin).map_err(|e| e.to_string())?
         };
         let mut edits = wire.edits.into_iter().peekable();
+        let mut departures = wire.departures.into_iter().peekable();
         let mut shortcuts = wire.shortcuts.into_iter().peekable();
         for answer in wire.answers.into_iter().map(Some).chain([None]) {
-            while let Some((_, json)) = edits.next_if(|(at, _)| *at == session.answers.len()) {
+            loop {
+                if let Some((_, _, loss)) = departures
+                    .next_if(|(a, e, _)| *a == session.answers.len() && *e == session.edits.len())
+                {
+                    let terminal = match loss {
+                        TerminalWire::Concede(id) => Terminal::Concede(PlayerId::new(id)),
+                        TerminalWire::TimeoutLoss(id) => Terminal::TimeoutLoss(PlayerId::new(id)),
+                    };
+                    session.leave(terminal).map_err(|e| e.to_string())?;
+                    if session.terminal.is_some() {
+                        return Err("unexpected terminal departure".into());
+                    }
+                    continue;
+                }
+                let Some((_, json)) = edits.next_if(|(at, _)| *at == session.answers.len()) else {
+                    break;
+                };
                 let request = serde_json::from_str(&json).map_err(|e| e.to_string())?;
                 session.edit(&request, json).map_err(|e| e.to_string())?;
             }
@@ -1017,6 +1094,9 @@ impl RulesEngine {
                     .map_err(|e| e.to_string())?;
             }
         }
+        if departures.next().is_some() {
+            return Err("out of order departure".into());
+        }
         if shortcuts.next().is_some() {
             return Err("out-of-order shortcut".into());
         }
@@ -1036,7 +1116,10 @@ impl RulesEngine {
             if session.is_over() {
                 return Err("a terminal entry after the end of the game".to_owned());
             }
-            session.end(terminal);
+            session.leave(terminal).map_err(|e| e.to_string())?;
+            if session.terminal.is_none() {
+                return Err("nonterminal loss".into());
+            }
         }
         let state = session.live.game.serialize().map_err(|e| e.to_string())?;
         if state != wire.state {
@@ -1358,7 +1441,7 @@ impl IRulesEngine for RulesEngine {
         if !s.control.can_concede(player) {
             return Err(ApiError::NotYourChoice);
         }
-        let result = s.end(Terminal::Concede(player));
+        let result = s.leave(Terminal::Concede(player))?;
         s.accepted(session, player, ReplayAction::Concede { player }, result)
     }
 
@@ -1373,7 +1456,7 @@ impl IRulesEngine for RulesEngine {
             return Err(ApiError::NoPendingChoice);
         }
         let result = match s.origin.format.timeout_policy {
-            TimeoutPolicy::GameLoss => Ok(s.end(Terminal::TimeoutLoss(player))),
+            TimeoutPolicy::GameLoss => s.leave(Terminal::TimeoutLoss(player)),
             TimeoutPolicy::AutoPass | TimeoutPolicy::AutoPassThenDefaultChoice => {
                 s.answer(pending.default_on_timeout)
             }

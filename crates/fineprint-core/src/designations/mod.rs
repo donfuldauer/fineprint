@@ -38,7 +38,7 @@ use crate::triggers::SourcelessTriggers;
 mod day_night;
 mod dungeon;
 mod instruction;
-mod player;
+pub(crate) mod player;
 mod ring;
 mod speed;
 

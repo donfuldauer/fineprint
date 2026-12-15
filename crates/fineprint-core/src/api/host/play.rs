@@ -35,6 +35,8 @@ pub(crate) struct Intervention {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
+    pub(super) seats_at_turn_start: Vec<PlayerId>,
+    pub(super) departed: BTreeSet<PlayerId>,
     pub(super) phased_under: BTreeMap<ObjectId, PlayerId>,
     pub(super) previous_casts: BTreeMap<PlayerId, i64>,
     pub(super) face_down_effects: BTreeMap<ObjectId, fineprint_base::ids::EffectId>,

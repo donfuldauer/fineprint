@@ -82,6 +82,8 @@ pub(super) struct SessionWire {
     pub(super) sandboxed: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) edits: Vec<(usize, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) departures: Vec<(usize, usize, TerminalWire)>,
     pub(super) answers: Vec<AnswerWire>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) shortcuts: Vec<ShortcutWire>,

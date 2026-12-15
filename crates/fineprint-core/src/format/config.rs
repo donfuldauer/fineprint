@@ -86,6 +86,9 @@ pub struct PlayerRules {
     pub shared_team_turns: bool,
     /// Range of influence; null when unlimited.
     pub range_of_influence: Option<u32>,
+    /// Optional distance per seat in deck order. None denotes unlimited influence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seat_ranges: Vec<Option<u32>>,
     /// Whether a creature may attack several players.
     pub attack_multiple_players: bool,
 }

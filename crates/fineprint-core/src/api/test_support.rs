@@ -70,6 +70,7 @@ pub(super) fn format(timeout: TimeoutPolicy) -> FormatConfig {
             teams: None,
             shared_team_turns: false,
             range_of_influence: None,
+            seat_ranges: Vec::new(),
             attack_multiple_players: false,
         },
         starting_life: 20,

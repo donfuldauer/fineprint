@@ -21,7 +21,11 @@ pub fn preset(id: &str) -> Option<FormatConfig> {
     if !PRESET_IDS.contains(&id) {
         return None;
     }
-    Some(FormatConfig {
+    Some(constructed(id))
+}
+
+fn constructed(id: &str) -> FormatConfig {
+    FormatConfig {
         format_id: id.to_string(),
         rules_baseline: RULES_BASELINE.to_string(),
         deck: DeckRules {
@@ -38,6 +42,7 @@ pub fn preset(id: &str) -> Option<FormatConfig> {
             teams: None,
             shared_team_turns: false,
             range_of_influence: None,
+            seat_ranges: Vec::new(),
             attack_multiple_players: true,
         },
         starting_life: 20,
@@ -59,5 +64,16 @@ pub fn preset(id: &str) -> Option<FormatConfig> {
             set: Vec::new(),
         },
         banlist_ref: Some(format!("banlists/{id}@{PRESET_BANLIST_VERSION}")),
-    })
+    }
+}
+
+/// Free-for-all constructed configuration (REQ-FMT-001, CR 802.1).
+#[must_use]
+pub fn multiplayer() -> FormatConfig {
+    let mut config = constructed("multiplayer");
+    config.players.min = 3;
+    config.players.max = crate::api::MAX_SEATS as u32;
+    config.mulligan.free_first_mulligan_multiplayer = true;
+    config.banlist_ref = None;
+    config
 }

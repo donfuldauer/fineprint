@@ -369,6 +369,18 @@ pub fn detect_with_pre_event_memory(
     turn: u64,
     events: &[TriggerEvent],
 ) -> Vec<WaitingTrigger> {
+    detect_in_scope(env, pre_memory, memory, turn, events, |_, _, _| true)
+}
+
+/// CR 801.7. Filter before grouping occurrences and consuming limits.
+pub(crate) fn detect_in_scope(
+    env: &dyn TriggerEnv,
+    pre_memory: &MemoryTable,
+    memory: &mut MemoryTable,
+    turn: u64,
+    events: &[TriggerEvent],
+    visible: impl Fn(StateView, PlayerId, &TriggerEvent) -> bool,
+) -> Vec<WaitingTrigger> {
     if events.is_empty() {
         return Vec::new();
     }
@@ -386,6 +398,7 @@ pub fn detect_with_pre_event_memory(
             for er in regs {
                 if !event.kinds.contains(&er.matcher.kind)
                     || view_for(env, er.look_back, event) != view
+                    || !visible(view, er.reg.controller, event)
                     || !matches(env, view, er.reg, er.matcher, event)
                 {
                     continue;

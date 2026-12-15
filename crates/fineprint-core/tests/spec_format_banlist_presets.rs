@@ -180,6 +180,7 @@ fn presets_match_table() {
                 teams: None,
                 shared_team_turns: false,
                 range_of_influence: None,
+                seat_ranges: Vec::new(),
                 attack_multiple_players: true
             }
         );

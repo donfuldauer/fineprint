@@ -31,6 +31,7 @@ mod action_native;
 mod combat;
 mod layouts;
 mod loop_state;
+mod multiplayer;
 pub(crate) use layouts::room_base;
 #[path = "../turn/control_host.rs"]
 mod control_host;
@@ -665,7 +666,20 @@ impl HeartbeatHost for World {
         let env = GameEnvironment::new(&snap.game, &board);
         let life_rule = |p, delta| snap.life_prohibited(p, delta);
         let provider = LayeredProvider::new(snap.game.effects(), &env).with_life_rule(&life_rule);
-        let registry = SbaRegistry::standard();
+        let mut registry = SbaRegistry::standard();
+        if self.format.players.range_of_influence.is_some()
+            || !self.format.players.seat_ranges.is_empty()
+        {
+            let mut pairs = std::collections::BTreeSet::new();
+            for &source in self.game.turn_order() {
+                for &other in self.game.turn_order() {
+                    if self.influence(source, other) {
+                        pairs.insert((source, other));
+                    }
+                }
+            }
+            registry.scope_worlds(pairs);
+        }
         let effects = snap.game.effects().clone();
         let defs = Arc::clone(&self.defs);
         let old_aura = self.sba_env.illegal_aura_targets.clone();
@@ -761,6 +775,11 @@ impl HeartbeatHost for World {
             self.play.error = Some(e);
         }
         if out.as_ref().is_ok_and(|o| !o.lost_players.is_empty()) {
+            if self.game.player_count() > 2
+                && let Err(e) = self.departures()
+            {
+                self.play.error = Some(e);
+            }
             self.check_game_over();
         }
         out
@@ -885,6 +904,13 @@ impl TurnHost for World {
         if self.game_over.is_some() {
             return Ok(());
         }
+        self.play.seats_at_turn_start = self
+            .game
+            .turn_order()
+            .iter()
+            .copied()
+            .filter(|&p| !self.has_lost(p))
+            .collect();
         self.play.control.begin_turn(active);
         self.fire_hooks(crate::effects::TurnEvent::TurnBegins {
             player: active,
@@ -1042,7 +1068,7 @@ impl TurnHost for World {
         player: PlayerId,
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
-        if self.game_over.is_some() {
+        if self.game_over.is_some() || self.has_lost(player) {
             return Ok(());
         }
         crate::effects::EffectHost::emit(

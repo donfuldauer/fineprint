@@ -44,6 +44,14 @@ impl Rule {
         )
     }
     fn matches(&self, w: &World, id: ObjectId) -> bool {
+        if w.zones.object(id).is_some_and(|o| {
+            !w.influence(
+                self.controller,
+                w.live_controller(id).unwrap_or(o.controller),
+            )
+        }) {
+            return false;
+        }
         if self.self_only() {
             return self.source == id;
         }
@@ -439,7 +447,7 @@ impl World {
                     None | Some(Field::Any) => true,
                     _ => false,
                 };
-                if !affected || !player {
+                if !affected || !player || !self.influence(r.controller, p) {
                     return false;
                 }
                 if let Some(Field::Int(n)) = r.field("dredge") {

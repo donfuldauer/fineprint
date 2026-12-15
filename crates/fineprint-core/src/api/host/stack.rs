@@ -353,7 +353,7 @@ impl World {
                 Instruction::CopySpellOrAbility{objects:ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::Target{slot:s}),..}
                 | Instruction::ChangeTargets{objects:ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::Target{slot:s}),..}
                 if *s==slot.slot)){
-            out.extend(self.play.stack.iter().filter(|e|!matches!(e.kind,EntryKind::Spell(_))).map(|e|ChoiceTarget::Object(e.id)));
+            out.extend(self.play.stack.iter().filter(|e|!matches!(e.kind,EntryKind::Spell(_)) && self.influence(ctx.controller,e.controller)).map(|e|ChoiceTarget::Object(e.id)));
             out.sort();
             out.dedup();
         }

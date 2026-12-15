@@ -283,11 +283,14 @@ fn req_api_002_create_match_refusals() {
     );
     let mut three = config(TimeoutPolicy::AutoPass);
     three.decks.push(deck_of(GREEN, 5));
-    three.format.players.max = 3;
     assert_eq!(
-        e.create_match(three, 1),
+        e.create_match(three.clone(), 1),
         Err(ApiError::UnsupportedPlayerCount)
     );
+    three.format.players.max = 3;
+    assert!(e.create_match(three.clone(), 1).is_ok());
+    three.format.players.seat_ranges = vec![Some(1)];
+    assert_eq!(e.create_match(three, 1), Err(ApiError::InvalidFormat));
     let mut multiplayer_only = config(TimeoutPolicy::AutoPass);
     multiplayer_only.format.players.min = 3;
     multiplayer_only.format.players.max = 4;
@@ -1120,4 +1123,34 @@ fn req_net_004_facade_private_draws_and_choice_order() {
             .expect("last delta"),
         end.domain_events
     );
+}
+
+#[test]
+fn req_fmt_001_003_api_002_turn_001_002_multiplayer() {
+    let mut cfg = config(TimeoutPolicy::AutoPass);
+    cfg.format.players.max = 4;
+    cfg.format.players.attack_multiple_players = true;
+    cfg.starting_player = Some(P1);
+    cfg.decks.extend([deck_of(RED, 5), deck_of(GREEN, 5)]);
+    let mut e = engine();
+    for skips in [0, 4, 6] {
+        let id = e.create_match(cfg.clone(), 42).expect("four seats");
+        for _ in 0..skips {
+            let q = e.get_pending_choice(id).unwrap().unwrap();
+            e.submit_timeout(id, q.chooser).expect("pass");
+        }
+        let departed = e.get_pending_choice(id).unwrap().unwrap().chooser;
+        let outcome = e.concede(id, departed).expect("leave");
+        assert!(outcome.game_over.is_none());
+        assert_ne!(outcome.pending.unwrap().chooser, departed);
+        assert!(e.concede(id, departed).is_err());
+        let bytes = e.serialize_state(id).unwrap();
+        let saved = e.deserialize_state(&bytes).expect("restore after loss");
+        assert_eq!(e.get_pending_choice(id), e.get_pending_choice(saved));
+        let result = play_out(&mut e, id);
+        assert_eq!(result, play_out(&mut e, saved));
+        let over = result.last().unwrap().game_over.as_ref().unwrap();
+        assert_eq!(over.winners.len(), 1);
+        assert_eq!(over.losers.len(), 3);
+    }
 }

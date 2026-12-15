@@ -168,6 +168,13 @@ fn ask_mulligan<H: GameStartHost + ?Sized>(
     choices: &mut ChoiceContext<'_>,
 ) -> Result<Option<Vec<ObjectId>>, Interrupt> {
     host.before_decision(choices.next_request_id().get());
+    if host
+        .game()
+        .player(player)
+        .is_some_and(|p| p.designation(crate::sba::LOST_THE_GAME).is_some())
+    {
+        return Ok(Some(Vec::new()));
+    }
     let hand = host.hand(player);
     let default_bottom: Vec<ObjectId> = hand
         .iter()
@@ -356,6 +363,11 @@ pub(crate) fn run_from_cursor<H: GameStartHost + ?Sized>(
             deciding.remove(0);
         }
         // CR 103.5: all who decided to take a mulligan do so at the same time.
+        cursor.redrawing.retain(|&p| {
+            host.game()
+                .player(p)
+                .is_some_and(|s| s.designation(crate::sba::LOST_THE_GAME).is_none())
+        });
         for &p in &cursor.redrawing {
             if let Some(t) = taken.get_mut(&p) {
                 *t += 1;

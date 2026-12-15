@@ -379,7 +379,7 @@ impl World {
     fn observe(&mut self, before: &World, events: &[TriggerEvent]) -> Result<(), Interrupt> {
         let mut memory = self.memories.clone();
         self.designation_events(before, events);
-        let waiting = detect_with_pre_event_memory(
+        let waiting = detect_in_scope(
             &Views {
                 before,
                 after: self,
@@ -388,6 +388,31 @@ impl World {
             &mut memory,
             self.turn_number(),
             events,
+            |view, controller, event| {
+                // CR 801.7a. Check the appropriate side of a zone change.
+                let (world, id) = match view {
+                    StateView::PreEvent => (before, event.subject_pre),
+                    StateView::PostEvent => (&*self, event.subject_post),
+                };
+                let inside = |p| world.influence(controller, p);
+                let visible = |object| {
+                    world
+                        .object(object)
+                        .is_none_or(|o| inside(o.controller.unwrap_or(o.owner)))
+                };
+                !self.has_lost(controller)
+                    && (world.limited_influence(controller).is_none()
+                        || event.subject_player.is_none_or(inside)
+                            && id.is_none_or(visible)
+                            && event.fields.values().all(|value| match value {
+                                EventField::Object(o) => visible(*o),
+                                EventField::Objects(objects) => {
+                                    objects.iter().copied().all(visible)
+                                }
+                                EventField::Player(p) => inside(*p),
+                                EventField::Value(_) => true,
+                            }))
+            },
         );
         self.memories = memory;
         self.fire_delayed(before, &waiting);

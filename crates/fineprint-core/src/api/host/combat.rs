@@ -43,6 +43,7 @@ use crate::txn::Transactions;
 pub(super) struct Combat {
     active: Option<PlayerId>,
     defender: Option<PlayerId>,
+    single_defender: Option<PlayerId>,
     declared: bool,
     seen_blocked: BTreeSet<ObjectId>,
     walkers: BTreeSet<ObjectId>,
@@ -393,7 +394,14 @@ impl World {
             .skip(start + 1)
             .take(order.len().saturating_sub(1))
             .copied()
-            .filter(|&p| !self.has_lost(p))
+            .filter(|&p| {
+                self.influence(active, p)
+                    && self
+                        .play
+                        .combat
+                        .single_defender
+                        .is_none_or(|selected| p == selected)
+            })
             .collect()
     }
 
@@ -432,6 +440,41 @@ impl World {
     ) -> Result<(), Interrupt> {
         self.play.combat.active = Some(active);
         match step {
+            Step::BeginningOfCombat if !self.format.players.attack_multiple_players => {
+                // CR 802.2. Without the multiple-defender option, choose one opponent.
+                self.restore_edit(choices.next_request_id().get());
+                if self.has_lost(active) {
+                    return Ok(());
+                }
+                let players = self.defending_seats();
+                if players.len() > 1 {
+                    let request = PendingChoiceRequest {
+                        request_id: choices.next_request_id(),
+                        chooser: active,
+                        choice_type: ChoiceType::ChoosePlayer,
+                        reason: ChoiceReason {
+                            cr: "CR 802.2".into(),
+                            source: None,
+                        },
+                        min: 1,
+                        max: 1,
+                        hidden: false,
+                        reveal_to: vec![],
+                        default_on_timeout: ChoiceResponse::SubmitPlayer { player: players[0] },
+                        options: ChoiceOptions::Validator(ValidatorContract {
+                            min: 1,
+                            max: 1,
+                            rule: ValidatorRule::Payload,
+                        }),
+                        payload: ChoicePayload::ChoosePlayer { players },
+                    };
+                    let answer = choices.ask(request.clone())?;
+                    request.validate(&answer).map_err(failure)?;
+                    if let ChoiceResponse::SubmitPlayer { player } = answer {
+                        self.play.combat.single_defender = Some(player);
+                    }
+                }
+            }
             Step::DeclareAttackers => self.attack_step(choices)?,
             Step::DeclareBlockers => {
                 self.play.combat.rules = self.live_rules()?;
@@ -476,6 +519,9 @@ impl World {
         }
         let id = choices.next_request_id();
         self.restore_edit(id.get());
+        if self.has_lost(self.attacking_player()) {
+            return Ok(());
+        }
         let options = combat::attack_options(self);
         let answer = ask_declaration(
             choices,
@@ -646,6 +692,9 @@ impl World {
             Vec::new()
         } else {
             self.restore_edit(id.get());
+            if self.has_lost(self.defending_player()) {
+                return Ok(());
+            }
             let options = combat::block_options(self);
             let answer = ask_declaration(
                 choices,
@@ -1080,7 +1129,12 @@ impl DamageHost for World {
     fn attacked(&self, attacker: ObjectId) -> Attacked {
         match self.permanents.get(attacker).map(|p| p.combat().attack) {
             Some(Attacking::Attacking(Some(AttackTarget::Player(player)))) => {
-                Attacked::Player(player)
+                // CR 800.4e. The attacker remains attacking but assigns no player damage.
+                if self.has_lost(player) {
+                    Attacked::Nothing
+                } else {
+                    Attacked::Player(player)
+                }
             }
             Some(Attacking::Attacking(Some(AttackTarget::Permanent(id)))) => {
                 if self.play.combat.walkers.contains(&attacker) {
@@ -1099,6 +1153,7 @@ impl DamageHost for World {
             }
             Some(Attacking::Attacking(None)) if self.play.combat.walkers.contains(&attacker) => {
                 self.combat_defender(attacker)
+                    .filter(|&p| !self.has_lost(p))
                     .map_or(Attacked::Nothing, |defending_player| {
                         Attacked::RemovedPlaneswalker { defending_player }
                     })
@@ -1155,6 +1210,7 @@ impl World {
         }
         let events = damage
             .iter()
+            .filter(|d| !matches!(d.target,DamageTarget::Player(p) if self.has_lost(p)))
             .map(|d| {
                 Ok(GameEvent::Damage {
                     source: Some(d.source),

@@ -68,7 +68,9 @@ pub(crate) use engine::inspect::contributions;
 pub use engine::inspect::{
     EvaluatedObjectBreakdown, LayerContribution, LegalityExplanation, RuleModifier,
 };
-pub use engine::{ForkOptions, IRulesEngine, MAX_LIBRARY_CARDS, RulesEngine, SUPPORTED_SEATS};
+pub use engine::{
+    ForkOptions, IRulesEngine, MAX_LIBRARY_CARDS, MAX_SEATS, RulesEngine, SUPPORTED_SEATS,
+};
 pub use fineprint_base::ids::PlayerId;
 pub use host::UNSUPPORTED;
 pub use types::{
