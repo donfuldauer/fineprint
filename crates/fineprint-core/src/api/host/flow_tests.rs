@@ -173,3 +173,82 @@ fn req_layer_003_player_parts_observe_only_explicitly_unlocked_sets() {
         });
     }
 }
+
+#[test]
+fn req_event_002_reflexive_counts_performed_optional_actions() {
+    for (answer, count) in [(ChoiceResponse::No, 0), (ChoiceResponse::Yes, 2)] {
+        let (w, id) = world(3, 0);
+        let action = Instruction::ReflexiveTrigger {
+            if_action_taken: vec![Instruction::May {
+                player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
+                body: vec![Instruction::Repeat {
+                    times: ValueExpressionAST::Literal(2),
+                    body: vec![gain()],
+                }],
+            }],
+            effect: vec![gain()],
+        };
+        let mut session = ChoiceSession::start(w, move |w, c| {
+            w.instruction(c, &environment::context(P1, id), &action)
+        })
+        .expect("start");
+        session
+            .submit(session.pending().expect("decision").request_id, answer)
+            .expect("choose");
+        let Status::Done { state, .. } = session.status() else {
+            panic!("unfinished")
+        };
+        assert_eq!(state.play.waiting.len(), count);
+    }
+}
+
+#[test]
+fn req_dsl_010_repeat_while_is_never_silently_truncated() {
+    let (w, id) = world(3, 0);
+    with_choices(w, |w, c| {
+        let i: Instruction = serde_json::from_value(json!({
+            "op":"REPEAT_WHILE",
+            "cond":{"pred":"COMPARE","cmp":"EQ","lhs":{"LITERAL":1},"rhs":{"LITERAL":1}},
+            "maxIter":1,"body":[gain()]
+        }))
+        .expect("loop");
+        let fault = w
+            .instruction(c, &environment::context(P1, id), &i)
+            .expect_err("fault");
+        assert!(
+            matches!(fault,Interrupt::Error(ChoiceError::Procedure(m)) if m.contains("maxIter 1"))
+        );
+        assert!(w.play.hooks.current.is_none());
+    });
+}
+
+#[test]
+fn req_layer_003_resolved_group_rechecks_duration_but_keeps_affected_objects() {
+    let (w, id) = world(3, 0);
+    with_choices(w, |w, c| {
+        let ctx = environment::context(P1, id);
+        let effect:Instruction=serde_json::from_value(json!({
+            "op":"CREATE_CONTINUOUS_EFFECT",
+            "effects":[
+                {"type":"CHAR","layer":"7c","affected":{"ref":"SELF"},"modification":{"op":"MODIFY_PT","power":2,"toughness":1}},
+                {"type":"PLAYER","affected":{"ref":"CONTROLLER"},"modification":{"op":"TEST_PLAYER_OP"}}
+            ],
+            "duration":{"kind":"FOR_AS_LONG_AS","predicate":{"pred":"COMPARE","cmp":"EQ","lhs":{"MEMORY":"stop"},"rhs":{"LITERAL":0}}}
+        })).expect("group");
+        w.instruction(c, &ctx, &effect).expect("resolve");
+        let power = |w: &World| w.object(id).expect("creature").power;
+        assert_eq!(power(w), Some(4));
+        assert_eq!(w.play.hooks.flow.post.len(), 1);
+        let stop = Instruction::Remember {
+            key: "stop".into(),
+            into: MemoryStore::Memory,
+            source: RememberSource::Value(ValueExpressionAST::Literal(1)),
+        };
+        w.instruction(c, &ctx, &stop).expect("end");
+        assert_eq!(power(w), Some(2));
+        assert!(w.play.hooks.flow.post.is_empty());
+        w.instruction(c, &ctx, &effect).expect("already ended");
+        assert_eq!(power(w), Some(2));
+        assert!(w.play.hooks.flow.post.is_empty());
+    });
+}
