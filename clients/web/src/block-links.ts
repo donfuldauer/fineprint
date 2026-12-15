@@ -142,7 +142,10 @@ export function connectBlocks(mat: HTMLElement): () => void {
         const upper = a.top < b.top ? from : to;
         const group = upper.closest(".attachment-group")?.getBoundingClientRect();
         arrow.setAttribute("d", route(origin, a, b, position(from, link), position(to, link), group?.bottom));
-      } else arrow.removeAttribute("d");
+        // A path must have geometry before joining the SVG. The browser may
+        // inspect the overlay between a draft change and this animation frame.
+        if (!arrow.parentNode) overlay.append(arrow);
+      } else arrow.remove();
     }
   }
   function schedule() {
@@ -168,7 +171,6 @@ export function connectBlocks(mat: HTMLElement): () => void {
         arrow.dataset.from = key;
         arrow.dataset.to = target;
         arrow.setAttribute("marker-end", "url(#" + (pending ? draft.id : confirmed.id) + ")");
-        overlay.append(arrow);
         links.push({ from, to, arrow });
       }
     }
