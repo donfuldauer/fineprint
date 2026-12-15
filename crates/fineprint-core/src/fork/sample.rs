@@ -39,6 +39,7 @@ pub(super) fn determinize(
     salt: u64,
     ctx: &ForkContext,
     control: &crate::turn::PlayerControl,
+    linked: &BTreeMap<CardId, super::CardDefinitionDSL>,
 ) -> Result<(ForkComponents, BTreeSet<CardId>), ForkError> {
     let mut players = parent.zones.players();
     players.sort_unstable();
@@ -50,7 +51,20 @@ pub(super) fn determinize(
     // Mirror the view projection without granting the viewer permanent knowledge.
     let subjects = control.viewing_players(viewer);
     let partner = crate::format::thg::partner(&parent.game, viewer);
-    let hidden = classify(parent, &subjects, partner)?;
+    let mut hidden = classify(parent, &subjects, partner)?;
+    // Linked slots consume one copy from this game's pool. They remain
+    // unknown for LKI and digital-state cleanup, and confer no knowledge.
+    hidden.slots.retain(|owner, slots| {
+        slots.retain(|(_, card)| {
+            let Some(def) = linked.get(card) else {
+                return true;
+            };
+            let counts = hidden.identified.entry(*owner).or_default();
+            *counts.entry(def.card_def_id.clone()).or_default() += 1;
+            false
+        });
+        !slots.is_empty()
+    });
     // 2. Pools, every owner before any sampling.
     let mut pools = Vec::with_capacity(hidden.slots.len());
     for (&owner, slots) in &hidden.slots {
@@ -63,6 +77,11 @@ pub(super) fn determinize(
     // 3. Audit, applied to the fork only (the parent is borrowed).
     drop_resampled_lki(&mut child, &hidden);
     // 5. Identities.
+    for (&card, def) in linked {
+        if hidden.slot_cards.contains(&card) {
+            child.defs.insert(card, def.clone());
+        }
+    }
     for (slots, pool) in &pools {
         let chosen = rejection_sample(&mut prng, pool, slots.len(), FORK_SAMPLE_ATTEMPTS, |c| {
             accept(c, pool, slots.len(), ctx)
