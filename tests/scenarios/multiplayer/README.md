@@ -8,26 +8,29 @@ control for the commander damage case.
 
 ## Departures
 
-The matrix below distinguishes live scripts from focused Rust probes and identifies cases
-that need an additional interruption or variant setup. A row names the probe to run, and
-does not imply that it passed. Rust test names refer to `fineprint-core`.
+Run `cargo test --locked -p fineprint-core --test spec_api_multiplayer_departures`
+to exercise departures through the public API. All seven tests passed in the focused
+run. They compare uninterrupted play with sessions restored around departures,
+including the next decision, the surviving viewer's state and its hash.
+
+The matrix also lists separate live scripts and Rust tests outside this seven-test run.
 
 | Rule | What to check | Probe |
 | --- | --- | --- |
 | 800.4a | Remove owned objects from multiple zones regardless of controller. Exile a borrowed permanent that remains under the departed seat's control. | `exit_objects_*`, `exit_exile` |
-| 800.4b | Refuse a new controller or token creation for the absent seat. | Needs a pending transfer with a departed recipient. |
-| 800.4c | A temporary controller loses control after the default controller leaves. | Needs a duration boundary after an earlier departure. |
+| 800.4b | Skip token creation when the intended recipient leaves during resolution. | `req_fmt_003_absent_payer_and_token_recipient` |
+| 800.4c | Exile the borrowed permanent when temporary control expires after the default controller leaves. | `req_fmt_003_default_controller_gone` |
 | 800.4d | A simultaneous death can trigger for a surviving controller only. | `death_departed`, `death_survivor` |
-| 800.4e | Omit damage to a defender leaving after declaration. | Requires interruption during combat. |
-| 800.4f | Do not pay an absent player's costs. | Requires interruption at payment. |
+| 800.4e | Omit combat damage to a defender who leaves after attackers are declared. | `req_fmt_003_departing_defender` |
+| 800.4f | Treat the cost as unpaid when the payer leaves at the payment prompt. | `req_fmt_003_absent_payer_and_token_recipient` |
 | 800.4g | The source controller selects a substitute. | `req_fmt_003_departure_substitute_chooser` |
 | 800.4h | A rule-directed decision passes to the next survivor. | `req_fmt_003_departure_substitute_chooser` |
-| 800.4i | Use a departed player's last information. | Needs a delayed query after loss. |
-| 800.4j | Priority skips the departed active seat, including simultaneous departures. | `exit_objects_1`, `skip_lost_successor` |
+| 800.4i | Use the departed player’s last hand size after their cards leave the game. | `req_fmt_003_last_known_hand_size` |
+| 800.4j | Skip departed seats when passing priority, including after simultaneous losses. | `exit_objects_1`, `skip_lost_successor`, `req_fmt_003_simultaneous_losses` |
 | 800.4k | Skip a departed player's next turn. | `skip_lost_turn`, `req_fmt_003_departure_turn_boundary` |
 | 800.4m | Expire effects at the skipped turn boundary. | `req_fmt_003_departure_turn_boundary` |
-| 800.4n | Preserve ante objects on loss. | Requires the ante variant. |
-| 800.4p | Transfer the planar controller role before departure. | Requires the planar variant. |
+| 800.4n | Keep the same physical ante cards when an owner leaves. | `req_fmt_003_ante_retains_physical_card` |
+| 800.4p | Transfer planar control to the next surviving seat when the controller leaves. | `req_fmt_003_planar_controller_successor` |
 
 ## Other probes
 
