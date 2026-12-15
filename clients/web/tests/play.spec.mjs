@@ -95,7 +95,7 @@ test("REQ-NFR-003 · every advertised format offers each seat its own private ac
     }
     expect(seen.size).toEqual(n);
     // Only click the table's controls, including every private handoff. The same
-    // seeded deal gives both seats a land in each of the demo's supported formats.
+    // seeded deal gives every seat a land in each of the demo's supported formats.
     const controllers = await page.evaluate((n) => {
       for (let step = 0; step < 64 * n; step++) {
         const next = document.querySelector(".handoff button.primary");
@@ -107,7 +107,7 @@ test("REQ-NFR-003 · every advertised format offers each seat its own private ac
         const viewer = document.querySelector("main").dataset.viewer;
         const [hand, extra] = document.querySelectorAll(".hand");
         if (!hand || extra || hand.dataset.hand !== viewer)
-          throw new Error("Expected only the active player's hand");
+          throw new Error("Expected only the choosing player's hand");
         const controllers = Array.from(document.querySelectorAll(".side"))
           .filter((side) =>
             [...side.querySelectorAll(":scope > .cards .card small")].some(
@@ -247,6 +247,29 @@ test("REQ-NFR-003 · mixed multiplayer clears the previous hand before a bot tur
     await expect(page.locator(".hand")).toHaveCount(0);
   }
   expect(seen).toEqual(new Set(["PLAYER_1", "PLAYER_3"]));
+
+  // REQ-TURN-001. Both humans must be able to act during a bot's turn.
+  const responded = new Set();
+  for (let step = 0; step < 64 && responded.size < seen.size; step++) {
+    await expect(page.locator(".handoff, .decision")).toBeVisible();
+    if (await page.locator(".handoff").isVisible()) await openSeat(page);
+    const viewer = await page.locator("main").getAttribute("data-viewer");
+    expect(seen.has(viewer)).toBe(true);
+    await expect(page.locator(".hand")).toHaveAttribute("data-hand", viewer);
+    const active = await page.locator(".side[data-active]").getAttribute("data-seat");
+    const pass = page.getByRole("button", { name: "Pass priority" });
+    if (!seen.has(active) && await pass.isVisible()) {
+      await expect(page.locator(".side[data-priority]")).toHaveAttribute(
+        "data-seat", viewer,
+      );
+      await pass.click();
+      responded.add(viewer);
+    } else {
+      await page.locator(".decision button.primary").click();
+    }
+    await expect(page.locator(".error:not(:empty)")).toHaveCount(0);
+  }
+  expect(responded).toEqual(seen);
 });
 
 function display(value) {
