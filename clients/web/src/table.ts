@@ -403,7 +403,7 @@ export function play(game: Game) {
                 throw new Error(
                   "The 100,000 decision safety limit was reached.",
                 );
-              const step = engine.botStep(session, seed);
+              const step = engine.demoBotStep(session, seed);
               record(step, request);
               request = step.pending;
               if (step.gameOver || performance.now() - started > 65) break;

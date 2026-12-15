@@ -38,7 +38,7 @@ fn main() -> Result<(), String> {
     let config = json!({"format":format,"decks":decks,"startingPlayer":null});
     let id = engine.call("createMatch", json!([config, seed]))?;
     for turn in 1..=100_000 {
-        let step = engine.call("botStep", json!([id, seed]))?;
+        let step = engine.call("demoBotStep", json!([id, seed]))?;
         if !step["gameOver"].is_null() {
             let view = engine.call("getPlayerView", json!([id, "SPECTATOR"]))?;
             let result = json!({"hash":view["stateHash"],"decisions":turn,"result":step["gameOver"],"seed":seed});
