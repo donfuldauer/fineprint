@@ -16936,11 +16936,14 @@ The replay journal records a Sandbox action with strict request JSON. Saves
 interleave the same requests with responses by answer count and reconstruct
 checkpoints by replay. Neither representation serializes a World or a closure.
 An allowed but rejected command still latches the flag, persisted separately.
-At a turn boundary with a direct resume adapter, a move or requested settle
-runs as a resumable procedure before the pending turn action. The affected
-seat can answer replacement and trigger decisions through the same choice
-protocol and save while deciding. Edits inside another unresolved procedure
-and rewinds retain the synchronous default-answer path. Characteristic
+A move or requested settle runs as a resumable procedure before the pending
+action, including when resuming a rewind. The affected seat can answer
+replacement and trigger decisions through the same choice protocol and save
+while deciding. An intervention at a nested choice retains the unfinished
+action prefix. On return the procedure validates those answers against the
+edited state without asking again or assigning duplicate request ids. The
+sampled-root adapter revalidates these prefixes with the same privacy rules
+as the rest of the unfinished action. Characteristic
 injections resolve their affected set when installed. Rule and player effects
 use the post-layer registry. Unsupported replacement operations are rejected
 before commit. Sandbox components retain physical card ids in top-to-bottom
