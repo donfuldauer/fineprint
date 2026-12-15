@@ -20,7 +20,7 @@ use fineprint_core::{
     choice::{ChoiceResponse, RequestId},
     events::{DamageTarget, GameEvent},
     format::{DeckSubmission, FormatConfig, PRESET_IDS, preset},
-    replay::{ReplayLog, ReplayRecorder, load_replay_log},
+    replay::{ReplayLog, ReplayRecorder},
 };
 use fineprint_dsl::card::CardDefinitionDSL;
 use serde::{Deserialize, de::DeserializeOwned};
@@ -108,7 +108,7 @@ fn event(e: &GameEvent) -> Value {
 }
 fn step(s: StepResult) -> Value {
     json!({"events":s.events.iter().map(|e|event(e.instance.event())).collect::<Vec<_>>(),
-        "pending":s.pending.as_ref().map(choice::request),"gameOver":s.game_over.as_ref().map(over)})
+        "domainEvents":s.domain_events,"pending":s.pending.as_ref().map(choice::request),"gameOver":s.game_over.as_ref().map(over)})
 }
 
 fn cost(value: &Value) -> Result<fineprint_core::mana::ManaComponent, String> {
@@ -202,7 +202,10 @@ impl Engine {
             .keys()
             .filter_map(|id| self.inner.engine().card_definition(id).cloned())
             .collect();
-        let loaded = load_replay_log(&mut self.inner, &log, &cards, limit).map_err(err)?;
+        let loaded = self
+            .inner
+            .load_replay_log(&log, &cards, limit)
+            .map_err(err)?;
         Ok(
             json!({"session":loaded.session.map(|s|s.0),"stateHash":loaded.state_hash,
             "appliedActions":loaded.applied_actions,"drift":loaded.drift.entries.iter().map(ToString::to_string).collect::<Vec<_>>() }),
@@ -321,6 +324,10 @@ impl Engine {
             ("forkMatch", [s, Value::Object(opts)]) if opts.is_empty() => {
                 self.call("forkMatch", json!([s]))
             }
+            ("getDomainEvents", [s, p]) => e
+                .get_domain_events(session(s)?, viewer(p)?)
+                .map(|v| json!(v))
+                .map_err(err),
             ("getPlayerView", [s, p]) => e
                 .get_player_view(session(s)?, viewer(p)?)
                 .map(|v| json!(v))

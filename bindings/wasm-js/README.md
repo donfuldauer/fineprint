@@ -1,9 +1,11 @@
 # @fineprint/wasm
 
 Use the same in-process rules engine from an ES module in Node.js or a browser. A host
-owns the engine and all sessions. Only send a seat the result of its own `getPlayerView`
+owns the engine and all sessions. Only send a seat the result of its own `getPlayerView`, `getDomainEvents`
 and pending choices for that seat. The complete pending choice, step result, replay,
-session and omniscient state may contain private information.
+session and omniscient state may contain private information. The acting seat can
+receive the step’s `domainEvents`. For other seats and spectators, call
+`getDomainEvents(session, viewer)` before submitting the next action.
 
 ```ts
 import init, { RulesEngine } from "@fineprint/wasm";

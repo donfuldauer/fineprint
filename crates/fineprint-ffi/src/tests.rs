@@ -19,6 +19,7 @@ const ENTRIES: &[Entry] = &[
     fp_load_replay_log,
     fp_get_omniscient_state,
     fp_get_player_view,
+    fp_get_domain_events,
     fp_get_pending_choice,
     fp_inspect_object,
     fp_explain_legality,

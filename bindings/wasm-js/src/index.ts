@@ -142,6 +142,8 @@ export interface StepResult {
   pending: PendingChoice | null;
   gameOver: GameOver | null;
   events: (Data & { type: string })[];
+  /** Projected for the acting seat only. */
+  domainEvents: (Data & { type: string })[];
 }
 export interface CardView extends Data {
   objectId: string;
@@ -480,6 +482,9 @@ export class RulesEngine {
     };
   } {
     return this.#call("getOmniscientState", s);
+  }
+  getDomainEvents(s: SessionId, viewer: Viewer): StepResult["domainEvents"] {
+    return this.#call("getDomainEvents", s, viewer);
   }
   getPlayerView(s: SessionId, viewer: Viewer): View {
     return this.#call("getPlayerView", s, viewer);

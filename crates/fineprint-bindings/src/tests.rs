@@ -317,3 +317,29 @@ fn req_nfr_002_all_payloads_have_a_portable_representation() {
         }
     }
 }
+
+#[test]
+fn req_net_004_binding_forwards_projected_events() {
+    let (mut engine, cfg, _) = vector();
+    let id = engine.call("createMatch", json!([cfg, 11])).unwrap();
+    let events = engine
+        .call("getDomainEvents", json!([id, "SPECTATOR"]))
+        .unwrap();
+    assert!(
+        events
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["type"] == "CardsDrawnEvent")
+    );
+    assert!(!events.to_string().contains("OBJ_"));
+    let q = engine.call("getPendingChoice", json!([id])).unwrap();
+    let seat = &q["chooser"];
+    let private = engine.call("getDomainEvents", json!([id, seat])).unwrap();
+    assert!(private.to_string().contains("OBJ_"));
+    let step = engine.call("submitTimeout", json!([id, seat])).unwrap();
+    assert_eq!(
+        step["domainEvents"],
+        engine.call("getDomainEvents", json!([id, seat])).unwrap()
+    );
+}
