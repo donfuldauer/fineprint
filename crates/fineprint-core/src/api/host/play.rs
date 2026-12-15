@@ -768,6 +768,23 @@ impl ActionHost for World {
         }
         for object in self.zones.contents(ZoneId::Graveyard(p)) {
             for rule in self.cost_rules(object, 0) {
+                if rule.kind == fineprint_dsl::ability::RuleKind::CastPermission
+                    && rule
+                        .params
+                        .get("keyword")
+                        .is_some_and(|v| v == "JUMP_START")
+                    && self
+                        .face(object)
+                        .is_some_and(|f| has_type(f, "Instant") || has_type(f, "Sorcery"))
+                    && !self.zones.is_empty(ZoneId::Hand(p))
+                {
+                    origins.push((
+                        object,
+                        Zone::Graveyard,
+                        "JUMP_START",
+                        Some("JUMP_START".into()),
+                    ));
+                }
                 if rule.kind == fineprint_dsl::ability::RuleKind::AltCostGrant
                     && rule
                         .params

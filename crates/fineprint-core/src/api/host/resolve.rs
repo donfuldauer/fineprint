@@ -856,7 +856,7 @@ impl ResolveState for World {
         let buyback = to == SpellDestination::Hand
             && history.is_some_and(|h| crate::keywords::was_cast_with(h, "buyback"));
         let exile = history.is_some_and(|h| {
-            ["harmonize", "flashback"]
+            ["harmonize", "flashback", "jump_start"]
                 .iter()
                 .any(|name| crate::keywords::was_cast_with(h, name))
         });
@@ -915,7 +915,7 @@ impl ResolveState for World {
         // CR 702.34, 702.180a, 702.27. Read payment history while the spell exists.
         let zone = match self.memories.get(id).and_then(|m| m.spell_history()) {
             Some(h)
-                if ["flashback", "harmonize"]
+                if ["flashback", "harmonize", "jump_start"]
                     .iter()
                     .any(|k| crate::keywords::was_cast_with(h, k)) =>
             {

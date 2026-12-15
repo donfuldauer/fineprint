@@ -762,9 +762,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/trigger_keywords.rs", "cascade") | ("api/host/play.rs", "during_search") => {
             kind == "CastPermission"
         }
-        ("api/host/play.rs", "cast_candidates") | ("api/host/payments.rs", "cost_nodes") => {
-            kind == "AltCostGrant"
+        ("api/host/play.rs", "cast_candidates") => {
+            matches!(kind, "AltCostGrant" | "CastPermission")
         }
+        ("api/host/payments.rs", "cost_nodes") => kind == "AltCostGrant",
         ("api/host/payments.rs", "keyword_cost_spec" | "additional_rules") => {
             matches!(kind, "AdditionalCostRequire" | "AltCostGrant")
         }

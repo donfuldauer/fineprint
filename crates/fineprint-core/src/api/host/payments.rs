@@ -108,7 +108,7 @@ impl World {
                             self.method_candidates(req.caster, Method::Convoke);
                     }
                 }
-                RuleKind::AdditionalCostRequire => {
+                RuleKind::AdditionalCostRequire if !r.params.contains_key("onlyWithPermission") => {
                     spec.additional_costs.push(name.into());
                     if repeatable_payment(&r) {
                         repeatable.push(name.to_owned());
@@ -133,6 +133,7 @@ impl World {
             .into_iter()
             .filter(|r| {
                 r.kind == RuleKind::AdditionalCostRequire
+                    && !r.params.contains_key("onlyWithPermission")
                     && r.params.get("keyword").and_then(|v| v.as_str()).is_some()
             })
             .collect()
@@ -148,7 +149,7 @@ impl World {
             .alternative
             .and_then(|i| spec.alternative_costs.get(i as usize).cloned());
         let rules = self.additional_rules(req);
-        let additional = prop
+        let mut additional: Vec<_> = prop
             .costs
             .additional
             .iter()
@@ -163,6 +164,12 @@ impl World {
                 times: 1,
             })
             .collect();
+        if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="JUMP_START") {
+            additional.push(keywords::AdditionalPayment {
+                keyword: "JUMP_START".into(),
+                times: 1,
+            });
+        }
         (alt, additional)
     }
     // CR 702.51a, 702.66a, 702.126a. Recompute at payment after mana activations.
@@ -456,6 +463,24 @@ impl World {
             } => {
                 if cast_mode == "CASCADE" {
                     return vec![];
+                }
+                // CR 702.133a. This is a permission with a mandatory
+                // additional cost, not an alternative to the mana cost.
+                if cast_mode == "JUMP_START" {
+                    let mut costs = self
+                        .face_at(request.object, *face_index)
+                        .and_then(|f| f.mana_cost.clone())
+                        .map_or_else(Vec::new, |mana| vec![CostAST::PayMana { mana }]);
+                    for rule in self.cost_rules(request.object, *face_index) {
+                        if rule
+                            .params
+                            .get("onlyWithPermission")
+                            .is_some_and(|p| p.as_str() == Some(cast_mode.as_str()))
+                        {
+                            costs.extend(rule.cost.unwrap_or_default());
+                        }
+                    }
+                    return costs;
                 }
                 if cast_mode != "NORMAL"
                     && let Some(nodes) = self
@@ -1213,6 +1238,36 @@ mod keyword_tests {
             assert_eq!(
                 keywords::paid_times(&h, &format!("{key}@a1.k0")),
                 count as u64
+            );
+        }
+    }
+    /// REQ-DSL-014. The discard cannot be declined, paid twice or
+    /// applied to the ordinary cast from hand.
+    #[test]
+    fn req_dsl_014_action_jump_start_cost() {
+        let (mut w, id) = setup("JUMP_START");
+        let card = w.zones.object(id).unwrap().card;
+        let f = &mut Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0];
+        let AbilityAST::Keyword(k) = &mut f.abilities[0] else {
+            unreachable!()
+        };
+        k.params = None;
+        for mode in ["NORMAL", "JUMP_START"] {
+            let request = req(id, mode);
+            assert!(w.keyword_cost_spec(&request).additional_costs.is_empty());
+            let nodes = w.cost_nodes(&request, None);
+            assert!(matches!(nodes.first(), Some(CostAST::PayMana { .. })));
+            assert_eq!(
+                nodes
+                    .iter()
+                    .filter(|c| matches!(c, CostAST::Discard { .. }))
+                    .count(),
+                usize::from(mode == "JUMP_START")
+            );
+            let h = w.base_history(&request, id, &Proposal::default());
+            assert_eq!(
+                keywords::was_cast_with(&h, "jump_start"),
+                mode == "JUMP_START"
             );
         }
     }
