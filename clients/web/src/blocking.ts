@@ -3,6 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 import { clearCardPreview } from "./card";
+import { button, el } from "./ui";
 
 const dragType = "application/x-fineprint-block";
 
@@ -28,6 +29,18 @@ export function connectDraft(mat: HTMLElement, form: HTMLFormElement, signal: Ab
     add(attacker, object, control);
   }
   mat.dataset.blockDraft = "true";
+  // Keep this strip the same height throughout a drag. The confirmation
+  // remains in the decision panel alongside the full pairing summary.
+  const summary = el("span");
+  const review = button("Review blocks ↓", () => {
+    if (!live()) return;
+    const confirm = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+    confirm?.scrollIntoView({ block: "center" });
+    confirm?.focus({ preventScroll: true });
+  });
+  const strip = el("div", "block-jump", summary, review);
+  mat.querySelector(".phase")?.after(strip);
+  signal.addEventListener("abort", () => strip.remove());
   let pick: string | undefined;
   let dragging: string | undefined;
   let over: string | undefined;
@@ -46,6 +59,9 @@ export function connectDraft(mat: HTMLElement, form: HTMLFormElement, signal: Ab
       tile.classList.toggle("dragging", dragging === id);
     }
     if (!current) {
+      const n = form.querySelectorAll('button[data-direct="block"][aria-pressed="true"]').length;
+      summary.textContent = n ? n + (n === 1 ? " block" : " blocks") + " drafted" :
+        pairs.size ? "Tap a pair or drag to block" : "No blocks available";
       status.textContent = pairs.size ? "Choose a creature to see its matches." : "No blocks available.";
       return;
     }
@@ -53,6 +69,8 @@ export function connectDraft(mat: HTMLElement, form: HTMLFormElement, signal: Ab
     const label = tile.querySelector("b")?.textContent || "Creature";
     const stats = tile.querySelector(".stats")?.textContent;
     const matches = [...pairs.get(current)!.values()].filter(c => !c.disabled).length;
+    summary.textContent = label + " #" + current.slice(4) +
+      " · " + matches + (matches === 1 ? " match" : " matches");
     status.textContent = label + " #" + current.slice(4) + (stats ? " · " + stats : "") +
       " · " + matches + (matches === 1 ? " match" : " matches") +
       (dragging ? " · Drop on a highlight" : " · Tap again to cancel");

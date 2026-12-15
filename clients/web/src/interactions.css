@@ -195,3 +195,29 @@ body:has(.block-pick) .card-preview {
 .decision[data-choice="DECLARE_BLOCKERS"] .actions {
   margin-top: 0;
 }
+.block-jump {
+  display: none;
+}
+@media (max-width: 670px) {
+  .block-jump {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+    font-size: 0.78rem;
+    color: #bcecff;
+  }
+  .block-jump span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .block-jump button {
+    flex: none;
+    padding: 0.48rem 0.65rem;
+    min-height: 38px;
+    font-size: 0.78rem;
+    color: #ffe4aa;
+    border-color: #cba768;
+  }
+}
