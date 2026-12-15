@@ -1,0 +1,181 @@
+{
+  "pzlVersion": 1,
+  "title": "A blocking bander gives the defender control of the division",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-TURN-002"
+  ],
+  "cr": [
+    "702.22j",
+    "510.1c"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.team_blocker": "7e125eaf1f9615577086eeebf3f56cd2c174d3d86c5f620a3c06f8e157c8a1d5",
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 115,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "a",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p1"
+    },
+    {
+      "id": "left",
+      "card": "test.team_blocker",
+      "owner": "p2"
+    },
+    {
+      "id": "right",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p2"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "COMBAT",
+    "step": "DECLARE_ATTACKERS"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "DECLARE_ATTACKERS",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "SUBMIT_ATTACKERS",
+        "attacks": [
+          [
+            "a",
+            {
+              "player": "p2"
+            }
+          ]
+        ]
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "DECLARE_BLOCKERS",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "SUBMIT_BLOCKERS",
+        "blocks": [
+          [
+            "left",
+            [
+              "a"
+            ]
+          ],
+          [
+            "right",
+            [
+              "a"
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "DIVIDE_VALUE",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "SUBMIT_DIVISION",
+        "assignments": [
+          [
+            {
+              "object": "left"
+            },
+            2
+          ],
+          [
+            {
+              "object": "right"
+            },
+            0
+          ]
+        ]
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [
+        "a"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [
+        "left"
+      ],
+      "owner": "p2"
+    },
+    {
+      "kind": "life",
+      "player": "p2",
+      "equals": 20
+    }
+  ]
+}
