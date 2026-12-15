@@ -1135,3 +1135,397 @@ Consumers affected: DSL parser and serializer, Rust struct literals (set
 `cost: None` for old fixtures), announcement and payment, support checks,
 and clients displaying mode labels. Older strict readers reject the new
 member. Existing choice and replay envelopes stay unchanged.
+
+## CR-054 — Interactive cost selection during payment and activation (#334)
+Requested by: #334   Kind: additive   Status: open
+
+Change: add default `PayState::pay_cost_item_with_choices(&mut self, ctx:
+&mut ChoiceContext<'_>, player: PlayerId, stack_object: ObjectId, item:
+&CostAST) -> Result<Result<ManaActivation, PayError>, Interrupt>` delegating
+to `pay_cost_item`. Add default `ActivateState::choose_reductions(&self, ctx:
+&mut ChoiceContext<'_>, req: &CastRequest, stack_object: ObjectId, proposal:
+&Proposal) -> Result<Vec<ReductionStep>, Interrupt>` delegating to
+`reduction_order`. Propagate decisions through the transaction using the
+existing choice protocol and preserve rollback of failed payments.
+
+Why: REQ-CAST-001 and REQ-DSL-007 require the paying player to choose
+eligible objects and hybrid reduction halves. Availability can change in
+the mana window, so selection needs the live state and choice context.
+
+Consumers affected: casting, activation, live host, and test hosts. Existing
+hosts inherit deterministic defaults. No new serialized fields or variants.
+
+## CR-055 — PlayerRules: asymmetric influence and multiplayer sessions
+Requested by: #124, #125, #126   Kind: additive   Status: open
+
+Change: add `PlayerRules::seat_ranges: Vec<Option<u32>>` (`seatRanges`, omitted
+when empty and defaulting to empty). An empty list uses `rangeOfInfluence`
+for every player. A nonempty list must have one entry per submitted deck in
+seat order, with null meaning unlimited. Keep `api::SUPPORTED_SEATS = 2`
+as the minimum. Accept seat counts within the configured min/max up to
+`api::MAX_SEATS = 32`. Add `format::multiplayer() -> FormatConfig` with id
+`multiplayer`, 3–32 seats, free first mulligan and multiple defenders.
+Existing constructed presets stay two-player. Existing concession and timeout
+actions may now return a pending choice when more than one player remains.
+Retain original seat IDs, including departed players, for views and replays.
+
+Why: REQ-FMT-001, REQ-TURN-001/002, REQ-FMT-003, REQ-API-002 and REQ-SUB-003
+require multiplayer configuration, first draw, priority and continued play
+after a loss. Different seats may have different influence distances.
+
+Consumers affected: Rust struct literals add `seat_ranges: Vec::new()`.
+Bindings, clients, replay and setup use the same format JSON. Older strict
+readers reject the optional member. Existing two-seat encodings are unchanged.
+
+## CR-056 — SessionWire: replay nonterminal losses (#125)
+Requested by: #125   Kind: additive   Status: open
+
+Change: add `departures: Vec<(usize, usize, TerminalWire)>` to the private
+session save envelope. Entries contain the preceding answer count, preceding
+sandbox edit count and existing concession or timeout loss record, in execution
+order. Default to empty and omit when empty. Keep final game-ending concessions
+and timeout losses in the existing `terminal` field. Reject out-of-order,
+duplicate and unknown-seat entries. Replay reconstructs departed player state.
+
+Why: REQ-FMT-003 and REQ-API-002 require continuing after a seat leaves a
+multiplayer session, including after restoring the pending decision.
+
+Consumers affected: session serialization, load validation and fork roots.
+Existing two-player saves retain identical bytes. Older strict readers reject
+saves with nonterminal departures. No public replay action changes.
+
+## CR-057 — PayState choices inside mana activation and payment methods (#334)
+Requested by: #334   Kind: additive   Status: open
+
+Change: add default `PayState::activate_mana_with_choices(&mut self, ctx:
+&mut ChoiceContext<'_>, player: PlayerId, source: ObjectId, ability_id:
+&str, output: usize) -> Result<Result<ManaActivation, PayError>, Interrupt>`
+delegating to `activate_mana_ability_with_output`. Add default
+`PayState::apply_payment_method_with_choices(&mut self, ctx: &mut
+ChoiceContext<'_>, player: PlayerId, stack_object: ObjectId, offer:
+&PaymentMethodOffer, objects: &[ObjectId], remaining: &ManaComponent)
+-> Result<Result<ManaComponent, PayError>, Interrupt>` delegating to
+`apply_payment_method`.
+
+Why: REQ-CAST-001, REQ-EVENT-001, REQ-CORE-005. Replacement effects
+on a mana ability or a payment method can require an affected player's
+choice. Suspend at that choice once. Preserve its outcome when computing
+durable dependencies and committing the activation in its nested checkpoint.
+
+Consumers affected: casting, activation, live payment adapter. Existing
+hosts retain deterministic defaults. Choice envelopes and saved answers
+do not change.
+
+## CR-058 — Commander deck designations and community rules (#127–129)
+Requested by: #127, #128 and #129   Kind: additive   Status: open
+
+Change: add DeckSubmission.command_zone (commandZone, Vec<String>, default
+empty, omitted when empty). Each id selects one physical card already counted
+in main. Use one or two commanders. Oathbreaker uses consecutive leader and
+signature pairs. Add CommanderRules.non_cr (nonCR, bool, default and omitted
+false). Add format::commander(), brawl(), community::oathbreaker() and preset
+lookups commander, brawl and oathbreaker. Default CardCatalog::definition
+returns None unless full CardDefinitionDSL is available. Add deck issue
+codes INVALID_COMMANDER and COLOR_IDENTITY. Existing commanderDamageTaken
+uses CARD_<n> physical card keys. Threshold zero disables that loss condition.
+
+Why: REQ-FMT-002 and REQ-FMT-005 require explicit leadership, pregame identity
+validation, persistent tax and damage accounting, and a marked community module.
+The same main list can have multiple legal command-zone configurations.
+
+Consumers affected: engine setup, format validation, replay and saves, clients,
+test decks and bindings. Add empty command_zone to Rust literals and false
+non_cr to existing commander settings. Older strict readers reject new fields.
+Existing nonvariant decks and saves retain their serialized bytes.
+
+## CR-060 — Advertise supported client modes (#132)
+Requested by: #132   Kind: additive   Status: open
+
+Change: add format::ALL_PRESET_IDS listing every playable preset, keeping
+PRESET_IDS as the existing two-seat list. getFormats returns all supported
+presets. Add optional commandZone string arrays to .NET and TypeScript Deck
+models per CR-058. Add optional byFormat mappings to the local demo pack.
+Each value is an array of named decks for the corresponding format. Clients
+without a matching entry fall back to the original decks array.
+
+Why: REQ-NFR-003 requires choosing multiplayer and Commander presets from
+every client, with compatible decks and no change to default duel setup.
+
+Consumers affected: shared bindings, .NET and TypeScript models, demo-db,
+CLI, C, .NET and web clients. Existing JSON payloads remain valid. Old hosts
+may ignore the new pack metadata. No engine rules are changed.
+
+## CR-061 — Per-effect damage allocations and linked token creation (#334)
+Requested by: #334   Kind: additive   Status: open
+
+Change: add CastState::division_groups(&self, req: &CastRequest, proposal:
+&Proposal) -> Vec<(Option<usize>, u64)> defaulting to the existing single
+slot and total hooks. Add CopyState::division_slots(&self, id: ObjectId)
+-> Vec<usize> defaulting to empty (legacy all-recipient behavior).
+Proposal.division retains its existing type, concatenating the groups in
+instruction order, one share per chosen target per occurrence. The slot
+sizes delimit the groups. Each uses its own existing division prompt.
+Add TokenHost::remember_tokens(&mut self, source: Option<ObjectId>, key:
+&str, tokens: Vec<ObjectId>) -> Result<(), ChoiceError> defaulting to an
+unsupported-operation error. Accept a nonempty string rememberAs in
+CREATE_TOKEN modifiers and CREATE_COPY_TOKEN except to link resulting IDs.
+
+Why: REQ-CAST-001, REQ-CAST-003 and REQ-DSL-010 require independent
+allocations for overlapping effects and remembering actual created objects.
+
+Consumers affected: casting, copy, trigger and token hosts and canonical
+proposal hashing. Single-division answers and saves remain unchanged.
+
+## CR-062 — Shared turns for Two-Headed Giant (#134)
+Requested by: #134   Kind: additive   Status: open
+
+Change: expose format::thg::preset() and preset id two-headed-giant.
+Use existing players.teams = 2 and sharedTeamTurns = true with four
+seats, paired in seat order. The first seat of each pair represents its
+team on the turn clock and in combined combat declarations. Both players
+receive priority prompts and have individual resources except shared
+life (30 initially) and poison (15 loses). Store a reserved internal
+twoHeadedGiant flag in player designations for replay and state hashing.
+Share hands within each team only. Starting player selects the first team.
+
+Why: REQ-TURN-002 and REQ-SBA-001 require team turns and team loss checks.
+
+Consumers affected: format selection, player mutation, turn scheduler,
+combat, redacted player views, match result and state-based actions.
+Existing non-team formats and wire layouts are unchanged.
+
+## CR-063 — Opponent queries in team formats (#134)
+Requested by: #134   Kind: additive   Status: open
+
+Change: add InterpEnv::opponents(&self, first: PlayerId, second: PlayerId)
+returning bool. The default implementation compares player IDs for
+inequality. Hosts with teams also exclude the player's teammates.
+
+Why: REQ-DSL-003 and REQ-TURN-002 require opponent references and
+history conditions to distinguish teammates from opponents.
+
+Consumers affected: live interpreter, static queries, EachOpponent and
+opponent damage checks. No serialized state or schema changes.
+
+## CR-064 — Supplementary command decks (#135, #136)
+Requested by: #135, #136   Kind: additive   Status: open
+
+Change: register optional planechase and archenemy formats. Within these
+presets only, commandZone on DeckSubmission lists supplemental card IDs
+outside main, in deck order before shuffle. Planechase requires a planar
+deck per player. Archenemy uses the first seat as the archenemy, with a
+scheme deck. Other seats have no supplementary deck. Use ROLL_PLANAR_DIE
+and the face-up plane ID for a roll. Register CHAOS_ENSUES, SCHEME_SET
+and PHENOMENON_ENCOUNTERED as trigger events on the corresponding
+command cards, and PLANESWALKED with prior-state matching on departure.
+
+Why: REQ-OBJ-002, REQ-SBA-001 and REQ-EVENT-002 require supplementary
+cards with separate hidden order, public command objects and live triggers.
+
+Consumers affected: format validation, DSL event readers, game startup,
+host actions, trigger dispatch, client deck packs and replay. Existing
+presets and submission wire shapes stay unchanged. Older engines reject
+the new format IDs and event names.
+
+### CR-064 event encoding clarification
+The supplementary events are values of the existing event filter
+`variant`. CHAOS_ENSUES uses ROLLED_DIE, and SCHEME_SET and
+PHENOMENON_ENCOUNTERED use DESIGNATION_GAINED for the face-up
+designation. This preserves the closed EventKind set. Add Planeswalk to
+SourcelessKind and SourcelessAbility for the inherent roll trigger.
+
+## CR-059 — Announced sacrifice choices for Offering and Emerge (#329)
+Requested by: #329   Kind: additive   Status: open
+
+Change: add a default `CastState::choose_cost_objects(&mut self, ctx:
+&mut ChoiceContext<'_>, req: &CastRequest, stack_object: ObjectId, costs:
+&CostChoice) -> Result<(), Interrupt>` returning success without further
+questions. Invoke after choosing costs and before selecting targets in
+the announcement transaction. Use the existing object selection and
+replay envelopes. Preserve selected identities for cost reduction and
+the later payment, subject to rollback.
+
+Why: REQ-DSL-014 and REQ-CAST-001 require the caster to choose the offered
+or emerging sacrifice before locking the cost and to sacrifice exactly
+that permanent during payment.
+
+Consumers affected: casting announcement and live API host. Other
+CastState implementations inherit the default. No wire schema change.
+
+## CR-065 — Shared turns with asymmetric teams (#136)
+Requested by: #136   Kind: additive   Status: open
+
+Change: in the archenemy preset mark the first player with a reserved
+archenemy flag and the other seats with an archenemyTeam flag. Each
+active team takes one turn, with its first remaining seat representing
+the active player in the turn clock and collective combat declarations.
+Each seat keeps its individual life, counters and hand.
+
+Why: REQ-TURN-002 and REQ-OBJ-002 require separate schemes and
+shared turns without sharing a life total.
+
+Consumers affected: format selection, game initialization, scenario host,
+turn ordering, opponent predicates and combat. Existing designation
+serialization already covers these flags and other formats are unchanged.
+
+## CR-066 — Optional digital actions and format (#140, #141)
+Requested by: #140, #141   Kind: additive   Status: open
+
+Change: add preset "digital" to ALL_PRESET_IDS with digitalExtensions.enabled
+and cardPolicy.allowDigitalOnly true. Register native.digital@1 under the
+existing NativeEffectAST with params.kind one of CONJURE, DUPLICATE, SEEK,
+PERPETUAL, DRAFT, SPECIALIZE, DOUBLE_TEAM, HEIST, INTENSITY or INCORPORATE.
+Parameters select a definition, zone, predicate, object selector, pool, variants
+or modifier per docs/EXT-DIGITAL.md. Boons use delayed triggers. Retain the
+native invocation and existing choice protocol for replay. Include modified
+physical definitions and intensity in state digests only when present.
+
+Why: REQ-FMT-004 requires optional digital mechanics independent of CR.
+
+Consumers affected: native registry, format discovery, deck validation, live
+host, client demo generation and replay. No existing default changes.
+
+## CR-067 — Optional Vanguard, Conspiracy and ante (#137, #138)
+Requested by: #137 and #138   Kind: additive   Status: open
+
+Change: expose vanguard, conspiracy and ante in preset discovery. The
+first two read one VANGUARD or selected CONSPIRACY layouts from sideboard
+using existing handModifier, lifeModifier and HIDDEN_AGENDA metadata.
+A default no-op GameStartHost::before_shuffle(&mut self, choices:
+&mut ChoiceContext<'_>) -> Result<(), Interrupt> allows private choices
+before dealing. Use the existing TURN_CONSPIRACY_FACE_UP special action.
+With FormatConfig.ante enabled, add zones.ante to redacted and omniscient
+views, an array of AnteCardView { objectId, cardId, cardDefId, ownerId }
+string records. Omit the array when empty. A separate public ante ledger
+retains physical cards, independent of normal departures. Ante-only cards
+use the ANTE_ONLY keyword marker and are refused outside ante.
+
+Why: REQ-OBJ-002 and REQ-ZONE-001 require optional command layouts, private
+agenda choices and an opt-in public ante zone without changing duel saves.
+
+Consumers affected: setup and validation, all mode menus, view serialization
+and live rules. No new response variants. Old strict readers reject the
+optional ante view and unknown format ids.
+
+## CR-069 — Optional Un-set layouts and actions (#139)
+Requested by: #139   Kind: additive   Status: open
+
+Change: register preset unset for ext.unset. DeckSubmission.commandZone
+accepts supplementary Attractions and Contraptions, shuffled separately.
+Resolve native.action.open_an_attraction, native.action.roll_to_visit_your_attractions,
+and native.action.assemble_a_contraption at version 1 with empty parameters.
+Event variants VISIT_1 through VISIT_6 on ROLLED_DIE encode lit-number
+triggers. CRANK on DESIGNATION_GAINED denotes a selected crank.
+Sector and sprocket choices use the existing option protocol. The existing
+public permanent designation map carries text values under two optional
+keys. `sector` is the chosen sector (`alpha`, `beta`, or `gamma`).
+`sprocket` is the assigned sprocket (`1`, `2`, or `3`, each a string).
+No public fields are added.
+
+Why: REQ-OBJ-002 and REQ-SBA-001 require opt-in Attraction gameplay and
+ordered sector designations. Existing formats keep their deck restrictions
+and omit these keys.
+
+Consumers affected: format discovery, clients, validation, native registry,
+replay fingerprints, trigger projection and public views. Strict older
+engines reject new format ids and native actions.
+
+## CR-070 — Opt-in nested subgame sessions (#133)
+Requested by: #133   Kind: additive   Status: open
+
+Change: expose the `subgame` duel preset via preset lookup and ALL_PRESET_IDS.
+Register `native.subgame.start@1` with no parameters and no declared layer or
+rule changes. Permit it only in the opt-in format. Native resolution suspends
+for child play. Child choices and concessions use the existing match request
+sequence and departure log. Parent play resumes automatically after child
+completion. Replay reconstructs the stack from those decisions.
+
+Why: REQ-ZONE-002 requires independently playable nested games and completion
+of the interrupted parent spell.
+
+Consumers affected: native registry and frozen key tests, format discovery,
+demo decks, session state and replay. No new choice or save wire variants.
+
+## CR-068 — Companion selection and designation (#329)
+Requested by: #329   Kind: additive   Status: open
+Change: add optional `PlayerDesignationsView.companion: Option<String>` (revealed definition id)
+and `companion_options: BTreeMap<String, String>` (owner-only pregame handle to definition id,
+wire `companionOptions`). Omit absent and empty fields and accept missing fields. Use the
+provided `GameStartHost::before_shuffle(&mut self, &mut ChoiceContext<'_>) -> Result<(), Interrupt>`
+hook shared with CR-067. Reuse PREGAME_ACTION with bounds 0..1 and SPECIAL_ACTION COMPANION.
+Why: REQ-NET-003 and CR 103.2b require an informed choice before shuffling while protecting
+unrevealed sideboard identities. CR 702.139 makes the selected companion public.
+Consumers affected: game-start hosts, state view builders, replay and client view consumers.
+
+## CR-071 — Hand activation for augment (#139)
+Requested by: #139   Kind: additive   Status: open
+
+Change: register native.action.augment at version 1 with empty parameters.
+An activated ability functioning in HAND with this effect reveals its
+source on activation. Its sole target is a creature bearing the HOST
+keyword marker. On resolution, join its source card underneath the
+host as a component. Mark the resulting permanent augmented until it
+changes zones. Restrict these cards and actions to preset unset.
+
+Why: REQ-OBJ-002 requires opt-in layout handling. The execution convention
+uses the external Unstable mechanics guide and the existing target,
+payment and activation protocols.
+
+Consumers affected: native registry, deck validation, live action
+generation, target checks and combined permanent tracking. Engines
+without this extension reject the new native id.
+
+## CR-072 — Mandatory conspiracy card reveals (#137)
+Requested by: #137   Kind: additive   Status: open
+
+Change: add optional zones.agendaReveals to redacted and omniscient views.
+Keys are wire player IDs. Each value is a list of public card definition
+IDs in object order. Omit when empty. This contains the mandatory reveals
+of still face-down cards on departure and game end, never linked names.
+
+Why: CR 702.106e requires a public reveal even when the object immediately
+leaves the game under CR 800.4a. The ordinary command zone can no longer
+identify that card. REQ-OBJ-002 and REQ-CORE-004 apply.
+
+Consumers affected: strict clients reading Conspiracy views should accept
+the optional field. No new response variants or action schema changes.
+
+## CR-073 — Keyword activation variants and contributor bindings (#329, #322)
+Requested by: #329 FP-191 and #322   Kind: additive   Status: open
+
+Change: Additive vocabulary within the existing
+keyword, rule and event maps. No new fields on the enclosing DSL nodes,
+choice or replay messages. CR-045 covers standalone typed cost forms.
+
+* Extend the NINJUTSU keyword macro with optional boolean parameter
+  `commander`. Absent or false keeps the hand-only expansion. True extends
+  the generated activated ability's `functionsIn` to HAND and COMMAND and
+  permits the source reveal from either zone (CR 702.49a–d). The permission
+  is for activation alone. Existing keyword registries reject the unknown
+  parameter, so omit it for ordinary instances. Reject nonboolean values.
+* For PAYMENT_METHOD rules use `method` CREW or SADDLE and `action`
+  FORBID or SUBSTITUTE. SUBSTITUTE requires `characteristic` TOUGHNESS.
+  The optional `creatures` object selector limits the contributors affected
+  within the rule's player scope. FORBID wins. Absent applicable rules,
+  use current signed power (CR 107.1b, 702.122a–d, 702.171a,c).
+  These conventions require a supporting runtime. Older engines that
+  treat rule maps as opaque must not be sent definitions relying on them.
+* Existing ACTIVATED and RESOLVED events for these abilities carry
+  `keyword` (CREW or SADDLE), `contributors` (the object ids tapped for
+  that activation in ascending order) and `totalPower` (the signed sum
+  used to pay). Subject is the ability source. Countering the activation
+  leaves payment intact and emits no RESOLVED event. No new event kind.
+
+Why: REQ-DSL-014 and REQ-EVENT-002 require the command zone variant and
+per-activation attribution of payments in generated keyword abilities.
+
+Consumers affected: the macro registry, activation menu and cost payment,
+trigger matching and binding, resolver and support tooling. Existing
+definitions need no migration. Exercise both zones and variant rejection,
+insufficient and substituted totals, two independent activations and a
+countered activation with synthetic fixtures.
+
+SRS §8.2 citation correction for the next edit. CR 400.7j concerns finding
+an object moved to a public zone. Tapping does not move a creature.
+Use CR 702.122b–e and 702.171c for contributors per activation, CR 608.2h
+for current or last known information and CR 608.2i for historical queries.
