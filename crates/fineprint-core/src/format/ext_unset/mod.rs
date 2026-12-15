@@ -30,33 +30,15 @@ pub(crate) fn supplementary(d: &CardDefinitionDSL) -> bool {
             .first()
             .is_some_and(|f| f.subtypes.iter().any(|s| s == "Attraction"))
 }
-pub(crate) fn exclusive(d: &CardDefinitionDSL) -> bool {
-    d.faces.iter().flat_map(|f| &f.abilities).any(|a| {
-        let value = serde_json::to_value(a).unwrap_or_default();
-        uses_extension(&value)
-    })
-}
-fn uses_extension(v: &serde_json::Value) -> bool {
-    use serde_json::Value;
-    match v {
-        Value::Object(o) => {
-            o.get("keyword")
-                .and_then(Value::as_str)
-                .is_some_and(|k| matches!(k, "SPACE_SCULPTOR" | "AUGMENT" | "HOST" | "VISIT"))
-                || o.get("id").and_then(Value::as_str).is_some_and(|k| {
-                    matches!(
-                        k,
-                        "native.action.augment"
-                            | "native.action.open_an_attraction"
-                            | "native.action.roll_to_visit_your_attractions"
-                            | "native.action.assemble_a_contraption"
-                    )
-                })
-                || o.values().any(uses_extension)
-        }
-        Value::Array(a) => a.iter().any(uses_extension),
-        _ => false,
-    }
+pub(crate) fn exclusive_action(id: &str) -> bool {
+    matches!(
+        id,
+        "native.action.augment"
+            | "native.action.open_an_attraction"
+            | "native.action.roll_to_visit_your_attractions"
+            | "native.action.assemble"
+            | "native.action.assemble_a_contraption"
+    )
 }
 
 // CR 718.2a. Count supplementary cards separately from the main deck.

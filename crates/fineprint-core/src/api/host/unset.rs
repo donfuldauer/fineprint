@@ -55,6 +55,7 @@ impl World {
         c: &mut ChoiceContext<'_>,
         p: PlayerId,
         machine: bool,
+        assembler: Option<ObjectId>,
     ) -> Result<(), Interrupt> {
         if !enabled(&self.format) {
             return Ok(());
@@ -100,12 +101,11 @@ impl World {
             } else {
                 "ATTRACTION_OPENED"
             };
-            self.detect_events(&[variants::occurrence(
-                EventKind::DesignationGained,
-                p,
-                id,
-                label,
-            )])?;
+            let mut event = variants::occurrence(EventKind::DesignationGained, p, id, label);
+            if let Some(source) = assembler {
+                event = event.with_field("assembler", crate::triggers::EventField::Object(source));
+            }
+            self.detect_events(&[event])?;
         }
         Ok(())
     }
@@ -337,7 +337,7 @@ mod tests {
         Arc::make_mut(&mut w.defs).insert(card, ride(1));
         w.play.variants.decks.insert(P1, vec![card]);
         with_choices(w, |w, c| {
-            w.open_supplement(c, P1, false).unwrap();
+            w.open_supplement(c, P1, false, None).unwrap();
             let id = w.zones.object_of_card(card).unwrap();
             assert!(w.permanents.get(id).is_some());
             w.visit_roll(P2).unwrap();
@@ -351,7 +351,7 @@ mod tests {
                     .contents(ZoneId::Command)
                     .contains(&w.zones.object_of_card(card).unwrap())
             );
-            w.open_supplement(c, P1, false).unwrap();
+            w.open_supplement(c, P1, false, None).unwrap();
             assert!(w.artifacts(P1, "Attraction").is_empty());
         });
     }
@@ -434,7 +434,7 @@ mod tests {
         Arc::make_mut(&mut w.defs).insert(card, d);
         w.play.variants.decks.insert(P1, vec![card]);
         let mut session = ChoiceSession::start(w, |w: &mut World, c: &mut ChoiceContext<'_>| {
-            w.open_supplement(c, P1, true)?;
+            w.open_supplement(c, P1, true, None)?;
             w.crank(c, P1)?;
             w.crank(c, P1)
         })

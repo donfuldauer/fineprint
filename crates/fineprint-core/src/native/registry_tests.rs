@@ -85,6 +85,8 @@ fn req_dsl_015_builtin_holds_exactly_the_frozen_natives() {
     assert_eq!(
         r.keys().cloned().collect::<Vec<_>>(),
         vec![
+            NativeKey::new("native.action.abandon", 1),
+            NativeKey::new("native.action.assemble", 1),
             NativeKey::new("native.action.assemble_a_contraption", 1),
             NativeKey::new("native.action.augment", 1),
             NativeKey::new("native.action.behold", 1),
@@ -92,7 +94,9 @@ fn req_dsl_015_builtin_holds_exactly_the_frozen_natives() {
             NativeKey::new("native.action.heal", 1),
             NativeKey::new("native.action.learn", 1),
             NativeKey::new("native.action.open_an_attraction", 1),
+            NativeKey::new("native.action.planeswalk", 1),
             NativeKey::new("native.action.roll_to_visit_your_attractions", 1),
+            NativeKey::new("native.action.set_in_motion", 1),
             NativeKey::new("native.action.time_travel", 1),
             NativeKey::new("native.copy.cast_copy_of_card", 1),
             NativeKey::new("native.damage.remove_all", 1),

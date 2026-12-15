@@ -49,16 +49,55 @@ impl World {
                 .map_err(|_| invalid())?
                 .items)
         };
-        match call.key.id() {
+        let id = call.key.id();
+        if crate::format::ext_unset::exclusive_action(id)
+            && !crate::format::ext_unset::enabled(&self.format)
+        {
+            return Err(unsupported(id));
+        }
+        match id {
             "native.digital" => self.digital_action(&mut out, choices, &ctx, call.params)?,
-            "native.action.open_an_attraction" | "native.action.assemble_a_contraption"
+            // CR 701.31a–c, 901.11. A direct instruction neither rolls nor pays for the die.
+            "native.action.planeswalk" if call.params.is_empty() => {
+                if !crate::format::planechase::enabled(&self.format) {
+                    return Err(unsupported(id));
+                }
+                if self.play.variants.controller != Some(controller) {
+                    return Err(invalid());
+                }
+                self.planeswalk(false)?;
+            }
+            // CR 314.7, 701.32, 701.33. A supplied selector may identify
+            // one face-up scheme. A vanished reference never means "top".
+            "native.action.abandon" | "native.action.set_in_motion"
+                if call.params.keys().all(|k| k == "scheme") =>
+            {
+                if !crate::format::archenemy::enabled(&self.format) {
+                    return Err(unsupported(id));
+                }
+                let scheme = if call.params.is_empty() {
+                    None
+                } else {
+                    match objects(self, "scheme")?.as_slice() {
+                        [] => return Ok(out),
+                        [scheme] => Some(*scheme),
+                        _ => return Err(invalid()),
+                    }
+                };
+                if id == "native.action.abandon" {
+                    self.abandon_scheme(scheme.or(ctx.source).ok_or_else(invalid)?)?;
+                } else {
+                    self.set_in_motion(controller, scheme)?;
+                }
+            }
+            // CR 701.45a. Both v1 spellings keep their own journal key.
+            "native.action.assemble" | "native.action.assemble_a_contraption"
                 if call.params.is_empty() =>
             {
-                self.open_supplement(
-                    choices,
-                    controller,
-                    call.key.id() == "native.action.assemble_a_contraption",
-                )?
+                self.open_supplement(choices, controller, true, ctx.source)?;
+            }
+            "native.action.open_an_attraction" if call.params.is_empty() => {
+                self.open_supplement(choices, controller, false, None)?;
             }
             "native.action.roll_to_visit_your_attractions" if call.params.is_empty() => {
                 self.visit_roll(controller)?

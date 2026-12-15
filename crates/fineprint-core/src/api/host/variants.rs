@@ -167,18 +167,58 @@ impl World {
         if self.game.turn().active_player() != Some(p) {
             return Ok(());
         }
-        if let Some(id) = self.reveal_supplement(p)? {
+        self.set_in_motion(p, None)
+    }
+
+    // CR 701.32a–c. Only the turn-based caller requires a main phase.
+    // A specified scheme already face up still produces the occurrence.
+    pub(super) fn set_in_motion(
+        &mut self,
+        p: PlayerId,
+        scheme: Option<ObjectId>,
+    ) -> Result<(), Interrupt> {
+        if p != PlayerId::new(1) {
+            return Err(failure(
+                "only the archenemy may set a scheme in motion".into(),
+            ));
+        }
+        let id = if let Some(id) = scheme {
+            if !self.play.variants.schemes.contains(&id) {
+                return Ok(());
+            }
+            id
+        } else {
+            let Some(id) = self.reveal_supplement(p)? else {
+                return Ok(());
+            };
             self.play.variants.schemes.push(id);
             self.refresh_supplements()?;
-            self.detect_events(&[occurrence(
-                EventKind::DesignationGained,
-                p,
-                id,
-                "SCHEME_SET",
-            )])?;
+            id
+        };
+        self.detect_events(&[occurrence(
+            EventKind::DesignationGained,
+            p,
+            id,
+            "SCHEME_SET",
+        )])
+    }
+
+    // CR 314.7, 701.33a–b, 609.3. Never substitute another scheme
+    // when the referenced one is no longer a face-up ongoing scheme.
+    pub(super) fn abandon_scheme(&mut self, id: ObjectId) -> Result<(), Interrupt> {
+        if self.play.variants.schemes.contains(&id) && self.ongoing_scheme(id) {
+            self.play.variants.schemes.retain(|&active| active != id);
+            self.bottom_supplement(id)?;
+            self.refresh_supplements()?;
         }
         Ok(())
     }
+
+    fn ongoing_scheme(&self, id: ObjectId) -> bool {
+        self.face(id)
+            .is_some_and(|f| f.supertypes.iter().any(|s| s == "Ongoing"))
+    }
+
     fn unresolved(&self, id: ObjectId) -> bool {
         self.play.waiting.iter().any(|(t, _)| t.source == Some(id))
             || self
@@ -209,10 +249,7 @@ impl World {
         }
         let mut changed = false;
         for id in std::mem::take(&mut self.play.variants.schemes) {
-            if self
-                .face(id)
-                .is_some_and(|f| f.supertypes.iter().any(|s| s == "Ongoing"))
-            {
+            if self.ongoing_scheme(id) {
                 self.play.variants.schemes.push(id);
             } else {
                 self.bottom_supplement(id)?;

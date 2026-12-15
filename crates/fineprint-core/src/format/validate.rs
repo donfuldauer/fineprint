@@ -14,6 +14,40 @@ use serde::{Deserialize, Serialize};
 use super::banlist::{BanListRef, BanListSource, CardCatalog};
 use super::config::{FormatConfig, PolicyAction};
 
+// CR 701.31a, 701.32a, 701.33a, 701.45a. Check nested scripts too,
+// including command objects that do not appear in the regular deck.
+fn disabled_variant(value: &serde_json::Value, format: &FormatConfig) -> bool {
+    use serde_json::Value;
+    match value {
+        Value::Object(o) => {
+            if !super::ext_unset::enabled(format)
+                && matches!(
+                    o.get("keyword").and_then(Value::as_str),
+                    Some("SPACE_SCULPTOR" | "AUGMENT" | "HOST" | "VISIT")
+                )
+            {
+                return true;
+            }
+            if o.get("op").and_then(Value::as_str) == Some("NATIVE_EFFECT")
+                && let Some(id) = o.get("id").and_then(Value::as_str)
+            {
+                return match id {
+                    "native.action.planeswalk" => !super::planechase::enabled(format),
+                    "native.action.abandon" | "native.action.set_in_motion" => {
+                        !super::archenemy::enabled(format)
+                    }
+                    _ => {
+                        super::ext_unset::exclusive_action(id) && !super::ext_unset::enabled(format)
+                    }
+                };
+            }
+            o.values().any(|v| disabled_variant(v, format))
+        }
+        Value::Array(a) => a.iter().any(|v| disabled_variant(v, format)),
+        _ => false,
+    }
+}
+
 /// One line of a deck list.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -314,7 +348,6 @@ pub fn validate_deck(
         if (main.contains_key(id) || side.contains_key(id))
             && catalog.definition(id).is_some_and(|c| {
                 super::ext_unset::supplementary(c)
-                    || (!super::ext_unset::enabled(format) && super::ext_unset::exclusive(c))
                     || matches!(
                         c.layout,
                         fineprint_dsl::card::LayoutBehavior::Planar
@@ -327,6 +360,19 @@ pub fn validate_deck(
                 IssueSeverity::Error,
                 Some(id),
                 "supplementary card in regular deck".into(),
+            ));
+        }
+        if catalog.definition(id).is_some_and(|c| {
+            c.faces.iter().any(|face| {
+                serde_json::to_value(&face.abilities)
+                    .is_ok_and(|value| disabled_variant(&value, format))
+            })
+        }) {
+            all.push(issue(
+                DeckIssueCode::NotLegal,
+                IssueSeverity::Error,
+                Some(id),
+                "action requires its variant format".into(),
             ));
         }
         if !super::subgames::enabled(format)

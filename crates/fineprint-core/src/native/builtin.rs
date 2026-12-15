@@ -39,6 +39,8 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
     }));
     entries.extend(
         [
+            "native.action.abandon",
+            "native.action.assemble",
             "native.action.assemble_a_contraption",
             "native.action.augment",
             "native.action.behold",
@@ -46,7 +48,9 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             "native.action.heal",
             "native.action.learn",
             "native.action.open_an_attraction",
+            "native.action.planeswalk",
             "native.action.roll_to_visit_your_attractions",
+            "native.action.set_in_motion",
             "native.action.time_travel",
             "native.damage.remove_all",
             "native.digital",
