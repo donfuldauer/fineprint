@@ -85,7 +85,10 @@ impl TriggerEnv for Views<'_> {
                 if a.effect.iter().all(super::instructions::supported) {
                     regs.push(TriggerRegistration {
                         source,
-                        controller: perm.controller(),
+                        controller: w
+                            .combat_object(source)
+                            .and_then(|e| e.controller)
+                            .unwrap_or_else(|| perm.controller()),
                         ability: a,
                     });
                 }

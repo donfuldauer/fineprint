@@ -147,3 +147,29 @@ fn req_loop_001_nested_instruction_fault_restores_parent_context() {
         assert!(w.game_over.is_none());
     });
 }
+
+#[test]
+fn req_layer_003_player_parts_observe_only_explicitly_unlocked_sets() {
+    for lock in [true, false] {
+        let (mut w, id) = world(3, 0);
+        w.game.set_active_player(Some(P1)).expect("active");
+        with_choices(w, |w, c| {
+            let i:Instruction=serde_json::from_value(json!({
+                "op":"CREATE_CONTINUOUS_EFFECT",
+                "effects":[{"type":"PLAYER","affected":{"ref":"ACTIVE_PLAYER"},"modification":{"op":"TEST_PLAYER_OP"}}],
+                "duration":{"kind":"UNTIL_END_OF_TURN"},"lockAffectedSet":lock
+            })).expect("player effect");
+            w.instruction(c, &environment::context(P1, id), &i)
+                .expect("resolve");
+            w.game.set_active_player(Some(P2)).expect("second");
+            let props = crate::layers::compute_player_properties(
+                &w.live_player_effects().expect("live"),
+                w,
+            );
+            assert_eq!(props.applied(P1).len(), usize::from(lock));
+            assert_eq!(props.applied(P2).len(), usize::from(!lock));
+            w.end_of_turn_cleanup().expect("cleanup");
+            assert!(w.live_player_effects().expect("live").is_empty());
+        });
+    }
+}

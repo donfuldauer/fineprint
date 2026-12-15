@@ -19,7 +19,7 @@ use fineprint_dsl::ability::{
     CharacteristicEffect, Layer, Modification, PtValue, RuleModification, TriggeredAbilityAST,
 };
 use fineprint_dsl::effect::{DurationAST, Instruction, MemoryStore};
-use fineprint_dsl::expr::ReferenceAST;
+use fineprint_dsl::expr::{PlayerSelectorAST, ReferenceAST};
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Flow {
@@ -27,6 +27,7 @@ pub(super) struct Flow {
     pub(super) delayed: DelayedTriggers,
     steps: u64,
     last_request: Option<crate::choice::RequestId>,
+    unlocked: BTreeMap<EffectId, (PlayerSelectorAST, EvalContext)>,
     expiry: BTreeMap<EffectId, (ExpiryHook, EvalContext)>,
     links: BTreeMap<ObjectId, BTreeMap<String, LinkId>>,
 }
@@ -64,6 +65,27 @@ impl World {
         Ok(())
     }
 
+    // A registry receives only fixed player sets. An unlocked PLAYER part
+    // keeps its resolving bindings while observing the current game.
+    pub(super) fn live_player_effects(&self) -> Result<PostLayerEffects, Interrupt> {
+        let mut effects = self.play.injected_layers.clone();
+        for (id, player) in self.play.hooks.flow.post.player_effects() {
+            let mut player = player.clone();
+            if let Some((selector, ctx)) = self.play.hooks.flow.unlocked.get(&id) {
+                player.affected = PlayerAffected::Fixed(
+                    interp::resolve_players(self, ctx, selector)
+                        .map_err(|e| failure(e.to_string()))?
+                        .items
+                        .into_iter()
+                        .collect(),
+                );
+            }
+            effects
+                .register_player(EffectId::new(effects.len() as u64), player)
+                .map_err(|e| failure(format!("resolved player: {e:?}")))?;
+        }
+        Ok(effects)
+    }
     fn flow_context(&self) -> Result<&EvalContext, ChoiceError> {
         self.play
             .hooks
@@ -159,6 +181,7 @@ impl World {
         }
         for id in remove {
             self.play.hooks.flow.expiry.remove(&id);
+            self.play.hooks.flow.unlocked.remove(&id);
             self.play.hooks.flow.post.remove(id);
             self.game.remove_effect(id);
         }
@@ -318,8 +341,18 @@ impl ContinuousHost for World {
     fn register_player_effect(
         &mut self,
         id: EffectId,
-        effect: PlayerPassEffect,
+        mut effect: PlayerPassEffect,
     ) -> Result<(), ChoiceError> {
+        if let PlayerAffected::Selector(selector) = &effect.affected {
+            let ctx = self.flow_context()?.clone();
+            let initial = interp::resolve_players(self, &ctx, selector).map_err(err)?;
+            self.play
+                .hooks
+                .flow
+                .unlocked
+                .insert(id, (selector.clone(), ctx));
+            effect.affected = PlayerAffected::Fixed(initial.items.into_iter().collect());
+        }
         self.play
             .hooks
             .flow

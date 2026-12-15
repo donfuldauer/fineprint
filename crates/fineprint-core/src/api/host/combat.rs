@@ -126,12 +126,7 @@ impl World {
 
     /// Rebuild from the layer-evaluated board at every declaration and priority window.
     pub(super) fn live_rules(&self) -> Result<RuleSet, Interrupt> {
-        let mut effects = self.play.injected_layers.clone();
-        for (_, player) in self.play.hooks.flow.post.player_effects() {
-            effects
-                .register_player(EffectId::new(effects.len() as u64), player.clone())
-                .map_err(|e| failure(format!("resolved player: {e:?}")))?;
-        }
+        let mut effects = self.live_player_effects()?;
         for (_, rule) in self.play.hooks.flow.post.rule_effects() {
             effects
                 .register_rule(EffectId::new(effects.len() as u64), rule.clone())
