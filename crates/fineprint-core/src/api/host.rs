@@ -1002,11 +1002,8 @@ impl TurnHost for World {
         self.play.died.clear();
         self.play.used_turn.clear();
         self.play.loyalty.clear();
-        self.execute(
-            crate::format::thg::members(&self.game, active)
-                .map(|player| GameEvent::TurnBegins { player })
-                .collect(),
-        )
+        // One turn-clock event per team. Each member already received their own begin hook.
+        self.execute_one(GameEvent::TurnBegins { player: active })
     }
 
     fn begin_phase(&mut self, phase: Phase) -> Result<(), Interrupt> {

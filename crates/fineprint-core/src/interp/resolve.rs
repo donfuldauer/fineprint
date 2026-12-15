@@ -206,7 +206,7 @@ fn resolve_slots(
             out.extend(
                 apnap_players(env)
                     .into_iter()
-                    .filter(|p| *p != ctx.controller)
+                    .filter(|p| env.opponents(*p, ctx.controller))
                     .map(|p| Slot::Item(Referent::Player(p))),
             );
         }

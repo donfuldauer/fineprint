@@ -118,7 +118,10 @@ impl World {
                 } else {
                     self.game.turn_order().to_vec()
                 };
-                let Some(other) = opponents.into_iter().find(|&p| p != controller) else {
+                let Some(other) = opponents
+                    .into_iter()
+                    .find(|&p| crate::interp::InterpEnv::opponents(self, p, controller))
+                else {
                     return Ok(out);
                 };
                 let mut players = self.game.turn_order().to_vec();

@@ -345,7 +345,7 @@ pub fn eval_value(
         // CR 702.54a. Bloodthirst sees any damage to an opponent this turn.
         ValueExpressionAST::Memory(key) if key == "history.opponentDealtDamageThisTurn" => {
             Ok(i64::from(env.players().into_iter().any(|player| {
-                player != ctx.controller
+                env.opponents(player, ctx.controller)
                     && env.history().query(&LedgerQuery {
                         stat: HistoryStat::DamageDealtToPlayer,
                         scope: HistoryScope::Turn(env.turn_number()),

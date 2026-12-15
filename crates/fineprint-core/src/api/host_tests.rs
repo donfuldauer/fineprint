@@ -365,6 +365,12 @@ fn req_sba_001_thg_shared_thresholds() {
         w.game.add_player(30).unwrap();
         w.format = Arc::new(crate::format::thg::preset());
         crate::format::thg::install(&mut w.game);
+        assert!(!crate::interp::InterpEnv::opponents(&w, P1, P2));
+        assert!(crate::interp::InterpEnv::opponents(
+            &w,
+            P1,
+            PlayerId::new(3)
+        ));
         with_choices(w, move |w, c| {
             let mut p = w.game.player_mut(P2).unwrap();
             p.set_life(1);

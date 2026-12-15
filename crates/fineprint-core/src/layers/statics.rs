@@ -151,6 +151,9 @@ pub(crate) fn matches(
 struct StaticEnv<'a>(&'a Board<'a>);
 
 impl InterpEnv for StaticEnv<'_> {
+    fn opponents(&self, first: PlayerId, second: PlayerId) -> bool {
+        first != second && crate::format::thg::partner(self.0.game, first) != Some(second)
+    }
     fn players(&self) -> Vec<PlayerId> {
         self.0.game.turn_order().to_vec()
     }
