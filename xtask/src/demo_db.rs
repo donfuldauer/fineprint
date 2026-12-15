@@ -268,7 +268,17 @@ fn digital_pack(
     spell.card_def_id = id.into();
     spell.digital_only = true;
     spell.faces[0].name = id.into();
-    spell.faces[0].abilities=vec![serde_json::from_value(json!({"kind":"SPELL","abilityId":"a0","effect":[{"op":"NATIVE_EFFECT","id":"native.digital","version":1,"params":{"kind":"SEEK"}}]})).map_err(|e|e.to_string())?];
+    // Keep the synthetic text span from the template. Seek has no target.
+    let [AbilityAST::Spell(ability)] = spell.faces[0].abilities.as_mut_slice() else {
+        return Err("expected one spell ability in the digital template".into());
+    };
+    ability.targets = None;
+    ability.effect = vec![
+        serde_json::from_value(json!({
+            "op":"NATIVE_EFFECT","id":"native.digital","version":1,"params":{"kind":"SEEK"}
+        }))
+        .map_err(|e| e.to_string())?,
+    ];
     let spell = spell.seal().map_err(|e| e.to_string())?;
     run_smoke(&spell).map_err(|e| e.to_string())?;
     build.definitions.insert(id.into(), spell);
