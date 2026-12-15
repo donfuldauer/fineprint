@@ -22,6 +22,16 @@ use crate::permanent::{AttachTarget, PermanentError, Permanents};
 use crate::state::{GameState, StateError};
 use crate::zones::{MoveRequest, Moved, Position, ZoneError, ZoneId, ZoneKind, Zones, ZonesConfig};
 
+// Simultaneous graveyard entry ordered by the owner (#208 FP-154, CR 404.3).
+mod graveyard_order;
+// LKI with layer-evaluated characteristics (#184 FP-145, CR 608.2h).
+mod layer_cache;
+mod lki_layers;
+// The state-based destruction cause (#209 FP-155, CR 701.8b, CR 122.1c).
+mod state_based_destroy;
+// Lost attachment links in executed outcomes (#180 FP-143, CR 701.3d).
+mod unattach;
+
 // ---------------------------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------------------------
@@ -47,7 +57,7 @@ fn chars(name: &str) -> Characteristics {
         supertypes: BTreeSet::new(),
         card_types: BTreeSet::from(["Creature".to_owned()]),
         subtypes: BTreeSet::new(),
-        rules_text: TextTokenStream(Vec::new()),
+        rules_text: TextTokenStream::default(),
         abilities: Vec::new(),
         power: None,
         toughness: None,
@@ -811,7 +821,45 @@ fn req_event_001_cr_120_3a_damage_to_player() {
     assert_eq!(w.hist(HistoryStat::DamageDealtBy, t, Some(1)), 0);
 }
 
-// REQ-EVENT-001: CR 120.3e: damage to a permanent is marked on it; CR 514.2 clears it.
+#[test]
+fn req_event_001_noncreature_keeps_old_damage_without_new_marks() {
+    // REQ-EVENT-001, REQ-API-002, CR 120.3e, 120.6. The same object has different
+    // evaluated types in successive snapshots.
+    struct Walker(bool);
+    impl CharacteristicsProvider for Walker {
+        fn characteristics(&self, _: ObjectId) -> Option<Characteristics> {
+            let mut c = chars("test.changing_type");
+            if !self.0 {
+                c.card_types.clear();
+            }
+            c.card_types.insert("Planeswalker".to_owned());
+            Some(c)
+        }
+    }
+    let mut w = World::new();
+    let id = w.create(1, 1, ZoneKind::Battlefield);
+    for (creature, expected) in [(false, 0), (true, 3), (false, 3)] {
+        let provider = Walker(creature);
+        let mut ctx = w.ctx();
+        ctx.provider = &provider;
+        ctx.execute(EventInstance::new(GameEvent::Damage {
+            source: None,
+            source_controller: Some(p(1)),
+            target: DamageTarget::Object(id),
+            amount: 3,
+            combat: true,
+        }))
+        .expect("damage")
+        .expect("occurred");
+        assert_eq!(w.events.markers().damage(id), expected);
+    }
+    assert_eq!(
+        w.hist(HistoryStat::DamageDealtBy, HistoryScope::Game, Some(1)),
+        9
+    );
+}
+
+// REQ-EVENT-001: CR 120.3e: damage to a creature is marked on it; CR 514.2 clears it.
 #[test]
 fn req_event_001_cr_120_3e_damage_marked() {
     let mut w = World::new();
@@ -1995,6 +2043,10 @@ fn sample_events() -> Vec<GameEvent> {
         },
         GameEvent::TurnFaceUp { object: o },
         GameEvent::TurnFaceDown { object: o },
+        GameEvent::UnattachFrom {
+            attachment: o,
+            host: AttachTarget::Player(p(1)),
+        },
     ]
 }
 
@@ -2038,6 +2090,7 @@ fn event_field_variants() -> Vec<GameEvent> {
         ZoneChangeCause::Exile,
         ZoneChangeCause::CounterSpell,
         ZoneChangeCause::StateBasedAction,
+        ZoneChangeCause::StateBasedDestroy,
     ] {
         out.push(GameEvent::ZoneChange {
             object: o,
@@ -2134,6 +2187,18 @@ fn event_field_variants() -> Vec<GameEvent> {
         object: o,
         copied: ObjectId::new(2),
     });
+    out.push(GameEvent::UnattachFrom {
+        attachment: o,
+        host: AttachTarget::Player(p(2)),
+    });
+    out.push(GameEvent::UnattachFrom {
+        attachment: o,
+        host: AttachTarget::Permanent(ObjectId::new(1)),
+    });
+    out.push(GameEvent::UnattachFrom {
+        attachment: ObjectId::new(2),
+        host: AttachTarget::Player(p(1)),
+    });
     out
 }
 
@@ -2214,6 +2279,7 @@ fn req_core_006_outcome_and_records_encoding() {
         instance: inst.clone(),
         outcome: Outcome::Applied,
         lki_captured: false,
+        unattached: vec![],
     };
     let variants = [
         ExecutedEvent {
@@ -2595,5 +2661,29 @@ fn life(player: u64, delta: i64) -> GameEvent {
     GameEvent::LifeChange {
         player: p(player),
         delta,
+    }
+}
+
+// REQ-OBJ-002, REQ-CORE-002. Both component cards reappear with new object ids.
+#[test]
+fn req_obj_002_component_departure_preserves_both_card_identities() {
+    for melded in [true, false] {
+        let mut w = World::new();
+        let host = w.create(1, 1, ZoneKind::Battlefield);
+        let part = w.create(2, 1, ZoneKind::Battlefield);
+        w.zones.fold_component(part).unwrap();
+        w.permanents.leave(part).unwrap();
+        let pmt = w.permanents.get_mut(host).unwrap();
+        pmt.components = vec![c(1), c(2)];
+        pmt.melded = melded;
+        w.exec(zc(host, ZoneKind::Graveyard)).unwrap().unwrap();
+        let first = w.zones.object_of_card(c(1)).unwrap();
+        let second = w.zones.object_of_card(c(2)).unwrap();
+        assert_ne!(first, second);
+        for id in [first, second] {
+            assert_ne!(id, host);
+            assert_ne!(id, part);
+            assert_eq!(w.zones.object(id).unwrap().zone, ZoneId::Graveyard(p(1)));
+        }
     }
 }

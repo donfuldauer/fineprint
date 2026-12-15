@@ -1,0 +1,70 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! The engine's built-in natives (REQ-DSL-015). Later units add entries by appending to
+//! [`builtins`]; ids and versions, once listed, are frozen.
+
+use super::turn::{CONTROL_PLAYER_ID, RESTART_GAME_ID, control_player_native, restart_game_native};
+use super::{NativeDeclaration, NativeKey, NativeSpec};
+
+/// Every built-in native, in registration order.
+pub(super) fn builtins() -> Vec<NativeSpec> {
+    let mut entries = vec![
+        NativeSpec::new(
+            NativeKey::new("native.copy.cast_copy_of_card", 1),
+            NativeDeclaration::default(),
+            |host, call, choices| host.cast_copy_of_card(call, choices),
+        ),
+        // CR 728.1, CR 728.1a, CR 728.4: restart the game. It changes no layer and no RuleSet
+        // kind (docs/DECISIONS.md "#64 FP-062 — Empty declarations of the turn natives").
+        NativeSpec::new(
+            NativeKey::new(RESTART_GAME_ID, 1),
+            NativeDeclaration::default(),
+            restart_game_native,
+        ),
+        // CR 724.1, CR 724.1a: control another player's next turn. Same declaration reasoning.
+        NativeSpec::new(
+            NativeKey::new(CONTROL_PLAYER_ID, 1),
+            NativeDeclaration::default(),
+            control_player_native,
+        ),
+    ];
+    entries.extend(super::turn::TURN_EFFECTS.map(|id| {
+        NativeSpec::new(
+            NativeKey::new(id, 1),
+            NativeDeclaration::default(),
+            super::turn::drive_native,
+        )
+    }));
+    entries.extend(
+        [
+            "native.action.abandon",
+            "native.action.assemble",
+            "native.action.assemble_a_contraption",
+            "native.action.augment",
+            "native.action.behold",
+            "native.action.clash",
+            "native.action.heal",
+            "native.action.learn",
+            "native.action.open_an_attraction",
+            "native.action.planeswalk",
+            "native.action.roll_to_visit_your_attractions",
+            "native.action.set_in_motion",
+            "native.action.time_travel",
+            "native.damage.remove_all",
+            "native.digital",
+            "native.mana.add",
+            "native.permanent.unattach",
+            "native.subgame.start",
+        ]
+        .map(|id| {
+            NativeSpec::new(
+                NativeKey::new(id, 1),
+                NativeDeclaration::default(),
+                |host, call, choices| host.keyword_action(call, choices),
+            )
+        }),
+    );
+    entries
+}

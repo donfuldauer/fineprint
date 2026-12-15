@@ -1,0 +1,590 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! The continuous-effect and delayed-trigger family of effect instructions (REQ-DSL-010,
+//! REQ-LAYER-003, REQ-EVENT-002, SRS §14.4.5): CREATE_CONTINUOUS_EFFECT, CREATE_DELAYED_TRIGGER
+//! and REFLEXIVE_TRIGGER, the [`ContinuousHost`] seam they need beyond [`StateHost`], and the
+//! duration table ([`ExpiryHook`], [`expiry_hook`], [`hook_expires`]).
+//!
+//! A continuous effect created by a resolving spell or ability is registered with the layer
+//! registry (CHAR parts, one all-or-nothing group) or the post-layer passes (PLAYER and RULE
+//! parts), and every registered part is handed to [`EffectHost::expire_effect`] so the host
+//! removes it when its duration ends (CR 611.2a). Every value is read once, when the effect is
+//! created (CR 611.2d, CR 608.2h). Nothing here branches on a card (R4); see docs/DECISIONS.md,
+//! "#63 FP-061".
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
+use fineprint_dsl::ability::{
+    AbilityBase, Affected as DslAffected, Layer, Modification, RuleModification, StaticEffect,
+    StepId, Trigger, TriggeredAbilityAST,
+};
+use fineprint_dsl::effect::{DurationAST, Instruction};
+use fineprint_dsl::expr::{Cmp, ObjectSelectorAST, PredicateAST, ValueExpressionAST, Zone};
+
+use super::flow::FlowHost;
+use super::state::StateHost;
+use super::{
+    EffectHost, env, failure, first_player, interp_err, objects_of, players_of, wrong_family,
+};
+use crate::choice::{ChoiceContext, ChoiceError, Interrupt};
+use crate::interp::{EvalContext, eval_predicate_player};
+use crate::layers::{
+    Affected, ContinuousEffect, EffectOrigin, ForAsLongAsWindow, LayerModification, PlayerAffected,
+    PlayerPassEffect, RuleEffect, compile_text_effect,
+};
+use crate::triggers::{DelayedTriggerId, EventField, PendingTrigger, reflexive_triggers};
+
+/// When a duration ends, as data (CR 514.2, 500.4, 500.5, 500.5a, 611.2b).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExpiryHook {
+    /// UNTIL_END_OF_TURN: ends at the cleanup step (CR 514.2).
+    EndOfTurnCleanup,
+    /// UNTIL_END_OF_COMBAT: ends at the end of the combat phase (CR 500.5a).
+    EndOfCombatPhase,
+    /// UNTIL{step, whose}: ends as that step begins on that player's turn (CR 500.4). `player`
+    /// is the first player the `whose` selector names when the effect is created.
+    BeginningOfStep {
+        /// The step or main phase.
+        step: StepId,
+        /// Whose step.
+        player: PlayerId,
+    },
+    /// UNTIL_YOUR_NEXT_TURN: ends as the next turn of `player` that begins after turn number
+    /// `after_turn` begins (docs/DECISIONS.md "#63 FP-061 - UNTIL_YOUR_NEXT_TURN end point";
+    /// nearest rules CR 724.1 and CR 701.15a).
+    BeginningOfNextTurnOf {
+        /// The effect's controller.
+        player: PlayerId,
+        /// The turn number when the effect was created.
+        after_turn: u64,
+    },
+    /// FOR_AS_LONG_AS{predicate}: the host re-checks the predicate; [`hook_expires`] is false
+    /// for it (CR 611.2b).
+    WhilePredicateHolds(PredicateAST),
+    /// WHILE_SOURCE_ON_BATTLEFIELD: ends when this object leaves the battlefield (CR 611.2b).
+    SourceLeavesBattlefield(ObjectId),
+    /// WHILE_CONTROLLED_BY{player}: ends when `player` stops controlling `object` (CR 611.2b).
+    PlayerStopsControlling {
+        /// The controlling player.
+        player: PlayerId,
+        /// The controlled object (the effect's source).
+        object: ObjectId,
+    },
+    /// PERMANENT and PERPETUAL: never ends (CR 611.2a for "no duration stated"; PERPETUAL is an
+    /// extension, docs/DECISIONS.md "#63 FP-061 - PERPETUAL never expires").
+    Never,
+}
+
+/// A game moment the host reports to [`hook_expires`] (CR 514.2, 500.4, 500.5a).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TurnEvent {
+    /// The cleanup step's simultaneous actions (CR 514.2).
+    CleanupStep,
+    /// The combat phase ends (CR 500.5a).
+    CombatPhaseEnds,
+    /// A step or main phase begins (CR 500.4).
+    StepBegins {
+        /// The step or main phase.
+        step: StepId,
+        /// The active player of that turn.
+        active_player: PlayerId,
+    },
+    /// A turn begins.
+    TurnBegins {
+        /// The player whose turn it is.
+        player: PlayerId,
+        /// The new turn's number.
+        turn: u64,
+    },
+    /// An object left the battlefield (CR 400.7).
+    LeftBattlefield(ObjectId),
+    /// An object's controller changed.
+    ControlChanged {
+        /// The object.
+        object: ObjectId,
+        /// Its new controller (`None` if it has none now).
+        new_controller: Option<PlayerId>,
+    },
+}
+
+/// The expiry hook of `duration` for an effect created now with `ctx` (CR 611.2a, 611.2b,
+/// 514.2, 500.4, 500.5a).
+///
+/// # Errors
+/// `Procedure("UNTIL names no player")` when `whose` names nobody;
+/// `Procedure("WHILE_SOURCE_ON_BATTLEFIELD needs a source")` and
+/// `Procedure("WHILE_CONTROLLED_BY needs a source")` without `ctx.source`;
+/// `Procedure("WHILE_CONTROLLED_BY names no player")`; interpreter errors as
+/// `Procedure("interpreter: ...")`.
+pub fn expiry_hook<H: EffectHost>(
+    host: &H,
+    ctx: &EvalContext,
+    duration: &DurationAST,
+) -> Result<ExpiryHook, Interrupt> {
+    Ok(match duration {
+        // CR 514.2: "until end of turn" effects end in the cleanup step.
+        DurationAST::UntilEndOfTurn => ExpiryHook::EndOfTurnCleanup,
+        // No CR rule states this end point; DECISIONS "#63 FP-061 - UNTIL_YOUR_NEXT_TURN end
+        // point" (nearest: CR 724.1, CR 701.15a).
+        DurationAST::UntilYourNextTurn => ExpiryHook::BeginningOfNextTurnOf {
+            player: ctx.controller,
+            after_turn: host.turn_number(),
+        },
+        // CR 500.5a: at the end of the combat phase, not the beginning of the end of combat
+        // step.
+        DurationAST::UntilEndOfCombat => ExpiryHook::EndOfCombatPhase,
+        // CR 500.4: effects that last until a step expire as that step begins.
+        DurationAST::Until { step, whose } => {
+            let player =
+                first_player(host, ctx, whose)?.ok_or_else(|| failure("UNTIL names no player"))?;
+            ExpiryHook::BeginningOfStep {
+                step: *step,
+                player,
+            }
+        }
+        // CR 611.2b: the host re-checks the condition.
+        DurationAST::ForAsLongAs { predicate } => {
+            ExpiryHook::WhilePredicateHolds(predicate.clone())
+        }
+        DurationAST::WhileSourceOnBattlefield => ExpiryHook::SourceLeavesBattlefield(
+            ctx.source
+                .ok_or_else(|| failure("WHILE_SOURCE_ON_BATTLEFIELD needs a source"))?,
+        ),
+        DurationAST::WhileControlledBy { player } => {
+            let object = ctx
+                .source
+                .ok_or_else(|| failure("WHILE_CONTROLLED_BY needs a source"))?;
+            let player = first_player(host, ctx, player)?
+                .ok_or_else(|| failure("WHILE_CONTROLLED_BY names no player"))?;
+            ExpiryHook::PlayerStopsControlling { player, object }
+        }
+        // CR 611.2a: no stated end lasts until the end of the game; PERPETUAL is an extension.
+        DurationAST::Permanent | DurationAST::Perpetual => ExpiryHook::Never,
+    })
+}
+
+/// Whether `hook` ends at `event` (pure; CR 514.2, 500.4, 500.5a, 611.2b).
+///
+/// `EndOfTurnCleanup` at `CleanupStep`; `EndOfCombatPhase` at `CombatPhaseEnds` (not at the
+/// start of the end of combat step); `BeginningOfStep{s, p}` at `StepBegins` of `s` with active
+/// player `p`; `BeginningOfNextTurnOf{p, n}` at `TurnBegins` of `p` with a turn number above
+/// `n`; `SourceLeavesBattlefield(o)` at `LeftBattlefield(o)`; `PlayerStopsControlling{p, o}` at
+/// a `ControlChanged` of `o` to anyone but `p`. `WhilePredicateHolds` and `Never` never end at
+/// an event.
+#[must_use]
+pub fn hook_expires(hook: &ExpiryHook, event: &TurnEvent) -> bool {
+    match (hook, event) {
+        // CR 514.2.
+        (ExpiryHook::EndOfTurnCleanup, TurnEvent::CleanupStep) => true,
+        // CR 500.5a.
+        (ExpiryHook::EndOfCombatPhase, TurnEvent::CombatPhaseEnds) => true,
+        // CR 500.4.
+        (
+            ExpiryHook::BeginningOfStep { step, player },
+            TurnEvent::StepBegins {
+                step: s,
+                active_player,
+            },
+        ) => step == s && player == active_player,
+        (
+            ExpiryHook::BeginningOfNextTurnOf { player, after_turn },
+            TurnEvent::TurnBegins { player: p, turn },
+        ) => player == p && turn > after_turn,
+        (ExpiryHook::SourceLeavesBattlefield(o), TurnEvent::LeftBattlefield(left)) => o == left,
+        (
+            ExpiryHook::PlayerStopsControlling { player, object },
+            TurnEvent::ControlChanged {
+                object: changed,
+                new_controller,
+            },
+        ) => object == changed && *new_controller != Some(*player),
+        _ => false,
+    }
+}
+
+/// The game as the continuous-effect and delayed-trigger instructions see and change it
+/// (REQ-DSL-010, REQ-LAYER-003, REQ-EVENT-002): a [`StateHost`] plus the registries a lasting
+/// effect is written to. The integration unit implements it on the real state.
+pub trait ContinuousHost: StateHost {
+    /// Registers one group of layer parts all or nothing with `ContinuousEffects::register_group` (the host's own LayerEnvironment locks resolved selector parts, CR 611.2c); with `Some(window)` it uses `register_group_for_as_long_as`. Ok(false) = nothing registered because the effect does nothing (CR 611.2b).
+    ///
+    /// # Errors
+    /// A registration failure (nothing registered).
+    fn register_layer_group(
+        &mut self,
+        parts: Vec<(EffectId, ContinuousEffect)>,
+        window: Option<ForAsLongAsWindow>,
+    ) -> Result<bool, ChoiceError>;
+    /// Registers a player effect applied in pass A (CR 613.10).
+    ///
+    /// # Errors
+    /// A registration failure.
+    fn register_player_effect(
+        &mut self,
+        id: EffectId,
+        effect: PlayerPassEffect,
+    ) -> Result<(), ChoiceError>;
+    /// Registers a rule effect applied in pass B (CR 613.11).
+    ///
+    /// # Errors
+    /// A registration failure.
+    fn register_rule_effect(&mut self, id: EffectId, effect: RuleEffect)
+    -> Result<(), ChoiceError>;
+    /// Turns a DSL layer modification other than REPLACE_TEXT_WORD into the layer registry's (the DSL `Modification` is opaque: `op` + params). REPLACE_TEXT_WORD is compiled by this unit with `compile_text_effect`.
+    ///
+    /// # Errors
+    /// A modification the host cannot compile.
+    fn compile_modification(
+        &self,
+        layer: Layer,
+        modification: &Modification,
+        ctx: &EvalContext,
+    ) -> Result<LayerModification, ChoiceError>;
+    /// The players a RULE part applies to (the DSL RuleModification names none).
+    ///
+    /// # Errors
+    /// A host failure.
+    fn rule_effect_players(
+        &self,
+        ctx: &EvalContext,
+        modification: &RuleModification,
+    ) -> Result<PlayerAffected, ChoiceError>;
+    /// A fresh timestamp for an effect created now (CR 613.7b).
+    fn new_timestamp(&mut self) -> Timestamp;
+    /// Registers a delayed triggered ability with its captured bindings (CR 603.7, CR 603.7a).
+    ///
+    /// # Errors
+    /// A host failure.
+    fn register_delayed_trigger(
+        &mut self,
+        source: ObjectId,
+        controller: PlayerId,
+        ability: TriggeredAbilityAST,
+        captured: BTreeMap<String, EventField>,
+        one_shot: bool,
+    ) -> Result<DelayedTriggerId, ChoiceError>;
+    /// An opaque, ascending mark of the host's event log.
+    fn event_mark(&self) -> u64;
+    /// How many times the action `instructions` describes happened since `mark` (the host reads its event log).
+    fn action_occurrences_since(&self, mark: u64, instructions: &[Instruction]) -> u32;
+    /// Queues pending triggers; they go on the stack the next time a player would receive priority (CR 603.3b; the host owns that).
+    ///
+    /// # Errors
+    /// A host failure.
+    fn queue_triggers(&mut self, triggers: Vec<PendingTrigger>) -> Result<(), ChoiceError>;
+}
+
+/// Runs one instruction of the continuous-effect family (REQ-DSL-010): CREATE_CONTINUOUS_EFFECT
+/// (CR 611.2a, 611.2b, 611.2c, 611.2d, 613.6, 613.7b), CREATE_DELAYED_TRIGGER (CR 603.7,
+/// 603.7a, 603.7b, 603.7c, 603.7d, 603.7e) or REFLEXIVE_TRIGGER (CR 603.12, 603.12a).
+///
+/// The host is a [`FlowHost`] because REFLEXIVE_TRIGGER runs its `ifActionTaken` instructions,
+/// of any family, through [`FlowHost::execute_nested`] (docs/DECISIONS.md "#63 FP-061 -
+/// ContinuousHost and FlowHost seams and nested dispatch"); the other two instructions use only
+/// the [`ContinuousHost`] seam.
+///
+/// # Errors
+/// `Procedure("wrong instruction family: <OP> is not a continuous instruction")` for any other
+/// op; the pinned procedure errors of each instruction; [`Interrupt::Pending`] and host errors
+/// propagate unchanged.
+pub fn execute_continuous_instruction<H: FlowHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    instruction: &Instruction,
+) -> Result<(), Interrupt> {
+    match instruction {
+        Instruction::CreateContinuousEffect {
+            effects,
+            duration,
+            lock_affected_set,
+        } => create_continuous(
+            host,
+            ctx,
+            effects,
+            duration,
+            lock_affected_set.unwrap_or(true),
+        ),
+        Instruction::CreateDelayedTrigger {
+            trigger,
+            effect,
+            captures,
+            one_shot,
+        } => create_delayed(host, ctx, trigger, effect, captures.as_ref(), *one_shot),
+        Instruction::ReflexiveTrigger {
+            if_action_taken,
+            effect,
+        } => reflexive(host, choices, ctx, if_action_taken, effect),
+        other => Err(wrong_family("continuous", other.name())),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// CREATE_CONTINUOUS_EFFECT
+// ---------------------------------------------------------------------------------------------
+
+/// A host failure as an interrupt.
+fn host_err(e: ChoiceError) -> Interrupt {
+    Interrupt::Error(e)
+}
+
+/// The "for as long as" window of `duration` (CR 611.2b), or `None` for every other kind.
+/// `starts` is whether the condition holds now; the duration cannot have ended before the
+/// first application, because the effect is registered at once.
+fn for_as_long_as_window<H: ContinuousHost>(
+    host: &H,
+    ctx: &EvalContext,
+    hook: &ExpiryHook,
+) -> Result<Option<ForAsLongAsWindow>, Interrupt> {
+    let starts = match hook {
+        ExpiryHook::WhilePredicateHolds(pred) => {
+            eval_predicate_player(env(host), ctx, pred, ctx.controller).map_err(interp_err)?
+        }
+        ExpiryHook::SourceLeavesBattlefield(source) => host
+            .object(*source)
+            .is_some_and(|v| v.zone == Zone::Battlefield),
+        ExpiryHook::PlayerStopsControlling { player, object } => host
+            .object(*object)
+            .is_some_and(|v| v.controller == Some(*player)),
+        _ => return Ok(None),
+    };
+    Ok(Some(ForAsLongAsWindow {
+        starts,
+        ended_before_first_application: false,
+        begins_again: false,
+    }))
+}
+
+/// One non-CHAR part, ready to register.
+enum PostPart {
+    /// A PLAYER part (pass A, CR 613.10).
+    Player(EffectId, PlayerPassEffect),
+    /// A RULE part (pass B, CR 613.11).
+    Rule(EffectId, RuleEffect),
+}
+
+/// CREATE_CONTINUOUS_EFFECT (CR 611.2a, 611.2b, 611.2c, 611.2d, 613.6, 613.7b): every part is
+/// built first (values read once), then the CHAR group is registered all or nothing, then the
+/// PLAYER and RULE parts in list order, then every registered id is handed to
+/// `expire_effect` in ascending order.
+fn create_continuous<H: ContinuousHost>(
+    host: &mut H,
+    ctx: &EvalContext,
+    effects: &[StaticEffect],
+    duration: &DurationAST,
+    lock: bool,
+) -> Result<(), Interrupt> {
+    let hook = expiry_hook(host, ctx, duration)?;
+    let window = for_as_long_as_window(host, ctx, &hook)?;
+    // DECISIONS "#63 FP-061 - duration_already_ended handling": an "until" duration that already
+    // ended makes the effect do nothing; "for as long as" kinds use the window instead.
+    if window.is_none() && host.duration_already_ended(duration, ctx.source) {
+        return Ok(());
+    }
+    // CR 613.7b: one timestamp per effect, shared by all of its parts.
+    let ids: Vec<EffectId> = effects.iter().map(|_| host.next_effect_id()).collect();
+    let timestamp = host.new_timestamp();
+    let mut group: Vec<(EffectId, ContinuousEffect)> = Vec::new();
+    let mut post: Vec<PostPart> = Vec::new();
+    for (id, effect) in ids.iter().copied().zip(effects) {
+        match effect {
+            StaticEffect::Char(c) => {
+                // CR 611.2c, CR 613.6: the host's register_group locks a selector now.
+                let affected = match &c.affected {
+                    DslAffected::Selector(sel) => Affected::Selector(sel.clone()),
+                    DslAffected::SameAsLayer(l) => Affected::SameAsLayer(*l),
+                };
+                let modification = if c.modification.op == Modification::REPLACE_TEXT_WORD {
+                    compile_text_effect(c)
+                        .map_err(|e| failure(format!("registering a continuous effect: {e}")))?
+                } else {
+                    host.compile_modification(c.layer, &c.modification, ctx)
+                        .map_err(host_err)?
+                };
+                group.push((
+                    id,
+                    ContinuousEffect {
+                        source: ctx.source,
+                        controller: ctx.controller,
+                        timestamp,
+                        layer: c.layer,
+                        is_cda: c.is_cda.unwrap_or(false),
+                        origin: EffectOrigin::Resolved,
+                        affected,
+                        modification,
+                    },
+                ));
+            }
+            StaticEffect::Player(pe) => {
+                // CR 611.2c: each part is decided independently; a locked PLAYER part names
+                // the players affected now.
+                let affected = if lock {
+                    let set: BTreeSet<PlayerId> =
+                        players_of(host, ctx, &pe.affected)?.into_iter().collect();
+                    PlayerAffected::Fixed(set)
+                } else {
+                    PlayerAffected::Selector(pe.affected.clone())
+                };
+                post.push(PostPart::Player(
+                    id,
+                    PlayerPassEffect {
+                        source: ctx.source,
+                        controller: ctx.controller,
+                        timestamp,
+                        origin: EffectOrigin::Resolved,
+                        affected,
+                        modification: pe.modification.clone(),
+                    },
+                ));
+            }
+            StaticEffect::Rule(rm) => {
+                // CR 611.2c: a rules-modifying part is never locked.
+                let players = host.rule_effect_players(ctx, rm).map_err(host_err)?;
+                post.push(PostPart::Rule(
+                    id,
+                    RuleEffect {
+                        source: ctx.source,
+                        controller: ctx.controller,
+                        timestamp,
+                        origin: EffectOrigin::Resolved,
+                        players,
+                        modification: rm.clone(),
+                    },
+                ));
+            }
+        }
+    }
+    let mut registered: Vec<EffectId> = Vec::new();
+    if group.is_empty() {
+        // CR 611.2b: a "for as long as" duration that never starts makes the effect do nothing.
+        if window.is_some_and(|w| !w.starts) {
+            return Ok(());
+        }
+    } else {
+        let group_ids: Vec<EffectId> = group.iter().map(|(id, _)| *id).collect();
+        // CR 611.2b: Ok(false) means the effect does nothing; nothing else is registered.
+        if !host.register_layer_group(group, window).map_err(host_err)? {
+            return Ok(());
+        }
+        registered.extend(group_ids);
+    }
+    for part in post {
+        match part {
+            PostPart::Player(id, e) => {
+                host.register_player_effect(id, e).map_err(host_err)?;
+                registered.push(id);
+            }
+            PostPart::Rule(id, e) => {
+                host.register_rule_effect(id, e).map_err(host_err)?;
+                registered.push(id);
+            }
+        }
+    }
+    // CR 611.2a: each registered part ends when the duration ends (PERMANENT and PERPETUAL
+    // never do; the host's hook is `Never`).
+    registered.sort_unstable();
+    for id in registered {
+        host.expire_effect(id, duration).map_err(host_err)?;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// CREATE_DELAYED_TRIGGER and REFLEXIVE_TRIGGER
+// ---------------------------------------------------------------------------------------------
+
+/// The ability a delayed or reflexive trigger carries: base id `delayed`, the given trigger
+/// and effect, every optional member absent.
+fn delayed_ability(trigger: &Trigger, effect: &[Instruction]) -> TriggeredAbilityAST {
+    TriggeredAbilityAST {
+        base: AbilityBase::new("delayed"),
+        trigger: trigger.clone(),
+        intervening_if: None,
+        optional: None,
+        limit: None,
+        targets: None,
+        modes: None,
+        effect: effect.to_vec(),
+    }
+}
+
+/// CREATE_DELAYED_TRIGGER (CR 603.7, 603.7a, 603.7b, 603.7c, 603.7d, 603.7e): the captured
+/// objects are fixed now, by their current ids, and never re-resolved (CR 603.7c, CR 400.7).
+/// Capture naming: the first object under `name`, the k-th (k >= 1) under `name#k`
+/// (DECISIONS "#63 FP-061 - Delayed-trigger capture naming").
+fn create_delayed<H: ContinuousHost>(
+    host: &mut H,
+    ctx: &EvalContext,
+    trigger: &Trigger,
+    effect: &[Instruction],
+    captures: Option<&BTreeMap<String, ObjectSelectorAST>>,
+    one_shot: bool,
+) -> Result<(), Interrupt> {
+    // CR 603.7d, CR 603.7e: the source of the creating spell or ability.
+    let source = ctx
+        .source
+        .ok_or_else(|| failure("CREATE_DELAYED_TRIGGER needs a source"))?;
+    let mut captured = BTreeMap::new();
+    for (name, sel) in captures.into_iter().flatten() {
+        let mut objects = objects_of(host, ctx, sel)?;
+        objects.sort_unstable();
+        for (k, object) in objects.into_iter().enumerate() {
+            let key = if k == 0 {
+                name.clone()
+            } else {
+                format!("{name}#{k}")
+            };
+            captured.insert(key, EventField::Object(object));
+        }
+    }
+    let ability = delayed_ability(trigger, effect);
+    // CR 603.7a: it exists (and can trigger) only from now on; the host's store owns that.
+    host.register_delayed_trigger(source, ctx.controller, ability, captured, one_shot)
+        .map_err(host_err)?;
+    Ok(())
+}
+
+/// The placeholder trigger of a reflexive ability: a state trigger on `0 EQ 0` (always true).
+/// It is never matched; the occurrences are counted by the host (DECISIONS "#63 FP-061 -
+/// Reflexive trigger placeholder and repeated_payment").
+fn reflexive_placeholder() -> Trigger {
+    Trigger::State(PredicateAST::Compare {
+        cmp: Cmp::Eq,
+        lhs: Box::new(ValueExpressionAST::Literal(0)),
+        rhs: Box::new(ValueExpressionAST::Literal(0)),
+    })
+}
+
+/// REFLEXIVE_TRIGGER (CR 603.12, CR 603.12a): runs `ifActionTaken` in order through
+/// [`FlowHost::execute_nested`], counts how many times the
+/// action happened, and queues one reflexive trigger per occurrence (`repeated_payment` is
+/// always false: the DSL has no multiple-payment form).
+fn reflexive<H: FlowHost>(
+    host: &mut H,
+    choices: &mut ChoiceContext<'_>,
+    ctx: &EvalContext,
+    if_action_taken: &[Instruction],
+    effect: &[Instruction],
+) -> Result<(), Interrupt> {
+    // CR 603.12 follows CR 603.7d-e for the source and controller.
+    let source = ctx
+        .source
+        .ok_or_else(|| failure("REFLEXIVE_TRIGGER needs a source"))?;
+    let mark = host.event_mark();
+    // CR 608.2c: in the order written.
+    for instruction in if_action_taken {
+        host.execute_nested(choices, ctx, instruction)?;
+    }
+    // CR 603.12: it triggers based on whether the event occurred earlier during the resolution.
+    let n = host.action_occurrences_since(mark, if_action_taken);
+    let ability = delayed_ability(&reflexive_placeholder(), effect);
+    // CR 603.12a: once per occurrence.
+    let pending = reflexive_triggers(source, ctx.controller, &ability, BTreeMap::new(), n, false);
+    if !pending.is_empty() {
+        host.queue_triggers(pending).map_err(host_err)?;
+    }
+    Ok(())
+}

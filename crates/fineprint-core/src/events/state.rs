@@ -12,6 +12,28 @@ use fineprint_base::encode::CanonicalEncode;
 use fineprint_base::ids::{CardId, ObjectId, PlayerId};
 
 use super::history::History;
+use crate::zones::{MoveRequest, ZoneKind};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CopyStatus {
+    Spell,
+    Card,
+    Prepared { exile: ObjectId, source: ObjectId },
+}
+
+impl CanonicalEncode for CopyStatus {
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Spell => out.push(0),
+            Self::Card => out.push(1),
+            Self::Prepared { exile, source } => {
+                out.push(2);
+                exile.encode_canonical(out);
+                source.encode_canonical(out);
+            }
+        }
+    }
+}
 use super::types::{ExecutedBatch, Phase, Step};
 
 /// Per-object state that events change and no other container holds yet (REQ-EVENT-001):
@@ -26,13 +48,77 @@ use super::types::{ExecutedBatch, Phase, Step};
 /// `CharacteristicsProvider`'s own counters are never consulted.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ObjectMarkers {
+    pub(crate) layer_change: crate::layers::LayerChange,
     counters: Arc<BTreeMap<ObjectId, BTreeMap<String, i64>>>,
     damage: Arc<BTreeMap<ObjectId, i64>>,
     tokens: Arc<BTreeSet<CardId>>,
+    status: Arc<BTreeMap<CardId, CopyStatus>>,
     copies: Arc<BTreeMap<ObjectId, ObjectId>>,
 }
 
 impl ObjectMarkers {
+    /// CR 707.10: called on creation of a spell copy, using its own stand-in.
+    pub fn mark_spell_copy(&mut self, card: CardId) {
+        self.layer_change.mark(crate::layers::Invalidation::Status);
+        Arc::make_mut(&mut self.status).insert(card, CopyStatus::Spell);
+    }
+
+    /// CR 707.12: called on creation of a card copy.
+    pub fn mark_card_copy(&mut self, card: CardId) {
+        self.layer_change.mark(crate::layers::Invalidation::Status);
+        Arc::make_mut(&mut self.status).insert(card, CopyStatus::Card);
+    }
+
+    /// CR 723.3c: scope the exception to this residency and prepared permanent.
+    pub fn mark_prepared_copy(&mut self, card: CardId, exile: ObjectId, source: ObjectId) {
+        self.layer_change.mark(crate::layers::Invalidation::Status);
+        Arc::make_mut(&mut self.status).insert(card, CopyStatus::Prepared { exile, source });
+    }
+
+    /// CR 707.10f: only a spell copy entering as a permanent on resolution
+    /// becomes a token. Other departures still need the copy SBA.
+    pub fn resolve_permanent_copy(&mut self, card: CardId) {
+        self.layer_change.mark(crate::layers::Invalidation::Status);
+        if self.is_spell_copy(card) {
+            self.retire_copy(card);
+            self.mark_token(card);
+        }
+    }
+
+    /// CR 704.5e: spell copy across zone changes.
+    #[must_use]
+    pub fn is_spell_copy(&self, card: CardId) -> bool {
+        self.status.get(&card) == Some(&CopyStatus::Spell)
+    }
+
+    /// CR 704.5e: card copy, including one created for a prepared permanent.
+    #[must_use]
+    pub fn is_card_copy(&self, card: CardId) -> bool {
+        matches!(
+            self.status.get(&card),
+            Some(CopyStatus::Card | CopyStatus::Prepared { .. })
+        )
+    }
+
+    /// CR 723.3c: a prepared copy has only the spell face, including on the stack.
+    pub(crate) fn is_prepare_spell(&self, card: CardId) -> bool {
+        matches!(self.status.get(&card), Some(CopyStatus::Prepared { .. }))
+    }
+
+    pub(crate) fn prepared_source(&self, card: CardId, id: ObjectId) -> Option<ObjectId> {
+        match self.status.get(&card) {
+            Some(CopyStatus::Prepared { exile, source }) if *exile == id => Some(*source),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn retire_copy(&mut self, card: CardId) {
+        self.layer_change.mark(crate::layers::Invalidation::Status);
+        if self.status.contains_key(&card) {
+            Arc::make_mut(&mut self.status).remove(&card);
+        }
+    }
+
     /// The counters on `id`: kind to amount, ascending kind, amounts at least 1 (CR 122.1).
     #[must_use]
     pub fn counters(&self, id: ObjectId) -> BTreeMap<String, i64> {
@@ -58,6 +144,7 @@ impl ObjectMarkers {
     /// Removes all damage marked on every permanent, including phased-out permanents (the
     /// cleanup step, CR 514.2).
     pub fn clear_all_damage(&mut self) {
+        self.layer_change.mark(crate::layers::Invalidation::Status);
         // CR 514.2
         if !self.damage.is_empty() {
             self.damage = Arc::new(BTreeMap::new());
@@ -79,6 +166,8 @@ impl ObjectMarkers {
 
     /// Sets the count of `kind` on `id`; 0 or less removes the entry.
     pub(super) fn set_counter(&mut self, id: ObjectId, kind: &str, amount: i64) {
+        self.layer_change
+            .mark(crate::layers::Invalidation::CounterChange);
         let counters = Arc::make_mut(&mut self.counters);
         let entry = counters.entry(id).or_default();
         if amount <= 0 {
@@ -91,24 +180,37 @@ impl ObjectMarkers {
         }
     }
 
+    /// CR 701.69a. Healing leaves counters and combat status untouched.
+    pub(crate) fn heal(&mut self, id: ObjectId) {
+        if self.damage.contains_key(&id) {
+            self.layer_change.mark(crate::layers::Invalidation::Status);
+            Arc::make_mut(&mut self.damage).remove(&id);
+        }
+    }
+
     /// Sets the damage marked on `id` (at least 1).
-    pub(super) fn set_damage(&mut self, id: ObjectId, amount: i64) {
+    pub(crate) fn set_damage(&mut self, id: ObjectId, amount: i64) {
+        self.layer_change.mark(crate::layers::Invalidation::Status);
         Arc::make_mut(&mut self.damage).insert(id, amount);
     }
 
     /// Marks `card` as a token.
-    pub(super) fn mark_token(&mut self, card: CardId) {
+    pub(crate) fn mark_token(&mut self, card: CardId) {
+        self.layer_change.mark(crate::layers::Invalidation::Status);
         Arc::make_mut(&mut self.tokens).insert(card);
     }
 
     /// Records that `id` is a copy of `copied`.
     pub(super) fn set_copy(&mut self, id: ObjectId, copied: ObjectId) {
+        self.layer_change.mark(crate::layers::Invalidation::Status);
         Arc::make_mut(&mut self.copies).insert(id, copied);
     }
 
     /// Forgets every marker of `id`: it changed zones (CR 122.2, CR 400.7). Token marks are
     /// per card and stay.
     pub(super) fn forget(&mut self, id: ObjectId) {
+        self.layer_change
+            .mark(crate::layers::Invalidation::ZoneChange);
         if self.counters.contains_key(&id) {
             Arc::make_mut(&mut self.counters).remove(&id);
         }
@@ -129,7 +231,16 @@ impl CanonicalEncode for ObjectMarkers {
         self.counters.encode_canonical(out);
         self.damage.encode_canonical(out);
         self.tokens.encode_canonical(out);
+        // CR-033: an impossible collection length introduces the extended block.
+        // Ordinary states retain their original canonical bytes.
+        if !self.status.is_empty() {
+            out.extend_from_slice(&u32::MAX.to_le_bytes());
+            out.extend_from_slice(&u64::MAX.to_le_bytes());
+        }
         self.copies.encode_canonical(out);
+        if !self.status.is_empty() {
+            self.status.encode_canonical(out);
+        }
     }
 }
 
@@ -293,5 +404,58 @@ impl CanonicalEncode for EventState {
         self.phase.encode_canonical(out);
         self.step.encode_canonical(out);
         self.empty_library_draws.encode_canonical(out);
+    }
+}
+
+// Copy constructors live alongside the event state so callers do not have to
+// synchronise two tables or recover a marker after a failed creation.
+impl super::EventContext<'_> {
+    /// CR 707.10: create the stack object and mark its independent stand-in.
+    ///
+    /// # Errors
+    /// Returns the zone error without creating a marker if allocation fails.
+    pub fn create_spell_copy(
+        &mut self,
+        card: CardId,
+        controller: PlayerId,
+    ) -> Result<ObjectId, super::EventError> {
+        let id = self.zones.create_object(
+            self.ids,
+            card,
+            controller,
+            MoveRequest::new(ZoneKind::Stack),
+        )?;
+        self.events.markers_mut().mark_spell_copy(card);
+        Ok(id)
+    }
+
+    /// CR 707.12: create a card copy in the specified zone, or, under CR 723.3c,
+    /// in exile for the indicated prepared permanent.
+    ///
+    /// # Errors
+    /// Returns the zone error without changing the markers on failure.
+    pub fn create_card_copy(
+        &mut self,
+        card: CardId,
+        owner: PlayerId,
+        zone: ZoneKind,
+        prepared: Option<ObjectId>,
+    ) -> Result<ObjectId, super::EventError> {
+        let to = if prepared.is_some() {
+            ZoneKind::Exile
+        } else {
+            zone
+        };
+        let id = self
+            .zones
+            .create_object(self.ids, card, owner, MoveRequest::new(to))?;
+        if let Some(source) = prepared {
+            self.events
+                .markers_mut()
+                .mark_prepared_copy(card, id, source);
+        } else {
+            self.events.markers_mut().mark_card_copy(card);
+        }
+        Ok(id)
     }
 }

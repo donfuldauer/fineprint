@@ -148,6 +148,10 @@ pub enum PlayerStat {
 /// the real game state; tests implement it with synthetic fakes. Every method is a pure
 /// function of the caller's state.
 pub trait InterpEnv {
+    /// Whether two players are opponents. Team hosts exclude partners.
+    fn opponents(&self, first: PlayerId, second: PlayerId) -> bool {
+        first != second
+    }
     /// Every player, in seat (turn) order.
     fn players(&self) -> Vec<PlayerId>;
     /// The active player, if any.

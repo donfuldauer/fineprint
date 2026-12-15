@@ -1,0 +1,248 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! The turn-control natives (REQ-DSL-015, REQ-TURN-003): restart the game and control another
+//! player, thin wrappers over the procedures of [`crate::turn`].
+
+use fineprint_base::ids::PlayerId;
+
+use super::{NativeCall, NativeError, NativeHost, NativeOutput};
+use crate::choice::{ChoiceContext, ChoiceError, Interrupt};
+use crate::turn::{PlayerControl, RestartHost, restart_game};
+
+/// The id of the restart-the-game native (frozen; version 1).
+pub const RESTART_GAME_ID: &str = "native.turn.restart_game";
+
+/// The id of the control-another-player native (frozen; version 1).
+pub const CONTROL_PLAYER_ID: &str = "native.turn.control_player";
+
+/// The only member of the control-player params.
+const PLAYER_PARAM: &str = "player";
+
+/// A [`NativeError`] as a procedure interrupt.
+fn interrupt(e: &NativeError) -> Interrupt {
+    Interrupt::Error(ChoiceError::Procedure(e.to_string()))
+}
+
+/// A [`NativeError::BadParams`] interrupt for `call`.
+fn bad_params(call: &NativeCall<'_>, message: impl Into<String>) -> Interrupt {
+    interrupt(&NativeError::BadParams {
+        key: call.key.clone(),
+        message: message.into(),
+    })
+}
+
+/// Restarts the game (REQ-TURN-003). `params` must be empty. It runs
+/// [`restart_game`](crate::turn::restart_game) with `call.controller` as the restarter
+/// (CR 728.1a: "The starting player in the new game is the player who controlled the spell or
+/// ability that restarted the game"); the game ends with no result (CR 728.1) and the restarting
+/// effect finishes just before the first untap step (CR 728.4). The procedure's changes go
+/// through the [`RestartHost`] seam, not through `GameEvent`s, so [`NativeOutput::bus`] is
+/// empty; the `RestartReport` is dropped.
+///
+/// # Errors
+/// [`NativeError::BadParams`] (as a [`ChoiceError::Procedure`]) for non-empty params, before any
+/// host call; any error or [`Interrupt::Pending`] of the procedure, unchanged.
+pub fn run_restart_game<H: RestartHost + ?Sized>(
+    host: &mut H,
+    call: &NativeCall<'_>,
+    choices: &mut ChoiceContext<'_>,
+) -> Result<NativeOutput, Interrupt> {
+    if !call.params.is_empty() {
+        return Err(bad_params(call, "expected no params"));
+    }
+    // CR 728.1a: the restarter is the controller of the restarting spell or ability.
+    restart_game(host, call.controller, choices)?;
+    choices.restart_plan(call.controller);
+    Ok(NativeOutput::default())
+}
+
+/// Gives `call.controller` control of another player's next turn (REQ-TURN-003). `params` must
+/// be exactly `{"player": n}` with `n` a non-negative integer that fits `u64`, naming a player
+/// in `players`. CR 724.1: "This effect applies to the next turn that the affected player
+/// actually takes." CR 724.1a: "The last one to be created is the one that works." A
+/// self-control effect is accepted ([`PlayerControl`] handles it). [`NativeOutput::bus`] is
+/// empty.
+///
+/// # Errors
+/// [`NativeError::BadParams`] (as a [`ChoiceError::Procedure`]) for any other params shape or a
+/// player not in `players`; `control` is then unchanged.
+pub fn run_control_player(
+    control: &mut PlayerControl,
+    players: &[PlayerId],
+    call: &NativeCall<'_>,
+) -> Result<NativeOutput, Interrupt> {
+    if call.params.len() != 1 {
+        return Err(bad_params(call, "expected exactly the member \"player\""));
+    }
+    let n = call
+        .params
+        .get(PLAYER_PARAM)
+        .ok_or_else(|| bad_params(call, "expected exactly the member \"player\""))?
+        .as_u64()
+        .ok_or_else(|| bad_params(call, "\"player\" must be a non-negative integer"))?;
+    let player = PlayerId::new(n);
+    if !players.contains(&player) {
+        return Err(bad_params(call, format!("player {n} is not in the game")));
+    }
+    // CR 724.1, CR 724.1a: a pending effect on the player's next turn; the last one wins.
+    control.add_control_effect(player, call.controller);
+    Ok(NativeOutput::default())
+}
+
+/// The registered restart native: the host's [`NativeHost::restart_host`] seam, then
+/// [`run_restart_game`].
+pub(super) fn restart_game_native(
+    host: &mut dyn NativeHost,
+    call: &NativeCall<'_>,
+    choices: &mut ChoiceContext<'_>,
+) -> Result<NativeOutput, Interrupt> {
+    let Some(restart) = host.restart_host() else {
+        return Err(missing_seam(call, "restart host"));
+    };
+    run_restart_game(restart, call, choices)
+}
+
+/// The registered control native: the host's players, then its
+/// [`NativeHost::player_control_mut`] seam, then [`run_control_player`].
+pub(super) fn control_player_native(
+    host: &mut dyn NativeHost,
+    call: &NativeCall<'_>,
+    _choices: &mut ChoiceContext<'_>,
+) -> Result<NativeOutput, Interrupt> {
+    let players = host.players();
+    let Some(control) = host.player_control_mut() else {
+        return Err(missing_seam(call, "player control"));
+    };
+    run_control_player(control, &players, call)
+}
+
+/// The error of a host without the seam a native needs.
+fn missing_seam(call: &NativeCall<'_>, seam: &str) -> Interrupt {
+    Interrupt::Error(ChoiceError::Procedure(format!(
+        "native effect {}: the host has no {seam}",
+        call.key
+    )))
+}
+
+pub(super) const TURN_EFFECTS: [&str; 6] = [
+    "native.turn.extra_turn",
+    "native.turn.extra_phase",
+    "native.turn.extra_step",
+    "native.turn.skip",
+    "native.turn.end_turn",
+    "native.turn.end_combat",
+];
+
+// CR 500.7, CR 500.8, CR 500.9, CR 614.10, CR 725.1 and CR 725.2.
+// Validate the complete shape before touching the plan or invoking a host.
+pub(super) fn drive_native(
+    host: &mut dyn NativeHost,
+    call: &NativeCall<'_>,
+    choices: &mut ChoiceContext<'_>,
+) -> Result<NativeOutput, Interrupt> {
+    use crate::turn::{control::SkipWindow, end_the_combat_phase, end_the_turn};
+    let mut filtered;
+    let mut follow_up = None;
+    let params = if call.key.id() == "native.turn.skip" && call.params.contains_key("then") {
+        filtered = call.params.clone();
+        let effect: Vec<fineprint_dsl::effect::Instruction> =
+            serde_json::from_value(filtered.remove("then").unwrap_or_default())
+                .map_err(|_| bad_params(call, "invalid skip follow-up"))?;
+        if effect.is_empty()
+            || effect
+                .iter()
+                .any(|i| matches!(i, fineprint_dsl::effect::Instruction::NativeEffect(_)))
+        {
+            return Err(bad_params(call, "expected nonempty ordinary instructions"));
+        }
+        let mut context = crate::interp::EvalContext::new(call.controller);
+        context.source = call.source;
+        follow_up = Some((context, effect));
+        &filtered
+    } else {
+        call.params
+    };
+    let has =
+        |keys: &[&str]| params.len() == keys.len() && keys.iter().all(|k| params.contains_key(*k));
+    let invalid = || bad_params(call, "invalid turn effect parameters");
+    let player = || {
+        let p = PlayerId::new(
+            params
+                .get("player")
+                .and_then(serde_json::Value::as_u64)
+                .ok_or_else(invalid)?,
+        );
+        host.players().contains(&p).then_some(p).ok_or_else(invalid)
+    };
+    match call.key.id() {
+        "native.turn.extra_turn" if has(&[]) || has(&["player"]) => {
+            let recipient = if params.is_empty() {
+                call.controller
+            } else {
+                player()?
+            };
+            choices.edit_turn(|plan, _| {
+                plan.add_extra_turn(recipient);
+                Ok(())
+            })?;
+        }
+        "native.turn.extra_phase" if has(&["after", "phase"]) => {
+            let after = serde_json::from_value(params["after"].clone()).map_err(|_| invalid())?;
+            let phase = serde_json::from_value(params["phase"].clone()).map_err(|_| invalid())?;
+            choices.edit_turn(|plan, _| {
+                plan.add_extra_phase(after, phase, Some(call.controller));
+                Ok(())
+            })?;
+        }
+        "native.turn.extra_step" if has(&["after", "step"]) => {
+            let after = serde_json::from_value(params["after"].clone()).map_err(|_| invalid())?;
+            let step = serde_json::from_value(params["step"].clone()).map_err(|_| invalid())?;
+            choices.edit_turn(|plan, _| {
+                plan.add_extra_step_after(after, step, Some(call.controller));
+                Ok(())
+            })?;
+        }
+        "native.turn.skip" => {
+            let p = player()?;
+            let window = if has(&["player", "phase"]) {
+                SkipWindow::Phase(
+                    serde_json::from_value(params["phase"].clone()).map_err(|_| invalid())?,
+                )
+            } else if has(&["player", "step"]) {
+                SkipWindow::Step(
+                    serde_json::from_value(params["step"].clone()).map_err(|_| invalid())?,
+                )
+            } else if has(&["player"]) {
+                SkipWindow::Turn
+            } else {
+                return Err(invalid());
+            };
+            choices.edit_turn(|plan, _| {
+                let follow = follow_up.map(|(ctx, effects)| plan.bind_follow_up(ctx, effects));
+                plan.install_skip(
+                    &fineprint_dsl::ability::ReplacementOp::Skip,
+                    p,
+                    window,
+                    follow,
+                )
+            })?;
+        }
+        "native.turn.end_turn" | "native.turn.end_combat" if params.is_empty() => {
+            let h = host
+                .end_turn_host()
+                .ok_or_else(|| missing_seam(call, "end turn host"))?;
+            choices.edit_turn(|plan, c| {
+                if call.key.id() == "native.turn.end_turn" {
+                    end_the_turn(h, plan, c)?;
+                } else {
+                    end_the_combat_phase(h, plan, c)?;
+                }
+                Ok(())
+            })?;
+        }
+        _ => return Err(invalid()),
+    }
+    Ok(NativeOutput::default())
+}

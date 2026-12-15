@@ -40,6 +40,10 @@ pub enum TriggerOrigin {
 /// (REQ-EVENT-002, CR 603.3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingTrigger {
+    /// Executable snapshot retained after the registration or source leaves.
+    pub snapshot: Option<Box<TriggeredAbilityAST>>,
+    /// Other eligible events in this batch, following the first in bindings.
+    pub occurrences: Vec<BTreeMap<String, EventField>>,
     /// Where it came from.
     pub origin: TriggerOrigin,
     /// Its controller (CR 113.8, CR 603.3a; CR 603.7d-g for a delayed trigger).
@@ -78,6 +82,8 @@ impl PendingTrigger {
         ability: &TriggeredAbilityAST,
     ) -> PendingTrigger {
         PendingTrigger {
+            snapshot: Some(Box::new(ability.clone())),
+            occurrences: Vec::new(),
             origin,
             controller,
             source,
@@ -170,6 +176,18 @@ pub struct TriggerPlacement {
 /// The game state as seen by trigger placement (REQ-EVENT-002, REQ-ARCH-002). The integration
 /// unit implements it on the real state; tests implement it with fakes.
 pub trait PlacementEnv {
+    /// Whether the complete choice is legal together (CR 115.3). Distinct
+    /// uses of target may ordinarily share a target.
+    fn target_combination_legal(
+        &self,
+        _trigger: &PendingTrigger,
+        _modes: &[usize],
+        _targets: &[Vec<ChoiceTarget>],
+        _stacked: &[StackedTrigger],
+    ) -> bool {
+        true
+    }
+
     /// The legal targets of slot `slot` of `trigger` as it is about to be put on the stack.
     /// `mode: None` names the ability-level slot `trigger.targets[slot]`; `mode: Some(i)` names
     /// slot `slot` of original mode `i` (`trigger.modes.modes[i].targets`). `stacked_so_far` is
@@ -421,14 +439,26 @@ fn ask_modes(
     set: &ModeSetAST,
     legal: &[usize],
 ) -> Result<Vec<usize>, Interrupt> {
-    let k = legal.len();
-    let min = u64::from(set.min);
-    let max = u64::from(set.max).min(to_u64(k));
     let labels: Vec<String> = legal
         .iter()
         .filter_map(|&i| set.modes.get(i).map(|m| m.id.clone()))
         .collect();
-    let default: Vec<u32> = (0..set.min).collect();
+    ask_indices(ctx, trigger, legal, labels, set.min, set.max, "CR 603.3c")
+}
+
+fn ask_indices(
+    ctx: &mut ChoiceContext<'_>,
+    trigger: &PendingTrigger,
+    legal: &[usize],
+    labels: Vec<String>,
+    minimum: u32,
+    maximum: u32,
+    rule: &str,
+) -> Result<Vec<usize>, Interrupt> {
+    let k = legal.len();
+    let min = u64::from(minimum);
+    let max = u64::from(maximum).min(to_u64(k));
+    let default: Vec<u32> = (0..minimum).collect();
     // The choice contract: ENUMERATION_LIMIT or more valid answers use a validator.
     let options = if mode_answers_capped(to_u64(k), min, max) < ENUMERATION_LIMIT {
         ChoiceOptions::Enumerated(
@@ -452,7 +482,7 @@ fn ask_modes(
         chooser: trigger.controller,
         choice_type: ChoiceType::ChooseModes,
         reason: ChoiceReason {
-            cr: "CR 603.3c".to_owned(),
+            cr: rule.to_owned(),
             source: trigger.source,
         },
         min,
@@ -486,12 +516,36 @@ fn ask_modes(
     }
 }
 
+// Advance one slot to its next distinct subset, ordered by size and then
+// lexicographically. Reset exhausted slots for carry to the preceding slot.
+fn advance(slot: &TargetSlot, indices: &mut Vec<usize>) -> bool {
+    let n = slot.legal.len();
+    let k = indices.len();
+    for i in (0..k).rev() {
+        if indices[i] < n - k + i {
+            let next = indices[i] + 1;
+            indices.truncate(i);
+            indices.extend(next..next + (k - i));
+            return true;
+        }
+    }
+    let grow = to_u64(k) < slot.max;
+    let size = if grow {
+        k + 1
+    } else {
+        usize::try_from(slot.min).unwrap_or(n)
+    };
+    *indices = (0..size).collect();
+    grow
+}
+
 /// Asks the targets of `trigger` for `slots` (CR 603.3d).
 fn ask_targets(
     ctx: &mut ChoiceContext<'_>,
     trigger: &PendingTrigger,
     slots: &[SlotChoice<'_>],
-) -> Result<Vec<Vec<ChoiceTarget>>, Interrupt> {
+    valid: impl Fn(&[Vec<ChoiceTarget>]) -> bool,
+) -> Result<Option<Vec<Vec<ChoiceTarget>>>, Interrupt> {
     let request_slots: Vec<TargetSlot> = slots.iter().map(SlotChoice::request_slot).collect();
     let min = request_slots
         .iter()
@@ -499,16 +553,29 @@ fn ask_targets(
     let max = request_slots
         .iter()
         .fold(0u64, |acc, s| acc.saturating_add(s.max));
-    let default: Vec<Vec<ChoiceTarget>> = request_slots
+    // CR 603.3d. Search lazily, without storing the Cartesian product.
+    let mut indices: Vec<Vec<usize>> = slots
         .iter()
-        .map(|s| {
-            s.legal
-                .iter()
-                .take(usize::try_from(s.min).unwrap_or(usize::MAX))
-                .copied()
-                .collect()
-        })
+        .map(|s| (0..to_usize(s.ast.min)).collect())
         .collect();
+    let default = loop {
+        let candidate: Vec<Vec<_>> = request_slots
+            .iter()
+            .zip(&indices)
+            .map(|(s, ii)| ii.iter().map(|&i| s.legal[i]).collect())
+            .collect();
+        if valid(&candidate) {
+            break candidate;
+        }
+        if !request_slots
+            .iter()
+            .zip(&mut indices)
+            .rev()
+            .any(|(s, ii)| advance(s, ii))
+        {
+            return Ok(None);
+        }
+    };
     let options = if target_answers_capped(&request_slots) < ENUMERATION_LIMIT {
         let all: BTreeSet<ChoiceTarget> = request_slots
             .iter()
@@ -548,8 +615,13 @@ fn ask_targets(
             may_keep_illegal: false,
         },
     };
+    let request_id = request.request_id;
     match ctx.ask(request)? {
-        ChoiceResponse::SelectTargets { targets } => Ok(targets),
+        ChoiceResponse::SelectTargets { targets } if valid(&targets) => Ok(Some(targets)),
+        ChoiceResponse::SelectTargets { .. } => Err(Interrupt::Error(ChoiceError::Invalid {
+            request_id,
+            explanation: "illegal combination of trigger targets".into(),
+        })),
         other => Err(procedure_error(format!(
             "{} does not answer CHOOSE_TARGETS",
             other.wire_name()
@@ -629,7 +701,13 @@ fn put_one<E: PlacementEnv + ?Sized>(
     let targets = if slots.is_empty() {
         Vec::new()
     } else {
-        ask_targets(ctx, &trigger, &slots)?
+        let Some(answer) = ask_targets(ctx, &trigger, &slots, |targets| {
+            env.target_combination_legal(&trigger, &chosen_modes, targets, &placement.stacked)
+        })?
+        else {
+            return remove(placement, trigger);
+        };
+        answer
     };
     // (d) CR 603.3: it becomes the topmost object on the stack. No optional ask (CR 603.5).
     let modes = chosen_modes
@@ -672,7 +750,7 @@ pub fn place_triggers<E: PlacementEnv + ?Sized>(
     env: &E,
     ctx: &mut ChoiceContext<'_>,
     apnap: &[PlayerId],
-    waiting: Vec<PendingTrigger>,
+    mut waiting: Vec<PendingTrigger>,
 ) -> Result<TriggerPlacement, Interrupt> {
     let mut seen = BTreeSet::new();
     for p in apnap {
@@ -688,6 +766,22 @@ pub fn place_triggers<E: PlacementEnv + ?Sized>(
             "trigger controller player {} is not in the APNAP order",
             t.controller.get()
         )));
+    }
+    // CR 603.7b. Resolve each occurrence before ordering. Labels never disclose
+    // hidden object bindings. The pending instance retains the chosen bindings.
+    for player in apnap {
+        for trigger in waiting
+            .iter_mut()
+            .filter(|t| t.controller == *player && !t.occurrences.is_empty())
+        {
+            let ids: Vec<_> = (0..=trigger.occurrences.len()).collect();
+            let labels = ids.iter().map(|n| format!("event {}", n + 1)).collect();
+            let selected = ask_indices(ctx, trigger, &ids, labels, 1, 1, "CR 603.7b")?;
+            if let Some(i) = selected.first().and_then(|n| n.checked_sub(1)) {
+                trigger.bindings = trigger.occurrences.swap_remove(i);
+            }
+            trigger.occurrences.clear();
+        }
     }
     let mut placement = TriggerPlacement::default();
     // CR 603.3b: part 1, then part 2 (abilities that trigger on another ability triggering).

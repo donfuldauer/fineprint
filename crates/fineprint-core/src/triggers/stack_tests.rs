@@ -82,6 +82,7 @@ fn tslot(slot: u32, min: u32, max: u32) -> TargetSlotAST {
 
 fn mode(id: &str, targets: Option<Vec<TargetSlotAST>>) -> ModeAST {
     ModeAST {
+        cost: None,
         id: id.to_owned(),
         targets,
         effect: Vec::new(),
@@ -91,6 +92,8 @@ fn mode(id: &str, targets: Option<Vec<TargetSlotAST>>) -> ModeAST {
 /// A plain part-1 pending trigger.
 fn pt(source: u64, controller: u64, id: &str) -> PendingTrigger {
     PendingTrigger {
+        snapshot: None,
+        occurrences: Vec::new(),
         origin: TriggerOrigin::Event,
         controller: p(controller),
         source: Some(o(source)),
@@ -590,7 +593,7 @@ fn req_event_002_delayed_registrations_and_captured_bindings() {
 }
 
 /// REQ-EVENT-002, CR 603.7b: a one-shot delayed trigger yields only one pending trigger from
-/// several matching entries (the first) and is removed; one with a duration yields one per entry
+/// several matching entries (first on timeout) and is removed; one with a duration yields one per entry
 /// and stays.
 #[test]
 fn req_event_002_delayed_one_shot_and_duration() {
@@ -650,11 +653,13 @@ fn req_event_002_delayed_fire_and_cancel() {
     let mut a = ability("orig", Trigger::State(state_pred()));
     a.optional = Some(true);
     let once = d.register(o(4), p(3), a.clone(), captured.clone(), true);
-    let lasting = d.register(o(4), p(3), a, captured.clone(), false);
+    let lasting = d.register(o(4), p(3), a.clone(), captured.clone(), false);
     let f = d.fire(&Env::default(), 1, once).expect("fires");
     assert_eq!(
         f,
         PendingTrigger {
+            snapshot: Some(Box::new(a.clone())),
+            occurrences: Vec::new(),
             origin: TriggerOrigin::Delayed,
             controller: p(3),
             source: Some(o(4)),
@@ -816,6 +821,8 @@ fn req_event_002_sourceless_register_and_fire() {
         assert_eq!(
             f,
             PendingTrigger {
+                snapshot: None,
+                occurrences: Vec::new(),
                 origin: TriggerOrigin::Sourceless(a),
                 controller,
                 source: None,
