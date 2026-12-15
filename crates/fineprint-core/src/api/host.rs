@@ -926,7 +926,7 @@ pub(super) fn advance(w: &mut World, choices: &mut ChoiceContext<'_>) -> Result<
     let order = w.game.turn_order().to_vec();
     let planned = {
         let view: &World = w;
-        scheduler.next_turn(&order, &|p| !view.has_left_game(p), false)
+        scheduler.next_turn_with_choices(&order, &|p| !view.has_left_game(p), false, choices)?
     };
     let Some(planned) = planned else {
         w.scheduler = Some(scheduler);

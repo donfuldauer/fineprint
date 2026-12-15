@@ -74,6 +74,7 @@
 #![deny(missing_docs)]
 
 mod bus;
+pub(crate) use bus::choose_replacement;
 mod etb;
 mod types;
 

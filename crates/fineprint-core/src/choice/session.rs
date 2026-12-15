@@ -75,6 +75,7 @@ pub struct ChoiceContext<'a> {
     /// Sandbox settlement and test hook (F95): answer every unrecorded ask with its `default_on_timeout` instead of
     /// suspending, so a unit test can drive a long procedure in one run.
     auto_default: bool,
+    pub(crate) plan: Option<crate::turn::TurnScheduler>,
 }
 
 impl<'a> ChoiceContext<'a> {
@@ -88,6 +89,7 @@ impl<'a> ChoiceContext<'a> {
             #[cfg(feature = "simulation")]
             inline: None,
             auto_default: false,
+            plan: None,
         }
     }
 
@@ -241,6 +243,7 @@ where
 {
     base: S,
     procedure: F,
+    control: Option<crate::turn::PlayerControl>,
     answers: Vec<ChoiceResponse>,
     digests: Vec<Digest>,
     status: Status<S, O>,
@@ -321,10 +324,57 @@ where
         Ok(ChoiceSession {
             base,
             procedure,
+            control: None,
             answers: Vec::new(),
             digests: Vec::new(),
             status,
         })
+    }
+
+    /// Start a session with enforced player control for this turn (CR 724.5).
+    /// Only authenticated submission is allowed on these sessions.
+    ///
+    /// # Errors
+    /// Any error of the initial run.
+    pub fn start_controlled(
+        base: S,
+        procedure: F,
+        control: crate::turn::PlayerControl,
+    ) -> Result<Self, ChoiceError> {
+        let mut session = Self::start(base, procedure)?;
+        session.control = Some(control);
+        Ok(session)
+    }
+
+    /// Route a decision while preserving the original acting player (CR 724.3).
+    #[must_use]
+    pub fn routed_pending(&self) -> Option<crate::turn::RoutedRequest> {
+        let request = self.pending()?;
+        Some(
+            self.control
+                .as_ref()
+                .unwrap_or(&crate::turn::PlayerControl::new())
+                .route(request),
+        )
+    }
+
+    /// Answer from an authenticated seat (CR 724.5).
+    ///
+    /// # Errors
+    /// Rejects anyone except the decider, plus all errors of ordinary submission.
+    pub fn submit_by(
+        &mut self,
+        actor: fineprint_base::ids::PlayerId,
+        id: RequestId,
+        response: ChoiceResponse,
+    ) -> Result<(), ChoiceError> {
+        let pending = self.pending().ok_or(ChoiceError::NotPending)?;
+        self.control
+            .as_ref()
+            .unwrap_or(&crate::turn::PlayerControl::new())
+            .check_answerer(pending, actor)
+            .map_err(|e| ChoiceError::Procedure(e.to_string()))?;
+        self.accept(id, response)
     }
 
     /// Starts a session and submits `answers` in order, each to the request pending at that
@@ -370,6 +420,15 @@ where
     /// [`PendingChoiceRequest::validate`]), or an error of the re-run (for example
     /// [`ChoiceError::Divergence`]). On any error the session is unchanged.
     pub fn submit(&mut self, id: RequestId, response: ChoiceResponse) -> Result<(), ChoiceError> {
+        if self.control.is_some() {
+            return Err(ChoiceError::Procedure(
+                "controlled sessions require authenticated answers".to_owned(),
+            ));
+        }
+        self.accept(id, response)
+    }
+
+    fn accept(&mut self, id: RequestId, response: ChoiceResponse) -> Result<(), ChoiceError> {
         let pending = match &self.status {
             Status::Pending(r) => r,
             Status::Done { .. } => return Err(ChoiceError::NotPending),

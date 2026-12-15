@@ -34,7 +34,7 @@ use std::fmt;
 use fineprint_base::ids::{ObjectId, PlayerId};
 
 use crate::choice::{ChoiceContext, ChoiceError, Interrupt, PendingChoiceRequest};
-use crate::events::{Phase, Step};
+use crate::events::{GameEvent, Phase, Step};
 use crate::turn::heartbeat::{HeartbeatHost, MAX_SETTLE_ITERATIONS};
 use crate::turn::start::{GameStartHost, StartOptions, StartReport, run_game_start};
 use crate::turn::steps::{
@@ -179,6 +179,7 @@ struct TurnSkip {
 pub struct TurnScheduler {
     /// The player who takes the first normal turn.
     starting_player: PlayerId,
+    interrupted: bool,
     /// The player of the last NORMAL turn decided (taken, skipped or dropped).
     last_normal: Option<PlayerId>,
     /// The extra-turn stack; the LAST entry is taken first (CR 500.7).
@@ -188,9 +189,9 @@ pub struct TurnScheduler {
     /// The sequence number of the next turn skip created.
     next_skip: u64,
     /// Pending phase skips, oldest first.
-    phase_skips: Vec<(PlayerId, Phase)>,
+    phase_skips: Vec<(TurnSkip, Phase)>,
     /// Pending step skips, oldest first.
-    step_skips: Vec<(PlayerId, Step)>,
+    step_skips: Vec<(TurnSkip, Step)>,
     /// The current turn's active player.
     active: Option<PlayerId>,
     /// Whether the combat phases of the current turn have a first-strike damage step.
@@ -208,6 +209,7 @@ pub struct TurnScheduler {
     /// The follow-up actions (CR 614.10b) of the installed plan, in creation order, until
     /// [`run_planned_turn`] takes them (R4).
     follow_ups: Vec<FollowUpId>,
+    deferred: Vec<FollowUpId>,
     /// The current turn's phases not yet ended; the first one may be in progress.
     plan: Vec<PlanPhase>,
     /// The item last yielded by [`TurnScheduler::next_item`] in the current turn.
@@ -234,12 +236,63 @@ fn is_damage_step(segment: Segment) -> bool {
     )
 }
 
+/// CR 614.10. An occurrence matched by a resolved DSL SKIP replacement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkipWindow {
+    /// A player's next turn.
+    Turn,
+    /// Their next matching phase.
+    Phase(Phase),
+    /// Their next matching step.
+    Step(Step),
+}
+
+// CR 614.1b, CR 616.1. The affected player chooses among competing
+// one-use skips. Effect identity is stable across replay and reordering.
+fn select_skip<'a>(
+    choices: &mut ChoiceContext<'_>,
+    player: PlayerId,
+    event: GameEvent,
+    candidates: impl Iterator<Item = (usize, &'a TurnSkip)>,
+) -> Result<Option<usize>, Interrupt> {
+    let matching: Vec<_> = candidates.filter(|(_, s)| s.player == player).collect();
+    if matching.len() < 2 {
+        return Ok(matching.first().map(|(i, _)| *i));
+    }
+    let effects = matching
+        .iter()
+        .map(|(_, s)| format!("Skip #{} ({:?})", s.created, s.follow_up))
+        .collect();
+    let chosen = crate::replacement::choose_replacement(choices, &event, player, effects)?;
+    Ok(Some(matching[chosen].0))
+}
+
 impl TurnScheduler {
+    /// Install a resolved DSL SKIP with its affected player and bound event
+    /// (REQ-DSL-009, CR 614.10). Other operations belong to the ordinary bus.
+    ///
+    /// # Errors
+    /// Rejects non-SKIP operations before any mutation.
+    pub fn install_skip(
+        &mut self,
+        op: &fineprint_dsl::ability::ReplacementOp,
+        player: PlayerId,
+        window: SkipWindow,
+        follow_up: Option<FollowUpId>,
+    ) -> Result<(), Interrupt> {
+        if !matches!(op, fineprint_dsl::ability::ReplacementOp::Skip) {
+            return Err(procedure_error("expected SKIP replacement"));
+        }
+        self.register_skip(player, window, follow_up);
+        Ok(())
+    }
+
     /// A scheduler whose first normal turn is `starting_player`'s; no turn is in progress.
     #[must_use]
     pub fn new(starting_player: PlayerId) -> TurnScheduler {
         TurnScheduler {
             starting_player,
+            interrupted: false,
             last_normal: None,
             extra_turns: Vec::new(),
             turn_skips: Vec::new(),
@@ -251,6 +304,7 @@ impl TurnScheduler {
             damage_begun: false,
             attack_steps_begun: false,
             follow_ups: Vec::new(),
+            deferred: Vec::new(),
             plan: Vec::new(),
             last_item: None,
             turn_over: false,
@@ -290,11 +344,25 @@ impl TurnScheduler {
     /// CR 614.10: "skip `player`'s next turn" (normal or extra), with an optional follow-up
     /// action (CR 614.10b). Each call is one independent skip (CR 614.10a).
     pub fn add_turn_skip(&mut self, player: PlayerId, follow_up: Option<FollowUpId>) {
-        self.turn_skips.push(TurnSkip {
+        self.register_skip(player, SkipWindow::Turn, follow_up);
+    }
+
+    fn register_skip(
+        &mut self,
+        player: PlayerId,
+        window: SkipWindow,
+        follow_up: Option<FollowUpId>,
+    ) {
+        let skip = TurnSkip {
             player,
             follow_up,
             created: self.next_skip,
-        });
+        };
+        match window {
+            SkipWindow::Turn => self.turn_skips.push(skip),
+            SkipWindow::Phase(p) => self.phase_skips.push((skip, p)),
+            SkipWindow::Step(s) => self.step_skips.push((skip, s)),
+        }
         self.next_skip = self.next_skip.saturating_add(1);
     }
 
@@ -311,12 +379,12 @@ impl TurnScheduler {
     /// a turn of `player` at the moment it would begin; "Once a step, phase, or turn has
     /// started, it can no longer be skipped".
     pub fn add_phase_skip(&mut self, player: PlayerId, phase: Phase) {
-        self.phase_skips.push((player, phase));
+        self.register_skip(player, SkipWindow::Phase(phase), None);
     }
 
     /// CR 614.10: "skip `player`'s next `step`", consumed like [`TurnScheduler::add_phase_skip`].
     pub fn add_step_skip(&mut self, player: PlayerId, step: Step) {
-        self.step_skips.push((player, step));
+        self.register_skip(player, SkipWindow::Step(step), None);
     }
 
     /// The number of pending skips of `player`'s `phase`.
@@ -324,7 +392,7 @@ impl TurnScheduler {
     pub fn pending_phase_skips(&self, player: PlayerId, phase: Phase) -> usize {
         self.phase_skips
             .iter()
-            .filter(|&&(p, ph)| p == player && ph == phase)
+            .filter(|(p, ph)| p.player == player && *ph == phase)
             .count()
     }
 
@@ -333,7 +401,7 @@ impl TurnScheduler {
     pub fn pending_step_skips(&self, player: PlayerId, step: Step) -> usize {
         self.step_skips
             .iter()
-            .filter(|&&(p, s)| p == player && s == step)
+            .filter(|(p, s)| p.player == player && *s == step)
             .count()
     }
 
@@ -382,8 +450,29 @@ impl TurnScheduler {
         in_game: &dyn Fn(PlayerId) -> bool,
         first_strike_damage_step: bool,
     ) -> Option<PlannedTurn> {
+        self.next_turn_with_choices(
+            seat_order,
+            in_game,
+            first_strike_damage_step,
+            &mut ChoiceContext::auto_default(),
+        )
+        .ok()
+        .flatten()
+    }
+
+    /// Select the next turn with interactive skip ordering (CR 616.1).
+    ///
+    /// # Errors
+    /// A choice interruption, to be resumed from the checkpoint.
+    pub fn next_turn_with_choices(
+        &mut self,
+        seat_order: &[PlayerId],
+        in_game: &dyn Fn(PlayerId) -> bool,
+        first_strike_damage_step: bool,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<Option<PlannedTurn>, Interrupt> {
         if !seat_order.iter().any(|&p| in_game(p)) {
-            return None;
+            return Ok(None);
         }
         let mut skipped = Vec::new();
         let mut follow_ups = Vec::new();
@@ -391,7 +480,9 @@ impl TurnScheduler {
             let (player, extra) = match self.extra_turns.pop() {
                 Some(p) => (p, true),
                 None => {
-                    let p = self.next_normal_player(seat_order, in_game)?;
+                    let Some(p) = self.next_normal_player(seat_order, in_game) else {
+                        return Ok(None);
+                    };
                     // A normal turn advances the normal order even when it is skipped or
                     // dropped; an extra turn never does (CR 500.7).
                     self.last_normal = Some(p);
@@ -402,8 +493,13 @@ impl TurnScheduler {
             if !in_game(player) {
                 continue;
             }
-            // CR 614.10, CR 614.10a: the oldest pending skip of this player is consumed.
-            if let Some(i) = self.turn_skips.iter().position(|s| s.player == player) {
+            // CR 614.10, CR 614.10a: one pending skip of this player is consumed.
+            if let Some(i) = select_skip(
+                choices,
+                player,
+                GameEvent::TurnBegins { player },
+                self.turn_skips.iter().enumerate(),
+            )? {
                 let skip = self.turn_skips.remove(i);
                 skipped.push(SkippedTurn { player, extra });
                 // CR 614.10b.
@@ -416,14 +512,16 @@ impl TurnScheduler {
             // The follow-ups in the order their skip effects were created; the scheduler keeps
             // them with the installed plan for its driver run (R4).
             follow_ups.sort_by_key(|&(created, _)| created);
-            self.follow_ups = follow_ups.into_iter().map(|(_, f)| f).collect();
-            return Some(PlannedTurn {
+            self.follow_ups = std::mem::take(&mut self.deferred);
+            self.follow_ups
+                .extend(follow_ups.into_iter().map(|(_, f)| f));
+            return Ok(Some(PlannedTurn {
                 player,
                 extra,
                 skipped,
                 follow_ups: self.follow_ups.clone(),
                 plan_serial: self.plan_serial,
-            });
+            }));
         }
     }
 
@@ -476,42 +574,45 @@ impl TurnScheduler {
         }
     }
 
-    /// Consumes the oldest pending skip of the active player's `phase`, if any.
-    fn consume_phase_skip(&mut self, phase: Phase) -> bool {
-        let Some(active) = self.active else {
-            return false;
+    fn consume_skip(
+        &mut self,
+        window: SkipWindow,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<bool, Interrupt> {
+        let Some(player) = self.active else {
+            return Ok(false);
         };
-        match self
-            .phase_skips
-            .iter()
-            .position(|&(p, ph)| p == active && ph == phase)
-        {
-            Some(i) => {
-                self.phase_skips.remove(i);
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// Consumes the oldest pending skip of the active player's `step`, if any.
-    fn consume_step_skip(&mut self, step: Step) -> bool {
-        let Some(active) = self.active else {
-            return false;
+        let skip = match window {
+            SkipWindow::Phase(phase) => select_skip(
+                choices,
+                player,
+                GameEvent::PhaseBegins { phase },
+                self.phase_skips
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, ph))| *ph == phase)
+                    .map(|(i, (s, _))| (i, s)),
+            )?
+            .map(|i| self.phase_skips.remove(i).0),
+            SkipWindow::Step(step) => select_skip(
+                choices,
+                player,
+                GameEvent::StepBegins { step },
+                self.step_skips
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, st))| *st == step)
+                    .map(|(i, (s, _))| (i, s)),
+            )?
+            .map(|i| self.step_skips.remove(i).0),
+            SkipWindow::Turn => None,
         };
-        match self
-            .step_skips
-            .iter()
-            .position(|&(p, s)| p == active && s == step)
-        {
-            Some(i) => {
-                self.step_skips.remove(i);
-                true
-            }
-            None => false,
+        if let Some(skip) = skip {
+            self.deferred.extend(skip.follow_up);
+            return Ok(true);
         }
+        Ok(false)
     }
-
     /// The next item of the current turn, or `None` when the turn is over (REQ-TURN-003).
     ///
     /// CR 614.10: the skips of the phase or step about to begin are applied here, never once
@@ -520,12 +621,25 @@ impl TurnScheduler {
     /// first main phase of the turn is a precombat main phase. All other main phases are
     /// postcombat main phases."
     pub fn next_item(&mut self) -> Option<PlanItem> {
+        self.next_item_with_choices(&mut ChoiceContext::auto_default())
+            .ok()
+            .flatten()
+    }
+
+    /// Select a boundary with interactive skip ordering (CR 616.1).
+    ///
+    /// # Errors
+    /// A choice interruption, to be resumed from the checkpoint.
+    pub fn next_item_with_choices(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<Option<PlanItem>, Interrupt> {
         loop {
             let Some(front) = self.plan.first() else {
                 if self.active.is_some() {
                     self.turn_over = true;
                 }
-                return None;
+                return Ok(None);
             };
             if !front.begun {
                 let (phase, skippable) = (front.phase, front.skippable);
@@ -534,28 +648,28 @@ impl TurnScheduler {
                     self.main_seen = true;
                 }
                 // CR 614.10, CR 500.11.
-                if skippable && self.consume_phase_skip(phase) {
+                if skippable && self.consume_skip(SkipWindow::Phase(phase), choices)? {
                     self.plan.remove(0);
                     continue;
                 }
                 if let Some(front) = self.plan.first_mut() {
                     front.begun = true;
                 }
-                return Some(self.yielded(PlanItem::BeginPhase(phase)));
+                return Ok(Some(self.yielded(PlanItem::BeginPhase(phase))));
             }
             if front.segments.is_empty() {
                 let phase = self.plan.remove(0).phase;
-                return Some(self.yielded(PlanItem::EndPhase(phase)));
+                return Ok(Some(self.yielded(PlanItem::EndPhase(phase))));
             }
             let seg = self.plan[0].segments.remove(0);
             // CR 614.10, CR 500.11.
             if let Segment::Step(step) = seg.segment
                 && seg.skippable
-                && self.consume_step_skip(step)
+                && self.consume_skip(SkipWindow::Step(step), choices)?
             {
                 continue;
             }
-            return Some(self.yielded(PlanItem::Segment(seg.segment)));
+            return Ok(Some(self.yielded(PlanItem::Segment(seg.segment))));
         }
     }
 
@@ -857,6 +971,7 @@ impl TurnScheduler {
         if self.last_item.is_none() || self.turn_over || self.plan.is_empty() {
             return;
         }
+        self.interrupted = true;
         match self.phase_in_progress() {
             Some(Phase::Ending) => {
                 self.plan.truncate(1);
@@ -951,6 +1066,7 @@ impl TurnScheduler {
         if self.turn_over || self.phase_in_progress() != Some(Phase::Combat) {
             return false;
         }
+        self.interrupted = true;
         self.plan[0].segments.clear();
         true
     }
@@ -1449,7 +1565,9 @@ pub(crate) fn resume_turn<H: TurnHost + ?Sized>(
     else {
         return Err(procedure_error("missing suspended segment"));
     };
-    super::steps::resume_segment(host, state, registry, segment, choice, choices)?;
+    choices.in_plan(scheduler, |c| {
+        super::steps::resume_segment(host, state, registry, segment, choice, c)
+    })?;
     if segment == Segment::Step(Step::DeclareAttackers) && !host.attackers_declared() {
         scheduler.skip_blockers_and_damage();
     }
@@ -1475,16 +1593,24 @@ fn finish_plan<H: TurnHost + ?Sized>(
         if scheduler.first_damage_step_is_next() {
             scheduler.set_first_strike_damage_step(host.first_strike_damage_step());
         }
-        let Some(item) = scheduler.next_item() else {
+        let Some(item) = scheduler.next_item_with_choices(choices)? else {
             break;
         };
+        // CR 614.10b. EndPhase is a boundary, not a new occurrence.
+        if !matches!(item, PlanItem::EndPhase(_)) {
+            for follow in std::mem::take(&mut scheduler.deferred) {
+                host.perform_follow_up(follow, choices)?;
+            }
+        }
         match item {
             PlanItem::BeginPhase(p) => {
                 host.begin_phase(p)?;
                 host.expire_effects(ExpiryPoint::BeginPhase(p))?;
             }
             PlanItem::Segment(s) => {
-                segments.push(run_segment(host, state, registry, s, choices)?);
+                segments.push(
+                    choices.in_plan(scheduler, |c| run_segment(host, state, registry, s, c))?,
+                );
                 // CR 508.8.
                 if s == Segment::Step(Step::DeclareAttackers) && !host.attackers_declared() {
                     scheduler.skip_blockers_and_damage();
@@ -1501,4 +1627,43 @@ fn finish_plan<H: TurnHost + ?Sized>(
         active_player: player,
         segments,
     })
+}
+
+impl ChoiceContext<'_> {
+    // CR 500.7–500.10. Lend the actual driver plan to the segment, including
+    // nested resolutions. Restore it even when a decision suspends (forks).
+    fn in_plan<T>(
+        &mut self,
+        plan: &mut TurnScheduler,
+        f: impl FnOnce(&mut Self) -> Result<T, Interrupt>,
+    ) -> Result<T, Interrupt> {
+        let placeholder = TurnScheduler::new(plan.starting_player);
+        plan.interrupted = false;
+        let previous = self.plan.replace(std::mem::replace(plan, placeholder));
+        let result = f(self);
+        *plan = std::mem::replace(&mut self.plan, previous)
+            .ok_or_else(|| procedure_error("lost turn plan"))?;
+        result
+    }
+
+    /// Edit the current plan during resolution (REQ-TURN-003, CR 725.1, CR 725.2).
+    ///
+    /// # Errors
+    /// Outside the sequencer, or if the requested procedure interrupts.
+    pub fn edit_turn<T>(
+        &mut self,
+        f: impl FnOnce(&mut TurnScheduler, &mut Self) -> Result<T, Interrupt>,
+    ) -> Result<T, Interrupt> {
+        let mut plan = self
+            .plan
+            .take()
+            .ok_or_else(|| procedure_error("not in a turn"))?;
+        let result = f(&mut plan, self);
+        self.plan = Some(plan);
+        result
+    }
+
+    pub(super) fn segment_ended(&self) -> bool {
+        self.plan.as_ref().is_some_and(|plan| plan.interrupted)
+    }
 }
