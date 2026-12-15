@@ -14,6 +14,7 @@ import type {
 } from "@fineprint/wasm";
 import type { Pack } from "./main";
 import { CastMirror } from "./cast";
+import { isManaTap, payDroppedSpell } from "./payment";
 import { card, clearCardPreview, manaDisplay, phaseDisplay } from "./card";
 import { connectBoard } from "./interactions";
 import "./interactions.css";
@@ -194,13 +195,14 @@ function board(view: View, pack: Pack, humans: Set<Integer>, format: string) {
 // Classify only the engine's offered actions. An activation may be nonmana.
 function passWindow(q: PendingChoice) {
   if (q.choiceType !== "PRIORITY_ACTION" || !q.payload.canPass) return;
-  let abilities = false;
+  let kind: "empty" | "mana" | "abilities" = "empty";
   for (const action of q.payload.actions) {
     if (action === "passPriority") continue;
     if (!action || typeof action !== "object" || !("activate" in action)) return;
-    abilities = true;
+    if (!isManaTap(action.activate.ability_id)) kind = "abilities";
+    else if (kind === "empty") kind = "mana";
   }
-  return abilities ? "abilities" : "empty";
+  return kind;
 }
 
 // This is a trusted, single-device host. A shared screen must not carry an old player's
@@ -214,6 +216,11 @@ export function play(game: Game) {
   let submissions = 0;
   const history: string[] = [];
   const autoPass = { empty: new Set<Integer>(), abilities: new Set<Integer>() };
+  function passing(q: PendingChoice) {
+    const kind = passWindow(q);
+    if (kind === "mana") return autoPass.empty.has(q.chooser) || autoPass.abilities.has(q.chooser);
+    return kind && autoPass[kind].has(q.chooser);
+  }
   function holdPriority(id: Integer) {
     autoPass.empty.delete(id);
     autoPass.abilities.delete(id);
@@ -236,21 +243,25 @@ export function play(game: Game) {
         if (toggle.checked) autoPass[kind].add(q.chooser);
         else autoPass[kind].delete(q.chooser);
         // Leave all other selections, errors and decision controls in place.
-        if (passWindow(q) === kind) render();
+        const prompt = passWindow(q);
+        if (prompt === kind || prompt === "mana") render();
       };
-      if (kind === "abilities") toggle.setAttribute("aria-describedby", "ability-note");
+      toggle.setAttribute("aria-describedby", kind + "-note");
       return el("label", "autopass", toggle, label);
     };
     const note = el("small", "hint", "Includes all activated abilities, even nonmana abilities.");
-    note.id = "ability-note";
+    note.id = "abilities-note";
+    const taps = el("small", "hint", "Also passes when you can only tap for mana with basic land abilities.");
+    taps.id = "empty-note";
     return el("div", "",
       setting("empty", "Auto-pass when I have no actions"),
+      taps,
       setting("abilities", "Auto-pass when only abilities are available"),
       note,
     );
   }
   const mirror = humans.size ? new CastMirror(engine, session, game.database, seed) : undefined;
-  let proposal: string | undefined;
+  let proposal: { name?: string; chooser: Integer; autoTap: boolean } | undefined;
   let disconnect: (() => void) | undefined;
   let activity = "";
   const error = el("p", "error");
@@ -260,6 +271,7 @@ export function play(game: Game) {
   app.dataset.format = format;
   function leave() {
     stopped = true;
+    proposal = undefined;
     window.clearTimeout(timer);
     mirror?.dispose();
     clearView();
@@ -289,16 +301,24 @@ export function play(game: Game) {
       );
     }
   }
-  function answer(q: PendingChoice, response: Answer, view: View) {
+  function answer(q: PendingChoice, response: Answer, view: View, autoTap = false) {
     if (q.choiceType === "PRIORITY_ACTION" &&
         typeof response === "object" && "initiateCast" in response) {
       const id = "OBJ_" + response.initiateCast.object;
       const source = visible(view).find((c) => c.objectId === id);
-      if (source)
-        proposal = (source.cardDefId && pack.cards?.[source.cardDefId]?.name) || name(source);
+      proposal = {
+        chooser: q.chooser,
+        autoTap,
+        name: source && ((source.cardDefId && pack.cards?.[source.cardDefId]?.name) || name(source)),
+      };
     }
     mirror!.answer(q, response, record);
-    if (!mirror!.draft) proposal = undefined;
+    if (mirror!.draft) return;
+    const cast = proposal;
+    proposal = undefined;
+    if (cast?.autoTap && cast.chooser === q.chooser)
+      payDroppedSpell(engine, session, cast.chooser, (payment, action) =>
+        mirror!.answer(payment, action, record));
   }
   function finish(result: GameOver, hash: string) {
     return el(
@@ -354,10 +374,10 @@ export function play(game: Game) {
       const form = decision(
         q,
         view,
-        (response) => {
+        (response, autoTap = false) => {
           if (!form.isConnected) return;
           try {
-            answer(q, response, view);
+            answer(q, response, view, autoTap);
             render();
           } catch (err) {
             if (hold) holdPriority(q.chooser);
@@ -367,7 +387,7 @@ export function play(game: Game) {
           }
         },
         pack.cards,
-        proposal,
+        proposal?.name,
       );
       let cancel: HTMLButtonElement | undefined;
       if (mirror?.draft) {
@@ -462,12 +482,13 @@ export function play(game: Game) {
       const q = match.engine.getPendingChoice(match.session);
       const over = engine.getGameOver(session);
       if (over) mirror?.dispose();
+      if (!mirror?.draft || q?.chooser !== proposal?.chooser || viewer !== q?.chooser)
+        proposal = undefined;
       if (!over && !q)
         throw new Error("The engine returned no decision or outcome.");
       // REQ-API-005. Submit an ordinary recorded pass without revealing
       // another hand or asking for a private handoff just to pass.
-      const kind = q && passWindow(q);
-      if (!over && !mirror?.draft && q && humans.has(q.chooser) && kind && autoPass[kind].has(q.chooser)) {
+      if (!over && !mirror?.draft && q && humans.has(q.chooser) && passing(q)) {
         const hold = holdButton(q.chooser);
         if (viewer !== q.chooser) {
           viewer = null;
@@ -482,7 +503,7 @@ export function play(game: Game) {
         }
         timer = window.setTimeout(() => {
           // A new render detaches this prompt, even if its seat still auto-passes.
-          if (stopped || !hold.isConnected || !autoPass[kind].has(q.chooser)) return;
+          if (stopped || !hold.isConnected || !passing(q)) return;
           try {
             if (submissions >= 100_000)
               throw new Error("The 100,000 decision safety limit was reached.");
@@ -555,6 +576,7 @@ export function play(game: Game) {
       );
     } catch (err) {
       mirror?.dispose();
+      proposal = undefined;
       clearView();
       delete app.dataset.viewer;
       error.textContent = String(err);
