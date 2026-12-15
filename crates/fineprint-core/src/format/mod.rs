@@ -13,6 +13,8 @@
 pub mod archenemy;
 mod commander;
 pub mod community;
+pub(crate) mod digital_1;
+pub(crate) mod digital_2;
 pub mod planechase;
 pub use commander::{brawl, commander};
 mod banlist;
@@ -37,6 +39,7 @@ pub const ALL_PRESET_IDS: &[&str] = &[
     "modern",
     "legacy",
     "vintage",
+    "digital",
     "multiplayer",
     "commander",
     "brawl",

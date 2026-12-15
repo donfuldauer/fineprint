@@ -21,6 +21,7 @@ pub fn preset(id: &str) -> Option<FormatConfig> {
     match id {
         "planechase" => return Some(super::planechase::preset()),
         "archenemy" => return Some(super::archenemy::preset()),
+        "digital" => return Some(super::digital_1::preset()),
         "commander" => return Some(super::commander()),
         "brawl" => return Some(super::brawl()),
         "oathbreaker" => return Some(super::community::oathbreaker()),

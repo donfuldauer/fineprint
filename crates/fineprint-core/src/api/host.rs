@@ -30,6 +30,7 @@ use fineprint_dsl::vocab::RulesVocabulary;
 mod action_native;
 mod combat;
 mod commander;
+mod digital;
 mod variants;
 pub(super) use commander::Command;
 mod layouts;

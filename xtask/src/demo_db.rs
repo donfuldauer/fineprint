@@ -162,6 +162,45 @@ fn mode_decks(
     )
 }
 
+// REQ-FMT-004. Both seats can cast a genuine seek spell in the opt-in pack.
+fn digital_pack(
+    build: &mut Build,
+    cards: &mut BTreeMap<String, serde_json::Value>,
+    decks: &[Deck; 2],
+) -> Result<serde_json::Value, String> {
+    let original = "test.burn_3_any_target";
+    let id = "test.survey_horizon";
+    let mut spell = build
+        .definitions
+        .get(original)
+        .ok_or("missing red spell")?
+        .clone();
+    spell.card_def_id = id.into();
+    spell.digital_only = true;
+    spell.faces[0].name = id.into();
+    spell.faces[0].abilities=vec![serde_json::from_value(json!({"kind":"SPELL","abilityId":"a0","effect":[{"op":"NATIVE_EFFECT","id":"native.digital","version":1,"params":{"kind":"SEEK"}}]})).map_err(|e|e.to_string())?];
+    let spell = spell.seal().map_err(|e| e.to_string())?;
+    run_smoke(&spell).map_err(|e| e.to_string())?;
+    build.definitions.insert(id.into(), spell);
+    let mut label = cards[original].clone();
+    label["name"] = json!("Survey the horizon");
+    label["description"] = json!("Seek a card from your library without revealing it.");
+    cards.insert(id.into(), label);
+    let mut pack = json!([decks[0], decks[0]]);
+    for deck in pack.as_array_mut().ok_or("invalid pack")? {
+        deck["name"] = json!("Horizon scouting");
+        for entry in deck["deck"]["main"]
+            .as_array_mut()
+            .ok_or("invalid roster")?
+        {
+            if entry["cardDefId"] == original {
+                entry["cardDefId"] = json!(id);
+            }
+        }
+    }
+    Ok(pack)
+}
+
 fn build(decks: &str, labels: &str) -> Result<Demo, String> {
     let decks: [Deck; 2] = serde_json::from_str(decks).map_err(|e| e.to_string())?;
     let labels: BTreeMap<String, Label> =
@@ -229,7 +268,8 @@ fn build(decks: &str, labels: &str) -> Result<Demo, String> {
     {
         return Err(format!("unknown synthetic card {unknown}"));
     }
-    let by_format = mode_decks(&mut build, &mut cards, &decks)?;
+    let mut by_format = mode_decks(&mut build, &mut cards, &decks)?;
+    by_format["digital"] = digital_pack(&mut build, &mut cards, &decks)?;
     let db = artifact::encode(&build, &BTreeMap::new())?;
     let json = to_canonical_vec(
         &json!({"formatId":"standard","decks":decks,"byFormat":by_format,"cards":cards}),

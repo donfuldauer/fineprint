@@ -853,7 +853,7 @@ impl CardCatalog for Catalog<'_> {
     fn card_facts(&self, card_def_id: &str) -> Option<CardFacts> {
         self.0.get(card_def_id).map(|def| CardFacts {
             support_status: def.support_status,
-            digital_only: def.digital_only,
+            digital_only: def.digital_only || crate::format::digital_1::uses_extension(def),
             is_basic_land: is_basic_land(def),
         })
     }
@@ -1438,6 +1438,9 @@ impl IRulesEngine for RulesEngine {
             .filter(|d| World::dungeon_data(d).is_some())
         {
             cards.insert(def.card_def_id.clone(), def.clone());
+        }
+        if config.format.digital_extensions.enabled {
+            cards.extend(self.cards.iter().map(|(k, v)| (k.clone(), v.clone())));
         }
         World::include_tokens(&mut cards, &self.cards);
         let origin = Origin {

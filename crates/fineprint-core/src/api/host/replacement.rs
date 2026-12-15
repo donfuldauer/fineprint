@@ -430,6 +430,9 @@ impl World {
                 request = MoveRequest::new(to);
             }
         }
+        if request.to == ZoneKind::Command && self.is_commander(id) {
+            self.digital_clear(choices, id)?;
+        }
         Ok(Some(request))
     }
 

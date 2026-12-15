@@ -45,6 +45,7 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             "native.action.learn",
             "native.action.time_travel",
             "native.damage.remove_all",
+            "native.digital",
             "native.mana.add",
             "native.permanent.unattach",
         ]

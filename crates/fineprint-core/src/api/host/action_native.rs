@@ -50,6 +50,7 @@ impl World {
                 .items)
         };
         match call.key.id() {
+            "native.digital" => self.digital_action(choices, &ctx, call.params)?,
             // CR 701.69a. This is not regeneration and does not remove the permanent from combat.
             "native.action.heal" | "native.damage.remove_all" if call.params.len() == 1 => {
                 for id in objects(self, "objects")? {

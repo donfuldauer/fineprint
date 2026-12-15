@@ -29,7 +29,12 @@ impl SpellTrial {
     }
 
     pub(crate) fn resolve_face(self, control: bool, face_index: u32) -> Result<Self, String> {
-        let format = crate::format::preset("modern").ok_or("missing format preset")?;
+        let format = crate::format::preset(if self.defs.values().any(|d| d.digital_only) {
+            "digital"
+        } else {
+            "modern"
+        })
+        .ok_or("missing format preset")?;
         let mut world = World {
             catalog: Arc::new(
                 self.defs

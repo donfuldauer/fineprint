@@ -192,6 +192,7 @@ impl World {
                 if matches!(o.zone.kind(), ZoneKind::Graveyard | ZoneKind::Exile) {
                     self.play.command.checked.insert(card, id);
                     if Self::choose_command(c, id, owner)? {
+                        self.digital_clear(c, id)?;
                         self.move_card(id, ZoneKind::Command, None, ZoneChangeCause::Other)?;
                         moved = true;
                     }

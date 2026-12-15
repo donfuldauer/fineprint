@@ -37,6 +37,7 @@ pub(crate) struct Intervention {
 pub(crate) struct Play {
     pub(in crate::api) variants: super::variants::Supplements,
     pub(crate) command: Command,
+    pub(super) digital: super::digital::Digital,
     pub(super) seats_at_turn_start: Vec<PlayerId>,
     pub(crate) nested_departures: Vec<(u64, PlayerId)>,
     pub(super) involved: BTreeMap<PlayerId, u64>,
@@ -115,6 +116,7 @@ impl Play {
     pub(super) fn encode(&self, permanents: &crate::permanent::Permanents, out: &mut Vec<u8>) {
         self.command.encode(out);
         self.variants.encode(out);
+        self.digital.encode(out);
         self.combat.encode(permanents, out);
         self.knowledge.encode_canonical(out);
         self.back_faces.encode_canonical(out);

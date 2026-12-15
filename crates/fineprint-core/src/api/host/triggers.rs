@@ -512,6 +512,7 @@ impl World {
         self.expire_cost_layers();
         let mut transfers = Vec::new();
         let mut refresh = false;
+        let mut digital_entries = Vec::new();
         for batch in self.events.log().batches().iter().skip(self.play.cursor) {
             for event in &batch.events {
                 // Snapshot evaluated subtypes before lethal damage removes the source.
@@ -553,6 +554,9 @@ impl World {
                         self.play.grave_count = self.play.grave_count.saturating_add(1);
                     }
                     if m.old != m.new {
+                        if self.format.digital_extensions.enabled {
+                            digital_entries.push(m.new);
+                        }
                         self.play.upkeep_control.remove(&m.old);
                         self.play.entry_x.remove(&m.old);
                         self.play.read_ahead.remove(&m.old);
@@ -628,6 +632,9 @@ impl World {
                         .map_err(|e| failure(e.to_string()))?;
                 }
             }
+        }
+        for id in digital_entries {
+            self.digital_residency(id);
         }
         for (id, p) in transfers {
             self.grant_suspend_haste(id, p)?;
