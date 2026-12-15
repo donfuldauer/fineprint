@@ -1081,17 +1081,24 @@ cargo run --release --locked -p xtask -- bench "$CRITERION_HOME" medians.json
 Both fixed boards apply the same effect mix to 200 permanents. The evaluator visits candidate
 objects at each applicable layer and tests dependencies between effects. More applicable
 selectors and dependent effects can increase cost even at a fixed board size. Criterion
-reports median elapsed time per full evaluation. The separate four-player Commander target
+reports median elapsed time per full evaluation. The four-player Commander target
 is **≤2 ms** on the standard GitHub-hosted `ubuntu-latest` runner. This target is informational.
 
-On the hosted runner, job 152221993539 measured 8.60 ms for each board before the
+For `full_recompute_200`, the harness opens a four-seat Commander session with
+synthetic 100-card decks and checks that each seat has a commander in the command zone.
+It places those four leaders on the synthetic benchmark board alongside 49 other
+permanents per seat. Only the full layer pass and result disposal are timed. With the
+local Linux release build, five runs of 101 evaluations yielded a median of run medians
+of 1.72 ms (range 1.58–2.27 ms). The hosted Criterion run is the reference measurement.
+
+For the original synthetic boards, hosted job 152221993539 measured 8.60 ms for each board before the
 dependency optimization. For a local comparison on a shared Linux x86-64 AMD EPYC 9V74,
 an isolated release build of the layer modules ran the benchmark's board and effects
 through `evaluate_all` (Rust 1.97, optimization level 3). The median of three run medians,
 61 evaluations per run, fell from 12.14 to 1.71 ms for two players and from 11.78 to
 1.57 ms for four players. Both complete evaluated boards matched the originals in every
 run. These timings include dropping the results. Use the hosted Criterion job to assess
-the reference target. The local four-player board does not measure Commander setup.
+the reference target.
 
 The main cost was copying complete objects, including abilities, for each dependency
 trial. For fixed grants, ability removal, and P/T adjustments, the evaluator now checks

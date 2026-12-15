@@ -295,6 +295,96 @@ fn effects<const PLAYERS: u64>() -> ContinuousEffects {
     registry
 }
 
+/// REQ-LAYER-005, REQ-FMT-002. Build the reference workload from a real four-seat
+/// Commander setup. Project the four selected legends onto the synthetic battlefield,
+/// one beside each seat's 49 other permanents. Match creation, command-zone checks
+/// and construction of the board are deliberately outside the timed operation.
+fn commander_board() -> Board {
+    use fineprint_core::{
+        api::{IRulesEngine, MatchConfig, RulesEngine},
+        format::{DeckEntry, DeckSubmission, commander},
+    };
+    use fineprint_dsl::{card::CardDefinitionDSL, vocab::RulesVocabulary};
+
+    let mut leader = CardDefinitionDSL::from_json(include_bytes!(
+        "../../../tests/fixtures/cards/creatures/leader_2_2.json"
+    ))
+    .expect("synthetic legend");
+    leader.faces[0].mana_cost =
+        Some(fineprint_dsl::mana::ManaCostDSL::parse("{W}").expect("white mana"));
+    leader.color_identity = ColorBitmask::WHITE;
+    let leader = leader.seal().expect("single-color commander");
+    let land = CardDefinitionDSL::from_json(include_bytes!(
+        "../../../tests/fixtures/cards/demo/basic_plains.json"
+    ))
+    .expect("synthetic basic land");
+    let mut format = commander();
+    format.banlist_ref = None;
+    let deck = DeckSubmission {
+        main: vec![
+            DeckEntry {
+                card_def_id: leader.card_def_id.clone(),
+                count: 1,
+            },
+            DeckEntry {
+                card_def_id: land.card_def_id.clone(),
+                count: 99,
+            },
+        ],
+        command_zone: vec![leader.card_def_id.clone()],
+        sideboard: Vec::new(),
+    };
+    let mut engine = RulesEngine::new();
+    let report = engine.register_card_definitions(vec![leader.clone(), land]);
+    assert!(report.rejected.is_empty(), "{report:?}");
+    let session = engine
+        .create_match(
+            MatchConfig {
+                format,
+                decks: vec![deck; 4],
+                starting_player: Some(PlayerId::new(1)),
+            },
+            131,
+        )
+        .expect("four Commander decks");
+    let seats = engine.players(session).expect("player seats");
+    let setup = engine.get_omniscient_state(session).expect("command zones");
+    assert_eq!(seats.len(), 4);
+    assert_eq!(setup.zones.command.len(), 4);
+    let vocab = RulesVocabulary::bundled().expect("bundled vocabulary");
+    let mut board = Board::new::<4>();
+    for seat in seats {
+        assert!(
+            setup
+                .zones
+                .command
+                .iter()
+                .any(|obj| obj.owner_id == format!("PLAYER_{}", seat.get())
+                    && obj.card_def_id.as_ref() == Some(&leader.card_def_id))
+        );
+        // Slots 16–19 are ordinary creatures. Keep the four CDAs, lands,
+        // artifacts, static sources and all layer dependencies in the workload.
+        let mut permanents = board
+            .bases
+            .iter_mut()
+            .filter(|(_, base)| base.controller == Some(seat));
+        let (_, permanent) = permanents
+            .find(|(id, _)| (16..=19).contains(&id.get()))
+            .expect("one slot per player");
+        permanent.characteristics =
+            Characteristics::from_face(&leader.faces[0], vocab).expect("commander face");
+        assert_eq!(
+            board
+                .bases
+                .values()
+                .filter(|base| base.controller == Some(seat))
+                .count(),
+            50
+        );
+    }
+    board
+}
+
 fn bench(c: &mut Criterion) {
     let duel = Board::new::<2>();
     let duel_effects = effects::<2>();
@@ -303,12 +393,13 @@ fn bench(c: &mut Criterion) {
     c.bench_function("duel_recompute_200", |b| {
         b.iter(|| black_box(evaluate_all(black_box(&duel_effects), &duel)));
     });
-    let board = Board::new::<4>();
+    let board = commander_board();
     let registry = effects::<4>();
     let mut warm = LayerCache::new();
     assert_eq!(
-        warm.evaluate_all(&registry, &board),
-        evaluate_all(&registry, &board),
+        warm.evaluate_all(&registry, &board)
+            .expect("cached Commander board"),
+        evaluate_all(&registry, &board).expect("recomputed Commander board"),
         "the cache must agree with a full recompute"
     );
     c.bench_function("full_recompute_200", |b| {
