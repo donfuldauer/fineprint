@@ -1106,3 +1106,22 @@ false, backed by a per-pass set on StoredSbaEnvironment. To keep damage
 and derived life changes distinct, CharacteristicsProvider::prohibits_life_change
 (&self, player: PlayerId, delta: i64) -> bool defaults to false. Query the
 same pre-batch view when life loss is a consequence of damage.
+
+## CR-051 — ModeAST optional additional cost (#334, #219)
+Requested by: #334   Kind: additive   Status: open
+
+Change: add `ModeAST.cost: Option<Vec<CostAST>>` encoded as the optional
+`cost` member of a mode. When present it is a nonempty array in the
+existing cost grammar. Absence omits the member and preserves the existing
+encoding. A selected mode adds its cost once per selection. The labels in
+`CHOOSE_MODES.mode_costs` follow original mode order, including an empty
+string for a mode without a cost when another has one.
+
+Why: REQ-DSL-005, REQ-DSL-007, REQ-CAST-001 and the SRS CHOOSE_MODES
+contract require distinct costs on modes. SPREE and TIERED signal these
+costs through modeCosts but the existing mode definition cannot carry them.
+
+Consumers affected: DSL parser and serializer, Rust struct literals (set
+`cost: None` for old fixtures), announcement and payment, support checks,
+and clients displaying mode labels. Older strict readers reject the new
+member. Existing choice and replay envelopes stay unchanged.
