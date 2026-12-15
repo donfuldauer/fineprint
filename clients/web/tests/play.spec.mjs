@@ -535,8 +535,9 @@ test("REQ-API-002 REQ-NFR-003 · Table controls drop a land only on its owner's 
   const lands = inHand(page, "Red Source");
   const land = lands.first();
   const field = page.locator(".side.mine > .battlefield");
-  const id = await land.getAttribute("data-object");
-  expect(id).toMatch(/^OBJ_\d+$/);
+  // Seed 42 has two copies. A zone change gives the played land a new identity.
+  await expect(land).toHaveAttribute("data-object", "OBJ_123");
+  await expect(lands.nth(1)).toHaveAttribute("data-object", "OBJ_127");
   const count = await lands.count();
   await land.dragTo(page.locator('.side[data-seat="PLAYER_2"]'));
   await expect(lands).toHaveCount(count);
@@ -544,7 +545,9 @@ test("REQ-API-002 REQ-NFR-003 · Table controls drop a land only on its owner's 
   await expect(page.locator(".drag-over, .dragging")).toHaveCount(0);
 
   await land.dragTo(field);
-  await expect(myLands(page)).toHaveAttribute("data-object", id);
+  await expect(myLands(page)).toHaveAttribute("data-object", "OBJ_135");
+  await expect(page.locator('.card[data-object="OBJ_123"]')).toHaveCount(0);
+  await expect(lands).toHaveAttribute("data-object", "OBJ_127");
   await expect(lands).toHaveCount(count - 1);
   await expect(page.locator(".drag-over, .dragging")).toHaveCount(0);
   // After using the land play, the other land is inspectable only.
