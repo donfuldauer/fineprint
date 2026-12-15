@@ -16,6 +16,15 @@ use fineprint_dsl::card::CardFaceDSL;
 use fineprint_dsl::effect::Instruction;
 use fineprint_dsl::expr::{ObjectSelectorAST, PredicateAST, ReferenceAST, Zone};
 
+pub(super) fn face_down_cast(req: &CastRequest) -> Option<&str> {
+    match &req.kind {
+        CastKind::Spell { cast_mode, .. } if matches!(cast_mode.as_str(), "MORPH" | "DISGUISE") => {
+            Some(cast_mode)
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn spell_facts(face: &CardFaceDSL) -> SpellFacts {
     if has_type(face, "Instant") || has_type(face, "Sorcery") {
         SpellFacts::instant_or_sorcery()
@@ -87,6 +96,9 @@ impl World {
         }
     }
     pub(super) fn script(&self, req: &CastRequest) -> Script {
+        if face_down_cast(req).is_some() {
+            return Script::default();
+        }
         if let CastKind::Ability { ability_id } = &req.kind
             && let Some(a) = self.activation(req.object, ability_id)
         {
@@ -424,6 +436,61 @@ impl World {
         self.play.slots.insert(id, script.slots);
         Ok(())
     }
+    // CR 708.2. The zone record is hidden before any player can observe
+    // the cast. The same layer supplies the spell's public characteristics.
+    fn face_down_stack_entry(
+        &mut self,
+        req: &CastRequest,
+        profile: &str,
+    ) -> Result<ObjectId, Interrupt> {
+        let card = self
+            .zones
+            .object(req.object)
+            .ok_or_else(|| failure("missing spell".into()))?
+            .card;
+        let before = self.clone();
+        self.with_context(|ctx| {
+            ctx.execute(GameEvent::ZoneChange {
+                object: req.object,
+                request: MoveRequest {
+                    controller: Some(req.caster),
+                    face_down: true,
+                    ..MoveRequest::new(ZoneKind::Stack)
+                },
+                cause: ZoneChangeCause::Other,
+            })
+        })
+        .map_err(|e| failure(e.to_string()))?;
+        let id = self
+            .zones
+            .object_of_card(card)
+            .ok_or_else(|| failure("missing face-down spell".into()))?;
+        let timestamp = self
+            .game
+            .stamp_object(id, crate::layers::StampReason::EntersZone)
+            .map_err(|e| failure(e.to_string()))?;
+        let values = if profile == "DISGUISE" {
+            crate::layouts::FaceDownProfile::with_ward_2()
+        } else {
+            crate::layouts::FaceDownProfile::default_2_2()
+        };
+        let layer = crate::layers::face_down_effect(
+            &values,
+            None,
+            req.caster,
+            crate::layers::EffectOrigin::Resolved,
+            timestamp,
+            id,
+        );
+        let effect = self
+            .game
+            .register_effect(layer, None)
+            .map_err(|e| failure(e.to_string()))?;
+        self.play.cost_layers.insert(id, (profile.into(), effect));
+        self.observe_batches(&before)?;
+        Ok(id)
+    }
+
     fn create_entry(&mut self, req: &CastRequest) -> Result<ObjectId, Interrupt> {
         let owner = self
             .zones
@@ -447,12 +514,17 @@ impl World {
                 if face_index == 1 {
                     self.play.play_back = Some(req.object);
                 }
-                let id = self.move_card(
-                    req.object,
-                    ZoneKind::Stack,
-                    Some(req.caster),
-                    ZoneChangeCause::Other,
-                )?;
+                let id = if let Some(profile) = face_down_cast(req) {
+                    facts = SpellFacts::permanent(PermanentSpellKind::Plain);
+                    self.face_down_stack_entry(req, profile)?
+                } else {
+                    self.move_card(
+                        req.object,
+                        ZoneKind::Stack,
+                        Some(req.caster),
+                        ZoneChangeCause::Other,
+                    )?
+                };
                 (id, id, EntryKind::Spell(facts))
             }
             CastKind::Ability { .. } => (
@@ -585,7 +657,13 @@ impl World {
         mode: EntryMode,
     ) -> Result<ObjectId, Interrupt> {
         let id = entry.id;
-        if mode.attach_to.is_none() && !mode.as_token {
+        let profile = self
+            .play
+            .cost_layers
+            .get(&id)
+            .map(|(profile, _)| profile.clone())
+            .filter(|profile| matches!(profile.as_str(), "MORPH" | "DISGUISE"));
+        if profile.is_none() && mode.attach_to.is_none() && !mode.as_token {
             return self.move_card(
                 id,
                 ZoneKind::Battlefield,
@@ -604,6 +682,7 @@ impl World {
                 object: id,
                 request: MoveRequest {
                     controller: Some(controller),
+                    face_down: profile.is_some(),
                     ..MoveRequest::new(ZoneKind::Battlefield)
                 },
                 cause: ZoneChangeCause::Other,
@@ -615,6 +694,9 @@ impl World {
             .object_of_card(card)
             .ok_or_else(|| failure("missing permanent".into()))?;
         if self.permanents.get(new).is_some() {
+            if let Some(profile) = profile {
+                crate::effects::StateHost::set_face_down_profile(self, new, &profile)?;
+            }
             if mode.as_token {
                 let markers = self.events.markers_mut();
                 markers.mark_spell_copy(card);
@@ -1172,6 +1254,7 @@ impl ResolveState for World {
             .memories
             .get(id)
             .and_then(|m| m.spell_history())
+            .filter(|_| !self.zones.object(id).is_some_and(|o| o.face_down))
             .cloned();
         let controller = self.play.entry.controller.unwrap_or(entry.controller);
         let counters = match history
@@ -1188,6 +1271,10 @@ impl ResolveState for World {
         match self.resolve_permanent_entry(&entry, controller, mode) {
             Ok(new) => {
                 use crate::objects::SplitHalf;
+                if self.zones.object(new).is_some_and(|o| o.face_down) {
+                    self.pop_entry(id);
+                    return true;
+                }
                 if self.room_half(new, SplitHalf::Left).is_some() {
                     let half = if self.play.back_faces.contains(&new) {
                         SplitHalf::Right

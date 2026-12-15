@@ -333,16 +333,23 @@ definition may therefore require additional work before all of its abilities fun
 | Designations and keyword actions | `SET_DESIGNATION`, `VENTURE`, `RING_TEMPTS`, `INCREASE_SPEED`, `EMPOWER_JACE`, `EXPLORE`, `CONNIVE`, `DISCOVER`, `BLIGHT`, `WATERBEND` |
 | Persistent effects and triggers | `CREATE_CONTINUOUS_EFFECT`, `CREATE_DELAYED_TRIGGER`, `REFLEXIVE_TRIGGER`, and predicate-dependent expiry |
 | Script control and memory | `IF`, `FOR_EACH`, `REPEAT`, `REPEAT_WHILE`, `MAY`, `UNLESS`, `CHOOSE_MODE`, `VOTE`, `REMEMBER`. Ability-level modes use the casting pipeline separately. |
-| Native effects | General `NATIVE_EFFECT` dispatch. The mana adapter recognizes only fixed WUBRGC production from a tap ability using version 1 of `native.mana.add` (up to 4096 units per activation), `test.add_mana`, `core.add_mana` or `add_mana`, plus intrinsic basic land abilities. |
+| Native effects | Unregistered operations and arbitrary player-defined mana programs. The live mana adapter resolves intrinsic lands, fixed WUBRGC output (up to 4096 units per activation) and the registered reveal-top producer. |
 
-Costs use the existing announcement and payment pipeline with printed mana, X, fixed
-cost changes and the supported activation cost nodes. The adapter does not yet offer
-hybrid or Phyrexian symbol choices, alternate reduction orders, additional or alternative
-spell cost choices beyond plot and foretell, or payment methods such as convoke, improvise
-and delve. The affordability preview considers one output per mana source. Multiple
-outputs on the same source can require floating the desired mana first. Plot and foretell
-use mana already in the pool. The host supports modal double-faced spells and lands. Other alternate faces
-and general special actions still need host integration. Synthetic pregame markers are
+Costs use the announcement and payment pipeline. Choose hybrid and Phyrexian
+symbols in written order, including symbols on selected modes and additional
+costs. A mode may carry an optional nonempty `cost` array (CR-051). A reduction
+with a choice of halves prompts separately during cost calculation. The player
+may activate mana abilities inside the payment window and use supported payment
+methods including convoke, improvise and delve. Tap and self-sacrifice mana
+abilities on one source offer their own outputs and share one preview opportunity.
+The preview probes up to 4096 mode subsets and a bounded set of symbol assignments
+per subset. The auto-tap solver has its own search budget. A large or conditional
+mana combination can therefore need pre-floating.
+
+Plot, foretell, suspend, unlocking a door and turning a card face up use the
+special-action payment path. A face-down cast uses the morph or disguise
+profile. The controller can use the keyword cost on a manifested or cloaked
+card as well as a qualifying creature mana cost. Synthetic pregame markers are
 `BEGIN_ON_BATTLEFIELD` and `REVEAL_FROM_OPENING_HAND`.
 
 ## Wire protocol and redacted views (#80 FP-078)

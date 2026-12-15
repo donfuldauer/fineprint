@@ -212,3 +212,167 @@ fn req_api_001_phyrexian_payment_replay() {
     }
     panic!("no Phyrexian payment offered");
 }
+
+fn main_phase(w: &mut World) {
+    w.game.set_active_player(Some(P)).unwrap();
+    w.game.set_turn_number(1);
+    w.begin_turn(P).unwrap();
+    w.begin_phase(Phase::PrecombatMain).unwrap();
+}
+
+/// REQ-OBJ-003, REQ-CAST-001. A face-down cast stays hidden on the stack
+/// and battlefield. Only paying the megamorph cost adds the counter.
+#[test]
+fn req_cast_001_face_down_then_special_action() {
+    use crate::choice::{ChoiceSession, Status};
+    use crate::interp::InterpEnv;
+    for (kind, mega) in [("MORPH", false), ("MORPH", true), ("DISGUISE", false)] {
+        let (mut w, source) = world(1, 1);
+        main_phase(&mut w);
+        let object = spell(&mut w, "{9}").object;
+        let card = w.zones.object(object).unwrap().card;
+        let mut params = json!({"cost":{"cost":"PAY_MANA","mana":"{W/P}"}});
+        if mega {
+            params["megamorph"] = json!(true);
+        }
+        face(&mut w, object).abilities = vec![
+            serde_json::from_value(json!({
+                "kind":"KEYWORD","abilityId":"turn","keyword":kind,"params":params
+            }))
+            .unwrap(),
+        ];
+        for _ in 0..3 {
+            w.mana_pool_mut(P)
+                .add(crate::mana::ManaUnit::new(ManaType::Green, source));
+        }
+        let cast = ChoiceResponse::InitiateCast {
+            object,
+            face_index: 0,
+            cast_mode: kind.into(),
+        };
+        assert!(
+            w.priority_actions(P).contains(&cast),
+            "{kind}: {:?}",
+            w.priority_actions(P)
+        );
+        let mut session = ChoiceSession::start(w, move |w, ctx| {
+            w.take_action(P, &cast, ctx)?;
+            let other = PlayerId::new(2);
+            let stack = w.zones.object_of_card(card).unwrap();
+            assert!(w.zones.object(stack).unwrap().face_down);
+            assert!(
+                w.play.knowledge.project(&w.zones, other).unwrap().stack[0]
+                    .card
+                    .is_none()
+            );
+            assert!(w.mana_pool(P).is_empty());
+            w.resolve_top(ctx)?;
+            let new = w.zones.object_of_card(card).unwrap();
+            let field = w
+                .play
+                .knowledge
+                .project(&w.zones, other)
+                .unwrap()
+                .battlefield;
+            assert!(field.iter().any(|v| v.id == new && v.card.is_none()));
+            let creature = w.object(new).unwrap();
+            assert!(creature.face_down);
+            assert!(creature.characteristics.names.is_empty());
+            assert_eq!(
+                creature.characteristics.abilities.len(),
+                usize::from(kind == "DISGUISE")
+            );
+            let up = ChoiceResponse::SpecialAction {
+                object: new,
+                kind: "TURN_FACE_UP".into(),
+            };
+            assert!(!w.priority_actions(other).contains(&up));
+            assert!(w.priority_actions(P).contains(&up));
+            w.take_action(P, &up, ctx)?;
+            assert_eq!(w.zones.object_of_card(card), Some(new));
+            assert!(!w.object(new).unwrap().face_down);
+            assert_eq!(w.events.markers().counter(new, "+1/+1"), i64::from(mega));
+            assert_eq!(w.game.player(P).unwrap().life(), 18);
+            Ok::<(), Interrupt>(())
+        })
+        .unwrap();
+        let id = session.pending().unwrap().request_id;
+        session.submit_default(id).unwrap();
+        let id = session.pending().unwrap().request_id;
+        session
+            .submit(
+                id,
+                ChoiceResponse::ConfigureCosts {
+                    alternative: None,
+                    additional: vec![],
+                    x: None,
+                    symbol_options: vec![1],
+                    harmonize: None,
+                },
+            )
+            .unwrap();
+        assert!(matches!(session.status(), Status::Done { .. }));
+    }
+}
+
+/// REQ-API-002. One mana source can be used during a special action
+/// without pre-floating. Cancellation reverses ordinary mana activations.
+#[test]
+fn req_api_002_suspend_priority_payment() {
+    use crate::choice::{ChoiceSession, Status};
+    let (mut w, source) = world(1, 1);
+    main_phase(&mut w);
+    let object = spell(&mut w, "{8}").object;
+    face(&mut w, object).abilities = vec![
+        serde_json::from_value(json!({
+            "kind":"KEYWORD","abilityId":"delay","keyword":"SUSPEND",
+            "params":{"n":2,"cost":{"cost":"PAY_MANA","mana":"{G}"}}
+        }))
+        .unwrap(),
+    ];
+    let f = face(&mut w, source);
+    f.card_types = vec!["Land".into()];
+    f.subtypes = vec!["Forest".into()];
+    w.permanents.set_tapped(source, false).unwrap();
+    let action = ChoiceResponse::SpecialAction {
+        object,
+        kind: "SUSPEND".into(),
+    };
+    assert!(w.priority_actions(P).contains(&action));
+    for cancel in [true, false] {
+        let mut session =
+            ChoiceSession::start(w.clone(), |w, c| w.take_action(P, &action, c)).unwrap();
+        let id = session.pending().unwrap().request_id;
+        session
+            .submit(
+                id,
+                ChoiceResponse::PayCosts {
+                    auto_pay: false,
+                    methods: vec![],
+                    mana_abilities: vec![(source, "intrinsic:Forest".into())],
+                },
+            )
+            .unwrap();
+        let id = session.pending().unwrap().request_id;
+        if cancel {
+            session
+                .submit(id, ChoiceResponse::CancelAndRollback)
+                .unwrap();
+        } else {
+            session.submit_default(id).unwrap();
+        }
+        let Status::Done { state, .. } = session.status() else {
+            panic!("unfinished")
+        };
+        assert_eq!(
+            state.permanents.get(source).unwrap().status().tapped,
+            !cancel
+        );
+        assert_eq!(state.zones.object(object).is_some(), cancel);
+        if !cancel {
+            let exiled = state.zones.contents(ZoneId::Exile)[0];
+            assert_eq!(state.events.markers().counter(exiled, "time"), 2);
+            assert!(state.stack_is_empty());
+        }
+    }
+}

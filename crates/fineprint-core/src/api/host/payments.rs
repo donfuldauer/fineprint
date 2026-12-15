@@ -54,7 +54,7 @@ impl World {
             match a {
                 AbilityAST::Keyword(k)
                     if keywords::cost_kind(&k.keyword).is_some()
-                        || k.keyword.as_str() == "AFFINITY" =>
+                        || matches!(k.keyword.as_str(), "AFFINITY" | "MORPH") =>
                 {
                     if let Ok(mut e) = keywords::KeywordRegistry::with_all().expand(k) {
                         // CR 601.2b. Conditions on the generated ability (such
@@ -90,6 +90,9 @@ impl World {
     }
     pub(super) fn keyword_cost_spec(&self, req: &CastRequest) -> CostSpec {
         let mut spec = CostSpec::default();
+        if super::resolve::face_down_cast(req).is_some() {
+            return spec;
+        }
         let CastKind::Spell {
             face_index,
             cast_mode,
@@ -131,6 +134,9 @@ impl World {
         spec
     }
     pub(super) fn additional_rules(&self, req: &CastRequest) -> Vec<RuleModification> {
+        if super::resolve::face_down_cast(req).is_some() {
+            return vec![];
+        }
         let CastKind::Spell { face_index, .. } = req.kind else {
             return vec![];
         };
@@ -216,9 +222,10 @@ impl World {
             return vec![];
         };
         let grants = self.granted_methods(p, id);
+        let face_down = self.zones.object(id).is_some_and(|o| o.face_down);
         [Method::Convoke, Method::Delve, Method::Improvise]
             .into_iter()
-            .filter(|m| keyword(f, m.keyword_id()) || grants.contains(m))
+            .filter(|m| (!face_down && keyword(f, m.keyword_id())) || grants.contains(m))
             .filter_map(|m| {
                 let eligible = self.method_candidates(p, m);
                 (!eligible.is_empty()).then(|| (m, keywords::method_offer(m, &eligible)))
@@ -347,6 +354,9 @@ impl World {
     pub(super) fn spell_stages(&self, req: &CastRequest, source: ObjectId) -> CostStages {
         use fineprint_base::ids::{EffectId, Timestamp};
         let mut stages = self.play.rules.cost_stages(req.caster);
+        if super::resolve::face_down_cast(req).is_some() {
+            return stages;
+        }
         let CastKind::Spell { face_index, .. } = req.kind else {
             return stages;
         };

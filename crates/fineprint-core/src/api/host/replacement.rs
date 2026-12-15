@@ -233,10 +233,11 @@ impl World {
             let Some(o) = self.zones.object(source) else {
                 continue;
             };
-            if self
-                .permanents
-                .get(source)
-                .is_some_and(|p| p.status().phased_out || p.status().face_down)
+            if (o.zone == ZoneId::Stack && o.face_down)
+                || self
+                    .permanents
+                    .get(source)
+                    .is_some_and(|p| p.status().phased_out || p.status().face_down)
             {
                 continue;
             }

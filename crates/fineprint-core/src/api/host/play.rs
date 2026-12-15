@@ -837,10 +837,11 @@ impl ActionHost for World {
                         v.as_array()
                             .is_some_and(|zs| zs.iter().any(|z| z == "HAND"))
                     })
-                    && let Some(name) = rule.params.get("keyword").and_then(|v| v.as_str())
-                    && crate::keywords::cost_kind(name)
-                        == Some(crate::keywords::CostKind::Alternative)
-                    && let Some(mode) = registry.get(name).map(|m| m.id)
+                    && let Some(keyword_id) = rule.params.get("keyword").and_then(|v| v.as_str())
+                    && (keyword_id == "MORPH"
+                        || crate::keywords::cost_kind(keyword_id)
+                            == Some(crate::keywords::CostKind::Alternative))
+                    && let Some(mode) = registry.get(keyword_id).map(|m| m.id)
                 {
                     origins.push((object, Zone::Hand, mode, None));
                 }
@@ -938,7 +939,8 @@ impl ActionHost for World {
                 {
                     return None;
                 }
-                if has_type(f, "Land") {
+                let face_down = matches!(mode, "MORPH" | "DISGUISE");
+                if (face_down && face_index != 0) || (!face_down && has_type(f, "Land")) {
                     return None;
                 }
                 let req = CastRequest {
@@ -950,7 +952,9 @@ impl ActionHost for World {
                     },
                 };
                 let supported = match mode {
-                    "OVERLOAD" | "BESTOW" | "MUTATE" => self.can_announce(&req),
+                    "OVERLOAD" | "BESTOW" | "MUTATE" | "MORPH" | "DISGUISE" => {
+                        self.can_announce(&req)
+                    }
                     _ => self.spell_supported(p, object, f),
                 };
                 if !supported {
@@ -965,7 +969,8 @@ impl ActionHost for World {
                     zone,
                     cast_mode: mode.into(),
                     is_land: false,
-                    instant_timing: mode != "PLOT"
+                    instant_timing: !face_down
+                        && mode != "PLOT"
                         && (has_type(f, "Instant") || keyword(f, "Flash")),
                     own_permission,
                 })

@@ -16,16 +16,16 @@ use fineprint_dsl::ability::{AbilityAST, CostAST};
 use fineprint_dsl::mana::{ManaCostDSL, ManaSymbol, Variable};
 
 pub(super) struct Route {
-    name: String,
+    route_kind: String,
     costs: Vec<CostAST>,
     pub(super) mega: bool,
     pub(super) counters: Option<i64>,
 }
 
 impl Route {
-    fn mana(name: &str, mana: ManaCostDSL) -> Self {
+    fn mana(route_kind: &str, mana: ManaCostDSL) -> Self {
         Self {
-            name: name.into(),
+            route_kind: route_kind.into(),
             costs: vec![CostAST::PayMana { mana }],
             mega: false,
             counters: None,
@@ -37,7 +37,7 @@ impl Route {
             .ok()
     }
     pub(super) fn origin(&self) -> FaceDownOrigin {
-        match self.name.as_str() {
+        match self.route_kind.as_str() {
             "MORPH" => FaceDownOrigin::Morph { has_cost: true },
             "DISGUISE" => FaceDownOrigin::Disguise { has_cost: true },
             "CLOAK" => FaceDownOrigin::Cloak {
@@ -120,7 +120,14 @@ impl World {
                 let Some(n) = params.get("n").and_then(|v| v.as_i64()).filter(|n| *n > 0) else {
                     continue;
                 };
-                if has_type(face, "Land")
+                if crate::actions::cast_prohibition(
+                    &self.play.rules,
+                    p,
+                    fineprint_dsl::expr::Zone::Hand,
+                    id,
+                )
+                .is_some()
+                    || has_type(face, "Land")
                     || !(has_type(face, "Instant")
                         || keyword(face, "Flash")
                         || self.timing(p).sorcery_timing())
@@ -150,7 +157,7 @@ impl World {
                 continue;
             }
             routes.push(Route {
-                name: k.keyword.clone(),
+                route_kind: k.keyword.clone(),
                 costs,
                 mega: k.keyword == "MORPH" && params.get("megamorph").is_some_and(|v| v == true),
                 counters,
@@ -222,7 +229,7 @@ impl World {
                     rule: ValidatorRule::Payload,
                 }),
                 payload: ChoicePayload::ChooseModes {
-                    labels: routes.iter().map(|r| r.name.clone()).collect(),
+                    labels: routes.iter().map(|r| r.route_kind.clone()).collect(),
                     repeats_allowed: false,
                     mode_costs: routes
                         .iter()
