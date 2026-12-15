@@ -1,0 +1,142 @@
+{
+  "pzlVersion": 1,
+  "title": "A simultaneous wipe checks death triggers against the final destinations",
+  "requirements": [
+    "REQ-TEST-001"
+  ],
+  "cr": [
+    "603.10a",
+    "614.6",
+    "700.4"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.clear_board": "3f92833f28e78342e0f2ebcaa2ab646d7c67194fb0f5f1b1365de8ebb50db952",
+      "test.departure_observer": "34882b12a6de0115dfc81ba2fc4dfb9c14c847ab216964a388580b9055f45b0e",
+      "test.redirect_exile": "f7e4f7cd7c6ff22377a812fc1de9932800f596d0beb0c6316a8486c9a53ccc3f",
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 113,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20
+    },
+    {
+      "id": "p2",
+      "life": 20
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "source",
+      "card": "test.clear_board",
+      "owner": "p1"
+    },
+    {
+      "id": "watch",
+      "card": "test.departure_observer",
+      "owner": "p1"
+    },
+    {
+      "id": "victim",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p2"
+    },
+    {
+      "id": "redirect",
+      "card": "test.redirect_exile",
+      "owner": "p1"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "ACTIVATE",
+        "object": "source",
+        "ability_id": "a0"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "exile",
+      "contents": [
+        "watch"
+      ],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "exile",
+      "contents": [
+        "victim"
+      ],
+      "owner": "p2"
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "graveyard",
+      "contents": [],
+      "owner": "p2"
+    },
+    {
+      "kind": "life",
+      "player": "p1",
+      "equals": 20
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    },
+    {
+      "kind": "absent",
+      "what": "event",
+      "event": {
+        "type": "LIFE_CHANGE"
+      }
+    }
+  ]
+}

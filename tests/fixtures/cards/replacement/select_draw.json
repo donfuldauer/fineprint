@@ -1,0 +1,67 @@
+{
+  "cardDefId": "test.select_draw",
+  "colorIdentity": 0,
+  "digitalOnly": false,
+  "dslVersion": "1.0",
+  "faces": [
+    {
+      "name": "test.select_draw",
+      "cardTypes": [
+        "Artifact"
+      ],
+      "subtypes": [],
+      "supertypes": [],
+      "faceKind": "MAIN",
+      "manaCost": "{2}",
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "textSpan": [
+            0,
+            0
+          ],
+          "kind": "REPLACEMENT",
+          "functionsIn": [
+            "BATTLEFIELD"
+          ],
+          "replaceWith": [
+            {
+              "op": "MODIFY_EVENT",
+              "set": {
+                "drawSelection": "LAND_OR_NONLAND"
+              }
+            }
+          ],
+          "match": {
+            "event": "DRAWN",
+            "affected": {
+              "players": "ALL_PLAYERS"
+            },
+            "filters": {
+              "player": "CONTROLLER"
+            }
+          },
+          "optional": true
+        }
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        }
+      ]
+    }
+  ],
+  "layout": "NORMAL",
+  "legalities": {
+    "testformat": "LEGAL"
+  },
+  "source": {
+    "oracleTextHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "origin": "PARSER",
+    "rulesBaseline": "test-baseline"
+  },
+  "supportStatus": "AUTO_PARSED",
+  "definitionHash": "977c771401d23442442517e42ef61e0312fbb009b4a2663f2cf5e818170a1b01"
+}

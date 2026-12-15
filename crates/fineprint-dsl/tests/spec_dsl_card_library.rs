@@ -17,7 +17,7 @@ use fineprint_dsl::lint::{
 };
 use fineprint_dsl::text::TextToken;
 
-const FAMILIES: [&str; 12] = [
+const FAMILIES: [&str; 13] = [
     "creatures",
     "lands",
     "keywords",
@@ -26,6 +26,7 @@ const FAMILIES: [&str; 12] = [
     "equipment",
     "layers",
     "demo",
+    "replacement",
     "layouts",
     "casting",
     "combat",
@@ -40,7 +41,7 @@ const G: u8 = 16;
 
 /// Hand-written expectations: (cardDefId, mana value, face colors, color identity), first face (the modal back is checked separately).
 /// Lands have no cost and no color; a colored mana land's identity is its produced color.
-const EXPECTED: [(&str, u32, u8, u8); 84] = [
+const EXPECTED: [(&str, u32, u8, u8); 95] = [
     ("test.sba_aura", 2, 0, 0),
     ("test.sba_battle_v", 2, 0, 0),
     ("test.sba_battle_w", 2, 0, 0),
@@ -74,6 +75,17 @@ const EXPECTED: [(&str, u32, u8, u8); 84] = [
     ("test.prepared_unit", 2, 0, 0),
     ("test.vessel", 2, 0, 0),
     ("test.split_hall", 0, 0, 0),
+    ("test.choose_entry", 2, 0, 0),
+    ("test.clear_board", 2, 0, 0),
+    ("test.copy_entry", 2, 0, 0),
+    ("test.departure_observer", 2, 0, 0),
+    ("test.multiply_counters", 2, 0, 0),
+    ("test.redirect_exile", 2, 0, 0),
+    ("test.take_entry", 2, 0, 0),
+    ("test.extra_draws", 2, 0, 0),
+    ("test.select_draw", 2, 0, 0),
+    ("test.recover_draw", 2, 0, 0),
+    ("test.return_leader", 2, 0, 0),
     ("test.basic_island", 0, 0, 0),
     ("test.basic_mountain", 0, 0, 0),
     ("test.basic_plains", 0, 0, 0),
