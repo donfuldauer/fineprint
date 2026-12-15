@@ -63,6 +63,50 @@ impl SpellTrial {
                 .turns
                 .insert(player, world.game.turn().turn_number());
         }
+        if format.commander.as_ref().is_some_and(|rules| rules.enabled) {
+            let mut signatures = Vec::new();
+            for id in world.zones.contents(ZoneId::Command).into_iter().chain(
+                world.permanents.ids().into_iter().filter(|id| {
+                    world.permanents.get(*id).is_some_and(|p| {
+                        p.designation("commander") == Some(&crate::state::DesignationValue::Flag)
+                    })
+                }),
+            ) {
+                let Some(o) = world.zones.object(id) else {
+                    continue;
+                };
+                if crate::format::community::active(format)
+                    && world
+                        .defs
+                        .get(&o.card)
+                        .and_then(|def| def.faces.first())
+                        .is_some_and(|face| {
+                            face.card_types
+                                .iter()
+                                .any(|t| matches!(t.as_str(), "Instant" | "Sorcery"))
+                        })
+                {
+                    signatures.push((o.card, o.owner));
+                } else {
+                    world.play.command.leaders.insert(o.card, o.owner);
+                }
+            }
+            for (card, owner) in signatures {
+                let leader = world
+                    .play
+                    .command
+                    .leaders
+                    .iter()
+                    .find(|(_, p)| **p == owner)
+                    .and_then(|(id, _)| world.defs.get(id))
+                    .ok_or_else(|| failure("signature requires a leader".into()))?;
+                world
+                    .play
+                    .command
+                    .signatures
+                    .insert(card, leader.card_def_id.clone());
+            }
+        }
         let result = (|| {
             if !world.zones.is_empty(ZoneId::Stack) {
                 return Err(unsupported("LIVE requires pre-cast inputs in hand"));
