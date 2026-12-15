@@ -35,6 +35,7 @@ pub(super) fn supported(i: &Instruction) -> bool {
         i,
         Draw { .. }
             | Attach { .. }
+            | Goad { .. }
             | CreateToken { .. }
             | Mill { .. }
             | Discard { .. }
@@ -162,6 +163,23 @@ impl World {
                 self.play.hooks.token_id = None;
                 result?;
             }
+            Goad { objects } => {
+                // CR 701.15: each goader is independent and repetition is redundant.
+                for id in interp::select_objects(self, ctx, objects)
+                    .map_err(|e| failure(e.to_string()))?
+                    .items
+                {
+                    if self.permanents.get(id).is_some() {
+                        self.permanents
+                            .set_designation(
+                                id,
+                                &format!("goadedBy:{}", ctx.controller.get()),
+                                crate::state::DesignationValue::Flag,
+                            )
+                            .map_err(|e| failure(format!("goad: {e:?}")))?;
+                    }
+                }
+            }
             Attach { objects, to } => {
                 let select = |sel| {
                     interp::select_objects(self, ctx, sel)
@@ -280,6 +298,13 @@ impl World {
         effects::expiry_hook(self, ctx, d).map_err(|e| ChoiceError::Procedure(format!("{e:?}")))
     }
     pub(super) fn fire_hooks(&mut self, event: TurnEvent) -> Result<(), Interrupt> {
+        if let TurnEvent::TurnBegins { player, .. } = &event {
+            for id in self.permanents.ids() {
+                let _ = self
+                    .permanents
+                    .clear_designation(id, &format!("goadedBy:{}", player.get()));
+            }
+        }
         let expired = |h: &ExpiryHook| effects::hook_expires(h, &event);
         self.play.hooks.grants.retain(|(_, h)| !expired(h));
         self.play.hooks.shields.retain(|(id, h)| {

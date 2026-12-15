@@ -713,9 +713,6 @@ fn expand_landwalk(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// Redundant (CR 702.22m): an equal instance adds nothing; a different quality is a different
 /// kind.
 ///
-/// GAP: CR 508.1e band declaration (and CR 702.22c, 702.22d, 702.22e, 702.22f) is not modelled:
-/// no seam declares bands. GAP: CR 702.22h (and 702.22i), each band member becoming blocked with
-/// the blocked member, is not modelled.
 const BANDING: KeywordMacro = KeywordMacro {
     id: "BANDING",
     name: "Banding",
@@ -732,8 +729,6 @@ const BANDING: KeywordMacro = KeywordMacro {
 
 /// CR 702.22a, 702.22b, 702.22j, 702.22k.
 fn expand_banding(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
-    // GAP: CR 508.1e band declaration and CR 702.22h band-mates becoming blocked are not
-    // modelled (decision D-B); the host derives the choosers of CR 702.22j-k from this node.
     let mut params = vec![(OBJECTS, json(a, OBJECTS, &self_ref())?)];
     match a.selector(BANDS_WITH_OTHER)? {
         None => params.push((ASSIGNMENT, Value::String("BANDING".to_owned()))),

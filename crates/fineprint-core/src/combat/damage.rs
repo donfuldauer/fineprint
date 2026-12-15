@@ -342,7 +342,7 @@ fn attack_view(host: &dyn DamageHost, attacker: ObjectId, f: &CombatantFacts) ->
     let over = f.trample == Trample::OverPlaneswalkers;
     // CR 509.1h: blocked stays true when the blockers are gone; a reported blocker also blocks.
     let blocked = host.is_blocked(attacker) || !blockers.is_empty();
-    if !blocked {
+    if !blocked && !(over && matches!(attacked, Attacked::Planeswalker { .. })) {
         // CR 510.1b, 506.4c; CR 702.19e: the planeswalker variant reaches the defending player.
         let recipients = match attacked {
             Attacked::Player(p) => vec![DamageTarget::Player(p)],
@@ -765,6 +765,11 @@ fn groups(host: &dyn DamageHost, parts: &BTreeSet<ObjectId>) -> Vec<Vec<(ObjectI
         .intersection(parts)
         .map(|&a| (a, Role::Attacker))
         .collect();
+    // CR 702.19b: a forced assignment to a shared blocker counts even when its
+    // source sorts after the trampler. Settle fixed assignments before divisions.
+    first.sort_by_key(|&(id, role)| {
+        matches!(plan(host, id, role, &Assignment::new()), Plan::Ask { .. })
+    });
     let mut out = Vec::new();
     for (i, p) in order.into_iter().enumerate() {
         let mine: Vec<(ObjectId, Role)> = by_controller
@@ -1647,6 +1652,11 @@ mod unit_tests {
             loyalty: 3,
             controller: p(2),
         };
+        let clear = H::new().att_at(1, tpw(cr(1, 6, 6)), at);
+        assert_eq!(
+            division(&pending(&clear, &[])),
+            (6, mins(&[(ob(50), 3), (pl(2), 0)]))
+        );
         let h = H::new()
             .att_at(1, tpw(cr(1, 6, 6)), at)
             .blk(11, cr(2, 0, 2), &[1]);
