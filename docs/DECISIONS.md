@@ -16934,3 +16934,32 @@ injections resolve their affected set when installed. Rule and player effects
 use the post-layer registry. Unsupported replacement operations are rejected
 before commit. Sandbox components retain physical card ids in top-to-bottom
 order and the normal layout adapters derive melded and merged characteristics.
+
+## #210 FP-156 — Copy status survives moves
+
+**Decision.** Supersedes the copy portion of #41 FP-040, The SbaEnvironment seam.
+Use the stable stand-in CardId for spell and card copies (CR 704.5e), with
+two ObjectIds for the prepared exemption (CR 723.3c). EventContext constructors
+allocate the stand-in object and record status together. The permanent-resolution
+host converts a spell copy into a token (CR 707.10f). On cease the status is
+retired. Legacy environment answers remain a fallback for unmarked fixtures.
+
+**Rationale.** A new residency changes ObjectId and does not change the stand-in.
+A prepared copy, however, only stays exempt in the original exile residency
+while its source remains prepared on the battlefield.
+
+**Alternatives.** Rekeying on each event misses moves outside the SBA pass.
+Changing the encoding of all states would invalidate unrelated replay hashes.
+
+## #239 FP-166 — Report the actual attachment ending
+
+**Decision.** Supersedes the residual case in #42 round 3 and #180. The SBA
+plan includes the original host. After capturing departure LKI, collect the
+links still present on ceasing objects in attachment order and execute one
+UnattachFrom per link before removing either endpoint.
+
+**Rationale.** Replacements may already have removed a link or installed a
+different one. A shared link between two ceasing objects still ends once.
+
+**Alternatives.** Plain unattachment clears unrelated replacement links.
+Recording an occurrence manually would bypass the event log.

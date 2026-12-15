@@ -69,20 +69,13 @@ pub struct SbaFinding {
 /// Every method must be a pure function of the caller's state (REQ-CORE-001). The heartbeat
 /// and layer-integration units replace these seams with engine state.
 ///
-/// **One zone residency.** The copy, exemption and deathtouch answers are keyed by
-/// [`ObjectId`], and an object that changes zones becomes a new object with a new id
-/// (CR 400.7), so each answer lasts ONE zone residency. Within one
-/// [`perform_all`](super::perform_all) pass the engine follows the moves its own batch makes.
-/// Otherwise a caller whose state changes zones outside `perform_all`, or whose object survives
-/// a move made during a pass (for example a card copy moved onto the battlefield by a
-/// replacement effect), must re-key its environment to the new id before the next check. After
-/// a pass, [`SbaOutcome::ceased`] lists the ids that no longer exist and
-/// [`SbaOutcome::executed`] (each `Outcome::ZoneChange` with its `old` and `new` ids) tells it
-/// what to re-key. A copy of a permanent spell that resolves becomes a permanent, not a copy of
-/// a spell: the caller must stop answering `true` from
-/// [`SbaEnvironment::is_spell_copy`] for it.
+/// **One zone residency.** Deathtouch answers and legacy copy overrides refer to
+/// one ObjectId (CR 400.7). New hosts use the persistent copy markers on
+/// [`crate::events::ObjectMarkers`], keyed by CardId. Those marks are authoritative
+/// and survive moves outside the SBA pass. CR 723.3c exemption is limited to the
+/// original exile object while its prepared permanent keeps the designation.
 ///
-/// An environment that does not track deathtouch still states the pair:
+////// An environment that does not track deathtouch still states the pair:
 ///
 /// ```
 /// use std::collections::BTreeSet;
