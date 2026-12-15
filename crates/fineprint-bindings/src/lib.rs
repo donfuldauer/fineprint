@@ -45,6 +45,43 @@ fn player(v: &Value) -> Result<PlayerId, String> {
         .map(PlayerId::new)
         .ok_or_else(|| "invalid player id".to_owned())
 }
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+struct ForkArgs {
+    determinize_for: Option<Value>,
+    fork_salt: Option<u64>,
+    unknown_card_prior: Prior,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Prior {
+    lists: BTreeMap<String, BTreeMap<String, u32>>,
+}
+
+fn fork_options(args: Option<&Value>) -> Result<fineprint_core::api::ForkOptions, String> {
+    let opts: ForkArgs = match args {
+        None | Some(Value::Null) => ForkArgs::default(),
+        Some(v) => decode(v.clone())?,
+    };
+    let mut lists = BTreeMap::new();
+    for (key, list) in opts.unknown_card_prior.lists {
+        let id = key
+            .strip_prefix("PLAYER_")
+            .unwrap_or(&key)
+            .parse()
+            .map_err(err)?;
+        if lists.insert(PlayerId::new(id), list).is_some() {
+            return Err("duplicate prior owner".into());
+        }
+    }
+    Ok(fineprint_core::api::ForkOptions {
+        determinize_for: opts.determinize_for.as_ref().map(player).transpose()?,
+        fork_salt: opts.fork_salt,
+        unknown_card_prior: fineprint_core::api::UnknownCardPrior { lists },
+    })
+}
+
 fn viewer(v: &Value) -> Result<Viewer, String> {
     if v == "SPECTATOR" {
         Ok(Viewer::Spectator)
@@ -317,13 +354,10 @@ impl Engine {
                     .map(|s| json!(s.0))
                     .map_err(err)
             }
-            ("forkMatch", [s] | [s, Value::Null]) => {
-                let bytes = e.serialize_state(session(s)?).map_err(err)?;
-                self.bytes("deserializeState", &bytes)
-            }
-            ("forkMatch", [s, Value::Object(opts)]) if opts.is_empty() => {
-                self.call("forkMatch", json!([s]))
-            }
+            ("forkMatch", [s] | [s, _]) => e
+                .fork_match(session(s)?, fork_options(a.get(1))?)
+                .map(|id| json!(id.0))
+                .map_err(err),
             ("getDomainEvents", [s, p]) => e
                 .get_domain_events(session(s)?, viewer(p)?)
                 .map(|v| json!(v))
@@ -393,7 +427,7 @@ impl Engine {
                 .execute_sandbox_command(session(s)?, &decode(request.clone())?)
                 .map(step)
                 .map_err(err),
-            ("proposeShortcut" | "forkMatch", _) => Err(format!("{UNSUPPORTED}{method}")),
+            ("proposeShortcut", _) => Err(format!("{UNSUPPORTED}{method}")),
             _ => Err(format!("unknown method or invalid argument list: {method}")),
         }
     }

@@ -448,7 +448,11 @@ export class RulesEngine {
   }
   forkMatch(
     s: SessionId,
-    opts?: { determinizeFor?: PlayerId; forkSalt?: Integer },
+    opts?: {
+      determinizeFor?: PlayerId;
+      forkSalt?: Integer;
+      unknownCardPrior?: { lists: Record<string, Record<string, number>> };
+    },
   ): SessionId {
     return this.#call("forkMatch", s, opts ?? null);
   }

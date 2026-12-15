@@ -357,7 +357,7 @@ impl World {
             if !self.play.suppress_triggers {
                 self.observe(before, &events)?;
                 for (id, old, new) in crossings {
-                    self.crossed(id,old,new);
+                    self.crossed(id, old, new);
                 }
             }
             self.play.cursor = i + 1;

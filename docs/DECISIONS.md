@@ -16855,3 +16855,34 @@ starting definitions and responses.
 **Alternatives.** Keying faces by card identity would retain a previous face
 after a zone change. Looking up token names in the current registry would
 depend on definitions added or removed after the match began.
+
+## #347 FP-201 — Independent roots for determinized searches
+
+**Decision.** `IRulesEngine::fork_match` takes `ForkOptions`. The binding uses
+`{determinizeFor, forkSalt, unknownCardPrior: {lists: {PLAYER_2: {id: count}}}}`.
+Salt defaults to zero. The host supplies counts for closed opposing lists. Exact counts
+come from the physical non-token cards, including known cards outside the library. The
+facade sends live knowledge to the existing constrained sampler. A plain copy uses
+the session codec. Neither copy exports a replay of its parent.
+
+A search begins at a sampled world. The game-start cursor records outstanding players
+and mulligan counts. The turn scheduler and heartbeat retain the current segment and
+pass sequence. Resumption generates fresh choices from the sampled world. Decision
+boundaries include opening hands, priority, attack and block declarations, and cleanup
+discard. A suspension inside an unresolved nested instruction without a continuation
+fails closed. No source answers, seed, decks, sandbox history, rewind references or
+pending menus enter the search. The player projection is unchanged apart from transport
+metadata (`matchId` identifies the new session and `stateHash` covers the new PRNG).
+The state version continues at the source version.
+
+**Rationale.** The match wire reconstructs ordinary games from an initial deal. That
+deal would expose hidden identities and replay would not reproduce a resampled state.
+A search save carries an optional MessagePack `forkRoot` key for an immutable snapshot
+in the originating engine plus the child's answers and edits. The snapshot outlives
+the parent session. Restoring requires that root in the engine. Unknown roots are
+rejected. Hosts needing portable saves should persist their ordinary match and supply
+the same fork options again. Ordinary saves retain their existing format.
+
+**Alternatives.** Embedding the source replay would leak its hidden cards. Giving
+every host component an independently validated cross-process wire representation
+requires additional schema and integrity work beyond CR-025.

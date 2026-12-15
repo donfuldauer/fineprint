@@ -62,12 +62,13 @@ mod test_support;
 #[cfg(test)]
 mod wire_tests;
 
+pub use crate::fork::UnknownCardPrior;
 pub use crate::view::{OmniscientGameState, RedactedGameStateView, ViewError, Viewer};
 pub(crate) use engine::inspect::contributions;
 pub use engine::inspect::{
     EvaluatedObjectBreakdown, LayerContribution, LegalityExplanation, RuleModifier,
 };
-pub use engine::{IRulesEngine, MAX_LIBRARY_CARDS, RulesEngine, SUPPORTED_SEATS};
+pub use engine::{ForkOptions, IRulesEngine, MAX_LIBRARY_CARDS, RulesEngine, SUPPORTED_SEATS};
 pub use fineprint_base::ids::PlayerId;
 pub use host::UNSUPPORTED;
 pub use types::{

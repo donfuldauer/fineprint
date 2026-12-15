@@ -298,6 +298,19 @@ pub(crate) struct StartCursor {
     pregame: usize,
 }
 
+impl fineprint_base::encode::CanonicalEncode for StartCursor {
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        self.starting.encode_canonical(out);
+        self.order.encode_canonical(out);
+        self.taken.encode_canonical(out);
+        self.deciding.encode_canonical(out);
+        self.redrawing.encode_canonical(out);
+        u64::try_from(self.pregame)
+            .unwrap_or(u64::MAX)
+            .encode_canonical(out);
+    }
+}
+
 pub(crate) fn run_from_cursor<H: GameStartHost + ?Sized>(
     host: &mut H,
     options: &StartOptions,

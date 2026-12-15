@@ -343,3 +343,26 @@ fn req_net_004_binding_forwards_projected_events() {
         engine.call("getDomainEvents", json!([id, seat])).unwrap()
     );
 }
+
+#[test]
+fn req_api_004_host_portable_fork() {
+    let (mut e, mut cfg, cards) = vector();
+    cfg["format"]["deckListsOpen"] = json!(false);
+    let s = e.call("createMatch", json!([cfg, 10])).unwrap();
+    let id = cards[0]["cardDefId"].as_str().unwrap();
+    let opts = json!({"determinizeFor":"PLAYER_1","forkSalt":u64::MAX,"unknownCardPrior":{"lists":{"PLAYER_2":{(id):8}}}});
+    let f = e.call("forkMatch", json!([s, opts])).unwrap();
+    assert_ne!(f, s);
+    assert!(
+        e.call("forkMatch", json!([s,{"determinizeFor":1}]))
+            .is_err()
+    );
+    assert!(e.call("forkMatch", json!([s,{"determinizeFo":1}])).is_err());
+    assert!(
+        e.call(
+            "forkMatch",
+            json!([s,{"unknownCardPrior":{"lists":{"1":{},"PLAYER_1":{}}}}])
+        )
+        .is_err()
+    );
+}
