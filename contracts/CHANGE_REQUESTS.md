@@ -1287,3 +1287,19 @@ that permanent during payment.
 
 Consumers affected: casting announcement and live API host. Other
 CastState implementations inherit the default. No wire schema change.
+
+## CR-065 — Shared turns with asymmetric teams (#136)
+Requested by: #136   Kind: additive   Status: open
+
+Change: in the archenemy preset mark the first player with a reserved
+archenemy flag and the other seats with an archenemyTeam flag. Each
+active team takes one turn, with its first remaining seat representing
+the active player in the turn clock and collective combat declarations.
+Each seat keeps its individual life, counters and hand.
+
+Why: REQ-TURN-002 and REQ-OBJ-002 require separate schemes and
+shared turns without sharing a life total.
+
+Consumers affected: format selection, game initialization, scenario host,
+turn ordering, opponent predicates and combat. Existing designation
+serialization already covers these flags and other formats are unchanged.
