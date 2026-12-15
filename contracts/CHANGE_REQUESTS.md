@@ -1072,6 +1072,70 @@ and rechecks legality on resolution under CR 608.2b.
 
 Existing implementors remain source compatible. No choice schema changes.
 
+## CR-052 — RuleModification: host rule parameters and live queries
+Requested by: #121 FP-119 and #334   Kind: additive   Status: open
+
+Change: define the interpretation
+of the existing RuleModification params map at the SRS §14.4.3 owners.
+Use the existing players selector and uppercase action convention.
+Unknown parameter sets confer no new behavior. No new discriminants.
+
+* SKIP with step DRAW omits the entire step before its beginning (CR 614.10).
+  The turn host can answer this query immediately before the step.
+* MANA_RULE with action KEEP_MANA preserves unspent mana at step and phase
+  boundaries (CR 106.4).
+* LIFE_RULE with action CANT_GAIN_LIFE or CANT_LOSE_LIFE forbids that
+  change. DRAW_RULE with action CANT_DRAW or a nonnegative integer
+  maxPerTurn limits individual draws (CR 101.2, 119.8, 121.2b).
+* ZONE_RULE with zone GRAVEYARD and action LOSE_ABILITIES suppresses the
+  affected players' graveyard card abilities there (CR 113.6).
+* WIN_LOSE_RULE with action CANT_LOSE prevents state-based game loss.
+  Pass immunity to the SBA registry through its environment. CANT_WIN
+  cannot prevent victory as last player remaining (CR 104.2a).
+* PAYMENT_METHOD uses existing method labels or keyword ids. Optional
+  spells selector restricts the grant. STATION_SUBSTITUTE names a
+  characteristic POWER or TOUGHNESS, with optional creatures selector
+  for the tapped creature (CR 702.184c).
+
+The rule's lifetime and player scope continue to come from pass B.
+These parameters do not change keyword-specific payloads.
+
+CR-052 adapter signatures (additive defaults). TurnHost::skip_draw_step
+(&self, active: PlayerId) -> Result<bool, Interrupt> defaults to Ok(false).
+SbaEnvironment::cannot_lose(&self, player: PlayerId) -> bool defaults to
+false, backed by the per-pass set `StoredSbaEnvironment.cannot_lose: BTreeSet<PlayerId>`. To keep damage
+and derived life changes distinct, CharacteristicsProvider::prohibits_life_change
+(&self, player: PlayerId, delta: i64) -> bool defaults to false. Query the
+same pre-batch view when life loss is a consequence of damage.
+
+Why: REQ-DSL-008, REQ-DSL-009, REQ-DSL-013, REQ-TURN-003 and REQ-EVENT-001
+require the designated procedures to consult the live rule set. Indexing
+a rule alone leaves those procedures unable to apply it.
+
+Consumers affected: fineprint-core layers, API host, turn sequencer,
+SBA registry, events, memory, casting, activation, payment and resolution,
+Rust callers constructing StoredSbaEnvironment, DSL authors, and the
+xtask query guard. Existing wire fields and bindings remain unchanged.
+
+## CR-051 — ModeAST optional additional cost (#334, #219)
+Requested by: #334   Kind: additive   Status: open
+
+Change: add `ModeAST.cost: Option<Vec<CostAST>>` encoded as the optional
+`cost` member of a mode. When present it is a nonempty array in the
+existing cost grammar. Absence omits the member and preserves the existing
+encoding. A selected mode adds its cost once per selection. The labels in
+`CHOOSE_MODES.mode_costs` follow original mode order, including an empty
+string for a mode without a cost when another has one.
+
+Why: REQ-DSL-005, REQ-DSL-007, REQ-CAST-001 and the SRS CHOOSE_MODES
+contract require distinct costs on modes. SPREE and TIERED signal these
+costs through modeCosts but the existing mode definition cannot carry them.
+
+Consumers affected: DSL parser and serializer, Rust struct literals (set
+`cost: None` for old fixtures), announcement and payment, support checks,
+and clients displaying mode labels. Older strict readers reject the new
+member. Existing choice and replay envelopes stay unchanged.
+
 ## CR-054 — Interactive cost selection during payment and activation (#334)
 Requested by: #334   Kind: additive   Status: open
 
