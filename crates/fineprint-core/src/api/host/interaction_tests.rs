@@ -1451,3 +1451,148 @@ fn req_api_002_optional_hybrid_payment() {
         assert_eq!(state.mana_pool(P1).is_empty(), pay);
     }
 }
+
+/// REQ-API-002, REQ-TURN-001. CR 601.3, 116.2f, 702.48a, 702.62c.
+/// A timing grant works without paying offering. An explicit prohibition
+/// wins for both the original spell and the suspend special action.
+#[test]
+fn req_api_002_scoped_timing_and_suspend() {
+    use crate::actions::{Legality, explain};
+    use fineprint_dsl::mana::ManaCostDSL;
+    let (mut w, source) = world(2, 2);
+    own_turn(&mut w);
+    w.game.set_active_player(Some(P2)).unwrap();
+    let hand = w.zones.contents(ZoneId::Hand(P1));
+    let object = hand[0];
+    for &id in &hand {
+        let f = face_mut(&mut w, id);
+        f.card_types = vec!["Sorcery".into()];
+        f.mana_cost = Some(ManaCostDSL::parse("{0}").unwrap());
+        f.abilities = vec![
+            serde_json::from_value(json!({
+                "kind":"KEYWORD","abilityId":"delay","keyword":"SUSPEND",
+                "params":{"n":2,"cost":{"cost":"PAY_MANA","mana":"{0}"}}
+            }))
+            .unwrap(),
+            serde_json::from_value(json!({
+                "kind":"KEYWORD","abilityId":"sac","keyword":"OFFERING",
+                "params":{"quality":{"pred":"IS_CREATURE"}}
+            }))
+            .unwrap(),
+        ];
+    }
+    face_mut(&mut w, source).card_types = vec!["Artifact".into()];
+    let cast = |object| ChoiceResponse::InitiateCast {
+        object,
+        face_index: 0,
+        cast_mode: "NORMAL".into(),
+    };
+    let suspend = |object| ChoiceResponse::SpecialAction {
+        object,
+        kind: "SUSPEND".into(),
+    };
+    assert!(!w.priority_actions(P1).contains(&cast(object)));
+    for kind in ["TIMING_PERMISSION", "PROHIBITION"] {
+        face_mut(&mut w, source).abilities.push(
+            serde_json::from_value(json!({
+                "kind":"STATIC","abilityId":kind,"effects":[{
+                    "type":"RULE","kind":kind,"action":"CAST","object":object.get(),"zone":"HAND"
+                }]
+            }))
+            .unwrap(),
+        );
+        w.play.rules = w.live_rules().unwrap();
+        let offered = w.priority_actions(P1);
+        let allow = kind == "TIMING_PERMISSION";
+        for response in [cast(object), suspend(object)] {
+            assert_eq!(offered.contains(&response), allow);
+            assert_eq!(
+                matches!(explain(&w, P1, &response), Legality::Legal { .. }),
+                allow
+            );
+        }
+        assert!(!offered.contains(&cast(hand[1])));
+        assert!(!offered.contains(&suspend(hand[1])));
+        if allow {
+            let mut probe = w.clone();
+            probe
+                .take_action(P1, &cast(object), &mut ChoiceContext::auto_default())
+                .unwrap();
+            assert!(!probe.stack_is_empty());
+            assert!(probe.permanents.get(source).is_some());
+        }
+    }
+}
+
+/// REQ-API-001, REQ-API-002. CR 305.1, 117.1a, 601.3.
+/// Static zone grants create real land and spell candidates. A spell on
+/// the stack removes the main-phase land play until resolution.
+#[test]
+fn req_api_002_scoped_zone_grants() {
+    use fineprint_dsl::mana::ManaCostDSL;
+    let (mut w, source) = world(2, 2);
+    own_turn(&mut w);
+    let hand = w.zones.contents(ZoneId::Hand(P1));
+    let land = w
+        .move_card(hand[0], ZoneKind::Graveyard, None, ZoneChangeCause::Other)
+        .unwrap();
+    let spell = w
+        .move_card(hand[1], ZoneKind::Exile, None, ZoneChangeCause::Other)
+        .unwrap();
+    face_mut(&mut w, land).card_types = vec!["Land".into()];
+    let f = face_mut(&mut w, spell);
+    f.card_types = vec!["Instant".into()];
+    f.mana_cost = Some(ManaCostDSL::parse("{0}").unwrap());
+    let play = ChoiceResponse::PlayLand {
+        object: land,
+        face_index: 0,
+    };
+    let cast = ChoiceResponse::InitiateCast {
+        object: spell,
+        face_index: 0,
+        cast_mode: "NORMAL".into(),
+    };
+    assert!(!w.priority_actions(P1).contains(&play));
+    assert!(!w.priority_actions(P1).contains(&cast));
+    face_mut(&mut w, source).abilities.push(
+        serde_json::from_value(json!({
+            "kind":"STATIC","abilityId":"grant","effects":[
+                {"type":"RULE","kind":"PLAY_PERMISSION","action":"PLAY_LAND","zone":"GRAVEYARD"},
+                {"type":"RULE","kind":"CAST_PERMISSION","action":"CAST","zone":"EXILE"}
+            ]
+        }))
+        .unwrap(),
+    );
+    w.play.rules = w.live_rules().unwrap();
+    // CR 702.170d. A timing override affects the independent cast,
+    // but the plot permission still needs an empty stack on our main phase.
+    w.play.exiled.insert(spell, (P1, 0, "PLOT".into()));
+    let plotted = ChoiceResponse::InitiateCast {
+        object: spell,
+        face_index: 0,
+        cast_mode: "PLOT".into(),
+    };
+    face_mut(&mut w, source).abilities.push(
+        serde_json::from_value(json!({
+            "kind":"STATIC","abilityId":"flash","effects":[
+                {"type":"RULE","kind":"TIMING_PERMISSION","action":"CAST","zone":"EXILE"}
+            ]
+        }))
+        .unwrap(),
+    );
+    w.play.rules = w.live_rules().unwrap();
+    assert!(w.priority_actions(P1).contains(&plotted));
+    w.game.set_active_player(Some(P2)).unwrap();
+    assert!(!w.priority_actions(P1).contains(&plotted));
+    assert!(w.priority_actions(P1).contains(&cast));
+    w.game.set_active_player(Some(P1)).unwrap();
+    let mut c = ChoiceContext::auto_default();
+    assert!(w.priority_actions(P1).contains(&play));
+    assert!(w.priority_actions(P1).contains(&cast));
+    w.take_action(P1, &cast, &mut c).unwrap();
+    assert!(!w.priority_actions(P1).contains(&play));
+    w.resolve_top(&mut c).unwrap();
+    assert!(w.priority_actions(P1).contains(&play));
+    w.take_action(P1, &play, &mut c).unwrap();
+    assert_eq!(w.lands_played_this_turn(P1), 1);
+}

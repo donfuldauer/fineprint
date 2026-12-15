@@ -144,7 +144,8 @@ impl World {
                     || has_type(face, "Land")
                     || !(has_type(face, "Instant")
                         || keyword(face, "Flash")
-                        || self.timing(p).sorcery_timing())
+                        || self.timing(p).sorcery_timing()
+                        || self.timing_permission(p, id))
                 {
                     continue;
                 }

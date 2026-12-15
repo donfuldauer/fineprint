@@ -20,7 +20,7 @@ use crate::resolve::StackEntry;
 use crate::triggers::PendingTrigger;
 use crate::txn::Transactions;
 use fineprint_dsl::ability::{
-    AbilityAST, ActivatedAbilityAST, CostAST, TargetSlotAST, TriggeredAbilityAST,
+    AbilityAST, ActivatedAbilityAST, CostAST, RuleKind, TargetSlotAST, TriggeredAbilityAST,
 };
 use fineprint_dsl::card::CardFaceDSL;
 use fineprint_dsl::expr::Zone;
@@ -609,7 +609,43 @@ impl World {
         Some(source)
     }
 
-    // One checkpoint covers announcement, locking the cost, the mana window and payment.
+    // CR 601.3b-d. An independent timing permission suffices even for
+    // a card with an optional additional cost that would also grant flash.
+    pub(super) fn timing_permission(&self, p: PlayerId, object: ObjectId) -> bool {
+        self.zones.object(object).is_some_and(|record| {
+            crate::actions::scoped_permission(
+                &self.play.rules,
+                p,
+                RuleKind::TimingPermission,
+                crate::actions::ACTION_CAST,
+                super::environment::zone(record.zone.kind()),
+                object,
+            )
+            .is_some()
+        })
+    }
+
+    // CR 305.1, 601.3. Materialize candidates in public zones only when
+    // there is a matching grant. A face-down exile card stays private.
+    fn granted_cards(&self, p: PlayerId, kind: RuleKind, action: &str) -> Vec<(ObjectId, Zone)> {
+        let rules = &self.play.rules;
+        if !rules.applying(kind, p).any(|e| e.action() == Some(action)) {
+            return vec![];
+        }
+        [ZoneId::Graveyard(p), ZoneId::Exile]
+            .into_iter()
+            .flat_map(|zone| self.zones.contents(zone))
+            .filter_map(|id| {
+                let record = self.zones.object(id)?;
+                if record.owner != p || record.face_down {
+                    return None;
+                }
+                let zone = super::environment::zone(record.zone.kind());
+                crate::actions::scoped_permission(rules, p, kind, action, zone, id)
+                    .map(|_| (id, zone))
+            })
+            .collect()
+    }
 
     // CR 734.1. Searching creates a private casting window, with the normal
     // proposal and nested payment transactions. Passing resumes selection.
@@ -620,20 +656,24 @@ impl World {
     ) -> Result<(), Interrupt> {
         use crate::choice::*;
         for _ in 0..256 {
+            self.play.rules = self.live_rules()?;
             let actions: Vec<_> = self
                 .library(p)
                 .into_iter()
                 .filter(|&id| {
-                    self.cost_rules(id, 0).iter().any(|r| {
-                        r.kind == fineprint_dsl::ability::RuleKind::CastPermission
-                            && r.params.get("duringSearch").is_some_and(|v| v == true)
-                            && r.params
-                                .get("from")
-                                .and_then(|v| v.as_array())
-                                .is_some_and(|a| a.iter().any(|z| z == "LIBRARY"))
-                    }) && self
-                        .face(id)
-                        .is_some_and(|f| !has_type(f, "Land") && self.spell_supported(p, id, f))
+                    crate::actions::cast_prohibition(&self.play.rules, p, Zone::Library, id)
+                        .is_none()
+                        && self.cost_rules(id, 0).iter().any(|r| {
+                            r.kind == fineprint_dsl::ability::RuleKind::CastPermission
+                                && r.params.get("duringSearch").is_some_and(|v| v == true)
+                                && r.params
+                                    .get("from")
+                                    .and_then(|v| v.as_array())
+                                    .is_some_and(|a| a.iter().any(|z| z == "LIBRARY"))
+                        })
+                        && self
+                            .face(id)
+                            .is_some_and(|f| !has_type(f, "Land") && self.spell_supported(p, id, f))
                 })
                 .map(|object| ChoiceResponse::InitiateCast {
                     object,
@@ -735,6 +775,15 @@ impl World {
         req: &CastRequest,
         ctx: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
+        self.cast_with_timing(req, ctx, false)
+    }
+
+    pub(super) fn cast_with_timing(
+        &mut self,
+        req: &CastRequest,
+        ctx: &mut ChoiceContext<'_>,
+        during_resolution: bool,
+    ) -> Result<(), Interrupt> {
         let prepared = self.prepared_cast_source(req.object, req.caster);
         let mut txn = Transactions::new(self.clone());
         let cp = txn.checkpoint();
@@ -760,12 +809,18 @@ impl World {
         {
             return Err(failure("invalid keyword cost choice".into()));
         }
-        if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="NORMAL")
-            && self.face(req.object).is_some_and(|face| {
+        // CR 702.48a, 608.2g. Require offering only if it supplied timing.
+        if !during_resolution
+            && let CastKind::Spell {
+                cast_mode,
+                face_index,
+            } = &req.kind
+            && cast_mode == "NORMAL"
+            && self.face_at(req.object, *face_index).is_some_and(|face| {
                 keyword(face, "OFFERING") && !has_type(face, "Instant") && !keyword(face, "Flash")
             })
             && !self.timing(req.caster).sorcery_timing()
-            && self.play.nested_cost.is_none()
+            && !self.timing_permission(req.caster, req.object)
             && !additional
                 .iter()
                 .any(|payment| payment.keyword == "OFFERING")
@@ -935,7 +990,15 @@ impl ActionHost for World {
                     })
             })
             .map(|object| (object, Zone::Graveyard, Some("MAYHEM".to_owned())));
-        for (object, zone, permission) in hand.chain(grants).chain(discarded) {
+        let static_grants = self
+            .granted_cards(
+                p,
+                RuleKind::PlayPermission,
+                crate::actions::ACTION_PLAY_LAND,
+            )
+            .into_iter()
+            .map(|(id, zone)| (id, zone, None));
+        for (object, zone, permission) in hand.chain(grants).chain(discarded).chain(static_grants) {
             for face_index in 0..=1 {
                 if self
                     .face_at(object, face_index)
@@ -1062,6 +1125,11 @@ impl ActionHost for World {
                 ));
             }
         }
+        origins.extend(
+            self.granted_cards(p, RuleKind::CastPermission, crate::actions::ACTION_CAST)
+                .into_iter()
+                .map(|(object, zone)| (object, zone, "NORMAL", None)),
+        );
         // Alternate costs are chosen by index during announcement. Repeated
         // instances share one cast action for each mode.
         let mut seen = std::collections::BTreeSet::new();

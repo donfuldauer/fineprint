@@ -325,7 +325,7 @@ impl World {
                 &options[modes[0] as usize].1
             }
         };
-        self.cast(selected, choices)
+        self.cast_with_timing(selected, choices, true)
     }
 
     // CR 707.10b. Abilities have a separate stack identity but no card

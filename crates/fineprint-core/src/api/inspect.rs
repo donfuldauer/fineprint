@@ -295,7 +295,17 @@ impl RulesEngine {
             redacted: false,
             invalid_choice: pending.validate(response).is_err(),
         };
-        if pending.choice_type == ChoiceType::PriorityAction {
+        if pending.choice_type == ChoiceType::PriorityAction
+            && pending.hidden
+            && !result.invalid_choice
+            && matches!(response, ChoiceResponse::InitiateCast {cast_mode,..} if cast_mode=="SEARCH")
+        {
+            // CR-035. Only the private search window grants this cast.
+            // Validate its own menu above and replay the procedure below.
+            result.permissions.push(Allowance::Own {
+                label: "SEARCH".into(),
+            });
+        } else if pending.choice_type == ChoiceType::PriorityAction {
             let view = self.get_player_view(session, Viewer::Player(player))?;
             let visible = Visible::new(&view);
             let identified = |id| visible.rules(&s.live.play.rules).any(|r| r.id == id);
@@ -520,6 +530,84 @@ mod tests {
             e.preview_auto_tap(s, p, &ManaComponent::default()),
             Err(ApiError::GameOver)
         );
+    }
+
+    /// REQ-API-002, REQ-CAST-001. CR 734.1, CR-035. The private
+    /// search offer is explainable and replayable for its chooser alone.
+    #[test]
+    fn req_api_002_explain_search_cast() {
+        let mut card = CardDefinitionDSL::from_json(include_bytes!(
+            "../../../../tests/fixtures/cards/casting/search_device.json"
+        ))
+        .unwrap();
+        let mut unit = CardDefinitionDSL::from_json(include_bytes!(
+            "../../../../tests/fixtures/cards/casting/search_unit.json"
+        ))
+        .unwrap();
+        let mut permission = unit.faces[0].abilities.remove(0);
+        if let fineprint_dsl::ability::AbilityAST::Static(a) = &mut permission {
+            a.base.ability_id = "search".into();
+        }
+        card.faces[0].abilities.push(permission);
+        card.faces[0].mana_cost = Some(ManaCostDSL::parse("{0}").unwrap());
+        let card = card.seal().unwrap();
+        let mut cfg = config(TimeoutPolicy::AutoPass);
+        cfg.starting_player = Some(P1);
+        cfg.decks = vec![deck_of(&card.card_def_id, 5); 2];
+        let mut e = RulesEngine::new();
+        let report = e.register_card_definitions(vec![card]);
+        assert!(report.rejected.is_empty(), "{report:?}");
+        let s = e.create_match(cfg, 12).unwrap();
+        let mut cast = false;
+        for _ in 0..60 {
+            let req = e.get_pending_choice(s).unwrap().unwrap();
+            let (_, mut action) = scripted(&e, s).unwrap();
+            if req.chooser == P1
+                && let ChoicePayload::PriorityAction { actions, .. } = &req.payload
+            {
+                for response in actions {
+                    match response {
+                        ChoiceResponse::InitiateCast { cast_mode, .. } if cast_mode == "SEARCH" => {
+                            action = answer(&req, response.clone());
+                            let snap = e.serialize_state(s).unwrap();
+                            let restored = e.deserialize_state(&snap).unwrap();
+                            for id in [s, restored] {
+                                let why = e.explain_legality(id, P1, &action).unwrap();
+                                assert!(why.legal);
+                                assert_eq!(
+                                    why.permissions,
+                                    [Allowance::Own {
+                                        label: "SEARCH".into()
+                                    }]
+                                );
+                                assert!(matches!(
+                                    e.explain_legality(id, P2, &action),
+                                    Err(ApiError::NotYourChoice)
+                                ));
+                                e.submit_action(id, P1, action.clone()).unwrap();
+                            }
+                            assert_eq!(
+                                e.serialize_state(s).unwrap(),
+                                e.serialize_state(restored).unwrap()
+                            );
+                            return;
+                        }
+                        ChoiceResponse::InitiateCast { .. } if !cast => {
+                            action = answer(&req, response.clone());
+                            cast = true;
+                            break;
+                        }
+                        ChoiceResponse::Activate { .. } => {
+                            action = answer(&req, response.clone());
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            e.submit_action(s, req.chooser, action).unwrap();
+        }
+        panic!("expected private search prompt");
     }
 
     /// REQ-API-002: check actual scenario order and operands for both timestamp orders.
