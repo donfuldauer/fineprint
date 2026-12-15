@@ -805,3 +805,18 @@ submitAction response schema.
 The loops protocol lacked a match entry point. Consumers include facade
 implementors, the replay recorder, replay codec and loaders, native and browser
 bindings, and clients matching all replay actions.
+
+## CR-034 — Exact scenario setup and live choices (REQ-TEST-001, REQ-EVENT-001)
+
+Requested by #113–117 and #281. Additive for hosts and existing scripts.
+Allow one leading script directive with answer type SETUP and no expect. A new
+default ScenarioHost::build_with_setup rejects unsupported initial directives and
+otherwise forwards to build. StateHost supports initial transient markers, SBA
+inputs and attachment event batches. Directives never answer a player choice.
+The LIVE format resumes the game at the authored turn segment. Response payloads
+use the API response fields, with scenario aliases in ID positions. Each removed
+attachment link adds an UNATTACHED event naming attachment and host.
+
+These inputs let the regression suite exercise real procedures with no scripted
+timeouts or post-setup state mutations. Existing formats retain single-heartbeat
+execution. Consumers are the scenario decoder, StateHost and xtask pzl.
