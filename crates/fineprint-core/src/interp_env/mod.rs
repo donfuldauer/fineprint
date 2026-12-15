@@ -195,7 +195,10 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
         let player = self.game.player(p)?;
         Some(match stat {
             PlayerStat::Life => player.life(),
-            PlayerStat::Speed => player.counter("speed"),
+            PlayerStat::Speed => match player.designation("speed") {
+                Some(crate::state::DesignationValue::Int(n)) => *n,
+                _ => player.counter("speed"),
+            },
             PlayerStat::Counters(k) => player.counter(k),
             PlayerStat::HandSize => i64::try_from(self.zones.len(ZoneId::Hand(p))).ok()?,
             PlayerStat::LibrarySize => i64::try_from(self.zones.len(ZoneId::Library(p))).ok()?,
@@ -220,7 +223,8 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
             .sum()
     }
     fn has_max_speed(&self, p: PlayerId) -> bool {
-        self.game.player(p).is_some_and(|s| s.counter("speed") >= 4)
+        self.player_stat(p, &PlayerStat::Speed)
+            .is_some_and(|n| n >= 4)
     }
     fn history(&self) -> &History {
         self.events.history()

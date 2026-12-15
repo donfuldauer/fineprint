@@ -788,6 +788,12 @@ impl World {
                 effect: a.effect.clone(),
             }
             .select(&s.modes);
+            if let Some(source) = t.source {
+                self.play.flip_snapshot.insert(
+                    id,
+                    self.play.flips.get(&source).copied().unwrap_or_default(),
+                );
+            }
             self.play.stack.push(StackEntry {
                 id,
                 controller: t.controller,

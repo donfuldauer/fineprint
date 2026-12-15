@@ -33,6 +33,7 @@ mod loop_state;
 pub(crate) use layouts::room_base;
 #[path = "../turn/control_host.rs"]
 mod control_host;
+mod designation;
 mod environment;
 mod instructions;
 mod payments;
@@ -627,6 +628,7 @@ impl HeartbeatHost for World {
         if self.game_over.is_some() {
             return Ok(idle_sba());
         }
+        self.refresh_dungeons();
         self.refresh_chapters();
         let snap = self.clone();
         let board = Board::of(&snap);
@@ -688,6 +690,20 @@ impl HeartbeatHost for World {
                 choices,
             )
         };
+        if out.is_ok() {
+            use crate::designations::{DesignationChange, DesignationHost};
+            for p in snap.game.turn_order().iter().copied() {
+                if let Some(progress) = snap.dungeon_progress(p)
+                    && self.dungeon_progress(p).is_none()
+                {
+                    self.set_player_designation(p, "ventureMarker", None);
+                    self.record(DesignationChange::DungeonCompleted {
+                        player: p,
+                        dungeon: progress.dungeon,
+                    });
+                }
+            }
+        }
         self.sba_env.illegal_aura_targets = old_aura;
         self.sba_env.illegal_equipment_targets = old_equip;
         if out.is_ok()
