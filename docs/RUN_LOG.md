@@ -1014,3 +1014,10 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | 10-keywords | #322, #329 | work-verifier | Codex | 1 | fail | Missing metadata in CR-073, returned for corrections | c556594 |
 | 10-keywords | #322, #329 | work-verifier | Codex | 2 | pass | Checked all twenty contract requests in #363 and confirmed docs-only scope | 6791838 |
 | 12-api | #327, #334 | task-executor | Codex | 1 | testing | Activation zones, timing, resource checks and variant action dispatch integrated with regression cases | 566cd91 |
+| 19-variants | #124–141 | Orchestrator | Codex | 1 | pass | 221 of 221 live scenarios passed before new keyword proofs | fa61218 |
+| 17-hardening | #219 | Orchestrator | Codex | 1 | testing | 3,597 of 3,597 cached core tests passed. No ignored cases in this binary. Later changes still need CI | afc671f |
+| 18-multiplayer | #131 | task-executor | Codex | 1 | testing | Four-player Commander prototype over 200 permanents, five local runs of 101 evaluations. Median 1.72 ms, range 1.58–2.27 ms, equal board digests | c68a945 |
+| 10-keywords | #327, #329 | fixture-author | Codex | 1 | testing | 10 Learn and Replicate scenarios passed, four Soulbond cases awaiting updated binary | 730dc48 |
+| 10-keywords | #329 | task-executor | Codex | 1 | pass | Three independent cost and interaction tests passed, including 91 combinations and two-seat save and restore | ae1a7a4 |
+| 10-keywords | #327 | task-executor | Codex | 1 | fail | Live tests exposed player ordering, completion timing and missing retained X. Corrections integrated for rerun | 3d3d89c |
+| 15-clients | #105, #107, #119, #132 | issue-investigator | Codex | 1 | testing | 394 of 454 interactive submission samples were in evaluation. Restricted isolated queries and batched live rules. 36 focused tests passed | 8b0a2c8 |
