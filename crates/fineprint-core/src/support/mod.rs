@@ -92,7 +92,7 @@ pub struct SupportEntry {
     pub stale: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Evidence {
     // The unpromoted definitions used by behavioral scenarios.
     bases: BTreeMap<String, CardDefinitionDSL>,
