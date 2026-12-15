@@ -242,6 +242,32 @@ fn words(m: &Modification, key: &str) -> Result<Option<BTreeSet<String>>, String
         .transpose()
 }
 
+/// Split a layer-six list into a single timestamp group of ordinary grants.
+pub(crate) fn compile_parts(
+    board: &Board<'_>,
+    ctx: &EvalContext,
+    text: &TextTokenStream,
+    part: &CharacteristicEffect,
+) -> Result<Vec<LayerModification>, String> {
+    if part.modification.op != "ADD_ABILITIES" {
+        return compile(board, ctx, text, part).map(|one| vec![one]);
+    }
+    let params = &part.modification.params;
+    let items = params
+        .get("abilities")
+        .and_then(|v| v.as_array())
+        .filter(|v| !v.is_empty() && params.len() == 1)
+        .ok_or_else(|| unsupported("STATIC ADD_ABILITIES"))?;
+    items
+        .iter()
+        .map(|v| {
+            serde_json::from_value(v.clone())
+                .map(LayerModification::AddAbility)
+                .map_err(|_| unsupported("STATIC ADD_ABILITIES member"))
+        })
+        .collect()
+}
+
 // CR 613.1c-f, 613.4: the registry also checks that each op belongs to its declared layer.
 pub(crate) fn compile(
     board: &Board<'_>,
@@ -256,6 +282,30 @@ pub(crate) fn compile(
         Modification::REPLACE_TEXT_WORD => {
             compile_text_effect(part).map_err(|e| unsupported(format!("STATIC: {e}")))
         }
+        "ADD_KEYWORD" if only(&["keyword", "params"]) => {
+            use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
+            let keyword = m
+                .params
+                .get("keyword")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .ok_or_else(invalid)?;
+            let mut k =
+                KeywordInstanceAST::new(AbilityBase::new(format!("grant.{keyword}")), keyword);
+            k.params = m
+                .params
+                .get("params")
+                .map(|v| serde_json::from_value(v.clone()))
+                .transpose()
+                .map_err(|_| invalid())?;
+            Ok(LayerModification::AddAbility(
+                fineprint_dsl::card::AbilityAST::Keyword(k),
+            ))
+        }
+        "ADD_ABILITY" if only(&["ability"]) => Ok(LayerModification::AddAbility(
+            serde_json::from_value(m.params.get("ability").ok_or_else(invalid)?.clone())
+                .map_err(|_| invalid())?,
+        )),
         "REMOVE_ALL_ABILITIES" if m.params.is_empty() => Ok(LayerModification::RemoveAllAbilities),
         "SET_BASE_PT" | "MODIFY_PT" if m.params.is_empty() => {
             let power = pt(board, ctx, text, m.power.as_ref())?;
@@ -392,19 +442,21 @@ pub(crate) fn rebuild(board: &Board<'_>, strict: bool) -> Result<GameState, Stri
                             Affected::Selector(resolved)
                         }
                     };
-                    parts.push((
-                        ContinuousEffect {
-                            source: Some(source),
-                            controller: ctx.controller,
-                            timestamp,
-                            layer: c.layer,
-                            is_cda: c.is_cda.unwrap_or(false),
-                            origin: EffectOrigin::Static { granted_at: None },
-                            affected,
-                            modification: compile(board, &ctx, &text, c)?,
-                        },
-                        Some(GeneratingAbility::new(source, ability.clone())),
-                    ));
+                    for modification in compile_parts(board, &ctx, &text, c)? {
+                        parts.push((
+                            ContinuousEffect {
+                                source: Some(source),
+                                controller: ctx.controller,
+                                timestamp,
+                                layer: c.layer,
+                                is_cda: c.is_cda.unwrap_or(false),
+                                origin: EffectOrigin::Static { granted_at: None },
+                                affected: affected.clone(),
+                                modification,
+                            },
+                            Some(GeneratingAbility::new(source, ability.clone())),
+                        ));
+                    }
                 }
                 game.register_effect_group(&env, parts)
                     .map_err(|e| unsupported(format!("STATIC group: {e}")))?;

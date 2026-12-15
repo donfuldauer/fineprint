@@ -27,6 +27,7 @@ use fineprint_dsl::card::CardDefinitionDSL;
 use fineprint_dsl::expr::ObjectSelectorAST;
 use fineprint_dsl::vocab::RulesVocabulary;
 
+mod action_native;
 mod combat;
 mod layouts;
 mod loop_state;
@@ -852,7 +853,23 @@ impl TurnHost for World {
     }
 
     fn empty_mana_pools(&mut self) -> Result<(), Interrupt> {
-        self.play.pools.clear();
+        if self.events.phase() == Some(Phase::Combat)
+            && self.events.step() != Some(Step::EndOfCombat)
+        {
+            for pool in self.play.pools.values_mut() {
+                for unit in pool.empty() {
+                    if unit
+                        .riders
+                        .iter()
+                        .any(|r| r.id == "keep_until_end_of_combat")
+                    {
+                        pool.add(unit);
+                    }
+                }
+            }
+        } else {
+            self.play.pools.clear();
+        }
         Ok(())
     }
 
@@ -866,7 +883,7 @@ impl TurnHost for World {
         Ok(())
     }
 
-    /// Every tapped permanent `active` controls untaps; none is optional.
+    /// CR 701.43a. Exertions end at the next actual untap step of the exerting player.
     fn untap_options(&self, active: PlayerId) -> UntapOptions {
         if self.game_over.is_some() {
             return UntapOptions::default();
@@ -876,9 +893,12 @@ impl TurnHost for World {
             .ids()
             .into_iter()
             .filter(|&id| {
-                self.permanents
-                    .get(id)
-                    .is_some_and(|p| p.controller() == active && p.status().tapped)
+                self.permanents.get(id).is_some_and(|p| {
+                    p.controller() == active
+                        && p.status().tapped
+                        && p.designation(&format!("exertedBy:{}", active.get()))
+                            .is_none()
+                })
             })
             .collect();
         UntapOptions {
@@ -889,10 +909,22 @@ impl TurnHost for World {
 
     fn untap(
         &mut self,
-        _active: PlayerId,
+        active: PlayerId,
         permanents: &[ObjectId],
         _choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
+        let key = format!("exertedBy:{}", active.get());
+        for id in self.permanents.ids() {
+            if self
+                .permanents
+                .get(id)
+                .is_some_and(|p| p.designation(&key).is_some())
+            {
+                self.permanents
+                    .clear_designation(id, &key)
+                    .map_err(|e| failure(format!("{e:?}")))?;
+            }
+        }
         let events = permanents
             .iter()
             .map(|&object| GameEvent::Untap { object })

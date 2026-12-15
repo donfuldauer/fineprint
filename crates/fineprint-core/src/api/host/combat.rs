@@ -145,6 +145,41 @@ impl World {
             let Some(controller) = card.controller else {
                 continue;
             };
+            if self
+                .permanents
+                .get(id)
+                .is_some_and(|p| p.designation("Suspected").is_some())
+            {
+                for (kind, key) in [
+                    (RuleKind::Evasion, "attackers"),
+                    (RuleKind::BlockRestriction, "blockers"),
+                ] {
+                    let mut modification = fineprint_dsl::ability::RuleModification::new(kind);
+                    modification
+                        .params
+                        .insert(key.into(), serde_json::json!({"ref":"SELF"}));
+                    if kind == RuleKind::Evasion {
+                        modification.params.insert("minBlockers".into(), 2.into());
+                    }
+                    let effect = RuleEffect {
+                        source: Some(id),
+                        controller,
+                        timestamp: self
+                            .game
+                            .timestamps()
+                            .object_timestamp(id)
+                            .unwrap_or_else(|| Timestamp::new(id.get())),
+                        origin: EffectOrigin::Static { granted_at: None },
+                        players: PlayerAffected::Fixed(
+                            self.game.turn_order().iter().copied().collect(),
+                        ),
+                        modification,
+                    };
+                    effects
+                        .register_rule(EffectId::new(effects.len() as u64), effect)
+                        .map_err(|e| failure(format!("{e:?}")))?;
+                }
+            }
             for ability in &card.characteristics.abilities {
                 let base = ability.base();
                 if base

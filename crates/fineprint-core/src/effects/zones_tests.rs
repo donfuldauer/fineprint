@@ -1801,3 +1801,30 @@ fn search_random_uses_prng() {
     assert_eq!(a.submitted, b.submitted);
     assert_eq!(a.zone(ZoneId::Hand(p(1))).len(), 2);
 }
+
+/// REQ-DSL-014. Surveil allows the rest to be reordered but none to be put on bottom.
+#[test]
+fn req_dsl_014_surveil_orders_the_rest_on_top() {
+    let mut h = Host::new();
+    let lib = library(&mut h, 1, 3);
+    let ctx = ctx_with(1, &lib[..2], &[]);
+    let mut choice = ChoiceSpec::new(controller(), ChoiceKind::Objects);
+    choice.max = Some(ValueExpressionAST::Literal(0));
+    let ins = Instruction::PutOnTopOrBottom {
+        objects: objs(),
+        player: controller(),
+        choice: Some(choice),
+    };
+    let request = zrun(&h, &ctx, &ins, &[]).pending();
+    assert_eq!(request.choice_type, ChoiceType::OrderCards);
+    let order = ChoiceResponse::SubmitOrdering {
+        top: vec![lib[1], lib[0]],
+        bottom: vec![],
+        graveyard: vec![],
+    };
+    let out = zrun(&h, &ctx, &ins, &[order]).done();
+    assert_eq!(
+        out.zone(ZoneId::Library(p(1))),
+        vec![lib[1], lib[0], lib[2]]
+    );
+}

@@ -965,3 +965,22 @@ fn remember_value_and_objects() {
     let (_, r) = fdirect(&h, &c, &remember_value("test.fail", lit(1)));
     assert_eq!(err_text(r), "test.remember failure");
 }
+
+/// REQ-DSL-014. CR 701.63a. An ability controlled by player one can
+/// instruct a permanent controlled by player two to endure.
+#[test]
+fn req_dsl_014_endure_asks_the_permanents_controller() {
+    use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
+    let mut h = CHost::new();
+    let id = h.creature(2);
+    let ctx = sctx(1, Some(id), &[]);
+    let mut k = KeywordInstanceAST::new(AbilityBase::new("endure"), "ENDURE");
+    k.params = Some(BTreeMap::from([("n".into(), 2.into())]));
+    let ins = crate::keywords::expand_action(&k).expect("expansion");
+    let choice = frun(&h, &ctx, &ins[0], &[]).pending();
+    assert_eq!(choice.chooser, p(2));
+    let answers = [ChoiceResponse::SelectModes { modes: vec![0] }];
+    let done = frun(&h, &ctx, &ins[0], &answers).done();
+    assert_eq!(done.t.h.events.markers().counter(id, "+1/+1"), 2);
+    assert_resume(&h, &ctx, &ins[0], &answers);
+}

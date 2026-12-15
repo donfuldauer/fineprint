@@ -87,6 +87,7 @@ pub use continuous::{
 };
 pub use counters::{ensure_counter_rules, execute_counter_instruction, resolve_rad_counters};
 pub use damage::{REGENERATION_SHIELD, execute_damage_instruction};
+pub(crate) use flow::ask_yes_no;
 pub use flow::{FlowHost, Remembered, VoteChoice, execute_flow_instruction};
 pub use state::{DoubleFaced, KeywordAction, StateHost, execute_state_instruction};
 pub use tokens::{
@@ -432,25 +433,25 @@ fn random_index<H: EffectHost>(host: &mut H, n: usize) -> usize {
 }
 
 /// One object decision (CR 608.2d): what the chooser picks from `candidates`.
-struct ObjectChoice<'a> {
+pub(crate) struct ObjectChoice<'a> {
     /// The instruction's spec, if any.
-    spec: Option<&'a ChoiceSpec>,
+    pub(crate) spec: Option<&'a ChoiceSpec>,
     /// The chooser when the spec names none.
-    default_chooser: PlayerId,
+    pub(crate) default_chooser: PlayerId,
     /// The distinct candidates.
-    candidates: Vec<ObjectId>,
+    pub(crate) candidates: Vec<ObjectId>,
     /// Least number chosen (clamped to what is possible, CR 609.3).
-    min: usize,
+    pub(crate) min: usize,
     /// Greatest number chosen (clamped to the candidates).
-    max: usize,
+    pub(crate) max: usize,
     /// The CR rule the request cites.
-    cr: &'static str,
+    pub(crate) cr: &'static str,
 }
 
 /// Asks an `OBJECTS` choice and returns the chosen objects, ascending (CR 608.2d). Nothing is
 /// asked when nothing can be chosen, or when every candidate must be chosen. A `random` spec
 /// picks `max` candidates with the host's PRNG (R3).
-fn choose_objects<H: EffectHost>(
+pub(crate) fn choose_objects<H: EffectHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
     ctx: &EvalContext,
