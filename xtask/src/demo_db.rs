@@ -291,6 +291,73 @@ fn digital_pack(
     Ok(pack)
 }
 
+// REQ-OBJ-002, REQ-ZONE-001. Plain sideboard submissions keep these modes
+// playable over the same client protocol as an ordinary duel.
+fn casual_packs(
+    build: &mut Build,
+    cards: &mut BTreeMap<String, serde_json::Value>,
+    duel: &[Deck; 2],
+    modes: &mut serde_json::Value,
+) -> Result<(), String> {
+    use fineprint_dsl::card::{ColorBitmask, LayoutBehavior};
+    let group = json!([duel[0], duel[1], duel[0], duel[1]]);
+    modes["ante"] = group.clone();
+    for (mode, layout, kind, label, description) in [
+        (
+            "vanguard",
+            LayoutBehavior::Vanguard,
+            "Vanguard",
+            "Trail guide",
+            "Start with 3 extra life and one extra card. Your maximum hand size increases by one.",
+        ),
+        (
+            "conspiracy",
+            LayoutBehavior::Conspiracy,
+            "Conspiracy",
+            "Reserve supplies",
+            "Pay one mana to gain one life. Activate only once.",
+        ),
+    ] {
+        let id = format!("test.{mode}_guide");
+        let mut def = build
+            .definitions
+            .get("test.vanilla_red_3_1")
+            .ok_or("missing guide template")?
+            .clone();
+        def.card_def_id = id.clone();
+        def.layout = layout;
+        def.color_identity = ColorBitmask::NONE;
+        let face = &mut def.faces[0];
+        face.name = id.clone();
+        face.card_types = vec![kind.into()];
+        face.power = None;
+        face.toughness = None;
+        face.mana_cost = None;
+        if mode == "vanguard" {
+            face.life_modifier = Some(3);
+            face.hand_modifier = Some(1);
+        } else {
+            face.abilities = vec![serde_json::from_value(json!({
+                "abilityId":"reserve","kind":"ACTIVATED","functionsIn":["COMMAND"],
+                "cost":[{"cost":"PAY_MANA","mana":"{1}"}],"limits":[{"perGame":1}],
+                "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]
+            })).map_err(|e| e.to_string())?];
+        }
+        cards.insert(
+            id.clone(),
+            json!({"name":label,"description":description,"types":[kind],"keywords":[]}),
+        );
+        let def = def.seal().map_err(|e| e.to_string())?;
+        run_smoke(&def).map_err(|e| format!("{id}: {e}"))?;
+        build.definitions.insert(id.clone(), def);
+        modes[mode] = group.clone();
+        for i in 0..4 {
+            modes[mode][i]["deck"]["sideboard"] = json!([{"cardDefId":id,"count":1}]);
+        }
+    }
+    Ok(())
+}
+
 fn build(decks: &str, labels: &str) -> Result<Demo, String> {
     let decks: [Deck; 2] = serde_json::from_str(decks).map_err(|e| e.to_string())?;
     let labels: BTreeMap<String, Label> =
@@ -360,6 +427,7 @@ fn build(decks: &str, labels: &str) -> Result<Demo, String> {
     }
     let mut by_format = mode_decks(&mut build, &mut cards, &decks)?;
     by_format["digital"] = digital_pack(&mut build, &mut cards, &decks)?;
+    casual_packs(&mut build, &mut cards, &decks, &mut by_format)?;
     let db = artifact::encode(&build, &BTreeMap::new())?;
     let json = to_canonical_vec(
         &json!({"formatId":"standard","decks":decks,"byFormat":by_format,"cards":cards}),

@@ -204,6 +204,22 @@ function board(view: View, pack: Pack, humans: Set<Integer>) {
       if (z.stack.length) board.append(row(z.stack));
     }
   }
+  if (z.ante?.length)
+    board.append(
+      el(
+        "div",
+        "commanders",
+        "Ante · " +
+          z.ante
+            .map(
+              (c) =>
+                seat(c.ownerId) +
+                " · " +
+                (pack.cards?.[c.cardDefId]?.name ?? title(c.cardDefId)),
+            )
+            .join(" / "),
+      ),
+    );
   if (z.command.length) board.append(shelf("Command", z.command));
   if (z.exile.length) board.append(shelf("Exile", z.exile));
   return board;

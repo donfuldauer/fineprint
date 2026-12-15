@@ -208,6 +208,12 @@ export interface View {
     graveyards: Record<string, CardView[]>;
     exile: CardView[];
     command: CardView[];
+    ante?: {
+      objectId: string;
+      cardId: string;
+      cardDefId: string;
+      ownerId: string;
+    }[];
   };
 }
 export interface Deck {
