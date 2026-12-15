@@ -471,6 +471,11 @@ fn drive(w: &World, answers: &[u32]) -> Run {
             }
             Status::Pending(r) => r.clone(),
         };
+        if pending.reason.cr == "CR 404.3" {
+            assert!(matches!(pending.payload, ChoicePayload::OrderCards { .. }));
+            session.submit_default(pending.request_id).unwrap();
+            continue;
+        }
         let index = *answers.next().expect("more requests than answers");
         session
             .submit(
@@ -2077,6 +2082,11 @@ fn drive_answers(w: &World, answers: &[ChoiceResponse]) -> (Run, Vec<PendingChoi
             }
             Status::Pending(r) => r.clone(),
         };
+        if pending.reason.cr == "CR 404.3" {
+            assert!(matches!(pending.payload, ChoicePayload::OrderCards { .. }));
+            session.submit_default(pending.request_id).unwrap();
+            continue;
+        }
         let answer = answers.next().expect("more requests than answers").clone();
         session.submit(pending.request_id, answer).unwrap();
         asked.push(pending);
@@ -2358,6 +2368,11 @@ fn sba_704_5j_overlapping_names_keep_a_maximal_set() {
     let mut session = ChoiceSession::start(w.clone(), run_pass).unwrap();
     let id = session.pending().unwrap().request_id;
     session.submit_default(id).unwrap();
+    // CR 404.3: both losers enter the same graveyard.
+    let order = session.pending().unwrap();
+    assert_eq!(order.chooser, p(1));
+    assert_eq!(order.reason.cr, "CR 404.3");
+    session.submit_default(order.request_id).unwrap();
     let Status::Done { state, .. } = session.status() else {
         panic!("not done");
     };
@@ -3462,6 +3477,11 @@ fn property_legend_rule() {
         let mut asked: BTreeSet<Vec<ObjectId>> = BTreeSet::new();
         let mut losers: BTreeSet<ObjectId> = BTreeSet::new();
         while let Some(r) = session.pending().cloned() {
+            if r.reason.cr == "CR 404.3" {
+                assert!(matches!(r.payload, ChoicePayload::OrderCards { .. }));
+                session.submit_default(r.request_id).unwrap();
+                continue;
+            }
             let ChoicePayload::SelectObjectsFromZone { candidates } = &r.payload else {
                 panic!("payload");
             };
@@ -4850,6 +4870,11 @@ fn drive_defaults(w: &World) -> (Run, Vec<PendingChoiceRequest>) {
             }
             Status::Pending(r) => r.clone(),
         };
+        if pending.reason.cr == "CR 404.3" {
+            assert!(matches!(pending.payload, ChoicePayload::OrderCards { .. }));
+            session.submit_default(pending.request_id).unwrap();
+            continue;
+        }
         session.submit_default(pending.request_id).unwrap();
         asked.push(pending);
     }
