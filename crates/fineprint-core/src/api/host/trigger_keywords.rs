@@ -15,7 +15,7 @@ use fineprint_dsl::effect::Instruction;
 use fineprint_dsl::expr::{ReferenceAST, Zone};
 
 pub(super) fn storm(script: &[Instruction]) -> bool {
-    matches!(script,[Instruction::Repeat{body,..}] if matches!(body.as_slice(),[Instruction::CopySpellOrAbility{objects:ObjectSelectorAST::Ref(ReferenceAST::SelfRef),..}]))
+    matches!(script,[Instruction::Repeat{body,times:fineprint_dsl::expr::ValueExpressionAST::Math{..}}] if matches!(body.as_slice(),[Instruction::CopySpellOrAbility{objects:ObjectSelectorAST::Ref(ReferenceAST::SelfRef),..}]))
 }
 pub(super) fn on_cast(script: &[Instruction]) -> bool {
     storm(script)
@@ -503,6 +503,59 @@ mod tests {
             );
         });
     }
+    #[test]
+    fn req_dsl_014_suspend_functions_only_in_exile() {
+        let (mut w, permanent) = world(0, 1);
+        w.game.set_active_player(Some(P1)).expect("active");
+        let hand = w.zones.contents(ZoneId::Hand(P1))[0];
+        for object in [hand, permanent] {
+            grant(
+                &mut w,
+                object,
+                "SUSPEND",
+                json!({"n":1,"cost":{"cost":"PAY_MANA","mana":"{2}"}}),
+            );
+        }
+        let exile = w
+            .move_card(hand, ZoneKind::Exile, None, ZoneChangeCause::Other)
+            .expect("suspend");
+        for object in [permanent, exile] {
+            w.execute_one(GameEvent::AddCounters {
+                target: CounterTarget::Object(object),
+                kind: "time".into(),
+                amount: 1,
+            })
+            .expect("time");
+        }
+        w.phase_triggers(fineprint_dsl::ability::StepId::Upkeep);
+        assert_eq!(w.play.waiting.len(), 1);
+        assert_eq!(w.play.waiting[0].0.source, Some(exile));
+        w.play.waiting.clear();
+        for object in [permanent, exile] {
+            w.execute_one(GameEvent::RemoveCounters {
+                target: CounterTarget::Object(object),
+                kind: "time".into(),
+                amount: 1,
+            })
+            .expect("time");
+        }
+        assert_eq!(w.play.waiting.len(), 1);
+        assert_eq!(w.play.waiting[0].0.source, Some(exile));
+        assert!(matches!(
+            w.play.waiting[0]
+                .0
+                .snapshot
+                .as_ref()
+                .expect("snapshot")
+                .effect
+                .as_slice(),
+            [Instruction::CastFrom {
+                without_paying: Some(true),
+                ..
+            }]
+        ));
+    }
+
     #[test]
     fn req_dsl_014_entry_remembers_tribute_opponent_and_independent_riot_choices() {
         use crate::choice::{ChoiceSession, Status};

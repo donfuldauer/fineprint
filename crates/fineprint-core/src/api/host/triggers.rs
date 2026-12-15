@@ -82,7 +82,12 @@ impl TriggerEnv for Views<'_> {
                 continue;
             }
             for a in combat_triggers(w, source) {
-                if a.effect.iter().all(super::instructions::supported) {
+                if a.base
+                    .functions_in
+                    .as_ref()
+                    .is_none_or(|zones| zones.contains(&fineprint_dsl::expr::Zone::Battlefield))
+                    && a.effect.iter().all(super::instructions::supported)
+                {
                     regs.push(TriggerRegistration {
                         source,
                         controller: w
@@ -94,14 +99,40 @@ impl TriggerEnv for Views<'_> {
                 }
             }
         }
-        // CR 702.40a, 702.85a. The source spell is itself on the stack.
-        for source in w.zones.contents(ZoneId::Stack) {
-            if let Some(o) = w.zones.object(source) {
+        // CR 113.6, 702.62a. Honor generated functionsIn restrictions,
+        // including both suspend triggers in exile. Cast triggers that
+        // default to the stack retain their implicit zone.
+        let zones = [ZoneId::Stack, ZoneId::Exile, ZoneId::Command]
+            .into_iter()
+            .chain(w.zones.players().into_iter().map(ZoneId::Graveyard));
+        for zone in zones {
+            for source in w.zones.contents(zone) {
+                let Some(o) = w.zones.object(source) else {
+                    continue;
+                };
+                if o.face_down {
+                    continue;
+                }
                 for ability in combat_triggers(w, source) {
-                    if super::trigger_keywords::on_cast(&ability.effect) {
+                    let active = ability.base.functions_in.as_ref().map_or_else(
+                        || {
+                            zone == ZoneId::Stack
+                                && super::trigger_keywords::on_cast(&ability.effect)
+                        },
+                        |zones| {
+                            zones
+                                .iter()
+                                .any(|z| crate::effects::zone_kind(*z) == Some(zone.kind()))
+                        },
+                    );
+                    if active && ability.effect.iter().all(super::instructions::supported) {
                         regs.push(TriggerRegistration {
                             source,
-                            controller: o.controller,
+                            controller: if zone == ZoneId::Stack {
+                                o.controller
+                            } else {
+                                o.owner
+                            },
                             ability,
                         });
                     }
