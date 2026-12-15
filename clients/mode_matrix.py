@@ -86,16 +86,22 @@ def terminal_outcome(lines):
         assert decisions > 0
     else:
         result = json.loads(result)
+        assert len(lines) > 2 and all(
+            json.loads(line.removeprefix("Event "))["type"] for line in lines[:-2]
+        )
     return lines[-1].removeprefix("Hash "), result, decisions
 
 
 def play(client, mode, collection):
-    args = [*client, "--format", mode, "--seed", "42"]
+    args = [*client, "--seed", "42"]
     if collection is not None:
-        args += ["--db", str(collection / "matrix.fpdb"),
+        args += ["--format", mode, "--db", str(collection / "matrix.fpdb"),
                  "--decks", str(collection / "decks.json")]
+    else:
+        # Preserve the original C/Rust smoke test of the default arguments.
+        assert mode == "standard"
     lines = subprocess.check_output(args, encoding="utf-8").splitlines()
-    if lines[-1].startswith("Hash "):
+    if client[0] != "dotnet":
         return terminal_outcome(lines)
     game = json.loads(lines[-1])
     assert game["seed"] == 42 and game["decisions"] > 0
@@ -125,7 +131,7 @@ def parity(rust, c, dotnet, collection):
         assert result["winners"] and result["reason"] == "StateBasedAction", (mode, result)
         assert re.fullmatch(r"0x[0-9a-f]{64}", digest), (mode, digest)
         assert all(item[:2] == (digest, result) for item in outcomes), (mode, outcomes)
-        assert decisions == outcomes[2][2], (mode, outcomes)
+        assert outcomes[1][2] is None and decisions == outcomes[2][2], (mode, outcomes)
         print(mode, decisions, result, digest, flush=True)
 
 

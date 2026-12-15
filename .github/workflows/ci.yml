@@ -966,9 +966,30 @@ jobs:
           cmake --build target/c-demo --config Release
           if [[ "$RUNNER_OS" == Windows ]]; then
             python clients/c-demo/check.py target/c-demo/Release/fp-demo.exe target/release/fineprint-cli.exe
+          elif [[ "$RUNNER_OS" == Linux ]]; then
+            # The matrix below checks the default game and C events once.
+            python clients/c-demo/check.py target/c-demo/fp-demo
           else
             python clients/c-demo/check.py target/c-demo/fp-demo target/release/fineprint-cli
           fi
+      - uses: actions/setup-dotnet@v4.3.1
+        if: runner.os == 'Linux' && needs.changes.outputs.code == 'true'
+        with:
+          dotnet-version: 10.0.x
+      - name: Compare complete Rust, C and .NET games in every mode
+        if: runner.os == 'Linux' && needs.changes.outputs.code == 'true'
+        shell: bash
+        env:
+          NUGET_PACKAGES: ${{ runner.temp }}/matrix-nuget
+        run: |
+          mkdir -p bindings/dotnet/native/linux-x64
+          cp target/release/libfineprint_ffi.so bindings/dotnet/native/linux-x64/
+          dotnet pack bindings/dotnet/FinePrint.Core -p:LocalNativeOnly=true -c Release -o packages
+          dotnet restore clients/dotnet-demo --source packages
+          dotnet build clients/dotnet-demo -c Release --no-restore
+          demo=clients/dotnet-demo/bin/Release/net10.0/FinePrint.Demo.dll
+          cargo run --locked --release -p xtask -- client-matrix
+          time python clients/mode_matrix.py target/release/fineprint-cli target/c-demo/fp-demo "$demo" target/client-matrix
 
   main-status:
     name: main-status
