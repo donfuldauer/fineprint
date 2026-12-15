@@ -777,15 +777,24 @@ impl World {
 
     pub(super) fn pop_entry(&mut self, id: ObjectId) {
         self.play.sneak.remove(&id);
+        let mut storm_source = None;
         if let Some(e) = self.play.stack.iter().find(|e| e.id == id)
             && let EntryKind::Triggered(t) = &e.kind
             && let Some(source) = t.source
         {
+            if t.bindings.contains_key("$storm") {
+                storm_source = Some(source);
+            }
             self.play
                 .state_triggers
                 .instance_left_stack(source, &t.ability_id);
         }
         self.play.stack.retain(|e| e.id != id);
+        if let Some(source) = storm_source
+            && !self.has_storm_trigger(source)
+        {
+            self.play.hooks.storm.remove(&source);
+        }
         self.play.slots.remove(&id);
         self.play.flip_snapshot.remove(&id);
         self.play.proposals.remove(&id);

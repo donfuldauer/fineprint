@@ -207,7 +207,10 @@ impl World {
                     copier: e.controller,
                     new_targets: NewTargets::MayChoose,
                 };
-                copy_spell_or_ability(self, c, &req)?;
+                let previous = self.play.hooks.active_storm.replace(source);
+                let result = copy_spell_or_ability(self, c, &req);
+                self.play.hooks.active_storm = previous;
+                result?;
                 self.check_action()?;
             }
             return Ok(true);
@@ -959,6 +962,30 @@ mod tests {
         w.play.cast.extend([(P2, view.clone()), (P1, view.clone())]);
         w.queue_cast_triggers(P1, spell);
         w.play.cast.push((P2, view));
+        // CR 113.7a, 608.2h. Capture the last choices at departure, not
+        // the proposal as it looked when the keyword originally triggered.
+        with_choices(w.clone(), |w, c| {
+            w.stack_waiting(&[P1, P2], c).unwrap();
+            w.play.proposals.entry(spell).or_default().costs.x = Some(4);
+            crate::effects::EffectHost::emit(
+                w,
+                c,
+                EventBatch::from_events(vec![GameEvent::ZoneChange {
+                    object: spell,
+                    request: MoveRequest::new(ZoneKind::Graveyard),
+                    cause: ZoneChangeCause::CounterSpell,
+                }]),
+            )
+            .unwrap();
+            assert!(w.stack_object(spell).is_none());
+            assert_eq!(w.play.stack.len(), 1);
+            w.resolve_top(c).unwrap();
+            let copy = w.play.stack.last().unwrap();
+            assert!(matches!(&copy.kind,EntryKind::Spell(facts) if facts.is_copy));
+            assert_eq!(w.play.proposals[&copy.id].costs.x, Some(4));
+            assert!(w.play.hooks.storm.is_empty());
+            assert_eq!(w.play.cast.len(), 3);
+        });
         with_choices(w, |w, c| {
             w.stack_waiting(&[P1, P2], c).expect("place");
             assert_eq!(w.play.stack.len(), 2);

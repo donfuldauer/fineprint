@@ -8,15 +8,85 @@ use crate::casting::*;
 use crate::choice::ChoiceTarget;
 use crate::resolve::{EntryKind, TargetRecord};
 
-impl CopyState for World {
-    fn stack_object(&self, id: ObjectId) -> Option<StackObjectView> {
-        let entry = self.play.stack.iter().find(|e| e.id == id)?;
-        let targets = self
-            .play
+// CR 113.7a, 608.2h, 707.10. Only resolving Storm may use this source.
+// Ordinary effects cannot target a spell that has already left the stack.
+#[derive(Debug, Clone)]
+pub(super) struct StormSnapshot {
+    entry: crate::resolve::StackEntry,
+    slots: Vec<fineprint_dsl::ability::TargetSlotAST>,
+    proposal: Proposal,
+    card: CardId,
+    back: bool,
+    mode: Option<String>,
+    memory: Option<crate::memory::Memory>,
+}
+
+impl World {
+    pub(super) fn has_storm_trigger(&self, source: ObjectId) -> bool {
+        let refers = |t: &crate::triggers::PendingTrigger| {
+            t.source == Some(source) && t.bindings.contains_key("$storm")
+        };
+        self.play
+            .stack
+            .iter()
+            .any(|e| matches!(&e.kind,EntryKind::Triggered(t) if refers(t)))
+            || self.play.waiting.iter().any(|(t, _)| refers(t))
+    }
+
+    pub(super) fn departing_storm(&self, id: ObjectId) -> Option<StormSnapshot> {
+        if !self.has_storm_trigger(id) {
+            return None;
+        }
+        let record = self.zones.object(id)?;
+        if record.face_down {
+            return None;
+        }
+        Some(StormSnapshot {
+            entry: self.play.stack.iter().find(|e| e.id == id)?.clone(),
+            slots: self.play.slots.get(&id).cloned().unwrap_or_default(),
+            proposal: self.play.proposals.get(&id).cloned().unwrap_or_default(),
+            card: record.card,
+            back: self.play.back_faces.contains(&id),
+            mode: self.play.cost_layers.get(&id).map(|(mode, _)| mode.clone()),
+            memory: self.memories.get(id).cloned(),
+        })
+    }
+
+    fn storm_snapshot(&self, id: ObjectId) -> Option<&StormSnapshot> {
+        self.play
+            .hooks
+            .active_storm
+            .filter(|&source| source == id)
+            .and_then(|_| self.play.hooks.storm.get(&id))
+    }
+    fn copy_entry(&self, id: ObjectId) -> Option<&crate::resolve::StackEntry> {
+        self.play
+            .stack
+            .iter()
+            .find(|e| e.id == id)
+            .or_else(|| self.storm_snapshot(id).map(|s| &s.entry))
+    }
+    fn copy_slots(&self, id: ObjectId) -> &[fineprint_dsl::ability::TargetSlotAST] {
+        self.play
             .slots
             .get(&id)
-            .into_iter()
-            .flatten()
+            .or_else(|| self.storm_snapshot(id).map(|s| &s.slots))
+            .map_or(&[], Vec::as_slice)
+    }
+    fn copy_proposal(&self, id: ObjectId) -> Option<&Proposal> {
+        self.play
+            .proposals
+            .get(&id)
+            .or_else(|| self.storm_snapshot(id).map(|s| &s.proposal))
+    }
+}
+
+impl CopyState for World {
+    fn stack_object(&self, id: ObjectId) -> Option<StackObjectView> {
+        let entry = self.copy_entry(id)?;
+        let targets = self
+            .copy_slots(id)
+            .iter()
             .map(|s| {
                 entry
                     .targets
@@ -36,27 +106,22 @@ impl CopyState for World {
             controller: entry.controller,
             proposal: Proposal {
                 targets,
-                ..self.play.proposals.get(&id).cloned().unwrap_or_default()
+                ..self.copy_proposal(id).cloned().unwrap_or_default()
             },
         })
     }
     fn target_slots(&self, id: ObjectId, p: PlayerId) -> Vec<TargetSlotSpec> {
-        let Some(entry) = self.play.stack.iter().find(|e| e.id == id) else {
+        let Some(entry) = self.copy_entry(id) else {
             return vec![];
         };
         let source = entry.source.unwrap_or(id);
         let mut ctx = super::environment::context(p, source);
         ctx.x = self
-            .play
-            .proposals
-            .get(&id)
+            .copy_proposal(id)
             .and_then(|a| a.costs.x)
             .and_then(|x| i64::try_from(x).ok());
-        self.play
-            .slots
-            .get(&id)
-            .into_iter()
-            .flatten()
+        self.copy_slots(id)
+            .iter()
             .map(|s| TargetSlotSpec {
                 min: s.min.into(),
                 max: s.max.into(),
@@ -83,13 +148,8 @@ impl CopyState for World {
         }
     }
     fn division_slots(&self, id: ObjectId) -> Vec<usize> {
-        let Some(slots) = self.play.slots.get(&id) else {
-            return Vec::new();
-        };
-        self.play
-            .stack
-            .iter()
-            .find(|e| e.id == id)
+        let slots = self.copy_slots(id);
+        self.copy_entry(id)
             .into_iter()
             .flat_map(|e| &e.instructions)
             .filter_map(|i| super::resolve::divided_slot(i, slots))
@@ -162,23 +222,31 @@ impl World {
         proposal: &Proposal,
     ) -> Result<ObjectId, Interrupt> {
         let mut entry = self
-            .play
-            .stack
-            .iter()
-            .find(|e| e.id == original)
+            .copy_entry(original)
             .cloned()
             .ok_or_else(|| failure("original left stack".into()))?;
         let id = if let EntryKind::Spell(facts) = &mut entry.kind {
-            let record = self
-                .zones
-                .object(original)
-                .ok_or_else(|| failure("missing original".into()))?;
-            let face_down = record.face_down;
+            let (original_card, face_down, back, mode) =
+                if let Some(record) = self.zones.object(original) {
+                    (
+                        record.card,
+                        record.face_down,
+                        self.play.back_faces.contains(&original),
+                        self.play
+                            .cost_layers
+                            .get(&original)
+                            .map(|(mode, _)| mode.clone()),
+                    )
+                } else if let Some(s) = self.storm_snapshot(original) {
+                    (s.card, false, s.back, s.mode.clone())
+                } else {
+                    return Err(failure("missing original".into()));
+                };
             let def = if face_down {
                 self.public_copy_definition(original)?
             } else {
                 self.defs
-                    .get(&record.card)
+                    .get(&original_card)
                     .cloned()
                     .ok_or_else(|| failure("missing original".into()))?
             };
@@ -200,10 +268,10 @@ impl World {
                 )
                 .map_err(|e| failure(e.to_string()))?;
             self.events.markers_mut().mark_spell_copy(card);
-            if !face_down && self.play.back_faces.contains(&original) {
+            if !face_down && back {
                 self.play.back_faces.insert(id);
             }
-            if !face_down && let Some((mode, _)) = self.play.cost_layers.get(&original).cloned() {
+            if !face_down && let Some(mode) = mode {
                 self.cost_layer(id, p, &mode)?;
             }
             facts.is_copy = true;
@@ -212,7 +280,12 @@ impl World {
         } else {
             self.ids.issue().map_err(|e| failure(e.to_string()))?
         };
-        if let Some(memory) = self.memories.get(original).cloned() {
+        if let Some(memory) = self
+            .memories
+            .get(original)
+            .or_else(|| self.storm_snapshot(original)?.memory.as_ref())
+            .cloned()
+        {
             *self.memories.get_mut_or_default(id) = memory;
         }
         entry.targets.clear();
@@ -223,10 +296,9 @@ impl World {
             trigger.controller = p;
         }
         self.play.stack.push(entry);
-        self.play.slots.insert(
-            id,
-            self.play.slots.get(&original).cloned().unwrap_or_default(),
-        );
+        self.play
+            .slots
+            .insert(id, self.copy_slots(original).to_vec());
         self.play.proposals.insert(id, proposal.clone());
         self.retarget(id, &proposal.targets);
         Ok(id)

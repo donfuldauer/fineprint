@@ -16,6 +16,8 @@ use fineprint_dsl::effect::{DurationAST, Instruction, TapAction};
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Hooks {
+    pub(super) storm: BTreeMap<ObjectId, super::stack::StormSnapshot>,
+    pub(super) active_storm: Option<ObjectId>,
     pub(super) assembling_entry: bool,
     pub(super) revealed_draws: std::collections::BTreeSet<ObjectId>,
     pub(super) current: Option<EvalContext>,

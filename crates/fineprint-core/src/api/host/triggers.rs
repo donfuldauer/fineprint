@@ -684,6 +684,11 @@ impl World {
                 // CR 712.6e. Only the chosen play and its resolving
                 // permanent inherit the back face. Every later move resets it.
                 if let crate::events::Outcome::ZoneChange(m) = event.outcome {
+                    if m.from == ZoneId::Stack
+                        && let Some(snapshot) = before.departing_storm(m.old)
+                    {
+                        self.play.hooks.storm.insert(m.old, snapshot);
+                    }
                     if matches!(
                         event.instance.event(),
                         GameEvent::ZoneChange {
