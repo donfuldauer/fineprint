@@ -1460,7 +1460,7 @@ const MONSTROSITY: ActionMacro = ActionMacro {
     id: "MONSTROSITY",
     name: "Monstrosity",
     cr_ref: "701.37",
-    cr_rules: &["701.37a", "701.37b"],
+    cr_rules: &["701.37a", "701.37b", "701.37c"],
     params: N_ONLY,
     expand: expand_monstrosity,
 };
@@ -1468,7 +1468,8 @@ const MONSTROSITY: ActionMacro = ActionMacro {
 /// CR 701.37a: "If this permanent isn't monstrous, put N +1/+1 counters on it and it becomes
 /// monstrous."
 fn expand_monstrosity(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> {
-    let n = if a.raw(N).is_some_and(|v| v == "X") {
+    let variable = a.raw(N).is_some_and(|v| v == "X");
+    let n = if variable {
         ValueExpressionAST::X
     } else {
         literal(count_n(a)?)
@@ -1477,7 +1478,16 @@ fn expand_monstrosity(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordEr
         cond: lacks_designation(ReferenceAST::SelfRef, "Monstrous"),
         then: vec![
             put_counters(self_ref(), PLUS_ONE, n),
-            designate("Monstrous", self_ref()),
+            // CR 701.37c. Only a variable instruction retains X.
+            if variable {
+                Instruction::SetDesignation {
+                    kind: "Monstrous".into(),
+                    value: DesignationValue::Name("X".into()),
+                    to: Some(EventSubject::Object(self_ref())),
+                }
+            } else {
+                designate("Monstrous", self_ref())
+            },
         ],
         otherwise: None,
     }])

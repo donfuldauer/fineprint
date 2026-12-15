@@ -25,6 +25,10 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
                 continue;
             }
             EventField::Player(p) => Referent::Player(*p),
+            EventField::Value(fineprint_dsl::ability::FilterValue::Int(n)) if k == "$entryX" => {
+                ctx.x = Some(*n);
+                continue;
+            }
             EventField::Value(_) => continue,
         };
         ctx.bindings.insert(k.clone(), vec![item]);
@@ -265,7 +269,7 @@ impl TriggerEnv for Views<'_> {
         let mut ctx = context(r.controller, r.source);
         ctx.x = match fields.get("$entryX") {
             Some(EventField::Value(fineprint_dsl::ability::FilterValue::Int(n))) => Some(*n),
-            _ => w.play.entry_x.get(&r.source).copied(),
+            _ => w.trigger_source_x(r.source),
         };
         bind_fields(&mut ctx, fields);
         w.object(r.source)
@@ -307,6 +311,19 @@ impl PlacementEnv for World {
 }
 
 impl World {
+    // CR 701.37c. Snapshot X when the ability triggers, before the
+    // permanent can leave or change in response.
+    fn trigger_source_x(&self, source: ObjectId) -> Option<i64> {
+        match self
+            .permanents
+            .get(source)
+            .and_then(|p| p.designation("Monstrous"))
+        {
+            Some(crate::state::DesignationValue::Int(x)) => Some(*x),
+            _ => self.play.entry_x.get(&source).copied(),
+        }
+    }
+
     pub(super) fn trigger_condition(&self, e: &StackEntry) -> bool {
         let EntryKind::Triggered(t) = &e.kind else {
             return true;
@@ -490,7 +507,10 @@ impl World {
                 .triggered(t.source, &t.ability_id)
                 .or_else(|| self.triggered(t.source, &t.ability_id))
             {
-                if let Some(&x) = self.play.entry_x.get(&t.source) {
+                if let Some(x) = self
+                    .trigger_source_x(t.source)
+                    .or_else(|| before.trigger_source_x(t.source))
+                {
                     t.bindings.insert(
                         "$entryX".into(),
                         EventField::Value(fineprint_dsl::ability::FilterValue::Int(x)),

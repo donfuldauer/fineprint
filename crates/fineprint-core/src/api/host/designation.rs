@@ -418,6 +418,18 @@ impl DesignationHost for World {
     }
     fn set_object_designation(&mut self, id: ObjectId, key: &str, to: Option<DesignationValue>) {
         let result = if let Some(value) = to {
+            // CR 701.37c. Store the actual announced value on this
+            // incarnation, independent of counter replacements and removal.
+            let value = match value {
+                Text(marker) if key == "Monstrous" && marker == "X" => Int(self
+                    .play
+                    .hooks
+                    .current
+                    .as_ref()
+                    .and_then(|c| c.x)
+                    .unwrap_or(0)),
+                other => other,
+            };
             self.permanents.set_designation(id, key, value)
         } else {
             self.permanents.clear_designation(id, key).map(|_| ())
@@ -472,14 +484,19 @@ impl DesignationHost for World {
             }
             DayNight { .. } => gained,
             Other { value: None, .. } => return,
-            Other {
-                subject: DesignationSubject::Object(id),
-                ..
-            } => gained.with_object(Some(id), Some(id)),
-            Other {
-                subject: DesignationSubject::Player(p),
-                ..
-            } => gained.with_player(p),
+            Other { subject, key, .. } => {
+                let mut event = match subject {
+                    DesignationSubject::Object(id) => gained.with_object(Some(id), Some(id)),
+                    DesignationSubject::Player(p) => gained.with_player(p),
+                };
+                event.fields.insert(
+                    "kind".into(),
+                    crate::triggers::EventField::Value(fineprint_dsl::ability::FilterValue::Name(
+                        key,
+                    )),
+                );
+                event
+            }
         };
         if let Err(e) = self.detect_events(&[e]) {
             self.play.error = Some(e);
