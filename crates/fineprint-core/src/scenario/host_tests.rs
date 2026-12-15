@@ -718,3 +718,32 @@ fn req_layer_001_static_charge_threshold_uses_candidate_counters() {
         assert_eq!(h.observe().characteristics["o1"].power, Some(expected));
     }
 }
+
+/// REQ-TURN-002, REQ-SBA-001. A named live preset installs its team rules before priority.
+#[test]
+fn req_test_001_live_thg_setup() {
+    let mut s = sample_setup();
+    s.format = "LIVE:two-headed-giant".into();
+    assert!(build_err(&s).contains("seat count"));
+    s.battlefield.clear();
+    s.players = (1..=4)
+        .map(|n| PlayerSetup {
+            id: format!("p{n}"),
+            life: 30,
+            counters: BTreeMap::new(),
+            designations: BTreeMap::new(),
+            zones: PlayerZones::default(),
+        })
+        .collect();
+    s.players[0].counters.insert("poison".into(), 15);
+    assert!(build_err(&s).contains("equal life and poison"));
+    s.players[1].counters.insert("poison".into(), 15);
+    let mut h = host();
+    h.build(&s).unwrap();
+    let result = h.observe().result;
+    assert_eq!(result.winners, ["p3", "p4"]);
+    assert_eq!(result.losers, ["p1", "p2"]);
+    assert!(h.pending().is_none());
+    s.format = "LIVE:unknown".into();
+    assert!(build_err(&s).contains("unknown live"));
+}

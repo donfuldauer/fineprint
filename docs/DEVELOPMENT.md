@@ -666,7 +666,12 @@ The reference host `StateHost` (load cards with `add_card_json`) builds the exac
 system and drives answers through `ChoiceSession` and the priority heartbeat with the real
 state-based-action pass. A regular script operates on one heartbeat. The reserved
 `LIVE` format instead uses the engine's turn driver from the specified segment
-through cleanup. Start a combat script at `DECLARE_ATTACKERS` for the declaration
+through cleanup. Use `LIVE:<preset-id>` to select the rules of a registered
+format, for example `LIVE:two-headed-giant` with four seats, the primary
+player of the active team first in its pair, and matching life and poison
+values within each pair. Populate supplemental command cards through
+each player's `zones.command`. Unknown preset IDs and incompatible seat
+counts fail setup. Start a combat script at `DECLARE_ATTACKERS` for the declaration
 prompt. For other segments, start at active player priority with an empty stack.
 All answers use the fields of the session response wire form (snake case).
 For example, `{"type":"INITIATE_CAST","object":"card","face_index":0,"cast_mode":"NORMAL"}`

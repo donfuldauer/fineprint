@@ -11,6 +11,7 @@ impl SpellTrial {
     pub(crate) fn resume_script(
         &mut self,
         env: &mut StoredSbaEnvironment,
+        format: &FormatConfig,
         segment: Segment,
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
@@ -28,8 +29,6 @@ impl SpellTrial {
                 _ => {}
             }
         }
-        let format = crate::format::preset("modern")
-            .ok_or_else(|| failure("missing format preset".into()))?;
         let mut world = World {
             catalog: Arc::new(
                 self.defs
@@ -49,7 +48,7 @@ impl SpellTrial {
             defs: Arc::clone(&self.defs),
             play: Default::default(),
             sba_env: env.clone(),
-            format: Arc::new(format),
+            format: Arc::new(format.clone()),
             start: StartOptions {
                 starting_player: None,
             },
@@ -58,10 +57,12 @@ impl SpellTrial {
             scheduler: Some(scheduler),
             game_over: None,
         };
-        world
-            .play
-            .turns
-            .insert(active, world.game.turn().turn_number());
+        for player in crate::format::thg::members(&world.game, active) {
+            world
+                .play
+                .turns
+                .insert(player, world.game.turn().turn_number());
+        }
         let result = (|| {
             if !world.zones.is_empty(ZoneId::Stack) {
                 return Err(unsupported("LIVE requires pre-cast inputs in hand"));
@@ -70,6 +71,9 @@ impl SpellTrial {
                 Segment::Step(Step::DeclareAttackers) => ChoiceType::DeclareAttackers,
                 _ => {
                     crate::turn::heartbeat::settle_before_priority(&mut world, choices)?;
+                    if world.game_over.is_some() {
+                        return Ok(());
+                    }
                     world
                         .game
                         .set_priority_player(Some(active))

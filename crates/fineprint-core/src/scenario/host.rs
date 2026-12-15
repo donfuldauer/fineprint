@@ -90,6 +90,29 @@ pub const UNSUPPORTED: &str = "unsupported by the reference host: ";
 /// The starting life every player gets before the setup's life totals are applied.
 const DEFAULT_LIFE: i64 = 20;
 
+fn live_format(setup: &Setup) -> Result<Option<crate::format::FormatConfig>, String> {
+    if setup.format == "LIVE" {
+        return Ok(crate::format::preset("modern"));
+    }
+    let Some(id) = setup.format.strip_prefix("LIVE:") else {
+        return Ok(None);
+    };
+    let format = crate::format::preset(id).ok_or("unknown live scenario preset")?;
+    let count = u32::try_from(setup.players.len()).map_err(|_| "too many seats")?;
+    if !(format.players.min..=format.players.max).contains(&count) {
+        return Err("invalid seat count for live preset".into());
+    }
+    if crate::format::thg::enabled(&format)
+        && setup.players.chunks_exact(2).any(|pair| {
+            pair[0].life != pair[1].life
+                || pair[0].counters.get("poison") != pair[1].counters.get("poison")
+        })
+    {
+        return Err("teammates must start with equal life and poison".into());
+    }
+    Ok(Some(format))
+}
+
 fn unsupported(what: impl fmt::Display) -> String {
     format!("{UNSUPPORTED}{what}")
 }
@@ -300,6 +323,7 @@ impl World {
 
     fn run_live(
         &mut self,
+        format: &crate::format::FormatConfig,
         segment: crate::turn::steps::Segment,
         ch: &mut ChoiceContext<'_>,
     ) -> Result<HeartbeatOutcome, Interrupt> {
@@ -316,7 +340,7 @@ impl World {
             replacements: self.replacements.clone(),
             defs: Arc::clone(&self.defs),
         };
-        let result = trial.resume_script(&mut self.sba_env, segment, ch);
+        let result = trial.resume_script(&mut self.sba_env, format, segment, ch);
         self.defs = Arc::clone(&trial.defs);
         self.game = trial.game;
         self.zones = trial.zones;
@@ -916,6 +940,7 @@ impl StateHost {
     /// Builds the world of `setup` (no session yet).
     fn build_world(&self, setup: &Setup) -> Result<World, String> {
         RulesVocabulary::bundled().map_err(|e| format!("rules vocabulary: {e}"))?;
+        let live = live_format(setup)?;
         let trial = if setup.format == smoke::FORMAT && setup.priority.is_none() {
             let objects = setup.objects();
             let [object] = objects.as_slice() else {
@@ -1008,7 +1033,7 @@ impl StateHost {
             }
         }
         for o in setup.battlefield.iter().chain(&setup.shared_exile) {
-            if o.face_down && setup.format != "LIVE" {
+            if o.face_down && live.is_none() {
                 return Err(unsupported(format!(
                     "the face-down object {}",
                     super::error::quote(&o.id)
@@ -1040,7 +1065,7 @@ impl StateHost {
                     super::error::quote(&o.card)
                 ));
             };
-            if o.zone == ZoneName::Battlefield && setup.format != "LIVE" {
+            if o.zone == ZoneName::Battlefield && live.is_none() {
                 for face in &def.faces {
                     for a in &face.abilities {
                         if matches!(a, AbilityAST::Triggered(_) | AbilityAST::Replacement(_)) {
@@ -1075,6 +1100,9 @@ impl StateHost {
                     pm.set_designation(key, v);
                 }
             }
+        }
+        if live.as_ref().is_some_and(crate::format::thg::enabled) {
+            crate::format::thg::install(&mut game);
         }
         let pid = |name: &str| -> Result<PlayerId, String> {
             player_ids
@@ -1218,7 +1246,7 @@ impl StateHost {
             shortcut: None,
             loop_draw: false,
             smoke_action,
-            smoke_layout: setup.format == smoke::FORMAT || setup.format == "LIVE",
+            smoke_layout: setup.format == smoke::FORMAT || live.is_some(),
             trial_control: self
                 .trial_control
                 .or_else(|| trial.is_some().then_some(false)),
@@ -1333,7 +1361,7 @@ impl StateHost {
                 setup.battlefield[index].timestamp.unwrap_or(index as u64),
             );
         }
-        statics::refresh_with_rules(&mut world, setup.format != "LIVE")?;
+        statics::refresh_with_rules(&mut world, live.is_none())?;
         if let Some(p) = &setup.priority
             && *p != setup.turn.active_player
         {
@@ -1625,7 +1653,13 @@ fn result(w: &World, order: &[PlayerId]) -> ObservedResult {
         "DRAWN"
     } else if losers.is_empty() {
         "IN_PROGRESS"
-    } else if remaining.len() == 1 {
+    } else if remaining.len() == 1
+        || (remaining.len() == 2
+            && order.iter().copied().any(|id| {
+                !lost(id)
+                    && crate::format::thg::partner(&w.game, id).is_some_and(|mate| !lost(mate))
+            }))
+    {
         "WON"
     } else if remaining.is_empty() {
         "DRAWN"
@@ -1698,15 +1732,15 @@ impl ScenarioHost for StateHost {
                 None if setup.turn.phase == PhaseName::PrecombatMain => Segment::PrecombatMain,
                 None => Segment::PostcombatMain,
             };
-            let live = setup.format == "LIVE";
+            let live = live_format(setup)?;
             let procedure: Procedure =
                 Box::new(move |w: &mut World, ch: &mut ChoiceContext<'_>| {
                     if let Some((p, n)) = w.shortcut {
                         script::negotiate(w, p, n, ch)?;
                     }
                     let mut hb = std::mem::take(&mut w.hb);
-                    let r = if live {
-                        w.run_live(segment, ch)
+                    let r = if let Some(format) = &live {
+                        w.run_live(format, segment, ch)
                     } else {
                         run_heartbeat(w, &mut hb, ch)
                     };
