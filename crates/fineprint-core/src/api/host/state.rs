@@ -19,6 +19,108 @@ fn err(e: impl std::fmt::Debug) -> ChoiceError {
 }
 
 impl World {
+    pub(super) fn live_controller(&self, id: ObjectId) -> Option<PlayerId> {
+        let p = self.permanents.get(id)?;
+        if p.status().phased_out {
+            return None;
+        }
+        if self.game.effects().is_empty() {
+            Some(p.controller())
+        } else {
+            self.combat_object(id)?.controller
+        }
+    }
+
+    // CR 702.26a,g,h: determine both sets before changing any status.
+    pub(super) fn phasing_step(&mut self, active: PlayerId) -> Result<(), Interrupt> {
+        let mut returning = BTreeSet::new();
+        let mut leaving = BTreeSet::new();
+        let mut indirect = BTreeSet::new();
+        for id in self.permanents.ids() {
+            if let Some(p) = self.permanents.get(id) {
+                if p.status().phased_out {
+                    if p.designation("indirectPhasing").is_none()
+                        && self
+                            .play
+                            .phased_under
+                            .get(&id)
+                            .copied()
+                            .unwrap_or(p.controller())
+                            == active
+                    {
+                        returning.insert(id);
+                    }
+                } else if self.live_controller(id) == Some(active)
+                    && !p.status().face_down
+                    && self.face(id).is_some_and(|f| play::keyword(f, "PHASING"))
+                {
+                    leaving.insert(id);
+                }
+            }
+        }
+        let mut queue = returning.iter().copied().collect::<Vec<_>>();
+        while let Some(id) = queue.pop() {
+            for a in self.attachments_of(id) {
+                if self
+                    .permanents
+                    .get(a)
+                    .is_some_and(|p| p.designation("indirectPhasing").is_some())
+                    && returning.insert(a)
+                {
+                    queue.push(a);
+                }
+            }
+        }
+        queue.extend(&leaving);
+        while let Some(id) = queue.pop() {
+            for a in self.attachments_of(id) {
+                if !self.is_phased_out(a) && indirect.insert(a) {
+                    queue.push(a);
+                }
+            }
+        }
+        for id in leaving.union(&indirect).copied() {
+            self.phase_out(id, indirect.contains(&id))?;
+        }
+        for id in returning {
+            self.permanents.set_phased_out(id, false).map_err(err)?;
+            self.permanents
+                .clear_designation(id, "indirectPhasing")
+                .map_err(err)?;
+            self.play.phased_under.remove(&id);
+            self.changed(EventKind::PhasedIn, id)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn expire_face_down(&mut self) -> Result<(), Interrupt> {
+        let expired = self
+            .play
+            .face_down_effects
+            .keys()
+            .copied()
+            .filter(|id| {
+                self.permanents
+                    .get(*id)
+                    .is_none_or(|p| !p.status().face_down)
+            })
+            .collect::<Vec<_>>();
+        for id in expired {
+            if let Some(effect) = self.play.face_down_effects.remove(&id) {
+                self.game.remove_effect(effect);
+            }
+            if self.permanents.get(id).is_some() {
+                self.permanents
+                    .clear_designation(id, "faceDownProfile")
+                    .map_err(err)?;
+                self.game
+                    .stamp_object(id, crate::layers::StampReason::TurnedFaceUpOrDown)
+                    .map_err(err)?;
+            }
+        }
+        Ok(())
+    }
+
     fn parts(&self, id: ObjectId) -> Vec<CardId> {
         let Some(record) = self.zones.object(id) else {
             return vec![];
@@ -166,6 +268,30 @@ impl StateHost for World {
         })
     }
     fn set_face_down_profile(&mut self, id: ObjectId, profile: &str) -> Result<(), ChoiceError> {
+        let controller = self
+            .live_controller(id)
+            .ok_or_else(|| err("no face-down controller"))?;
+        let timestamp = self
+            .game
+            .stamp_object(id, crate::layers::StampReason::TurnedFaceUpOrDown)
+            .map_err(err)?;
+        let values = if matches!(profile, "CLOAK" | "DISGUISE") {
+            crate::layouts::FaceDownProfile::with_ward_2()
+        } else {
+            crate::layouts::FaceDownProfile::default_2_2()
+        };
+        let layer = crate::layers::face_down_effect(
+            &values,
+            None,
+            controller,
+            crate::layers::EffectOrigin::Resolved,
+            timestamp,
+            id,
+        );
+        let effect = self.game.register_effect(layer, None).map_err(err)?;
+        if let Some(old) = self.play.face_down_effects.insert(id, effect) {
+            self.game.remove_effect(old);
+        }
         self.permanents
             .set_designation(
                 id,
@@ -181,6 +307,9 @@ impl StateHost for World {
         self.legal_attachment(id, target)
     }
     fn phase_out(&mut self, id: ObjectId, indirect: bool) -> Result<(), ChoiceError> {
+        if let Some(player) = self.live_controller(id) {
+            self.play.phased_under.insert(id, player);
+        }
         self.permanents.remove_from_combat(id).map_err(err)?;
         self.permanents.set_phased_out(id, true).map_err(err)?;
         if indirect {

@@ -839,6 +839,10 @@ impl TurnHost for World {
             .turns
             .insert(active, self.game.turn().turn_number());
         self.play.lands.clear();
+        self.play.previous_casts.clear();
+        for (p, _) in &self.play.cast {
+            *self.play.previous_casts.entry(*p).or_default() += 1;
+        }
         self.play.cast.clear();
         self.play.died.clear();
         self.play.used_turn.clear();
@@ -869,14 +873,21 @@ impl TurnHost for World {
         Ok(())
     }
 
-    /// Phasing effects are outside the current action catalog.
-    fn apply_phasing(&mut self, _active: PlayerId) -> Result<(), Interrupt> {
-        Ok(())
+    fn apply_phasing(&mut self, active: PlayerId) -> Result<(), Interrupt> {
+        self.phasing_step(active)
     }
 
-    /// It is never day or night through this host, so the check does nothing.
-    fn check_day_night(&mut self, _previous_active: Option<PlayerId>) -> Result<(), Interrupt> {
-        Ok(())
+    fn check_day_night(&mut self, previous_active: Option<PlayerId>) -> Result<(), Interrupt> {
+        if let Some(player) = previous_active {
+            let n = self
+                .play
+                .previous_casts
+                .get(&player)
+                .copied()
+                .unwrap_or_default();
+            crate::designations::apply_untap_day_night_check(self, &[n]);
+        }
+        self.check_action()
     }
 
     /// Every tapped permanent `active` controls untaps; none is optional.
@@ -891,7 +902,7 @@ impl TurnHost for World {
             .filter(|&id| {
                 self.permanents
                     .get(id)
-                    .is_some_and(|p| p.controller() == active && p.status().tapped)
+                    .is_some_and(|p| self.live_controller(id) == Some(active) && p.status().tapped)
             })
             .collect();
         UntapOptions {
@@ -1138,3 +1149,6 @@ mod host_tests;
 
 #[cfg(test)]
 mod interaction_tests;
+
+#[cfg(test)]
+mod state_tests;

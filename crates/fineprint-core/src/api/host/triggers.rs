@@ -320,6 +320,7 @@ impl World {
     pub(super) fn observe_batches(&mut self, before: &World) -> Result<(), Interrupt> {
         // Recompile when a source or one of the supported graveyard counts can change.
         // Match timestamps come from entry order, never the order of inspection.
+        self.expire_face_down()?;
         self.expire_cost_layers();
         let mut refresh = false;
         for batch in self.events.log().batches().iter().skip(self.play.cursor) {

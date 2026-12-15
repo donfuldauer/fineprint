@@ -28,6 +28,9 @@ use fineprint_dsl::mana::ManaCostDSL;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
+    pub(super) phased_under: BTreeMap<ObjectId, PlayerId>,
+    pub(super) previous_casts: BTreeMap<PlayerId, i64>,
+    pub(super) face_down_effects: BTreeMap<ObjectId, fineprint_base::ids::EffectId>,
     pub(super) day_night: Option<crate::designations::DayNight>,
     pub(super) speed_turn: BTreeMap<PlayerId, u64>,
     pub(super) sourceless: crate::triggers::SourcelessTriggers,
@@ -261,8 +264,8 @@ impl World {
                 continue;
             };
             let Some(face) = self.face(id) else { continue };
-            if perm.controller() != p
-                || perm.status().phased_out
+            if self.live_controller(id) != Some(p)
+                || perm.status().face_down
                 || perm.status().tapped
                 || (has_type(face, "Creature")
                     && !keyword(face, "haste")
@@ -866,7 +869,7 @@ impl ActionHost for World {
             let Some(perm) = self.permanents.get(object) else {
                 continue;
             };
-            if perm.controller() != p || perm.status().phased_out {
+            if self.live_controller(object) != Some(p) || perm.status().face_down {
                 continue;
             }
             let Some(face) = self.face(object) else {
@@ -922,7 +925,7 @@ impl ActionHost for World {
             .into_iter()
             .filter_map(|object| {
                 let p = self.permanents.get(object)?;
-                if p.controller() != player || p.status().phased_out || !p.status().face_down {
+                if self.live_controller(object) != Some(player) || !p.status().face_down {
                     return None;
                 }
                 self.special_payment(player, object, "TURN_FACE_UP")?;
