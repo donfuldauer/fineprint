@@ -801,8 +801,11 @@ impl ActionHost for World {
                 continue;
             }
             if *player == p
-                && self.game.turn().turn_number() > *turn
-                && self.zones.object(object).is_some()
+                && (kind == "AIRBEND" || self.game.turn().turn_number() > *turn)
+                && self
+                    .zones
+                    .object(object)
+                    .is_some_and(|o| o.zone == ZoneId::Exile)
             {
                 origins.push((object, Zone::Exile, kind.as_str(), Some(kind.clone())));
             }
@@ -1125,6 +1128,7 @@ impl World {
     ) -> Option<ManaCostDSL> {
         match mode {
             "PLOT" | "DISCOVER" => ManaCostDSL::parse("{0}").ok(),
+            "AIRBEND" => ManaCostDSL::parse("{2}").ok(),
             "WARPED" => self.face_at(object, face_index)?.mana_cost.clone(),
             name if crate::keywords::cost_kind(name).is_some() => self.special_cost(object, mode),
             _ => self.face_at(object, face_index)?.mana_cost.clone(),

@@ -186,7 +186,7 @@ impl World {
             | PutOnTopOrBottom { .. }
             | ExileUntil { .. }
             | PlayPermissionGrant { .. } => {
-                effects::execute_zone_instruction(self, choices, ctx, i)?;
+                self.zone_action(choices, ctx, i)?;
                 if let Reveal {
                     objects,
                     choice: None,

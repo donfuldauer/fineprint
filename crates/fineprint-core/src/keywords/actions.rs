@@ -1511,7 +1511,7 @@ const BOLSTER: ActionMacro = ActionMacro {
 };
 
 /// CR 701.39a: choose a creature you control with the least toughness, put N +1/+1 counters on
-/// it. GAP: the choice among tied creatures (PUT_COUNTERS has no choice; the ordering picks).
+/// it. The counter procedure lets the controller break ties.
 fn expand_bolster(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError> {
     let n = count_n(a)?;
     let least = ObjectSelectorAST::Filter(SelectorFilter {
@@ -1847,9 +1847,14 @@ fn expand_recruit(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
             player: controller(),
             count: literal(1),
         },
+        Instruction::Remember {
+            key: "action.recruit.count".into(),
+            into: MemoryStore::Memory,
+            source: RememberSource::Value(literal(1)),
+        },
         Instruction::Discard {
             player: controller(),
-            count: literal(1),
+            count: ValueExpressionAST::Memory("action.recruit.count".into()),
             choice: None,
         },
         Instruction::If {
@@ -1896,9 +1901,9 @@ fn expand_airbend(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
         ("who".to_owned(), owner()),
     ]);
     Ok(vec![
-        remember(AIRBEND_KEY, objects.clone()),
+        remember(AIRBEND_KEY, objects),
         Instruction::Move {
-            objects,
+            objects: ObjectSelectorAST::Ref(remembered(AIRBEND_KEY)),
             to_zone: Zone::Exile,
             position: None,
             face_down: None,
@@ -2040,6 +2045,11 @@ fn expand_collect_evidence(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, Keyw
             under_control_of: None,
             transformed: None,
             choice: Some(choice),
+        },
+        Instruction::Remember {
+            key: EVIDENCE_KEY.to_owned(),
+            into: MemoryStore::Memory,
+            source: RememberSource::Value(literal(0)),
         },
     ])
 }

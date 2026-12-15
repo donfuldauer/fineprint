@@ -245,6 +245,13 @@ fn for_each<H: FlowHost>(
             continue;
         }
         let mut inner = ctx.clone();
+        // CR 701.63a. The player instructed to endure creates the
+        // Spirit, so is both its owner and its initial controller.
+        if key == "$endurePlayer"
+            && let Referent::Player(player) = element
+        {
+            inner.controller = player;
+        }
         inner.bindings.insert(key.to_owned(), vec![element]);
         run_body(host, choices, &inner, body)?;
     }

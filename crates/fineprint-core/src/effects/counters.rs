@@ -322,10 +322,54 @@ fn put_counters<H: TokenHost>(
     kind: &str,
     count: &ValueExpressionAST,
 ) -> Result<(), Interrupt> {
-    let targets = counter_targets(host, ctx, objects)?;
-    // CR 608.2h: the number is determined once.
+    use fineprint_dsl::expr::{Direction, OrderKey, Ordering};
     let n = value_of(host, ctx, count)?;
-    if n <= 0 || targets.is_empty() {
+    if n <= 0 {
+        return Ok(());
+    }
+    // CR 701.39a. Ordering supplies the minimum, but the controller
+    // chooses among creatures tied for that minimum.
+    let targets = if let ObjectSelectorAST::Filter(filter) = objects
+        && kind == "+1/+1"
+        && filter.count.as_deref() == Some(&ValueExpressionAST::Literal(1))
+        && filter.ordering
+            == Some(Ordering {
+                by: OrderKey::Toughness,
+                direction: Direction::Asc,
+            }) {
+        let mut all = filter.clone();
+        all.count = None;
+        let candidates = select_objects(host, ctx, &ObjectSelectorAST::Filter(all))
+            .map_err(interp_err)?
+            .items;
+        let least = candidates
+            .iter()
+            .filter_map(|&id| host.object(id)?.toughness)
+            .min();
+        let tied = candidates
+            .into_iter()
+            .filter(|&id| host.object(id).and_then(|o| o.toughness) == least)
+            .collect();
+        choose_objects(
+            host,
+            choices,
+            ctx,
+            ObjectChoice {
+                spec: None,
+                default_chooser: ctx.controller,
+                candidates: tied,
+                min: 1,
+                max: 1,
+                cr: "CR 701.39a",
+            },
+        )?
+        .into_iter()
+        .map(CounterTarget::Object)
+        .collect()
+    } else {
+        counter_targets(host, ctx, objects)?
+    };
+    if targets.is_empty() {
         return Ok(());
     }
     let events = targets
