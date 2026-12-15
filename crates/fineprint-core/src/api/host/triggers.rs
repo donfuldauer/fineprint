@@ -354,9 +354,11 @@ impl World {
                     self.play.died.push(o);
                 }
             }
-            self.observe(before, &events)?;
-            for (id, old, new) in crossings {
-                self.crossed(id, old, new);
+            if !self.play.suppress_triggers {
+                self.observe(before, &events)?;
+                for (id, old, new) in crossings {
+                    self.crossed(id, old, new);
+                }
             }
             self.play.cursor = i + 1;
             for id in left {

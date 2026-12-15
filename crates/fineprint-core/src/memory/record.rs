@@ -17,7 +17,8 @@ use crate::zones::{Moved, ZoneKind, Zones};
 /// A value chosen for an object, for example as it entered the battlefield or as it resolved
 /// (REQ-CORE-007, CR 607.2d, CR 614.12a). Read back by the linked ability that refers to "the
 /// chosen [value]".
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum ChoiceValue {
     /// A chosen color.
     Color(String),

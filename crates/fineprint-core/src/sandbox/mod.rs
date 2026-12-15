@@ -55,7 +55,8 @@ pub use host::{InjectedKind, InjectedNode, SandboxComponents, SandboxHook, Sandb
 
 /// One sandbox call: a command plus whether to run SBAs and trigger placement afterwards
 /// (REQ-API-003, SRS 13.3 `runSbaAndTriggersAfter`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SandboxRequest {
     /// The command.
     pub command: SandboxCommand,
@@ -64,7 +65,8 @@ pub struct SandboxRequest {
 }
 
 /// A sandbox command (REQ-API-003, SRS 13.3): the eight command groups.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all_fields = "camelCase")]
 pub enum SandboxCommand {
     /// Group 1: create a card of any definition in any zone and position, under a given owner
     /// and controller, face up or face down.
@@ -170,7 +172,8 @@ pub enum SandboxCommand {
 }
 
 /// One change to a player (REQ-API-003, SRS 13.3 `MutatePlayer`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all_fields = "camelCase")]
 pub enum PlayerMutation {
     /// Set the life total.
     SetLife(i64),
@@ -201,7 +204,8 @@ pub enum PlayerMutation {
 }
 
 /// One change to a permanent (REQ-API-003, SRS 13.3 `MutatePermanent`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all_fields = "camelCase")]
 pub enum PermanentMutation {
     /// Tapped or untapped.
     SetTapped(bool),
@@ -373,6 +377,10 @@ impl<S: Clone> SandboxMode<S> {
     #[must_use]
     pub fn sandboxed(&self) -> bool {
         self.sandboxed
+    }
+
+    pub(crate) fn latch(&mut self) {
+        self.sandboxed = true;
     }
 
     /// The number of decision-tick snapshots held.

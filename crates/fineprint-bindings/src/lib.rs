@@ -418,7 +418,11 @@ impl Engine {
                 .propose_shortcut(session(s)?, player(p)?, shortcut(proposal)?)
                 .map(step)
                 .map_err(err),
-            ("executeSandboxCommand" | "forkMatch", _) => Err(format!("{UNSUPPORTED}{method}")),
+            ("executeSandboxCommand", [s, request]) => e
+                .execute_sandbox_command(session(s)?, &decode(request.clone())?)
+                .map(step)
+                .map_err(err),
+            ("forkMatch", _) => Err(format!("{UNSUPPORTED}{method}")),
             _ => Err(format!("unknown method or invalid argument list: {method}")),
         }
     }

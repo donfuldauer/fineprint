@@ -48,6 +48,11 @@ pub enum ReplayAction {
         /// The ordered priority decisions.
         sequence: Vec<(PlayerId, ChoiceResponse)>,
     },
+    /// Execute a sandbox command at the current decision.
+    Sandbox {
+        /// The strictly decoded SandboxRequest as JSON.
+        request: String,
+    },
     /// `submit_action(player, PlayerAction::Respond { request_id, response })`; every pass is
     /// one of these.
     Respond {

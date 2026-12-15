@@ -73,6 +73,9 @@ enum ActionWire {
         player: u64,
         sequence: Vec<(u64, ResponseWire)>,
     },
+    Sandbox {
+        request: String,
+    },
     #[serde(rename_all = "camelCase")]
     Respond {
         player: u64,
@@ -107,6 +110,9 @@ impl From<&ReplayAction> for ActionWire {
                     .map(|(p, a)| (p.get(), ResponseWire::from(a)))
                     .collect(),
             },
+            ReplayAction::Sandbox { request } => ActionWire::Sandbox {
+                request: request.clone(),
+            },
             ReplayAction::Respond {
                 player,
                 request_id,
@@ -136,6 +142,7 @@ impl From<ActionWire> for ReplayAction {
                     .map(|(p, a)| (PlayerId::new(p), ChoiceResponse::from(a)))
                     .collect(),
             },
+            ActionWire::Sandbox { request } => ReplayAction::Sandbox { request },
             ActionWire::Respond {
                 player,
                 request_id,

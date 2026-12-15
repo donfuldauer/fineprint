@@ -39,7 +39,10 @@ impl CanonicalEncode for Status {
 }
 
 /// What a permanent is attached to: a permanent or a player (REQ-ZONE-001 item 3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(deny_unknown_fields)]
 pub enum AttachTarget {
     /// Attached to the permanent with this id.
     Permanent(ObjectId),

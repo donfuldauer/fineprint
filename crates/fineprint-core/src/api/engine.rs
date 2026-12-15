@@ -120,6 +120,16 @@ pub trait IRulesEngine {
         action: PlayerAction,
     ) -> Result<StepResult, ApiError>;
 
+    /// Applies an out-of-rules command at a decision boundary (SRS 13.3).
+    ///
+    /// # Errors
+    /// Returns an error for unknown sessions, forbidden rewinds or invalid commands.
+    fn execute_sandbox_command(
+        &mut self,
+        session: MatchSessionId,
+        request: &crate::sandbox::SandboxRequest,
+    ) -> Result<StepResult, ApiError>;
+
     /// `concede`: legal at any time per CR 104.3a, whether or not the player has a pending
     /// choice; in a game of two the other player wins at once (CR 800.4 governs games of more).
     ///
@@ -294,6 +304,8 @@ struct Journal {
 
 /// One match.
 struct Session {
+    sandbox: crate::sandbox::SandboxMode<Arc<World>>,
+    edits: Vec<(usize, String)>,
     delta: Vec<crate::view::OmniscientEvent>,
     journal: Option<Journal>,
     origin: Origin,
@@ -324,7 +336,12 @@ impl Session {
         let mut game = GameState::new(origin.seed, SUPPORTED_SEATS, origin.format.starting_life)
             .map_err(internal)?;
         let players = game.turn_order().to_vec();
-        let mut zones = Zones::new(&players, ZonesConfig::default());
+        let mut zones = Zones::new(
+            &players,
+            ZonesConfig {
+                free_graveyard_reorder: origin.format.free_graveyard_reorder,
+            },
+        );
         let mut ids = IdGenerator::new();
         let mut defs = BTreeMap::new();
         for (&owner, deck) in players.iter().zip(&origin.decks) {
@@ -375,6 +392,8 @@ impl Session {
         let chunk =
             ChoiceSession::start(world.clone(), procedure(Arc::clone(&tap))).map_err(internal)?;
         let mut session = Session {
+            sandbox: crate::sandbox::SandboxMode::with_default_capacity(),
+            edits: Vec::new(),
             delta: Vec::new(),
             journal: None,
             origin,
@@ -391,6 +410,7 @@ impl Session {
             live: world,
         };
         let markers = session.settle()?;
+        session.record_tick();
         session.delta = super::domain::collect(&session.live, 0, markers, Vec::new());
         Ok(session)
     }
@@ -440,7 +460,7 @@ impl Session {
     /// The state version (REQ-NET-001): the accepted answers, plus 1 once a concession or a
     /// timeout loss ended the game. Every state-changing call raises it.
     fn state_version(&self) -> u64 {
-        let answers = u64::try_from(self.answers.len().saturating_add(self.shortcuts.len()))
+        let answers = u64::try_from(self.answers.len().saturating_add(self.shortcuts.len()).saturating_add(self.edits.len()))
             .unwrap_or(u64::MAX);
         answers.saturating_add(u64::from(self.terminal.is_some()))
     }
@@ -462,7 +482,7 @@ impl Session {
         .with_format(&w.format)
         .with_state_version(self.state_version())
         .with_match_id(&format!("match-{}", id.0))
-        .with_sandboxed(false)
+        .with_sandboxed(self.sandbox.sandboxed())
     }
 
     fn is_over(&self) -> bool {
@@ -520,6 +540,7 @@ impl Session {
         }
         self.excluded = None;
         let markers = self.settle()?;
+        self.record_tick();
         self.delta = super::domain::collect(
             &self.live,
             logged,
@@ -622,6 +643,8 @@ impl Session {
             decks: self.origin.decks.clone(),
             starting_player: self.origin.starting_player.map(PlayerId::get),
             cards,
+            sandboxed: self.sandbox.sandboxed(),
+            edits: self.edits.clone(),
             answers: self.answers.iter().map(AnswerWire::from).collect(),
             shortcuts: self.shortcuts.clone(),
             terminal: self.terminal.map(|t| match t {
@@ -887,8 +910,13 @@ impl RulesEngine {
             cards: Arc::new(cards),
         };
         let mut session = Session::open(origin).map_err(|e| e.to_string())?;
+        let mut edits = wire.edits.into_iter().peekable();
         let mut shortcuts = wire.shortcuts.into_iter().peekable();
         for answer in wire.answers.into_iter().map(Some).chain([None]) {
+            while let Some((_, json)) = edits.next_if(|(at, _)| *at == session.answers.len()) {
+                let request = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+                session.edit(&request, json).map_err(|e| e.to_string())?;
+            }
             if shortcuts
                 .peek()
                 .is_some_and(|p| p.at == session.answers.len())
@@ -912,6 +940,12 @@ impl RulesEngine {
         if shortcuts.next().is_some() {
             return Err("out-of-order shortcut".into());
         }
+        if edits.next().is_some() || (!wire.sandboxed && session.sandbox.sandboxed()) {
+            return Err("invalid sandbox history".into());
+        }
+        if wire.sandboxed {
+            session.sandbox.latch();
+        }
         if let Some(t) = wire.terminal {
             let terminal = match t {
                 TerminalWire::Concede(p) => Terminal::Concede(PlayerId::new(p)),
@@ -932,7 +966,18 @@ impl RulesEngine {
     }
 }
 
+#[path = "sandbox.rs"]
+mod sandbox;
+
 impl IRulesEngine for RulesEngine {
+    fn execute_sandbox_command(
+        &mut self,
+        session: MatchSessionId,
+        request: &crate::sandbox::SandboxRequest,
+    ) -> Result<StepResult, ApiError> {
+        self.sandbox_command(session, request)
+    }
+
     fn get_domain_events(
         &self,
         session: MatchSessionId,

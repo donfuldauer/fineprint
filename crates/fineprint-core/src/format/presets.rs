@@ -51,6 +51,8 @@ pub fn preset(id: &str) -> Option<FormatConfig> {
         card_policy: CardPolicy::casual(),
         timeout_policy: TimeoutPolicy::AutoPassThenDefaultChoice,
         deck_lists_open: false,
+        free_graveyard_reorder: false,
+        allow_engine_undo: false,
         ante: false,
         digital_extensions: DigitalExtensions {
             enabled: false,

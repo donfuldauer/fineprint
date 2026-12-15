@@ -34,6 +34,7 @@ mod payments;
 mod play;
 mod resolve;
 mod sagas;
+mod sandbox;
 pub(crate) mod smoke;
 mod tokens;
 mod triggers;
@@ -362,6 +363,10 @@ impl Transactional for World {
 }
 
 impl GameStartHost for World {
+    fn before_decision(&mut self, request: u64) {
+        self.restore_edit(request);
+    }
+
     fn game(&self) -> &GameState {
         &self.game
     }
@@ -495,6 +500,10 @@ fn idle_sba() -> SbaOutcome {
 }
 
 impl HeartbeatHost for World {
+    fn before_decision(&mut self, request: u64) {
+        self.restore_edit(request);
+    }
+
     fn game(&self) -> &GameState {
         &self.game
     }
