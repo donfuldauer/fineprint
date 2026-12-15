@@ -15,7 +15,7 @@ use fineprint_dsl::card::{CardDefinitionDSL, ColorBitmask};
 use fineprint_dsl::lint::{LintContext, SourceCharacteristics, SourceFaceCharacteristics};
 use fineprint_dsl::text::TextToken;
 
-const FAMILIES: [&str; 13] = [
+const FAMILIES: [&str; 14] = [
     "creatures",
     "lands",
     "keywords",
@@ -29,6 +29,7 @@ const FAMILIES: [&str; 13] = [
     "casting",
     "combat",
     "sba",
+    "format",
 ];
 
 const W: u8 = 1;
@@ -39,7 +40,33 @@ const G: u8 = 16;
 
 /// Hand-written expectations: (cardDefId, mana value, face colors, color identity), first face (the modal back is checked separately).
 /// Lands have no cost and no color; a colored mana land's identity is its produced color.
-const EXPECTED: [(&str, u32, u8, u8); 128] = [
+const EXPECTED: [(&str, u32, u8, u8); 154] = [
+    ("test.oath129_leader", 0, 0, 0),
+    ("test.oath129_signature", 0, 0, 0),
+    ("test.proof_learn", 1, 0, 0),
+    ("test.proof_replicate", 1, 0, 0),
+    ("test.proof_soulbond", 1, 0, 0),
+    ("test.trigger325_affinity", 2, 0, 0),
+    ("test.trigger325_both", 1, 0, 0),
+    ("test.trigger325_cascade", 1, 0, 0),
+    ("test.trigger325_changeling", 1, 0, 0),
+    ("test.trigger325_combined", 1, 0, 0),
+    ("test.trigger325_devoid", 1, G, G),
+    ("test.trigger325_equal", 1, 0, 0),
+    ("test.trigger325_evolve", 1, 0, 0),
+    ("test.trigger325_first", 0, 0, 0),
+    ("test.trigger325_increment", 1, 0, 0),
+    ("test.trigger325_infect", 1, 0, 0),
+    ("test.trigger325_large", 1, 0, 0),
+    ("test.trigger325_large2", 2, 0, 0),
+    ("test.trigger325_modular", 1, 0, 0),
+    ("test.trigger325_normal", 1, 0, 0),
+    ("test.trigger325_persist", 1, 0, 0),
+    ("test.trigger325_storm", 1, 0, 0),
+    ("test.trigger325_toxic", 1, 0, 0),
+    ("test.trigger325_undying", 1, 0, 0),
+    ("test.trigger325_wall", 1, 0, 0),
+    ("test.trigger325_wither", 1, 0, 0),
     ("test.plane_empty", 0, 0, 0),
     ("test.phenomenon_exit", 0, 0, 0),
     ("test.scheme_once", 0, 0, 0),
