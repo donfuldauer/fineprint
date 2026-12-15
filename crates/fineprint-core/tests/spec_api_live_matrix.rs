@@ -13,7 +13,7 @@
 //! | Stack | nested and spec_api_stack.rs (COPY_SPELL_OR_ABILITY and CHANGE_TARGETS) |
 //! | State | state, layouts, phase_out, equipment, control, designations, empower |
 //! | Keyword actions | merge, face_down, explore, discover |
-//! | Continuous and delayed effects | state, triggers |
+//! | Continuous, delayed and reflexive effects | state, triggers, reflexive |
 //! | Flow and memory | choices |
 //! | Native extension | copy |
 //!
@@ -609,5 +609,14 @@ fn req_dsl_010_merge_onto_token() {
         20,
         1,
         |v, i| assert_eq!(v["players"][i]["handCount"], 4),
+    );
+}
+
+#[test]
+fn req_dsl_010_reflexive() {
+    check(
+        json!([{"op":"REFLEXIVE_TRIGGER","ifActionTaken":[gain()],"effect":[gain()]}]),
+        22,
+        0,
     );
 }
