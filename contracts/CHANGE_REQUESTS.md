@@ -941,3 +941,19 @@ usual priority passes and YES_NO answers. Alternatively use shortcut
 Observations include MANDATORY_LOOP, STEP_BUDGET_EXCEEDED, CHAIN_COMPLETE
 and SHORTCUT_SHORTENED (passes executed). Consumers are the turn engine,
 client facade, and scenario runner.
+
+## CR-041 — Native invocation journal and usage breakdown (#302)
+
+Requested by #302 FP-183 for REQ-DSL-015, REQ-API-005 and REQ-ING-013.
+
+Add an ordered native invocation journal to GameState and ReplayLog. Each entry
+is the existing NativeRecord (id, version, params). Empty journals are omitted
+from saved state, state hashes and replay bytes. Nonempty journals contribute a
+dedicated state-hash leaf. Validate all recorded keys against the built-in
+registry before replay, including when requesting only a prefix. Expose
+NativeError through ReplayError. Full replay checks the reconstructed journal.
+
+Add per-key counts, the number of definitions scanned and the strict integer
+target result to the coverage breakdown alongside nativeCards and nativeEffects.
+The fraction is nativeCards over definitions scanned. This is informational
+and never changes support status.
