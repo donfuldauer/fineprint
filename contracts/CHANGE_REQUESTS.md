@@ -923,3 +923,21 @@ Requested by FP-113 and FP-185/186. Additive for callers except exhaustive event
 
 Consumers are the live host, combat solver, trigger interpreter, scenario runner and replay.
 Existing client answer schemas and no-band match formats are unchanged.
+
+## CR-040 — Heartbeat observation and scripted stack chains (#331, #118)
+
+Requirements REQ-LOOP-001, REQ-TEST-001. Extend HeartbeatHost with optional
+loop projection, configuration and halt notifications. Uninstrumented hosts
+retain their existing settlement limit. A repeated mandatory position ends
+the game with the existing draw reason. A budget pause publishes the existing
+EngineFaultEvent with STEP_BUDGET_EXCEEDED and no game result. A pause has
+no pending decision. No ordinary replay or hash field changes.
+
+Extend scenario SETUP with repeat {source, count?, unless?, kMax?} for an
+abstract stack ability which reinstalls itself with a fresh id until its
+remaining count runs out or the optional alternative is taken. Supply the
+usual priority passes and YES_NO answers. Alternatively use shortcut
+{proposer, passes} to negotiate priority passes with SHORTCUT_RESPONSE.
+Observations include MANDATORY_LOOP, STEP_BUDGET_EXCEEDED, CHAIN_COMPLETE
+and SHORTCUT_SHORTENED (passes executed). Consumers are the turn engine,
+client facade, and scenario runner.
