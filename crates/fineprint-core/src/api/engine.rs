@@ -307,7 +307,7 @@ impl Session {
         let mut game = GameState::new(origin.seed, SUPPORTED_SEATS, origin.format.starting_life)
             .map_err(internal)?;
         let players = game.turn_order().to_vec();
-        let mut zones = Zones::new(&players, ZonesConfig::default());
+        let mut zones = Zones::new(&players, ZonesConfig { free_graveyard_reorder: origin.format.free_graveyard_reorder });
         let mut ids = IdGenerator::new();
         let mut defs = BTreeMap::new();
         for (&owner, deck) in players.iter().zip(&origin.decks) {

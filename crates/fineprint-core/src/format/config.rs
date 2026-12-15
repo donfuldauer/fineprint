@@ -40,6 +40,12 @@ pub struct FormatConfig {
     pub timeout_policy: TimeoutPolicy,
     /// Whether deck lists are open.
     pub deck_lists_open: bool,
+    /// Allow reordering a graveyard (CR 404.2).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub free_graveyard_reorder: bool,
+    /// Permit engine-level decision rewind (SRS 2.5).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_engine_undo: bool,
     /// Whether ante is played.
     pub ante: bool,
     /// Digital-only extensions (REQ-FMT-004).
