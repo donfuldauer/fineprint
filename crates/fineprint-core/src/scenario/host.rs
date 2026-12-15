@@ -197,7 +197,16 @@ impl ObjectWorld for Board<'_> {
         };
         let kind = record.zone.kind();
         let query = LayoutQuery::new(kind).with_status(status);
-        let characteristics = if self.events.markers().is_prepare_spell(record.card) {
+        let dungeon = def.layout == fineprint_dsl::card::LayoutBehavior::Dungeon;
+        let characteristics = if dungeon {
+            // CR 309.2a, 309.2b, 309.2c. Setup represents the command object
+            // after venture. Use the placement validator for zone and face set.
+            let printed = smoke::characteristics(def, kind).ok()?;
+            if !printed.card_types.contains("Dungeon") {
+                return None;
+            }
+            printed
+        } else if self.events.markers().is_prepare_spell(record.card) {
             crate::layouts::prepare_spell_characteristics(def, self.vocab?).ok()?
         } else if let Some(p) = permanent.filter(|p| !p.components.is_empty()) {
             crate::sandbox::combined(p, self.defs, query, self.vocab?)?
@@ -208,6 +217,9 @@ impl ObjectWorld for Board<'_> {
         };
         let controller = match permanent {
             Some(p) => Some(p.controller()),
+            // CR 108.4, 109.4, 309.4c. The owner controls room abilities,
+            // but the dungeon card itself has no controller.
+            None if dungeon => None,
             // CR 315.6, 902.6. The generic zone record only supplies
             // controllers for spells and permanents. LIVE supplementary
             // command objects must agree with the match adapter at setup.
@@ -1881,6 +1893,65 @@ mod tests {
         let w = h.build_world(&s.setup).unwrap();
         let id = w.zones.contents(ZoneId::Battlefield)[0];
         (w, id)
+    }
+
+    /// REQ-SBA-001, REQ-TEST-001, REQ-ING-010. CR 309.2a, 309.2c, 309.6,
+    /// 109.4. Both the reference host and placement trial see the printed
+    /// command object. Completion removes it without a zone change.
+    #[test]
+    fn req_sba_001_dungeon_command_placement_and_completion() {
+        let definition = CardDefinitionDSL::from_json(include_bytes!(
+            "../../../../tests/fixtures/cards/sba/sba_dungeon.json"
+        ))
+        .unwrap();
+        let mut scenario = parse_scenario(include_bytes!(
+            "../../../../tests/scenarios/sba/bottom_room.pzl"
+        ))
+        .unwrap();
+        let mut host = StateHost::new();
+        host.add_card(definition.clone()).unwrap();
+        let report = crate::scenario::run_scenario(&scenario, &mut host);
+        assert!(report.passed, "{}", report.to_text());
+
+        for placement in [false, true] {
+            if placement {
+                scenario.setup.format = smoke::FORMAT.into();
+                scenario.setup.rules_baseline = crate::format::RULES_BASELINE.into();
+                scenario.setup.priority = None;
+            }
+            let mut w = host.build_world(&scenario.setup).unwrap();
+            let id = w.zones.contents(ZoneId::Command)[0];
+            let base = Board::of(&w).base(id).unwrap();
+            assert_eq!(base.controller, None);
+            assert!(!base.on_battlefield);
+            assert!(base.characteristics.card_types.contains("Dungeon"));
+            assert!(
+                base.characteristics
+                    .names
+                    .contains(&definition.faces[0].name)
+            );
+
+            let mut wrong_zone = scenario.setup.clone();
+            let zones = &mut wrong_zone.players[0].zones;
+            zones.hand.append(&mut zones.command);
+            assert!(host.build_world(&wrong_zone).is_err());
+
+            let card = w.zones.object(id).unwrap().card;
+            let face = definition.faces[0].clone();
+            let mut wrong_type = face.clone();
+            wrong_type.card_types = vec!["Creature".into()];
+            let mut back = face.clone();
+            back.face_kind = fineprint_dsl::card::FaceKind::Back;
+            for faces in [
+                vec![],
+                vec![back],
+                vec![wrong_type],
+                vec![face.clone(), face],
+            ] {
+                Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces = faces;
+                assert!(Board::of(&w).base(id).is_none());
+            }
+        }
     }
 
     // CR 701.52, 702.159. REQ-ING-010, REQ-TEST-001.

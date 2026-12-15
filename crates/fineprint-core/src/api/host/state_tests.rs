@@ -48,6 +48,13 @@ fn req_sub_003_live_dungeon_returns_for_reentry() {
             assert!(w.dungeons_outside(P1, None).is_empty());
             w.instruction(c, &ctx, &Instruction::Venture).unwrap();
             let first = w.zones.object_of_card(card).unwrap();
+            // CR 109.4, 309.2c, 309.4c. The room ability below still
+            // resolves for P2 despite the card having no controller.
+            let record = w.zones.object(first).unwrap();
+            assert_eq!((record.zone, record.owner), (ZoneId::Command, P2));
+            let base = Board::of(w).base(first).expect("dungeon characteristics");
+            assert!(base.characteristics.card_types.contains("Dungeon"));
+            assert_eq!(base.controller, None);
             assert_eq!(w.dungeon_progress(P2).unwrap().room, "hall");
             w.instruction(c, &ctx, &Instruction::Venture).unwrap();
             assert_eq!(w.dungeon_progress(P2).unwrap().room, "vault");

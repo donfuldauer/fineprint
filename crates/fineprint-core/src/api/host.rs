@@ -265,6 +265,13 @@ impl ObjectWorld for Board<'_> {
                     .copied()
                     .unwrap_or_else(|| p.controller()),
             ),
+            // CR 108.4, 109.4, 309.4c. The dungeon is uncontrolled.
+            // Its owner controls its room abilities.
+            None if kind == ZoneKind::Command
+                && def.layout == fineprint_dsl::card::LayoutBehavior::Dungeon =>
+            {
+                None
+            }
             None if kind == ZoneKind::Command => self
                 .planar
                 .filter(|&(plane, _)| plane == id)
