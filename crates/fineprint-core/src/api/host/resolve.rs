@@ -1162,7 +1162,7 @@ impl ResolveState for World {
                 return Ok(());
             }
             if matches!(entry.kind, EntryKind::Spell(_)) {
-                self.move_spell(*target, SpellDestination::Graveyard);
+                self.finish_spell(choices, *target, SpellDestination::Graveyard)?;
             } else {
                 self.pop_entry(*target);
             }
@@ -1419,19 +1419,6 @@ impl ResolveState for World {
                 {
                     self.play.error = Some(e);
                     return false;
-                }
-                if let Some(n) = self
-                    .face(new)
-                    .and_then(|f| f.loyalty)
-                    .map(|n| n.saturating_sub(self.play.entry.loyalty_reduction))
-                    && n > 0
-                    && let Err(err) = self.execute_one(GameEvent::AddCounters {
-                        target: crate::events::CounterTarget::Object(new),
-                        kind: "loyalty".into(),
-                        amount: n,
-                    })
-                {
-                    self.play.error = Some(err);
                 }
                 self.pop_entry(id);
                 true

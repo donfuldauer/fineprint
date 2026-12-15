@@ -971,15 +971,21 @@ impl HeartbeatHost for World {
         {
             self.resolve_designation(choices, &t.clone())?;
         }
-        let outcome = crate::resolve::resolve_top(self, choices)?;
-        if let Some((_, card)) = entrant {
-            let plan = std::mem::take(&mut self.play.entry);
-            if let Some(id) = self.zones.object_of_card(card)
-                && self.permanents.get(id).is_some()
-            {
-                self.complete_entry(choices, id, plan)?;
-            }
-        }
+        let outcome = if let Some((_, card)) = entrant {
+            let before = self.clone();
+            self.assemble_entry(&before, |w| {
+                let outcome = crate::resolve::resolve_top(w, choices)?;
+                let plan = std::mem::take(&mut w.play.entry);
+                if let Some(id) = w.zones.object_of_card(card)
+                    && w.permanents.get(id).is_some_and(|p| !p.status().face_down)
+                {
+                    w.complete_entry(choices, id, plan)?;
+                }
+                Ok(outcome)
+            })?
+        } else {
+            crate::resolve::resolve_top(self, choices)?
+        };
         match outcome {
             crate::resolve::ResolveOutcome::Resolved { object, .. } => {
                 self.publish(Domain::StackResolved { controller, object })

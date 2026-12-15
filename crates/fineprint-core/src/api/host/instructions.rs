@@ -16,6 +16,8 @@ use fineprint_dsl::effect::{DurationAST, Instruction, TapAction};
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Hooks {
+    pub(super) assembling_entry: bool,
+    pub(super) revealed_draws: std::collections::BTreeSet<ObjectId>,
     pub(super) current: Option<EvalContext>,
     pub(super) flow: super::flow::Flow,
     pub(super) token_id: Option<String>,
@@ -686,13 +688,19 @@ impl EffectHost for World {
         self.ninja_entry(&before)?;
         self.finish_token_copies()?;
         self.apply_damaged_counters(&before)?;
-        self.observe_batches(&before)?;
-        for (card, plan) in entries {
-            if let Some(id) = self.zones.object_of_card(card)
-                && self.permanents.get(id).is_some()
-            {
-                self.complete_entry(choices, id, plan)?;
-            }
+        if entries.is_empty() {
+            self.observe_batches(&before)?;
+        } else {
+            self.assemble_entry(&before, |w| {
+                for (card, plan) in entries {
+                    if let Some(id) = w.zones.object_of_card(card)
+                        && w.permanents.get(id).is_some()
+                    {
+                        w.complete_entry(choices, id, plan)?;
+                    }
+                }
+                Ok(())
+            })?;
         }
         // A countered or moved spell no longer owns targets or a proposal.
         let left: Vec<_> = self

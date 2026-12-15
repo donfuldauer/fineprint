@@ -65,24 +65,21 @@ impl TriggerScan {
         evaluated: Option<&crate::layers::Evaluated>,
     ) -> Vec<TriggeredAbilityAST> {
         let mut out = Vec::new();
-        // CR 702.95a, 113.7a. Discover Soulbond from current characteristics
-        // when layers grant or remove it. Pending triggers retain their snapshot.
-        let live = evaluated.filter(|_| !world.game.effects().is_empty());
-        let soulbond =
-            |a: &&AbilityAST| matches!(a, AbilityAST::Keyword(k) if k.keyword == "SOULBOND");
-        for ability in world
-            .active_faces_with(id, |player| {
+        // CR 603.6b. Layer evaluation already includes printed, copied and
+        // granted abilities, with removals and multiplicity applied.
+        let live = evaluated
+            .filter(|_| world.permanents.get(id).is_some() && !world.game.effects().is_empty());
+        let printed = if live.is_none() {
+            world.active_faces_with(id, |player| {
                 self.graveyard_suppressed(player, || world.live_rules())
             })
-            .into_iter()
-            .flat_map(|face| &face.abilities)
-            .filter(|a| live.is_none() || !soulbond(a))
-            .chain(
-                live.iter()
-                    .flat_map(|view| &view.characteristics.abilities)
-                    .filter(soulbond),
-            )
-        {
+        } else {
+            Vec::new()
+        };
+        for ability in printed.into_iter().flat_map(|face| &face.abilities).chain(
+            live.into_iter()
+                .flat_map(|view| &view.characteristics.abilities),
+        ) {
             match ability {
                 AbilityAST::Triggered(t) => out.push(t.clone()),
                 AbilityAST::Keyword(k) if k.keyword != "WARD" => {
@@ -99,18 +96,20 @@ impl TriggerScan {
                 _ => {}
             }
         }
-        // Abilities granted to a creature trigger under its current controller.
-        if let Some(view) = evaluated
-            && !world
-                .permanents
-                .attachments_of(crate::permanent::AttachTarget::Permanent(id))
-                .is_empty()
-        {
-            for a in &view.characteristics.abilities {
-                if let AbilityAST::Triggered(t) = a
-                    && !out.contains(t)
-                {
-                    out.push(t.clone());
+        // A local identifier may occur on several merged components or
+        // repeated grants. Keep it for the first occurrence and allocate
+        // collision-free identifiers in characteristic order for the rest.
+        if out.len() > 1 {
+            let mut ids: std::collections::BTreeSet<_> =
+                out.iter().map(|a| a.base.ability_id.clone()).collect();
+            let mut seen = std::collections::BTreeSet::new();
+            for (i, a) in out.iter_mut().enumerate() {
+                if !seen.insert(a.base.ability_id.clone()) {
+                    let mut candidate = format!("{}.instance.{i}", a.base.ability_id);
+                    while !ids.insert(candidate.clone()) {
+                        candidate.push('_');
+                    }
+                    a.base.ability_id = candidate;
                 }
             }
         }
@@ -552,10 +551,12 @@ impl World {
         // CR 603.10a. Snapshot a departing source's ability before the
         // simultaneous zone changes remove its registration.
         for mut t in waiting {
-            if let Some(a) = before
-                .triggered(t.source, &t.ability_id)
-                .or_else(|| self.triggered(t.source, &t.ability_id))
-            {
+            let registered = if t.look_back.is_some() {
+                before
+            } else {
+                &*self
+            };
+            if let Some(a) = registered.triggered(t.source, &t.ability_id) {
                 if let Some(x) = self
                     .trigger_source_x(t.source)
                     .or_else(|| before.trigger_source_x(t.source))
@@ -591,7 +592,25 @@ impl World {
         }
         Ok(())
     }
+    // CR 603.6a, 603.10. Nested counter/copy batches must not advance the
+    // cursor until every simultaneous entrant has its initial state.
+    pub(super) fn assemble_entry<T>(
+        &mut self,
+        before: &World,
+        apply: impl FnOnce(&mut Self) -> Result<T, Interrupt>,
+    ) -> Result<T, Interrupt> {
+        let outer = std::mem::replace(&mut self.play.hooks.assembling_entry, true);
+        let result = apply(self);
+        self.play.hooks.assembling_entry = outer;
+        let value = result?;
+        self.observe_batches(before)?;
+        Ok(value)
+    }
+
     pub(super) fn observe_batches(&mut self, before: &World) -> Result<(), Interrupt> {
+        if self.play.hooks.assembling_entry {
+            return Ok(());
+        }
         // Recompile when a source or one of the supported graveyard counts can change.
         // Match timestamps come from entry order, never the order of inspection.
         self.expire_flow(None)?;
@@ -770,7 +789,18 @@ impl World {
                     let mut observers = vec![];
                     let mut indexed = vec![];
                     let mut shifted = vec![];
-                    if let GameEvent::Draw { player } = e.instance.event() {
+                    if self.play.hooks.revealed_draws.remove(&m.old) {
+                        observers = self.zones.players();
+                        indexed.clone_from(&observers);
+                        if let ZoneId::Library(owner) = m.to
+                            && let Some(index) =
+                                self.library(owner).iter().position(|id| *id == m.new)
+                        {
+                            for &viewer in &observers {
+                                shifted.push((viewer, owner, index, m.new));
+                            }
+                        }
+                    } else if let GameEvent::Draw { player } = e.instance.event() {
                         // Re-establish positions only for a disclosed removal of
                         // the top card. Never infer an index after a hidden move.
                         let previous = before.library(*player);
@@ -1066,6 +1096,7 @@ impl World {
                 .collect::<Vec<_>>();
             for source in impending {
                 if let Some(perm) = self.permanents.get(source)
+                    && !perm.status().phased_out
                     && self.active_player() == Some(perm.controller())
                     && let Some(f) = self.face(source)
                 {
@@ -1466,7 +1497,15 @@ mod registration_tests {
             Layer::L6,
             LayerModification::AddAbility(granted.clone()),
         );
-        assert_eq!(registrations(&w), expected);
+        let actual = registrations(&w);
+        assert_eq!(actual[..2], expected);
+        assert_eq!(actual.len(), 3);
+        assert_eq!(actual[2].controller, P2);
+        assert_ne!(
+            actual[2].ability.base.ability_id,
+            actual[0].ability.base.ability_id
+        );
+        assert_eq!(actual[2].ability.effect, actual[0].ability.effect);
         w.permanents.set_phased_out(id, true).unwrap();
         assert!(registrations(&w).is_empty());
         w.permanents.set_phased_out(id, false).unwrap();

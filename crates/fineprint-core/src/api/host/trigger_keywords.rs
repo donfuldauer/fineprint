@@ -288,33 +288,34 @@ impl World {
             if let Some(record) = self.zones.object(dead) {
                 let owner = record.owner;
                 let card = record.card;
-                let plan = self.plan_entry(c, dead, owner)?;
+                use crate::effects::EffectHost;
                 let before = self.clone();
-                let event = GameEvent::ZoneChange {
-                    object: dead,
-                    request: MoveRequest {
-                        controller: Some(plan.controller.unwrap_or(owner)),
-                        ..MoveRequest::new(ZoneKind::Battlefield)
-                    },
-                    cause: ZoneChangeCause::Other,
-                };
-                self.with_context(|ctx| ctx.execute(EventInstance::new(event)))
-                    .map_err(|e| failure(e.to_string()))?;
-                let new = self
-                    .zones
-                    .object_of_card(card)
-                    .ok_or_else(|| failure("missing entrant".into()))?;
-                // CR 603.6d: the counter is present when observers first see the creature.
-                self.with_context(|ctx| {
-                    ctx.execute(EventInstance::new(GameEvent::AddCounters {
-                        target: CounterTarget::Object(new),
-                        kind: kind.clone(),
-                        amount: 1,
-                    }))
-                })
-                .map_err(|e| failure(e.to_string()))?;
-                self.observe_batches(&before)?;
-                self.complete_entry(c, new, plan)?;
+                self.assemble_entry(&before, |w| {
+                    w.emit(
+                        c,
+                        EventBatch::from_events(vec![GameEvent::ZoneChange {
+                            object: dead,
+                            request: MoveRequest {
+                                controller: Some(owner),
+                                ..MoveRequest::new(ZoneKind::Battlefield)
+                            },
+                            cause: ZoneChangeCause::Other,
+                        }]),
+                    )?;
+                    if let Some(new) = w.zones.object_of_card(card)
+                        && w.permanents.get(new).is_some()
+                    {
+                        w.emit(
+                            c,
+                            EventBatch::from_events(vec![GameEvent::AddCounters {
+                                target: CounterTarget::Object(new),
+                                kind: kind.clone(),
+                                amount: 1,
+                            }]),
+                        )?;
+                    }
+                    Ok(())
+                })?;
             }
             return Ok(true);
         }
@@ -910,6 +911,37 @@ mod tests {
                 w.move_card(back, ZoneKind::Graveyard, None, ZoneChangeCause::Destroy)
                     .expect("die again");
                 assert!(w.play.waiting.is_empty());
+            });
+        }
+    }
+    #[test]
+    fn req_event_001_redirected_persist_and_undying_never_receive_counters() {
+        use crate::replacement::{
+            Action, BusEventKind, EventMatcher, Modification, ReplacementEffect,
+        };
+        for (keyword, kind) in [("PERSIST", "-1/-1"), ("UNDYING", "+1/+1")] {
+            let (mut w, id) = world(0, 0);
+            grant(&mut w, id, keyword, json!(null));
+            let card = w.zones.object(id).unwrap().card;
+            w.move_card(id, ZoneKind::Graveyard, None, ZoneChangeCause::Destroy)
+                .unwrap();
+            let mut matcher = EventMatcher::new(BusEventKind::ZoneChange);
+            matcher.from = Some(ZoneKind::Graveyard);
+            matcher.to = Some(ZoneKind::Battlefield);
+            w.replacements
+                .add(ReplacementEffect::new(
+                    w.game.issue_effect_id().unwrap(),
+                    matcher,
+                    Action::Modify(Modification::SetDestination(ZoneKind::Exile)),
+                ))
+                .unwrap();
+            with_choices(w, |w, c| {
+                w.stack_waiting(&[P1, P2], c).unwrap();
+                let trigger = w.play.stack.pop().unwrap();
+                assert!(w.resolve_keyword_instruction(c, &trigger, 0).unwrap());
+                let new = w.zones.object_of_card(card).unwrap();
+                assert_eq!(w.zones.object(new).unwrap().zone, ZoneId::Exile);
+                assert_eq!(w.events.markers().counter(new, kind), 0);
             });
         }
     }
