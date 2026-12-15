@@ -1,0 +1,93 @@
+# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+# If a copy of the MPL was not distributed with this file, You can obtain one at
+# https://mozilla.org/MPL/2.0/.
+
+name: Performance trend
+on:
+  push:
+    tags: ["phase-*-green"]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
+    paths:
+      - "crates/**"
+      - "tests/**"
+      - "xtask/**"
+      - "Cargo.*"
+      - ".cargo/**"
+      - "rust-toolchain.toml"
+      - ".github/workflows/bench.yml"
+  workflow_dispatch:
+    inputs:
+      gate:
+        description: Apply phase gate threshold
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  trend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    env:
+      CARGO_INCREMENTAL: "0"
+      PHASE_GATE: ${{ inputs.gate || startsWith(github.base_ref, 'review-base/') || startsWith(github.head_ref, 'gate/') || contains(github.event.pull_request.labels.*.name, 'review:gate') }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Locate previous phase baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Gate reviews target an older review base. Use the new tree's ancestry there.
+          base="$BASE_SHA"
+          if [[ "$GITHUB_BASE_REF" == review-base/* ]]; then base="$GITHUB_SHA"; fi
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then base="$GITHUB_SHA^"; fi
+          tag=$(git describe --tags --match 'phase-*-green' --abbrev=0 "$base" 2>/dev/null || true)
+          if [[ -z "$tag" ]] || ! git cat-file -e "$tag:xtask/src/bench.rs" 2>/dev/null; then
+            echo 'First phase using this benchmark suite.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          sha=$(git rev-parse "$tag^{commit}")
+          echo "Baseline: $tag ($sha)" >> "$GITHUB_STEP_SUMMARY"
+          run=$(gh run list --workflow bench.yml --event push --commit "$sha" --status success --json databaseId --jq '.[0].databaseId // empty')
+          if [[ -n "$run" ]] && gh run download "$run" --name "trend-$sha" --dir "$RUNNER_TEMP/prior"; then
+            test -s "$RUNNER_TEMP/prior/medians.json"
+          else
+            # Expired artifact: never silently waive the gate. Measure the immutable tag.
+            echo "REMEASURE=$sha" >> "$GITHUB_ENV"
+          fi
+      - name: Recover expired baseline
+        if: env.REMEASURE != ''
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/base" "$REMEASURE"
+          cd "$RUNNER_TEMP/base"
+          export CRITERION_HOME="$RUNNER_TEMP/old-criterion"
+          mkdir -p "$RUNNER_TEMP/prior"
+          cargo bench --locked -p fineprint-core --bench layers_recompute -- recompute_200 --noplot
+          cargo run --release --locked -p xtask -- bench "$CRITERION_HOME" "$RUNNER_TEMP/prior/medians.json"
+      - name: Compare medians
+        run: |
+          set -euo pipefail
+          export CRITERION_HOME="$RUNNER_TEMP/criterion"
+          cargo bench --locked -p fineprint-core --bench layers_recompute -- recompute_200 --noplot
+          args=()
+          if [[ -f "$RUNNER_TEMP/prior/medians.json" ]]; then
+            args+=("$RUNNER_TEMP/prior/medians.json")
+            if [[ "$PHASE_GATE" == true ]]; then args+=(--gate); fi
+          fi
+          cargo run --release --locked -p xtask -- bench "$CRITERION_HOME" "$RUNNER_TEMP/medians.json" "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4.6.2
+        if: always()
+        with:
+          name: trend-${{ github.sha }}
+          path: ${{ runner.temp }}/medians.json
+          if-no-files-found: error
+          retention-days: 90
