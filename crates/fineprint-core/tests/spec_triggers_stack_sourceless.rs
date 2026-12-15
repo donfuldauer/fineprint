@@ -96,6 +96,8 @@ fn req_event_002_sourceless_fire_shape() {
         assert_eq!(
             st.fire(P2, P2, ability),
             Some(PendingTrigger {
+                snapshot: None,
+                occurrences: Vec::new(),
                 origin: TriggerOrigin::Sourceless(ability),
                 controller: P2,
                 source: None,

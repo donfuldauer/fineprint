@@ -263,7 +263,12 @@ fn number(memory: Option<&Memory>, key: &str) -> Option<i64> {
 }
 
 /// The (this turn, this game) trigger counts of `ability_id` on `source`.
-fn counts(memory: &MemoryTable, source: ObjectId, ability_id: &str, turn: i64) -> (i64, i64) {
+pub(super) fn counts(
+    memory: &MemoryTable,
+    source: ObjectId,
+    ability_id: &str,
+    turn: i64,
+) -> (i64, i64) {
     let mem = memory.get(source);
     let this_turn = if number(mem, &turn_key(ability_id)) == Some(turn) {
         number(mem, &turn_count_key(ability_id)).unwrap_or(0)
@@ -278,13 +283,13 @@ fn counts(memory: &MemoryTable, source: ObjectId, ability_id: &str, turn: i64) -
 
 /// Whether the counts are below `limit` (SRS 8.2 item 8; CR 603.2h covers the "Do this only
 /// once each turn" form).
-fn within(limit: &ActivationLimit, (this_turn, this_game): (i64, i64)) -> bool {
+pub(super) fn within(limit: &ActivationLimit, (this_turn, this_game): (i64, i64)) -> bool {
     limit.per_turn.is_none_or(|n| this_turn < i64::from(n))
         && limit.per_game.is_none_or(|n| this_game < i64::from(n))
 }
 
 /// Records one triggering of `ability_id` on `source` in `turn`.
-fn record(
+pub(super) fn record(
     memory: &mut MemoryTable,
     source: ObjectId,
     ability_id: &str,

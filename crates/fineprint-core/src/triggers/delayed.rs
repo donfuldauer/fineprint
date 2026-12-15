@@ -5,7 +5,7 @@
 //! Delayed triggered abilities (REQ-EVENT-002, CR 603.7, SRS 8.2 item 5) and reflexive
 //! triggered abilities (CR 603.12).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use fineprint_base::ids::{ObjectId, PlayerId};
 use fineprint_dsl::ability::{ActivationLimit, TriggeredAbilityAST};
@@ -199,10 +199,8 @@ impl DelayedTriggers {
     /// Each remaining element yields a [`PendingTrigger`] with origin
     /// [`TriggerOrigin::Delayed`], the `delayed#<n>` ability id, the overlaid bindings, and
     /// option, targets and modes as [`PendingTrigger::from_waiting`]. A one-shot registration
-    /// yields at most one pending trigger, for the first element in input order that passes
-    /// its condition, and is then removed; a dropped element does not consume it (CR 603.7b; the
-    /// controller's choice of event is replaced by first-in-creation-order, a recorded
-    /// decision). A registration with a stated duration yields one per passing element and
+    /// yields at most one pending trigger, holding the passing occurrences for its controller to
+    /// choose before placement (CR 603.7b). A dropped element does not consume it. A registration with a stated duration yields one per passing element and
     /// stays. Other elements are ignored.
     pub fn take_triggered<E: TriggerEnv + ?Sized>(
         &mut self,
@@ -210,8 +208,8 @@ impl DelayedTriggers {
         turn: u64,
         waiting: &[WaitingTrigger],
     ) -> Vec<PendingTrigger> {
-        let mut fired_once: BTreeSet<u64> = BTreeSet::new();
-        let mut out = Vec::new();
+        let mut fired_once: BTreeMap<u64, usize> = BTreeMap::new();
+        let mut out: Vec<PendingTrigger> = Vec::new();
         for w in waiting {
             let Some(n) = self.lookup(w.source, &w.ability_id) else {
                 continue;
@@ -219,10 +217,6 @@ impl DelayedTriggers {
             let Some(d) = self.entries.get(&n) else {
                 continue;
             };
-            if d.one_shot && fired_once.contains(&n) {
-                // CR 603.7b: a delayed trigger with no stated duration triggers only once.
-                continue;
-            }
             let mut bindings = w.bindings.clone();
             for (name, value) in &d.captured {
                 bindings.insert(name.clone(), value.clone());
@@ -237,6 +231,11 @@ impl DelayedTriggers {
             if !condition_ok(env, view, n, d, &bindings) {
                 continue;
             }
+            // CR 603.7b: alternatives of a single triggering spend no extra limit.
+            if let Some(&index) = fired_once.get(&n) {
+                out[index].occurrences.push(bindings);
+                continue;
+            }
             // CR 603.2h: the trigger limit, counted only for an element whose condition held.
             if let Some(limit) = d.ability.limit
                 && let Some(entry) = self.entries.get_mut(&n)
@@ -248,7 +247,7 @@ impl DelayedTriggers {
                 continue;
             };
             if d.one_shot {
-                fired_once.insert(n);
+                fired_once.insert(n, out.len());
             }
             let mut pending =
                 PendingTrigger::from_waiting(w.clone(), &d.ability, TriggerOrigin::Delayed);
@@ -256,7 +255,7 @@ impl DelayedTriggers {
             pending.bindings = bindings;
             out.push(pending);
         }
-        for n in fired_once {
+        for n in fired_once.into_keys() {
             self.entries.remove(&n);
         }
         out

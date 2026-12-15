@@ -163,6 +163,8 @@ impl SourcelessTriggers {
         let mut bindings = BTreeMap::new();
         bindings.insert("player".to_owned(), EventField::Player(holder));
         Some(PendingTrigger {
+            snapshot: None,
+            occurrences: Vec::new(),
             origin: TriggerOrigin::Sourceless(ability),
             controller,
             source: None,

@@ -220,3 +220,30 @@ fn req_event_002_state_trigger_new_is_empty() {
     assert!(st.check(&env).is_empty());
     assert_eq!(st, StateTriggers::new());
 }
+
+#[test]
+fn req_event_002_state_limits_survive_departure_and_tracker_recreation() {
+    use fineprint_core::memory::MemoryTable;
+    use fineprint_dsl::ability::ActivationLimit;
+    let mut a = state_ability("test.limited", "cond");
+    a.limit = Some(ActivationLimit {
+        per_turn: Some(1),
+        per_game: Some(2),
+    });
+    let env = CondEnv::new().with_post(reg(4, P1, a)).cond_true("cond");
+    let mut st = StateTriggers::new();
+    let mut ledger = MemoryTable::new();
+    for turn in [1, 2] {
+        assert_eq!(st.check_with_memory(&env, &mut ledger, turn).len(), 1);
+        assert!(st.instance_left_stack(oid(4), "test.limited"));
+        assert!(st.check_with_memory(&env, &mut ledger, turn).is_empty());
+    }
+    assert!(
+        StateTriggers::new()
+            .check_with_memory(&env, &mut ledger, 3)
+            .is_empty()
+    );
+    assert_eq!(st.check(&env).len(), 1);
+    assert!(st.instance_left_stack(oid(4), "test.limited"));
+    assert!(st.check(&env).is_empty());
+}
