@@ -143,6 +143,12 @@ function cardDrops(field: HTMLElement, signal: AbortSignal) {
       }
       if (drag) field.classList.toggle("drag-over", overField(event));
     };
+    // Prevent the browser from treating a card drag as a fling. Otherwise the
+    // next tap can stop scrolling instead of clicking the chosen target.
+    tile.addEventListener("touchmove", (event) => {
+      if (drag?.tile === tile && event.cancelable && event.touches.length === 1)
+        event.preventDefault();
+    }, { passive: false, signal });
     tile.onpointerup = (event) => {
       if (event.pointerId !== touch?.pointerId) return;
       touch = undefined;
