@@ -603,7 +603,7 @@ natively or through the replay module), any other `IRulesEngine` implementor (`R
 answers from its recording), and the FFI, .NET and WebAssembly bindings, which wrap the methods later.
 
 ## CR-024 — IRulesEngine (SRS 13.2): execute_sandbox_command (REQ-API-003)
-Requested by: #84 FP-082   Kind: additive for callers   Status: open (owner FP-077 #79)
+Requested by: #84 FP-082   Kind: additive for callers   Status: accepted via CR-030
 Change: one method appended to `fineprint_core::api::IRulesEngine`, implemented on `RulesEngine`:
 `fn execute_sandbox_command(&mut self, session: MatchSessionId, request: &SandboxRequest) -> Result<StepResult, ApiError>`
 (`executeSandboxCommand`, SRS 13.2), with `fineprint_core::sandbox::{SandboxRequest, SandboxCommand}` as delivered by
@@ -762,3 +762,21 @@ Why: trusted executed batches expose private identities and omit actions outside
 event bus. A single acting-seat stream cannot safely serve every recipient. Two
 separately maintained answer schemas can drift when the choice protocol grows.
 Consumers: RulesEngine, ReplayRecorder, native and browser bindings, player clients.
+
+## CR-030 — Format options and replayable sandbox commands
+Requested by: #212 FP-158 and #345 FP-200   Kind: additive wire fields and new action   Status: accepted
+
+Apply CR-024. Add independent FormatConfig flags freeGraveyardReorder and
+allowEngineUndo (both false when absent and omitted when false). Include enabled
+options in the format hash. Gate rewind before executing it. Add a Sandbox action
+carrying the request JSON to replay logs and persist the sandbox flag and ordered
+edits in saved sessions. Existing matches without sandbox activity keep their
+wire representation. Expose request serialization for bindings. Add a default
+priority checkpoint hook to HeartbeatHost for applying pending sandbox edits
+before collecting legal actions.
+
+Why: the engine re-executes the current turn at each decision, so an edit to a
+temporary projected state alone disappears. Both format switches belong to the
+match settings and must survive serialization.
+Consumers: FormatConfig constructors, RulesEngine, ReplayRecorder, bindings and
+replay readers.
