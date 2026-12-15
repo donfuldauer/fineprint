@@ -39,16 +39,25 @@ def exercise(client, kind):
             else:
                 assert "input closed" in result.stderr.lower(), result.stderr
             delimiter = "Your view " if kind == "c" else "> "
-            views = [json.JSONDecoder().raw_decode(chunk)[0]
-                     for chunk in result.stdout.split(delimiter) if chunk.startswith("{")]
+            records = [json.JSONDecoder().raw_decode(chunk)[0]
+                       for chunk in result.stdout.split(delimiter) if chunk.startswith("{")]
+            # .NET emits an event on the answer prompt's line before the next view.
+            views = [record for record in records if "viewerId" in record or "zones" in record]
+            assert all(record in views or (kind == "dotnet" and record.get("type"))
+                       for record in records)
             assert len(views) == 2, (mode, seat, result.stdout[-500:])
             for view in views:
                 viewer = f"PLAYER_{seat}"
                 assert len(view["players"]) == count and view["viewerId"] == viewer
                 hands = view["zones"]["hands"]
                 assert hands[viewer] and all(card.get("cardDefId") for card in hands[viewer])
+                assert set(hands) == {f"PLAYER_{index}" for index in range(1, count + 1)}
+                # CR 810.5 allows the partner in each adjacent pair to review this hand.
+                partner = f"PLAYER_{((seat - 1) ^ 1) + 1}" if mode == "two-headed-giant" else None
                 for other, hand in hands.items():
-                    if other != viewer:
+                    if other == partner:
+                        assert hand and all(card.get("cardDefId") for card in hand)
+                    elif other != viewer:
                         assert all(card.get("hidden") and not card.get("cardDefId") for card in hand)
             print(kind, mode, seat, "private response passed")
 
