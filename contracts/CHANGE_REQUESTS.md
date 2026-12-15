@@ -1416,12 +1416,15 @@ Resolve native.action.open_an_attraction, native.action.roll_to_visit_your_attra
 and native.action.assemble_a_contraption at version 1 with empty parameters.
 Event variants VISIT_1 through VISIT_6 on ROLLED_DIE encode lit-number
 triggers. CRANK on DESIGNATION_GAINED denotes a selected crank.
-Sector and sprocket choices use the existing option protocol. Expose
-assignments on public permanents in optional view fields.
+Sector and sprocket choices use the existing option protocol. The existing
+public permanent designation map carries text values under two optional
+keys. `sector` is the chosen sector (`alpha`, `beta`, or `gamma`).
+`sprocket` is the assigned sprocket (`1`, `2`, or `3`, each a string).
+No public fields are added.
 
 Why: REQ-OBJ-002 and REQ-SBA-001 require opt-in Attraction gameplay and
 ordered sector designations. Existing formats keep their deck restrictions
-and omit the new fields.
+and omit these keys.
 
 Consumers affected: format discovery, clients, validation, native registry,
 replay fingerprints, trigger projection and public views. Strict older
