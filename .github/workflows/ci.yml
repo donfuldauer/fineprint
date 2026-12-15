@@ -835,13 +835,39 @@ jobs:
           cargo build --locked --release -p fineprint-cli
           python clients/cli/check.py target/release/fineprint-cli
 
+  c-demo:
+    name: c-demo (${{ matrix.os }})
+    needs: changes
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4.2.2
+        if: needs.changes.outputs.code == 'true'
+      - name: Verify C seat privacy and compare the final state hash with Rust
+        if: needs.changes.outputs.code == 'true'
+        shell: bash
+        run: |
+          cargo run --locked --release -p xtask -- demo-db
+          cargo build --locked --release -p fineprint-ffi -p fineprint-cli
+          cmake -S clients/c-demo -B target/c-demo -DCMAKE_BUILD_TYPE=Release
+          cmake --build target/c-demo --config Release
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python clients/c-demo/check.py target/c-demo/Release/fp-demo.exe target/release/fineprint-cli.exe
+          else
+            python clients/c-demo/check.py target/c-demo/fp-demo target/release/fineprint-cli
+          fi
+
   main-status:
     name: main-status
     # Pull requests skip this job. On main (push, nightly, workflow_dispatch from main) a failed
     # run opens or comments on the `ci:main-broken` issue, and a passing run closes it, so a
     # Windows- or macOS-only break that the pull-request tier did not run is fixed first
     # (docs/DECISIONS.md "CI — PR tiers").
-    needs: [changes, c-abi, fmt, clippy, test, pzl, guards, req-coverage, differential, bench, wasm, web-demo, dotnet, dotnet-pack, dotnet-install, dotnet-demo, cli-demo]
+    needs: [changes, c-abi, fmt, clippy, test, pzl, guards, req-coverage, differential, bench, wasm, web-demo, dotnet, dotnet-pack, dotnet-install, dotnet-demo, cli-demo, c-demo]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
