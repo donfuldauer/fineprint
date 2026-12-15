@@ -27,6 +27,23 @@ impl RulesEngine {
         if s.state_version() != 0 || s.sandbox.sandboxed() || s.shortcut.is_some() {
             return Err(internal("simulation requires a fresh match"));
         }
+        if crate::format::subgames::enabled(&s.origin.format) {
+            // CR 730.6. Use the interactive frame stack even for disposable
+            // simulations so deeply nested casts never recurse into another
+            // turn and all request IDs remain match-wide.
+            let mut child = super::Session::open(s.origin.clone())?;
+            while let Some(q) = child.routed_pending() {
+                budget = budget
+                    .checked_sub(1)
+                    .ok_or_else(|| internal("simulation budget exceeded"))?;
+                let response = answer(&q).ok_or_else(|| internal("bot cannot answer"))?;
+                match child.answer(response) {
+                    Ok(_) | Err(ApiError::IllegalResponse(_)) => (),
+                    Err(err) => return Err(err),
+                }
+            }
+            return child.live.game_over.ok_or(ApiError::NoPendingChoice);
+        }
         let mut world = s
             .chunk
             .as_ref()
@@ -70,7 +87,6 @@ impl RulesEngine {
                 }
             };
             let mut ctx = ChoiceContext::inline(&mut choose);
-            next.play.inline_subgames = true;
             let result = advance(&mut next, &mut ctx);
             if let Some(err) = ctx.protocol_error() {
                 return Err(internal(err));
