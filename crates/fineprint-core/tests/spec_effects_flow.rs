@@ -213,7 +213,43 @@ fn fe4_object_gone_before_its_turn_is_skipped_req_dsl_010_cr_101_3_cr_608_2h() {
         objects: sel("x"),
         no_regeneration: None,
     }];
-    let r = frun(h, &c, &for_each(EventSubject::Object(sel("x")), None, body)).ok();
+    // CR 404.3: only P1 has two simultaneous arrivals.
+    use fineprint_core::choice::{ChoiceType, OrderDestination};
+    let answer = ChoiceResponse::SubmitOrdering {
+        top: vec![],
+        bottom: vec![],
+        graveyard: vec![o1, o2],
+    };
+    let r = frun_with(
+        h,
+        &c,
+        &for_each(EventSubject::Object(sel("x")), None, body),
+        &[answer],
+    )
+    .ok();
+    assert_eq!(r.requests.len(), 1);
+    let req = &r.requests[0];
+    assert_eq!(req.chooser, P1);
+    assert_eq!(req.choice_type, ChoiceType::OrderCards);
+    assert_eq!(req.reason.cr, "CR 404.3");
+    assert_eq!((req.min, req.max), (2, 2));
+    assert!(!req.hidden);
+    assert_eq!(
+        req.payload,
+        ChoicePayload::OrderCards {
+            cards: vec![o1, o2],
+            destinations: vec![OrderDestination::Graveyard],
+        }
+    );
+    let after = &r.after.s;
+    assert_eq!(
+        after.contents(ZoneId::Graveyard(P1)),
+        [o1, o2].map(|o| after.now(o).unwrap())
+    );
+    assert_eq!(
+        after.contents(ZoneId::Graveyard(P2)),
+        [after.now(o3).unwrap()]
+    );
     let n = r.nested();
     assert_eq!(
         n.len(),
