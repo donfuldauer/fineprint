@@ -140,6 +140,9 @@ pub(super) fn validate(
     cat: &dyn CardCatalog,
 ) -> Result<(), Error> {
     let invalid = Error::InvalidCommander;
+    if super::ext_unset::enabled(f) {
+        return super::ext_unset::validate(d, cat);
+    }
     if super::planechase::enabled(f) || super::archenemy::enabled(f) {
         return super::planechase::validate(d, f, cat);
     }

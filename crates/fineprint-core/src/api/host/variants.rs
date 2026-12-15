@@ -15,6 +15,8 @@ pub(crate) struct Supplements {
     pub(super) controller: Option<PlayerId>,
     pub(super) rolls: u32,
     schemes: Vec<ObjectId>,
+    pub(super) cranks: BTreeMap<PlayerId, i64>,
+    pub(super) upkeep: Option<PlayerId>,
 }
 impl Supplements {
     pub(in crate::api) fn planar(&self) -> Option<(ObjectId, PlayerId)> {
@@ -24,6 +26,11 @@ impl Supplements {
         self.plane == Some(id) || self.schemes.contains(&id)
     }
     pub(super) fn encode(&self, out: &mut Vec<u8>) {
+        if !self.cranks.is_empty() || self.upkeep.is_some() {
+            out.extend_from_slice(b"cranks");
+            self.cranks.encode_canonical(out);
+            self.upkeep.encode_canonical(out);
+        }
         if self.decks.is_empty() {
             return;
         }
@@ -36,7 +43,7 @@ impl Supplements {
     }
 }
 
-fn occurrence(kind: EventKind, p: PlayerId, id: ObjectId, label: &str) -> TriggerEvent {
+pub(super) fn occurrence(kind: EventKind, p: PlayerId, id: ObjectId, label: &str) -> TriggerEvent {
     TriggerEvent::new(vec![kind])
         .with_player(p)
         .with_object(Some(id), Some(id))

@@ -51,6 +51,18 @@ impl World {
         };
         match call.key.id() {
             "native.digital" => self.digital_action(&mut out, choices, &ctx, call.params)?,
+            "native.action.open_an_attraction" | "native.action.assemble_a_contraption"
+                if call.params.is_empty() =>
+            {
+                self.open_supplement(
+                    choices,
+                    controller,
+                    call.key.id() == "native.action.assemble_a_contraption",
+                )?
+            }
+            "native.action.roll_to_visit_your_attractions" if call.params.is_empty() => {
+                self.visit_roll(controller)?
+            }
             // CR 701.69a. This is not regeneration and does not remove the permanent from combat.
             "native.action.heal" | "native.damage.remove_all" if call.params.len() == 1 => {
                 for id in objects(self, "objects")? {

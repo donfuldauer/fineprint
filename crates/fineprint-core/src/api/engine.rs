@@ -378,7 +378,8 @@ impl Session {
         let mut command = super::host::Command::default();
         let mut supplements = BTreeMap::new();
         for (&owner, deck) in players.iter().zip(&origin.decks) {
-            if crate::format::planechase::enabled(&origin.format)
+            if crate::format::ext_unset::enabled(&origin.format)
+                || crate::format::planechase::enabled(&origin.format)
                 || crate::format::archenemy::enabled(&origin.format)
             {
                 let mut order = Vec::new();

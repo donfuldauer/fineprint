@@ -56,6 +56,7 @@ struct PlayerZones {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Zones {
     pub(crate) layer_change: crate::layers::LayerChange,
+    pub(crate) special_backs: BTreeMap<CardId, bool>,
     config: ZonesConfig,
     players: Arc<BTreeMap<PlayerId, PlayerZones>>,
     /// Unordered; ascending ObjectId.
@@ -109,6 +110,7 @@ impl Zones {
             .collect();
         Zones {
             layer_change: Default::default(),
+            special_backs: BTreeMap::new(),
             config,
             players: Arc::new(players),
             battlefield: Arc::default(),
@@ -398,6 +400,19 @@ impl Zones {
         req: MoveRequest,
     ) -> Result<Moved, ZoneError> {
         let record = self.record(id)?;
+        // CR 718.6. Enforce physical card backs even on state-based moves.
+        let req = match self.special_backs.get(&record.card) {
+            Some(false)
+                if !matches!(
+                    req.to,
+                    ZoneKind::Battlefield | ZoneKind::Exile | ZoneKind::Command
+                ) =>
+            {
+                MoveRequest::new(ZoneKind::Command)
+            }
+            Some(true) if req.to == ZoneKind::Graveyard => MoveRequest::new(ZoneKind::Command),
+            _ => req,
+        };
         let controller = self.resolve_controller(&req, record.owner)?;
         // CR 400.3: a per-player destination is the owner's zone.
         let dest = ZoneId::of(req.to, record.owner);
@@ -759,5 +774,9 @@ impl CanonicalEncode for Zones {
         self.encode_zone(ZoneKind::Command, self.command.iter(), out);
         self.retired.encode_canonical(out);
         self.max_issued.encode_canonical(out);
+        if !self.special_backs.is_empty() {
+            out.extend_from_slice(b"special-backs");
+            self.special_backs.encode_canonical(out);
+        }
     }
 }

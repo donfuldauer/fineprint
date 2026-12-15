@@ -16,6 +16,7 @@ mod commander;
 pub mod community;
 pub(crate) mod digital_1;
 pub(crate) mod digital_2;
+pub mod ext_unset;
 pub mod planechase;
 pub(crate) mod vanguard_conspiracy;
 pub use commander::{brawl, commander};
@@ -47,6 +48,7 @@ pub const ALL_PRESET_IDS: &[&str] = &[
     "brawl",
     "oathbreaker",
     "two-headed-giant",
+    "unset",
     "planechase",
     "archenemy",
     "vanguard",

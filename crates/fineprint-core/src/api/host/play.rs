@@ -466,7 +466,7 @@ impl World {
             .ok_or_else(|| failure("missing destination object".into()))
     }
 
-    fn put_onto_battlefield(
+    pub(super) fn put_onto_battlefield(
         &mut self,
         choices: &mut ChoiceContext<'_>,
         p: PlayerId,

@@ -102,7 +102,7 @@ pub(super) fn ask(
     })
 }
 
-fn text(
+pub(super) fn text(
     c: &mut ChoiceContext<'_>,
     p: PlayerId,
     source: ObjectId,

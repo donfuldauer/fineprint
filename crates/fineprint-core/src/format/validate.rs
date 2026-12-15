@@ -300,11 +300,13 @@ pub fn validate_deck(
         }
         if (main.contains_key(id) || side.contains_key(id))
             && catalog.definition(id).is_some_and(|c| {
-                matches!(
-                    c.layout,
-                    fineprint_dsl::card::LayoutBehavior::Planar
-                        | fineprint_dsl::card::LayoutBehavior::Scheme
-                )
+                super::ext_unset::supplementary(c)
+                    || (!super::ext_unset::enabled(format) && super::ext_unset::exclusive(c))
+                    || matches!(
+                        c.layout,
+                        fineprint_dsl::card::LayoutBehavior::Planar
+                            | fineprint_dsl::card::LayoutBehavior::Scheme
+                    )
             })
         {
             all.push(issue(

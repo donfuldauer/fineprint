@@ -19,6 +19,7 @@ pub const PRESET_BANLIST_VERSION: &str = "2026-11-10";
 /// policy.
 pub fn preset(id: &str) -> Option<FormatConfig> {
     match id {
+        "unset" => return Some(super::ext_unset::preset()),
         "planechase" => return Some(super::planechase::preset()),
         "archenemy" => return Some(super::archenemy::preset()),
         "digital" => return Some(super::digital_1::preset()),

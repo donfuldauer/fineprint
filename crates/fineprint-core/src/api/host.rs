@@ -32,6 +32,7 @@ mod casual;
 mod combat;
 mod commander;
 mod digital;
+mod unset;
 mod variants;
 pub(super) use commander::Command;
 mod layouts;
@@ -230,6 +231,9 @@ impl ObjectWorld for Board<'_> {
         );
         let characteristics = if self.events.markers().is_prepare_spell(record.card) {
             crate::layouts::prepare_spell_characteristics(def, self.vocab?).ok()?
+        } else if def.layout == fineprint_dsl::card::LayoutBehavior::Attraction {
+            // CR 718.1. A single printed face, including the face-up junkyard.
+            crate::objects::Characteristics::from_face(def.faces.first()?, self.vocab?).ok()?
         } else if def.layout == fineprint_dsl::card::LayoutBehavior::Room {
             crate::api::room_base(
                 def,
@@ -729,7 +733,8 @@ impl HeartbeatHost for World {
                 self.play.involved.insert(player, step);
             }
         }
-        let returned = self.variant_sba()? | self.command_returns(choices)?;
+        let returned =
+            self.unset_sba(choices)? | self.variant_sba()? | self.command_returns(choices)?;
         self.refresh_dungeons();
         self.refresh_chapters();
         let snap = self.clone();
@@ -1043,14 +1048,17 @@ impl TurnHost for World {
             return Ok(());
         }
         self.execute_one(GameEvent::PhaseBegins { phase })?;
-        self.scheme_phase(phase)
+        self.scheme_phase(phase)?;
+        self.unset_phase(phase)
     }
 
     fn begin_step(&mut self, step: Step) -> Result<(), Interrupt> {
         if self.game_over.is_some() {
             return Ok(());
         }
-        self.execute_one(GameEvent::StepBegins { step })
+        self.execute_one(GameEvent::StepBegins { step })?;
+        self.unset_step(step);
+        Ok(())
     }
 
     fn expire_effects(&mut self, at: ExpiryPoint) -> Result<(), Interrupt> {

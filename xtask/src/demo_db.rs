@@ -57,6 +57,71 @@ struct Demo {
     config: MatchConfig,
 }
 
+// REQ-OBJ-002, REQ-SBA-001. Hand out one supplemental pack per seat.
+fn unset_decks(
+    build: &mut Build,
+    cards: &mut BTreeMap<String, serde_json::Value>,
+    duel: &[Deck; 2],
+) -> Result<serde_json::Value, String> {
+    let template = build
+        .definitions
+        .get("test.vanilla_red_3_1")
+        .ok_or("missing creature template")?
+        .clone();
+    let mut command = Vec::new();
+    for n in 0..26 {
+        let mut def = template.clone();
+        let id = format!("test.midway_{n:02}");
+        let f = &mut def.faces[0];
+        f.name = id.clone();
+        let mut kinds = Vec::new();
+        let description = if n < 25 {
+            let ride = n < 10;
+            let subtype = if ride { "Attraction" } else { "Contraption" };
+            f.card_types = vec!["Artifact".into()];
+            f.subtypes = vec![subtype.into()];
+            f.power = None;
+            f.toughness = None;
+            f.mana_cost = None;
+            if ride {
+                def.layout = fineprint_dsl::card::LayoutBehavior::Attraction;
+            }
+            let kind = if ride {
+                "ROLLED_DIE"
+            } else {
+                "DESIGNATION_GAINED"
+            };
+            let variants = if ride {
+                vec![format!("VISIT_{}", 2 + n % 4), "VISIT_6".into()]
+            } else {
+                vec!["CRANK".to_owned()]
+            };
+            for variant in &variants {
+                kinds.push(json!({"kind":"TRIGGERED","abilityId":variant,"trigger":{"mode":"EVENT","event":{"kind":kind,"subject":{"ref":"SELF"},"filters":{"variant":variant}}},"effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]}));
+            }
+            command.push(id.clone());
+            format!("{} · Gain 1 life.", variants.join(" or "))
+        } else {
+            kinds.push(json!({"kind":"KEYWORD","keyword":"SPACE_SCULPTOR","abilityId":"sectors","params":{}}));
+            kinds.push(json!({"kind":"TRIGGERED","abilityId":"enter","trigger":{"mode":"EVENT","event":{"kind":"ENTERS","subject":{"ref":"SELF"}}},"effect":[{"op":"NATIVE_EFFECT","id":"native.action.open_an_attraction","version":1,"params":{}},{"op":"NATIVE_EFFECT","id":"native.action.assemble_a_contraption","version":1,"params":{}}]}));
+            "Space sculptor. On entry, open an Attraction and assemble a Contraption.".to_string()
+        };
+        f.abilities = serde_json::from_value(json!(kinds)).map_err(|e| e.to_string())?;
+        let data = serde_json::to_value(&*f).map_err(|e| e.to_string())?;
+        cards.insert(id.clone(),json!({"name":format!("Midway {n}"),"description":description,"cost":data["manaCost"].as_str().unwrap_or_default(),"types":f.card_types,"power":data["power"]["LITERAL"],"toughness":data["toughness"]["LITERAL"],"keywords":[]}));
+        def.card_def_id = id.clone();
+        let def = def.seal().map_err(|e| e.to_string())?;
+        run_smoke(&def).map_err(|e| format!("{id}: {e}"))?;
+        build.definitions.insert(id, def);
+    }
+    let mut seat = serde_json::to_value(&duel[0]).map_err(|e| e.to_string())?;
+    seat["name"] = json!("Midway");
+    seat["description"] = json!("Open Attractions, crank Contraptions and assign sectors.");
+    seat["deck"]["commandZone"] = json!(command);
+    seat["deck"]["main"][2]["cardDefId"] = json!("test.midway_25");
+    Ok(json!(vec![seat; 4]))
+}
+
 // REQ-NFR-003. Derive a singleton roster from the same synthetic fixtures.
 // Each printed recruit is independently sealed, registered and smoke-tested.
 fn mode_decks(
@@ -115,6 +180,7 @@ fn mode_decks(
         json!({"name":if oath{"Navigator's watch"}else{"Captain's expedition"},"description":format!("{size} cards · {}",if oath{"Navigator and Heat Arc in command"}else{"Captain in command"}),"deck":{"main":main,"sideboard":[],"commandZone":command}})
     };
     let group = [&duel[0], &duel[1], &duel[0], &duel[1]];
+    let unset = unset_decks(build, cards, duel)?;
     let mut planar = Vec::new();
     let mut schemes = Vec::new();
     for n in 0..20 {
@@ -157,7 +223,7 @@ fn mode_decks(
     }
     scheme_tables[0]["deck"]["commandZone"] = json!(schemes);
     Ok(
-        json!({"planechase":plane_tables,"archenemy":scheme_tables,"multiplayer":group,"two-headed-giant":group,
+        json!({"unset":unset,"planechase":plane_tables,"archenemy":scheme_tables,"multiplayer":group,"two-headed-giant":group,
  "commander":vec![singleton(100,false);4],"brawl":vec![singleton(60,false);4],"oathbreaker":vec![singleton(60,true);4]}),
     )
 }
