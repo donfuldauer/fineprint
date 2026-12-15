@@ -251,6 +251,53 @@ mod tests {
     use fineprint_dsl::card::ColorBitmask;
 
     #[test]
+    fn req_fmt_002_command_draw_hidden() {
+        use crate::effects::EffectHost;
+        for yes in [false, true] {
+            let (mut w, _) = world(3, 0);
+            let top = w.zones.contents(ZoneId::Library(P1))[0];
+            let card = w.zones.object(top).unwrap().card;
+            w.play.command.leaders.insert(card, P1);
+            w.format = Arc::new(format::commander());
+            let mut session =
+                ChoiceSession::start(w, |w: &mut World, c: &mut ChoiceContext<'_>| {
+                    w.emit(
+                        c,
+                        EventBatch::from_events(vec![GameEvent::Draw { player: P1 }]),
+                    )?;
+                    Ok::<_, Interrupt>(())
+                })
+                .unwrap();
+            let p = session.pending().unwrap();
+            assert_eq!(p.chooser, P1);
+            assert!(p.hidden);
+            assert!(p.reason.source.is_none());
+            session
+                .submit(
+                    p.request_id,
+                    if yes {
+                        ChoiceResponse::Yes
+                    } else {
+                        ChoiceResponse::No
+                    },
+                )
+                .unwrap();
+            let Status::Done { state, .. } = session.status() else {
+                panic!("extra choice")
+            };
+            assert_eq!(state.zones.len(ZoneId::Library(P1)), 2);
+            assert_eq!(state.zones.len(ZoneId::Hand(P1)), usize::from(!yes));
+            assert_eq!(state.zones.len(ZoneId::Command), usize::from(yes));
+            assert_eq!(
+                matches!(
+                    state.events.log().batches()[0].events[0].instance.event(),
+                    GameEvent::Draw { .. }
+                ),
+                !yes
+            );
+        }
+    }
+    #[test]
     fn req_fmt_002_005_command_replacement_bus() {
         use crate::effects::EffectHost;
         use crate::replacement::{

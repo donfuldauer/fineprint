@@ -663,6 +663,7 @@ impl ReplacementEffect {
 pub struct ReplacementRegistry {
     // Per-batch destination choices by residency. Boolean enables the community
     // graveyard and exile replacement in addition to hand and library.
+    pub(crate) declined_returns: BTreeMap<ObjectId, ZoneKind>,
     pub(crate) command_choices: BTreeMap<ObjectId, (PlayerId, bool)>,
     // Transient filter for effects installed on a single proposed damage batch.
     pub(crate) damage_sources: BTreeMap<EffectId, std::collections::BTreeSet<ObjectId>>,

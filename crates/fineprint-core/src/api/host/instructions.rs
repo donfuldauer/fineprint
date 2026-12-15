@@ -616,12 +616,14 @@ impl EffectHost for World {
         // Nested proposals (e.g. milling for dredge) have already been
         // executed and observed when the rewritten batch is ready.
         let mut entries = Vec::new();
-        let batch = self.apply_live_replacements(choices, batch, &mut entries)?;
+        let mut refused = BTreeMap::new();
+        let batch = self.apply_live_replacements(choices, batch, &mut entries, &mut refused)?;
         let mut attachments = Vec::new();
         let batch = self.choose_aura_hosts(choices, batch, &mut attachments)?;
         let before = self.clone();
         let mut registry = self.replacements.clone();
         registry.command_choices = self.command_choices();
+        registry.declined_returns = refused;
         let cost_effects = self.cost_replacements(&mut registry, &batch)?;
         let protection = self.protection_effects(&batch, &mut registry)?;
         let report = self
@@ -646,6 +648,7 @@ impl EffectHost for World {
             }
         }
         registry.command_choices.clear();
+        registry.declined_returns.clear();
         if !self.play.command.leaders.is_empty() {
             for event in batch.events() {
                 if let GameEvent::ZoneChange { object, .. } = event.event()

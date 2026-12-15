@@ -659,7 +659,31 @@ impl Bus<'_, '_, '_> {
         }
         let mut entry_copies: Vec<(usize, ObjectId)> = Vec::new();
         let mut events: Vec<EventInstance> = Vec::with_capacity(planned.len());
-        for (position, (instance, plan)) in planned.into_iter().enumerate() {
+        // Only a draw that survived the outer replacement chain attempts
+        // a hand movement. Resolve in batch order without exposing a library id.
+        let mut draws: BTreeMap<PlayerId, std::vec::IntoIter<ObjectId>> = BTreeMap::new();
+        for (position, (mut instance, plan)) in planned.into_iter().enumerate() {
+            if !self.registry.command_choices.is_empty()
+                && let GameEvent::Draw { player } = *instance.event()
+                && let Some(object) = draws
+                    .entry(player)
+                    .or_insert_with(|| {
+                        self.ctx
+                            .zones
+                            .contents(crate::zones::ZoneId::Library(player))
+                            .into_iter()
+                    })
+                    .next()
+                && let Some(&(owner, extended)) = self.registry.command_choices.get(&object)
+                && self.ask_command(owner, extended, None)? == ChoiceResponse::Yes
+            {
+                instance = EventInstance::new(GameEvent::ZoneChange {
+                    object,
+                    request: crate::zones::MoveRequest::new(ZoneKind::Command),
+                    cause: crate::events::ZoneChangeCause::Other,
+                })
+                .with_applied(instance.applied_effects().clone());
+            }
             entry_copies.extend(plan.into_iter().map(|copied| (position, copied)));
             events.push(instance);
         }
@@ -1203,6 +1227,43 @@ impl Bus<'_, '_, '_> {
         Ok(set[index])
     }
 
+    fn ask_command(
+        &mut self,
+        owner: PlayerId,
+        extended: bool,
+        source: Option<ObjectId>,
+    ) -> Result<ChoiceResponse, BusInterrupt> {
+        use crate::choice::{ValidatorContract, ValidatorRule};
+        let answer = self.choices.ask(PendingChoiceRequest {
+            request_id: self.choices.next_request_id(),
+            chooser: owner,
+            choice_type: ChoiceResponse::No.choice_type(),
+            reason: ChoiceReason {
+                cr: if extended {
+                    "Oathbreaker 906.10"
+                } else {
+                    "CR 903.9b"
+                }
+                .into(),
+                source,
+            },
+            min: 1,
+            max: 1,
+            hidden: source.is_none(),
+            reveal_to: vec![],
+            default_on_timeout: ChoiceResponse::No,
+            options: ChoiceOptions::Validator(ValidatorContract {
+                min: 1,
+                max: 1,
+                rule: ValidatorRule::Payload,
+            }),
+            payload: ChoicePayload::ChooseOptionalTrigger {
+                description: "Return this card to the command zone?".into(),
+            },
+        })?;
+        Ok(answer)
+    }
+
     // CR 903.9b. Consider each changed destination, including those introduced
     // by a prior replacement. One choice for coalesced simultaneous departures.
     fn command_choice(
@@ -1226,15 +1287,15 @@ impl Bus<'_, '_, '_> {
         {
             return Ok(false);
         }
-        if group
-            .iter()
-            .any(|&i| members[i].declined_return == Some(request.to))
-            || set.iter().any(|id| {
-                self.registry
-                    .get(*id)
-                    .is_some_and(|e| e.tier != super::types::Tier::Other)
-            })
-        {
+        if group.iter().any(|&i| {
+            members[i].declined_return == Some(request.to)
+                || members[i].repeats == 0
+                    && self.registry.declined_returns.get(object) == Some(&request.to)
+        }) || set.iter().any(|id| {
+            self.registry
+                .get(*id)
+                .is_some_and(|e| e.tier != super::types::Tier::Other)
+        }) {
             return Ok(false);
         }
         if !set.is_empty() {
@@ -1249,34 +1310,7 @@ impl Bus<'_, '_, '_> {
                 return Ok(false);
             }
         }
-        use crate::choice::{ValidatorContract, ValidatorRule};
-        let answer = self.choices.ask(PendingChoiceRequest {
-            request_id: self.choices.next_request_id(),
-            chooser: owner,
-            choice_type: ChoiceResponse::No.choice_type(),
-            reason: ChoiceReason {
-                cr: if extended {
-                    "Oathbreaker 906.10"
-                } else {
-                    "CR 903.9b"
-                }
-                .into(),
-                source: Some(*object),
-            },
-            min: 1,
-            max: 1,
-            hidden: false,
-            reveal_to: vec![],
-            default_on_timeout: ChoiceResponse::No,
-            options: ChoiceOptions::Validator(ValidatorContract {
-                min: 1,
-                max: 1,
-                rule: ValidatorRule::Payload,
-            }),
-            payload: ChoicePayload::ChooseOptionalTrigger {
-                description: "Return this card to the command zone?".into(),
-            },
-        })?;
+        let answer = self.ask_command(owner, extended, Some(*object))?;
         for &i in group {
             let m = &mut members[i];
             if let Some(GameEvent::ZoneChange {

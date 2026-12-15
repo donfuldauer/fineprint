@@ -328,11 +328,13 @@ impl World {
         id: ObjectId,
         mut request: MoveRequest,
         cause: ZoneChangeCause,
+        refused: &mut BTreeMap<ObjectId, ZoneKind>,
     ) -> Result<Option<MoveRequest>, Interrupt> {
         let Some(object) = self.zones.object(id) else {
             return Ok(Some(request));
         };
-        let mut offered = false;
+        let signature = self.play.command.signatures.contains_key(&object.card);
+        let leader = self.is_commander(id) && self.parts(id).len() == 1;
         let rules = self.rules_for(EventKind::ZoneChange);
         let mut used = BTreeSet::new();
         let mut declined = BTreeSet::new();
@@ -341,19 +343,15 @@ impl World {
             .get(id)
             .map_or(object.owner, |p| p.controller());
         loop {
-            if !offered && self.play.command.signatures.contains_key(&object.card) {
-                request = self.command_redirect(choices, id, request)?;
-                if request.to == ZoneKind::Command {
-                    return Ok(Some(request));
-                }
-                offered = true;
+            if signature && request.to != ZoneKind::Stack {
+                return Ok(Some(MoveRequest::new(ZoneKind::Command)));
             }
             let event = GameEvent::ZoneChange {
                 object: id,
                 request,
                 cause,
             };
-            let pool = rules
+            let mut pool: Vec<_> = rules
                 .iter()
                 .filter(|r| {
                     let key = (r.source, &r.ability.base.ability_id);
@@ -391,6 +389,34 @@ impl World {
                     }
                 })
                 .collect();
+            // Give the affected player the same ordering decision against
+            // live DSL replacements as against registered bus replacements.
+            if leader
+                && refused.get(&id) != Some(&request.to)
+                && (matches!(request.to, ZoneKind::Hand | ZoneKind::Library)
+                    || crate::format::community::active(&self.format)
+                        && matches!(request.to, ZoneKind::Exile | ZoneKind::Graveyard))
+                && !pool.is_empty()
+                && pool.iter().all(|r| r.tier() == Tier::Other)
+            {
+                let mut effects = pool
+                    .iter()
+                    .map(|r| format!("{}:{}", r.source.get(), r.ability.base.ability_id))
+                    .collect::<Vec<_>>();
+                effects.push("Command zone return".into());
+                let index = choose_replacement(choices, &event, player, effects)?;
+                if index == pool.len() {
+                    let next = self.command_redirect(choices, id, request)?;
+                    if next.to == request.to {
+                        refused.insert(id, request.to);
+                    } else {
+                        request = next;
+                        declined.clear();
+                    }
+                    continue;
+                }
+                pool = vec![pool[index]];
+            }
             let Some((r, accepted)) = select(self, choices, player, &event, pool)? else {
                 break;
             };
@@ -427,7 +453,7 @@ impl World {
                 let to = crate::effects::zone_kind(*to)
                     .ok_or_else(|| failure("unsupported destination".into()))?;
                 if request.to != to {
-                    offered = false;
+                    refused.remove(&id);
                     declined.clear();
                 }
                 request = MoveRequest::new(to);
@@ -582,6 +608,7 @@ impl World {
         c: &mut ChoiceContext<'_>,
         batch: EventBatch,
         entries: &mut Vec<(CardId, Entry)>,
+        refused: &mut BTreeMap<ObjectId, ZoneKind>,
     ) -> Result<EventBatch, Interrupt> {
         let mut events = Vec::new();
         for instance in batch.events() {
@@ -604,7 +631,8 @@ impl World {
                         request,
                         cause,
                     } => {
-                        let Some(updated) = self.redirect(c, *object, *request, *cause)? else {
+                        let Some(updated) = self.redirect(c, *object, *request, *cause, refused)?
+                        else {
                             continue;
                         };
                         *request = updated;
