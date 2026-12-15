@@ -1,0 +1,195 @@
+{
+  "pzlVersion": 1,
+  "title": "Pair with the existing creature on entry (p1)",
+  "requirements": [
+    "REQ-TEST-001",
+    "REQ-CAST-001",
+    "REQ-DSL-014"
+  ],
+  "cr": [
+    "702.95a"
+  ],
+  "format": "LIVE",
+  "rulesBaseline": "test-baseline",
+  "cardDatabase": {
+    "version": "synthetic-library-1",
+    "definitionHashes": {
+      "test.basic_forest_control": "3e84cd6dc07bf3beac9699a11eb0a4294af82bee7906f2d6c252cab39d9f32d0",
+      "test.proof_soulbond": "7a710aa814fdd868ebf6f7f0f77f8fac274bd4575fc55cb2106b2087199ad73b",
+      "test.vanilla_colorless_2_2": "7be1a1ac9d795311b00254ecdc03298343d77cd1b920040b64e2001696b3bbed"
+    }
+  },
+  "prngSeed": 114,
+  "players": [
+    {
+      "id": "p1",
+      "life": 20,
+      "zones": {
+        "hand": [
+          {
+            "id": "spell",
+            "card": "test.proof_soulbond"
+          }
+        ],
+        "graveyard": [],
+        "library": []
+      }
+    },
+    {
+      "id": "p2",
+      "life": 20,
+      "zones": {
+        "library": []
+      }
+    }
+  ],
+  "battlefield": [
+    {
+      "id": "land0",
+      "card": "test.basic_forest_control",
+      "owner": "p1"
+    },
+    {
+      "id": "partner",
+      "card": "test.vanilla_colorless_2_2",
+      "owner": "p1"
+    }
+  ],
+  "stack": [],
+  "turn": {
+    "number": 4,
+    "activePlayer": "p1",
+    "phase": "PRECOMBAT_MAIN",
+    "step": "MAIN"
+  },
+  "priority": "p1",
+  "script": [
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "ACTIVATE",
+        "object": "land0",
+        "ability_id": "intrinsic:Forest"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "INITIATE_CAST",
+        "object": "spell",
+        "face_index": 0,
+        "cast_mode": "NORMAL"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PAY_MANA_AND_COSTS",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PAY_COSTS",
+        "auto_pay": true,
+        "methods": [],
+        "mana_abilities": []
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "PRIORITY_ACTION",
+        "chooser": "p2"
+      },
+      "answer": {
+        "type": "PASS_PRIORITY"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "CHOOSE_OPTIONAL_TRIGGER",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "YES"
+      }
+    },
+    {
+      "expect": {
+        "choiceType": "SELECT_OBJECTS_FROM_ZONE",
+        "chooser": "p1"
+      },
+      "answer": {
+        "type": "SUBMIT_OBJECT_SELECTION",
+        "objects": [
+          "partner"
+        ]
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "zone",
+      "zone": "battlefield",
+      "contents": [
+        "land0",
+        "partner",
+        "spell"
+      ],
+      "order": "any"
+    },
+    {
+      "kind": "zone",
+      "zone": "hand",
+      "contents": [],
+      "owner": "p1"
+    },
+    {
+      "kind": "zone",
+      "zone": "stack",
+      "contents": []
+    },
+    {
+      "kind": "designation",
+      "target": "partner",
+      "key": "PAIRED",
+      "equals": "1:5"
+    },
+    {
+      "kind": "designation",
+      "target": "spell",
+      "key": "PAIRED",
+      "equals": "1:3"
+    }
+  ]
+}
