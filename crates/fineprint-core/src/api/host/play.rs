@@ -30,6 +30,8 @@ use fineprint_dsl::mana::ManaCostDSL;
 pub(crate) struct Play {
     pub(crate) opening: Option<crate::turn::start::StartCursor>,
     pub(crate) suspended: Option<crate::choice::ChoiceType>,
+    pub(super) injected_layers: crate::layers::PostLayerEffects,
+    pub(super) injected: Vec<crate::triggers::TriggerRegistration>,
     pub(super) suppress_triggers: bool,
     pub(crate) checkpoints: BTreeMap<u64, Arc<World>>,
     pub(crate) resume: Option<Arc<(World, Vec<ChoiceResponse>)>>,
@@ -107,7 +109,14 @@ impl World {
             .object(id)
             .map(|o| o.card)
             .or_else(|| self.lki.get(id).map(|r| r.card()))?;
+        let p = self.permanents.get(id);
+        let card = p
+            .and_then(|p| p.components.first().copied())
+            .unwrap_or(card);
         let def = self.defs.get(&card)?;
+        if index == 0 && p.is_some_and(|p| p.transformed || p.melded) {
+            return def.faces.get(1).or_else(|| def.faces.first());
+        }
         if index > 0 && (index != 1 || def.layout != fineprint_dsl::card::LayoutBehavior::DfcModal)
         {
             return None;

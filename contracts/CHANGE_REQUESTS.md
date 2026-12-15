@@ -787,3 +787,21 @@ temporary projected state alone disappears. Both format switches belong to the
 match settings and must survive serialization.
 Consumers: FormatConfig constructors, RulesEngine, ReplayRecorder, bindings and
 replay readers.
+
+## CR-031 — Negotiated shortcuts through the facade (FP-194, REQ-API-002, REQ-LOOP-001)
+
+Add `IRulesEngine::propose_shortcut(session, player, sequence: Vec<(PlayerId,
+ChoiceResponse)>) -> Result<StepResult, ApiError>`. The priority holder proposes
+a bounded sequence of concrete choices. Other seats answer the resulting
+`ShortcutResponse` through submitAction. Each proposal advances the request
+counter. Fast-forwarded answers use the ordinary validation and event path.
+
+Add a `ReplayAction::ProposeShortcut { player, sequence }` variant and an optional
+`shortcuts` list of proposals indexed by answer count to session saves. Omit the
+list for ordinary games to preserve existing bytes. The shared binding takes
+`proposeShortcut(session, player, [{player, response}, ...])` with the existing
+submitAction response schema.
+
+The loops protocol lacked a match entry point. Consumers include facade
+implementors, the replay recorder, replay codec and loaders, native and browser
+bindings, and clients matching all replay actions.

@@ -41,6 +41,13 @@ pub struct ReplayHeader {
 /// One accepted engine call of a recorded match (REQ-API-005).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReplayAction {
+    /// A proposal before the negotiation responses.
+    ProposeShortcut {
+        /// The player holding priority.
+        player: PlayerId,
+        /// The ordered priority decisions.
+        sequence: Vec<(PlayerId, ChoiceResponse)>,
+    },
     /// Execute a sandbox command at the current decision.
     Sandbox {
         /// The strictly decoded SandboxRequest as JSON.

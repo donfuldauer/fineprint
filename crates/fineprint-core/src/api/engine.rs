@@ -7,6 +7,8 @@
 
 #[path = "inspect.rs"]
 pub(crate) mod inspect;
+#[path = "shortcut.rs"]
+mod shortcut;
 
 use core::fmt;
 use std::collections::BTreeMap;
@@ -72,7 +74,7 @@ const NOT_IMPLEMENTED: [&str; 6] = [
 /// The public engine API (REQ-API-002, SRS 13.2), a synchronous state-transition library
 /// (REQ-API-001): no I/O, no clock, no environment access. Every call is a deterministic
 /// function of the engine's state and its arguments (R3); a call that returns an error changes
-/// nothing.
+/// nothing except for the sticky marker on attempted sandbox commands.
 pub trait IRulesEngine {
     /// Branch the match at its current decision (REQ-API-004). A determinization
     /// starts an independent search. Its saves require this engine's root store.
@@ -99,7 +101,8 @@ pub trait IRulesEngine {
     /// is checked on its own (R11, R12): a definition is refused if its DSL version is not
     /// supported, its `definitionHash` does not verify, or its `cardDefId` is already registered
     /// with a different hash; a refused definition changes nothing. Claims of verification or client
-    /// override origin must go through [`RulesEngine::register_card_overrides`].
+    /// override origin must go through [`RulesEngine::register_card_overrides`]. An exact
+    /// copy of an already trusted definition (including evidence) is an idempotent no-op.
     fn register_card_definitions(&mut self, defs: Vec<CardDefinitionDSL>) -> RegistrationReport;
 
     /// `validateDeck`: size, copies, sideboard, ban list, digital-only cards and the card
@@ -169,6 +172,19 @@ pub trait IRulesEngine {
         player: PlayerId,
     ) -> Result<StepResult, ApiError>;
 
+    /// Propose up to 256 explicit priority decisions, starting with the caller's.
+    /// Each other seat answers via submit_action. Agreed play stops on an unforeseen
+    /// choice, an illegal step, or game end.
+    ///
+    /// # Errors
+    /// Session, priority, membership or proposal validation failed.
+    fn propose_shortcut(
+        &mut self,
+        session: MatchSessionId,
+        player: PlayerId,
+        sequence: Vec<(PlayerId, ChoiceResponse)>,
+    ) -> Result<StepResult, ApiError>;
+
     /// `setPlayerYields`: stores `player`'s yield settings. A client convenience: in this
     /// version it does not change the engine's behaviour, and every pass is still a recorded
     /// answer.
@@ -184,7 +200,7 @@ pub trait IRulesEngine {
 
     /// `getPendingChoice`: the pending request, or `None` once the game is over. Pure.
     ///
-    /// Request ids count the answers the match has accepted: the first request is 0, the next
+    /// Request ids count accepted external answers and shortcut proposals: the first request is 0, the next
     /// 1, and so on, across the whole match.
     ///
     /// # Errors
@@ -214,7 +230,7 @@ pub trait IRulesEngine {
     /// the same `matchId`, `stateVersion` and `stateHash` as every view at the same moment.
     /// Pure.
     ///
-    /// `stateVersion` is the number of answers the match has accepted, plus 1 once a
+    /// `stateVersion` is the number of accepted external answers and shortcut proposals, plus 1 once a
     /// concession or a timeout loss ended the game; `stateHash` is `0x` and the lowercase hex
     /// of the game state hash; `matchId` is `match-<session id>`.
     ///
@@ -307,8 +323,11 @@ struct Session {
     journal: Option<Journal>,
     origin: Origin,
     players: Vec<PlayerId>,
-    /// Every accepted answer, in order.
+    /// External answers in order. Agreed steps are derived from the proposals.
     answers: Vec<ChoiceResponse>,
+    shortcuts: Vec<super::wire::ShortcutWire>,
+    shortcut: Option<crate::loops::ShortcutRound>,
+    excluded: Option<ChoiceResponse>,
     terminal: Option<Terminal>,
     yields: BTreeMap<PlayerId, PriorityYieldConfig>,
     control: PlayerControl,
@@ -403,6 +422,9 @@ impl Session {
             origin,
             players,
             answers: Vec::new(),
+            shortcuts: Vec::new(),
+            shortcut: None,
+            excluded: None,
             terminal: None,
             yields: BTreeMap::new(),
             control: PlayerControl::new(),
@@ -463,11 +485,16 @@ impl Session {
     /// The state version (REQ-NET-001): the accepted answers, plus 1 once a concession or a
     /// timeout loss ended the game. Every state-changing call raises it.
     fn state_version(&self) -> u64 {
-        let answers =
-            u64::try_from(self.answers.len().saturating_add(self.edits.len())).unwrap_or(u64::MAX);
+        let answers = u64::try_from(
+            self.answers
+                .len()
+                .saturating_add(self.shortcuts.len())
+                .saturating_add(self.edits.len()),
+        )
+        .unwrap_or(u64::MAX);
         self.root
             .as_ref()
-            .map_or(0, |root| root.version)
+            .map_or(0, |r| r.version)
             .saturating_add(answers)
             .saturating_add(u64::from(self.terminal.is_some()))
     }
@@ -501,10 +528,7 @@ impl Session {
         if self.is_over() {
             return None;
         }
-        let mut request = self.chunk.as_ref()?.pending()?.clone();
-
-        request.request_id = RequestId::new(self.state_version());
-        Some(request)
+        self.facade_request(RequestId::new(self.state_version()))
     }
 
     fn check_player(&self, player: PlayerId) -> Result<(), ApiError> {
@@ -517,6 +541,20 @@ impl Session {
 
     /// Answers the pending request (already checked against the match-wide id) and advances.
     fn answer(&mut self, response: ChoiceResponse) -> Result<StepResult, ApiError> {
+        let request = self.pending().ok_or(ApiError::NoPendingChoice)?;
+        request
+            .validate(&response)
+            .map_err(ApiError::IllegalResponse)?;
+        let events = if self.shortcut.is_some() {
+            self.respond_shortcut(request.chooser, &response)?
+        } else {
+            self.play_answer(response.clone())?
+        };
+        self.answers.push(response);
+        Ok(self.result(events))
+    }
+
+    fn play_answer(&mut self, response: ChoiceResponse) -> Result<Vec<ExecutedEvent>, ApiError> {
         let chunk = self.chunk.as_mut().ok_or(ApiError::NoPendingChoice)?;
         let (local, player) = chunk
             .pending()
@@ -524,7 +562,7 @@ impl Session {
             .ok_or(ApiError::NoPendingChoice)?;
         let logged = self.live.events.log().len();
         let saved = read_tap(&self.tap);
-        if let Err(e) = chunk.submit(local, response.clone()) {
+        if let Err(e) = chunk.submit(local, response) {
             write_tap(&self.tap, saved);
             return Err(match e {
                 ChoiceError::StaleRequest { .. } => ApiError::StaleRequest,
@@ -534,7 +572,7 @@ impl Session {
                 other => ApiError::Internal(other.to_string()),
             });
         }
-        self.answers.push(response);
+        self.excluded = None;
         let markers = self.settle()?;
         self.record_tick();
         self.delta = super::domain::collect(
@@ -552,7 +590,7 @@ impl Session {
             .iter()
             .flat_map(|b| b.events.iter().cloned())
             .collect();
-        Ok(self.result(events))
+        Ok(events)
     }
 
     /// Ends the game outside the choice protocol.
@@ -643,6 +681,7 @@ impl Session {
             sandboxed: self.sandbox.sandboxed(),
             edits: self.edits.clone(),
             answers: self.answers.iter().map(AnswerWire::from).collect(),
+            shortcuts: self.shortcuts.clone(),
             terminal: self.terminal.map(|t| match t {
                 Terminal::Concede(p) => TerminalWire::Concede(p.get()),
                 Terminal::TimeoutLoss(p) => TerminalWire::TimeoutLoss(p.get()),
@@ -918,21 +957,34 @@ impl RulesEngine {
             Session::open(origin).map_err(|e| e.to_string())?
         };
         let mut edits = wire.edits.into_iter().peekable();
-        let mut answers = wire.answers.into_iter();
-        loop {
-            while edits
-                .next_if(|(at, _)| *at == session.answers.len())
-                .map(|(_, json)| {
-                    let request = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-                    session.edit(&request, json).map_err(|e| e.to_string())
-                })
-                .transpose()?
-                .is_some()
-            {}
-            let Some(answer) = answers.next() else { break };
-            session
-                .answer(ChoiceResponse::from(answer))
-                .map_err(|e| e.to_string())?;
+        let mut shortcuts = wire.shortcuts.into_iter().peekable();
+        for answer in wire.answers.into_iter().map(Some).chain([None]) {
+            while let Some((_, json)) = edits.next_if(|(at, _)| *at == session.answers.len()) {
+                let request = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+                session.edit(&request, json).map_err(|e| e.to_string())?;
+            }
+            if shortcuts
+                .peek()
+                .is_some_and(|p| p.at == session.answers.len())
+            {
+                let proposal = shortcuts.next().ok_or("missing proposal")?;
+                let sequence = proposal
+                    .sequence
+                    .into_iter()
+                    .map(|(p, a)| (PlayerId::new(p), ChoiceResponse::from(a)))
+                    .collect::<Vec<_>>();
+                session
+                    .propose(PlayerId::new(proposal.player), &sequence)
+                    .map_err(|e| e.to_string())?;
+            }
+            if let Some(answer) = answer {
+                session
+                    .answer(ChoiceResponse::from(answer))
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        if shortcuts.next().is_some() {
+            return Err("out-of-order shortcut".into());
         }
         if edits.next().is_some() || (!wire.sandboxed && session.sandbox.sandboxed()) {
             return Err("invalid sandbox history".into());
@@ -1110,6 +1162,13 @@ impl IRulesEngine for RulesEngine {
                 || def.source.verified_by.is_some()
                 || def.source.origin == fineprint_dsl::card::Origin::ClientOverride
             {
+                // Strict replay may resubmit a definition from this engine's registry.
+                // Compare the full definition, including provenance, and never install
+                // evidence or change the effective card through this path.
+                if self.cards.get(&id) == Some(&def) {
+                    accepted.push(id);
+                    continue;
+                }
                 rejected.push(refuse(
                     "submit client overrides and tests via registerCardOverrides".into(),
                 ));
@@ -1185,6 +1244,22 @@ impl IRulesEngine for RulesEngine {
         self.insert(session)
     }
 
+    fn propose_shortcut(
+        &mut self,
+        session: MatchSessionId,
+        player: PlayerId,
+        sequence: Vec<(PlayerId, ChoiceResponse)>,
+    ) -> Result<StepResult, ApiError> {
+        let s = self.playing(session, player)?;
+        let result = s.propose(player, &sequence)?;
+        s.accepted(
+            session,
+            player,
+            ReplayAction::ProposeShortcut { player, sequence },
+            result,
+        )
+    }
+
     fn submit_action(
         &mut self,
         session: MatchSessionId,
@@ -1203,10 +1278,6 @@ impl IRulesEngine for RulesEngine {
         s.control
             .check_answerer(&pending, player)
             .map_err(|_| ApiError::NotYourChoice)?;
-        // R12: the answer is untrusted; validated against the pending request first.
-        pending
-            .validate(&response)
-            .map_err(ApiError::IllegalResponse)?;
         let result = s.answer(response.clone())?;
         s.accepted(
             session,
@@ -1247,12 +1318,7 @@ impl IRulesEngine for RulesEngine {
         let result = match s.origin.format.timeout_policy {
             TimeoutPolicy::GameLoss => Ok(s.end(Terminal::TimeoutLoss(player))),
             TimeoutPolicy::AutoPass | TimeoutPolicy::AutoPassThenDefaultChoice => {
-                let response = if pending.choice_type == ChoiceType::PriorityAction {
-                    ChoiceResponse::PassPriority
-                } else {
-                    pending.default_on_timeout.clone()
-                };
-                s.answer(response)
+                s.answer(pending.default_on_timeout)
             }
         }?;
         s.accepted(session, player, ReplayAction::Timeout { player }, result)

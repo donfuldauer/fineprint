@@ -421,3 +421,114 @@ fn boundaries() {
         None
     );
 }
+
+/// REQ-TEST-001: a reproducible policy for both seats of the synthetic demo.
+#[test]
+fn demo_plays_lands_before_spells_and_pays_in_the_window() {
+    let a = ObjectId::new(1);
+    let b = ObjectId::new(2);
+    let opponent = Target::Player(PlayerId::new(2));
+    let land = R::PlayLand {
+        object: a,
+        face_index: 0,
+    };
+    let cast = R::InitiateCast {
+        object: b,
+        face_index: 0,
+        cast_mode: "NORMAL".into(),
+    };
+    let mana = vec![(a, "intrinsic:Mountain".to_owned())];
+    let priority = || P::PriorityAction {
+        can_pass: true,
+        can_propose_shortcut: false,
+        actions: vec![
+            cast.clone(),
+            land.clone(),
+            R::Activate {
+                object: a,
+                ability_id: mana[0].1.clone(),
+            },
+        ],
+    };
+    let pay = |auto_pay| P::PayManaAndCosts {
+        locked_total: String::new(),
+        methods: vec![],
+        mana_abilities: mana.clone(),
+        auto_pay,
+        optional: false,
+        cancellable: true,
+    };
+    let mut bot = fineprint_bot::DemoBot::new(10);
+    for (id, (mut q, expected)) in [
+        (
+            request(
+                P::MulliganDecision {
+                    hand: vec![a, b],
+                    mulligans_taken: 0,
+                    to_bottom: 0,
+                },
+                0,
+                0,
+            ),
+            R::KeepHand { bottom: vec![] },
+        ),
+        (request(priority(), 1, 1), land.clone()),
+        (request(priority(), 1, 1), cast.clone()),
+        (
+            request(pay(false), 0, 1),
+            R::PayCosts {
+                auto_pay: false,
+                methods: vec![],
+                mana_abilities: mana.clone(),
+            },
+        ),
+        (
+            request(pay(true), 0, 1),
+            R::PayCosts {
+                auto_pay: true,
+                methods: vec![],
+                mana_abilities: vec![],
+            },
+        ),
+        (request(priority(), 1, 1), R::PassPriority),
+        (
+            request(
+                P::DeclareAttackers {
+                    attackers: vec![(a, vec![opponent]), (b, vec![opponent])],
+                    max_requirements: 0,
+                },
+                0,
+                2,
+            ),
+            R::SubmitAttackers {
+                attacks: vec![(a, opponent), (b, opponent)],
+            },
+        ),
+        (
+            request(
+                P::ChooseTargets {
+                    slots: vec![TargetSlot {
+                        min: 1,
+                        max: 1,
+                        legal: vec![Target::Player(PlayerId::new(1)), opponent],
+                        current: vec![],
+                    }],
+                    may_keep_illegal: false,
+                },
+                1,
+                1,
+            ),
+            R::SelectTargets {
+                targets: vec![vec![opponent]],
+            },
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        q.request_id = RequestId::new(id as u64);
+        assert_eq!(bot.answer(&q), Some(expected), "decision {id}");
+        let retry = bot.answer(&q).expect("retry after rejection");
+        assert!(q.validate(&retry).is_ok());
+    }
+}

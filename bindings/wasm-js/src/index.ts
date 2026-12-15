@@ -531,6 +531,10 @@ export class RulesEngine {
   executeSandboxCommand(s: SessionId, command: Data): StepResult {
     return this.#call("executeSandboxCommand", s, command);
   }
+  /** Advance the shared synthetic-deck policy using the original match seed. */
+  demoBotStep(s: SessionId, matchSeed: Integer): StepResult {
+    return this.#call("demoBotStep", s, id(matchSeed));
+  }
   botStep(s: SessionId, seed: Integer): StepResult {
     return this.#call("botStep", s, id(seed));
   }

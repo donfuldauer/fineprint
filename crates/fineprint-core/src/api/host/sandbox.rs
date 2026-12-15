@@ -91,6 +91,9 @@ impl World {
                 self.finish_combat();
             }
         }
+        if let Some(injection) = host.injected().first() {
+            self.inject(injection)?;
+        }
         Ok(applied)
     }
 }
@@ -152,6 +155,245 @@ impl SandboxHost for World {
         crate::turn::settle_before_priority(self, &mut ChoiceContext::auto_default())
             .map_err(reject)?;
         self.check_game_over();
+        Ok(())
+    }
+}
+
+impl World {
+    fn inject(&mut self, node: &crate::sandbox::InjectedNode) -> Result<(), SandboxError> {
+        use crate::sandbox::InjectedKind;
+        use fineprint_dsl::ability::{Affected, StaticEffect};
+        use serde::Deserialize;
+        let source = node.source;
+        let controller = node.controller;
+        let mut ctx = crate::interp::EvalContext::new(controller);
+        ctx.source = source;
+        match node.kind {
+            InjectedKind::Trigger => {
+                let ability = fineprint_dsl::ability::TriggeredAbilityAST::deserialize(&node.node)
+                    .map_err(reject)?;
+                if !ability.effect.iter().all(super::instructions::supported) {
+                    return Err(reject("unavailable trigger instruction"));
+                }
+                let source = source.unwrap_or(ObjectId::new(0));
+                if self.play.injected.iter().any(|r| {
+                    r.source == source && r.ability.base.ability_id == ability.base.ability_id
+                }) {
+                    return Err(reject("duplicate trigger id"));
+                }
+                self.play
+                    .injected
+                    .push(crate::triggers::TriggerRegistration {
+                        source,
+                        controller,
+                        ability,
+                    });
+            }
+            InjectedKind::ContinuousEffect => match StaticEffect::deserialize(&node.node)
+                .map_err(reject)?
+            {
+                StaticEffect::Rule(modification) => {
+                    let timestamp = self.game.issue_timestamp().map_err(reject)?;
+                    let id =
+                        fineprint_base::ids::EffectId::new(self.play.injected_layers.len() as u64);
+                    self.play
+                        .injected_layers
+                        .register_rule(
+                            id,
+                            crate::layers::RuleEffect {
+                                timestamp,
+                                controller,
+                                source,
+                                origin: crate::layers::EffectOrigin::Resolved,
+                                players: crate::layers::PlayerAffected::Fixed(
+                                    [controller].into_iter().collect(),
+                                ),
+                                modification,
+                            },
+                        )
+                        .map_err(reject)?;
+                    self.play.rules = self.live_rules().map_err(reject)?;
+                }
+                StaticEffect::Char(c) => {
+                    let Affected::Selector(selector) = &c.affected else {
+                        return Err(reject("sameAsLayer requires a group"));
+                    };
+                    let affected = crate::interp::select_objects(self, &ctx, selector)
+                        .map_err(reject)?
+                        .items
+                        .into_iter()
+                        .collect();
+                    let modification = crate::layers::statics::compile(
+                        &Board::of(self).static_inputs(),
+                        &ctx,
+                        &Default::default(),
+                        &c,
+                    )
+                    .map_err(reject)?;
+                    let timestamp = self.game.stamp_resolved_effect().map_err(reject)?;
+                    self.game
+                        .register_effect(
+                            crate::layers::ContinuousEffect {
+                                source,
+                                controller,
+                                timestamp,
+                                layer: c.layer,
+                                is_cda: c.is_cda.unwrap_or(false),
+                                origin: crate::layers::EffectOrigin::Resolved,
+                                affected: crate::layers::Affected::Objects(affected),
+                                modification,
+                            },
+                            None,
+                        )
+                        .map_err(reject)?;
+                }
+                StaticEffect::Player(p) => {
+                    let players = crate::interp::resolve_players(self, &ctx, &p.affected)
+                        .map_err(reject)?
+                        .items;
+                    let timestamp = self.game.issue_timestamp().map_err(reject)?;
+                    let id =
+                        fineprint_base::ids::EffectId::new(self.play.injected_layers.len() as u64);
+                    self.play
+                        .injected_layers
+                        .register_player(
+                            id,
+                            crate::layers::PlayerPassEffect {
+                                source,
+                                controller,
+                                timestamp,
+                                origin: crate::layers::EffectOrigin::Resolved,
+                                affected: crate::layers::PlayerAffected::Fixed(
+                                    players.into_iter().collect(),
+                                ),
+                                modification: p.modification,
+                            },
+                        )
+                        .map_err(reject)?;
+                }
+            },
+            InjectedKind::ReplacementEffect => self.inject_replacement(&ctx, &node.node)?,
+        }
+        Ok(())
+    }
+    fn inject_replacement(
+        &mut self,
+        ctx: &crate::interp::EvalContext,
+        node: &serde_json::Value,
+    ) -> Result<(), SandboxError> {
+        use crate::replacement::{
+            Action, BusEventKind as K, EventMatcher, ReplacementEffect, tier_from_ability,
+        };
+        use fineprint_dsl::ability::{
+            EventKind, EventSubject, ReplacementAbilityAST, ReplacementOp,
+        };
+        use serde::Deserialize;
+        let a = ReplacementAbilityAST::deserialize(node).map_err(reject)?;
+        let mut m = EventMatcher::new(K::ZoneChange);
+        match a.matcher.event {
+            EventKind::ZoneChange => {}
+            EventKind::Dies => {
+                m.from = Some(ZoneKind::Battlefield);
+                m.to = Some(ZoneKind::Graveyard);
+            }
+            EventKind::Enters => m.to = Some(ZoneKind::Battlefield),
+            EventKind::LeavesBattlefield => m.from = Some(ZoneKind::Battlefield),
+            EventKind::LeavesGraveyard => m.from = Some(ZoneKind::Graveyard),
+            EventKind::PutIntoGraveyard => m.to = Some(ZoneKind::Graveyard),
+            EventKind::Exiled => m.to = Some(ZoneKind::Exile),
+            EventKind::ReturnedToHand => m.to = Some(ZoneKind::Hand),
+            EventKind::Drawn => m.kind = Some(K::Draw),
+            EventKind::DamageDealt => m.kind = Some(K::Damage),
+            EventKind::Tapped => m.kind = Some(K::Tap),
+            EventKind::Untapped => m.kind = Some(K::Untap),
+            EventKind::CountersPut => m.kind = Some(K::AddCounters),
+            EventKind::CountersRemoved => m.kind = Some(K::RemoveCounters),
+            _ => return Err(reject("unavailable replacement event")),
+        }
+        use fineprint_dsl::ability::{FilterValue, ShieldUses};
+        for (key, value) in a.matcher.filters.iter().flatten() {
+            match (key.as_str(), value) {
+                (_, FilterValue::Any) => {}
+                ("from", FilterValue::Zone(z)) => {
+                    m.from = Some(crate::effects::zone_kind(*z).ok_or_else(|| reject(z))?)
+                }
+                ("to", FilterValue::Zone(z)) => {
+                    m.to = Some(crate::effects::zone_kind(*z).ok_or_else(|| reject(z))?)
+                }
+                ("combat", FilterValue::Bool(b)) => m.combat = Some(*b),
+                ("kind", FilterValue::Name(k)) => m.counter_kind = Some(k.clone()),
+                _ => return Err(reject("unavailable replacement filter")),
+            }
+        }
+        let shield = match a.shield.map(|v| v.uses) {
+            None => None,
+            Some(ShieldUses::Count(n)) => Some(crate::replacement::Shield::Uses(n)),
+            Some(ShieldUses::CounterBacked) => {
+                return Err(reject("counter-backed replacement requires a counter"));
+            }
+        };
+        if a.optional == Some(true) {
+            return Err(reject("optional replacement requires a choice"));
+        }
+        let action = match a.replace_with.as_slice() {
+            [ReplacementOp::Skip] => Action::Skip,
+            [ReplacementOp::ModifyEvent { set }] if set.len() == 1 => {
+                use crate::replacement::Modification;
+                Action::Modify(match set.first_key_value().map(|(k, v)| (k.as_str(), v)) {
+                    Some(("to", FilterValue::Zone(z))) => Modification::SetDestination(
+                        crate::effects::zone_kind(*z).ok_or_else(|| reject(z))?,
+                    ),
+                    Some(("faceDown", FilterValue::Bool(b))) => Modification::SetFaceDown(*b),
+                    _ => return Err(reject("unavailable replacement modification")),
+                })
+            }
+            [ReplacementOp::Prevent { amount: None }] => Action::Prevent { then: Vec::new() },
+            _ => return Err(reject("unavailable replacement operation")),
+        };
+        let mut matches = Vec::new();
+        match &a.matcher.affected {
+            EventSubject::Object(sel) => {
+                for id in crate::interp::select_objects(self, ctx, sel)
+                    .map_err(reject)?
+                    .items
+                {
+                    matches.push(EventMatcher {
+                        affected_object: Some(id),
+                        ..m.clone()
+                    });
+                }
+            }
+            EventSubject::Players(group) => {
+                for id in crate::interp::resolve_players(
+                    self,
+                    ctx,
+                    &fineprint_dsl::expr::PlayerSelectorAST::Players(*group),
+                )
+                .map_err(reject)?
+                .items
+                {
+                    matches.push(EventMatcher {
+                        affected_player: Some(id),
+                        ..m.clone()
+                    });
+                }
+            }
+        }
+        if matches.is_empty() {
+            return Err(reject("replacement affects no objects or players"));
+        }
+        for matcher in matches {
+            let mut effect = ReplacementEffect::new(
+                self.game.issue_effect_id().map_err(reject)?,
+                matcher,
+                action.clone(),
+            );
+            effect.shield = shield;
+            effect.source = ctx.source;
+            effect.tier = tier_from_ability(a.is_self_replacement, a.tier_hint);
+            effect.overrides_614_5 = a.overrides_614_5.unwrap_or(false);
+            self.replacements.add(effect).map_err(reject)?;
+        }
         Ok(())
     }
 }

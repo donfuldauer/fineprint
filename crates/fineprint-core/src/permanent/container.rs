@@ -37,7 +37,7 @@ impl Permanents {
         Permanents::default()
     }
 
-    fn get_mut(&mut self, id: ObjectId) -> Result<&mut Permanent, PermanentError> {
+    pub(crate) fn get_mut(&mut self, id: ObjectId) -> Result<&mut Permanent, PermanentError> {
         self.permanents
             .get_mut(&id)
             .ok_or(PermanentError::UnknownObject(id))

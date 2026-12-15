@@ -27,6 +27,22 @@ fn vector() -> (Engine, Value, Value) {
 }
 
 #[test]
+fn req_nfr_002_demo_bot_accepts_the_match_seed_and_resets_on_policy_change() {
+    let (mut engine, cfg, _) = vector();
+    let id = engine.call("createMatch", json!([cfg, u64::MAX])).unwrap();
+    for (method, seed) in [
+        ("botStep", 1),
+        ("demoBotStep", 1),
+        ("demoBotStep", u64::MAX),
+    ] {
+        engine.call(method, json!([id, seed])).unwrap();
+        let (actual_seed, policy) = engine.bots.values().next().unwrap();
+        assert_eq!(*actual_seed, seed);
+        assert_eq!(matches!(policy, Bot::Demo(_)), method == "demoBotStep");
+    }
+}
+
+#[test]
 fn req_nfr_002_lifecycle_and_replay() {
     let (mut engine, cfg, cards) = vector();
     let first = &cards[0]["cardDefId"];
@@ -365,4 +381,41 @@ fn req_api_004_host_portable_fork() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn req_api_002_shortcut_binding() {
+    let (mut e, cfg, _) = vector();
+    let id = e.call("createMatch", json!([cfg, 17])).unwrap();
+    for _ in 0..10 {
+        let q = e.call("getPendingChoice", json!([id])).unwrap();
+        let p = &q["chooser"];
+        if q["payload"]["canProposeShortcut"] == true {
+            let proposal = json!({"sequence":[{"player":p,"response":"passPriority"}]});
+            let result = e.call("proposeShortcut", json!([id, p, proposal])).unwrap();
+            let r = &result["pending"];
+            assert_eq!(r["choiceType"], "SHORTCUT_RESPONSE");
+            assert_ne!(&r["chooser"], p);
+            let step = e
+                .call(
+                    "submitAction",
+                    json!([id,r["chooser"],{"requestId":r["requestId"],"response":"accept"}]),
+                )
+                .unwrap();
+            assert!(
+                step["domainEvents"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v["type"] == "ShortcutAppliedEvent" && v["iterations"] == 1)
+            );
+            return;
+        }
+        e.call(
+            "submitAction",
+            json!([id,p,{"requestId":q["requestId"],"response":q["defaultOnTimeout"]}]),
+        )
+        .unwrap();
+    }
+    panic!("expected priority")
 }

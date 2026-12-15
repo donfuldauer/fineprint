@@ -16886,3 +16886,51 @@ the same fork options again. Ordinary saves retain their existing format.
 **Alternatives.** Embedding the source replay would leak its hidden cards. Giving
 every host component an independently validated cross-process wire representation
 requires additional schema and integrity work beyond CR-025.
+
+## #335 FP-194 — Negotiating priority choices
+
+The facade accepts up to 256 concrete priority decisions per proposal, including
+repeated sequences supplied in expanded form. This bounds work per call. The
+proposal displays the chooser and the exact answer JSON for every step. The engine
+validates the first choice immediately. It checks subsequent choices as they are
+taken after agreement, so a proposal cannot probe another seat's private menu.
+A different chooser, illegal action, non-priority choice or game end interrupts
+the shortcut and preserves the prefix, following the #78 interruption decision.
+
+A non-loss timeout during negotiation shortens at zero. After shortening, the
+proposed action is withheld from the next menu when the specified chooser and
+choice are present and another choice exists. The menu defaults to passing when
+available and otherwise its first legal alternative. When passing is the only
+legal response, keeping it available prevents a deadlock. A new proposal requires
+a fresh priority decision. The applied event counts executed priority decisions.
+External answers and proposals each advance the request counter once. The session
+replays those calls to reconstruct the negotiation and the agreed actions.
+
+### #212 FP-158 and #345 FP-200 — Format options and sandbox checkpoints
+
+This supersedes the deferred match wiring in #45 and #84. CR-030 introduces two
+independent match settings. Both are omitted when false to preserve the canonical
+hash of older formats. Match creation passes `freeGraveyardReorder` to the zone
+container. The facade checks `allowEngineUndo` before handing rewind to the
+executor, so a forbidden attempt changes no match state.
+
+A choice resumes by re-executing its current procedure from the chunk base.
+An edit therefore installs a checkpoint at the local request number, before
+the host derives the menu. Replaying the earlier responses verifies that the
+same decision can be reached. A missing hook rejects the edit atomically.
+The pending request gets a new match-wide id after an edit or rewind, so an
+answer to a superseded menu is stale. A rewind restores the saved chunk base
+and its local response prefix while the monotone audit history and sandbox
+flag stay outside the snapshots. Only undo-enabled matches retain resume
+data. The store retains at most 64 decisions.
+
+The replay journal records a Sandbox action with strict request JSON. Saves
+interleave the same requests with responses by answer count and reconstruct
+checkpoints by replay. Neither representation serializes a World or a closure.
+An allowed but rejected command still latches the flag, persisted separately.
+A sandbox settle uses the protocol defaults for nested replacement and trigger
+decisions, keeping the call synchronous and deterministic. Characteristic
+injections resolve their affected set when installed. Rule and player effects
+use the post-layer registry. Unsupported replacement operations are rejected
+before commit. Sandbox components retain physical card ids in top-to-bottom
+order and the normal layout adapters derive melded and merged characteristics.
