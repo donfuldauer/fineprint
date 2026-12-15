@@ -233,8 +233,9 @@ impl World {
     }
 
     pub(super) fn activation(&self, object: ObjectId, id: &str) -> Option<ActivatedAbilityAST> {
-        Self::activations(self.face(object)?)
+        self.active_faces(object)
             .into_iter()
+            .flat_map(Self::activations)
             .find(|a| a.base.ability_id == id)
     }
 
@@ -893,7 +894,7 @@ impl ActionHost for World {
                     },
                 };
                 let supported = match mode {
-                    "OVERLOAD" | "BESTOW" => self.can_announce(&req),
+                    "OVERLOAD" | "BESTOW" | "MUTATE" => self.can_announce(&req),
                     _ => self.spell_supported(p, object, f),
                 };
                 if !supported {
@@ -939,11 +940,12 @@ impl ActionHost for World {
             if self.live_controller(object) != Some(p) || perm.status().face_down {
                 continue;
             }
-            let Some(face) = self.face(object) else {
-                continue;
-            };
-            for a in &Self::activations(face) {
-                let facts = self.facts(p, object, a);
+            for a in self
+                .active_faces(object)
+                .into_iter()
+                .flat_map(Self::activations)
+            {
+                let facts = self.facts(p, object, &a);
                 let req = CastRequest {
                     caster: p,
                     object,
@@ -953,7 +955,7 @@ impl ActionHost for World {
                 };
                 if a.base.is_mana_ability == Some(true)
                     || casting::check_activation(&req, &facts).is_some()
-                    || !self.ability_supported(&req, a)
+                    || !self.ability_supported(&req, &a)
                 {
                     continue;
                 }

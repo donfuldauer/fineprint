@@ -381,6 +381,7 @@ impl StateHost for World {
             .ok_or_else(|| err("missing merge card"))?
             .card;
         let mut parts = self.parts(onto);
+        let previous_top = parts.first().copied();
         if on_top {
             parts.insert(0, card)
         } else {
@@ -391,8 +392,30 @@ impl StateHost for World {
         }
         self.zones.fold_component(spell).map_err(err)?;
         let p = self.permanents.get_mut(onto).map_err(err)?;
+        if p.components.is_empty()
+            && p.status().face_down
+            && let Some(top) = previous_top
+        {
+            p.hidden_parts.insert(top);
+        }
         p.components = parts;
         p.sync_top_face();
+        let face_down = p.status().face_down;
+        if self
+            .zones
+            .object(onto)
+            .is_some_and(|o| o.face_down != face_down)
+        {
+            let request = MoveRequest {
+                face_down,
+                controller: Some(p.controller()),
+                ..MoveRequest::new(ZoneKind::Battlefield)
+            };
+            self.zones
+                .move_object(&mut self.ids, onto, request)
+                .map_err(err)?;
+            self.expire_face_down().map_err(err)?;
+        }
         self.pop_entry(spell);
         Ok(onto)
     }

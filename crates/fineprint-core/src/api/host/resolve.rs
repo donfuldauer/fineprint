@@ -143,6 +143,30 @@ impl World {
                 }),
             });
         }
+        // CR 702.140a. Use the keyword's non-Human, same-owner selector for
+        // both announcement and rechecking on resolution.
+        if let CastKind::Spell {
+            cast_mode,
+            face_index,
+        } = &req.kind
+            && cast_mode == "MUTATE"
+            && let Some(selector) = self
+                .cost_rules(req.object, *face_index)
+                .into_iter()
+                .find_map(|r| {
+                    if r.params.get("castMode")?.as_str()? != "MUTATE" {
+                        return None;
+                    }
+                    serde_json::from_value(r.params.get("target")?.clone()).ok()
+                })
+        {
+            out.slots.push(TargetSlotAST {
+                slot: 0,
+                min: 1,
+                max: 1,
+                selector,
+            });
+        }
         out
     }
     pub(super) fn raw_candidates(
@@ -216,6 +240,11 @@ impl World {
     }
     pub(super) fn can_announce(&self, req: &CastRequest) -> bool {
         let script = self.script(req);
+        if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="MUTATE")
+            && script.slots.len() != 1
+        {
+            return false;
+        }
         // CR 702.96c replaces target with each, including when the set is empty.
         if matches!(&req.kind, CastKind::Spell { cast_mode, .. } if cast_mode == "OVERLOAD") {
             return script.supported();
@@ -410,6 +439,9 @@ impl World {
                 facts.omen = face.face_kind == fineprint_dsl::card::FaceKind::Omen;
                 if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="BESTOW") {
                     facts.permanent = Some(PermanentSpellKind::BestowedAura);
+                }
+                if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="MUTATE") {
+                    facts.permanent = Some(PermanentSpellKind::Mutating);
                 }
                 if face_index == 1 {
                     self.play.play_back = Some(req.object);

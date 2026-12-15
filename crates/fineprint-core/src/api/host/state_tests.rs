@@ -326,3 +326,81 @@ fn req_event_002_live_sourceless_designations() {
         assert_eq!(w.speed(P1), Some(2));
     });
 }
+
+/// REQ-CAST-002. CR 702.140a-c. The spell's controller chooses over or
+/// under only while the creature still satisfies the generated selector.
+#[test]
+fn req_cast_002_mutate_choice_and_illegal_target() {
+    use crate::casting::{CastKind, CastRequest, CastState, CostChoice, Proposal};
+    use crate::choice::{ChoiceSession, ChoiceTarget, Status};
+    let (mut w, host) = world(1, 1);
+    let object = w.zones.contents(ZoneId::Hand(P1))[0];
+    let card = w.zones.object(object).unwrap().card;
+    let host_card = w.zones.object(host).unwrap().card;
+    let defs = Arc::make_mut(&mut w.defs);
+    defs.get_mut(&host_card).unwrap().faces[0].subtypes.clear();
+    defs.get_mut(&card).unwrap().faces[0].abilities.push(serde_json::from_value(json!({
+        "kind":"KEYWORD","abilityId":"merge","keyword":"MUTATE","params":{"cost":[{"cost":"PAY_MANA","mana":"{0}"}]}
+    })).unwrap());
+    let req = CastRequest {
+        caster: P1,
+        object,
+        kind: CastKind::Spell {
+            face_index: 0,
+            cast_mode: "MUTATE".into(),
+        },
+    };
+    assert!(w.can_announce(&req));
+    let slots = w.target_slots(&req, &[], &CostChoice::default());
+    assert_eq!(slots[0].candidates, [ChoiceTarget::Object(host)]);
+    let id = w.put_on_stack(&req);
+    w.finish_entry(
+        &req,
+        id,
+        &Proposal {
+            targets: vec![vec![ChoiceTarget::Object(host)]],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for top in [Some(true), Some(false), None] {
+        let mut game = w.clone();
+        if top.is_none() {
+            game.permanents.set_phased_out(host, true).unwrap();
+        }
+        let mut session = ChoiceSession::start(game, |g: &mut World, c: &mut ChoiceContext<'_>| {
+            g.resolve_top(c)
+        })
+        .unwrap();
+        if let Some(over) = top {
+            let q = session.pending().unwrap();
+            assert_eq!(q.chooser, P1);
+            session
+                .submit(
+                    q.request_id,
+                    if over {
+                        ChoiceResponse::Yes
+                    } else {
+                        ChoiceResponse::No
+                    },
+                )
+                .unwrap();
+        }
+        let Status::Done { state, .. } = session.status() else {
+            panic!("merge unfinished")
+        };
+        assert!(state.stack_is_empty());
+        if let Some(over) = top {
+            let parts = &state.permanents.get(host).unwrap().components;
+            assert_eq!(parts.len(), 2);
+            assert_eq!(parts[usize::from(!over)], card);
+        } else {
+            assert!(
+                state
+                    .permanents
+                    .get(state.zones.object_of_card(card).unwrap())
+                    .is_some()
+            );
+        }
+    }
+}

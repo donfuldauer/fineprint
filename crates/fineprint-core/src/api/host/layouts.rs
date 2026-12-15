@@ -49,6 +49,31 @@ impl World {
     }
 
     pub(super) fn active_faces(&self, id: ObjectId) -> Vec<&CardFaceDSL> {
+        if let Some(p) = self.permanents.get(id) {
+            if p.status().face_down {
+                return vec![];
+            }
+            if !p.melded && !p.components.is_empty() {
+                return p
+                    .components
+                    .iter()
+                    .filter(|c| !p.hidden_parts.contains(c))
+                    .filter_map(|card| {
+                        let d = self.defs.get(card)?;
+                        if p.transformed
+                            && matches!(
+                                d.layout,
+                                LayoutBehavior::DfcNonmodal | LayoutBehavior::DfcToken
+                            )
+                        {
+                            d.faces.get(1)
+                        } else {
+                            d.faces.first()
+                        }
+                    })
+                    .collect();
+            }
+        }
         if self.room_half(id, SplitHalf::Left).is_none() {
             return self.face(id).into_iter().collect();
         }
