@@ -13,7 +13,7 @@
 //! # The scripted game
 //!
 //! The cards are sorted by `cardDefId`; each seat's deck holds [`SCRIPTED_DECK_SIZE`] cards
-//! taken round-robin from that order (the same deck for both seats). The format is the
+//! taken round-robin from eligible layouts in that order (the same deck for both seats). The format is the
 //! `standard` preset with `deck.minMain` = [`SCRIPTED_DECK_SIZE`], `deck.maxCopies` = the
 //! copies the round-robin needs (at least 1), `startingHandSize` 3, no ban list and the
 //! `AUTO_PASS_THEN_DEFAULT_CHOICE` timeout policy; the starting player is drawn by the match
@@ -65,22 +65,33 @@ fn load_cards(card_json: &[&[u8]]) -> Result<Vec<CardDefinitionDSL>, ReplayError
 }
 
 /// The scripted deck: [`SCRIPTED_DECK_SIZE`] cards round-robin over `defs`, and the most
-/// copies of one card in it.
-fn scripted_deck(defs: &[CardDefinitionDSL]) -> (DeckSubmission, u32) {
+/// copies of one card in it. Only main-deck cards can be drawn from a library.
+fn scripted_deck(defs: &[CardDefinitionDSL]) -> Result<(DeckSubmission, u32), ReplayError> {
+    use fineprint_dsl::card::LayoutBehavior as L;
+
+    let eligible = defs.iter().filter(|d| {
+        !matches!(
+            d.layout,
+            L::Token
+                | L::DfcToken
+                | L::Attraction
+                | L::Planar
+                | L::Scheme
+                | L::Vanguard
+                | L::Conspiracy
+                | L::Dungeon
+        )
+    });
     let mut counts: Vec<(String, u32)> = Vec::new();
-    for i in 0..SCRIPTED_DECK_SIZE {
-        let Some(def) = usize::try_from(i)
-            .ok()
-            .and_then(|i| defs.get(i % defs.len().max(1)))
-        else {
-            break;
-        };
+    for (_, def) in (0..SCRIPTED_DECK_SIZE).zip(eligible.cycle()) {
         match counts.iter_mut().find(|(id, _)| *id == def.card_def_id) {
             Some((_, n)) => *n += 1,
             None => counts.push((def.card_def_id.clone(), 1)),
         }
     }
-    let max_copies = counts.iter().map(|(_, n)| *n).max().unwrap_or(1);
+    let max_copies = counts.iter().map(|(_, n)| *n).max().ok_or_else(|| {
+        ReplayError::CardDefinition("no main-deck eligible card definitions".to_owned())
+    })?;
     let deck = DeckSubmission {
         main: counts
             .into_iter()
@@ -88,7 +99,7 @@ fn scripted_deck(defs: &[CardDefinitionDSL]) -> (DeckSubmission, u32) {
             .collect(),
         sideboard: Vec::new(),
     };
-    (deck, max_copies)
+    Ok((deck, max_copies))
 }
 
 /// The scripted format (see the module documentation).
@@ -110,13 +121,13 @@ fn scripted_format(max_copies: u32) -> Result<FormatConfig, ReplayError> {
 /// `.fpreplay` bytes (REQ-API-005). The same inputs give identical bytes.
 ///
 /// # Errors
-/// [`ReplayError::CardDefinition`] for an empty list or a card JSON the strict loader refuses;
+/// [`ReplayError::CardDefinition`] for no eligible cards or a card JSON the strict loader refuses;
 /// [`ReplayError::DatabaseRejected`] if the engine refuses a definition; [`ReplayError::Api`]
 /// if the match cannot be created or played (`ApiError::Internal` when the game has not ended
 /// after [`MAX_ACTIONS`] actions); errors of the export and the encoder.
 pub fn record_scripted_game(card_json: &[&[u8]], seed: u64) -> Result<Vec<u8>, ReplayError> {
     let defs = load_cards(card_json)?;
-    let (deck, max_copies) = scripted_deck(&defs);
+    let (deck, max_copies) = scripted_deck(&defs)?;
     let format = scripted_format(max_copies)?;
     let mut engine = ReplayRecorder::new(RulesEngine::new());
     let report = engine.register_card_definitions(defs);
@@ -197,4 +208,26 @@ pub fn check_golden(
         final_state_hash: expected,
         runs,
     })
+}
+
+#[cfg(test)]
+mod deck_tests {
+    use super::super::test_support::{FIXTURES, GREEN, RED};
+    use super::{ReplayError, SCRIPTED_DECK_SIZE, load_cards, scripted_deck};
+
+    #[test]
+    fn req_api_005_scripted_deck_skips_tokens_in_sorted_library() {
+        let token: &[u8] = include_bytes!("../../../../tests/fixtures/cards/demo/drone_token.json");
+        let defs = load_cards(&[FIXTURES[1], token, FIXTURES[0]]).unwrap();
+        let (deck, copies) = scripted_deck(&defs).unwrap();
+        assert_eq!(deck.main.len(), 2);
+        assert_eq!(deck.main[0].card_def_id, GREEN);
+        assert_eq!(deck.main[1].card_def_id, RED);
+        assert_eq!(copies, SCRIPTED_DECK_SIZE / 2);
+        assert!(deck.main.iter().all(|e| e.count == copies));
+        assert!(matches!(
+            scripted_deck(&load_cards(&[token]).unwrap()),
+            Err(ReplayError::CardDefinition(_))
+        ));
+    }
 }

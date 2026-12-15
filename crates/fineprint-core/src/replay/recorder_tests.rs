@@ -318,7 +318,9 @@ fn req_api_005_trusted_override_is_idempotent_only() {
     d.source.rules_baseline = RULES_BASELINE.into();
     let d = d.seal().unwrap();
     let mut native = RulesEngine::new();
-    native.register_card_definitions(vec![d.clone(), db[0].clone()]);
+    let registration =
+        native.register_card_definitions(vec![d.clone(), db[0].clone(), db[1].clone()]);
+    assert!(registration.rejected.is_empty());
     let test = serde_json::to_vec(&json!({
         "pzlVersion":1,"title":"replay evidence","requirements":["REQ-ING-010"],"cr":[],
         "format":"testformat","rulesBaseline":RULES_BASELINE,
