@@ -49,6 +49,14 @@ impl World {
     }
 
     pub(super) fn active_faces(&self, id: ObjectId) -> Vec<&CardFaceDSL> {
+        self.active_faces_with(id, |player| self.graveyard_abilities_lost(player))
+    }
+
+    pub(super) fn active_faces_with(
+        &self,
+        id: ObjectId,
+        graveyard_suppressed: impl FnOnce(PlayerId) -> bool,
+    ) -> Vec<&CardFaceDSL> {
         if let Some(p) = self.permanents.get(id) {
             if p.status().face_down {
                 return vec![];
@@ -75,7 +83,7 @@ impl World {
             }
         }
         if let Some(ZoneId::Graveyard(p)) = self.zones.object(id).map(|o| o.zone)
-            && self.graveyard_abilities_lost(p)
+            && graveyard_suppressed(p)
         {
             return Vec::new();
         }

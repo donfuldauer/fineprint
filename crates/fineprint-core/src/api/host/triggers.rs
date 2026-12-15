@@ -36,62 +36,78 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
 }
 
 // CR 603.2: discover printed and keyword-generated abilities together.
-fn combat_triggers(world: &World, id: ObjectId) -> Vec<TriggeredAbilityAST> {
-    let mut registry = None;
-    let mut out = Vec::new();
-    // CR 702.95a, 113.7a. Discover Soulbond from current characteristics
-    // when layers grant or remove it. Pending triggers retain their snapshot.
-    let live = (!world.game.effects().is_empty())
-        .then(|| world.combat_object(id))
-        .flatten();
-    let soulbond = |a: &&AbilityAST| matches!(a, AbilityAST::Keyword(k) if k.keyword == "SOULBOND");
-    for ability in world
-        .active_faces(id)
-        .into_iter()
-        .flat_map(|face| &face.abilities)
-        .filter(|a| live.is_none() || !soulbond(a))
-        .chain(
-            live.iter()
-                .flat_map(|view| &view.characteristics.abilities)
-                .filter(soulbond),
-        )
-    {
-        match ability {
-            AbilityAST::Triggered(t) => out.push(t.clone()),
-            AbilityAST::Keyword(k) if k.keyword != "WARD" => {
-                if let Ok(exp) = registry
-                    .get_or_insert_with(crate::keywords::KeywordRegistry::with_all)
-                    .expand(k)
-                {
-                    // The payment adapter installs these one-shot effects as
-                    // the permanent resolves. Registering the generated
-                    // enters wrapper too schedules a second copy.
-                    out.extend(exp.triggered().into_iter().filter(|t| {
+#[derive(Default)]
+struct TriggerScan {
+    registry: Option<crate::keywords::KeywordRegistry>,
+    suppressed: BTreeMap<PlayerId, bool>,
+}
+
+impl TriggerScan {
+    fn combat_triggers(
+        &mut self,
+        world: &World,
+        id: ObjectId,
+        evaluated: Option<&crate::layers::Evaluated>,
+    ) -> Vec<TriggeredAbilityAST> {
+        let mut out = Vec::new();
+        // CR 702.95a, 113.7a. Discover Soulbond from current characteristics
+        // when layers grant or remove it. Pending triggers retain their snapshot.
+        let live = evaluated.filter(|_| !world.game.effects().is_empty());
+        let soulbond =
+            |a: &&AbilityAST| matches!(a, AbilityAST::Keyword(k) if k.keyword == "SOULBOND");
+        for ability in world
+            .active_faces_with(id, |player| {
+                *self
+                    .suppressed
+                    .entry(player)
+                    .or_insert_with(|| world.graveyard_abilities_lost(player))
+            })
+            .into_iter()
+            .flat_map(|face| &face.abilities)
+            .filter(|a| live.is_none() || !soulbond(a))
+            .chain(
+                live.iter()
+                    .flat_map(|view| &view.characteristics.abilities)
+                    .filter(soulbond),
+            )
+        {
+            match ability {
+                AbilityAST::Triggered(t) => out.push(t.clone()),
+                AbilityAST::Keyword(k) if k.keyword != "WARD" => {
+                    if let Ok(exp) = self
+                        .registry
+                        .get_or_insert_with(crate::keywords::KeywordRegistry::with_all)
+                        .expand(k)
+                    {
+                        // The payment adapter installs these one-shot effects as
+                        // the permanent resolves. Registering the generated
+                        // enters wrapper too schedules a second copy.
+                        out.extend(exp.triggered().into_iter().filter(|t| {
                         !(matches!(k.keyword.as_str(),"DASH"|"BLITZ"|"WARP")
                             && matches!(t.effect.as_slice(),[fineprint_dsl::effect::Instruction::CreateDelayedTrigger{..}]))
                     }).cloned());
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Abilities granted to a creature trigger under its current controller.
+        if let Some(view) = evaluated
+            && !world
+                .permanents
+                .attachments_of(crate::permanent::AttachTarget::Permanent(id))
+                .is_empty()
+        {
+            for a in &view.characteristics.abilities {
+                if let AbilityAST::Triggered(t) = a
+                    && !out.contains(t)
+                {
+                    out.push(t.clone());
                 }
             }
-            _ => {}
         }
+        out
     }
-    // Abilities granted to a creature trigger under its current controller.
-    if world.permanents.get(id).is_some()
-        && !world
-            .permanents
-            .attachments_of(crate::permanent::AttachTarget::Permanent(id))
-            .is_empty()
-        && let Some(view) = world.combat_object(id)
-    {
-        for a in &view.characteristics.abilities {
-            if let AbilityAST::Triggered(t) = a
-                && !out.contains(t)
-            {
-                out.push(t.clone());
-            }
-        }
-    }
-    out
 }
 
 fn echo(pred: &PredicateAST) -> bool {
@@ -115,14 +131,41 @@ impl TriggerEnv for Views<'_> {
         let w = self.at(v);
         let mut regs = w.play.injected.clone();
         regs.extend(w.play.hooks.flow.delayed.registrations());
-        for source in w.permanents.ids() {
+        // These snapshots belong to precisely one immutable event view.
+        let mut scan = TriggerScan::default();
+        let sources = w.permanents.ids();
+        let layered = !w.game.effects().is_empty();
+        let mut board = if layered {
+            w.evaluated_permanents(&sources)
+        } else {
+            BTreeMap::new()
+        };
+        for source in sources {
             let Some(perm) = w.permanents.get(source) else {
                 continue;
             };
             if perm.status().phased_out {
                 continue;
             }
-            for a in combat_triggers(w, source) {
+            let need_view = layered
+                || !w
+                    .permanents
+                    .attachments_of(crate::permanent::AttachTarget::Permanent(source))
+                    .is_empty();
+            let evaluated = need_view
+                .then(|| board.remove(&source).or_else(|| w.combat_object(source)))
+                .flatten();
+            let triggers = scan.combat_triggers(w, source, evaluated.as_ref());
+            if triggers.is_empty() {
+                continue;
+            }
+            let controller = if need_view {
+                evaluated.and_then(|e| e.controller)
+            } else {
+                w.combat_object(source).and_then(|e| e.controller)
+            }
+            .unwrap_or_else(|| perm.controller());
+            for a in triggers {
                 if a.base
                     .functions_in
                     .as_ref()
@@ -131,10 +174,7 @@ impl TriggerEnv for Views<'_> {
                 {
                     regs.push(TriggerRegistration {
                         source,
-                        controller: w
-                            .combat_object(source)
-                            .and_then(|e| e.controller)
-                            .unwrap_or_else(|| perm.controller()),
+                        controller,
                         ability: a,
                     });
                 }
@@ -154,7 +194,7 @@ impl TriggerEnv for Views<'_> {
                 if o.face_down {
                     continue;
                 }
-                for ability in combat_triggers(w, source) {
+                for ability in scan.combat_triggers(w, source, None) {
                     let active = ability.base.functions_in.as_ref().map_or_else(
                         || {
                             w.play.variants.is_active(source)
@@ -359,7 +399,8 @@ impl World {
         {
             return Some(r.ability.clone());
         }
-        combat_triggers(self, id)
+        TriggerScan::default()
+            .combat_triggers(self, id, self.combat_object(id).as_ref())
             .into_iter()
             .find(|a| a.base.ability_id == name)
             .or_else(|| {
@@ -1237,5 +1278,160 @@ impl World {
             }
         }
         Ok(placement)
+    }
+}
+
+#[cfg(test)]
+mod registration_tests {
+    use super::*;
+    use crate::api::host::host_tests::world;
+    use crate::api::test_support::{P1, P2};
+    use crate::layers::{
+        Affected, ContinuousEffect, EffectOrigin, LayerModification, keyword_counter_ability,
+    };
+    use fineprint_dsl::ability::Layer;
+    use fineprint_dsl::expr::Zone;
+    use serde_json::json;
+
+    fn soulbond() -> TriggeredAbilityAST {
+        let AbilityAST::Keyword(k) = keyword_counter_ability("SOULBOND") else {
+            unreachable!()
+        };
+        crate::keywords::KeywordRegistry::with_all()
+            .expand(&k)
+            .unwrap()
+            .triggered()[0]
+            .clone()
+    }
+
+    fn set_ability(w: &mut World, id: ObjectId, ability: AbilityAST) {
+        let card = w.zones.object(id).unwrap().card;
+        Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0].abilities = vec![ability];
+    }
+
+    #[test]
+    fn req_layer_005_graveyard_registration_scope() {
+        let (mut before, land) = world(2, 0);
+        let mut trigger = soulbond();
+        trigger.base.functions_in = Some(vec![Zone::Graveyard]);
+        for player in [P1, P2] {
+            for id in before.library(player) {
+                let grave = before
+                    .move_card(id, ZoneKind::Graveyard, None, ZoneChangeCause::Other)
+                    .unwrap();
+                set_ability(&mut before, grave, AbilityAST::Triggered(trigger.clone()));
+            }
+        }
+        let after = before.clone();
+        set_ability(
+            &mut before,
+            land,
+            serde_json::from_value(json!({
+                "abilityId":"rule", "kind":"STATIC", "effects":[{
+                    "type":"RULE","players":{"ref":"CONTROLLER"},"kind":"ZONE_RULE",
+                    "zone":"GRAVEYARD","action":"LOSE_ABILITIES"
+                }]
+            }))
+            .unwrap(),
+        );
+        let mut scan = TriggerScan::default();
+        let mut expected = Vec::new();
+        for player in [P1, P2] {
+            for source in before.zones.contents(ZoneId::Graveyard(player)) {
+                let active = scan.combat_triggers(&before, source, None);
+                assert_eq!(active.len(), usize::from(player == P2));
+                expected.push(TriggerRegistration {
+                    source,
+                    controller: player,
+                    ability: trigger.clone(),
+                });
+            }
+        }
+        assert_eq!(scan.suppressed, BTreeMap::from([(P1, true), (P2, false)]));
+        let views = Views {
+            before: &before,
+            after: &after,
+        };
+        assert_eq!(views.registrations(StateView::PreEvent), expected[2..]);
+        assert_eq!(views.registrations(StateView::PostEvent), expected);
+        assert_eq!(views.registrations(StateView::PreEvent), expected[2..]);
+    }
+
+    #[test]
+    fn req_layer_005_registration_grants_and_controller() {
+        let (mut w, id) = world(1, 0);
+        let attach = w
+            .move_card(
+                w.library(P2)[0],
+                ZoneKind::Battlefield,
+                Some(P2),
+                ZoneChangeCause::Other,
+            )
+            .unwrap();
+        w.permanents
+            .attach(attach, crate::permanent::AttachTarget::Permanent(id))
+            .unwrap();
+        let grant = |w: &mut World, layer, modification| {
+            let timestamp = w.game.stamp_resolved_effect().unwrap();
+            w.game
+                .register_effect(
+                    ContinuousEffect {
+                        controller: P2,
+                        source: None,
+                        timestamp,
+                        layer,
+                        is_cda: false,
+                        origin: EffectOrigin::Resolved,
+                        affected: Affected::Objects([id].into()),
+                        modification,
+                    },
+                    None,
+                )
+                .unwrap()
+        };
+        let registrations = |w: &World| {
+            Views {
+                before: w,
+                after: w,
+            }
+            .registrations(StateView::PostEvent)
+        };
+        grant(
+            &mut w,
+            Layer::L6,
+            LayerModification::AddAbility(keyword_counter_ability("SOULBOND")),
+        );
+        let first = registrations(&w);
+        assert_eq!(first.len(), 2);
+        assert!(first.iter().all(|r| r.controller == P1 && r.source == id));
+        grant(&mut w, Layer::L2, LayerModification::SetController(P2));
+        let mut expected = first;
+        for r in &mut expected {
+            r.controller = P2;
+        }
+        let granted = AbilityAST::Triggered(soulbond());
+        grant(
+            &mut w,
+            Layer::L6,
+            LayerModification::AddAbility(granted.clone()),
+        );
+        assert_eq!(registrations(&w), expected);
+        w.permanents.set_phased_out(id, true).unwrap();
+        assert!(registrations(&w).is_empty());
+        w.permanents.set_phased_out(id, false).unwrap();
+        grant(&mut w, Layer::L6, LayerModification::RemoveAllAbilities);
+        assert!(registrations(&w).is_empty());
+
+        let (mut w, id) = world(1, 0);
+        let part = w.library(P2)[0];
+        set_ability(&mut w, part, granted);
+        let cards = vec![
+            w.zones.object(id).unwrap().card,
+            w.zones.object(part).unwrap().card,
+        ];
+        w.permanents.get_mut(id).unwrap().components = cards;
+        assert_eq!(registrations(&w).len(), 1);
+        w.permanents.set_face_down(id, true).unwrap();
+        assert!(registrations(&w).is_empty());
     }
 }
