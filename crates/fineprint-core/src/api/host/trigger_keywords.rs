@@ -504,6 +504,71 @@ mod tests {
         });
     }
     #[test]
+    fn req_dsl_014_entry_remembers_tribute_opponent_and_independent_riot_choices() {
+        use crate::choice::{ChoiceSession, Status};
+        for (keyword, params, chooser, n) in [
+            ("TRIBUTE", json!({"n":2}), P2, 2),
+            ("RIOT", json!(null), P1, 1),
+        ] {
+            for accept in [false, true] {
+                let (mut w, _) = world(0, 1);
+                let id = w.zones.contents(ZoneId::Hand(P1))[0];
+                grant(&mut w, id, keyword, params.clone());
+                let mut session =
+                    ChoiceSession::start(w, move |w: &mut World, c: &mut ChoiceContext<'_>| {
+                        let plan = w.plan_entry(c, id, P1)?;
+                        let new = w.move_card(
+                            id,
+                            ZoneKind::Battlefield,
+                            Some(P1),
+                            ZoneChangeCause::Other,
+                        )?;
+                        w.complete_entry(c, new, plan)?;
+                        Ok::<ObjectId, Interrupt>(new)
+                    })
+                    .expect("session");
+                let request = session.pending().expect("entry decision");
+                assert_eq!(request.chooser, chooser);
+                session
+                    .submit(
+                        request.request_id,
+                        if accept {
+                            ChoiceResponse::Yes
+                        } else {
+                            ChoiceResponse::No
+                        },
+                    )
+                    .expect("decide");
+                let Status::Done { state, output } = session.status() else {
+                    panic!("entry")
+                };
+                assert_eq!(
+                    state.events.markers().counter(*output, "+1/+1"),
+                    if accept { n } else { 0 }
+                );
+                let memory = state.memories.get(*output).expect("remember decision");
+                if chooser == P2 {
+                    assert_eq!(
+                        memory.choice("tribute.paid"),
+                        Some(&crate::memory::ChoiceValue::Number(i64::from(accept)))
+                    );
+                } else {
+                    assert_eq!(
+                        state
+                            .combat_object(*output)
+                            .expect("entrant")
+                            .characteristics
+                            .abilities
+                            .iter()
+                            .any(|a| matches!(a,AbilityAST::Keyword(k) if k.keyword=="HASTE")),
+                        !accept
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn req_dsl_014_entry_devour_and_amplify_resolve_controller_choices() {
         use crate::choice::{ChoiceSession, Status};
         for (keyword, key, sacrifice) in [

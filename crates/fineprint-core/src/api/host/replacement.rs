@@ -128,6 +128,7 @@ fn text(
 // CR 616.1a–e. Filter to the first available tier, then ask the affected
 // player. A decline is scoped to the proposed event, not a future event.
 fn select<'a>(
+    world: &World,
     choices: &mut ChoiceContext<'_>,
     player: PlayerId,
     event: &GameEvent,
@@ -147,10 +148,40 @@ fn select<'a>(
             .collect(),
     )?;
     let r = options[i];
+    // CR 702.104a. The affected player orders replacements and chooses
+    // the opponent. That opponent decides whether to pay tribute.
+    let chooser = if matches!(r.field("chooseOpponent"), Some(Field::Bool(true)))
+        && matches!(r.field("decidedBy"),Some(Field::Name(key)) if key == "CHOSEN_OPPONENT")
+    {
+        let players: Vec<_> = crate::interp::InterpEnv::players(world)
+            .into_iter()
+            .filter(|&p| crate::casting::CastState::are_opponents(world, player, p))
+            .collect();
+        match players.as_slice() {
+            [] => return Ok(Some((r, false))),
+            [only] => *only,
+            [first, ..] => {
+                let default = ChoiceResponse::SubmitPlayer { player: *first };
+                let ChoiceResponse::SubmitPlayer { player } = ask(
+                    choices,
+                    player,
+                    r.source,
+                    ChoicePayload::ChoosePlayer { players },
+                    default,
+                )?
+                else {
+                    return Err(failure("expected opponent".into()));
+                };
+                player
+            }
+        }
+    } else {
+        player
+    };
     let accepted = r.ability.optional != Some(true)
         || ask(
             choices,
-            player,
+            chooser,
             r.source,
             ChoicePayload::ChooseOptionalTrigger {
                 description: r.ability.base.ability_id.clone(),
@@ -224,6 +255,8 @@ impl World {
                                 | "UNLEASH"
                                 | "AMPLIFY"
                                 | "DEVOUR"
+                                | "TRIBUTE"
+                                | "RIOT"
                         )
                         && let Ok(e) = crate::keywords::KeywordRegistry::with_all().expand(k)
                     {
@@ -332,7 +365,7 @@ impl World {
                     }
                 })
                 .collect();
-            let Some((r, accepted)) = select(choices, player, &event, pool)? else {
+            let Some((r, accepted)) = select(self, choices, player, &event, pool)? else {
                 break;
             };
             let key = (r.source, &r.ability.base.ability_id);
@@ -410,7 +443,7 @@ impl World {
             })
             .collect();
         while let Some((rule, accepted)) =
-            select(c, p, &GameEvent::Draw { player: p }, pool.clone())?
+            select(self, c, p, &GameEvent::Draw { player: p }, pool.clone())?
         {
             if !accepted {
                 pool.retain(|r| !std::ptr::eq(*r, rule));
@@ -661,10 +694,13 @@ impl World {
                     }
                 })
                 .collect();
-            let Some((rule, accepted)) = select(c, controller, &event, pool)? else {
+            let Some((rule, accepted)) = select(self, c, controller, &event, pool)? else {
                 break;
             };
             used.insert((rule.source, &rule.ability.base.ability_id));
+            if let Some(Field::Name(key)) = rule.field("remember") {
+                plan.counts.insert(key.clone(), i64::from(accepted));
+            }
             if !accepted {
                 continue;
             }
@@ -778,6 +814,36 @@ impl World {
                 .set_choice(&key, crate::memory::ChoiceValue::CreatureType(value));
         }
         for (key, n) in plan.counts {
+            // CR 702.136a. Each instance that declined a counter grants haste.
+            if n == 0 && key.starts_with("riot.counter.") {
+                use crate::layers::{Affected, ContinuousEffect, LayerModification};
+                let controller = self
+                    .permanents
+                    .get(id)
+                    .ok_or_else(|| failure("missing entrant".into()))?
+                    .controller();
+                let timestamp = self
+                    .game
+                    .stamp_resolved_effect()
+                    .map_err(|e| failure(e.to_string()))?;
+                self.game
+                    .register_effect(
+                        ContinuousEffect {
+                            source: Some(id),
+                            controller,
+                            timestamp,
+                            layer: fineprint_dsl::ability::Layer::L6,
+                            is_cda: false,
+                            origin: EffectOrigin::Resolved,
+                            affected: Affected::Objects([id].into()),
+                            modification: LayerModification::AddAbility(
+                                crate::layers::keyword_counter_ability("haste"),
+                            ),
+                        },
+                        None,
+                    )
+                    .map_err(|e| failure(e.to_string()))?;
+            }
             self.memories
                 .get_mut_or_default(id)
                 .set_choice(&key, crate::memory::ChoiceValue::Number(n));
