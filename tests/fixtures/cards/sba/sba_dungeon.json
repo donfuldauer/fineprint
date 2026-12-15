@@ -12,12 +12,11 @@
       "subtypes": [],
       "supertypes": [],
       "faceKind": "MAIN",
-      "manaCost": "{2}",
       "abilities": [],
       "text": []
     }
   ],
-  "layout": "NORMAL",
+  "layout": "DUNGEON",
   "legalities": {
     "testformat": "LEGAL"
   },
@@ -27,5 +26,5 @@
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "71569a70288f7d1c808fa24b8b7870e81df6b5045625ef5682b02b3bb0bc98ed"
+  "definitionHash": "9e455e70619a901912bc4585d8ff8fe95beaef44c8cec13b4f19d3889273e9dd"
 }

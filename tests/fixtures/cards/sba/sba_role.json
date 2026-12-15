@@ -16,8 +16,27 @@
       "supertypes": [],
       "faceKind": "MAIN",
       "manaCost": "{2}",
-      "abilities": [],
-      "text": []
+      "abilities": [
+        {
+          "abilityId": "a0",
+          "keyword": "ENCHANT",
+          "kind": "KEYWORD",
+          "params": {
+            "what": "CREATURE"
+          },
+          "textSpan": [
+            0,
+            0
+          ]
+        }
+      ],
+      "text": [
+        {
+          "id": "t0",
+          "kind": "LITERAL",
+          "text": "test ability 0"
+        }
+      ]
     }
   ],
   "layout": "NORMAL",
@@ -30,5 +49,5 @@
     "rulesBaseline": "test-baseline"
   },
   "supportStatus": "AUTO_PARSED",
-  "definitionHash": "1d37f8ab8d4bd22498e6deb00284e470700b7ef8827e603e9548f2c72e148244"
+  "definitionHash": "e67463b75e78e7dbfdfa423c8081323d70e8ff3da9132c0c58ddf2617f93361a"
 }

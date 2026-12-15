@@ -93,7 +93,7 @@ const EXPECTED: [(&str, u32, u8, u8); 154] = [
     ("test.sba_aura", 2, 0, 0),
     ("test.sba_battle_v", 2, 0, 0),
     ("test.sba_battle_w", 2, 0, 0),
-    ("test.sba_dungeon", 2, 0, 0),
+    ("test.sba_dungeon", 0, 0, 0),
     ("test.sba_equipment", 2, 0, 0),
     ("test.sba_legend", 2, 0, 0),
     ("test.leader_2_2", 0, 0, 0),
