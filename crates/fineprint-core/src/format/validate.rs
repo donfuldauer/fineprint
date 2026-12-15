@@ -14,6 +14,57 @@ use serde::{Deserialize, Serialize};
 use super::banlist::{BanListRef, BanListSource, CardCatalog};
 use super::config::{FormatConfig, PolicyAction};
 
+// CR 701.31a, 701.32a, 701.33a, 701.45a. Check nested scripts too,
+// including command objects that do not appear in the regular deck.
+fn collect_variants(value: &serde_json::Value, variants: &mut BTreeSet<&'static str>) {
+    use serde_json::Value;
+    match value {
+        Value::Object(o) => {
+            if matches!(
+                o.get("keyword").and_then(Value::as_str),
+                Some("SPACE_SCULPTOR" | "AUGMENT" | "HOST" | "VISIT")
+            ) {
+                variants.insert("unset");
+            }
+            if o.get("op").and_then(Value::as_str) == Some("NATIVE_EFFECT")
+                && let Some(id) = o.get("id").and_then(Value::as_str)
+            {
+                match id {
+                    "native.action.planeswalk" => variants.insert("planechase"),
+                    "native.action.abandon" | "native.action.set_in_motion" => {
+                        variants.insert("archenemy")
+                    }
+                    _ if super::ext_unset::exclusive_action(id) => variants.insert("unset"),
+                    _ => false,
+                };
+                return;
+            }
+            for v in o.values() {
+                collect_variants(v, variants);
+            }
+        }
+        Value::Array(a) => {
+            for v in a {
+                collect_variants(v, variants);
+            }
+        }
+        _ => {}
+    }
+}
+
+// Registration must exercise the same opt-in rules as deck validation.
+pub(crate) fn required_variants(
+    card: &fineprint_dsl::card::CardDefinitionDSL,
+) -> BTreeSet<&'static str> {
+    let mut variants = BTreeSet::new();
+    for face in &card.faces {
+        if let Ok(value) = serde_json::to_value(&face.abilities) {
+            collect_variants(&value, &mut variants);
+        }
+    }
+    variants
+}
+
 /// One line of a deck list.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -28,6 +79,9 @@ pub struct DeckEntry {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeckSubmission {
+    /// Ids of cards already counted in main. For community decks, list leader/signature pairs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command_zone: Vec<String>,
     /// Main deck.
     pub main: Vec<DeckEntry>,
     /// Sideboard.
@@ -48,6 +102,10 @@ pub enum IssueSeverity {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum DeckIssueCode {
+    /// Invalid command-zone selection.
+    InvalidCommander,
+    /// Outside the permitted color identity.
+    ColorIdentity,
     /// `format.check()` failed.
     InvalidFormatConfig,
     /// An entry with count 0.
@@ -82,6 +140,8 @@ impl DeckIssueCode {
     /// The wire string of this code.
     pub fn as_str(self) -> &'static str {
         match self {
+            DeckIssueCode::InvalidCommander => "INVALID_COMMANDER",
+            DeckIssueCode::ColorIdentity => "COLOR_IDENTITY",
             DeckIssueCode::InvalidFormatConfig => "INVALID_FORMAT_CONFIG",
             DeckIssueCode::InvalidCount => "INVALID_COUNT",
             DeckIssueCode::MainTooSmall => "MAIN_TOO_SMALL",
@@ -188,6 +248,22 @@ pub fn validate_deck(
         ));
         return finish(all);
     }
+    if !super::vanguard_conspiracy::valid(deck, format, catalog) {
+        all.push(issue(
+            DeckIssueCode::NotLegal,
+            IssueSeverity::Error,
+            None,
+            "invalid supplementary or ante card for this format".into(),
+        ));
+    }
+    if let Err(code) = super::commander::validate(deck, format, catalog) {
+        all.push(issue(
+            code,
+            IssueSeverity::Error,
+            None,
+            "invalid command zone or color identity".into(),
+        ));
+    }
     // Step 1.
     let main = merge(&deck.main, &mut all);
     let side = merge(&deck.sideboard, &mut all);
@@ -216,7 +292,20 @@ pub fn validate_deck(
         ));
     }
     // CR 100.4a (constructed sideboard limit; formats may modify, CR 100.4)
-    if side_total > u64::from(format.deck.max_sideboard) {
+    let commander_companion = format.commander.as_ref().is_some_and(|f| f.enabled)
+        && side_total == 1
+        && side.keys().all(|key| {
+            catalog
+                .definition(key)
+                .and_then(|card| card.faces.first())
+                .is_some_and(|face| {
+                    face.abilities.iter().any(|a| {
+                        matches!(a, fineprint_dsl::ability::AbilityAST::Keyword(k)
+                        if k.keyword.eq_ignore_ascii_case("Companion"))
+                    })
+                })
+        });
+    if side_total > u64::from(format.deck.max_sideboard) && !commander_companion {
         all.push(issue(
             DeckIssueCode::SideboardTooLarge,
             IssueSeverity::Error,
@@ -246,7 +335,11 @@ pub fn validate_deck(
         }
     }
     // Step 4.
-    let ids: BTreeSet<&String> = main.keys().chain(side.keys()).collect();
+    let ids: BTreeSet<&String> = main
+        .keys()
+        .chain(side.keys())
+        .chain(deck.command_zone.iter())
+        .collect();
     let policy = &format.card_policy;
     for id in ids {
         let id = id.as_str();
@@ -268,6 +361,47 @@ pub fn validate_deck(
                 Some(Legality::Restricted) => restricted = true,
                 Some(Legality::Legal) | None => {}
             }
+        }
+        if (main.contains_key(id) || side.contains_key(id))
+            && catalog.definition(id).is_some_and(|c| {
+                super::ext_unset::supplementary(c)
+                    || matches!(
+                        c.layout,
+                        fineprint_dsl::card::LayoutBehavior::Planar
+                            | fineprint_dsl::card::LayoutBehavior::Scheme
+                    )
+            })
+        {
+            all.push(issue(
+                DeckIssueCode::NotLegal,
+                IssueSeverity::Error,
+                Some(id),
+                "supplementary card in regular deck".into(),
+            ));
+        }
+        if catalog.definition(id).is_some_and(|c| {
+            required_variants(c)
+                .into_iter()
+                .any(|id| id != format.format_id)
+        }) {
+            all.push(issue(
+                DeckIssueCode::NotLegal,
+                IssueSeverity::Error,
+                Some(id),
+                "action requires its variant format".into(),
+            ));
+        }
+        if !super::subgames::enabled(format)
+            && catalog
+                .definition(id)
+                .is_some_and(super::subgames::requires)
+        {
+            all.push(issue(
+                DeckIssueCode::NotLegal,
+                IssueSeverity::Error,
+                Some(id),
+                "subgame effect requires opt-in format".into(),
+            ));
         }
         let facts = catalog.card_facts(id);
         let total = main
@@ -348,5 +482,36 @@ fn finish(all: Vec<DeckIssue>) -> DeckValidationResult {
         valid: errors.is_empty(),
         errors,
         warnings,
+    }
+}
+
+// CR 701.31a, 701.32a, 701.33a, 701.45a. REQ-DSL-014, REQ-DSL-015.
+#[test]
+fn req_dsl_015_variant_actions_check_nested_scripts() {
+    use serde_json::json;
+    let unset = super::ext_unset::preset();
+    let planar = super::planechase::preset();
+    let schemes = super::archenemy::preset();
+    let regular = super::multiplayer();
+    for (id, enabled) in [
+        ("native.action.assemble", &unset),
+        ("native.action.assemble_a_contraption", &unset),
+        ("native.action.open_an_attraction", &unset),
+        ("native.action.roll_to_visit_your_attractions", &unset),
+        ("native.action.abandon", &schemes),
+        ("native.action.set_in_motion", &schemes),
+        ("native.action.planeswalk", &planar),
+    ] {
+        let script = json!({"effect":[{"op":"MAY","body":[
+            {"op":"NATIVE_EFFECT", "id":id, "version":1, "params":{}}
+        ]}]});
+        let mut variants = BTreeSet::new();
+        collect_variants(&script, &mut variants);
+        for format in [&regular, &planar, &schemes, &unset] {
+            assert_eq!(
+                variants.iter().any(|&id| id != format.format_id),
+                format.format_id != enabled.format_id
+            );
+        }
     }
 }

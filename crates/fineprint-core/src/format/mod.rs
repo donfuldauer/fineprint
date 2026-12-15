@@ -10,9 +10,21 @@
 //! carried here and never hardcoded. Ban lists and card facts are supplied by the caller
 //! through [`BanListSource`] and [`CardCatalog`]; no card data lives in this crate.
 
+pub(crate) mod ante;
+pub mod archenemy;
+mod commander;
+pub mod community;
+pub(crate) mod digital_1;
+pub(crate) mod digital_2;
+pub mod ext_unset;
+pub mod planechase;
+pub mod subgames;
+pub(crate) mod vanguard_conspiracy;
+pub use commander::{brawl, commander};
 mod banlist;
 mod config;
 mod presets;
+pub mod thg;
 mod validate;
 
 #[cfg(test)]
@@ -24,8 +36,32 @@ pub use config::{
     FormatConfigError, MulliganRule, MulliganRules, PlayerRules, PolicyAction, RULES_BASELINE,
     TimeoutPolicy,
 };
-pub use presets::{PRESET_BANLIST_VERSION, PRESET_IDS, preset};
+/// Public client menu. PRESET_IDS remains the two-player constructed subset.
+pub const ALL_PRESET_IDS: &[&str] = &[
+    "standard",
+    "pioneer",
+    "modern",
+    "legacy",
+    "vintage",
+    "digital",
+    "multiplayer",
+    "commander",
+    "brawl",
+    "oathbreaker",
+    "two-headed-giant",
+    "unset",
+    "planechase",
+    "subgame",
+    "archenemy",
+    "vanguard",
+    "conspiracy",
+    "ante",
+];
+
+pub use presets::{PRESET_BANLIST_VERSION, PRESET_IDS, multiplayer, preset};
+pub(crate) use validate::required_variants;
 pub use validate::{
     DeckEntry, DeckIssue, DeckIssueCode, DeckSubmission, DeckValidationResult, IssueSeverity,
     validate_deck,
 };
+pub(crate) mod leave;

@@ -77,6 +77,10 @@ pub struct CardFacts {
 
 /// Stands in for the registered card database.
 pub trait CardCatalog {
+    /// Full definition needed to validate commander pairing and color identity.
+    fn definition(&self, _id: &str) -> Option<&fineprint_dsl::card::CardDefinitionDSL> {
+        None
+    }
     /// Facts for a card definition id; `None` when the id is not in the database.
     fn card_facts(&self, card_def_id: &str) -> Option<CardFacts>;
 }

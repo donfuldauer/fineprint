@@ -40,6 +40,12 @@ pub struct FormatConfig {
     pub timeout_policy: TimeoutPolicy,
     /// Whether deck lists are open.
     pub deck_lists_open: bool,
+    /// Allow reordering a graveyard (CR 404.2).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub free_graveyard_reorder: bool,
+    /// Permit engine-level decision rewind (SRS 2.5).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_engine_undo: bool,
     /// Whether ante is played.
     pub ante: bool,
     /// Digital-only extensions (REQ-FMT-004).
@@ -62,7 +68,7 @@ pub struct DeckRules {
     pub max_copies: u32,
     /// Whether basic lands are exempt from the copy limit.
     pub basic_land_exempt: bool,
-    /// Stored only; not enforced by `validate_deck` (commanders are deferred, REQ-FMT-002).
+    /// Enforce deck color identity when commanders are enabled.
     pub enforce_color_identity: bool,
 }
 
@@ -80,6 +86,9 @@ pub struct PlayerRules {
     pub shared_team_turns: bool,
     /// Range of influence; null when unlimited.
     pub range_of_influence: Option<u32>,
+    /// Optional distance per seat in deck order. None denotes unlimited influence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seat_ranges: Vec<Option<u32>>,
     /// Whether a creature may attack several players.
     pub attack_multiple_players: bool,
 }
@@ -118,6 +127,9 @@ pub enum FirstTurnDrawRule {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CommanderRules {
+    /// Published community extension.
+    #[serde(rename = "nonCR", default, skip_serializing_if = "std::ops::Not::not")]
+    pub non_cr: bool,
     /// Whether the commander variant is on.
     pub enabled: bool,
     /// Commander damage that loses the game.

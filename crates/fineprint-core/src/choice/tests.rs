@@ -1580,6 +1580,37 @@ fn req_net_003_validate_other_types() {
             bottom: vec![o(7), o(6)],
         },
     );
+    // R8 (gate 06-turn, REQ-NET-003, CR 103.5): the final request (whole hand to the bottom)
+    // rejects TAKE_MULLIGAN; ordinary requests keep accepting it.
+    let mut last = req(ChoiceType::MulliganDecision);
+    last.payload = ChoicePayload::MulliganDecision {
+        hand: objs(1..3),
+        mulligans_taken: 2,
+        to_bottom: 2,
+    };
+    let msg = reject(&last, &ChoiceResponse::TakeMulligan);
+    assert!(msg.contains("no further mulligan"), "{msg}");
+    assert_eq!(
+        last.validate(&ChoiceResponse::KeepHand {
+            bottom: vec![o(2), o(1)]
+        }),
+        Ok(())
+    );
+    let mut ordinary = last.clone();
+    ordinary.payload = ChoicePayload::MulliganDecision {
+        hand: objs(1..3),
+        mulligans_taken: 1,
+        to_bottom: 1,
+    };
+    assert_eq!(ordinary.validate(&ChoiceResponse::TakeMulligan), Ok(()));
+    // An empty hand is not special-cased (it is never asked).
+    let mut empty = last.clone();
+    empty.payload = ChoicePayload::MulliganDecision {
+        hand: vec![],
+        mulligans_taken: 0,
+        to_bottom: 0,
+    };
+    assert_eq!(empty.validate(&ChoiceResponse::TakeMulligan), Ok(()));
     // PREGAME_ACTION
     let r = req(ChoiceType::PregameAction);
     assert_eq!(
@@ -2867,4 +2898,40 @@ fn req_net_003_card_name_unknown_is_procedure_error() {
     )
     .expect("known name");
     assert!(matches!(s.status(), Status::Done { output: 14, .. }));
+}
+
+/// REQ-FMT-003, CR 800.4g, 800.4h. A rule's successor differs from a
+/// source controller selecting a substitute for a public decision.
+#[test]
+fn req_fmt_003_departure_substitute_chooser() {
+    for source in [None, Some(o(8))] {
+        let session = ChoiceSession::start(
+            GameState::new(1, 4, 20).unwrap(),
+            move |_: &mut GameState, ctx: &mut ChoiceContext<'_>| {
+                ctx.departures.order = vec![p(1), p(2), p(3), p(4)];
+                ctx.departures.losses = vec![(0, p(2))];
+                ctx.departures.controllers.insert(o(8), p(1));
+                let mut req = number_request(ctx, 1, 3)?;
+                req.chooser = p(2);
+                req.hidden = false;
+                req.reason.source = source;
+                ctx.ask(req)
+            },
+        )
+        .unwrap();
+        let mut session = session;
+        let pending = session.pending().unwrap();
+        if source.is_some() {
+            assert_eq!(pending.chooser, p(1));
+            session
+                .submit(
+                    pending.request_id,
+                    ChoiceResponse::SubmitPlayer { player: p(4) },
+                )
+                .unwrap();
+            assert_eq!(session.pending().unwrap().chooser, p(4));
+        } else {
+            assert_eq!(pending.chooser, p(3));
+        }
+    }
 }
