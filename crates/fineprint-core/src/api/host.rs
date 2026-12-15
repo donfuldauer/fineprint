@@ -1020,16 +1020,6 @@ impl TurnHost for World {
             .copied()
             .filter(|&p| !self.has_lost(p))
             .collect();
-        for active in crate::format::thg::members(&self.game, active) {
-            self.play.control.begin_turn(active);
-            self.fire_hooks(crate::effects::TurnEvent::TurnBegins {
-                player: active,
-                turn: self.game.turn().turn_number(),
-            })?;
-            self.play
-                .turns
-                .insert(active, self.game.turn().turn_number());
-        }
         self.play.lands.clear();
         self.play.previous_casts.clear();
         for (p, _) in &self.play.cast {
@@ -1044,8 +1034,20 @@ impl TurnHost for World {
         self.play.died.clear();
         self.play.used_turn.clear();
         self.play.loyalty.clear();
-        // One turn-clock event per team. Each member already received their own begin hook.
-        self.execute_one(GameEvent::TurnBegins { player: active })
+        // CR 302.6, 500.1. Advance the shared turn clock once before
+        // recording each member's control cutoff and expiring effects.
+        self.execute_one(GameEvent::TurnBegins { player: active })?;
+        for active in crate::format::thg::members(&self.game, active) {
+            self.play.control.begin_turn(active);
+            self.fire_hooks(crate::effects::TurnEvent::TurnBegins {
+                player: active,
+                turn: self.game.turn().turn_number(),
+            })?;
+            self.play
+                .turns
+                .insert(active, self.game.turn().turn_number());
+        }
+        Ok(())
     }
 
     fn begin_phase(&mut self, phase: Phase) -> Result<(), Interrupt> {
