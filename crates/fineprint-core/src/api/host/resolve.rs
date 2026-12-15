@@ -550,11 +550,22 @@ impl World {
                 }
                 (id, id, EntryKind::Spell(facts))
             }
-            CastKind::Ability { .. } => (
-                self.ids.issue().map_err(|e| failure(e.to_string()))?,
-                req.object,
-                EntryKind::Activated,
-            ),
+            CastKind::Ability { .. } => {
+                // CR 602.2a. Reveal within the activation checkpoint, before
+                // costs can move the source. Cancellation restores knowledge.
+                if self
+                    .zones
+                    .object(req.object)
+                    .is_some_and(|o| o.zone == ZoneId::Hand(req.caster))
+                {
+                    self.show_action_object(req.object)?;
+                }
+                (
+                    self.ids.issue().map_err(|e| failure(e.to_string()))?,
+                    req.object,
+                    EntryKind::Activated,
+                )
+            }
         };
         // CR 702.6e: the as-though exception is scoped to this equip activation.
         if let CastKind::Ability{ability_id}=&req.kind && self.face(source).is_some_and(|f|f.abilities.iter().any(|a|matches!(a,

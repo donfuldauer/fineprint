@@ -1315,3 +1315,91 @@ fn req_api_002_play_new_exile_until_cleanup() {
         assert!(!w.land_candidates(P1).iter().any(|v| v.object == exiled));
     });
 }
+
+/// REQ-API-001, REQ-API-002, REQ-TURN-001. CR 113.6b, 602.2a, 734.1.
+/// A source in hand remains private on cancellation. Its alternate zone
+/// activations are independently gated by owner, zone, and timing.
+#[test]
+fn req_api_002_activation_from_named_zones() {
+    use crate::choice::{ChoiceSession, Status};
+    let (mut w, land) = world(2, 1);
+    own_turn(&mut w);
+    let object = w.zones.contents(ZoneId::Hand(P1))[0];
+    let f = face_mut(&mut w, land);
+    f.card_types = vec!["Land".into()];
+    f.subtypes = vec!["Forest".into()];
+    w.permanents.set_tapped(land, false).unwrap();
+    w.mana_pool_mut(P1)
+        .add(crate::mana::ManaUnit::new(ManaType::Green, land));
+    let f = face_mut(&mut w, object);
+    f.abilities = vec![
+        serde_json::from_value(json!({
+            "kind":"ACTIVATED", "abilityId":"use",
+            "functionsIn":["HAND","GRAVEYARD","EXILE","COMMAND"],
+            "timing":"SORCERY",
+            "cost":[{"cost":"PAY_MANA","mana":"{G}"}],
+            "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":2}}]
+        }))
+        .unwrap(),
+    ];
+    let action = |object| ChoiceResponse::Activate {
+        object,
+        ability_id: "use".into(),
+    };
+    let mut current = object;
+    for to in [
+        None,
+        Some(ZoneKind::Graveyard),
+        Some(ZoneKind::Exile),
+        Some(ZoneKind::Command),
+        Some(ZoneKind::Battlefield),
+    ] {
+        if let Some(zone) = to {
+            current = w
+                .move_card(current, zone, None, ZoneChangeCause::Other)
+                .unwrap();
+        }
+        let response = action(current);
+        assert!(!w.priority_actions(P2).contains(&response));
+        w.game.set_active_player(Some(P2)).unwrap();
+        assert!(!w.priority_actions(P1).contains(&response));
+        w.game.set_active_player(Some(P1)).unwrap();
+        if to == Some(ZoneKind::Battlefield) {
+            assert!(!w.priority_actions(P1).contains(&response));
+            continue;
+        }
+        assert!(w.priority_actions(P1).contains(&response));
+        for cancel in [true, false] {
+            let run = |w: &mut World, c: &mut ChoiceContext<'_>| w.take_action(P1, &response, c);
+            let mut session = ChoiceSession::start(w.clone(), run).unwrap();
+            let id = session.pending().unwrap().request_id;
+            if cancel {
+                session
+                    .submit(id, ChoiceResponse::CancelAndRollback)
+                    .unwrap();
+            } else {
+                session.submit_default(id).unwrap();
+            }
+            let replay = ChoiceSession::replay(w.clone(), run, session.answers()).unwrap();
+            assert_eq!(session.state_hash(), replay.state_hash());
+            let Status::Done { state, .. } = session.status() else {
+                panic!("incomplete activation")
+            };
+            assert_eq!(state.stack_is_empty(), cancel);
+            if to.is_none() {
+                assert_eq!(
+                    state.knowledge().can_identify(&state.zones, P2, current),
+                    Ok(!cancel)
+                );
+            }
+            if !cancel {
+                assert!(!state.priority_actions(P1).contains(&response));
+                let mut resolved = state.clone();
+                resolved
+                    .resolve_top(&mut ChoiceContext::auto_default())
+                    .unwrap();
+                assert_eq!(resolved.game.player(P1).unwrap().life(), 22);
+            }
+        }
+    }
+}

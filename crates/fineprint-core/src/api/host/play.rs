@@ -569,12 +569,6 @@ impl World {
                             proposal,
                             ..
                         } => {
-                            if self
-                                .activation(*object, ability_id)
-                                .is_some_and(|a| super::unset::augment(&a.effect))
-                            {
-                                self.show_action_object(*object)?;
-                            }
                             self.finish_entry(&req, stack_object, &proposal)?;
                         }
                         ActivateOutcome::RolledBack(_) => self.play.reversed = true,
@@ -1171,13 +1165,18 @@ impl ActionHost for World {
             .ids()
             .into_iter()
             .chain(self.zones.contents(ZoneId::Command))
+            .chain(self.zones.contents(ZoneId::Hand(p)))
+            .chain(self.zones.contents(ZoneId::Graveyard(p)))
+            .chain(self.zones.contents(ZoneId::Exile))
         {
+            // CR 113.6b, 113.6p, 602.2. Outside the battlefield an explicit
+            // zone is required except for the variant command-zone objects.
             let perm = self.permanents.get(object);
-            let zone = if let Some(perm) = perm {
+            let (zone, default_active) = if let Some(perm) = perm {
                 if self.live_controller(object) != Some(p) || perm.status().face_down {
                     continue;
                 }
-                Zone::Battlefield
+                (Zone::Battlefield, true)
             } else {
                 let Some(record) = self.zones.object(object) else {
                     continue;
@@ -1190,9 +1189,12 @@ impl ActionHost for World {
                     .planar()
                     .filter(|&(plane, _)| plane == object)
                     .map_or(record.owner, |(_, seat)| seat);
-                if controller != p
-                    || record.face_down
-                    || !self.defs.get(&record.card).is_some_and(|d| {
+                if controller != p || record.face_down {
+                    continue;
+                }
+                let zone = super::environment::zone(record.zone.kind());
+                let variant = zone == Zone::Command
+                    && self.defs.get(&record.card).is_some_and(|d| {
                         matches!(
                             d.layout,
                             fineprint_dsl::card::LayoutBehavior::Vanguard
@@ -1200,17 +1202,26 @@ impl ActionHost for World {
                                 | fineprint_dsl::card::LayoutBehavior::Planar
                                 | fineprint_dsl::card::LayoutBehavior::Scheme
                         )
-                    })
-                {
-                    continue;
-                }
-                Zone::Command
+                    });
+                (zone, variant)
             };
             for a in self
                 .active_faces(object)
                 .into_iter()
                 .flat_map(Self::activations)
             {
+                if super::unset::augment(&a.effect) {
+                    if zone != Zone::Hand
+                        || !crate::format::ext_unset::enabled(&self.format)
+                        || !a.targets.as_deref().is_some_and(|s| {
+                            s.len() == 1 && s[0].slot == 0 && s[0].min == 1 && s[0].max == 1
+                        })
+                    {
+                        continue;
+                    }
+                } else if !default_active && a.base.functions_in.is_none() {
+                    continue;
+                }
                 let facts = self.facts(p, object, &a);
                 let req = CastRequest {
                     caster: p,
@@ -1248,46 +1259,6 @@ impl ActionHost for World {
                     summoning_sick: false,
                     only_if_met: true,
                 });
-            }
-        }
-        if crate::format::ext_unset::enabled(&self.format) {
-            for object in self.zones.contents(ZoneId::Hand(p)) {
-                for a in self
-                    .active_faces(object)
-                    .into_iter()
-                    .flat_map(Self::activations)
-                    .filter(|a| super::unset::augment(&a.effect))
-                {
-                    let ability_id = a.base.ability_id.clone();
-                    let req = CastRequest {
-                        caster: p,
-                        object,
-                        kind: CastKind::Ability {
-                            ability_id: ability_id.clone(),
-                        },
-                    };
-                    let facts = self.facts(p, object, &a);
-                    if a.targets.as_deref().is_some_and(|s| {
-                        s.len() == 1 && s[0].slot == 0 && s[0].min == 1 && s[0].max == 1
-                    }) && casting::check_activation(&req, &facts).is_none()
-                        && self.ability_supported(&req, &a)
-                        && self.affordable(&req)
-                    {
-                        out.push(AbilityCandidate {
-                            object,
-                            ability_id,
-                            zone: Zone::Hand,
-                            timing: facts.timing,
-                            limits: facts.limits,
-                            uses_this_turn: facts.uses_this_turn,
-                            uses_this_game: facts.uses_this_game,
-                            is_mana_ability: false,
-                            requires_tap_symbol: false,
-                            summoning_sick: false,
-                            only_if_met: true,
-                        });
-                    }
-                }
             }
         }
         out
