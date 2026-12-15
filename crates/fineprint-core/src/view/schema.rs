@@ -337,6 +337,9 @@ pub struct RedactedZonesView {
     /// Public ante, omitted in ordinary games.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ante: Vec<AnteCardView>,
+    /// Face-down conspiracy cards revealed at departure or game end, by owner.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agenda_reveals: BTreeMap<String, Vec<String>>,
 }
 
 /// The SRS 15.2 `RedactedGameStateView`: everything one viewer (a player or a spectator) is
@@ -385,6 +388,9 @@ pub struct OmniscientZonesView {
     /// Public ante, omitted in ordinary games.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ante: Vec<AnteCardView>,
+    /// Face-down conspiracy cards revealed at departure or game end, by owner.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agenda_reveals: BTreeMap<String, Vec<String>>,
 }
 
 /// The unredacted counterpart of [`RedactedGameStateView`]: every object of every zone in

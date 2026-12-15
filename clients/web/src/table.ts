@@ -76,6 +76,15 @@ function card(c: CardView, pack: Pack) {
         el("strong", "", [a?.manaCost, stats].filter(Boolean).join(" · ")),
         el("p", "", String(desc ?? "")),
         el("p", "", flags),
+        ...Object.values(c.memory ?? {})
+          .filter((m) => m.kind === "CARD_NAME")
+          .map((m) =>
+            el(
+              "p",
+              "hint",
+              "Chosen name · " + (pack.cards?.[m.value]?.name ?? m.value),
+            ),
+          ),
         el("p", "", "Controlled by " + seat(c.controllerId)),
         ...(a?.abilities ?? []).map((ab) =>
           el("p", "hint", title(ab.keyword || ab.kind) + " · " + ab.abilityId),
@@ -218,6 +227,16 @@ function board(view: View, pack: Pack, humans: Set<Integer>, format: string) {
       if (z.stack.length) board.append(row(z.stack));
     }
   }
+  for (const [id, reveals] of Object.entries(z.agendaReveals ?? {}))
+    board.append(
+      el(
+        "div",
+        "commanders",
+        seat(id) +
+          " revealed " +
+          reveals.map((key) => pack.cards?.[key]?.name ?? key).join(", "),
+      ),
+    );
   if (z.ante?.length)
     board.append(
       el(

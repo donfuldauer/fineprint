@@ -1686,6 +1686,7 @@ impl IRulesEngine for RulesEngine {
         let knowledge = &s.live.play.knowledge;
         let mut view = omniscient_state(&s.view_source(session, knowledge)).map_err(internal)?;
         view.zones.ante = s.live.ante_view();
+        view.zones.agenda_reveals = s.live.agenda_reveals();
         Ok(view)
     }
 
@@ -1717,6 +1718,7 @@ impl IRulesEngine for RulesEngine {
                 .map(|(&id, name)| (crate::view::object_wire(id), name.clone()))
                 .collect();
         }
+        view.zones.agenda_reveals = s.live.agenda_reveals();
         Ok(view)
     }
 }

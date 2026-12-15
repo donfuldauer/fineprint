@@ -175,6 +175,7 @@ impl World {
                 .into_iter()
                 .filter(|&id| self.zones.object(id).is_some_and(|o| o.owner == p))
                 .collect();
+            self.record_agendas(p);
             for id in owned {
                 self.pop_entry(id);
                 if self.permanents.get(id).is_some() {

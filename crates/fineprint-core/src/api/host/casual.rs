@@ -207,6 +207,49 @@ impl World {
             .map_err(err)
     }
 
+    // CR 702.106e. Mandatory disclosure is a reveal of the card, not
+    // turning it up, and does not disclose the linked secret names.
+    fn concealed_agendas(&self, p: PlayerId) -> Vec<String> {
+        self.zones
+            .contents(ZoneId::Command)
+            .into_iter()
+            .filter(|&id| self.agenda(id, p))
+            .filter_map(|id| {
+                Some(
+                    self.defs
+                        .get(&self.zones.object(id)?.card)?
+                        .card_def_id
+                        .clone(),
+                )
+            })
+            .collect()
+    }
+
+    pub(super) fn record_agendas(&mut self, p: PlayerId) {
+        let cards = self.concealed_agendas(p);
+        if !cards.is_empty() {
+            self.play.agenda_reveals.insert(p, cards);
+        }
+    }
+
+    pub(in crate::api) fn agenda_reveals(&self) -> BTreeMap<String, Vec<String>> {
+        let mut public: BTreeMap<_, _> = self
+            .play
+            .agenda_reveals
+            .iter()
+            .map(|(&p, cards)| (crate::view::player_wire(p), cards.clone()))
+            .collect();
+        if self.game_over.is_some() && self.format.format_id == "conspiracy" {
+            for &p in self.game.turn_order() {
+                let cards = self.concealed_agendas(p);
+                if !cards.is_empty() {
+                    public.insert(crate::view::player_wire(p), cards);
+                }
+            }
+        }
+        public
+    }
+
     pub(in crate::api) fn ante_view(&self) -> Vec<crate::view::AnteCardView> {
         let winner = self
             .game_over
@@ -402,6 +445,14 @@ mod tests {
                 1
             );
             assert_eq!(e.get_pending_choice(id).unwrap().unwrap().chooser, P1);
+            e.concede(id, P2).unwrap();
+            let v = e.get_player_view(id, Viewer::Spectator).unwrap();
+            assert_eq!(v.zones.agenda_reveals["PLAYER_2"], [ID]);
+            assert_eq!(v.zones.agenda_reveals.len(), 1);
+            e.concede(id, P1).unwrap();
+            let v = e.get_player_view(id, Viewer::Spectator).unwrap();
+            assert_eq!(v.zones.agenda_reveals["PLAYER_3"], [ID]);
+            assert_eq!(v.zones.agenda_reveals.len(), 2);
         }
     }
 }

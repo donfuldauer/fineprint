@@ -727,6 +727,7 @@ impl<'a> Builder<'a> {
             graveyards,
             exile: self.entries(&zv.exile, audience),
             ante: Vec::new(),
+            agenda_reveals: BTreeMap::new(),
             command: self.entries(&zv.command, audience),
         }
     }
@@ -851,6 +852,7 @@ pub(super) fn omniscient(src: &ViewSource<'_>) -> OmniscientGameState {
             graveyards,
             exile: b.all_entries(ZoneId::Exile),
             ante: Vec::new(),
+            agenda_reveals: BTreeMap::new(),
             command: b.all_entries(ZoneId::Command),
         },
     }

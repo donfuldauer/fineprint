@@ -39,6 +39,7 @@ pub(crate) struct Play {
     pub(crate) inline_subgames: bool,
     pub(crate) returned_children: usize,
     pub(in crate::api) variants: super::variants::Supplements,
+    pub(super) agenda_reveals: BTreeMap<PlayerId, Vec<String>>,
     pub(crate) ante: crate::format::ante::Ante,
     pub(crate) command: Command,
     pub(super) digital: super::digital::Digital,
@@ -121,6 +122,10 @@ pub(crate) struct Play {
 impl Play {
     pub(super) fn encode(&self, permanents: &crate::permanent::Permanents, out: &mut Vec<u8>) {
         self.ante.encode(out);
+        if !self.agenda_reveals.is_empty() {
+            out.extend_from_slice(b"agenda-reveals");
+            self.agenda_reveals.encode_canonical(out);
+        }
         self.command.encode(out);
         self.variants.encode(out);
         self.digital.encode(out);

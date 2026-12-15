@@ -168,6 +168,7 @@ export interface CardView extends Data {
   };
   markedDamage: number;
   counters: Record<string, number>;
+  memory?: Record<string, { kind: string; value: string }>;
   summoningSick: boolean;
 }
 export interface PlayerView extends Data {
@@ -208,6 +209,7 @@ export interface View {
     graveyards: Record<string, CardView[]>;
     exile: CardView[];
     command: CardView[];
+    agendaReveals?: Record<string, string[]>;
     ante?: {
       objectId: string;
       cardId: string;
