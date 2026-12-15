@@ -644,6 +644,22 @@ impl EventContext<'_> {
                 unattached.push(UnattachRecord { attachment, host });
             }
             // CR 110.1: it stops being a permanent (this drops the links read above).
+            // CR 731.3a: the host has already moved. Give each other card
+            // its own destination residency inside the same atomic event.
+            if let Some(permanent) = self.permanents.get(moved.old)
+                && !permanent.components.is_empty()
+            {
+                let primary = self
+                    .zones
+                    .object(moved.new)
+                    .ok_or(EventError::UnknownObject(moved.new))?;
+                let (card, owner) = (primary.card, primary.owner);
+                for &part in &permanent.components {
+                    if part != card {
+                        self.zones.create_object(self.ids, part, owner, request)?;
+                    }
+                }
+            }
             self.permanents.leave(moved.old)?;
         }
         if moved.to == ZoneId::Battlefield {

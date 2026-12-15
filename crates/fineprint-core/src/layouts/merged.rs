@@ -221,6 +221,31 @@ impl<'a> MergedPermanent<'a> {
         Ok(out)
     }
 
+    /// CR 731.2e, 708.2, 702.140e: the hidden top masks the whole object,
+    /// while a hidden lower component contributes only its face-down profile.
+    pub(crate) fn live_characteristics(
+        &self,
+        vocab: &RulesVocabulary,
+    ) -> Result<Characteristics, LayoutError> {
+        let profile = crate::layouts::FaceDownProfile::default_2_2();
+        if !self.face_up() {
+            return Ok(profile.characteristics().clone());
+        }
+        let mut result = self.top().characteristics(vocab)?;
+        for component in &self.components[1..] {
+            if component.face_up {
+                result
+                    .abilities
+                    .extend(component.characteristics(vocab)?.abilities);
+            } else {
+                result
+                    .abilities
+                    .extend(profile.characteristics().abilities.clone());
+            }
+        }
+        Ok(result)
+    }
+
     /// The mana value of the merged permanent: the topmost component's, on the battlefield
     /// (X, Y and Z count 0) (CR 731.2a, 202.3).
     ///
