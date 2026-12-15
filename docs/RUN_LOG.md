@@ -970,3 +970,15 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | 17-hardening | #120 | task-executor | Codex | 1 | testing | Median and threshold tests passed, hosted trend passed | 4958774 |
 | 17-hardening | #121 | task-executor | Codex | 1 | testing | 15 guard tests and two specs passed. Further live rule consumers needed | b4e1d52 |
 | 17-hardening | #122 | task-executor | Codex | 1 | testing | Nine Rust archives, npm and Linux NuGet smoke checks. No packages published | 0dbed0f |
+| 12-api | #359 | work-verifier | Codex | 1 | pass | Trigger contracts CR-044 and CR-045 | 9ad3d36 |
+| 12-api | #359 | Orchestrator | Codex | 1 | merged | CI green, review skipped | c9fcf75 |
+| 12-api | #360 | work-verifier | Codex | 1 | pass | Dungeon and stack contracts CR-047 and CR-050 | f65e06b |
+| 12-api | #360 | Orchestrator | Codex | 1 | merged | CI green, review skipped | 2408592 |
+| 12-api | #361 | work-verifier | Codex | 1 | pass | Damage allocation contract CR-049 | 40ad4da |
+| 12-api | #361 | Orchestrator | Codex | 1 | merged | CI green, review skipped | faab1a8 |
+| 12-api | #362 | work-verifier | Codex | 1 | fail | Missing metadata and affected consumers in CR-052 | 2d2f5b9 |
+| 12-api | #362 | work-verifier | Codex | 2 | pass | Request fields fixed, eight IDs referenced and guards clean | 1749a50 |
+| 12-api | #334 | work-verifier | Codex | 1 | pass | CR-054 docs, guards and requirement references | a141157 |
+| 12-api | #182, #325, #327, #329, #334 | task-executor | Codex | 1 | testing | Live triggers, keyword actions, state, flow, tokens, stack, damage and replay. Combined 131 focused tests passed | eb1a458 |
+| 12-api | #302 | task-executor | Codex | 2 | testing | Native usage and smoke scheduler regression fixes, 18 focused tests passed | 8b44c3f |
+| 12-api | #334 | task-executor | Codex | 2 | testing | Nested faces, Aura entry, cardless abilities and keyword counter choices. CI and full recompute pending | 02052dc |
