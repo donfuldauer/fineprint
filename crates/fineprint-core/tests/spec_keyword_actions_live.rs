@@ -119,6 +119,16 @@ fn play(
                 }
                 choice
             }
+            P::PayManaAndCosts { auto_pay: true, .. } if activated => R::PayCosts {
+                auto_pay: true,
+                methods: vec![],
+                mana_abilities: vec![],
+            },
+            P::PayManaAndCosts { mana_abilities, .. } if activated => R::PayCosts {
+                auto_pay: false,
+                methods: vec![],
+                mana_abilities: mana_abilities.clone(),
+            },
             _ => scripted_answer(&req),
         };
         let result = respond(&mut e, s, req.chooser, req.request_id, reply.clone()).unwrap();
