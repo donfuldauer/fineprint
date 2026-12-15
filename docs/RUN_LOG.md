@@ -921,3 +921,16 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | 12-api | #353 | work-verifier | Codex | 1 | pass | 2/2 documentation requirements, guard on 1062 files, diff and paths clean | 5a44b4b |
 | 12-api | #353 | Orchestrator | Codex | 1 | merged | Required CI green, no review findings | 1ad3902 |
 | 15-clients | #111 FP-109 | task-executor | Codex | 2 | testing | Chromium human seats and format handoffs passed | Use unique seed and seat controls following CI failure |
+| 12-api | #354 CR-030 and CR-031 | work-verifier | Codex | 1 | pass | Documentation guard and diff clean | f450a14 |
+| 12-api | #354 | Orchestrator | Codex | 1 | merged | Required CI green, no review findings | db400c7 |
+| 13-toolchain | #101 FP-099 | task-executor | Codex | 1 | testing | Three synthetic tests, Clippy and download interval harness passed | 1b37d04 |
+| 14-bindings | #103 FP-101 | task-executor | Codex | 1 | testing | Two xUnit tests, 92.37% lines, hosted build and clean installs across all three OSes passed | Domain event updates pending rerun |
+| 15-clients | #110 FP-108 | task-executor | Codex | 1 | testing | Both human seats exercised locally | Native comparison in progress |
+| 15-clients | #111 FP-109 | task-executor | Codex | 3 | testing | Both seats played a land in each of five formats in Chromium, Firefox and WebKit | Full seeded game pending |
+| 12-api | #341 and #343 | task-executor | Codex | 1 | testing | 27 event and replay tests and five binding tests passed. Broader run failed one trusted override test, event fixture match incomplete | Integration fixes required |
+| 12-api | #335, #345 and #212 | task-executor | Codex | 1 | testing | Combined negotiation, sandbox commands, format options and replay | Integration tests pending |
+| 14-bindings | #106 golden CLI | Orchestrator | Codex | 1 | fail | Differential CI failed recording seed 1 with missing characteristics for object 17 | c24751c |
+| 12-api | #355 CR-025 | work-verifier | Codex | 1 | pass | Both requirements and guards on 1,062 files passed | 27e177b |
+| 12-api | #355 | Orchestrator | Codex | 1 | merged | Green CI, review skipped, no findings | a9efa49 |
+| 14-bindings | #350 CI | issue-investigator | Codex | 1 | valid-defect | Reproduced seed 1 with token in library. Also isolated missing sideboard registration and incomplete event cases | T2 fixes routed |
+| 15-clients | #108 FP-106 | task-executor | Codex | 1 | testing | Both seats in five formats, three unit tests and a concession replay passed. 82.26% lines | Seed 42 pending |
