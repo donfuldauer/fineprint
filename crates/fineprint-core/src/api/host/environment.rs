@@ -80,7 +80,20 @@ impl InterpEnv for World {
         self.interp_env().creatures_died_this_turn()
     }
     fn mana_spent_to_cast(&self, id: ObjectId, color: Option<&str>) -> i64 {
-        self.interp_env().mana_spent_to_cast(id, color)
+        // CR 603.4. The spell can leave the stack before increment resolves.
+        self.lki
+            .get(id)
+            .and_then(|r| r.memory().spell_history())
+            .map_or_else(
+                || self.interp_env().mana_spent_to_cast(id, color),
+                |h| {
+                    h.mana_spent
+                        .iter()
+                        .filter(|((c, _), _)| color.is_none_or(|t| t == c))
+                        .map(|(_, n)| n)
+                        .sum()
+                },
+            )
     }
     fn text_token_value(&self, id: ObjectId, key: &str) -> Option<String> {
         self.interp_env().text_token_value(id, key)

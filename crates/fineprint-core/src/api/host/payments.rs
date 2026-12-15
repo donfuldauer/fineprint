@@ -29,8 +29,11 @@ impl World {
         };
         for a in &face.abilities {
             match a {
-                AbilityAST::Keyword(k) if keywords::cost_kind(&k.keyword).is_some() => {
-                    if let Ok(e) = keywords::KeywordRegistry::with_costs().expand(k) {
+                AbilityAST::Keyword(k)
+                    if keywords::cost_kind(&k.keyword).is_some()
+                        || k.keyword.as_str() == "AFFINITY" =>
+                {
+                    if let Ok(e) = keywords::KeywordRegistry::with_all().expand(k) {
                         out.extend(e.rules().into_iter().cloned());
                     }
                 }
@@ -227,10 +230,50 @@ impl World {
             self.affordable_proposal(req, pool, &proposal)
         })
     }
+    // CR 702.41a-b, 601.2f. Compute after placement for the locked cost and
+    // separately for the menu preview. Each instance is a distinct reduction.
+    pub(super) fn spell_stages(&self, req: &CastRequest, source: ObjectId) -> CostStages {
+        use fineprint_base::ids::{EffectId, Timestamp};
+        let mut stages = self.play.rules.cost_stages(req.caster);
+        let CastKind::Spell { face_index, .. } = req.kind else {
+            return stages;
+        };
+        for mut modification in self.cost_rules(req.object, face_index) {
+            if modification.kind != RuleKind::CostReduction || modification.cost.is_some() {
+                continue;
+            }
+            let Some(value) = modification
+                .params
+                .get("genericAmount")
+                .and_then(|n| serde_json::from_value(n.clone()).ok())
+            else {
+                continue;
+            };
+            let Ok(n) = eval_value(self, &context(req.caster, source), &value) else {
+                continue;
+            };
+            if n <= 0 {
+                continue;
+            }
+            let Ok(mana) = fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{n}}}")) else {
+                continue;
+            };
+            modification.cost = Some(vec![CostAST::PayMana { mana }]);
+            stages.reductions.push(crate::layers::RuleEntry {
+                id: EffectId::new(u64::MAX - stages.reductions.len() as u64),
+                controller: req.caster,
+                players: [req.caster].into(),
+                source: Some(source),
+                timestamp: Timestamp::new(source.get()),
+                modification,
+            });
+        }
+        stages
+    }
     fn affordable_proposal(&self, req: &CastRequest, pool: &ManaPool, proposal: &Proposal) -> bool {
         let basis = self.cost_basis(req, req.object, proposal);
         let extra = self.additional_cost_bases(req, req.object, proposal);
-        let stages = self.play.rules.cost_stages(req.caster);
+        let stages = self.spell_stages(req, req.object);
         let Ok(total) =
             determine_total_cost(&basis, &extra, &stages, &Self::reduction_steps(&stages))
         else {
@@ -342,6 +385,9 @@ impl World {
                 cast_mode,
                 face_index,
             } => {
+                if cast_mode == "CASCADE" {
+                    return vec![];
+                }
                 if cast_mode != "NORMAL"
                     && let Some(nodes) = self
                         .cost_rules(request.object, *face_index)
@@ -397,7 +443,9 @@ impl ActivateState for World {
         });
         costs.retain(|c| !matches!(c, CostAST::PayMana { .. }));
         if mana.is_none()
-            && (matches!(req.kind, CastKind::Ability { .. }) || prop.costs.alternative.is_some())
+            && (matches!(req.kind, CastKind::Ability { .. })
+                || prop.costs.alternative.is_some()
+                || matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="CASCADE"))
         {
             return CostBasis::free(costs);
         }

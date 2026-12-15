@@ -90,6 +90,20 @@ impl TriggerEnv for Views<'_> {
                 }
             }
         }
+        // CR 702.40a, 702.85a. The source spell is itself on the stack.
+        for source in w.zones.contents(ZoneId::Stack) {
+            if let Some(o) = w.zones.object(source) {
+                for ability in combat_triggers(w, source) {
+                    if super::trigger_keywords::on_cast(&ability.effect) {
+                        regs.push(TriggerRegistration {
+                            source,
+                            controller: o.controller,
+                            ability,
+                        });
+                    }
+                }
+            }
+        }
         regs
     }
     fn object_matches(
@@ -99,7 +113,17 @@ impl TriggerEnv for Views<'_> {
         id: ObjectId,
         sel: &ObjectSelectorAST,
     ) -> bool {
-        interp::select_objects(self.at(v), &context(r.controller, r.source), sel)
+        // CR 603.2. Match an event subject in its own zone. An unqualified
+        // predicate on a cast spell must not default to the battlefield.
+        let w = self.at(v);
+        let mut sel = sel.clone();
+        if let ObjectSelectorAST::Filter(filter) = &mut sel
+            && filter.zones.is_none()
+            && let Some(o) = w.object(id)
+        {
+            filter.zones = Some(vec![o.zone]);
+        }
+        interp::select_objects(w, &context(r.controller, r.source), &sel)
             .is_ok_and(|s| s.items.contains(&id))
     }
     fn player_matches(
@@ -143,6 +167,16 @@ impl TriggerEnv for Views<'_> {
         fields: &BTreeMap<String, EventField>,
     ) -> bool {
         let w = self.at(v);
+        // CR 702.100c: missing creature characteristics cannot win a comparison.
+        if let Some(EventField::Object(entrant)) = fields.get("$evolveCreature")
+            && [*entrant, r.source].iter().any(|&id| {
+                !w.object(id)
+                    .or_else(|| w.lki(id))
+                    .is_some_and(|o| o.characteristics.card_types.contains("Creature"))
+            })
+        {
+            return false;
+        }
         let mut ctx = context(r.controller, r.source);
         bind_fields(&mut ctx, fields);
         w.object(r.source)
@@ -228,8 +262,17 @@ impl World {
             })
     }
     fn enqueue(&mut self, waiting: Vec<WaitingTrigger>, origin: TriggerOrigin) {
-        for t in waiting {
+        for mut t in waiting {
             if let Some(a) = self.triggered(t.source, &t.ability_id) {
+                // CR 702.40a. Store the count before priority can change it.
+                if super::trigger_keywords::storm(&a.effect) {
+                    t.bindings.insert(
+                        "$storm".into(),
+                        EventField::Value(fineprint_dsl::ability::FilterValue::Int(
+                            self.play.cast.len().saturating_sub(1) as i64,
+                        )),
+                    );
+                }
                 self.play
                     .waiting
                     .push((PendingTrigger::from_waiting(t, &a, origin), a));

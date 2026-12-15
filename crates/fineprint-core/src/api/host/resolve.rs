@@ -660,6 +660,9 @@ impl ResolveState for World {
         if choices.resolution_ended() {
             return Ok(());
         }
+        if self.resolve_keyword_instruction(choices, e, index)? {
+            return Ok(());
+        }
         if let EntryKind::Triggered(t) = &e.kind
             && let Some(crate::triggers::EventField::Object(id)) =
                 t.bindings.get("$discardedToExile")

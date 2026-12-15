@@ -81,6 +81,24 @@ pub struct EventContext<'a> {
     pub provider: &'a dyn CharacteristicsProvider,
 }
 
+// CR 120.3, 608.2h. Read evaluated abilities, including granted ones.
+pub(crate) fn damage_keywords(
+    c: &crate::objects::Characteristics,
+) -> crate::keywords::KeywordFacts {
+    let mut facts = crate::keywords::KeywordFacts::default();
+    let mut registry = None;
+    for a in &c.abilities {
+        if let fineprint_dsl::ability::AbilityAST::Keyword(k) = a
+            && let Ok(e) = registry
+                .get_or_insert_with(crate::keywords::KeywordRegistry::with_all)
+                .expand(k)
+        {
+            facts.merge(&e.facts);
+        }
+    }
+    facts
+}
+
 /// A clone of every component of an [`EventContext`], for all-or-nothing execution.
 #[derive(Clone)]
 struct Snapshot {
@@ -465,11 +483,12 @@ impl EventContext<'_> {
             GameEvent::Draw { player } => self.draw(*player, mode, unattached),
             GameEvent::Damage {
                 source_controller,
+                source,
+                combat,
                 target,
                 amount,
-                ..
             } => self
-                .damage(*source_controller, *target, *amount)
+                .damage(*source, *combat, *source_controller, *target, *amount)
                 .map(applied),
             GameEvent::LifeChange { player, delta } => {
                 self.life_change(*player, *delta).map(applied)
@@ -686,6 +705,8 @@ impl EventContext<'_> {
     /// loss. CR 120.3e: damage is marked on creatures, including multi-type creatures.
     fn damage(
         &mut self,
+        source: Option<ObjectId>,
+        combat: bool,
         source_controller: Option<PlayerId>,
         target: DamageTarget,
         amount: i64,
@@ -697,13 +718,33 @@ impl EventContext<'_> {
             // CR 120.8
             return Ok(None);
         }
+        // CR 608.2h, 702.90d, 702.80b. Snapshot source abilities even for a delayed hit.
+        let facts = source
+            .and_then(|id| {
+                self.provider
+                    .characteristics(id)
+                    .or_else(|| self.lki.get(id).map(|r| r.characteristics().clone()))
+            })
+            .map_or_else(crate::keywords::KeywordFacts::default, |c| {
+                damage_keywords(&c)
+            });
         let turn = self.turn();
         match target {
             DamageTarget::Player(p) => {
-                self.adjust_life(p, -amount)?;
+                // CR 120.3a-b: toxic is additive and combat-only. Infect replaces life loss.
+                let toxic = if combat {
+                    i64::try_from(facts.toxic).map_err(|_| EventError::Overflow)?
+                } else {
+                    0
+                };
+                let poison = if facts.infect {
+                    amount.checked_add(toxic).ok_or(EventError::Overflow)?
+                } else {
+                    self.life_change(p, -amount)?;
+                    toxic
+                };
+                self.add_counters(CounterTarget::Player(p), "poison", poison)?;
                 let history = self.events.history_mut();
-                // CR 119.2, CR 120.3a
-                history.add(turn, HistoryStat::LifeLost, p, amount);
                 history.add(turn, HistoryStat::DamageDealtToPlayer, p, amount);
             }
             DamageTarget::Object(o) => {
@@ -717,13 +758,18 @@ impl EventContext<'_> {
                     .characteristics(o)
                     .is_none_or(|c| c.card_types.contains("Creature"))
                 {
-                    let marked = self
-                        .events
-                        .markers()
-                        .damage(o)
-                        .checked_add(amount)
-                        .ok_or(EventError::Overflow)?;
-                    self.events.markers_mut().set_damage(o, marked);
+                    // CR 120.3d: a single result even if both keywords apply.
+                    if facts.infect || facts.wither {
+                        self.add_counters(CounterTarget::Object(o), "-1/-1", amount)?;
+                    } else {
+                        let marked = self
+                            .events
+                            .markers()
+                            .damage(o)
+                            .checked_add(amount)
+                            .ok_or(EventError::Overflow)?;
+                        self.events.markers_mut().set_damage(o, marked);
+                    }
                 }
             }
         }

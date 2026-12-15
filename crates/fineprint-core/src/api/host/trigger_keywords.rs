@@ -1,0 +1,554 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Stack and zone operations emitted by the triggered keyword macros.
+use super::*;
+use crate::casting::*;
+use crate::choice::*;
+use crate::events::{CounterTarget, Outcome};
+use crate::interp::InterpEnv;
+use crate::resolve::{EntryKind, StackEntry};
+use crate::triggers::EventField;
+use fineprint_dsl::ability::FilterValue;
+use fineprint_dsl::effect::Instruction;
+use fineprint_dsl::expr::{ReferenceAST, Zone};
+
+pub(super) fn storm(script: &[Instruction]) -> bool {
+    matches!(script,[Instruction::Repeat{body,..}] if matches!(body.as_slice(),[Instruction::CopySpellOrAbility{objects:ObjectSelectorAST::Ref(ReferenceAST::SelfRef),..}]))
+}
+pub(super) fn on_cast(script: &[Instruction]) -> bool {
+    storm(script)
+        || matches!(
+            script,
+            [
+                Instruction::ExileUntil { .. },
+                Instruction::CastFrom {
+                    without_paying: Some(true),
+                    ..
+                },
+                Instruction::Move {
+                    to_zone: Zone::Library,
+                    ..
+                }
+            ]
+        )
+}
+
+impl World {
+    pub(super) fn resolve_keyword_instruction(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        e: &StackEntry,
+        index: usize,
+    ) -> Result<bool, Interrupt> {
+        let EntryKind::Triggered(t) = &e.kind else {
+            return Ok(false);
+        };
+        let Some(source) = t.source else {
+            return Ok(false);
+        };
+        if storm(&e.instructions)
+            && let Some(EventField::Value(FilterValue::Int(n))) = t.bindings.get("$storm")
+        {
+            // CR 702.40a, 707.10. The captured count excludes the storm spell and later responses.
+            for _ in 0..*n {
+                let req = CopyRequest {
+                    original: source,
+                    copier: e.controller,
+                    new_targets: NewTargets::MayChoose,
+                };
+                copy_spell_or_ability(self, c, &req)?;
+                self.check_action()?;
+            }
+            return Ok(true);
+        }
+        if on_cast(&e.instructions) {
+            if index == 0 {
+                self.cascade(c, e.controller, source)?;
+            }
+            return Ok(true);
+        }
+        // CR 702.79a, 702.93a, 400.7e: follow only the exact public destination
+        // of the original death, never a card that left and returned afterwards.
+        if let [
+            Instruction::Move {
+                objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
+                to_zone: Zone::Battlefield,
+                ..
+            },
+            Instruction::PutCounters {
+                objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
+                kind,
+                count: fineprint_dsl::expr::ValueExpressionAST::Literal(1),
+            },
+        ] = e.instructions.as_slice()
+            && e.has_intervening_if
+        {
+            if index != 0 {
+                return Ok(true);
+            }
+            let Some(dead) = self
+                .events
+                .log()
+                .batches()
+                .iter()
+                .rev()
+                .flat_map(|b| &b.events)
+                .find_map(|event| match event.outcome {
+                    Outcome::ZoneChange(m)
+                        if m.old == source
+                            && m.from == ZoneId::Battlefield
+                            && m.to.kind() == ZoneKind::Graveyard =>
+                    {
+                        Some(m.new)
+                    }
+                    _ => None,
+                })
+            else {
+                return Ok(true);
+            };
+            if let Some(record) = self.zones.object(dead) {
+                let owner = record.owner;
+                let plan = self.plan_entry(c, dead, owner)?;
+                let before = self.clone();
+                let event = GameEvent::ZoneChange {
+                    object: dead,
+                    request: MoveRequest {
+                        controller: Some(plan.controller.unwrap_or(owner)),
+                        ..MoveRequest::new(ZoneKind::Battlefield)
+                    },
+                    cause: ZoneChangeCause::Other,
+                };
+                let card = record.card;
+                self.with_context(|ctx| ctx.execute(EventInstance::new(event)))
+                    .map_err(|e| failure(e.to_string()))?;
+                let new = self
+                    .zones
+                    .object_of_card(card)
+                    .ok_or_else(|| failure("missing entrant".into()))?;
+                // CR 603.6d: the counter is present when observers first see the creature.
+                self.with_context(|ctx| {
+                    ctx.execute(EventInstance::new(GameEvent::AddCounters {
+                        target: CounterTarget::Object(new),
+                        kind: kind.clone(),
+                        amount: 1,
+                    }))
+                })
+                .map_err(|e| failure(e.to_string()))?;
+                self.observe_batches(&before)?;
+                self.complete_entry(c, new, plan)?;
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    // CR 702.85a, 608.2g. Exile the prefix, offer the hit now, then randomize
+    // only the untouched cards from this particular resolution.
+    fn cascade(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        source: ObjectId,
+    ) -> Result<(), Interrupt> {
+        let Some(limit) = self
+            .object(source)
+            .or_else(|| self.lki(source))
+            .map(|o| o.mana_value)
+        else {
+            return Ok(());
+        };
+        let mut rest = vec![];
+        let mut hit = None;
+        for id in self.zones.contents(ZoneId::Library(p)) {
+            let new = self.move_card(id, ZoneKind::Exile, None, ZoneChangeCause::Exile)?;
+            rest.push(new);
+            if self.object(new).is_some_and(|o| {
+                !o.characteristics.card_types.contains("Land") && o.mana_value < limit
+            }) {
+                hit = Some(new);
+                break;
+            }
+        }
+        // CR 702.85b. This window exists even when there is no hit. Only
+        // explicit permissions for these exiled cards create actions.
+        for _ in 0..rest.len() {
+            let actions: Vec<_> = rest
+                .iter()
+                .copied()
+                .filter(|&id| {
+                    self.zones.object(id).is_some()
+                        && self.cost_rules(id, 0).iter().any(|r| {
+                            r.kind == fineprint_dsl::ability::RuleKind::CastPermission
+                                && r.params.get("asYouCascade").is_some_and(|v| v == true)
+                                && r.params
+                                    .get("from")
+                                    .and_then(|v| v.as_array())
+                                    .is_some_and(|z| z.iter().any(|s| s == "EXILE"))
+                        })
+                        && self.face(id).is_some_and(|f| {
+                            !super::play::has_type(f, "Land") && self.spell_supported(p, id, f)
+                        })
+                })
+                .map(|object| ChoiceResponse::InitiateCast {
+                    object,
+                    face_index: 0,
+                    cast_mode: "AS_YOU_CASCADE".into(),
+                })
+                .collect();
+            if actions.is_empty() {
+                break;
+            }
+            let request = PendingChoiceRequest {
+                request_id: c.next_request_id(),
+                chooser: p,
+                choice_type: ChoiceType::PriorityAction,
+                reason: ChoiceReason {
+                    cr: "CR 702.85b".into(),
+                    source: Some(source),
+                },
+                min: 1,
+                max: 1,
+                hidden: false,
+                reveal_to: vec![],
+                default_on_timeout: ChoiceResponse::PassPriority,
+                options: ChoiceOptions::Validator(ValidatorContract {
+                    min: 1,
+                    max: 1,
+                    rule: ValidatorRule::Payload,
+                }),
+                payload: ChoicePayload::PriorityAction {
+                    actions,
+                    can_pass: true,
+                    can_propose_shortcut: false,
+                },
+            };
+            let answer = c.ask(request.clone())?;
+            request.validate(&answer).map_err(failure)?;
+            if answer == ChoiceResponse::PassPriority {
+                break;
+            }
+            self.perform(p, &answer, c)?;
+            self.play.reversed = false;
+        }
+        if let Some(new) = hit.filter(|id| self.zones.object(*id).is_some()) {
+            for face_index in 0..=1 {
+                let Some(face) = self.face_at(new, face_index) else {
+                    continue;
+                };
+                if super::play::has_type(face, "Land")
+                    || !self.spell_supported(p, new, face)
+                    || face.face_kind == fineprint_dsl::card::FaceKind::PrepareSpell
+                {
+                    continue;
+                }
+                let request = PendingChoiceRequest {
+                    request_id: c.next_request_id(),
+                    chooser: p,
+                    choice_type: ChoiceType::ChooseOptionalTrigger,
+                    reason: ChoiceReason {
+                        cr: "CR 702.85a".into(),
+                        source: Some(new),
+                    },
+                    min: 1,
+                    max: 1,
+                    hidden: false,
+                    reveal_to: vec![],
+                    default_on_timeout: ChoiceResponse::No,
+                    options: ChoiceOptions::Validator(ValidatorContract {
+                        min: 1,
+                        max: 1,
+                        rule: ValidatorRule::Payload,
+                    }),
+                    payload: ChoicePayload::ChooseOptionalTrigger {
+                        description: format!("Cast {} without paying its mana cost", face.name),
+                    },
+                };
+                let answer = c.ask(request.clone())?;
+                request.validate(&answer).map_err(failure)?;
+                if answer == ChoiceResponse::Yes {
+                    let mut attempt = self.clone();
+                    attempt.perform(
+                        p,
+                        &ChoiceResponse::InitiateCast {
+                            object: new,
+                            face_index,
+                            cast_mode: "CASCADE".into(),
+                        },
+                        c,
+                    )?;
+                    if !attempt.play.reversed
+                        && attempt
+                            .play
+                            .stack
+                            .last()
+                            .and_then(|s| attempt.object(s.id))
+                            .is_some_and(|o| o.mana_value < limit)
+                    {
+                        *self = attempt;
+                        break;
+                    }
+                }
+            }
+        }
+        self.game.prng_mut().shuffle(&mut rest);
+        for id in rest {
+            if self
+                .zones
+                .object(id)
+                .is_some_and(|o| o.zone == ZoneId::Exile)
+            {
+                self.execute_one(GameEvent::ZoneChange {
+                    object: id,
+                    request: MoveRequest {
+                        position: Position::Bottom,
+                        ..MoveRequest::new(ZoneKind::Library)
+                    },
+                    cause: ZoneChangeCause::Other,
+                })?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::host::host_tests::{with_choices, world};
+    use crate::api::test_support::{P1, P2};
+    use crate::events::DamageTarget;
+    use fineprint_dsl::ability::AbilityAST;
+    use serde_json::json;
+    fn grant(w: &mut World, id: ObjectId, name: &str, params: serde_json::Value) {
+        let mut a = crate::layers::keyword_counter_ability(name);
+        if let AbilityAST::Keyword(k) = &mut a {
+            k.params = serde_json::from_value(params).expect("parameters");
+        }
+        let card = w.zones.object(id).expect("host").card;
+        Arc::make_mut(&mut w.defs)
+            .get_mut(&card)
+            .expect("definition")
+            .faces[0]
+            .abilities
+            .push(a);
+    }
+    fn damage(w: &mut World, id: ObjectId, target: DamageTarget, combat: bool) {
+        let before = w.clone();
+        w.execute_one(GameEvent::Damage {
+            source: Some(id),
+            source_controller: Some(P1),
+            amount: 2,
+            combat,
+            target,
+        })
+        .expect("damage");
+        w.apply_damaged_counters(&before).expect("results");
+    }
+    #[test]
+    fn req_dsl_014_damage_keywords_use_lki_once() {
+        let (mut w, id) = world(0, 0);
+        grant(&mut w, id, "TOXIC", json!({"n":3}));
+        grant(&mut w, id, "LIFELINK", json!(null));
+        damage(&mut w, id, DamageTarget::Player(P2), true);
+        assert_eq!(w.game.player(P2).expect("player").life(), 18);
+        assert_eq!(w.game.player(P2).expect("player").counter("poison"), 3);
+        grant(&mut w, id, "INFECT", json!(null));
+        grant(&mut w, id, "WITHER", json!(null));
+        damage(&mut w, id, DamageTarget::Object(id), false);
+        assert_eq!(w.events.markers().counter(id, "-1/-1"), 2);
+        assert_eq!(w.events.markers().damage(id), 0);
+        w.move_card(id, ZoneKind::Graveyard, None, ZoneChangeCause::Other)
+            .expect("death");
+        damage(&mut w, id, DamageTarget::Player(P2), false);
+        assert_eq!(w.game.player(P2).expect("player").counter("poison"), 5);
+        assert_eq!(w.game.player(P2).expect("player").life(), 18);
+        assert_eq!(w.game.player(P1).expect("player").life(), 26);
+    }
+    #[test]
+    fn req_layer_001_cdas_apply_in_multiple_zones() {
+        let (mut w, id) = world(0, 0);
+        for k in ["CHANGELING", "DEVOID"] {
+            grant(&mut w, id, k, json!(null));
+        }
+        let hand = w
+            .move_card(id, ZoneKind::Hand, None, ZoneChangeCause::Other)
+            .expect("bounce");
+        for o in [w.lki(id), w.object(hand)] {
+            let c = o.expect("view").characteristics;
+            assert!(c.subtypes.contains("Time Lord") && c.subtypes.contains("Elf"));
+            assert_eq!(c.colors, fineprint_dsl::card::ColorBitmask::NONE);
+        }
+    }
+    #[test]
+    fn req_dsl_014_storm_captures_count_and_copy_ceases() {
+        let (mut w, id) = world(0, 0);
+        grant(&mut w, id, "STORM", json!(null));
+        let spell = w
+            .move_card(id, ZoneKind::Stack, Some(P1), ZoneChangeCause::Other)
+            .expect("cast");
+        let kind = EntryKind::Spell(super::super::resolve::spell_facts(
+            w.face(spell).expect("face"),
+        ));
+        w.play.stack.push(StackEntry {
+            id: spell,
+            controller: P1,
+            owner: P1,
+            source: None,
+            kind,
+            targets: vec![],
+            has_intervening_if: false,
+            instructions: vec![],
+        });
+        let view = w.object(spell).expect("spell");
+        w.play.cast.extend([(P2, view.clone()), (P1, view.clone())]);
+        w.queue_cast_triggers(P1, spell);
+        w.play.cast.push((P2, view));
+        with_choices(w, |w, c| {
+            w.stack_waiting(&[P1, P2], c).expect("place");
+            assert_eq!(w.play.stack.len(), 2);
+            let trigger = w.play.stack.pop().expect("storm");
+            assert!(
+                w.resolve_keyword_instruction(c, &trigger, 0)
+                    .expect("repeat")
+            );
+            assert_eq!(w.play.cast.len(), 3);
+            assert_eq!(w.play.stack.len(), 2);
+            let copy = w.play.stack.pop().expect("copy").id;
+            assert_ne!(copy, spell);
+            let grave = w
+                .move_card(
+                    copy,
+                    ZoneKind::Graveyard,
+                    None,
+                    ZoneChangeCause::CounterSpell,
+                )
+                .expect("counter");
+            w.sba_pass(c).expect("SBA");
+            assert!(w.zones.object(grave).is_none());
+            assert!(w.zones.object(spell).is_some());
+        });
+    }
+    #[test]
+    fn req_dsl_014_persist_and_undying_follow_only_the_dead_card() {
+        for (kw, kind) in [("PERSIST", "-1/-1"), ("UNDYING", "+1/+1")] {
+            let (mut w, id) = world(0, 0);
+            grant(&mut w, id, kw, json!(null));
+            w.move_card(id, ZoneKind::Graveyard, None, ZoneChangeCause::Destroy)
+                .expect("die");
+            with_choices(w, |w, c| {
+                w.stack_waiting(&[P1, P2], c).expect("place");
+                let trigger = w.play.stack.pop().expect("return");
+                assert!(w.trigger_condition(&trigger));
+                assert!(
+                    w.resolve_keyword_instruction(c, &trigger, 0)
+                        .expect("return")
+                );
+                let back = w.permanents.ids()[0];
+                assert_eq!(w.events.markers().counter(back, kind), 1);
+                w.move_card(back, ZoneKind::Graveyard, None, ZoneChangeCause::Destroy)
+                    .expect("die again");
+                assert!(w.play.waiting.is_empty());
+            });
+        }
+    }
+    #[test]
+    fn req_dsl_014_affinity_and_modular_in_the_stack_zone() {
+        let (mut w, _) = world(0, 1);
+        let id = w.zones.contents(ZoneId::Hand(P1))[0];
+        grant(
+            &mut w,
+            id,
+            "AFFINITY",
+            json!({"quality":{"pred":"IS_CREATURE"}}),
+        );
+        grant(&mut w, id, "MODULAR", json!({"n":3}));
+        let req = CastRequest {
+            caster: P1,
+            object: id,
+            kind: CastKind::Spell {
+                face_index: 0,
+                cast_mode: "NORMAL".into(),
+            },
+        };
+        let stack = w
+            .move_card(id, ZoneKind::Stack, Some(P1), ZoneChangeCause::Other)
+            .expect("cast");
+        let stages = w.spell_stages(&req, stack);
+        assert_eq!(stages.reductions.len(), 1);
+        assert_eq!(
+            stages.reductions[0].modification.cost,
+            Some(vec![fineprint_dsl::ability::CostAST::PayMana {
+                mana: fineprint_dsl::mana::ManaCostDSL::parse("{1}").expect("one")
+            }])
+        );
+        with_choices(w, |w, c| {
+            let plan = w.plan_entry(c, stack, P1).expect("plan");
+            let new = w
+                .move_card(
+                    stack,
+                    ZoneKind::Battlefield,
+                    Some(P1),
+                    ZoneChangeCause::Other,
+                )
+                .expect("enters");
+            w.complete_entry(c, new, plan).expect("enter");
+            assert_eq!(w.events.markers().counter(new, "+1/+1"), 3);
+            w.move_card(new, ZoneKind::Graveyard, None, ZoneChangeCause::Other)
+                .expect("dies");
+            assert_eq!(
+                w.lki.get(new).expect("lki").counters().get("+1/+1"),
+                Some(&3)
+            );
+        });
+    }
+    #[test]
+    fn req_dsl_014_increment_reads_actual_spending() {
+        for amount in [2, 3] {
+            let (mut w, creature) = world(0, 1);
+            grant(&mut w, creature, "INCREMENT", json!(null));
+            let id = w.zones.contents(ZoneId::Hand(P1))[0];
+            let stack = w
+                .move_card(id, ZoneKind::Stack, Some(P1), ZoneChangeCause::Other)
+                .expect("cast");
+            let mut h = crate::memory::SpellHistory::default();
+            h.mana_spent.insert(("G".into(), "land".into()), amount);
+            w.record_cast(P1, stack, h);
+            w.queue_cast_triggers(P1, stack);
+            assert_eq!(w.play.waiting.len(), usize::from(amount > 2));
+            w.move_card(
+                stack,
+                ZoneKind::Graveyard,
+                None,
+                ZoneChangeCause::CounterSpell,
+            )
+            .expect("counter");
+            assert_eq!(w.mana_spent_to_cast(stack, None), amount);
+        }
+    }
+    #[test]
+    fn req_dsl_014_cascade_exiles_prefix_and_casts_without_mana() {
+        let (mut w, source) = world(3, 0);
+        let library = w.zones.contents(ZoneId::Library(P1));
+        let card = w.zones.object(library[1]).expect("hit").card;
+        Arc::make_mut(&mut w.defs)
+            .get_mut(&card)
+            .expect("definition")
+            .faces[0]
+            .mana_cost = Some(fineprint_dsl::mana::ManaCostDSL::parse("{1}").expect("cost"));
+        let mut run = ChoiceSession::start(w, |w: &mut World, c: &mut ChoiceContext<'_>| {
+            w.cascade(c, P1, source)
+        })
+        .expect("cascade");
+        let request = run.pending().expect("cast or decline").request_id;
+        run.submit(request, ChoiceResponse::Yes).expect("accept");
+        let Status::Done { state, .. } = run.status() else {
+            panic!("unexpected subsequent choice")
+        };
+        assert_eq!(state.play.cast.len(), 1);
+        assert_eq!(state.zones.contents(ZoneId::Library(P1))[0], library[2]);
+        assert_eq!(state.zones.contents(ZoneId::Library(P1)).len(), 2);
+        assert!(state.zones.contents(ZoneId::Exile).is_empty());
+    }
+}

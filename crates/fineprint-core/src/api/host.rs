@@ -44,6 +44,7 @@ mod sagas;
 mod sandbox;
 pub(crate) mod smoke;
 mod tokens;
+mod trigger_keywords;
 mod triggers;
 use super::types::{GameOver, GameOverReason};
 use crate::choice::{ChoiceContext, ChoiceError, ChoiceResponse, Interrupt};
