@@ -34,7 +34,7 @@ fn req_event_001_stack_apnap() {
     world.game.set_active_player(Some(P2)).unwrap();
     let [a, b, c, d] = [P1, P1, P2, P2].map(|p| world.create(ZoneKind::Hand, p));
     let run = || {
-        drive_with(
+        drive_with_ordered(
             Bus::new(world.clone(), vec![]),
             Call::batch(
                 [a, c, b, d]
@@ -42,6 +42,7 @@ fn req_event_001_stack_apnap() {
                     .to_vec(),
                 false,
             ),
+            false,
             |i, r| {
                 assert_eq!(r.chooser, [P2, P1][i]);
                 assert!(!r.hidden);
@@ -63,7 +64,7 @@ fn req_zone_001_core_004_library_orders() {
     let mut w = World::new();
     let [a, b, c, d] = [P1; 4].map(|p| w.create(ZoneKind::Hand, p));
     let play = |flip: bool| {
-        drive_with(
+        drive_with_ordered(
             Bus::new(w.clone(), vec![]),
             Call::batch(
                 [a, b, c, d]
@@ -79,6 +80,7 @@ fn req_zone_001_core_004_library_orders() {
                     .to_vec(),
                 false,
             ),
+            false,
             |i, r| {
                 assert!(r.hidden && r.reveal_to.is_empty());
                 assert_eq!(r.chooser, P1);
@@ -138,9 +140,10 @@ fn req_event_001_graveyard_owners() {
             ZoneChangeCause::Other,
         )
     });
-    let r = drive_with(
+    let r = drive_with_ordered(
         Bus::new(w, vec![]),
         Call::batch(events.to_vec(), false),
+        false,
         |_, r| r.default_on_timeout.clone(),
     );
     assert_eq!(

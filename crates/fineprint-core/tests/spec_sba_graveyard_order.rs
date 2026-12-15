@@ -17,7 +17,7 @@ fn req_sba_001_zone_001_same_pass() {
     let a = s.creature(P1, "test.first", 1, 0);
     let b = s.creature(P1, "test.second", 1, 0);
     for order in [[a, b], [b, a]] {
-        let run = drive_sba(s.clone(), |i, req| {
+        let run = drive_sba_ordered(s.clone(), false, |i, req| {
             assert_eq!(i, 0);
             assert_eq!(req.choice_type, ChoiceType::OrderCards);
             assert_eq!(req.chooser, P1);
@@ -33,9 +33,12 @@ fn req_sba_001_zone_001_same_pass() {
             run.after.zones.contents(ZoneId::Graveyard(P1)),
             order.map(|o| run.moved_to(o).unwrap())
         );
-        assert_eq!(run.hash, drive_answers(s.clone(), &run.answers).hash);
+        assert_eq!(
+            run.hash,
+            drive_sba_ordered(s.clone(), false, |i, _| run.answers[i].clone()).hash
+        );
     }
-    let timeout = drive_sba(s.clone(), |_, r| r.default_on_timeout.clone());
+    let timeout = drive_sba_ordered(s.clone(), false, |_, r| r.default_on_timeout.clone());
     assert_eq!(
         timeout.after.zones.contents(ZoneId::Graveyard(P1)),
         [b, a].map(|o| timeout.moved_to(o).unwrap())
@@ -47,7 +50,7 @@ fn req_sba_001_zone_001_same_pass() {
         sba_zone_change_of(a),
         Action::Modify(Modification::SetDestination(ZoneKind::Exile)),
     ));
-    let redirected = run_sba(s);
+    let redirected = drive_sba_ordered(s, false, |_, req| panic!("unexpected {req:?}"));
     assert_eq!(
         redirected.after.zone_of(redirected.moved_to(a).unwrap()),
         Some(ZoneKind::Exile)
