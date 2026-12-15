@@ -16764,3 +16764,25 @@ the host's ban policy. Coverage reflects the effective registered database.
 **Alternatives.** A root over definitions alone would leave tests and source
 metadata outside the signature. A platform-specific signing library would impose
 its key management and algorithm policy on every embedding, including WASM.
+
+## #334 FP-193 and #107 — Modal plays, chapters and token definitions
+
+**Decision.** A modal play carries the selected face through the stack and
+battlefield by object identity. A fresh object in another zone uses its front
+face. Saga chapters use a self-referencing COUNTERS_PUT event with a positive
+integer chapter filter. Each lore increase queues the numbers crossed by that
+event. Both waiting and stacked chapter abilities defer the final sacrifice.
+
+The session captures reachable token definitions in the starting catalog.
+Inline tokens derive a stable definition identifier by hashing the template
+with a fixed placeholder identifier. Each token still gets fresh card and
+object identities. Attachments and token creation use the event bus, so
+replacement, trigger, and state-based action handling share the play history.
+
+**Rationale.** A replay on an empty registry must reconstruct the chosen face,
+pending triggers, token characteristics and attachment links from the same
+starting definitions and responses.
+
+**Alternatives.** Keying faces by card identity would retain a previous face
+after a zone change. Looking up token names in the current registry would
+depend on definitions added or removed after the match began.

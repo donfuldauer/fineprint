@@ -1,0 +1,151 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Chapter crossings (CR 715) on the same queue as ordinary triggered abilities.
+use super::*;
+use crate::events::CounterTarget;
+use crate::interp::InterpEnv;
+use crate::resolve::EntryKind;
+use crate::triggers::{PendingTrigger, TriggerOrigin, WaitingTrigger};
+use fineprint_dsl::ability::{
+    AbilityAST, EventKind, EventSubject, FilterValue, Trigger, TriggeredAbilityAST,
+};
+use fineprint_dsl::expr::ReferenceAST;
+
+fn chapter(a: &TriggeredAbilityAST) -> Option<i64> {
+    let Trigger::Event(event) = &a.trigger else {
+        return None;
+    };
+    if event.kind != EventKind::CountersPut
+        || !matches!(
+            event.subject,
+            Some(EventSubject::Object(ObjectSelectorAST::Ref(
+                ReferenceAST::SelfRef
+            )))
+        )
+    {
+        return None;
+    }
+    match event.filters.as_ref()?.get("chapter")? {
+        FilterValue::Int(n) if *n > 0 => Some(*n),
+        _ => None,
+    }
+}
+
+struct Saga {
+    controller: PlayerId,
+    abilities: Vec<(i64, TriggeredAbilityAST)>,
+}
+
+pub(super) fn lore(id: ObjectId) -> GameEvent {
+    GameEvent::AddCounters {
+        target: CounterTarget::Object(id),
+        kind: "lore".into(),
+        amount: 1,
+    }
+}
+
+impl World {
+    fn saga(&self, id: ObjectId) -> Option<Saga> {
+        if self.game.effects().is_empty()
+            && !self
+                .face(id)
+                .is_some_and(|f| f.subtypes.iter().any(|t| t == "Saga"))
+        {
+            return None;
+        }
+        let card = self.object(id)?;
+        if !card.characteristics.subtypes.contains("Saga") {
+            return None;
+        }
+        let abilities = card
+            .characteristics
+            .abilities
+            .into_iter()
+            .filter_map(|a| {
+                let AbilityAST::Triggered(a) = a else {
+                    return None;
+                };
+                Some((chapter(&a)?, a))
+            })
+            .collect::<Vec<_>>();
+        if abilities.is_empty() {
+            return None;
+        }
+        Some(Saga {
+            controller: card.controller?,
+            abilities,
+        })
+    }
+
+    pub(super) fn sagas(&self, player: PlayerId) -> Vec<ObjectId> {
+        self.permanents
+            .ids()
+            .into_iter()
+            .filter(|&id| self.saga(id).is_some_and(|s| s.controller == player))
+            .collect()
+    }
+
+    pub(super) fn entry_lore(&self, id: ObjectId) -> Option<GameEvent> {
+        self.saga(id).map(|_| lore(id))
+    }
+
+    /// Queue every crossed number once, even for a single multi-counter event.
+    pub(super) fn crossed(&mut self, source: ObjectId, previous: i64, current: i64) {
+        let Some(saga) = self.saga(source) else {
+            return;
+        };
+        for (number, a) in saga.abilities {
+            if previous >= number
+                || current < number
+                || !a.effect.iter().all(super::instructions::supported)
+            {
+                continue;
+            }
+            let waiting = WaitingTrigger {
+                source,
+                controller: saga.controller,
+                ability_id: a.base.ability_id.clone(),
+                look_back: None,
+                event_indices: Vec::new(),
+                bindings: BTreeMap::new(),
+            };
+            self.play.waiting.push((
+                PendingTrigger::from_waiting(waiting, &a, TriggerOrigin::Event),
+                a,
+            ));
+        }
+    }
+
+    /// CR 704.5s checks both triggers waiting for APNAP placement and
+    /// chapter abilities still on the stack. Unrelated abilities do not defer it.
+    pub(super) fn refresh_chapters(&mut self) {
+        self.sba_env.saga_final_chapter.clear();
+        self.sba_env.chapter_pending.clear();
+        for id in self.permanents.ids() {
+            let Some(saga) = self.saga(id) else {
+                continue;
+            };
+            if let Some(n) = saga.abilities.iter().map(|(n, _)| *n).max() {
+                self.sba_env.saga_final_chapter.insert(id, n);
+            }
+            let pending = |t: &PendingTrigger| {
+                t.source == Some(id)
+                    && saga
+                        .abilities
+                        .iter()
+                        .any(|(_, a)| a.base.ability_id == t.ability_id)
+            };
+            if self.play.waiting.iter().any(|(t, _)| pending(t))
+                || self
+                    .play
+                    .stack
+                    .iter()
+                    .any(|entry| matches!(&entry.kind,EntryKind::Triggered(t) if pending(t)))
+            {
+                self.sba_env.chapter_pending.insert(id);
+            }
+        }
+    }
+}

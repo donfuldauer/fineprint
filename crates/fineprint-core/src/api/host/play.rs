@@ -28,6 +28,8 @@ use fineprint_dsl::mana::ManaCostDSL;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
+    pub(crate) back_faces: BTreeSet<ObjectId>,
+    pub(super) play_back: Option<ObjectId>,
     pub(super) combat: combat::Combat,
     pub(super) reversed: bool,
     pub(super) exiled: BTreeMap<ObjectId, (PlayerId, u64, String)>,
@@ -56,6 +58,7 @@ impl Play {
     pub(super) fn encode(&self, permanents: &crate::permanent::Permanents, out: &mut Vec<u8>) {
         self.combat.encode(permanents, out);
         self.knowledge.encode_canonical(out);
+        self.back_faces.encode_canonical(out);
         self.turns.encode_canonical(out);
         self.lands.encode_canonical(out);
         self.pools.encode_canonical(out);
@@ -88,12 +91,20 @@ pub(super) fn keyword(face: &CardFaceDSL, k: &str) -> bool {
 
 impl World {
     pub(super) fn face(&self, id: ObjectId) -> Option<&CardFaceDSL> {
+        self.face_at(id, u32::from(self.play.back_faces.contains(&id)))
+    }
+    pub(super) fn face_at(&self, id: ObjectId, index: u32) -> Option<&CardFaceDSL> {
         let card = self
             .zones
             .object(id)
             .map(|o| o.card)
             .or_else(|| self.lki.get(id).map(|r| r.card()))?;
-        self.defs.get(&card)?.faces.first()
+        let def = self.defs.get(&card)?;
+        if index > 0 && (index != 1 || def.layout != fineprint_dsl::card::LayoutBehavior::DfcModal)
+        {
+            return None;
+        }
+        def.faces.get(index as usize)
     }
 
     pub(super) fn check_action(&mut self) -> Result<(), Interrupt> {
@@ -254,7 +265,10 @@ impl World {
     ) -> Result<(), Interrupt> {
         self.play.costs = self.play.rules.cost_stages(p);
         match action {
-            ChoiceResponse::PlayLand { object, .. } => {
+            ChoiceResponse::PlayLand { object, face_index } => {
+                if *face_index == 1 {
+                    self.play.play_back = Some(*object);
+                }
                 self.move_card(
                     *object,
                     ZoneKind::Battlefield,
@@ -358,33 +372,38 @@ impl ActionHost for World {
         self.play.lands.get(&p).copied().unwrap_or_default()
     }
     fn land_candidates(&self, p: PlayerId) -> Vec<LandCandidate> {
-        self.zones
+        let hand = self
+            .zones
             .contents(ZoneId::Hand(p))
             .into_iter()
-            .filter(|id| self.face(*id).is_some_and(|f| has_type(f, "Land")))
-            .map(|object| LandCandidate {
-                object,
-                zone: Zone::Hand,
-                face_index: 0,
-                own_permission: None,
+            .map(|id| (id, Zone::Hand, None));
+        let grants = self.play.hooks.grants.iter().filter_map(|(grant, _)| {
+            let zone = self.zones.object(grant.object)?.zone;
+            (grant.who == p && zone != ZoneId::Hand(p)).then(|| {
+                (
+                    grant.object,
+                    super::environment::zone(zone.kind()),
+                    Some("PLAY_PERMISSION".to_owned()),
+                )
             })
-            .chain(self.play.hooks.grants.iter().filter_map(|(grant, _)| {
-                let object = grant.object;
-                let zone = self.zones.object(object)?.zone;
-                if grant.who != p
-                    || zone == ZoneId::Hand(p)
-                    || !has_type(self.face(object)?, "Land")
+        });
+        let mut out = vec![];
+        for (object, zone, permission) in hand.chain(grants) {
+            for face_index in 0..=1 {
+                if self
+                    .face_at(object, face_index)
+                    .is_some_and(|f| has_type(f, "Land"))
                 {
-                    return None;
+                    out.push(LandCandidate {
+                        object,
+                        zone,
+                        face_index,
+                        own_permission: permission.clone(),
+                    });
                 }
-                Some(LandCandidate {
-                    object,
-                    zone: super::environment::zone(zone.kind()),
-                    face_index: 0,
-                    own_permission: Some("PLAY_PERMISSION".into()),
-                })
-            }))
-            .collect()
+            }
+        }
+        out
     }
     fn cast_candidates(&self, p: PlayerId) -> Vec<CastCandidate> {
         let pool = self.available_pool(p, None);
@@ -416,8 +435,11 @@ impl ActionHost for World {
         }
         origins
             .into_iter()
-            .filter_map(|(object, zone, mode, own_permission)| {
-                let f = self.face(object)?;
+            .flat_map(|(object, zone, mode, permission)| {
+                (0..=1).map(move |index| (object, zone, mode, permission.clone(), index))
+            })
+            .filter_map(|(object, zone, mode, own_permission, face_index)| {
+                let f = self.face_at(object, face_index)?;
                 if has_type(f, "Land") || !self.spell_supported(p, object, f) {
                     return None;
                 }
@@ -425,7 +447,7 @@ impl ActionHost for World {
                     caster: p,
                     object,
                     kind: CastKind::Spell {
-                        face_index: 0,
+                        face_index,
                         cast_mode: mode.into(),
                     },
                 };
@@ -434,7 +456,7 @@ impl ActionHost for World {
                 }
                 Some(CastCandidate {
                     object,
-                    face_index: 0,
+                    face_index,
                     zone,
                     cast_mode: mode.into(),
                     is_land: false,
@@ -622,11 +644,16 @@ impl World {
         );
         Ok(())
     }
-    pub(super) fn alternative_cost(&self, object: ObjectId, mode: &str) -> Option<ManaCostDSL> {
+    pub(super) fn alternative_cost(
+        &self,
+        object: ObjectId,
+        mode: &str,
+        face_index: u32,
+    ) -> Option<ManaCostDSL> {
         match mode {
             "PLOT" => ManaCostDSL::parse("{0}").ok(),
             "FORETELL" => self.special_cost(object, mode),
-            _ => self.face(object)?.mana_cost.clone(),
+            _ => self.face_at(object, face_index)?.mana_cost.clone(),
         }
     }
     pub(super) fn pregame(&self, p: PlayerId) -> Vec<ObjectId> {

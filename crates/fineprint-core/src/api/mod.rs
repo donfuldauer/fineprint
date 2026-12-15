@@ -47,6 +47,7 @@
 pub mod artifact;
 mod engine;
 mod host;
+pub(crate) use host::modal_query;
 pub(crate) use host::smoke::SpellTrial;
 mod types;
 mod wire;
@@ -74,3 +75,6 @@ pub use types::{
 
 #[cfg(test)]
 mod play_tests;
+
+#[cfg(test)]
+mod effects_tests;

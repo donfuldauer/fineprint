@@ -220,18 +220,41 @@ impl World {
         let mut refresh = false;
         for batch in self.events.log().batches().iter().skip(self.play.cursor) {
             for event in &batch.events {
-                if let crate::events::Outcome::ZoneChange(m) = &event.outcome {
-                    refresh |= [m.from.kind(), m.to.kind()]
-                        .iter()
-                        .any(|z| matches!(z, ZoneKind::Battlefield | ZoneKind::Graveyard));
-                    if m.to == ZoneId::Battlefield
-                        && self.permanents.get(m.new).is_some()
-                        && self.game.timestamps().object_timestamp(m.new).is_none()
-                    {
-                        self.game
-                            .stamp_object(m.new, crate::layers::StampReason::EntersZone)
-                            .map_err(|e| failure(e.to_string()))?;
+                // CR 712.6e. Only the chosen play and its resolving
+                // permanent inherit the back face. Every later move resets it.
+                if let crate::events::Outcome::ZoneChange(m) = event.outcome {
+                    let chosen = self.play.play_back == Some(m.old);
+                    if chosen {
+                        self.play.play_back = None;
                     }
+                    if (chosen && matches!(m.to, ZoneId::Stack | ZoneId::Battlefield))
+                        || (m.from == ZoneId::Stack
+                            && m.to == ZoneId::Battlefield
+                            && self.play.back_faces.contains(&m.old))
+                    {
+                        self.play.back_faces.insert(m.new);
+                    }
+                }
+                let entered = match event.outcome {
+                    crate::events::Outcome::ZoneChange(m) => {
+                        refresh |= [m.from.kind(), m.to.kind()]
+                            .iter()
+                            .any(|z| matches!(z, ZoneKind::Battlefield | ZoneKind::Graveyard));
+                        (m.to == ZoneId::Battlefield).then_some(m.new)
+                    }
+                    crate::events::Outcome::TokenCreated { object } => {
+                        refresh = true;
+                        Some(object)
+                    }
+                    _ => None,
+                };
+                if let Some(id) = entered
+                    && self.permanents.get(id).is_some()
+                    && self.game.timestamps().object_timestamp(id).is_none()
+                {
+                    self.game
+                        .stamp_object(id, crate::layers::StampReason::EntersZone)
+                        .map_err(|e| failure(e.to_string()))?;
                 }
             }
         }
@@ -239,10 +262,39 @@ impl World {
             self.game = crate::layers::statics::rebuild(&Board::of(self).static_inputs(), false)
                 .map_err(|e| unsupported(&e))?;
         }
+        let mut lore = BTreeMap::new();
+        let mut entries = Vec::new();
         for i in self.play.cursor..self.events.log().len() {
             let batch = &self.events.log().batches()[i];
             let mut left = vec![];
+            let mut crossings = Vec::new();
             for e in &batch.events {
+                if let GameEvent::AddCounters {
+                    target: crate::events::CounterTarget::Object(id),
+                    kind,
+                    amount,
+                } = e.instance.event()
+                    && kind == "lore"
+                {
+                    let previous = lore
+                        .entry(*id)
+                        .or_insert_with(|| before.events.markers().counter(*id, "lore"));
+                    let after = previous.saturating_add(*amount);
+                    crossings.push((*id, *previous, after));
+                    *previous = after;
+                }
+                let entered = match e.outcome {
+                    crate::events::Outcome::TokenCreated { object } => Some(object),
+                    crate::events::Outcome::ZoneChange(m)
+                        if m.to == ZoneId::Battlefield && m.from != m.to =>
+                    {
+                        Some(m.new)
+                    }
+                    _ => None,
+                };
+                if let Some(event) = entered.and_then(|id| self.entry_lore(id)) {
+                    entries.push(event);
+                }
                 if let crate::events::Outcome::ZoneChange(m) = e.outcome
                     && let Some(old) = before.zones.object(m.old)
                     && self.zones.object(m.new).is_some()
@@ -303,10 +355,16 @@ impl World {
                 }
             }
             self.observe(before, &events)?;
+            for (id, old, new) in crossings {
+                self.crossed(id, old, new);
+            }
             self.play.cursor = i + 1;
             for id in left {
                 self.fire_hooks(crate::effects::TurnEvent::LeftBattlefield(id))?;
             }
+        }
+        if !entries.is_empty() {
+            self.execute(entries)?;
         }
         Ok(())
     }

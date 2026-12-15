@@ -50,6 +50,8 @@ pub(super) fn world(cards: u32, hand: u32) -> (World, ObjectId) {
     permanents.enter(land, P1, 0).expect("enters");
     permanents.set_tapped(land, true).expect("taps");
     let w = World {
+        catalog: Default::default(),
+        vocabulary: RulesVocabulary::bundled().expect("vocabulary"),
         game,
         zones,
         ids,
@@ -274,4 +276,82 @@ fn req_core_004_reveal_cost() {
         w.play.knowledge.can_identify(&w.zones, P2, object),
         Ok(true)
     );
+}
+
+/// REQ-API-002. Creation goes through the replacement bus, and the resulting
+/// token ceases to exist outside the battlefield on the next SBA pass.
+#[test]
+fn req_api_002_token_replacement_and_cleanup() {
+    use crate::replacement::{Action, BusEventKind, EventMatcher, ReplacementEffect};
+    use fineprint_base::ids::EffectId;
+    for prevent in [true, false] {
+        let (mut w, source) = world(3, 0);
+        if prevent {
+            w.replacements
+                .add(ReplacementEffect::new(
+                    EffectId::new(1),
+                    EventMatcher::new(BusEventKind::CreateToken),
+                    Action::Instead(vec![]),
+                ))
+                .expect("replacement");
+        }
+        with_choices(w, move |w, choices| {
+            let script = serde_json::from_value(serde_json::json!({
+                "op":"CREATE_TOKEN","inline":{"cardTypes":["Creature"],"power":1,"toughness":1},"count":{"LITERAL":1}
+            })).expect("script");
+            w.instruction(choices, &environment::context(P1, source), &script)
+                .expect("execute");
+            if prevent {
+                assert_eq!(w.permanents.ids(), vec![source]);
+                return;
+            }
+            let token = w
+                .permanents
+                .ids()
+                .into_iter()
+                .find(|id| *id != source)
+                .expect("token");
+            assert!(w.game.timestamps().object_timestamp(token).is_some());
+            w.execute_one(GameEvent::ZoneChange {
+                object: token,
+                request: MoveRequest::new(ZoneKind::Graveyard),
+                cause: ZoneChangeCause::Sacrifice,
+            })
+            .expect("sacrifice");
+            let grave = ZoneId::Graveyard(P1);
+            assert_eq!(w.zones.contents(grave).len(), 1);
+            w.sba_pass(choices).expect("SBA");
+            assert!(w.zones.contents(grave).is_empty());
+        });
+    }
+}
+
+/// REQ-API-002. Crossing two chapters with one event queues both. Further lore
+/// above the final chapter queues nothing and pending chapters defer sacrifice.
+#[test]
+fn req_api_002_multi_chapter() {
+    let (mut w, source) = world(3, 0);
+    let card = w.zones.object(source).expect("source").card;
+    Arc::make_mut(&mut w.defs).insert(
+        card,
+        CardDefinitionDSL::from_json(include_bytes!(
+            "../../../../tests/fixtures/cards/demo/lore_draw.json"
+        ))
+        .expect("saga"),
+    );
+    with_choices(w, move |w, choices| {
+        assert_eq!(w.sagas(P1), vec![source]);
+        assert!(w.sagas(P2).is_empty());
+        for _ in 0..2 {
+            w.execute_one(GameEvent::AddCounters {
+                target: crate::events::CounterTarget::Object(source),
+                kind: "lore".into(),
+                amount: 2,
+            })
+            .expect("cross");
+            assert_eq!(w.play.waiting.len(), 2);
+            w.sba_pass(choices).expect("SBA");
+            assert!(w.permanents.get(source).is_some());
+        }
+    });
 }
