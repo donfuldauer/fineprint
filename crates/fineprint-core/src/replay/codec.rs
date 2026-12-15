@@ -69,6 +69,10 @@ struct HeaderWire {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 enum ActionWire {
+    ProposeShortcut {
+        player: u64,
+        sequence: Vec<(u64, ResponseWire)>,
+    },
     #[serde(rename_all = "camelCase")]
     Respond {
         player: u64,
@@ -96,6 +100,13 @@ struct Probe {
 impl From<&ReplayAction> for ActionWire {
     fn from(a: &ReplayAction) -> ActionWire {
         match a {
+            ReplayAction::ProposeShortcut { player, sequence } => ActionWire::ProposeShortcut {
+                player: player.get(),
+                sequence: sequence
+                    .iter()
+                    .map(|(p, a)| (p.get(), ResponseWire::from(a)))
+                    .collect(),
+            },
             ReplayAction::Respond {
                 player,
                 request_id,
@@ -118,6 +129,13 @@ impl From<&ReplayAction> for ActionWire {
 impl From<ActionWire> for ReplayAction {
     fn from(a: ActionWire) -> ReplayAction {
         match a {
+            ActionWire::ProposeShortcut { player, sequence } => ReplayAction::ProposeShortcut {
+                player: PlayerId::new(player),
+                sequence: sequence
+                    .into_iter()
+                    .map(|(p, a)| (PlayerId::new(p), ChoiceResponse::from(a)))
+                    .collect(),
+            },
             ActionWire::Respond {
                 player,
                 request_id,

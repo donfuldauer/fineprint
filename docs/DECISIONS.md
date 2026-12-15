@@ -16855,3 +16855,22 @@ starting definitions and responses.
 **Alternatives.** Keying faces by card identity would retain a previous face
 after a zone change. Looking up token names in the current registry would
 depend on definitions added or removed after the match began.
+
+## #335 FP-194 — Negotiating priority choices
+
+The facade accepts up to 256 concrete priority decisions per proposal, including
+repeated sequences supplied in expanded form. This bounds work per call. The
+proposal displays the chooser and the exact answer JSON for every step. The engine
+validates the first choice immediately. It checks subsequent choices as they are
+taken after agreement, so a proposal cannot probe another seat's private menu.
+A different chooser, illegal action, non-priority choice or game end interrupts
+the shortcut and preserves the prefix, following the #78 interruption decision.
+
+A non-loss timeout during negotiation shortens at zero. After shortening, the
+proposed action is withheld from the next menu when the specified chooser and
+choice are present and another choice exists. The menu defaults to passing when
+available and otherwise its first legal alternative. When passing is the only
+legal response, keeping it available prevents a deadlock. A new proposal requires
+a fresh priority decision. The applied event counts executed priority decisions.
+External answers and proposals each advance the request counter once. The session
+replays those calls to reconstruct the negotiation and the agreed actions.

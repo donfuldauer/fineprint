@@ -15,7 +15,7 @@ use crate::api::{
     OmniscientGameState, PlayerAction, PriorityYieldConfig, RedactedGameStateView,
     RegistrationReport, StepResult, Viewer,
 };
-use crate::choice::PendingChoiceRequest;
+use crate::choice::{ChoiceResponse, PendingChoiceRequest};
 use crate::format::{DeckSubmission, DeckValidationResult, FormatConfig};
 
 /// The recording of one match.
@@ -37,7 +37,7 @@ struct Recording {
 ///
 /// - for `create_match` that succeeds: the configuration, the seed and the omniscient state
 ///   hash right after creation;
-/// - for `submit_action`, `concede` and `submit_timeout` that succeed: the matching
+/// - for `propose_shortcut`, `submit_action`, `concede` and `submit_timeout` that succeed: the matching
 ///   [`ReplayAction`] and the state hash after it (a call that fails records nothing);
 /// - for `register_card_definitions` / `register_card_database`: the `definitionHash` of every
 ///   accepted definition.
@@ -236,6 +236,19 @@ impl<E: IRulesEngine> IRulesEngine for ReplayRecorder<E> {
             },
         );
         Ok(id)
+    }
+
+    fn propose_shortcut(
+        &mut self,
+        session: MatchSessionId,
+        player: PlayerId,
+        sequence: Vec<(PlayerId, ChoiceResponse)>,
+    ) -> Result<StepResult, ApiError> {
+        let result = self
+            .inner
+            .propose_shortcut(session, player, sequence.clone())?;
+        self.record(session, ReplayAction::ProposeShortcut { player, sequence });
+        Ok(result)
     }
 
     fn submit_action(

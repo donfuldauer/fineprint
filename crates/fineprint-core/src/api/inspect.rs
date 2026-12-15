@@ -332,7 +332,7 @@ impl RulesEngine {
                 }
             }
         }
-        if !result.invalid_choice {
+        if !result.invalid_choice && pending.choice_type != ChoiceType::ShortcutResponse {
             let chunk = s.chunk.as_ref().ok_or(ApiError::NoPendingChoice)?;
             let mut trial = ChoiceSession::replay(
                 chunk.base().clone(),
