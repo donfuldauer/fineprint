@@ -1007,3 +1007,10 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | 18-multiplayer | #132 | task-executor | Codex | 1 | testing | Web and .NET builds and strict C syntax passed. Added dynamic seat matrix and five-seat handoff | 9f1cda0 |
 | 19-variants | #134, #135, #136 | task-executor | Codex | 1 | testing | Team, planar and scheme wiring in integration. Twenty generated planar and scheme smoke checks passed | dfe64a0, e574907 |
 | 18-multiplayer | #124–129, #132, #134 | Orchestrator | Codex | 1 | testing | Workspace and test targets compiled. Later changes and runtime verification pending | ffbbb87 |
+| 18-multiplayer | #125, #130 | fixture-author | Codex | 1 | pass | Seven public departure regression checks passed including controller and defender exit | 19f1fa5 |
+| 19-variants | #133–141 | Orchestrator | Codex | 1 | testing | 47 multiplayer and variant scenarios passed after initiative, command-zone and subgame fixes. Repository guards passed on 1,563 files | fa61218 |
+| 18-multiplayer | #128 | fixture-author | Codex | 1 | pass | Both Oathbreaker return-choice regressions passed | a1513b8 |
+| 17-hardening | #123, #219 | Orchestrator | Codex | 1 | testing | Global trace found issue and test references for 92 of 92 active requirements. Execution and gate review separate | 7880aed |
+| 10-keywords | #322, #329 | work-verifier | Codex | 1 | fail | Missing metadata in CR-073, returned for corrections | c556594 |
+| 10-keywords | #322, #329 | work-verifier | Codex | 2 | pass | Checked all twenty contract requests in #363 and confirmed docs-only scope | 6791838 |
+| 12-api | #327, #334 | task-executor | Codex | 1 | testing | Activation zones, timing, resource checks and variant action dispatch integrated with regression cases | 566cd91 |
