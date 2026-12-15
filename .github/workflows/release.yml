@@ -1,0 +1,322 @@
+# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+# If a copy of the MPL was not distributed with this file, You can obtain one at
+# https://mozilla.org/MPL/2.0/.
+
+name: Stage a release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable version without the leading v
+        required: true
+        type: string
+
+# REQ-NFR-002, REQ-NFR-012. Staging only. Public distribution belongs to a person (P8).
+permissions:
+  contents: read
+env:
+  VERSION: ${{ inputs.version }}
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Version a disposable checkout and write the changelog
+        shell: python
+        run: |
+          import json, os, re, shutil, subprocess
+          from pathlib import Path
+          version = os.environ["VERSION"]
+          pattern = r"(?:0|[1-9][0-9]*)"
+          if not re.fullmatch(rf"{pattern}\.{pattern}\.{pattern}", version):
+              raise SystemExit("Expected X.Y.Z")
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True).strip()
+          tags = [tag for tag in git("tag", "--merged", "HEAD").splitlines()
+                  if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag)]
+          key = lambda tag: tuple(map(int, tag.lstrip("v").split(".")))
+          previous = max(tags, key=key, default="v0.0.0")
+          if key(version) <= key(previous) or git("tag", "-l", "v" + version):
+              raise SystemExit("Expected a new version above " + previous)
+          history = git("log", "--format=- %s (%h)", previous + "..HEAD" if tags else "HEAD")
+          Path("stage").mkdir()
+          Path("stage/CHANGELOG.md").write_text(f"# {version} ({git('rev-parse', 'HEAD')})\n\n{history}\n")
+          notice = ("Magic: The Gathering is a trademark of Wizards of the Coast LLC, used only "
+                    "to describe compatibility. Fine Print is not affiliated with, approved or "
+                    "endorsed by Wizards of the Coast. Clients using card data must supply any "
+                    "required Fan Content Policy disclaimer.")
+          def edit(path, regex, replacement):
+              path = Path(path)
+              content, count = re.subn(regex, replacement, path.read_text(), flags=re.M)
+              if not count:
+                  raise SystemExit(f"Missing metadata in {path}")
+              path.write_text(content)
+          edit("Cargo.toml", '^version = ".*"$', f'version = "{version}"')
+          # The source lock uses yanked serde 1.0.229. Only the candidate uses 1.0.228.
+          edit("Cargo.toml", r'^(serde = \{ version = )"=1.0.229"', lambda m: m[1] + '"1.0.228"')
+          edit("Cargo.toml", r'^(fineprint-\S+ = \{ path = "[^"]+") \}$',
+               lambda m: m[1] + f', version = "={version}" }}')
+          for manifest in [*Path("crates").glob("*/Cargo.toml"), Path("clients/cli/Cargo.toml")]:
+              edit(manifest, '^description = "(.*)"$', lambda m: f'description = "{m[1]} {notice}"')
+              edit(manifest, r'^publish\.workspace = true$', 'publish = ["crates-io"]')
+              shutil.copy("LICENSE", manifest.parent)
+          npm = Path("bindings/wasm-js")
+          package = json.loads((npm / "package.json").read_text())
+          package["description"] += ". " + notice
+          (npm / "package.json").write_text(json.dumps(package, indent=2) + "\n")
+          shutil.copy("LICENSE", npm)
+          project = "bindings/dotnet/FinePrint.Core/FinePrint.Core.csproj"
+          edit(project, "<Version>.*</Version>", f"<Version>{version}</Version>")
+          edit(project, "</Description>", " " + notice + "</Description>")
+          edit("clients/dotnet-demo/FinePrint.Demo.csproj", r'Include="FinePrint.Core" Version="[^"]+"',
+               f'Include="FinePrint.Core" Version="{version}"')
+          for path in [npm / "README.md", Path("bindings/dotnet/README.md")]:
+              with path.open("a") as file:
+                  file.write("\n\n" + notice + "\n")
+      - name: Stage Rust crates with exact matching peer versions
+        run: |
+          cargo update --workspace
+          cargo update -p serde --precise 1.0.228
+          cargo package --locked --allow-dirty --no-verify --workspace --exclude xtask --exclude fineprint-spike-libs
+          cp target/package/*.crate stage/
+          cp Cargo.lock LICENSE docs/RELEASING.md stage/
+          git diff -- Cargo.toml Cargo.lock crates/*/Cargo.toml clients/cli/Cargo.toml > stage/versions.patch
+          tar czf stage/managed.tar.gz bindings/dotnet clients/dotnet-demo
+      - name: Build and pack the browser and Node binding
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --locked --version 0.2.130
+          cd bindings/wasm-js
+          npm version "$VERSION" --no-git-tag-version --ignore-scripts
+          npm ci --ignore-scripts
+          npm run build
+          npm pack --pack-destination ../../stage
+      - name: Bundle the browser client with synthetic decks
+        run: |
+          cargo run --locked --release -p xtask -- demo-db
+          npm ci --prefix clients/web --ignore-scripts
+          npm run demo --prefix clients/web
+          npm run build --prefix clients/web
+          tar czf stage/web.tar.gz -C clients/web/dist .
+          cp target/demo/{decks.json,demo.fpdb} stage/
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: packages
+          path: stage/
+          if-no-files-found: error
+
+  native:
+    needs: stage
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: &platforms
+        include:
+          - { os: ubuntu-latest, rid: linux-x64, lib: libfineprint_ffi.so }
+          - { os: windows-latest, rid: win-x64, lib: fineprint_ffi.dll }
+          - { os: macos-latest, rid: osx-arm64, lib: libfineprint_ffi.dylib }
+    steps:
+      - uses: actions/checkout@v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: packages
+          path: stage
+      - name: Verify package metadata and assemble clean Rust workspace
+        shell: python
+        run: |
+          import os, tarfile, tomllib
+          from pathlib import Path
+          version = os.environ["VERSION"]
+          dest = Path("stage/install")
+          dest.mkdir()
+          crates = sorted(Path("stage").glob("*.crate"))
+          expected = {p.parent.name for p in Path("crates").glob("*/Cargo.toml")} | {"fineprint-cli"}
+          manifest = '[workspace]\nresolver = "3"\nmembers = ["fineprint-*"]\n\n[patch.crates-io]\n'
+          for archive in crates:
+              with tarfile.open(archive) as package:
+                  package.extractall(dest, filter="data")
+              path = dest / archive.stem
+              data = tomllib.loads((path / "Cargo.toml").read_text())["package"]
+              assert data["license"] == "MPL-2.0" and data["version"] == version
+              assert "Fan Content Policy" in data["description"]
+              assert (path / "LICENSE").read_bytes() == Path("stage/LICENSE").read_bytes()
+              expected.remove(data["name"])
+              manifest += f'{data["name"]} = {{ path = "{archive.stem}" }}\n'
+          assert not expected, expected
+          (dest / "Cargo.toml").write_text(manifest)
+      - name: Build all unpacked crates, install CLI, link C and exercise both
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist runtime/${{ matrix.rid }}
+          cd stage/install
+          cargo generate-lockfile
+          cp ../Cargo.lock .
+          cargo update --workspace
+          cargo build --release --workspace --locked
+          cargo install --locked --offline --path "fineprint-cli-$VERSION" --root ../../dist --target-dir target
+          cd ../..
+          lib=${{ matrix.lib }}
+          cp "stage/install/target/release/$lib" runtime/${{ matrix.rid }}/
+          cp "stage/install/target/release/$lib" include/fineprint.h LICENSE docs/RELEASING.md dist/bin/
+          cp stage/install/Cargo.lock stage/decks.json stage/demo.fpdb dist/
+          cp stage/install/target/release/fineprint-ingest${{ runner.os == 'Windows' && '.exe' || '' }} dist/bin/
+          cmake -S clients/c-demo -B c-build -DCMAKE_BUILD_TYPE=Release \
+            -DFP_LIB_DIR="$PWD/stage/install/target/release" -DCMAKE_SKIP_RPATH=ON
+          cmake --build c-build --config Release
+          case "$RUNNER_OS" in
+            Windows)
+              cp c-build/Release/fp-demo.exe stage/install/target/release/fineprint_ffi.dll.lib dist/bin/ ;;
+            macOS)
+              cp c-build/fp-demo dist/bin/
+              dep=$(otool -L dist/bin/fp-demo | awk '/libfineprint_ffi.dylib/ {print $1}')
+              install_name_tool -change "$dep" "@executable_path/$lib" dist/bin/fp-demo
+              codesign -fs - dist/bin/fp-demo ;;
+            Linux)
+              cp c-build/fp-demo dist/bin/
+              export LD_LIBRARY_PATH="$PWD/dist/bin" ;;
+          esac
+          dist/bin/fineprint-cli --list > rust-formats
+          dist/bin/fp-demo --list > c-formats
+          test -s rust-formats && test -s c-formats
+          tar czf "fineprint-$VERSION-${{ matrix.rid }}.tar.gz" -C dist .
+      - name: Install the npm tarball in a fresh project
+        shell: bash
+        run: |
+          mkdir fresh
+          cd fresh
+          npm init -y
+          npm install --ignore-scripts "../stage/fineprint-wasm-$VERSION.tgz"
+          node --input-type=module <<'JS'
+          import init, { RulesEngine } from "@fineprint/wasm";
+          import { readFileSync } from "node:fs";
+          import assert from "node:assert/strict";
+          const pkg = JSON.parse(readFileSync("node_modules/@fineprint/wasm/package.json"));
+          assert.equal(pkg.version, process.env.VERSION);
+          assert.equal(pkg.license, "MPL-2.0");
+          assert.match(pkg.description, /Fan Content Policy/);
+          readFileSync("node_modules/@fineprint/wasm/dist/index.d.ts");
+          await init();
+          const engine = new RulesEngine();
+          assert.ok(engine.getFormats().length);
+          engine.free();
+          JS
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: runtime-${{ matrix.rid }}
+          path: runtime/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: clients-${{ matrix.rid }}
+          path: fineprint-*.tar.gz
+          if-no-files-found: error
+
+  pack:
+    needs: native
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-dotnet@v4.3.1
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: packages
+          path: stage
+      - run: tar xzf stage/managed.tar.gz
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          pattern: runtime-*
+          path: bindings/dotnet/native
+          merge-multiple: true
+      - run: dotnet pack bindings/dotnet/FinePrint.Core -c Release -o packages
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: nuget
+          path: packages/*.nupkg
+          if-no-files-found: error
+
+  managed:
+    needs: pack
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: *platforms
+    steps:
+      - uses: actions/setup-dotnet@v4.3.1
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: packages
+          path: stage
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: nuget
+          path: packages
+      - name: Install NuGet package from local source and load the native library
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar xzf stage/managed.tar.gz
+          dotnet new console -o probe --no-restore
+          cd probe
+          dotnet add package FinePrint.Core --version "$VERSION" --source ../packages
+          printf '%s\n' 'using FinePrint;' 'using IRulesEngine engine = new RulesEngine();' 'Console.WriteLine(engine.GetEngineInfo().RulesBaseline);' > Program.cs
+          dotnet run --no-restore
+          cd ..
+          dotnet publish clients/dotnet-demo -c Release --source packages --self-contained false -o dist
+          cp stage/LICENSE stage/RELEASING.md dist/
+          tar czf "dotnet-demo-$VERSION-${{ matrix.rid }}.tar.gz" -C dist .
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: dotnet-demo-${{ matrix.rid }}
+          path: dotnet-demo-*.tar.gz
+          if-no-files-found: error
+
+  assemble:
+    needs: managed
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          pattern: "{packages,nuget,clients-*,dotnet-demo-*}"
+          path: bundle
+          merge-multiple: true
+      - name: Check metadata and seal the candidate
+        run: |
+          cd bundle
+          rm managed.tar.gz
+          python - <<'PY'
+          import os, zipfile, xml.etree.ElementTree as ET
+          from pathlib import Path
+          with zipfile.ZipFile("FinePrint.Core." + os.environ["VERSION"] + ".nupkg") as pkg:
+              meta = ET.fromstring(pkg.read("FinePrint.Core.nuspec"))
+              assert meta.findtext(".//{*}license") == "MPL-2.0"
+              assert "Fan Content Policy" in meta.findtext(".//{*}description")
+          for rid in ("linux-x64", "win-x64", "osx-arm64"):
+              assert len(list(Path(".").glob("*-" + rid + ".tar.gz"))) == 2
+          PY
+          sha256sum * > ../SHA256SUMS
+          mv ../SHA256SUMS .
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: candidate-${{ inputs.version }}
+          path: bundle/
+          if-no-files-found: error
