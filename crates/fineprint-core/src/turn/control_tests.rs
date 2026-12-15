@@ -2734,7 +2734,7 @@ fn req_turn_003_req_dsl_009_choose_skip_then_consume_only_that_skip() {
             .install_skip(
                 &ReplacementOp::Skip,
                 active,
-                SkipWindow::Step(Step::Upkeep),
+                crate::turn::control::SkipWindow::Step(Step::Upkeep),
                 Some(FollowUpId(n)),
             )
             .unwrap();

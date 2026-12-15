@@ -28,6 +28,8 @@ use fineprint_dsl::expr::ObjectSelectorAST;
 use fineprint_dsl::vocab::RulesVocabulary;
 
 mod combat;
+#[path = "../turn/control_host.rs"]
+mod control_host;
 mod environment;
 mod instructions;
 mod payments;
@@ -691,6 +693,7 @@ impl TurnHost for World {
         if self.game_over.is_some() {
             return Ok(());
         }
+        self.play.control.begin_turn(active);
         self.fire_hooks(crate::effects::TurnEvent::TurnBegins {
             player: active,
             turn: self.game.turn().turn_number(),

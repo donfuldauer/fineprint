@@ -460,6 +460,7 @@ impl Session {
                     self.live = read_tap(&self.tap).ok_or_else(|| {
                         ApiError::Internal("the suspended state was not recorded".to_owned())
                     })?;
+                    self.control = self.live.play.control.clone();
                     markers.extend(self.live.play.domain.iter().skip(skip).cloned());
                     return Ok(markers);
                 }
@@ -515,6 +516,7 @@ impl Session {
             knowledge,
             &w.defs,
         )
+        .with_control(&w.play.control)
         .with_events(&w.events)
         .with_play_state(&w.play.pools, &w.play.lands, &w.play.rules)
         .with_back_faces(&w.play.back_faces)
@@ -534,6 +536,15 @@ impl Session {
             return None;
         }
         self.facade_request(RequestId::new(self.state_version()))
+    }
+
+    // CR 724.5. The facade exposes the answering seat. The procedure
+    // retains the original chooser for costs, permissions, and replay.
+    fn routed_pending(&self) -> Option<PendingChoiceRequest> {
+        self.pending().map(|mut req| {
+            req.chooser = self.control.controller_of(req.chooser);
+            req
+        })
     }
 
     fn check_player(&self, player: PlayerId) -> Result<(), ApiError> {
@@ -621,7 +632,7 @@ impl Session {
         StepResult {
             domain_events: Vec::new(),
             events,
-            pending: self.pending(),
+            pending: self.routed_pending(),
             game_over: self.live.game_over.clone(),
         }
     }
@@ -1347,7 +1358,7 @@ impl IRulesEngine for RulesEngine {
         &self,
         session: MatchSessionId,
     ) -> Result<Option<PendingChoiceRequest>, ApiError> {
-        Ok(self.session(session)?.pending())
+        Ok(self.session(session)?.routed_pending())
     }
 
     fn serialize_state(&self, session: MatchSessionId) -> Result<Vec<u8>, ApiError> {
