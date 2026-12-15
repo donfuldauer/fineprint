@@ -112,6 +112,7 @@ impl World {
         self.observe(&before, &events)
     }
 
+    // CR 702.26b, 702.26g. Defer detection until all statuses are updated.
     fn apply_phase_out(
         &mut self,
         id: ObjectId,
@@ -455,6 +456,7 @@ impl StateHost for World {
     }
     fn note_keyword_action(&mut self, action: KeywordAction) -> Result<(), ChoiceError> {
         let event = match action {
+            // CR 702.140d: observe the resulting creature after the merge.
             KeywordAction::Mutated { object } => TriggerEvent::new(vec![EventKind::Mutated])
                 .with_player(
                     self.live_controller(object)
@@ -718,6 +720,7 @@ mod transition_tests {
     }
 
     #[test]
+    // CR 702.26a, 603.10.
     fn req_event_002_phasing_observes_complete_boards() {
         let (mut w, observer) = world(1, 0);
         let other = w
@@ -740,6 +743,7 @@ mod transition_tests {
     }
 
     #[test]
+    // CR 702.140d.
     fn req_event_002_mutation_after_merge() {
         let (mut w, target) = world(1, 0);
         listen(&mut w, target, "MUTATED");
@@ -765,6 +769,7 @@ mod transition_tests {
     }
 
     #[test]
+    // CR 701.54a.
     fn req_event_002_ring_bearer_control_change() {
         let (mut w, id) = world(0, 0);
         w.set_ring_bearer(P1, Some(id));

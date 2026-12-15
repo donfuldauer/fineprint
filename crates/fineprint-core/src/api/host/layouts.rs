@@ -159,6 +159,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    // CR 709.3b, 709.4, 709.5, 113.6b.
     fn req_obj_002_room_zone_abilities() {
         let (mut w, id) = world(0, 0);
         let card = w.zones.object(id).unwrap().card;
