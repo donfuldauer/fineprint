@@ -683,6 +683,7 @@ impl EffectHost for World {
                 self.attach_entrant(attachment, target)?;
             }
         }
+        self.ninja_entry(&before)?;
         self.finish_token_copies()?;
         self.apply_damaged_counters(&before)?;
         self.observe_batches(&before)?;

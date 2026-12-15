@@ -789,6 +789,7 @@ impl World {
         let only_if_met = a
             .activate_only_if
             .iter()
+            .filter(|_| super::keywords_payments::threshold(a).is_none())
             .chain(a.base.condition.iter())
             .all(|pred| {
                 self.object(id)
@@ -1098,6 +1099,26 @@ impl PayState for World {
             .find(|e| e.id == id)
             .and_then(|e| e.source)
             .unwrap_or(id);
+        if let CostAST::TapObjects {
+            selector,
+            count: ValueExpressionAST::X,
+        } = item
+            && self.paid_power(id).is_some()
+        {
+            return self.pay_contributors(ctx, p, id, source, selector);
+        }
+        // CR 702.49b. The source was already revealed on announcement.
+        let ninja = self.play.sneak.contains_key(&id) && source != id;
+        if ninja
+            && matches!(
+                item,
+                CostAST::Reveal {
+                    selector: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef)
+                }
+            )
+        {
+            return Ok(Ok(ManaActivation::default()));
+        }
         let one = ValueExpressionAST::Literal(1);
         let (action, selector, count) = match item {
             CostAST::TapObjects { selector, count } => (CostAction::Tap, selector, count),
@@ -1156,7 +1177,9 @@ impl PayState for World {
         }
         let mut candidates = self.eligible(p, source, &action, Some(selector));
         let sneak = matches!(action, CostAction::ReturnToHand) && self.play.sneak.contains_key(&id);
-        if sneak {
+        if sneak && ninja {
+            candidates = self.unblocked_returns(p)
+        } else if sneak {
             candidates.retain(|&attacker| self.sneak_target(attacker).is_some());
         }
         if matches!(action, CostAction::Sacrifice)
@@ -1341,10 +1364,15 @@ impl PayState for World {
                 source: object,
             }
         });
-        if let Err(e) = self.detect_events(&[TriggerEvent::new(vec![kind])
+        let event = TriggerEvent::new(vec![kind])
             .with_object(Some(object), Some(object))
-            .with_player(p)])
-        {
+            .with_player(p);
+        let event = if kind == EventKind::Activated {
+            self.contributor_event(id, event)
+        } else {
+            event
+        };
+        if let Err(e) = self.detect_events(&[event]) {
             self.play.error = Some(e);
         }
     }

@@ -345,7 +345,7 @@ impl World {
         let mut scratch = self.clone();
         a.cost.iter().all(|c| {
             matches!(c, fineprint_dsl::ability::CostAST::PayMana { .. })
-                || pay_cost_node(&mut scratch, req.caster, req.object, c).is_ok()
+                || scratch.preview_activation_cost(req, c)
         })
     }
     pub(super) fn finish_entry(
@@ -567,6 +567,7 @@ impl World {
                 )
             }
         };
+        self.activation_payment(req, id)?;
         // CR 702.6e: the as-though exception is scoped to this equip activation.
         if let CastKind::Ability{ability_id}=&req.kind && self.face(source).is_some_and(|f|f.abilities.iter().any(|a|matches!(a,
             AbilityAST::Keyword(k) if k.keyword=="EQUIP" && ability_id==&format!("{}.k0",k.base.ability_id)
@@ -999,7 +1000,11 @@ impl ResolveState for World {
         if choices.resolution_ended() {
             return Ok(());
         }
-        if self.resolve_keyword_instruction(choices, e, index)? {
+        if self.resolve_contributors(e, choices)?
+            || self.resolve_ninjutsu(choices, e)?
+            || self.resolve_ripple(choices, e, index)?
+            || self.resolve_keyword_instruction(choices, e, index)?
+        {
             return Ok(());
         }
         if let EntryKind::Triggered(t) = &e.kind

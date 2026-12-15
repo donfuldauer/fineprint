@@ -49,6 +49,7 @@ mod flow;
 #[cfg(test)]
 mod flow_tests;
 mod instructions;
+mod keywords_payments;
 mod payments;
 mod play;
 pub(super) use play::Intervention;
@@ -1236,6 +1237,12 @@ impl TurnHost for World {
 
     /// Clears damage and expires effects that end in cleanup.
     fn end_of_turn_cleanup(&mut self) -> Result<(), Interrupt> {
+        // CR 702.171b. Saddled expires even if the permanent phased out.
+        for id in self.permanents.ids() {
+            self.permanents
+                .clear_designation(id, "saddled")
+                .map_err(|e| failure(format!("saddle cleanup: {e:?}")))?;
+        }
         self.events.markers_mut().clear_all_damage();
         self.fire_hooks(crate::effects::TurnEvent::CleanupStep)?;
         Ok(())

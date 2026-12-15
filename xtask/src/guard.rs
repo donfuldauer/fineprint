@@ -702,6 +702,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         | ("layers/post/rules.rs", "removes_graveyard_abilities") => kind == "ZoneRule",
         ("api/host/rules.rs", "station_count") => kind == "StationSubstitute",
         ("api/host/rules.rs", "granted_methods") => kind == "PaymentMethod",
+        ("api/host/keywords_payments.rs", "contributors") => kind == "PaymentMethod",
         ("layers/post/rules.rs", "query") | ("casting/announce.rs", "action_prohibitions") => {
             kind == "Prohibition"
         }

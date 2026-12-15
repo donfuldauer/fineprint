@@ -1148,21 +1148,33 @@ fn expand_transmute(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// ["HAND"]`, cost `[cost, REVEAL{selector: S}, RETURN_TO_HAND{selector: {"zones":
 /// ["BATTLEFIELD"],"count":{"LITERAL":1},"op":"AND","conditions":[IS_CREATURE, ATTACKING,
 /// CONTROLLED_BY CONTROLLER]}}]`. Effect: `[MOVE{objects: S, toZone: BATTLEFIELD, tapped:
-/// true}]` (entering attacking, "unblocked" and CR 702.49b, 702.49c are seam gap 5). Commander
-/// ninjutsu (CR 702.49d) is not modelled. Independent (CR 113.2c).
+/// true}]`. The host returns only unblocked attackers, remembers the defender and reveals the
+/// source. The optional commander flag adds the command zone (CR 702.49a–d).
 const NINJUTSU: KeywordMacro = KeywordMacro {
     id: "NINJUTSU",
     name: "Ninjutsu",
     cr_ref: "702.49",
-    cr_rules: &["702.49a"],
-    params: COST_ONLY,
+    cr_rules: &["702.49a", "702.49b", "702.49c", "702.49d"],
+    params: &[
+        COST_PARAM,
+        ParamSpec {
+            name: "commander",
+            kind: ParamKind::Flag,
+            required: false,
+        },
+    ],
     multiplicity: Multiplicity::Independent,
     expand: expand_ninjutsu,
 };
 
-/// CR 702.49a.
+/// CR 702.49a, 702.49d.
 fn expand_ninjutsu(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let cost = cost_param(a)?;
+    let zones: &[Zone] = if a.flag("commander")?.unwrap_or(false) {
+        &[Zone::Hand, Zone::Command]
+    } else {
+        &[Zone::Hand]
+    };
     let attacker = ObjectSelectorAST::Filter(SelectorFilter {
         zones: Some(vec![Zone::Battlefield]),
         count: Some(Box::new(literal(1))),
@@ -1184,7 +1196,7 @@ fn expand_ninjutsu(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         choice: None,
     };
     Ok(expansion(vec![activated(
-        base_in(a, 0, &[Zone::Hand]),
+        base_in(a, 0, zones),
         vec![
             cost,
             CostAST::Reveal {

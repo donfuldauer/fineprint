@@ -296,7 +296,12 @@ impl World {
         for ability in &face.abilities {
             match ability {
                 AbilityAST::Activated(a) => abilities.push(a.clone()),
-                AbilityAST::Keyword(k) if matches!(k.keyword.as_str(), "EQUIP" | "STATION") => {
+                AbilityAST::Keyword(k)
+                    if matches!(
+                        k.keyword.as_str(),
+                        "EQUIP" | "STATION" | "CREW" | "SADDLE" | "NINJUTSU"
+                    ) =>
+                {
                     if let Ok(exp) = crate::keywords::KeywordRegistry::with_all().expand(k) {
                         abilities.extend(exp.activated().into_iter().cloned());
                     }
