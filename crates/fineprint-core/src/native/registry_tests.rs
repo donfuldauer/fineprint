@@ -86,7 +86,13 @@ fn req_dsl_015_builtin_holds_exactly_the_frozen_natives() {
         r.keys().cloned().collect::<Vec<_>>(),
         vec![
             NativeKey::new(CONTROL_PLAYER_ID, 1),
-            NativeKey::new(RESTART_GAME_ID, 1)
+            NativeKey::new("native.turn.end_combat", 1),
+            NativeKey::new("native.turn.end_turn", 1),
+            NativeKey::new("native.turn.extra_phase", 1),
+            NativeKey::new("native.turn.extra_step", 1),
+            NativeKey::new("native.turn.extra_turn", 1),
+            NativeKey::new(RESTART_GAME_ID, 1),
+            NativeKey::new("native.turn.skip", 1),
         ]
     );
     for k in r.keys() {

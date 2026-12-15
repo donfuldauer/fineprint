@@ -45,6 +45,11 @@ pub trait NativeHost: EffectHost {
         None
     }
 
+    /// Resolution seam for CR 725.1 and CR 725.2.
+    fn end_turn_host(&mut self) -> Option<&mut dyn crate::turn::EndTurnHost> {
+        None
+    }
+
     /// The game-restart seam (REQ-TURN-003), if this host has it.
     fn restart_host(&mut self) -> Option<&mut dyn RestartHost> {
         None

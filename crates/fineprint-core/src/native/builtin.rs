@@ -10,7 +10,7 @@ use super::{NativeDeclaration, NativeKey, NativeSpec};
 
 /// Every built-in native, in registration order.
 pub(super) fn builtins() -> Vec<NativeSpec> {
-    vec![
+    let mut entries = vec![
         // CR 728.1, CR 728.1a, CR 728.4: restart the game. It changes no layer and no RuleSet
         // kind (docs/DECISIONS.md "#64 FP-062 — Empty declarations of the turn natives").
         NativeSpec::new(
@@ -24,5 +24,13 @@ pub(super) fn builtins() -> Vec<NativeSpec> {
             NativeDeclaration::default(),
             control_player_native,
         ),
-    ]
+    ];
+    entries.extend(super::turn::TURN_EFFECTS.map(|id| {
+        NativeSpec::new(
+            NativeKey::new(id, 1),
+            NativeDeclaration::default(),
+            super::turn::drive_native,
+        )
+    }));
+    entries
 }

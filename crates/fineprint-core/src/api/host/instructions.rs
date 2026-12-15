@@ -26,6 +26,11 @@ pub(super) struct Hooks {
 
 pub(super) fn supported(i: &Instruction) -> bool {
     use Instruction::*;
+    if let NativeEffect(ast) = i {
+        return crate::native::NativeRegistry::builtin()
+            .check_instruction(ast)
+            .is_ok();
+    }
     matches!(
         i,
         Draw { .. }
@@ -70,6 +75,15 @@ impl World {
         use Instruction::*;
         self.play.hooks.current = Some(ctx.clone());
         match i {
+            NativeEffect(ast) => {
+                crate::native::NativeRegistry::builtin().invoke(
+                    self,
+                    ast,
+                    ctx.controller,
+                    ctx.source,
+                    choices,
+                )?;
+            }
             Draw { .. }
             | Mill { .. }
             | Discard { .. }

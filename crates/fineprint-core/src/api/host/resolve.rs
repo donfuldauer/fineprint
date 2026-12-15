@@ -422,6 +422,9 @@ impl ResolveState for World {
         check: &TargetCheck,
         _: SourceView,
     ) -> Result<(), Interrupt> {
+        if choices.resolution_ended() {
+            return Ok(());
+        }
         let mut ctx = context(e.controller, e.source.unwrap_or(e.id));
         ctx.x = self
             .memory(e.id)

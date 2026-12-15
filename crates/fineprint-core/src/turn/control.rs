@@ -1622,7 +1622,11 @@ fn finish_plan<H: TurnHost + ?Sized>(
             }
         }
     }
-    state.record_turn_taken(player);
+    if scheduler.active.is_none() {
+        *state = TurnState::new();
+    } else {
+        state.record_turn_taken(player);
+    }
     Ok(TurnReport {
         active_player: player,
         segments,
@@ -1661,6 +1665,19 @@ impl ChoiceContext<'_> {
         let result = f(&mut plan, self);
         self.plan = Some(plan);
         result
+    }
+
+    pub(crate) fn restart_plan(&mut self, player: PlayerId) {
+        if let Some(plan) = self.plan.as_mut() {
+            *plan = TurnScheduler::new(player);
+            plan.interrupted = true;
+        }
+    }
+
+    pub(crate) fn resolution_ended(&self) -> bool {
+        self.plan
+            .as_ref()
+            .is_some_and(|p| p.interrupted && p.active.is_some())
     }
 
     pub(super) fn segment_ended(&self) -> bool {
