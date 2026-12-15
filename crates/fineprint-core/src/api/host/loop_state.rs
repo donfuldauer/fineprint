@@ -148,7 +148,7 @@ impl World {
                     }
                     EventField::Value(value) => {
                         bytes.push(2);
-                        format!("{value:?}").encode_canonical(bytes);
+                        crate::layers::put_typed(bytes, value);
                     }
                 }
             }
@@ -171,10 +171,27 @@ impl World {
                 crate::resolve::EntryKind::Activated => data.push(1),
                 crate::resolve::EntryKind::Spell(facts) => {
                     data.push(2);
-                    format!("{facts:?}").encode_canonical(&mut data);
+                    use crate::resolve::{ExileInstead, PermanentSpellKind};
+                    data.push(match facts.permanent {
+                        None => 0,
+                        Some(PermanentSpellKind::Plain) => 1,
+                        Some(PermanentSpellKind::Aura) => 2,
+                        Some(PermanentSpellKind::BestowedAura) => 3,
+                        Some(PermanentSpellKind::Mutating) => 4,
+                    });
+                    data.push(match facts.exile_instead {
+                        None => 0,
+                        Some(ExileInstead::Flashback) => 1,
+                        Some(ExileInstead::Harmonize) => 2,
+                    });
+                    facts.is_copy.encode_canonical(&mut data);
+                    facts.adventure.encode_canonical(&mut data);
+                    facts.omen.encode_canonical(&mut data);
+                    facts.paradigm.encode_canonical(&mut data);
+                    facts.buyback_paid.encode_canonical(&mut data);
                 }
             }
-            format!("{:?}", entry.instructions).encode_canonical(&mut data);
+            crate::layers::put_typed(&mut data, &entry.instructions);
             (entry.targets.len() as u64).encode_canonical(&mut data);
             for t in &entry.targets {
                 t.slot.encode_canonical(&mut data);
