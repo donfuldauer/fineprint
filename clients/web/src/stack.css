@@ -49,14 +49,17 @@
   color: #beccc4;
 }
 .stack-targets span {
-  color: #ffe3aa;
-  border-radius: 6px;
-  padding: 0.25rem 0.5rem;
-  background: #0c1917;
-  border: 1px solid #efca8533;
+  color: #fff0c9;
+  border-radius: 8px;
+  padding: 0.4rem 0.68rem;
+  background: #372e1f;
+  border: 1px solid #daac62;
+  font-size: 0.88rem;
+  font-weight: 750;
 }
 .stack-targets span::before {
-  content: "→ ";
+  content: "◎ ";
+  color: #efbd68;
 }
 .stack-targets span.related {
   color: #1b201d;
@@ -97,5 +100,36 @@
   }
   .stack-targets {
     flex: 1 1 100%;
+  }
+}
+.stack-targets span.related::before {
+  color: inherit;
+}
+.stack-entry .ability-icon {
+  display: grid;
+  place-items: center;
+  color: #ffd388;
+  background: radial-gradient(circle, #725132, #162621);
+  font-size: 1.5rem;
+}
+button.stack-jump {
+  display: none;
+}
+@media (max-width: 670px) {
+  button.stack-jump {
+    display: grid;
+    text-align: left;
+    gap: 0.22rem;
+    padding: 0.42rem 0.66rem;
+    font-size: 0.84rem;
+    color: #fff1ce;
+    background: #372e1f;
+    border: 1px solid #daac62;
+    overflow-wrap: anywhere;
+    max-height: 24dvh;
+    overflow-y: auto;
+  }
+  .stack-jump small {
+    color: #ffcd76;
   }
 }
