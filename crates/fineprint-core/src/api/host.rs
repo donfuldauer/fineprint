@@ -1127,6 +1127,9 @@ impl TurnHost for World {
 /// # Errors
 /// `Interrupt::Pending` when a player must decide, or any error of the game start or the turn.
 pub(super) fn advance(w: &mut World, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+    if let Some(request) = w.play.intervention.take() {
+        w.intervene(&request, choices)?;
+    }
     if w.game_over.is_some() {
         return Ok(());
     }

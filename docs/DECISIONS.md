@@ -16869,9 +16869,15 @@ A search begins at a sampled world. The game-start cursor records outstanding pl
 and mulligan counts. The turn scheduler and heartbeat retain the current segment and
 pass sequence. Resumption generates fresh choices from the sampled world. Decision
 boundaries include opening hands, priority, attack and block declarations, and cleanup
-discard. A suspension inside an unresolved nested instruction without a continuation
-fails closed. No source answers, seed, decks, sandbox history, rewind references or
-pending menus enter the search. The player projection is unchanged apart from transport
+discard. A nested choice resumes from the start of its unfinished action. The
+facade replaces the definitions, catalog, random state, knowledge and surviving
+library slots at that boundary with the sampled values, dropping resampled LKI.
+It regenerates the priority menu, revalidates the declaration and visible choices,
+and uses the sampled defaults for private selections of other seats. Only this
+validated action prefix belongs to the continuation. A sample that cannot reach
+the same decision type and chooser fails closed. No earlier action history, seed,
+decks, sandbox history, rewind references or source menus enter the search.
+The player projection is unchanged apart from transport
 metadata (`matchId` identifies the new session and `stateHash` covers the new PRNG).
 The state version continues at the source version.
 
@@ -16917,7 +16923,9 @@ executor, so a forbidden attempt changes no match state.
 A choice resumes by re-executing its current procedure from the chunk base.
 An edit therefore installs a checkpoint at the local request number, before
 the host derives the menu. Replaying the earlier responses verifies that the
-same decision can be reached. A missing hook rejects the edit atomically.
+same decision can be reached. For a nested procedure without a checkpoint hook,
+the host can apply the edit immediately before the current action and replay its
+prefix. It rejects the edit if the resulting state hash or decision type differs.
 The pending request gets a new match-wide id after an edit or rewind, so an
 answer to a superseded menu is stale. A rewind restores the saved chunk base
 and its local response prefix while the monotone audit history and sandbox
@@ -16928,8 +16936,11 @@ The replay journal records a Sandbox action with strict request JSON. Saves
 interleave the same requests with responses by answer count and reconstruct
 checkpoints by replay. Neither representation serializes a World or a closure.
 An allowed but rejected command still latches the flag, persisted separately.
-A sandbox settle uses the protocol defaults for nested replacement and trigger
-decisions, keeping the call synchronous and deterministic. Characteristic
+At a turn boundary with a direct resume adapter, a move or requested settle
+runs as a resumable procedure before the pending turn action. The affected
+seat can answer replacement and trigger decisions through the same choice
+protocol and save while deciding. Edits inside another unresolved procedure
+and rewinds retain the synchronous default-answer path. Characteristic
 injections resolve their affected set when installed. Rule and player effects
 use the post-layer registry. Unsupported replacement operations are rejected
 before commit. Sandbox components retain physical card ids in top-to-bottom

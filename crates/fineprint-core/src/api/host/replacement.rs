@@ -174,7 +174,17 @@ impl World {
         self.rules_for_entrant(event, None)
     }
     fn rules_for_entrant(&self, event: EventKind, entrant: Option<ObjectId>) -> Vec<Rule> {
-        let mut rules = vec![];
+        let mut rules: Vec<_> = self
+            .play
+            .injected_replacements
+            .iter()
+            .filter(|(_, _, a)| a.matcher.event == event)
+            .map(|(source, controller, ability)| Rule {
+                source: *source,
+                controller: *controller,
+                ability: ability.clone(),
+            })
+            .collect();
         let mut sources = self.zones.contents(ZoneId::Battlefield);
         sources.extend(self.zones.contents(ZoneId::Stack));
         for player in self.zones.players() {
@@ -262,14 +272,14 @@ impl World {
     // CR 614.5, CR 614.6, CR 903.9b. Only the destination reset by a
     // competing replacement may be offered again after a decline.
     fn redirect(
-        &self,
+        &mut self,
         choices: &mut ChoiceContext<'_>,
         id: ObjectId,
         mut request: MoveRequest,
         cause: ZoneChangeCause,
-    ) -> Result<MoveRequest, Interrupt> {
+    ) -> Result<Option<MoveRequest>, Interrupt> {
         let Some(object) = self.zones.object(id) else {
-            return Ok(request);
+            return Ok(Some(request));
         };
         let rules = self.rules_for(EventKind::ZoneChange);
         let mut used = BTreeSet::new();
@@ -296,7 +306,16 @@ impl World {
                     {
                         return false;
                     }
-                    if !matches!(r.field("to"), Some(Field::Zone(_))) {
+                    if !matches!(r.field("to"), Some(Field::Zone(_)))
+                        && !(matches!(
+                            r.ability.replace_with.as_slice(),
+                            [ReplacementOp::Skip | ReplacementOp::Instead { .. }]
+                        ) && self
+                            .play
+                            .injected_replacements
+                            .iter()
+                            .any(|(s, _, a)| *s == r.source && a == &r.ability))
+                    {
                         return false;
                     }
                     match r.filter("to") {
@@ -322,6 +341,29 @@ impl World {
                 continue;
             }
             used.insert(key);
+            if accepted {
+                match r.ability.replace_with.as_slice() {
+                    [ReplacementOp::Skip] => return Ok(None),
+                    [ReplacementOp::Instead { instructions }] => {
+                        let ctx = environment::context(r.controller, r.source);
+                        // CR 614.5. Children of this replacement cannot choose it again.
+                        let index = self
+                            .play
+                            .injected_replacements
+                            .iter()
+                            .position(|(s, _, a)| *s == r.source && a == &r.ability)
+                            .ok_or_else(|| failure("unbound replacement".into()))?;
+                        let active = self.play.injected_replacements.remove(index);
+                        let outcome = instructions
+                            .iter()
+                            .try_for_each(|i| self.instruction(choices, &ctx, i));
+                        self.play.injected_replacements.insert(index, active);
+                        outcome?;
+                        return Ok(None);
+                    }
+                    _ => {}
+                }
+            }
             if accepted && let Some(Field::Zone(to)) = r.field("to") {
                 let to = crate::effects::zone_kind(*to)
                     .ok_or_else(|| failure("unsupported destination".into()))?;
@@ -331,7 +373,7 @@ impl World {
                 request = MoveRequest::new(to);
             }
         }
-        Ok(request)
+        Ok(Some(request))
     }
 
     // CR 121.6. A replacement completes before the next draw, without
@@ -446,7 +488,10 @@ impl World {
                         request,
                         cause,
                     } => {
-                        *request = self.redirect(c, *object, *request, *cause)?;
+                        let Some(updated) = self.redirect(c, *object, *request, *cause)? else {
+                            continue;
+                        };
+                        *request = updated;
                     }
                     GameEvent::AddCounters {
                         target: CounterTarget::Object(id),

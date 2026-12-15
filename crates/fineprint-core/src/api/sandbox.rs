@@ -73,32 +73,85 @@ impl Session {
         let mut next = self.live.clone();
         next.catalog = Arc::clone(&self.origin.cards);
         let logged = self.live.events.log().len();
-        mode.execute(&mut next, request).map_err(rejected)?;
-        // Re-execution must reach exactly the same suspension before installing
-        // the checkpoint. Never accept a patch inside an unresolved instruction.
-        let (mut base, answers) = if rewind {
-            let saved = next.play.resume.as_ref().ok_or(ApiError::NoPendingChoice)?;
-            saved.as_ref().clone()
-        } else {
-            let chunk = self.chunk.as_ref().ok_or(ApiError::NoPendingChoice)?;
-            (chunk.base().clone(), chunk.answers().to_vec())
-        };
-        let index = u64::try_from(answers.len()).map_err(internal)?;
-        next.play.resume = None;
         let tap = Arc::new(Mutex::new(None));
-        let chunk = if next.game_over.is_some() {
-            None
-        } else {
-            base.play.checkpoints.insert(index, Arc::new(next.clone()));
-            let chunk = ChoiceSession::replay(base, procedure(Arc::clone(&tap)), &answers)
-                .map_err(rejected)?;
-            let reached = read_tap(&tap).ok_or(ApiError::NoPendingChoice)?;
-            if !reached.play.checkpoints.is_empty() {
-                return Err(rejected(
-                    "sandbox edits require a mulligan or priority decision",
-                ));
+        let current = self.chunk.as_ref();
+        let interactive = request.run_sba_and_triggers_after
+            || matches!(request.command, SandboxCommand::MoveObject { .. });
+        let mut fresh_tick = false;
+        let chunk = if !rewind
+            && interactive
+            && let Some(req) = current
+                .and_then(Chunk::pending)
+                .filter(|r| fork::boundary(r))
+        {
+            // Move and settlement may require an affected player's decision.
+            // Replay the intervention before resuming the suspended procedure.
+            next.play.resume = None;
+            next.play.suspended = Some(req.choice_type);
+            next.play.intervention = Some(Box::new(request.clone()));
+            let chunk =
+                ChoiceSession::start(next, procedure(Arc::clone(&tap))).map_err(rejected)?;
+            match chunk.status() {
+                Status::Pending(r) => {
+                    fresh_tick = r.choice_type != req.choice_type;
+                    next = read_tap(&tap).ok_or(ApiError::NoPendingChoice)?;
+                    Some(chunk)
+                }
+                Status::Done { state, .. } if state.game_over.is_some() => {
+                    next = state.clone();
+                    None
+                }
+                Status::Done { .. } => return Err(ApiError::NoPendingChoice),
             }
-            Some(chunk)
+        } else {
+            mode.execute(&mut next, request).map_err(rejected)?;
+            let (mut base, answers) = if rewind {
+                let saved = next.play.resume.as_ref().ok_or(ApiError::NoPendingChoice)?;
+                saved.as_ref().clone()
+            } else {
+                let chunk = current.ok_or(ApiError::NoPendingChoice)?;
+                (chunk.base().clone(), chunk.answers().to_vec())
+            };
+            let index = u64::try_from(answers.len()).map_err(internal)?;
+            next.play.resume = None;
+            if next.game_over.is_some() {
+                None
+            } else {
+                if !rewind || request.run_sba_and_triggers_after {
+                    base.play.checkpoints.insert(index, Arc::new(next.clone()));
+                }
+                let mut chunk = ChoiceSession::replay(base, procedure(Arc::clone(&tap)), &answers)
+                    .map_err(rejected)?;
+                if !read_tap(&tap)
+                    .ok_or(ApiError::NoPendingChoice)?
+                    .play
+                    .checkpoints
+                    .is_empty()
+                {
+                    // Nested actions run inside a transaction. Only commute an edit
+                    // across its prefix if doing so reproduces the edited world.
+                    use crate::txn::Transactional;
+                    let current = current.ok_or(ApiError::NoPendingChoice)?;
+                    let (mut anchor, start) = fork::before_action(current)?;
+                    anchor.catalog = Arc::clone(&self.origin.cards);
+                    mode.execute(&mut anchor, request).map_err(rejected)?;
+                    chunk = ChoiceSession::replay(
+                        anchor,
+                        procedure(Arc::clone(&tap)),
+                        &answers[start..],
+                    )
+                    .map_err(rejected)?;
+                    let reached = read_tap(&tap).ok_or(ApiError::NoPendingChoice)?;
+                    if reached.state_hash() != next.state_hash()
+                        || chunk.pending().map(|r| r.choice_type)
+                            != current.pending().map(|r| r.choice_type)
+                    {
+                        return Err(rejected("edit would change the unfinished action"));
+                    }
+                    next = reached;
+                }
+                Some(chunk)
+            }
         };
         if rewind && let Some(journal) = &mut self.journal {
             journal.native_archive.extend(
@@ -122,6 +175,10 @@ impl Session {
         self.tap = tap;
         self.sandbox = mode;
         self.live = next;
+        self.control = self.live.play.control.clone();
+        if fresh_tick {
+            self.record_tick();
+        }
         self.edits.push((self.answers.len(), json));
         self.delta = if rewind {
             Vec::new()
@@ -360,6 +417,80 @@ mod tests {
             assert_eq!(
                 e.session(id).expect("session").live.stack_is_empty(),
                 bypass
+            );
+        }
+    }
+
+    #[test]
+    fn req_api_003_optional_move_asks_affected_seat_and_restores() {
+        let (mut e, id) = started(TimeoutPolicy::AutoPass, 23);
+        play(&mut e, id, 2);
+        e.execute_sandbox_command(
+            id,
+            &request(SandboxCommand::SpawnCard {
+                card_def_id: GREEN.into(),
+                zone: ZoneId::Battlefield,
+                position: Position::Bottom,
+                owner: P2,
+                controller: P2,
+                face_down: false,
+            }),
+        )
+        .unwrap();
+        let object = e
+            .session(id)
+            .unwrap()
+            .live
+            .zones
+            .contents(ZoneId::Battlefield)[0];
+        e.execute_sandbox_command(id,&request(SandboxCommand::InjectReplacementEffect{
+            node:serde_json::json!({
+                "abilityId":"optional","kind":"REPLACEMENT","optional":true,
+                "match":{"event":"ZONE_CHANGE","affected":{"ref":"SELF"},"filters":{"to":"GRAVEYARD"}},
+                "replaceWith":[{"op":"SKIP"}]
+            }), controller:P1, source:Some(object)
+        })).unwrap();
+        e.execute_sandbox_command(
+            id,
+            &request(SandboxCommand::MoveObject {
+                object,
+                to: ZoneId::Graveyard(P2),
+                position: Position::Top,
+                bypass_replacements: false,
+                bypass_triggers: false,
+            }),
+        )
+        .unwrap();
+        let q = e.get_pending_choice(id).unwrap().unwrap();
+        assert_eq!(q.chooser, P2);
+        assert_eq!(q.choice_type, ChoiceType::ChooseOptionalTrigger);
+        let saved = e.serialize_state(id).unwrap();
+        let copy = e.deserialize_state(&saved).unwrap();
+        for (session, response, stays) in [
+            (id, ChoiceResponse::Yes, true),
+            (copy, ChoiceResponse::No, false),
+        ] {
+            e.submit_action(
+                session,
+                P2,
+                PlayerAction::Respond {
+                    request_id: q.request_id,
+                    response,
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                e.session(session)
+                    .unwrap()
+                    .live
+                    .zones
+                    .object(object)
+                    .is_some(),
+                stays
+            );
+            assert_eq!(
+                e.get_pending_choice(session).unwrap().unwrap().choice_type,
+                ChoiceType::PriorityAction
             );
         }
     }

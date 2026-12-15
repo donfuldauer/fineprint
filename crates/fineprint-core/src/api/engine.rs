@@ -432,8 +432,9 @@ impl Session {
     ) -> Result<Self, ApiError> {
         let players = world.game.turn_order().to_vec();
         let tap: Tap = Arc::new(Mutex::new(None));
-        let chunk =
-            ChoiceSession::start(world.clone(), procedure(Arc::clone(&tap))).map_err(internal)?;
+        let prefix = root.as_ref().map_or(&[][..], |r| r.prefix.as_slice());
+        let chunk = ChoiceSession::replay(world.clone(), procedure(Arc::clone(&tap)), prefix)
+            .map_err(internal)?;
         let mut session = Session {
             root,
             sandbox: crate::sandbox::SandboxMode::with_default_capacity(),

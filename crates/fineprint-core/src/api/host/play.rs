@@ -43,9 +43,16 @@ pub(crate) struct Play {
     pub(crate) opening: Option<crate::turn::start::StartCursor>,
     pub(crate) suspended: Option<crate::choice::ChoiceType>,
     pub(super) equip_walkers: BTreeSet<ObjectId>,
+    pub(super) injected_replacements: Vec<(
+        ObjectId,
+        PlayerId,
+        fineprint_dsl::ability::ReplacementAbilityAST,
+    )>,
     pub(super) injected_layers: crate::layers::PostLayerEffects,
     pub(super) injected: Vec<crate::triggers::TriggerRegistration>,
     pub(super) suppress_triggers: bool,
+    pub(crate) injections: Option<Digest>,
+    pub(crate) intervention: Option<Box<crate::sandbox::SandboxRequest>>,
     pub(crate) checkpoints: BTreeMap<u64, Arc<World>>,
     pub(crate) resume: Option<Arc<(World, Vec<ChoiceResponse>)>>,
     // Ephemeral markers within one resumable chunk. Never included in canonical state.

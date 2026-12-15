@@ -131,6 +131,11 @@ impl World {
         }
         if let Some(injection) = host.injected().first() {
             self.inject(injection)?;
+            // Distinguish engine-local roots with different ad hoc rule scripts.
+            let mut bytes = Vec::new();
+            self.play.injections.encode_canonical(&mut bytes);
+            serde_json::to_writer(&mut bytes, command).map_err(reject)?;
+            self.play.injections = Some(sha256(&bytes));
         }
         Ok(applied)
     }
@@ -145,6 +150,41 @@ impl SandboxHost for World {
         *self = Arc::unwrap_or_clone(snapshot);
     }
     fn apply(&mut self, command: &SandboxCommand) -> Result<SandboxApplied, SandboxError> {
+        self.apply_with_choices(command, &mut ChoiceContext::auto_default())
+            .map_err(reject)
+    }
+    fn run_sba_and_triggers(&mut self) -> Result<(), SandboxError> {
+        self.settle_edit(&mut ChoiceContext::auto_default())
+            .map_err(reject)
+    }
+}
+
+impl World {
+    pub(super) fn intervene(
+        &mut self,
+        request: &crate::sandbox::SandboxRequest,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        if !matches!(request.command, SandboxCommand::RewindToSnapshot { .. }) {
+            self.apply_with_choices(&request.command, choices)?;
+        }
+        if request.run_sba_and_triggers_after {
+            self.settle_edit(choices)?;
+        }
+        Ok(())
+    }
+
+    fn settle_edit(&mut self, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
+        crate::turn::settle_before_priority(self, choices)?;
+        self.check_game_over();
+        Ok(())
+    }
+
+    fn apply_with_choices(
+        &mut self,
+        command: &SandboxCommand,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<SandboxApplied, Interrupt> {
         let SandboxCommand::MoveObject {
             object,
             to,
@@ -153,11 +193,16 @@ impl SandboxHost for World {
             bypass_triggers,
         } = command
         else {
-            return self.edit_components(command);
+            return self
+                .edit_components(command)
+                .map_err(|e| failure(e.to_string()));
         };
-        let before = self.zones.object(*object).ok_or_else(|| reject(object))?;
+        let before = self
+            .zones
+            .object(*object)
+            .ok_or_else(|| failure("unknown object".into()))?;
         if to.owner().is_some_and(|p| p != before.owner) {
-            return Err(reject("wrong destination owner"));
+            return Err(failure("wrong destination owner".into()));
         }
         let controlled = |z| matches!(z, ZoneKind::Battlefield | ZoneKind::Stack);
         let event = GameEvent::ZoneChange {
@@ -175,29 +220,18 @@ impl SandboxHost for World {
         let result = if *bypass_replacements {
             self.execute_one(event)
         } else {
-            self.emit(
-                &mut ChoiceContext::auto_default(),
-                EventBatch::from_events(vec![event]),
-            )
-            .map(|_| ())
+            self.emit(choices, EventBatch::from_events(vec![event]))
+                .map(|_| ())
         };
         self.play.suppress_triggers = false;
-        result.map_err(reject)?;
+        result?;
         self.play.stack.retain(|e| {
             !matches!(e.kind, crate::resolve::EntryKind::Spell(_))
                 || self.zones.object(e.id).is_some()
         });
         Ok(SandboxApplied::default())
     }
-    fn run_sba_and_triggers(&mut self) -> Result<(), SandboxError> {
-        crate::turn::settle_before_priority(self, &mut ChoiceContext::auto_default())
-            .map_err(reject)?;
-        self.check_game_over();
-        Ok(())
-    }
-}
 
-impl World {
     fn inject(&mut self, node: &crate::sandbox::InjectedNode) -> Result<(), SandboxError> {
         use crate::sandbox::InjectedKind;
         use fineprint_dsl::ability::{Affected, StaticEffect};
@@ -327,6 +361,66 @@ impl World {
         };
         use serde::Deserialize;
         let a = ReplacementAbilityAST::deserialize(node).map_err(reject)?;
+        use fineprint_dsl::ability::{FilterValue, ShieldUses};
+        // Use the same continuous DSL rules as printed abilities for replacements
+        // that decide at event time, rather than freezing their object selector.
+        let live = match a.matcher.event {
+            EventKind::ZoneChange => {
+                matches!(a.replace_with.as_slice(), [ReplacementOp::Skip])
+                    || matches!(a.replace_with.as_slice(), [ReplacementOp::Instead{instructions}] if instructions.iter().all(super::instructions::supported))
+                    || matches!(a.replace_with.as_slice(), [ReplacementOp::ModifyEvent{set}] if set.len()==1 && matches!(set.get("to"),Some(FilterValue::Zone(_))))
+            }
+            EventKind::Drawn => {
+                matches!(a.replace_with.as_slice(),[ReplacementOp::ModifyEvent{set}] if matches!(set.get("dredge"),Some(FilterValue::Int(n)) if *n>0) || matches!(set.get("drawSelection"),Some(FilterValue::Name(n)) if n=="LAND_OR_NONLAND"))
+            }
+            EventKind::Enters => a.replace_with.iter().all(|op| match op {
+                ReplacementOp::Choose { choice, .. } => {
+                    choice.kind == fineprint_dsl::choice::ChoiceKind::CreatureType
+                }
+                ReplacementOp::ModifyEvent { set } => {
+                    set.contains_key("counterKind")
+                        || set.contains_key("copyFrom")
+                        || set.contains_key("controller")
+                }
+                _ => false,
+            }),
+            _ => false,
+        };
+        if live && a.shield.is_none() {
+            for (key, value) in a.matcher.filters.iter().flatten() {
+                let valid = match (a.matcher.event, key.as_str(), value) {
+                    (_, _, FilterValue::Any)
+                    | (EventKind::ZoneChange, "from" | "to", FilterValue::Zone(_)) => true,
+                    (EventKind::ZoneChange, "to", FilterValue::Name(n)) => n == "HAND_OR_LIBRARY",
+                    (EventKind::Drawn, "player", FilterValue::Name(n)) => n == "CONTROLLER",
+                    (EventKind::Enters, "controller", FilterValue::Name(n)) => {
+                        matches!(n.as_str(), "CONTROLLER" | "OPPONENT")
+                    }
+                    _ => false,
+                };
+                if !valid {
+                    return Err(reject("incompatible replacement filter"));
+                }
+            }
+            if a.matcher.event == EventKind::ZoneChange
+                && !matches!(a.matcher.affected, EventSubject::Object(_))
+            {
+                return Err(reject("zone changes require an object subject"));
+            }
+            let source = ctx.source.unwrap_or(ObjectId::new(0));
+            if self
+                .play
+                .injected_replacements
+                .iter()
+                .any(|(s, _, r)| *s == source && r.base.ability_id == a.base.ability_id)
+            {
+                return Err(reject("duplicate replacement id"));
+            }
+            self.play
+                .injected_replacements
+                .push((source, ctx.controller, a));
+            return Ok(());
+        }
         let mut m = EventMatcher::new(K::ZoneChange);
         match a.matcher.event {
             EventKind::ZoneChange => {}
@@ -340,6 +434,15 @@ impl World {
             EventKind::PutIntoGraveyard => m.to = Some(ZoneKind::Graveyard),
             EventKind::Exiled => m.to = Some(ZoneKind::Exile),
             EventKind::ReturnedToHand => m.to = Some(ZoneKind::Hand),
+            EventKind::Discarded => m.cause = Some(ZoneChangeCause::Discard),
+            EventKind::Milled => m.cause = Some(ZoneChangeCause::Mill),
+            EventKind::Sacrificed => m.cause = Some(ZoneChangeCause::Sacrifice),
+            EventKind::Destroyed => m.cause = Some(ZoneChangeCause::Destroy),
+            EventKind::Countered => m.cause = Some(ZoneChangeCause::CounterSpell),
+            EventKind::TokenCreated => m.kind = Some(K::CreateToken),
+            EventKind::Attached => m.kind = Some(K::Attach),
+            EventKind::Unattached => m.kind = Some(K::Unattach),
+            EventKind::TurnedFaceUp => m.kind = Some(K::TurnFaceUp),
             EventKind::Drawn => m.kind = Some(K::Draw),
             EventKind::DamageDealt => m.kind = Some(K::Damage),
             EventKind::Tapped => m.kind = Some(K::Tap),
@@ -348,7 +451,6 @@ impl World {
             EventKind::CountersRemoved => m.kind = Some(K::RemoveCounters),
             _ => return Err(reject("unavailable replacement event")),
         }
-        use fineprint_dsl::ability::{FilterValue, ShieldUses};
         for (key, value) in a.matcher.filters.iter().flatten() {
             match (key.as_str(), value) {
                 (_, FilterValue::Any) => {}
@@ -359,33 +461,71 @@ impl World {
                     m.to = Some(crate::effects::zone_kind(*z).ok_or_else(|| reject(z))?)
                 }
                 ("combat", FilterValue::Bool(b)) => m.combat = Some(*b),
+                ("amountBelow", FilterValue::Int(n)) => m.amount_below = Some(*n),
                 ("kind", FilterValue::Name(k)) => m.counter_kind = Some(k.clone()),
                 _ => return Err(reject("unavailable replacement filter")),
             }
         }
-        let shield = match a.shield.map(|v| v.uses) {
+        let mut consume = Vec::new();
+        let mut shield = match a.shield.as_ref().map(|v| v.uses) {
             None => None,
             Some(ShieldUses::Count(n)) => Some(crate::replacement::Shield::Uses(n)),
             Some(ShieldUses::CounterBacked) => {
-                return Err(reject("counter-backed replacement requires a counter"));
+                let source = ctx.source.ok_or_else(|| reject("missing counter source"))?;
+                let kind = a
+                    .shield
+                    .and_then(|s| s.counter_kind)
+                    .ok_or_else(|| reject("missing shield counter"))?;
+                m.requires_counter = Some((source, kind.clone()));
+                consume.push(GameEvent::RemoveCounters {
+                    target: crate::events::CounterTarget::Object(source),
+                    kind,
+                    amount: 1,
+                });
+                None
             }
         };
         if a.optional == Some(true) {
             return Err(reject("optional replacement requires a choice"));
         }
         let action = match a.replace_with.as_slice() {
+            [ReplacementOp::Skip] if !consume.is_empty() => Action::Instead(consume),
             [ReplacementOp::Skip] => Action::Skip,
             [ReplacementOp::ModifyEvent { set }] if set.len() == 1 => {
-                use crate::replacement::Modification;
+                use crate::replacement::{AmountOp, Modification};
                 Action::Modify(match set.first_key_value().map(|(k, v)| (k.as_str(), v)) {
                     Some(("to", FilterValue::Zone(z))) => Modification::SetDestination(
                         crate::effects::zone_kind(*z).ok_or_else(|| reject(z))?,
                     ),
+                    Some(("multiply", FilterValue::Int(n))) if *n >= 0 => {
+                        Modification::Amount(AmountOp::Mul(*n))
+                    }
+                    Some(("amount", FilterValue::Int(n))) if *n >= 0 => {
+                        Modification::Amount(AmountOp::Set(*n))
+                    }
+                    Some(("controller", FilterValue::Name(n))) if n == "CONTROLLER" => {
+                        Modification::SetController(ctx.controller)
+                    }
+                    Some(("copyFrom", FilterValue::Name(n))) if n == "SOURCE" => {
+                        Modification::EntersAsCopyOf(
+                            ctx.source.ok_or_else(|| reject("missing copy source"))?,
+                        )
+                    }
                     Some(("faceDown", FilterValue::Bool(b))) => Modification::SetFaceDown(*b),
                     _ => return Err(reject("unavailable replacement modification")),
                 })
             }
-            [ReplacementOp::Prevent { amount: None }] => Action::Prevent { then: Vec::new() },
+            [ReplacementOp::Prevent { amount }] => {
+                if let Some(expr) = amount {
+                    if shield.is_some() || !consume.is_empty() {
+                        return Err(reject("multiple shield limits"));
+                    }
+                    shield = Some(crate::replacement::Shield::Pool(
+                        crate::interp::eval_value(self, ctx, expr).map_err(reject)?,
+                    ));
+                }
+                Action::Prevent { then: consume }
+            }
             _ => return Err(reject("unavailable replacement operation")),
         };
         let mut matches = Vec::new();
@@ -426,6 +566,7 @@ impl World {
                 matcher,
                 action.clone(),
             );
+            effect.description.clone_from(&a.base.ability_id);
             effect.shield = shield;
             effect.source = ctx.source;
             effect.tier = tier_from_ability(a.is_self_replacement, a.tier_hint);
