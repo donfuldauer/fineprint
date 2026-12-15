@@ -83,14 +83,50 @@ impl CopyState for World {
     }
     fn retarget(&mut self, id: ObjectId, targets: &[Vec<ChoiceTarget>]) {
         if let Some(p) = self.play.proposals.get_mut(&id) {
-            p.targets = targets.to_vec();
             if let Some(d) = &mut p.division {
-                for ((recipient, _), t) in d.iter_mut().zip(targets.iter().flatten()) {
-                    *recipient = *t;
+                // CR 115.7f. Shares belong to positions in the divided slot.
+                let divided = self
+                    .play
+                    .stack
+                    .iter()
+                    .find(|e| e.id == id)
+                    .and_then(|e| {
+                        e.instructions.iter().find_map(|i| {
+                            let Instruction::DealDamage {
+                                divided: Some(true),
+                                recipients:
+                                    fineprint_dsl::ability::EventSubject::Object(
+                                        ObjectSelectorAST::Ref(
+                                            fineprint_dsl::expr::ReferenceAST::Target { slot },
+                                        ),
+                                    ),
+                                ..
+                            } = i
+                            else {
+                                return None;
+                            };
+                            self.play
+                                .slots
+                                .get(&id)?
+                                .iter()
+                                .position(|s| s.slot == *slot)
+                        })
+                    })
+                    .or_else(|| {
+                        p.targets
+                            .iter()
+                            .position(|ts| ts.iter().eq(d.iter().map(|(t, _)| t)))
+                    });
+                if let Some(chosen) = divided.and_then(|index| targets.get(index)) {
+                    for ((recipient, _), t) in d.iter_mut().zip(chosen) {
+                        *recipient = *t;
+                    }
                 }
             }
+            p.targets = targets.to_vec();
         }
         if let Some(entry) = self.play.stack.iter_mut().find(|e| e.id == id) {
+            let old = std::mem::take(&mut entry.targets);
             entry.targets = self
                 .play
                 .slots
@@ -105,6 +141,23 @@ impl CopyState for World {
                     })
                 })
                 .collect();
+            let controller = entry.controller;
+            let new: std::collections::BTreeSet<_> = entry
+                .targets
+                .iter()
+                .filter_map(|r| match r.target {
+                    ChoiceTarget::Object(o) if !old.iter().any(|prev| prev.target == r.target) => {
+                        Some(o)
+                    }
+                    _ => None,
+                })
+                .collect();
+            for target in new {
+                if let Err(err) = self.targeted(controller, id, target) {
+                    self.play.error = Some(err);
+                    break;
+                }
+            }
         }
     }
 }
@@ -160,6 +213,7 @@ impl World {
         if let Some(memory) = self.memories.get(original).cloned() {
             *self.memories.get_mut_or_default(id) = memory;
         }
+        entry.targets.clear();
         entry.id = id;
         entry.controller = p;
         self.play.stack.push(entry);
@@ -351,3 +405,179 @@ impl World {
         Ok(crate::native::NativeOutput::default())
     }
 }
+
+use fineprint_dsl::ability::{AbilityAST, TargetSlotAST};
+use fineprint_dsl::card::CardFaceDSL;
+use fineprint_dsl::expr::{PredicateAST, SelectorFilter, Zone};
+
+impl World {
+    // CR 115.1b, 303.4a. The keyword supplies the target even on a face
+    // without an explicit spell ability. All enchant restrictions apply.
+    pub(super) fn enchant_slots(face: &CardFaceDSL) -> Option<Vec<TargetSlotAST>> {
+        let mut slots = vec![];
+        for ability in &face.abilities {
+            let AbilityAST::Keyword(k) = ability else {
+                continue;
+            };
+            if !k.keyword.eq_ignore_ascii_case("ENCHANT") {
+                continue;
+            }
+            let params = k.params.as_ref()?;
+            let selector = if let Some(v) = params.get("object") {
+                if v.get("player").is_some() {
+                    ObjectSelectorAST::Filter(SelectorFilter {
+                        predicate: Some(Box::new(PredicateAST::IsPlayer)),
+                        zones: None,
+                        count: None,
+                        ordering: None,
+                    })
+                } else {
+                    serde_json::from_value(v.clone()).ok()?
+                }
+            } else if params.get("what")?.as_str() == Some("CREATURE") {
+                ObjectSelectorAST::Filter(SelectorFilter {
+                    predicate: Some(Box::new(PredicateAST::IsCreature)),
+                    zones: Some(vec![Zone::Battlefield]),
+                    count: None,
+                    ordering: None,
+                })
+            } else {
+                return None;
+            };
+            slots.push(TargetSlotAST {
+                slot: 0,
+                min: 1,
+                max: 1,
+                selector,
+            });
+        }
+        (!slots.is_empty()).then_some(slots)
+    }
+
+    pub(super) fn enchant_candidates(
+        &self,
+        ctx: &EvalContext,
+        face: &CardFaceDSL,
+    ) -> Vec<ChoiceTarget> {
+        let Some(slots) = Self::enchant_slots(face) else {
+            return vec![];
+        };
+        let mut legal = self.raw_candidates(ctx, &slots[0]);
+        for slot in &slots[1..] {
+            let matching = self.raw_candidates(ctx, slot);
+            legal.retain(|t| matching.contains(t));
+        }
+        for ability in &face.abilities {
+            if let AbilityAST::Keyword(k) = ability
+                && k.keyword.eq_ignore_ascii_case("ENCHANT")
+                && let Some(player) = k
+                    .params
+                    .as_ref()
+                    .and_then(|p| p.get("object"))
+                    .and_then(|v| v.get("player"))
+                && player.as_bool() != Some(true)
+            {
+                let Ok(sel) = serde_json::from_value(player.clone()) else {
+                    return vec![];
+                };
+                let Ok(players) = interp::resolve_players(self, ctx, &sel) else {
+                    return vec![];
+                };
+                legal.retain(|t| matches!(t,ChoiceTarget::Player(p) if players.items.contains(p)));
+            }
+        }
+        legal.sort();
+        legal.dedup();
+        legal
+    }
+
+    // CR 303.4f-g. Choose before moving the Aura, without targeting.
+    pub(super) fn choose_aura_hosts(
+        &self,
+        c: &mut ChoiceContext<'_>,
+        batch: EventBatch,
+        attachments: &mut Vec<(CardId, AttachTarget)>,
+    ) -> Result<EventBatch, Interrupt> {
+        use crate::choice::*;
+        let mut events = Vec::new();
+        for instance in batch.events() {
+            if let GameEvent::ZoneChange {
+                object, request, ..
+            } = instance.event()
+                && request.to == ZoneKind::Battlefield
+                && let Some(record) = self.zones.object(*object)
+                && record.zone.kind() != ZoneKind::Stack
+                && let Some(face) = self.face(*object)
+                && face.subtypes.iter().any(|s| s == "Aura")
+            {
+                let chooser = request.controller.unwrap_or(record.owner);
+                let ctx = super::environment::context(chooser, *object);
+                let mut legal = self.enchant_candidates(&ctx, face);
+                legal.retain(|t|{
+                    let host=match t{
+                        ChoiceTarget::Object(o) if *o!=*object && !batch.events().iter().any(|ev|matches!(ev.event(),GameEvent::ZoneChange{object,..} if object==o))=>AttachTarget::Permanent(*o),
+                        ChoiceTarget::Player(p)=>AttachTarget::Player(*p),
+                        _=>return false
+                    };
+                    self.attachment_rules_allow(*object,host)&&self.sba_env.aura_can_enchant(*object,host)
+                });
+                let Some(&first) = legal.first() else {
+                    continue;
+                };
+                let selected = if legal.len() == 1 {
+                    first
+                } else {
+                    let req = PendingChoiceRequest {
+                        request_id: c.next_request_id(),
+                        chooser,
+                        choice_type: ChoiceType::ChooseTargets,
+                        reason: ChoiceReason {
+                            cr: "CR 303.4f".into(),
+                            source: Some(*object),
+                        },
+                        min: 1,
+                        max: 1,
+                        hidden: false,
+                        reveal_to: vec![],
+                        default_on_timeout: ChoiceResponse::SelectTargets {
+                            targets: vec![vec![first]],
+                        },
+                        options: ChoiceOptions::Validator(ValidatorContract {
+                            min: 1,
+                            max: 1,
+                            rule: ValidatorRule::Payload,
+                        }),
+                        payload: ChoicePayload::ChooseTargets {
+                            slots: vec![TargetSlot {
+                                min: 1,
+                                max: 1,
+                                legal,
+                                current: vec![],
+                            }],
+                            may_keep_illegal: false,
+                        },
+                    };
+                    let answer = c.ask(req.clone())?;
+                    req.validate(&answer).map_err(failure)?;
+                    let ChoiceResponse::SelectTargets { targets } = answer else {
+                        return Err(failure("expected Aura attachment".into()));
+                    };
+                    targets[0][0]
+                };
+                attachments.push((
+                    record.card,
+                    match selected {
+                        ChoiceTarget::Object(o) => AttachTarget::Permanent(o),
+                        ChoiceTarget::Player(p) => AttachTarget::Player(p),
+                    },
+                ));
+            }
+            events.push(instance.clone());
+        }
+        Ok(EventBatch::new(events))
+    }
+}
+
+#[cfg(test)]
+#[path = "stack_tests.rs"]
+mod tests;

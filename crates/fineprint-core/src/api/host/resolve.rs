@@ -99,6 +99,13 @@ impl World {
                     _ => (),
                 }
             }
+            if matches!(req.kind, CastKind::Spell { .. })
+                && out.slots.is_empty()
+                && face.subtypes.iter().any(|s| s == "Aura")
+                && let Some(enchant) = Self::enchant_slots(face)
+            {
+                out.slots.push(enchant[0].clone());
+            }
         }
         if let CastKind::Spell { cast_mode, .. } = &req.kind
             && cast_mode == "BESTOW"
@@ -117,7 +124,11 @@ impl World {
         }
         out
     }
-    pub(super) fn candidates(&self, ctx: &EvalContext, slot: &TargetSlotAST) -> Vec<ChoiceTarget> {
+    pub(super) fn raw_candidates(
+        &self,
+        ctx: &EvalContext,
+        slot: &TargetSlotAST,
+    ) -> Vec<ChoiceTarget> {
         let mut out = Vec::new();
         if let ObjectSelectorAST::Filter(f) = &slot.selector
             && f.zones.is_none()
@@ -141,6 +152,18 @@ impl World {
                 }
                 out.push(ChoiceTarget::Object(id));
             }
+        }
+        out
+    }
+    pub(super) fn candidates(&self, ctx: &EvalContext, slot: &TargetSlotAST) -> Vec<ChoiceTarget> {
+        let mut out = self.raw_candidates(ctx, slot);
+        if let Some(id) = ctx.source
+            && self.permanents.get(id).is_none()
+            && let Some(face) = self.face(id)
+            && face.subtypes.iter().any(|s| s == "Aura")
+        {
+            let legal = self.enchant_candidates(ctx, face);
+            out.retain(|v| legal.contains(v));
         }
         // CR 608.2b: use the same interpreted targeting rules at resolution
         // and during trigger placement as during spell announcement.
@@ -209,38 +232,20 @@ impl World {
             let [slot] = script.slots.as_slice() else {
                 return false;
             };
-            let ObjectSelectorAST::Filter(filter) = &slot.selector else {
-                return false;
+            let attachment = match script.effect.as_slice() {
+                [] => true,
+                [
+                    Instruction::Attach {
+                        objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
+                        to: ObjectSelectorAST::Ref(ReferenceAST::Target { slot: index }),
+                    },
+                ] => *index == slot.slot,
+                _ => false,
             };
-            let [
-                Instruction::Attach {
-                    objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
-                    to: ObjectSelectorAST::Ref(ReferenceAST::Target { slot: index }),
-                },
-            ] = script.effect.as_slice()
-            else {
-                return false;
-            };
-            let enchant = f.abilities.iter().any(|ability| {
-                let AbilityAST::Keyword(k) = ability else {
-                    return false;
-                };
-                let Some(params) = &k.params else {
-                    return false;
-                };
-                k.keyword.eq_ignore_ascii_case("Enchant")
-                    && params.len() == 1
-                    && (params.get("what").and_then(|v| v.as_str()) == Some("CREATURE")
-                        || params.get("object")
-                            == Some(
-                                &serde_json::json!({"pred":"IS_CREATURE","zones":["BATTLEFIELD"]}),
-                            ))
-            });
             return has_type(f, "Enchantment")
-                && enchant
-                && filter.zones.as_deref() == Some(&[Zone::Battlefield])
-                && filter.predicate.as_deref() == Some(&PredicateAST::IsCreature)
-                && *index == slot.slot
+                && !has_type(f, "Creature")
+                && attachment
+                && Self::enchant_slots(f).is_some()
                 && slot.min == 1
                 && slot.max == 1
                 && script.modes.is_none()
@@ -646,7 +651,13 @@ impl ResolveState for World {
         }
     }
     fn target_still_matches(&self, e: &StackEntry, t: &TargetRecord, _: SourceView) -> bool {
-        let ctx = context(e.controller, e.source.unwrap_or(e.id));
+        let mut ctx = context(e.controller, e.source.unwrap_or(e.id));
+        ctx.x = self
+            .play
+            .proposals
+            .get(&e.id)
+            .and_then(|p| p.costs.x)
+            .and_then(|n| i64::try_from(n).ok());
         self.play.slots.get(&e.id).is_some_and(|v| {
             v.iter()
                 .any(|s| s.slot == t.slot && self.candidates(&ctx, s).contains(&t.target))
