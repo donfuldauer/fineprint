@@ -12,9 +12,7 @@ mod card_library;
 use std::collections::BTreeSet;
 
 use fineprint_dsl::card::{CardDefinitionDSL, ColorBitmask};
-use fineprint_dsl::lint::{
-    LintContext, LintId, Severity, SourceCharacteristics, SourceFaceCharacteristics,
-};
+use fineprint_dsl::lint::{LintContext, SourceCharacteristics, SourceFaceCharacteristics};
 use fineprint_dsl::text::TextToken;
 
 const FAMILIES: [&str; 13] = [
@@ -88,7 +86,7 @@ const EXPECTED: [(&str, u32, u8, u8); 98] = [
     ("test.return_leader", 2, 0, 0),
     ("test.search_unit", 3, 0, 0),
     ("test.search_device", 2, 0, 0),
-    ("test.reveal_device", 2, 0, 0),
+    ("test.reveal_device", 2, 0, G),
     ("test.basic_island", 0, 0, 0),
     ("test.basic_mountain", 0, 0, 0),
     ("test.basic_plains", 0, 0, 0),
@@ -140,15 +138,6 @@ const EXPECTED: [(&str, u32, u8, u8); 98] = [
     ("test.set_creature_subtype", 3, 0, 0),
     ("test.set_nonbasic_mountain", 3, 0, 0),
     ("test.strip_and_set_one", 4, 0, 0),
-];
-
-/// REQ-ING-009; CR 903.4; remove under #252 (FP-172).
-const COLORED_LANDS: [&str; 5] = [
-    "test.mana_land_white",
-    "test.mana_land_blue",
-    "test.mana_land_black",
-    "test.mana_land_red",
-    "test.mana_land_green",
 ];
 
 fn mask(bits: u8) -> ColorBitmask {
@@ -233,10 +222,7 @@ fn req_ing_009_every_card_is_lint_clean() {
         let ctx = LintContext {
             source: Some(SourceCharacteristics {
                 faces,
-                // For the five colored lands the source comparison would add a second
-                // warning of the same limitation; their identity is asserted directly below.
-                color_identity: (!COLORED_LANDS.contains(&card.def.card_def_id.as_str()))
-                    .then(|| mask(*identity)),
+                color_identity: Some(mask(*identity)),
             }),
             known_token_ids: None,
         };
@@ -247,26 +233,7 @@ fn req_ing_009_every_card_is_lint_clean() {
             card.path.display()
         );
         let report = fineprint_dsl::lint::lint_definition(&card.def, &ctx);
-        // REQ-ING-009; CR 903.4; remove under #252 (FP-172): the lint cannot yet derive
-        // produced-mana symbols, so exactly the five colored mana lands carry one
-        // FPL-COLOR-IDENTITY warning and nothing else.
-        if COLORED_LANDS.contains(&card.def.card_def_id.as_str()) {
-            let all: Vec<_> = report.errors().chain(report.warnings()).collect();
-            let ok = all.len() == 1
-                && all[0].id == LintId::COLOR_IDENTITY
-                && all[0].severity == Severity::Warning;
-            if !ok {
-                failures.push(format!(
-                    "{}: expected exactly one FPL-COLOR-IDENTITY warning, got {} finding(s): {}",
-                    card.path.display(),
-                    all.len(),
-                    all.iter()
-                        .map(|l| l.to_string())
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                ));
-            }
-        } else if !report.is_empty() {
+        if !report.is_empty() {
             for lint in report.errors().chain(report.warnings()) {
                 failures.push(format!("{}: {lint}", card.path.display()));
             }

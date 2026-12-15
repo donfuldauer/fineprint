@@ -24,7 +24,7 @@ const LAND_JSON: &[u8] =
     include_bytes!("../../../../tests/fixtures/cards/lands/mana_land_white.json");
 
 const AURA_HASH: &str = "e570d8b755bd5286bca5e525cd01fd67fd6bb276cffa57de86c648a4fbb39e46";
-const LAND_HASH: &str = "ba91bfe33986103e538bb863ae55626b4d25193d84b939b679ca398be3b6cfd0";
+const LAND_HASH: &str = "4098288176ff2a03f9b8042bba16b59e3fdf590fa4a2a37198d7b2c73458a4f6";
 
 /// A host with the five library cards these tests use.
 pub(super) fn host() -> StateHost {

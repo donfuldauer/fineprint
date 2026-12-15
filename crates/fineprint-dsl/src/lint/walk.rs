@@ -74,7 +74,7 @@ pub(super) struct Scan<'a> {
     pub(super) token_defs: Vec<&'a str>,
     /// `linkId` strings of `LINKED` references.
     pub(super) linked_refs: Vec<&'a str>,
-    /// `mana` strings of `PAY_MANA` and `WATERBEND` cost nodes.
+    /// `mana` strings of `PAY_MANA` and `WATERBEND` cost nodes and typed mana producers.
     pub(super) mana_strings: Vec<&'a str>,
 }
 
@@ -176,6 +176,23 @@ pub(super) fn scan(root: &Value) -> Scan<'_> {
                 // Below keyword `params` everything is keyword data (REQ-DSL-005), so an object
                 // there is never a native instruction, whatever its `op` (gate 06-turn R17).
                 let native = !data && str_member(map, "op") == Some("NATIVE_EFFECT");
+                // CR 903.4: printed symbols in production effects count on every face,
+                // including delayed instructions. Opaque data cannot supply instructions.
+                if native
+                    && !opaque
+                    && let Some(params) = map.get("params")
+                    && crate::effect::ManaProduction::parse(
+                        str_member(map, "id").unwrap_or_default(),
+                        map.get("version")
+                            .and_then(Value::as_u64)
+                            .unwrap_or_default(),
+                        |key| params.get(key),
+                    )
+                    .is_some()
+                    && let Some(mana) = params.get("mana").and_then(Value::as_str)
+                {
+                    out.mana_strings.push(mana);
+                }
                 let keyword = !data && str_member(map, "kind") == Some("KEYWORD");
                 for (key, child) in map {
                     let child_opaque = opaque || (native && key == "params");

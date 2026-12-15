@@ -152,7 +152,7 @@ fn letters(bits: u8) -> String {
 
 /// The computed color identity (CR 903.4): over every face (CR 903.4d), the colors of its mana
 /// cost and color indicator, plus the symbol colors of every `PAY_MANA` and `WATERBEND` cost
-/// node of every ability. Literal text is not scanned (CR 903.4c reminder text cannot
+/// node and mana-producing effect of every ability. Literal text is not scanned (CR 903.4c reminder text cannot
 /// be told apart reliably).
 fn identity(def: &CardDefinitionDSL, facts: &CardFacts<'_>) -> u8 {
     let faces = def.faces.iter().fold(0, |acc, f| acc | own_colors(f));
@@ -197,7 +197,7 @@ fn compare_colors(
             Severity::Warning,
             location.clone(),
             format!(
-                "{what} {} has colors {} not derivable from mana costs or color indicators \
+                "{what} {} has colors {} not derivable from mana symbols or color indicators \
                  ({rule})",
                 letters(declared),
                 letters(extra)

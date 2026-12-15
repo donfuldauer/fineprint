@@ -161,7 +161,7 @@ pub fn replacement(id: &str, event: &str, replace_with: Value) -> Value {
 }
 
 pub fn modify_event() -> Value {
-    json!({"op":"MODIFY_EVENT","set":{"to":"EXILE"}})
+    json!({"op":"MODIFY_EVENT","set":{"copyFrom":"SOURCE"}})
 }
 
 pub fn instead() -> Value {
@@ -181,11 +181,25 @@ pub fn one_target() -> Value {
     json!([{"slot":0,"selector":{"ref":"SELF"},"min":1,"max":1}])
 }
 
+pub fn production() -> Value {
+    json!({"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,"params":{"mana":"{C}"}})
+}
+
+pub fn entry_op(tier: &str) -> Value {
+    let set = match tier {
+        "CONTROL_ETB" => json!({"controller":"CONTROLLER"}),
+        "COPY_ETB" => json!({"copyFrom":"SOURCE"}),
+        "BACK_FACE_ETB" => json!({"backFace":true}),
+        _ => unreachable!(),
+    };
+    json!({"op":"MODIFY_EVENT","set":set})
+}
+
 /// A valid activated mana ability (CR 605.1a): tap cost, no targets, not loyalty, no library
 /// op, non-empty effect.
 pub fn good_activated_mana(id: &str) -> Value {
     with(
-        &activated(id, tap_cost(), json!([native()])),
+        &activated(id, tap_cost(), json!([production()])),
         "isManaAbility",
         json!(true),
     )
@@ -194,7 +208,7 @@ pub fn good_activated_mana(id: &str) -> Value {
 /// A valid triggered mana ability (CR 605.1b) on the given event kind.
 pub fn good_triggered_mana(id: &str, event: &str) -> Value {
     with(
-        &triggered(id, event_trigger(event), json!([native()])),
+        &triggered(id, event_trigger(event), json!([production()])),
         "isManaAbility",
         json!(true),
     )
