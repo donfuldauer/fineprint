@@ -26,7 +26,7 @@ use fineprint_dsl::mana::Color;
 fn repeatable_payment(r: &RuleModification) -> bool {
     r.params.get("repeatable").is_some_and(|v| v == true) && r.params.contains_key("costInstance")
 }
-fn additional_at(rules: &[RuleModification], index: usize) -> Option<&RuleModification> {
+pub(super) fn additional_at(rules: &[RuleModification], index: usize) -> Option<&RuleModification> {
     if let Some(rule) = rules.get(index) {
         return Some(rule);
     }
@@ -130,7 +130,7 @@ impl World {
         }
         spec
     }
-    fn additional_rules(&self, req: &CastRequest) -> Vec<RuleModification> {
+    pub(super) fn additional_rules(&self, req: &CastRequest) -> Vec<RuleModification> {
         let CastKind::Spell { face_index, .. } = req.kind else {
             return vec![];
         };
@@ -200,6 +200,16 @@ impl World {
                     .is_some_and(|o| o.characteristics.card_types.contains(typ))
             })
             .collect()
+    }
+    pub(super) fn method_capacity(&self, req: &CastRequest) -> u64 {
+        if !matches!(req.kind, CastKind::Spell { .. }) {
+            return 0;
+        }
+        self.methods_for(req.caster, req.object)
+            .into_iter()
+            .flat_map(|(_, m)| m.eligible)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len() as u64
     }
     fn methods_for(&self, p: PlayerId, id: ObjectId) -> Vec<(Method, PaymentMethodOffer)> {
         let Some(f) = self.face(id) else {
@@ -278,7 +288,14 @@ impl World {
             .iter()
             .map(|r| ReductionStep {
                 id: r.id,
-                hybrid_halves: vec![],
+                hybrid_halves: vec![
+                    SymbolChoice::First;
+                    super::symbols::labels(
+                        r.modification.cost.as_deref().unwrap_or_default(),
+                        true
+                    )
+                    .len()
+                ],
             })
             .collect()
     }
@@ -287,27 +304,43 @@ impl World {
     /// before deciding whether a spell should appear in the priority menu.
     pub(super) fn affordable(&self, req: &CastRequest) -> bool {
         let spec = self.keyword_cost_spec(req);
-        let harmonize = spec
-            .harmonize_candidates
-            .into_iter()
-            .max_by_key(|&id| self.object(id).and_then(|o| o.power).unwrap_or(0));
-        (0..spec.alternative_costs.len().max(1)).any(|i| {
-            let alternative = if spec.alternative_costs.is_empty() {
-                None
-            } else {
-                u32::try_from(i).ok()
+        let stages = self.spell_stages(req, req.object);
+        let mut proposal = Proposal::default();
+        proposal.costs.x = Some(0);
+        let modes = self.script(req).modes;
+        let min = modes.as_ref().map_or(0, |set| set.min as usize);
+        let n = modes.as_ref().map_or(0, |set| set.modes.len());
+        if min > n {
+            return false;
+        }
+        proposal.modes = (0..min as u32).collect();
+        // A mode carrying a cost cannot be represented by an empty selection.
+        // Probe each minimum-sized subset, bounded as in the announcement solver.
+        for _ in 0..4096 {
+            for i in 0..spec.alternative_costs.len().max(1) {
+                proposal.costs.alternative =
+                    (!spec.alternative_costs.is_empty()).then_some(i as u32);
+                for harmonize in
+                    std::iter::once(None).chain(spec.harmonize_candidates.iter().copied().map(Some))
+                {
+                    proposal.costs.harmonize = harmonize;
+                    if self.affordable_proposal(req, &stages, &mut proposal) {
+                        return true;
+                    }
+                }
+            }
+            let Some(i) = (0..min)
+                .rev()
+                .find(|&i| proposal.modes[i] < (n - min + i) as u32)
+            else {
+                break;
             };
-            let proposal = Proposal {
-                costs: CostChoice {
-                    alternative,
-                    harmonize,
-                    x: Some(0),
-                    ..CostChoice::default()
-                },
-                ..Proposal::default()
-            };
-            self.affordable_proposal(req, &proposal)
-        })
+            proposal.modes[i] += 1;
+            for j in i + 1..min {
+                proposal.modes[j] = proposal.modes[j - 1] + 1;
+            }
+        }
+        false
     }
     // CR 702.41a-b, 601.2f. Compute after placement for the locked cost and
     // separately for the menu preview. Each instance is a distinct reduction.
@@ -349,15 +382,40 @@ impl World {
         }
         stages
     }
-    fn affordable_proposal(&self, req: &CastRequest, proposal: &Proposal) -> bool {
-        let basis = self.cost_basis(req, req.object, proposal);
-        let extra = self.additional_cost_bases(req, req.object, proposal);
-        let stages = self.spell_stages(req, req.object);
-        let Ok(total) =
-            determine_total_cost(&basis, &extra, &stages, &Self::reduction_steps(&stages))
-        else {
-            return false;
-        };
+    fn affordable_proposal(
+        &self,
+        req: &CastRequest,
+        stages: &CostStages,
+        proposal: &mut Proposal,
+    ) -> bool {
+        let mut slots = self.symbol_slots(req, &proposal.modes, &proposal.costs);
+        let n = slots.len();
+        slots.extend(super::symbols::reduction_labels(stages));
+        let mut order = Self::reduction_steps(stages);
+        super::symbols::any_assignment(&slots, |answers| {
+            proposal.costs.symbol_options = answers[..n].to_vec();
+            super::symbols::set_halves(&mut order, &answers[n..]);
+            let (base, extra) = self.announced_bases(req, proposal);
+            determine_total_cost(&base, &extra, stages, &order)
+                .is_ok_and(|total| self.can_pay_total(req, proposal, &total))
+        })
+    }
+
+    fn can_pay_total(&self, req: &CastRequest, proposal: &Proposal, total: &LockedCost) -> bool {
+        if total.phyrexian_life() > 0 || !total.other().is_empty() {
+            let mut scratch = self.clone();
+            if (total.phyrexian_life() > 0
+                && scratch
+                    .pay_life(req.caster, total.phyrexian_life())
+                    .is_err())
+                || total
+                    .other()
+                    .iter()
+                    .any(|item| pay_cost_node(&mut scratch, req.caster, req.object, item).is_err())
+            {
+                return false;
+            }
+        }
         let ManaPart::Payable(cost) = total.mana() else {
             return false;
         };
@@ -552,37 +610,7 @@ impl ActivateState for World {
         }
     }
     fn cost_basis(&self, req: &CastRequest, _: ObjectId, prop: &Proposal) -> CostBasis {
-        let mut costs = self.cost_nodes(req, prop.costs.alternative);
-        let mana = costs.iter().find_map(|c| match c {
-            CostAST::PayMana { mana } => Some(mana.clone()),
-            _ => None,
-        });
-        costs.retain(|c| !matches!(c, CostAST::PayMana { .. }));
-        if mana.is_none()
-            && (matches!(req.kind, CastKind::Ability { .. })
-                || prop.costs.alternative.is_some()
-                || self
-                    .play
-                    .nested_cost
-                    .as_ref()
-                    .is_some_and(|(id, _)| *id == req.object)
-                || matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="CASCADE"))
-        {
-            return CostBasis::free(costs);
-        }
-        let mut basis = CostBasis::from_mana_cost(mana.as_ref(), prop.costs.x, &[], costs)
-            .unwrap_or(CostBasis {
-                mana: ManaPart::Unpayable,
-                phyrexian_life: 0,
-                other: Vec::new(),
-            });
-        if let Some(id) = prop.costs.harmonize
-            && let ManaPart::Payable(mana) = &mut basis.mana
-        {
-            let power = self.object(id).and_then(|o| o.power).unwrap_or(0);
-            mana.generic = mana.generic.saturating_sub(power.max(0) as u64);
-        }
-        basis
+        self.announced_bases(req, prop).0
     }
     fn additional_cost_bases(
         &self,
@@ -590,47 +618,31 @@ impl ActivateState for World {
         _: ObjectId,
         prop: &Proposal,
     ) -> Vec<CostBasis> {
-        let mut nodes = self.cost_nodes(req, prop.costs.alternative);
-        let mut more = vec![];
-        if !prop.costs.additional.is_empty() {
-            let extra = self.additional_rules(req);
-            for &i in &prop.costs.additional {
-                if let Some(cost) = additional_at(&extra, i as usize).and_then(|r| r.cost.as_ref())
-                {
-                    for item in cost {
-                        if matches!(item, CostAST::PayMana { .. }) {
-                            nodes.push(item.clone())
-                        } else {
-                            more.push(CostBasis::free(vec![item.clone()]))
-                        }
-                    }
-                }
-            }
-        }
-        nodes
-            .iter()
-            .filter_map(|c| match c {
-                CostAST::PayMana { mana } => Some(mana),
-                _ => None,
-            })
-            .skip(1)
-            .map(|mana| {
-                CostBasis::from_mana_cost(Some(mana), prop.costs.x, &[], vec![]).unwrap_or(
-                    CostBasis {
-                        mana: ManaPart::Unpayable,
-                        phyrexian_life: 0,
-                        other: vec![],
-                    },
-                )
-            })
-            .chain(more)
-            .collect()
+        self.announced_bases(req, prop).1
     }
     fn cost_stages(&self) -> &CostStages {
         &self.play.costs
     }
     fn reduction_order(&self, _: &CastRequest, _: ObjectId, _: &Proposal) -> Vec<ReductionStep> {
         Self::reduction_steps(&self.play.costs)
+    }
+    fn choose_reductions(
+        &self,
+        ctx: &mut ChoiceContext<'_>,
+        req: &CastRequest,
+        stack_object: ObjectId,
+        proposal: &Proposal,
+    ) -> Result<Vec<ReductionStep>, Interrupt> {
+        let mut order = self.reduction_order(req, stack_object, proposal);
+        let halves = super::symbols::ask_symbols(
+            ctx,
+            req.caster,
+            stack_object,
+            super::symbols::reduction_labels(self.cost_stages()),
+            "CR 601.2f",
+        )?;
+        super::symbols::set_halves(&mut order, &halves);
+        Self::choose_reduction_order(ctx, req.caster, stack_object, order)
     }
     fn base_history(&self, req: &CastRequest, _: ObjectId, prop: &Proposal) -> SpellHistory {
         let mut h = SpellHistory {
@@ -813,6 +825,127 @@ impl PayState for World {
             .unwrap_or(id);
         pay_cost_node(self, p, source, item)
     }
+    fn pay_cost_item_with_choices(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        id: ObjectId,
+        item: &CostAST,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        use crate::choice::*;
+        let source = self
+            .play
+            .stack
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| e.source)
+            .unwrap_or(id);
+        let one = ValueExpressionAST::Literal(1);
+        let (action, selector, count) = match item {
+            CostAST::TapObjects { selector, count } => (CostAction::Tap, selector, count),
+            CostAST::Sacrifice { selector, count } => (CostAction::Sacrifice, selector, count),
+            CostAST::Discard {
+                selector,
+                count,
+                random,
+            } if *random != Some(true) => (CostAction::Discard { random: false }, selector, count),
+            CostAST::ExileFromZone {
+                zone,
+                selector,
+                count: Some(count),
+                min_total_mv: None,
+            } => (CostAction::Exile { zone: *zone }, selector, count),
+            CostAST::PutCounters { on, kind, amount }
+            | CostAST::RemoveCounters {
+                from: on,
+                kind,
+                amount,
+            } => {
+                let Some(amount) = self
+                    .amount(p, source, amount)
+                    .and_then(|n| u64::try_from(n).ok())
+                else {
+                    return Ok(Err(PayError::Unpayable));
+                };
+                if amount == 0 {
+                    return Ok(Ok(ManaActivation::default()));
+                }
+                let action = if matches!(item, CostAST::PutCounters { .. }) {
+                    CostAction::PutCounters {
+                        kind: kind.clone(),
+                        amount,
+                    }
+                } else {
+                    CostAction::RemoveCounters {
+                        kind: kind.clone(),
+                        amount,
+                    }
+                };
+                (action, on, &one)
+            }
+            CostAST::ReturnToHand { selector } => (CostAction::ReturnToHand, selector, &one),
+            CostAST::Reveal { selector } => (CostAction::Reveal, selector, &one),
+            _ => return Ok(self.pay_cost_item(p, id, item)),
+        };
+        let Some(n) = self
+            .amount(p, source, count)
+            .and_then(|n| usize::try_from(n).ok())
+        else {
+            return Ok(Err(PayError::Unpayable));
+        };
+        if n == 0 {
+            return Ok(Ok(ManaActivation::default()));
+        }
+        let mut candidates = self.eligible(p, source, &action, Some(selector));
+        candidates.sort();
+        candidates.dedup();
+        let Some(default) = candidates.get(..n) else {
+            return Ok(Err(PayError::Unpayable));
+        };
+        let objects = if n == candidates.len() {
+            candidates
+        } else {
+            let request = PendingChoiceRequest {
+                request_id: ctx.next_request_id(),
+                chooser: p,
+                choice_type: ChoiceType::SelectObjectsFromZone,
+                reason: ChoiceReason {
+                    cr: "CR 601.2h".into(),
+                    source: Some(id),
+                },
+                min: n as u64,
+                max: n as u64,
+                hidden: true,
+                reveal_to: vec![],
+                default_on_timeout: ChoiceResponse::SubmitObjectSelection {
+                    objects: default.to_vec(),
+                },
+                options: ChoiceOptions::Validator(ValidatorContract {
+                    min: n as u64,
+                    max: n as u64,
+                    rule: ValidatorRule::Payload,
+                }),
+                payload: ChoicePayload::SelectObjectsFromZone { candidates },
+            };
+            let answer = ctx.ask(request.clone())?;
+            request.validate(&answer).map_err(failure)?;
+            let ChoiceResponse::SubmitObjectSelection { objects } = answer else {
+                return Err(failure("expected cost objects".into()));
+            };
+            objects
+        };
+        let paid = self.apply_with_replacements(p, source, &action, &objects, Some(ctx))?;
+        if paid.is_ok()
+            && matches!(action, CostAction::Tap)
+            && let [object] = objects.as_slice()
+        {
+            self.memories.get_mut_or_default(id).set_choice(
+                "cost.tapped",
+                crate::memory::ChoiceValue::Number(object.get() as i64),
+            );
+        }
+        Ok(paid)
+    }
     fn pay_life(&mut self, p: PlayerId, amount: u64) -> Result<(), PayError> {
         let n = i64::try_from(amount).map_err(|_| PayError::Unpayable)?;
         if n == 0 {
@@ -973,7 +1106,7 @@ impl CostHost for World {
                 };
                 match action {
                     CostAction::Tap | CostAction::Untap => {
-                        obj.controller == Some(p)
+                        self.live_controller(*id) == Some(p)
                             && obj.zone == Zone::Battlefield
                             && obj.tapped == matches!(action, CostAction::Untap)
                     }
@@ -985,7 +1118,7 @@ impl CostHost for World {
                         .counters
                         .get(kind)
                         .is_some_and(|n| u64::try_from(*n).is_ok_and(|n| n >= *amount)),
-                    _ => obj.zone == Zone::Battlefield && obj.controller == Some(p),
+                    _ => obj.zone == Zone::Battlefield && self.live_controller(*id) == Some(p),
                 }
             })
             .collect()

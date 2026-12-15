@@ -604,7 +604,7 @@ impl World {
     }
 
     // CR 601.2f. Choose a permutation of the reductions before minimums apply.
-    fn choose_reduction_order(
+    pub(super) fn choose_reduction_order(
         ctx: &mut ChoiceContext<'_>,
         p: PlayerId,
         id: ObjectId,
@@ -723,8 +723,7 @@ impl World {
         txn.state_mut().play.costs = txn.state().spell_stages(req, stack_object);
         let live = txn.state();
         let basis = live.cost_basis(req, stack_object, &proposal);
-        let order = live.reduction_order(req, stack_object, &proposal);
-        let order = Self::choose_reduction_order(ctx, req.caster, stack_object, order)?;
+        let order = live.choose_reductions(ctx, req, stack_object, &proposal)?;
         let extra = live.additional_cost_bases(req, stack_object, &proposal);
         let cost = casting::determine_total_cost(&basis, &extra, live.cost_stages(), &order)
             .map_err(|e| failure(format!("cost: {e:?}")))?;

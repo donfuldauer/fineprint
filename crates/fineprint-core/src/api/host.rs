@@ -53,6 +53,7 @@ mod sandbox;
 pub(crate) mod smoke;
 mod stack;
 mod state;
+mod symbols;
 mod tokens;
 mod trigger_keywords;
 mod triggers;

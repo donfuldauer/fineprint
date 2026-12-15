@@ -343,6 +343,20 @@ pub trait ActivateState: CastState + PayState + CostHost {
         proposal: &Proposal,
     ) -> Vec<ReductionStep>;
 
+    /// Offers reduction choices at activation. The default uses the host order.
+    ///
+    /// # Errors
+    /// Propagates a pending decision or invalid response.
+    fn choose_reductions(
+        &self,
+        _ctx: &mut ChoiceContext<'_>,
+        req: &CastRequest,
+        stack_object: ObjectId,
+        proposal: &Proposal,
+    ) -> Result<Vec<ReductionStep>, Interrupt> {
+        Ok(self.reduction_order(req, stack_object, proposal))
+    }
+
     /// The spell-history base (X, additional costs, ...) for the activation.
     fn base_history(
         &self,
@@ -499,7 +513,7 @@ pub fn activate<S: ActivateState>(
     let live = &txn.state().inner;
     let basis = live.cost_basis(request, stack_object, &proposal);
     let additional = live.additional_cost_bases(request, stack_object, &proposal);
-    let order = live.reduction_order(request, stack_object, &proposal);
+    let order = live.choose_reductions(ctx, request, stack_object, &proposal)?;
     let Ok(locked) = determine_total_cost(&basis, &additional, live.cost_stages(), &order) else {
         return reversed(state, txn, cp, ActivateStopReason::CostCalculation);
     };
@@ -712,6 +726,19 @@ impl<S: PayState + CostHost> PayState for LoyaltyMerge<S> {
         result
     }
 
+    fn pay_cost_item_with_choices(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        stack_object: ObjectId,
+        item: &CostAST,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        if has_loyalty(item) {
+            return Ok(self.pay_cost_item(player, stack_object, item));
+        }
+        self.inner
+            .pay_cost_item_with_choices(ctx, player, stack_object, item)
+    }
     fn pay_life(&mut self, player: PlayerId, amount: u64) -> Result<(), PayError> {
         self.inner.pay_life(player, amount)
     }

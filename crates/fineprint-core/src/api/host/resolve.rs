@@ -15,7 +15,6 @@ use fineprint_dsl::ability::{AbilityAST, ActivatedAbilityAST, ModeSetAST, Target
 use fineprint_dsl::card::CardFaceDSL;
 use fineprint_dsl::effect::Instruction;
 use fineprint_dsl::expr::{ObjectSelectorAST, PredicateAST, ReferenceAST, Zone};
-use fineprint_dsl::mana::{ManaSymbol, Variable};
 
 pub(super) fn spell_facts(face: &CardFaceDSL) -> SpellFacts {
     if has_type(face, "Instant") || has_type(face, "Sorcery") {
@@ -693,25 +692,34 @@ impl CastState for World {
     }
     fn mode_spec(&self, req: &CastRequest) -> Option<ModeSpec> {
         let set = self.script(req).modes?;
+        let mode_costs = if set.modes.iter().any(|m| m.cost.is_some()) {
+            set.modes
+                .iter()
+                .map(|m| super::symbols::mode_label(m.cost.as_deref().unwrap_or_default()))
+                .collect()
+        } else {
+            vec![]
+        };
         Some(ModeSpec {
             labels: set.modes.into_iter().map(|m| m.id).collect(),
             min: set.min,
             max: set.max,
             repeats_allowed: false,
-            mode_costs: vec![],
+            mode_costs,
         })
     }
-    fn cost_spec(&self, req: &CastRequest, _: &[u32]) -> CostSpec {
-        let x = self.cost_nodes(req, None).iter().any(|cost| match cost {
-            fineprint_dsl::ability::CostAST::PayMana { mana } => {
-                mana.symbols().contains(&ManaSymbol::Variable(Variable::X))
-            }
-            _ => false,
-        });
-        CostSpec {
-            x_range: x.then(|| (0, self.available_pool(req.caster, None).len() as u64)),
-            ..self.keyword_cost_spec(req)
-        }
+    fn cost_spec(&self, req: &CastRequest, modes: &[u32]) -> CostSpec {
+        self.announced_spec(req, modes)
+    }
+    fn symbol_slots(
+        &self,
+        req: &CastRequest,
+        modes: &[u32],
+        costs: &CostChoice,
+    ) -> Vec<Vec<String>> {
+        let mut nodes = self.cost_nodes(req, costs.alternative);
+        nodes.extend(self.extra_nodes(req, modes, costs));
+        super::symbols::labels(&nodes, false)
     }
     fn target_slots(
         &self,

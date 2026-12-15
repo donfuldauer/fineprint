@@ -244,6 +244,21 @@ pub trait PayState: crate::txn::Transactional {
         item: &CostAST,
     ) -> Result<ManaActivation, PayError>;
 
+    /// Pays an item that may require the player to select objects after mana
+    /// abilities have resolved. The default keeps deterministic selection.
+    ///
+    /// # Errors
+    /// Propagates choice interrupts and reports an unpayable item to the caller.
+    fn pay_cost_item_with_choices(
+        &mut self,
+        _ctx: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        stack_object: ObjectId,
+        item: &CostAST,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        Ok(self.pay_cost_item(player, stack_object, item))
+    }
+
     /// Pays `amount` life (CR 118.3b, the Phyrexian life of the locked cost).
     ///
     /// # Errors
@@ -544,7 +559,7 @@ pub fn pay_total_cost<S: PayState>(
     // CR 601.2h: first the items without random elements or library-to-public-zone moves, then
     // the rest.
     for item in first.into_iter().chain(late) {
-        if !pay_item(txn, player, stack_object, item)? {
+        if !pay_item(txn, ctx, player, stack_object, item)? {
             return rolled_back(txn, cast_checkpoint, PayStopReason::UnpayableMana)
                 .map(PayOutcome::RolledBack);
         }
@@ -614,12 +629,23 @@ fn clamp(after: &ManaComponent, remaining: &ManaComponent) -> ManaComponent {
 /// back).
 fn pay_item<S: PayState>(
     txn: &mut Transactions<S>,
+    ctx: &mut ChoiceContext<'_>,
     player: PlayerId,
     stack_object: ObjectId,
     item: &CostAST,
 ) -> Result<bool, Interrupt> {
     let nested = txn.checkpoint();
-    match txn.state_mut().pay_cost_item(player, stack_object, item) {
+    let paid = match txn
+        .state_mut()
+        .pay_cost_item_with_choices(ctx, player, stack_object, item)
+    {
+        Ok(result) => result,
+        Err(interrupt) => {
+            txn.rollback(nested).map_err(txn_error)?;
+            return Err(interrupt);
+        }
+    };
+    match paid {
         Ok(done) => {
             close(txn, nested, done.library_touching)?;
             Ok(true)
