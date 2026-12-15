@@ -2789,3 +2789,26 @@ fn req_turn_003_req_dsl_009_choose_skip_then_consume_only_that_skip() {
     );
     assert_eq!(state.sched.pending_step_skips(active, Step::Upkeep), 0);
 }
+
+/// REQ-FMT-003, CR 800.4k, 800.4m. Effects expire at dropped extra and normal turns.
+#[test]
+fn req_fmt_003_departure_turn_boundary() {
+    let mut scheduler = TurnScheduler::new(p(1));
+    let order = seats(4);
+    assert_eq!(take(&mut scheduler, &order).player, p(1));
+    scheduler.add_extra_turn(p(3));
+    let mut dropped = Vec::new();
+    let mut choices = ChoiceContext::auto_default();
+    let next = scheduler
+        .next_turn_recording_departures(
+            &order,
+            &|player| player == p(1) || player == p(4),
+            false,
+            &mut choices,
+            &mut dropped,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.player, p(4));
+    assert_eq!(dropped, vec![p(3), p(2), p(3)]);
+}

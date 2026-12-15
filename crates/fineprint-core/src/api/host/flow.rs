@@ -189,6 +189,9 @@ impl World {
                     ExpiryHook::PlayerStopsControlling { object, player } => {
                         self.combat_object(*object).and_then(|e| e.controller) != Some(*player)
                     }
+                    ExpiryHook::BeginningOfStep { player, .. } if self.has_lost(*player) => {
+                        matches!(event,Some(TurnEvent::TurnBegins{player:p,..}) if p==player)
+                    }
                     _ => event.is_some_and(|e| effects::hook_expires(hook, e)),
                 };
                 if expired {
@@ -254,6 +257,9 @@ impl World {
         let hook = effects::expiry_hook(self, &ctx, duration).map_err(err)?;
         let timestamp = self.game.stamp_resolved_effect().map_err(err)?;
         for &(object, player) in changes {
+            if !self.influence(ctx.controller, player) {
+                continue;
+            }
             let Some(permanent) = self.permanents.get(object) else {
                 continue;
             };

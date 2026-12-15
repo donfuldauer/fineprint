@@ -618,7 +618,11 @@ impl World {
                     }
                     _ => {}
                 }
-                events.push(EventInstance::new(e).with_applied(instance.applied_effects().clone()));
+                if self.game.player_count() == 2 || self.effect_in_scope(&e) {
+                    events.push(
+                        EventInstance::new(e).with_applied(instance.applied_effects().clone()),
+                    );
+                }
             }
         }
         Ok(EventBatch::new(events))

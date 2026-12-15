@@ -664,7 +664,20 @@ impl Session {
         let chunk = self.chunk.as_ref().ok_or(ApiError::NoPendingChoice)?;
         let mut base = chunk.base().clone();
         let index = u64::try_from(chunk.answers().len()).map_err(internal)?;
-        base.play.checkpoints.insert(index, Arc::new(next));
+        if chunk.pending().is_some_and(|q| {
+            matches!(
+                q.choice_type,
+                ChoiceType::PriorityAction
+                    | ChoiceType::MulliganDecision
+                    | ChoiceType::DeclareAttackers
+                    | ChoiceType::DeclareBlockers
+                    | ChoiceType::PregameAction
+            )
+        }) {
+            base.play.checkpoints.insert(index, Arc::new(next));
+        } else {
+            base.play.nested_departures.push((index, player));
+        }
         let tap = Arc::new(Mutex::new(None));
         let chunk = ChoiceSession::replay(base, procedure(Arc::clone(&tap)), chunk.answers())
             .map_err(internal)?;

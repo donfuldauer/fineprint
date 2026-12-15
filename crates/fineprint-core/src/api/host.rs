@@ -458,6 +458,9 @@ impl Transactional for World {
 impl GameStartHost for World {
     fn before_decision(&mut self, request: u64) {
         self.restore_edit(request);
+        if let Err(e) = self.apply_nested_losses(request) {
+            self.play.error = Some(e);
+        }
     }
 
     fn game(&self) -> &GameState {
@@ -633,6 +636,9 @@ impl HeartbeatHost for World {
     }
     fn before_decision(&mut self, request: u64) {
         self.restore_edit(request);
+        if let Err(e) = self.apply_nested_losses(request) {
+            self.play.error = Some(e);
+        }
     }
 
     fn game(&self) -> &GameState {
@@ -806,6 +812,9 @@ impl HeartbeatHost for World {
             .last()
             .ok_or_else(|| unsupported("no stack object"))?;
         let controller = top.controller;
+        if self.game.player_count() > 2 {
+            choices.departures.controllers.insert(top.id, controller);
+        }
         let trigger = match &top.kind {
             crate::resolve::EntryKind::Triggered(t) => {
                 t.source.map(|id| (id, t.ability_id.clone()))
@@ -1231,10 +1240,23 @@ pub(super) fn advance(w: &mut World, choices: &mut ChoiceContext<'_>) -> Result<
         return result.map(|_| ());
     }
     let order = w.game.turn_order().to_vec();
+    let mut dropped = vec![];
     let planned = {
         let view: &World = w;
-        scheduler.next_turn_with_choices(&order, &|p| !view.has_left_game(p), false, choices)?
+        scheduler.next_turn_recording_departures(
+            &order,
+            &|p| !view.has_left_game(p),
+            false,
+            choices,
+            &mut dropped,
+        )?
     };
+    for player in dropped {
+        w.fire_hooks(crate::effects::TurnEvent::TurnBegins {
+            player,
+            turn: w.game.turn().turn_number().saturating_add(1),
+        })?;
+    }
     let Some(planned) = planned else {
         w.scheduler = Some(scheduler);
         w.check_game_over();
@@ -1275,7 +1297,16 @@ pub(super) fn write_tap(tap: &Tap, world: Option<World>) {
 /// The match procedure: [`advance`], recording the live world in `tap` when it suspends.
 pub(super) fn procedure(tap: Tap) -> Procedure {
     Box::new(move |w: &mut World, choices: &mut ChoiceContext<'_>| {
+        if w.game.player_count() > 2 {
+            choices.departures.order = w.game.turn_order().to_vec();
+            choices.departures.losses = w.play.nested_departures.clone();
+            choices
+                .departures
+                .losses
+                .extend(w.play.departed.iter().map(|&p| (0, p)));
+        }
         let result = advance(w, choices);
+        w.apply_nested_losses(choices.next_request_id().get())?;
         if matches!(result, Err(Interrupt::Pending(_))) {
             write_tap(&tap, Some(w.clone()));
         }

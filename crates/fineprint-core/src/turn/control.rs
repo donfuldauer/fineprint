@@ -501,6 +501,25 @@ impl TurnScheduler {
         first_strike_damage_step: bool,
         choices: &mut ChoiceContext<'_>,
     ) -> Result<Option<PlannedTurn>, Interrupt> {
+        self.next_turn_recording_departures(
+            seat_order,
+            in_game,
+            first_strike_damage_step,
+            choices,
+            &mut Vec::new(),
+        )
+    }
+
+    /// CR 800.4k, 800.4m. Record the outer boundary of an absent seat's
+    /// would-be turn, including extra turns, without installing a turn plan.
+    pub(crate) fn next_turn_recording_departures(
+        &mut self,
+        seat_order: &[PlayerId],
+        in_game: &dyn Fn(PlayerId) -> bool,
+        first_strike_damage_step: bool,
+        choices: &mut ChoiceContext<'_>,
+        dropped: &mut Vec<PlayerId>,
+    ) -> Result<Option<PlannedTurn>, Interrupt> {
         if !seat_order.iter().any(|&p| in_game(p)) {
             return Ok(None);
         }
@@ -510,7 +529,7 @@ impl TurnScheduler {
             let (player, extra) = match self.extra_turns.pop() {
                 Some(p) => (p, true),
                 None => {
-                    let Some(p) = self.next_normal_player(seat_order, in_game) else {
+                    let Some(p) = self.next_normal_player(seat_order, &|_| true) else {
                         return Ok(None);
                     };
                     // A normal turn advances the normal order even when it is skipped or
@@ -521,6 +540,7 @@ impl TurnScheduler {
             };
             // CR 800.4k.
             if !in_game(player) {
+                dropped.push(player);
                 continue;
             }
             // CR 614.10, CR 614.10a: one pending skip of this player is consumed.

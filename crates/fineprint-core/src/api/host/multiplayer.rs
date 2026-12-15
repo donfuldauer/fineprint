@@ -6,6 +6,82 @@
 use super::*;
 
 impl World {
+    /// CR 800.4b-d, 801.10 and 801.13a. Check the final event after live
+    /// redirections as well as the original instruction.
+    pub(super) fn effect_in_scope(&self, event: &GameEvent) -> bool {
+        use crate::events::{CounterTarget, DamageTarget};
+        let source = self.play.hooks.current.as_ref().map(|c| c.controller);
+        let in_game = |p| !self.has_lost(p);
+        let seat = |p| source.map_or_else(|| in_game(p), |s| self.influence(s, p));
+        let object = |id| {
+            self.zones.object(id).is_none_or(|o| {
+                seat(self.live_controller(id).unwrap_or(o.controller))
+                    || self.sba_env.battle_protector(id).is_some_and(seat)
+            })
+        };
+        match *event {
+            GameEvent::CreateToken {
+                owner, controller, ..
+            } => seat(owner) && controller.is_none_or(seat),
+            GameEvent::ZoneChange {
+                object: id,
+                request,
+                ..
+            } => object(id) && request.controller.is_none_or(seat),
+            GameEvent::Damage {
+                target: DamageTarget::Player(player),
+                ..
+            }
+            | GameEvent::LifeChange { player, .. }
+            | GameEvent::Draw { player }
+            | GameEvent::AddCounters {
+                target: CounterTarget::Player(player),
+                ..
+            }
+            | GameEvent::RemoveCounters {
+                target: CounterTarget::Player(player),
+                ..
+            } => seat(player),
+            GameEvent::AddCounters {
+                target: CounterTarget::Object(id),
+                ..
+            }
+            | GameEvent::RemoveCounters {
+                target: CounterTarget::Object(id),
+                ..
+            }
+            | GameEvent::Damage {
+                target: DamageTarget::Object(id),
+                ..
+            }
+            | GameEvent::Tap { object: id }
+            | GameEvent::Untap { object: id }
+            | GameEvent::TurnFaceUp { object: id }
+            | GameEvent::TurnFaceDown { object: id } => object(id),
+            GameEvent::BecomeCopy { object: id, copied } => object(id) && object(copied),
+            GameEvent::Attach { attachment, target } => {
+                object(attachment)
+                    && match target {
+                        AttachTarget::Player(p) => seat(p),
+                        AttachTarget::Permanent(id) => object(id),
+                    }
+            }
+            _ => true,
+        }
+    }
+
+    pub(super) fn apply_nested_losses(&mut self, index: u64) -> Result<(), Interrupt> {
+        while let Some(&(at, seat)) = self.play.nested_departures.first() {
+            if at > index {
+                break;
+            }
+            self.play.nested_departures.remove(0);
+            if !self.has_lost(seat) {
+                self.lose_seat(seat)?;
+            }
+        }
+        Ok(())
+    }
     pub(super) fn limited_influence(&self, player: PlayerId) -> Option<u32> {
         self.format
             .players

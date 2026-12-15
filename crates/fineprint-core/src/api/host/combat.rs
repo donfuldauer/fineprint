@@ -374,9 +374,17 @@ impl World {
                                 .with_description("protection"),
                         )
                         .map_err(|e| failure(e.to_string()))?;
-                    registry
-                        .damage_sources
-                        .insert(key, sources.items.into_iter().collect());
+                    registry.damage_sources.insert(
+                        key,
+                        sources
+                            .items
+                            .into_iter()
+                            .filter(|&o| {
+                                self.live_controller(o)
+                                    .is_none_or(|p| self.influence(controller, p))
+                            })
+                            .collect(),
+                    );
                     ids.push(key);
                 }
             }

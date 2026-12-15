@@ -2899,3 +2899,39 @@ fn req_net_003_card_name_unknown_is_procedure_error() {
     .expect("known name");
     assert!(matches!(s.status(), Status::Done { output: 14, .. }));
 }
+
+/// REQ-FMT-003, CR 800.4g, 800.4h. A rule's successor differs from a
+/// source controller selecting a substitute for a public decision.
+#[test]
+fn req_fmt_003_departure_substitute_chooser() {
+    for source in [None, Some(o(8))] {
+        let session = ChoiceSession::start(
+            GameState::new(1, 4, 20).unwrap(),
+            move |_: &mut GameState, ctx: &mut ChoiceContext<'_>| {
+                ctx.departures.order = vec![p(1), p(2), p(3), p(4)];
+                ctx.departures.losses = vec![(0, p(2))];
+                ctx.departures.controllers.insert(o(8), p(1));
+                let mut req = number_request(ctx, 1, 3)?;
+                req.chooser = p(2);
+                req.hidden = false;
+                req.reason.source = source;
+                ctx.ask(req)
+            },
+        )
+        .unwrap();
+        let mut session = session;
+        let pending = session.pending().unwrap();
+        if source.is_some() {
+            assert_eq!(pending.chooser, p(1));
+            session
+                .submit(
+                    pending.request_id,
+                    ChoiceResponse::SubmitPlayer { player: p(4) },
+                )
+                .unwrap();
+            assert_eq!(session.pending().unwrap().chooser, p(4));
+        } else {
+            assert_eq!(pending.chooser, p(3));
+        }
+    }
+}

@@ -525,7 +525,14 @@ impl World {
             }
         }
         self.expire_flow(Some(&event))?;
-        let expired = |h: &ExpiryHook| effects::hook_expires(h, &event);
+        let absent = match event {
+            TurnEvent::TurnBegins { player, .. } if self.has_lost(player) => Some(player),
+            _ => None,
+        };
+        let expired = |h: &ExpiryHook| {
+            effects::hook_expires(h, &event)
+                || matches!(h,ExpiryHook::BeginningOfStep{player,..} if Some(*player)==absent)
+        };
         self.play.hooks.grants.retain(|(_, h)| !expired(h));
         self.play.hooks.shields.retain(|(id, h)| {
             if expired(h) {

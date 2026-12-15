@@ -7,6 +7,7 @@
 //! "#28 FP-027 — Suspension design: deterministic re-execution with a recorded answer list").
 
 use core::fmt;
+use fineprint_base::ids::{ObjectId, PlayerId};
 
 use fineprint_base::hash::Digest;
 
@@ -56,12 +57,21 @@ impl fmt::Debug for Inline<'_> {
     }
 }
 
+/// CR 800.4f-h. A player can leave while a procedure is suspended.
+#[derive(Debug, Default)]
+pub(crate) struct Departures {
+    pub(crate) order: Vec<PlayerId>,
+    pub(crate) losses: Vec<(u64, PlayerId)>,
+    pub(crate) controllers: std::collections::BTreeMap<ObjectId, PlayerId>,
+}
+
 /// The ask channel of one procedure run (REQ-NET-003).
 ///
 /// It replays the recorded answers in order and suspends at the first unanswered ask. A
 /// procedure gets it from a [`ChoiceSession`]; it holds no global state (R3).
 #[derive(Debug)]
 pub struct ChoiceContext<'a> {
+    pub(crate) departures: Departures,
     answers: &'a [ChoiceResponse],
     digests: &'a [Digest],
     /// Previously accepted choices inside an action interrupted by a sandbox
@@ -95,6 +105,7 @@ impl<'a> ChoiceContext<'a> {
             interrupted: Default::default(),
             resumed: 0,
             position: 0,
+            departures: Departures::default(),
             suspended: None,
             misuse: None,
             #[cfg(feature = "simulation")]
@@ -179,7 +190,11 @@ impl ChoiceContext<'_> {
         unless: bool,
     ) -> Result<ChoiceResponse, Interrupt> {
         let forced = matches!(&request.options, ChoiceOptions::Enumerated(options) if options.len()==1 && request.min==1 && request.max==1);
-        let answer = self.ask_inner(request)?;
+        let answer = if self.departures.losses.is_empty() {
+            self.ask_inner(request)?
+        } else {
+            self.ask_remaining(request)?
+        };
         if let Some(detector) = self.loops.as_mut() {
             use crate::loops::AnswerRelation::*;
             // CR 733.5, 733.6. A pass and declining the alternative continue the
@@ -198,6 +213,95 @@ impl ChoiceContext<'_> {
         Ok(answer)
     }
 
+    fn ask_remaining(
+        &mut self,
+        mut request: PendingChoiceRequest,
+    ) -> Result<ChoiceResponse, Interrupt> {
+        use super::{ChoicePayload, ChoiceReason, ChoiceType, ValidatorContract, ValidatorRule};
+        let at = self.next_request_id().get();
+        let departed = |p| {
+            self.departures
+                .losses
+                .iter()
+                .any(|&(index, player)| index <= at && player == p)
+        };
+        if !departed(request.chooser) {
+            return self.ask_inner(request);
+        }
+        // CR 800.4f. No one pays a departed player's optional costs.
+        if matches!(
+            request.payload,
+            ChoicePayload::PayManaAndCosts { optional: true, .. }
+        ) {
+            return Ok(ChoiceResponse::DeclineOptionalPayment);
+        }
+        if request.hidden
+            || matches!(
+                request.choice_type,
+                ChoiceType::PriorityAction
+                    | ChoiceType::MulliganDecision
+                    | ChoiceType::DeclareAttackers
+                    | ChoiceType::DeclareBlockers
+                    | ChoiceType::PayManaAndCosts
+            )
+        {
+            return Ok(request.default_on_timeout);
+        }
+        let order = &self.departures.order;
+        let start = order
+            .iter()
+            .position(|&p| p == request.chooser)
+            .unwrap_or_default();
+        let mut players: Vec<_> = order
+            .iter()
+            .cycle()
+            .skip(start)
+            .take(order.len())
+            .copied()
+            .filter(|&p| !departed(p))
+            .collect();
+        let Some(&next) = players.first() else {
+            return Ok(request.default_on_timeout);
+        };
+        request.chooser = next;
+        // CR 800.4g. The object controller chooses a replacement opponent.
+        // A rule choice instead passes directly to the next seat (CR 800.4h).
+        if let Some(controller) = request
+            .reason
+            .source
+            .and_then(|id| self.departures.controllers.get(&id).copied())
+            .filter(|&p| !departed(p))
+        {
+            if players.len() > 1 {
+                players.retain(|&p| p != controller);
+            }
+            let selection = PendingChoiceRequest {
+                request_id: self.next_request_id(),
+                chooser: controller,
+                choice_type: ChoiceType::ChoosePlayer,
+                reason: ChoiceReason {
+                    cr: "CR 800.4g".to_string(),
+                    source: request.reason.source,
+                },
+                min: 1,
+                max: 1,
+                hidden: false,
+                reveal_to: vec![],
+                default_on_timeout: ChoiceResponse::SubmitPlayer { player: players[0] },
+                options: ChoiceOptions::Validator(ValidatorContract {
+                    min: 1,
+                    max: 1,
+                    rule: ValidatorRule::Payload,
+                }),
+                payload: ChoicePayload::ChoosePlayer { players },
+            };
+            if let ChoiceResponse::SubmitPlayer { player } = self.ask_inner(selection)? {
+                request.chooser = player;
+                request.request_id = self.next_request_id();
+            }
+        }
+        self.ask_inner(request)
+    }
     fn ask_inner(&mut self, request: PendingChoiceRequest) -> Result<ChoiceResponse, Interrupt> {
         if self.suspended.is_some() {
             let e = ChoiceError::Procedure(
