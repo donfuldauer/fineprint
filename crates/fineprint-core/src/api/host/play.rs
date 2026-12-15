@@ -35,6 +35,7 @@ pub(crate) struct Intervention {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
+    pub(super) child_checkpoint: Option<Tap>,
     pub(crate) child_seed: Option<u64>,
     pub(crate) inline_subgames: bool,
     pub(crate) returned_children: usize,

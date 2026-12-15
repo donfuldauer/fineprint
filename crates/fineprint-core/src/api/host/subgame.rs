@@ -52,6 +52,12 @@ impl World {
             // Session intercepts this internal checkpoint before publishing any
             // request. No user response is required to start a mandatory game.
             self.play.child_seed = Some(seed);
+            // Resolution runs on a transactional clone. Save the exact
+            // library and PRNG state before Pending discards that clone.
+            // Detach the tap first so the snapshot cannot retain itself.
+            if let Some(checkpoint) = self.play.child_checkpoint.take() {
+                write_tap(&checkpoint, Some(self.clone()));
+            }
             c.ask(PendingChoiceRequest {
                 request_id: c.next_request_id(),
                 chooser: player,

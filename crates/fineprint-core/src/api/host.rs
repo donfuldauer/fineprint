@@ -1443,10 +1443,19 @@ pub(super) fn procedure(tap: Tap) -> Procedure {
                 .losses
                 .extend(w.play.departed.iter().map(|&p| (0, p)));
         }
+        // CR 730.2. A checkpoint is local to this execution, never shared
+        // with a replay, a rejected submission or a fork of the session.
+        w.play.child_checkpoint =
+            crate::format::subgames::enabled(&w.format).then(|| Arc::new(Mutex::new(None)));
         let result = advance(w, choices);
+        let checkpoint = w.play.child_checkpoint.take();
         w.apply_nested_losses(choices.next_request_id().get())?;
         if matches!(result, Err(Interrupt::Pending(_))) {
-            write_tap(&tap, Some(w.clone()));
+            let pending = checkpoint
+                .as_ref()
+                .and_then(read_tap)
+                .unwrap_or_else(|| w.clone());
+            write_tap(&tap, Some(pending));
         }
         result
     })
