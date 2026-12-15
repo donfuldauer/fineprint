@@ -291,7 +291,7 @@ impl World {
         });
         Ok(id)
     }
-    fn pop_entry(&mut self, id: ObjectId) {
+    pub(super) fn pop_entry(&mut self, id: ObjectId) {
         if let Some(e) = self.play.stack.iter().find(|e| e.id == id)
             && let EntryKind::Triggered(t) = &e.kind
             && let Some(source) = t.source
