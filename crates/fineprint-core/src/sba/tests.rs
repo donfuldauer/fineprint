@@ -1919,7 +1919,23 @@ fn ceasing_copies_capture_all_lki_before_any_removal() {
     w.env.spell_copies = BTreeSet::from([a, b]);
     let out = pass(&mut w);
     assert_eq!(out.ceased, [a, b]);
-    assert!(out.executed.is_empty());
+    // REQ-EVENT-001, REQ-EVENT-002: a single link ends exactly once.
+    assert_eq!(out.executed.len(), 1);
+    assert_eq!(out.executed[0].events.len(), 1);
+    assert_eq!(
+        out.executed[0].events[0].unattached,
+        [crate::events::UnattachRecord {
+            attachment: b,
+            host: AttachTarget::Permanent(a)
+        }]
+    );
+    assert_eq!(w.events.log().batches().last(), out.executed.last());
+    let occurrences = crate::triggers::events_from_batch(&out.executed[0]);
+    assert_eq!(occurrences.len(), 1);
+    assert_eq!(
+        occurrences[0].kinds,
+        [fineprint_dsl::ability::EventKind::Unattached]
+    );
     assert_eq!(w.lki.get(a).unwrap().attached_here(), [b]);
     assert_eq!(
         w.lki.get(b).unwrap().permanent().unwrap().attached_to(),
@@ -2093,7 +2109,7 @@ fn batch_shape(out: &SbaOutcome) -> BatchShape {
                     kind,
                     amount,
                 } => removals.push((*o, kind.clone(), *amount)),
-                GameEvent::Unattach { .. } => {}
+                GameEvent::Unattach { .. } | GameEvent::UnattachFrom { .. } => {}
                 other => panic!("unexpected event {other:?}"),
             }
         }
@@ -2107,7 +2123,9 @@ fn unattach_events(out: &SbaOutcome) -> Vec<ObjectId> {
         .iter()
         .flat_map(|b| &b.events)
         .filter_map(|ev| match ev.instance.event() {
-            GameEvent::Unattach { attachment } => Some(*attachment),
+            GameEvent::Unattach { attachment } | GameEvent::UnattachFrom { attachment, .. } => {
+                Some(*attachment)
+            }
             _ => None,
         })
         .collect()
@@ -3556,7 +3574,9 @@ fn prevented_move_still_removes_counters_and_unattaches() {
         .map(|ev| ev.instance.event())
         .collect();
     assert_eq!(events.len(), 3);
-    assert!(matches!(events.first(), Some(GameEvent::Unattach { attachment }) if *attachment == c));
+    assert!(
+        matches!(events.first(), Some(GameEvent::UnattachFrom { attachment,.. }) if *attachment == c)
+    );
 
     // Control: without the Skip the creature leaves; same single batch.
     let (mut w, host, c) = build();
@@ -3704,7 +3724,9 @@ fn unattach_events_in_the_batch_reach_triggers_with_look_back() {
                 target: CounterTarget::Object(o),
                 ..
             } => ("counters", *o),
-            GameEvent::Unattach { attachment } => ("unattach", *attachment),
+            GameEvent::Unattach { attachment } | GameEvent::UnattachFrom { attachment, .. } => {
+                ("unattach", *attachment)
+            }
             other => panic!("unexpected {other:?}"),
         })
         .collect();
@@ -7089,4 +7111,38 @@ fn sba_f13_follow_up_chooser_is_controller_after_sba_batch() {
     assert_eq!(asked_stale[0].chooser, p(2));
     assert_eq!(calls, [0, 0]);
     stale.out.expect("the pass failed");
+}
+
+// REQ-SBA-001, REQ-EVENT-001. CR 704.5n, CR 701.3d.
+#[test]
+fn earlier_replacement_attachment_survives_planned_unattach() {
+    let mut w = World::new();
+    let d = w.create(1, ZoneKind::Battlefield, equipment());
+    let gear = w.create(1, ZoneKind::Battlefield, equipment());
+    let old = AttachTarget::Player(p(2));
+    let new = AttachTarget::Permanent(w.creature(1, 3));
+    w.attach(d, old);
+    w.attach(gear, old);
+    let mut matcher = EventMatcher::new(BusEventKind::Unattach);
+    matcher.affected_object = Some(d);
+    w.registry
+        .add(ReplacementEffect::new(
+            e(1),
+            matcher,
+            Action::Instead(vec![GameEvent::Attach {
+                attachment: gear,
+                target: new,
+            }]),
+        ))
+        .unwrap();
+    let out = pass(&mut w);
+    assert_eq!(w.permanents.attached_to(gear), Some(new));
+    assert_eq!(out.executed[0].events.len(), 1);
+    assert_eq!(
+        out.executed[0].events[0].unattached,
+        [crate::events::UnattachRecord {
+            attachment: gear,
+            host: old
+        }]
+    );
 }

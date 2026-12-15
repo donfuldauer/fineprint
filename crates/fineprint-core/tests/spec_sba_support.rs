@@ -1667,7 +1667,9 @@ pub fn unattach_events(r: &SbaRun) -> Vec<ObjectId> {
     executed_events(r)
         .into_iter()
         .filter_map(|e| match e {
-            GameEvent::Unattach { attachment } => Some(attachment),
+            GameEvent::Unattach { attachment } | GameEvent::UnattachFrom { attachment, .. } => {
+                Some(attachment)
+            }
             _ => None,
         })
         .collect()

@@ -798,7 +798,11 @@ fn perform_findings(
     // (round 3)").
     let mut moves: Vec<GameEvent> = unattaching
         .iter()
-        .map(|&attachment| GameEvent::Unattach { attachment })
+        .filter_map(|&attachment| {
+            ctx.permanents
+                .attached_to(attachment)
+                .map(|host| GameEvent::UnattachFrom { attachment, host })
+        })
         .collect();
     moves.extend(
         moving
@@ -927,6 +931,29 @@ fn perform_findings(
             _ => continue,
         };
         capture_ceasing_lki(ctx, id, permanents, markers)?;
+    }
+    // CR 701.3d, 603.10c: end precisely the links still present after replacements.
+    // Both endpoints can cease. Index by attachment to emit each link once, after
+    // capturing every pre-departure record and before removing either endpoint.
+    let mut links = BTreeMap::new();
+    for &(id, _, _) in &targets {
+        if let Some(host) = ctx.permanents.attached_to(id) {
+            links.insert(id, host);
+        }
+        let host = AttachTarget::Permanent(id);
+        for attachment in ctx.permanents.attachments_of(host) {
+            links.insert(attachment, host);
+        }
+    }
+    if !links.is_empty() {
+        let endings = links
+            .into_iter()
+            .map(|(attachment, host)| GameEvent::UnattachFrom { attachment, host })
+            .collect();
+        executed.push(
+            ctx.execute_batch(&EventBatch::from_events(endings))
+                .map_err(|e| BusInterrupt::Error(BusError::Event(e)))?,
+        );
     }
     let mut ceased = Vec::new();
     let mut removed_from_game = Vec::new();
