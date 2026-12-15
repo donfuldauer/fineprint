@@ -232,7 +232,9 @@ impl<'a> LockRecord<'a> {
 
     /// Records that `effect` applied to the object.
     pub(super) fn record(&mut self, effect: EffectId) {
-        self.applied.insert(effect);
+        if !self.links.is_empty() {
+            self.applied.insert(effect);
+        }
     }
 
     /// Whether the linked part `effect` applies (CR 613.6): its anchor applied to the object

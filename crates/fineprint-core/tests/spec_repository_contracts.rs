@@ -183,3 +183,106 @@ fn req_nfr_011_ci_and_review_gates() {
     require(review, &["request_changes_workflow: true"]);
     require(block(review, "  auto_review:"), &["- \"^review-base/.*\""]);
 }
+
+/// REQ-ARCH-001, REQ-NFR-001, REQ-NFR-004 and REQ-NFR-005.
+/// Both sides use the shared Rust DSL, while the offline compiler and grammar
+/// stay out of the engine dependency set. Client data belongs outside the tree.
+#[test]
+fn req_arch_001_compiler_boundary() {
+    let channel = read("rust-toolchain.toml");
+    let version = channel
+        .lines()
+        .find_map(|l| l.strip_prefix("channel = \"")?.strip_suffix('"'))
+        .unwrap();
+    let parts: Vec<_> = version.split('.').collect();
+    assert_eq!(parts.len(), 3);
+    assert!(parts.iter().all(|s| s.parse::<u32>().is_ok()));
+    let workspace = read("Cargo.toml");
+    for name in ["core", "dsl", "ingest"] {
+        require(&workspace, &[&format!("\"crates/fineprint-{name}\",")]);
+    }
+    let engine = read("crates/fineprint-core/Cargo.toml");
+    let compiler = read("crates/fineprint-ingest/Cargo.toml");
+    require(&engine, &["fineprint-dsl.workspace = true"]);
+    require(
+        &compiler,
+        &[
+            "fineprint-dsl.workspace = true",
+            "pest.workspace = true",
+            "pest_derive.workspace = true",
+        ],
+    );
+    for line in engine.lines().filter(|l| !l.trim_start().starts_with('#')) {
+        for offline in ["fineprint-ingest", "pest", "pest_derive"] {
+            assert!(
+                !line.split([' ', '.', '"', '=']).any(|word| word == offline),
+                "{line}"
+            );
+        }
+    }
+    require(
+        &read(".gitignore"),
+        &["ingest-cache/", "*.fpdb", "scryfall-*.json"],
+    );
+}
+
+/// REQ-NFR-007. CI fetches the baseline into an ignored directory and
+/// checks the committed digests. Empty entries are reserved for exclusions.
+#[test]
+fn req_nfr_007_citation_index_and_fetch() {
+    require(&read(".gitignore"), &["cr-cache/"]);
+    require(
+        &read(".github/workflows/cr.yml"),
+        &[
+            "path: cr-cache",
+            "run: cargo xtask cr fetch",
+            "run: cargo xtask cr fetch --force",
+            "run: cargo xtask cr check",
+        ],
+    );
+    let index: serde_json::Value = serde_json::from_str(&read("docs/cr-citations.json")).unwrap();
+    assert_eq!(index["hashAlgorithm"], "sha256-normalized-v1");
+    let citations = index["citations"].as_object().unwrap();
+    assert!(!citations.is_empty());
+    for (id, entry) in citations {
+        let digest = entry["sha256"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no digest for {id}"));
+        assert_eq!(digest.len(), 64, "{id}");
+        assert!(digest.bytes().all(|b| b.is_ascii_hexdigit()), "{id}");
+        assert!(!entry["locations"].as_array().unwrap().is_empty(), "{id}");
+    }
+}
+
+/// REQ-NFR-012. All distribution manifests expose the same SPDX license.
+#[test]
+fn req_nfr_012_distribution_licenses() {
+    require(&read("LICENSE"), &["Mozilla Public License Version 2.0"]);
+    let manifest = read("Cargo.toml");
+    let members = manifest
+        .split_once("members = [")
+        .unwrap()
+        .1
+        .split_once(']')
+        .unwrap()
+        .0;
+    let mut count = 0;
+    for member in members
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix('"')?.strip_suffix("\","))
+    {
+        require(
+            &read(&format!("{member}/Cargo.toml")),
+            &["license = \"MPL-2.0\""],
+        );
+        count += 1;
+    }
+    assert!(count > 0);
+    require(
+        &read("bindings/dotnet/FinePrint.Core/FinePrint.Core.csproj"),
+        &["<PackageLicenseExpression>MPL-2.0</PackageLicenseExpression>"],
+    );
+    let wasm: serde_json::Value =
+        serde_json::from_str(&read("bindings/wasm-js/package.json")).unwrap();
+    assert_eq!(wasm["license"], "MPL-2.0");
+}

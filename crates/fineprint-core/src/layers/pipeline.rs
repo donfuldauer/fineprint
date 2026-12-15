@@ -547,13 +547,29 @@ fn applies_to(
     id: ObjectId,
     state: &Evaluated,
 ) -> bool {
+    matches_affected(
+        effect,
+        env,
+        id,
+        state,
+        effect_controller(eid, effect, env, id, state),
+    )
+}
+
+pub(super) fn matches_affected(
+    effect: &ContinuousEffect,
+    env: &dyn LayerEnvironment,
+    id: ObjectId,
+    state: &Evaluated,
+    controller: PlayerId,
+) -> bool {
     match &effect.affected {
         Affected::Objects(set) => set.contains(&id),
         Affected::Selector(selector) => env.matches(
             selector,
             &MatchContext {
                 source: effect.source,
-                effect_controller: effect_controller(eid, effect, env, id, state),
+                effect_controller: controller,
                 candidate: id,
                 candidate_view: state,
             },
