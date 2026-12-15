@@ -435,6 +435,31 @@ fn realm(input: &str) -> &str {
     }
 }
 
+// Match the structured subtype first. Several singular labels already end in s.
+fn push_creature(output: &mut String, term: &str) -> bool {
+    let label = creature(term);
+    if label != term {
+        output.push_str(label);
+        return true;
+    }
+    let singular = match term {
+        "Cybermen" => "Cyberman",
+        "Drixes" => "Drix",
+        "Lhurgoyves" => "Lhurgoyf",
+        _ => match term.strip_suffix('s') {
+            Some(base) => base,
+            None => return false,
+        },
+    };
+    let label = creature(singular);
+    if label == singular {
+        return false;
+    }
+    output.push_str(label);
+    output.push('s');
+    true
+}
+
 /// Normalize complete source terms without touching card names or words that
 /// merely contain the same letters. Punctuation and whitespace stay intact.
 pub(super) fn rules_text(text: &str, name: &str) -> String {
@@ -443,12 +468,17 @@ pub(super) fn rules_text(text: &str, name: &str) -> String {
         ("Empower Jace", "Empower Ally"),
         ("Open an Attraction", "Open a Venue"),
         ("open an Attraction", "open a Venue"),
-        ("Time Lord", "Time Keeper"),
     ];
     let word = |ch: char| ch.is_alphanumeric() || ch == '_';
     let mut output = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(ch) = rest.chars().next() {
+        // The untap symbol shares its letter with a subtype.
+        if let Some(after) = rest.strip_prefix("{Q}") {
+            output.push_str("{Q}");
+            rest = after;
+            continue;
+        }
         if !word(ch) {
             output.push(ch);
             rest = &rest[ch.len_utf8()..];
@@ -469,6 +499,31 @@ pub(super) fn rules_text(text: &str, name: &str) -> String {
         }
         let end = rest.find(|c| !word(c)).unwrap_or(rest.len());
         let (term, after) = rest.split_at(end);
+        // Prefer complete multiword and punctuated labels to individual words.
+        let compound = if term == "Time" && after.starts_with(' ') {
+            let next = &after[1..];
+            end + 1 + next.find(|c| !word(c)).unwrap_or(next.len())
+        } else {
+            // A source label contains at most two internal separators. Avoid
+            // rescanning a long chain of hyphenated words for every component.
+            rest.char_indices()
+                .filter(|(_, c)| !word(*c))
+                .take(3)
+                .enumerate()
+                .find_map(|(index, (offset, c))| {
+                    (index == 2 || !matches!(c, '’' | '\'' | '-')).then_some(offset)
+                })
+                .unwrap_or(rest.len())
+        };
+        let phrase = rest[..compound].trim_end_matches(['’', '\'', '-']);
+        let base = phrase
+            .strip_suffix("'s")
+            .or_else(|| phrase.strip_suffix("’s"))
+            .unwrap_or(phrase);
+        if push_creature(&mut output, base) {
+            rest = &rest[base.len()..];
+            continue;
+        }
         output.push_str(match term {
             "planeswalker" => "luminary",
             "planeswalkers" => "luminaries",
@@ -483,8 +538,6 @@ pub(super) fn rules_text(text: &str, name: &str) -> String {
             "Contraption" => "Device",
             "Contraptions" => "Devices",
             "Vibranium" => "Resonantite",
-            "Phyrexian" => "Augmented",
-            "Eldrazi" => "Voidborn",
             _ => keyword(card_type(term)),
         });
         rest = after;
@@ -496,6 +549,68 @@ pub(super) fn rules_text(text: &str, name: &str) -> String {
 mod tests {
     use crate::import::normalize::normalize_card;
     use serde_json::json;
+
+    // REQ-ING-002, REQ-ING-004: translate labels without changing names or symbols.
+    #[test]
+    fn complete_creature_terms_in_rules_text() {
+        assert_eq!(
+            super::rules_text(
+                "Myr Lab, Myr’s Myrs; Thopters, Time Lords. C’tan, C'tan, El-Aurians, Vau-N’Akat. {Q} Myriad.",
+                "Myr Lab"
+            ),
+            "Myr Lab, Gearling’s Gearlings; Rotorlings, Time Keepers. Kin019, Kin019, Kin027s, Kin083. {Q} Myriad."
+        );
+    }
+
+    // REQ-ING-004, REQ-ING-006: subtype references become self triggers after import.
+    #[test]
+    fn imported_creature_self_triggers() {
+        use crate::{grammar::Grammar, tokenize::TokenizerConfig};
+        use fineprint_dsl::{
+            text::{NameRefKind, TextToken},
+            vocab::RulesVocabulary,
+        };
+        let config = TokenizerConfig::default();
+        let grammar = Grammar::new(RulesVocabulary::bundled().unwrap(), &config);
+        for (source, target) in [
+            ("Myr", "Gearling"),
+            ("Time Lord", "Time Keeper"),
+            ("Jem’Hadar", "Kin036"),
+            ("El-Aurian", "Kin027"),
+        ] {
+            let record = normalize_card(&json!({
+                "oracle_id":"00000000-0000-4000-8000-000000000001",
+                "layout":"normal", "name":"Synthetic probe", "mana_cost":"{1}",
+                "type_line":format!("Creature — {source}"),
+                "oracle_text":format!("When this {source} enters, draw a card.")
+            }))
+            .unwrap();
+            assert_eq!(record.faces[0].subtypes.join(" "), target);
+            assert_eq!(
+                record.faces[0].rules_text.as_deref(),
+                Some(format!("When this {target} enters, draw a card.").as_str())
+            );
+            let parsed = grammar.parse(&record);
+            assert!(
+                parsed.faces[0].abilities[0]
+                    .body
+                    .tokens
+                    .tokens()
+                    .iter()
+                    .any(|t| matches!(
+                        t,
+                        TextToken::NameRef {
+                            kind: NameRefKind::SelfRef,
+                            ..
+                        }
+                    ))
+            );
+            assert!(parsed.fully_parsed(), "{parsed:?}");
+            let node = serde_json::to_value(&parsed.abilities[0][0].ast[0]).unwrap();
+            assert_eq!(node["trigger"]["event"]["subject"]["ref"], "SELF");
+            assert_eq!(node["effect"][0]["op"], "DRAW");
+        }
+    }
 
     // REQ-ING-002, REQ-DSL-014: source records and the generated vocabulary share labels.
     #[test]

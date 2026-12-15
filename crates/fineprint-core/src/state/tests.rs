@@ -1110,9 +1110,9 @@ fn deserialize_rejects_each_invalid_case() {
     // Wrong type: format_version as a string.
     let mut b = bytes.clone();
     let mut fv = fixstr("format_version");
-    fv.push(0x02);
+    fv.push(u8::try_from(STATE_FORMAT_VERSION).unwrap());
     let at = find(&b, &fv) + fv.len() - 1;
-    b.splice(at..=at, fixstr("1"));
+    b.splice(at..=at, fixstr(&STATE_FORMAT_VERSION.to_string()));
     assert_decode_err(GameState::deserialize(&b));
     // Wrong type: a negative integer where a u64 player id is expected.
     let mut b = bytes.clone();
