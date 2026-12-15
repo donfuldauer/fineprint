@@ -110,6 +110,9 @@ const PRIORITY_CR: &str = "CR 117.3";
 /// Every method must be a deterministic function of the host and the answers (R3): a
 /// `ChoiceSession` re-runs the heartbeat from its base state after every accepted answer.
 pub trait HeartbeatHost {
+    /// Apply any host checkpoint for this decision before deriving the menu.
+    fn before_decision(&mut self, _request: u64) {}
+
     /// The game state: turn order, active player, player designations.
     fn game(&self) -> &GameState;
 
@@ -532,10 +535,11 @@ enum Asked {
 
 /// Step 3 (CR 117.3): one `PRIORITY_ACTION` request of `player`.
 fn ask_priority<H: HeartbeatHost + ?Sized>(
-    host: &H,
+    host: &mut H,
     player: PlayerId,
     choices: &mut ChoiceContext<'_>,
 ) -> Result<Asked, Interrupt> {
+    host.before_decision(choices.next_request_id().get());
     let actions = host.priority_actions(player);
     // CR 800.4a: a player who left the game while their actions were collected is not asked;
     // "priority passes to the next player in turn order who's still in the game".

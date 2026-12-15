@@ -811,6 +811,7 @@ fn run_untap<H: TurnHost + ?Sized>(
     host.check_day_night(state.previous_active)?;
     // CR 502.3: third, the active player determines which permanents untap, then untaps them
     // all simultaneously.
+    host.before_decision(choices.next_request_id().get());
     let options = host.untap_options(active);
     if options.choosable.is_empty() {
         // No decision: the host's forced list, as given; nothing to untap, no call
@@ -906,6 +907,7 @@ fn cleanup_discard<H: TurnHost + ?Sized>(
     let Some(max_size) = host.max_hand_size(active) else {
         return Ok(());
     };
+    host.before_decision(choices.next_request_id().get());
     let mut hand = host.hand(active);
     hand.sort_unstable();
     hand.dedup();

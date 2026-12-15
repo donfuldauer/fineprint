@@ -389,9 +389,11 @@ impl Engine {
                 .preview_auto_tap(session(s)?, player(p)?, &cost(mana)?)
                 .map(|plans| Value::Array(plans.iter().map(solution).collect()))
                 .map_err(err),
-            ("executeSandboxCommand" | "proposeShortcut" | "forkMatch", _) => {
-                Err(format!("{UNSUPPORTED}{method}"))
-            }
+            ("executeSandboxCommand", [s, request]) => e
+                .execute_sandbox_command(session(s)?, &decode(request.clone())?)
+                .map(step)
+                .map_err(err),
+            ("proposeShortcut" | "forkMatch", _) => Err(format!("{UNSUPPORTED}{method}")),
             _ => Err(format!("unknown method or invalid argument list: {method}")),
         }
     }

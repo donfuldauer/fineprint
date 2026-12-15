@@ -30,6 +30,10 @@ use fineprint_dsl::mana::ManaCostDSL;
 pub(crate) struct Play {
     pub(crate) opening: Option<crate::turn::start::StartCursor>,
     pub(crate) suspended: Option<crate::choice::ChoiceType>,
+    pub(super) suppress_triggers: bool,
+    pub(crate) checkpoints: BTreeMap<u64, Arc<World>>,
+    pub(crate) resume: Option<Arc<(World, Vec<ChoiceResponse>)>>,
+    pub(crate) spawn: Option<fineprint_dsl::card::CardDefinitionDSL>,
     // Ephemeral markers within one resumable chunk. Never included in canonical state.
     pub(crate) domain: Vec<crate::api::domain::Marker>,
     pub(crate) back_faces: BTreeSet<ObjectId>,

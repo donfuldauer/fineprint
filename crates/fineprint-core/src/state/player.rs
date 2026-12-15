@@ -16,6 +16,8 @@ use fineprint_base::ids::PlayerId;
 /// designations without engine changes); this type only carries the value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum DesignationValue {
     /// The designation is present and carries no value.
     Flag,

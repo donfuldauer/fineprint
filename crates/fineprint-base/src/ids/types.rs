@@ -19,7 +19,7 @@ macro_rules! id_type {
         $(#[$doc])*
         ///
         /// Ordering is the numeric order of the inner `u64`.
-        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, serde::Serialize, serde::Deserialize)]
         pub struct $name(u64);
 
         impl $name {

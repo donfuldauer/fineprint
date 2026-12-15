@@ -83,6 +83,8 @@ pub(super) fn format(timeout: TimeoutPolicy) -> FormatConfig {
         card_policy: CardPolicy::casual(),
         timeout_policy: timeout,
         deck_lists_open: false,
+        free_graveyard_reorder: false,
+        allow_engine_undo: false,
         ante: false,
         digital_extensions: DigitalExtensions {
             enabled: false,

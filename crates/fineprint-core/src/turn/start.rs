@@ -44,6 +44,9 @@ pub struct StartReport {
 
 /// The game-side operations the game start needs (the seam of this module).
 pub trait GameStartHost {
+    /// Apply any host checkpoint for this decision before deriving the menu.
+    fn before_decision(&mut self, _request: u64) {}
+
     /// The game state (the PRNG, the turn order and the players live here).
     fn game(&self) -> &GameState;
     /// The game state, mutably.
@@ -157,13 +160,14 @@ fn shuffle_library<H: GameStartHost + ?Sized>(
 /// `Ok(None)` takes a mulligan. `forced` is the last mulligan (the whole hand goes to the
 /// bottom, so no further mulligan): the player orders the bottom and `TakeMulligan` is rejected.
 fn ask_mulligan<H: GameStartHost + ?Sized>(
-    host: &H,
+    host: &mut H,
     player: PlayerId,
     taken: u64,
     to_bottom: u64,
     forced: bool,
     choices: &mut ChoiceContext<'_>,
 ) -> Result<Option<Vec<ObjectId>>, Interrupt> {
+    host.before_decision(choices.next_request_id().get());
     let hand = host.hand(player);
     let default_bottom: Vec<ObjectId> = hand
         .iter()
@@ -225,6 +229,7 @@ fn ask_pregame<H: GameStartHost + ?Sized>(
     eligible: Vec<ObjectId>,
     choices: &mut ChoiceContext<'_>,
 ) -> Result<(), Interrupt> {
+    host.before_decision(choices.next_request_id().get());
     let max = u64::try_from(eligible.len()).unwrap_or(u64::MAX);
     let request = PendingChoiceRequest {
         request_id: choices.next_request_id(),

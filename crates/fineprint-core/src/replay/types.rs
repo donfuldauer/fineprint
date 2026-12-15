@@ -41,6 +41,11 @@ pub struct ReplayHeader {
 /// One accepted engine call of a recorded match (REQ-API-005).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReplayAction {
+    /// Execute a sandbox command at the current decision.
+    Sandbox {
+        /// The strictly decoded SandboxRequest as JSON.
+        request: String,
+    },
     /// `submit_action(player, PlayerAction::Respond { request_id, response })`; every pass is
     /// one of these.
     Respond {

@@ -177,7 +177,10 @@ impl CanonicalEncode for CounterTarget {
 /// A phase of the turn (REQ-EVENT-001, CR 500.1).
 ///
 /// Canonical tags: `Beginning` 0, `PrecombatMain` 1, `Combat` 2, `PostcombatMain` 3, `Ending` 4.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(deny_unknown_fields)]
 pub enum Phase {
     /// The beginning phase.
     Beginning,
@@ -215,7 +218,10 @@ impl CanonicalEncode for Phase {
 /// Canonical tags: `Untap` 0, `Upkeep` 1, `Draw` 2, `BeginningOfCombat` 3, `DeclareAttackers` 4,
 /// `DeclareBlockers` 5, `FirstStrikeDamage` 6, `CombatDamage` 7, `EndOfCombat` 8, `End` 9,
 /// `Cleanup` 10.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(deny_unknown_fields)]
 pub enum Step {
     /// The untap step.
     Untap,
