@@ -74,23 +74,54 @@ impl Session {
         next.catalog = Arc::clone(&self.origin.cards);
         let logged = self.live.events.log().len();
         let tap = Arc::new(Mutex::new(None));
-        let current = self.chunk.as_ref();
-        let interactive = request.run_sba_and_triggers_after
-            || matches!(request.command, SandboxCommand::MoveObject { .. });
+        let mut immediate = request.clone();
+        immediate.run_sba_and_triggers_after = false;
+        let restored = if rewind {
+            mode.execute(&mut next, &immediate).map_err(rejected)?;
+            let saved = next.play.resume.take().ok_or(ApiError::NoPendingChoice)?;
+            Some(
+                ChoiceSession::replay(saved.0.clone(), procedure(Arc::clone(&tap)), &saved.1)
+                    .map_err(rejected)?,
+            )
+        } else {
+            None
+        };
+        let current = restored
+            .as_ref()
+            .or(self.chunk.as_ref())
+            .ok_or(ApiError::NoPendingChoice)?;
+        let req = current.pending().ok_or(ApiError::NoPendingChoice)?;
+        let movement = matches!(request.command, SandboxCommand::MoveObject { .. });
         let mut fresh_tick = false;
-        let chunk = if !rewind
-            && interactive
-            && let Some(req) = current
-                .and_then(Chunk::pending)
-                .filter(|r| fork::boundary(r))
-        {
-            // Move and settlement may require an affected player's decision.
-            // Replay the intervention before resuming the suspended procedure.
-            next.play.resume = None;
-            next.play.suspended = Some(req.choice_type);
-            next.play.intervention = Some(Box::new(request.clone()));
+        let chunk = if request.run_sba_and_triggers_after || movement {
+            // Replay from a direct turn/opening boundary. A nested cast or
+            // resolution supplies only its already accepted action prefix.
+            let (mut anchor, answers) = if fork::boundary(req)
+                || matches!(
+                    req.choice_type,
+                    ChoiceType::MulliganDecision | ChoiceType::PregameAction
+                ) {
+                next.play.suspended = next.scheduler.is_some().then_some(req.choice_type);
+                (next, Vec::new())
+            } else {
+                let (anchor, start) = fork::before_action(current)?;
+                (anchor, current.answers()[start..].to_vec())
+            };
+            anchor.catalog = Arc::clone(&self.origin.cards);
+            anchor.play.resume = None;
+            if !movement && !rewind {
+                mode.execute(&mut anchor, &immediate).map_err(rejected)?;
+            }
+            anchor
+                .play
+                .interventions
+                .push(super::super::host::Intervention {
+                    movement: movement.then(|| request.command.clone()),
+                    settle: request.run_sba_and_triggers_after,
+                    answers,
+                });
             let chunk =
-                ChoiceSession::start(next, procedure(Arc::clone(&tap))).map_err(rejected)?;
+                ChoiceSession::start(anchor, procedure(Arc::clone(&tap))).map_err(rejected)?;
             match chunk.status() {
                 Status::Pending(r) => {
                     fresh_tick = r.choice_type != req.choice_type;
@@ -103,24 +134,22 @@ impl Session {
                 }
                 Status::Done { .. } => return Err(ApiError::NoPendingChoice),
             }
+        } else if rewind {
+            restored
         } else {
             mode.execute(&mut next, request).map_err(rejected)?;
-            let (mut base, answers) = if rewind {
-                let saved = next.play.resume.as_ref().ok_or(ApiError::NoPendingChoice)?;
-                saved.as_ref().clone()
-            } else {
-                let chunk = current.ok_or(ApiError::NoPendingChoice)?;
-                (chunk.base().clone(), chunk.answers().to_vec())
-            };
-            let index = u64::try_from(answers.len()).map_err(internal)?;
             next.play.resume = None;
-            if next.game_over.is_some() {
-                None
-            } else {
-                if !rewind || request.run_sba_and_triggers_after {
-                    base.play.checkpoints.insert(index, Arc::new(next.clone()));
-                }
-                let mut chunk = ChoiceSession::replay(base, procedure(Arc::clone(&tap)), &answers)
+            let answers = current.answers();
+            if fork::boundary(req)
+                || matches!(
+                    req.choice_type,
+                    ChoiceType::MulliganDecision | ChoiceType::PregameAction
+                )
+            {
+                let mut base = current.base().clone();
+                let index = req.request_id.get();
+                base.play.checkpoints.insert(index, Arc::new(next.clone()));
+                let chunk = ChoiceSession::replay(base, procedure(Arc::clone(&tap)), answers)
                     .map_err(rejected)?;
                 if !read_tap(&tap)
                     .ok_or(ApiError::NoPendingChoice)?
@@ -128,28 +157,26 @@ impl Session {
                     .checkpoints
                     .is_empty()
                 {
-                    // Nested actions run inside a transaction. Only commute an edit
-                    // across its prefix if doing so reproduces the edited world.
-                    use crate::txn::Transactional;
-                    let current = current.ok_or(ApiError::NoPendingChoice)?;
-                    let (mut anchor, start) = fork::before_action(current)?;
-                    anchor.catalog = Arc::clone(&self.origin.cards);
-                    mode.execute(&mut anchor, request).map_err(rejected)?;
-                    chunk = ChoiceSession::replay(
-                        anchor,
-                        procedure(Arc::clone(&tap)),
-                        &answers[start..],
-                    )
-                    .map_err(rejected)?;
-                    let reached = read_tap(&tap).ok_or(ApiError::NoPendingChoice)?;
-                    if reached.state_hash() != next.state_hash()
-                        || chunk.pending().map(|r| r.choice_type)
-                            != current.pending().map(|r| r.choice_type)
-                    {
-                        return Err(rejected("edit would change the unfinished action"));
-                    }
-                    next = reached;
+                    return Err(rejected("sandbox checkpoint was not consumed"));
                 }
+                Some(chunk)
+            } else {
+                // Only commute a nested edit across an action prefix if doing
+                // so reproduces the edited world.
+                use crate::txn::Transactional;
+                let (mut anchor, start) = fork::before_action(current)?;
+                anchor.catalog = Arc::clone(&self.origin.cards);
+                mode.execute(&mut anchor, request).map_err(rejected)?;
+                let chunk =
+                    ChoiceSession::replay(anchor, procedure(Arc::clone(&tap)), &answers[start..])
+                        .map_err(rejected)?;
+                let reached = read_tap(&tap).ok_or(ApiError::NoPendingChoice)?;
+                if reached.state_hash() != next.state_hash()
+                    || chunk.pending().map(|r| r.choice_type) != Some(req.choice_type)
+                {
+                    return Err(rejected("edit would change the unfinished action"));
+                }
+                next = reached;
                 Some(chunk)
             }
         };

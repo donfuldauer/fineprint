@@ -150,11 +150,11 @@ impl SandboxHost for World {
         *self = Arc::unwrap_or_clone(snapshot);
     }
     fn apply(&mut self, command: &SandboxCommand) -> Result<SandboxApplied, SandboxError> {
-        self.apply_with_choices(command, &mut ChoiceContext::auto_default())
+        self.apply_with_choices(command, &mut ChoiceContext::interactive())
             .map_err(reject)
     }
     fn run_sba_and_triggers(&mut self) -> Result<(), SandboxError> {
-        self.settle_edit(&mut ChoiceContext::auto_default())
+        self.settle_edit(&mut ChoiceContext::interactive())
             .map_err(reject)
     }
 }
@@ -162,13 +162,13 @@ impl SandboxHost for World {
 impl World {
     pub(super) fn intervene(
         &mut self,
-        request: &crate::sandbox::SandboxRequest,
+        request: &Intervention,
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
-        if !matches!(request.command, SandboxCommand::RewindToSnapshot { .. }) {
-            self.apply_with_choices(&request.command, choices)?;
+        if let Some(command) = &request.movement {
+            self.apply_with_choices(command, choices)?;
         }
-        if request.run_sba_and_triggers_after {
+        if request.settle {
             self.settle_edit(choices)?;
         }
         Ok(())

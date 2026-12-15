@@ -1439,3 +1439,51 @@ fn test_ability(id: &str) -> AbilityAST {
     }))
     .expect("valid synthetic ability")
 }
+
+/// REQ-OBJ-002, CR 731.2a, 702.140e. Token definitions work on either side of a merge.
+#[test]
+fn merged_live_token_definitions() {
+    let top = mutate_card("mutator", "{3}", 3);
+    let mut token = def(
+        "test.token",
+        LayoutBehavior::Token,
+        vec![with_pt(
+            face(FaceKind::Main, "fish", None, &["Creature"]),
+            2,
+            2,
+        )],
+    );
+    let merged = MergedPermanent::new(
+        vec![comp(&top, false, true), comp(&token, true, true)],
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        merged.live_characteristics(vocab()).unwrap().abilities,
+        abilities(&["mutator", "fish"])
+    );
+    let merged = MergedPermanent::new(
+        vec![comp(&token, true, true), comp(&top, false, true)],
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        merged.live_characteristics(vocab()).unwrap().abilities,
+        abilities(&["fish", "mutator"])
+    );
+    assert_eq!(merged.mana_value(vocab()).unwrap(), 0);
+    assert!(merged.is_token());
+    token.layout = LayoutBehavior::DfcToken;
+    token.faces.push(with_pt(
+        face(FaceKind::Back, "changed", None, &["Creature"]),
+        4,
+        3,
+    ));
+    let mut back = comp(&token, true, true);
+    back.query.status.face_up = super::FaceUp::Back;
+    let merged = MergedPermanent::new(vec![back, comp(&top, false, true)], true).unwrap();
+    assert_eq!(
+        merged.live_characteristics(vocab()).unwrap().abilities,
+        abilities(&["changed", "mutator"])
+    );
+}

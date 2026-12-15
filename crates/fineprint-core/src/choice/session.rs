@@ -64,7 +64,12 @@ impl fmt::Debug for Inline<'_> {
 pub struct ChoiceContext<'a> {
     answers: &'a [ChoiceResponse],
     digests: &'a [Digest],
-    /// The number of asks made so far in this run.
+    /// Previously accepted choices inside an action interrupted by a sandbox
+    /// edit. Revalidate them without consuming new replies or request ids.
+    interrupted: std::collections::VecDeque<ChoiceResponse>,
+    /// Already validated local asks, excluded from the new answer list.
+    resumed: usize,
+    /// New answers consumed so far in this run.
     position: usize,
     /// The digest of the request this run suspended on, once it has.
     suspended: Option<Digest>,
@@ -87,6 +92,8 @@ impl<'a> ChoiceContext<'a> {
         ChoiceContext {
             answers,
             digests,
+            interrupted: Default::default(),
+            resumed: 0,
             position: 0,
             suspended: None,
             misuse: None,
@@ -115,7 +122,13 @@ impl<'a> ChoiceContext<'a> {
         self.misuse.clone()
     }
 
-    /// Sandbox settlement and test hook (F95): a context with no recorded answers that answers every ask with the
+    /// A component-only call can report a pending decision to its caller,
+    /// but cannot supply a player response. The facade uses a ChoiceSession.
+    pub(crate) fn interactive() -> ChoiceContext<'static> {
+        ChoiceContext::new(&[], &[])
+    }
+
+    /// Test and noninteractive procedure hook (F95): a context with no recorded answers that answers every ask with the
     /// request's `default_on_timeout` instead of suspending. Asks are checked exactly as on the
     /// live path (id, well-formedness, valid default); nothing is recorded. Not part of any
     /// session: [`ChoiceSession`] never builds one.
@@ -128,11 +141,17 @@ impl<'a> ChoiceContext<'a> {
 }
 
 impl ChoiceContext<'_> {
+    pub(crate) fn resume_interrupted(&mut self, answers: Vec<ChoiceResponse>) {
+        self.interrupted.extend(answers);
+    }
+
     /// The id the next [`ChoiceContext::ask`] must carry: the 0-based position of that ask in
     /// this run's ask sequence (REQ-NET-003).
     #[must_use]
     pub fn next_request_id(&self) -> RequestId {
-        RequestId::new(u64::try_from(self.position).unwrap_or(u64::MAX))
+        RequestId::new(
+            u64::try_from(self.position.saturating_add(self.resumed)).unwrap_or(u64::MAX),
+        )
     }
 
     /// Asks a player to decide (REQ-NET-003).
@@ -199,6 +218,11 @@ impl ChoiceContext<'_> {
         if let Err(e) = well_formed(&request) {
             self.misuse.get_or_insert_with(|| e.clone());
             return Err(Interrupt::Error(e));
+        }
+        if let Some(answer) = self.interrupted.pop_front() {
+            request.validate(&answer).map_err(ChoiceError::Procedure)?;
+            self.resumed += 1;
+            return Ok(answer);
         }
         let index = self.position;
         match (self.answers.get(index), self.digests.get(index)) {
@@ -326,7 +350,7 @@ where
                         .to_owned(),
                 ));
             }
-            if ctx.position < answers.len() {
+            if ctx.position < answers.len() || !ctx.interrupted.is_empty() {
                 // A recorded answer was never asked for again.
                 return Err(ChoiceError::Divergence {
                     index: ctx.position,

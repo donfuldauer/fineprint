@@ -242,11 +242,11 @@ engine-level tooling, not a CR procedure (SRS 2.5), and cites no rule.
   The binding takes `executeSandboxCommand(session, request)`. For example,
   `{"command":{"MutatePlayer":{"player":1,"mutations":[{"SetLife":12}]}},"runSbaAndTriggersAfter":true}`.
   The world processes moves on the event bus. Replacement and trigger bypass are independent.
-  The optional settle uses the same SBA and placement loop as priority. A move or settle at
-  priority, combat declaration or cleanup discard can ask a player to choose a replacement or
-  order triggers. Check the returned pending choice and submit the response as in normal play.
-  Inside an unfinished action, edits must preserve its replayed state and decision type.
-  Such edits and rewinds use timeout defaults for any new choices raised by the command.
+  The optional settle uses the same SBA and placement loop as priority. A move or settle can
+  ask a player to choose a replacement or order triggers, even inside a cast or after a rewind.
+  Check the returned pending choice and submit the response as in normal play. The interrupted
+  action resumes with its earlier decisions validated against the edited world. A direct edit
+  without settlement must preserve the replayed state and decision type.
 - **History (#212, #345).** `allowEngineUndo` enables rewind. `freeGraveyardReorder`
   separately enables graveyard reordering. Both format options default to false.
   A permitted call latches `sandboxed` in the views and replay header, including after a rewind.

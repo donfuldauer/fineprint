@@ -26,6 +26,13 @@ use fineprint_dsl::card::CardFaceDSL;
 use fineprint_dsl::expr::Zone;
 use fineprint_dsl::mana::ManaCostDSL;
 
+#[derive(Clone, Debug)]
+pub(crate) struct Intervention {
+    pub(crate) movement: Option<crate::sandbox::SandboxCommand>,
+    pub(crate) settle: bool,
+    pub(crate) answers: Vec<ChoiceResponse>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
     pub(super) phased_under: BTreeMap<ObjectId, PlayerId>,
@@ -52,7 +59,7 @@ pub(crate) struct Play {
     pub(super) injected: Vec<crate::triggers::TriggerRegistration>,
     pub(super) suppress_triggers: bool,
     pub(crate) injections: Option<Digest>,
-    pub(crate) intervention: Option<Box<crate::sandbox::SandboxRequest>>,
+    pub(crate) interventions: Vec<Intervention>,
     pub(crate) checkpoints: BTreeMap<u64, Arc<World>>,
     pub(crate) resume: Option<Arc<(World, Vec<ChoiceResponse>)>>,
     // Ephemeral markers within one resumable chunk. Never included in canonical state.

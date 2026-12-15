@@ -226,7 +226,7 @@ fn continuation(
     let Some(chunk) = parent.chunk.as_ref() else {
         return Ok((sampled, vec![]));
     };
-    if sampled.scheduler.is_none()
+    if (sampled.scheduler.is_none() && chunk.base().play.interventions.is_empty())
         || sampled.game_over.is_some()
         || chunk.pending().is_some_and(boundary)
     {
@@ -270,13 +270,35 @@ fn continuation(
         }
     }
     anchor.play.knowledge = sampled.play.knowledge;
+    for mut edit in std::mem::take(&mut anchor.play.interventions) {
+        if !edit.answers.is_empty() {
+            edit.answers = sampled_prefix(&anchor, viewer, &edit.answers)?
+                .answers()
+                .to_vec();
+        }
+        anchor.play.interventions.push(edit);
+    }
+    let probe = sampled_prefix(&anchor, viewer, &chunk.answers()[index..])?;
+    let invalid = || ApiError::IllegalResponse("sample cannot resume this action".into());
+    let decision = |r: &PendingChoiceRequest| (r.chooser, r.choice_type);
+    if probe.pending().map(decision) != chunk.pending().map(decision) {
+        return Err(invalid());
+    }
+    Ok((anchor, probe.answers().to_vec()))
+}
+
+fn sampled_prefix(
+    anchor: &World,
+    viewer: PlayerId,
+    answers: &[ChoiceResponse],
+) -> Result<Chunk, ApiError> {
     // Re-derive the unfinished action in the sampled world. A priority
     // declaration has to occur on its new menu. Other private selections
     // from a different seat are regenerated from the sampled request.
     let invalid = || ApiError::IllegalResponse("sample cannot resume this action".into());
     let mut probe = ChoiceSession::start(anchor.clone(), procedure(Arc::new(Mutex::new(None))))
         .map_err(|_| invalid())?;
-    for input in &chunk.answers()[index..] {
+    for input in answers {
         let r = probe.pending().ok_or_else(invalid)?;
         let answer = if matches!(input, ChoiceResponse::PassPriority) {
             // Passing is represented by can_pass, outside the action list.
@@ -294,11 +316,7 @@ fn continuation(
         };
         probe.submit(r.request_id, answer).map_err(|_| invalid())?;
     }
-    let decision = |r: &PendingChoiceRequest| (r.chooser, r.choice_type);
-    if probe.pending().map(decision) != chunk.pending().map(decision) {
-        return Err(invalid());
-    }
-    Ok((anchor, probe.answers().to_vec()))
+    Ok(probe)
 }
 
 /// A local save key, separate from the network state hash. Include private
@@ -312,10 +330,12 @@ fn root_key(
     prefix.encode_canonical(&mut bytes);
     world.play.injections.encode_canonical(&mut bytes);
     world.replacements.encode_canonical(&mut bytes);
-    if let Some(request) = &world.play.intervention {
-        serde_json::to_vec(request)
+    for edit in &world.play.interventions {
+        serde_json::to_vec(&edit.movement)
             .map_err(internal)?
             .encode_canonical(&mut bytes);
+        edit.settle.encode_canonical(&mut bytes);
+        edit.answers.encode_canonical(&mut bytes);
     }
     parent.state_version().encode_canonical(&mut bytes);
     parent.sandbox.sandboxed().encode_canonical(&mut bytes);
@@ -508,6 +528,75 @@ mod tests {
         assert_eq!(e.get_pending_choice(id).unwrap(), Some(q));
     }
 
+    fn interrupt_target(e: &mut RulesEngine, saved: &[u8]) {
+        use crate::sandbox::{SandboxCommand, SandboxRequest};
+        let id = e.deserialize_state(saved).unwrap();
+        let object = e.session(id).unwrap().live.zones.contents(ZoneId::Hand(P2))[0];
+        for command in [
+            SandboxCommand::InjectReplacementEffect {
+                node: serde_json::json!({
+                    "abilityId":"pause","kind":"REPLACEMENT","optional":true,
+                    "match":{"event":"ZONE_CHANGE","affected":{"ref":"SELF"},"filters":{"to":"GRAVEYARD"}},
+                    "replaceWith":[{"op":"SKIP"}]
+                }),
+                controller: P2,
+                source: Some(object),
+            },
+            SandboxCommand::MoveObject {
+                object,
+                to: ZoneId::Graveyard(P2),
+                position: crate::zones::Position::Top,
+                bypass_replacements: false,
+                bypass_triggers: false,
+            },
+        ] {
+            e.execute_sandbox_command(
+                id,
+                &SandboxRequest {
+                    command,
+                    run_sba_and_triggers_after: false,
+                },
+            )
+            .unwrap();
+        }
+        let pending = e.get_pending_choice(id).unwrap().unwrap();
+        assert_eq!(pending.chooser, P2);
+        assert_eq!(pending.choice_type, ChoiceType::ChooseOptionalTrigger);
+        let save = e.serialize_state(id).unwrap();
+        let copy = e.deserialize_state(&save).unwrap();
+        for session in [id, copy] {
+            let before = e.session(session).unwrap().state_version();
+            let respond = |response| PlayerAction::Respond {
+                request_id: pending.request_id,
+                response,
+            };
+            assert!(
+                e.submit_action(session, P1, respond(ChoiceResponse::Yes))
+                    .is_err()
+            );
+            assert_eq!(e.serialize_state(session).unwrap(), save);
+            e.submit_action(session, P2, respond(ChoiceResponse::Yes))
+                .unwrap();
+            // The original cast is still in progress. Replaying its declaration
+            // must not consume a second action id or ask either seat to recast.
+            assert_eq!(e.session(session).unwrap().state_version(), before + 1);
+            let resumed = e.get_pending_choice(session).unwrap().unwrap();
+            assert_eq!(resumed.chooser, P1);
+            assert_eq!(resumed.choice_type, ChoiceType::ChooseTargets);
+            e.execute_sandbox_command(
+                session,
+                &SandboxRequest {
+                    command: SandboxCommand::RewindToSnapshot { ticks: 1 },
+                    run_sba_and_triggers_after: true,
+                },
+            )
+            .unwrap();
+            let restored = e.get_pending_choice(session).unwrap().unwrap();
+            assert_eq!(restored.choice_type, ChoiceType::ChooseOptionalTrigger);
+            assert_eq!(restored.chooser, P2);
+        }
+    }
+
     #[test]
     fn req_api_004_host_nested_target_undo_and_private_prior() {
         use crate::choice::{ChoicePayload, ChoiceTarget};
@@ -559,6 +648,7 @@ mod tests {
             if let Some(prior) = &save {
                 assert_eq!(prior, &bytes);
             }
+            interrupt_target(&mut e, &bytes);
             save = Some(bytes);
             let set = SandboxRequest {
                 command: SandboxCommand::MutatePlayer {

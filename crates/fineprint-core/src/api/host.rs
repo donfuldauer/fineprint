@@ -42,6 +42,7 @@ mod flow_tests;
 mod instructions;
 mod payments;
 mod play;
+pub(super) use play::Intervention;
 mod puzzle;
 mod replacement;
 mod resolve;
@@ -1160,8 +1161,14 @@ impl TurnHost for World {
 /// # Errors
 /// `Interrupt::Pending` when a player must decide, or any error of the game start or the turn.
 pub(super) fn advance(w: &mut World, choices: &mut ChoiceContext<'_>) -> Result<(), Interrupt> {
-    if let Some(request) = w.play.intervention.take() {
-        w.intervene(&request, choices)?;
+    // The newest command temporarily interrupts the previous decision.
+    // Resume the unfinished action after its edits have settled.
+    for edit in std::mem::take(&mut w.play.interventions).into_iter().rev() {
+        w.intervene(&edit, choices)?;
+        if w.game_over.is_some() {
+            return Ok(());
+        }
+        choices.resume_interrupted(edit.answers);
     }
     if w.game_over.is_some() {
         return Ok(());
