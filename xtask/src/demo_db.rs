@@ -4,7 +4,7 @@
 
 //! Build the synthetic client demonstration, optionally exercising complete seeded matches.
 //! REQ-NFR-004, REQ-TEST-001. No imported or externally downloaded data are used.
-use fineprint_bot::RandomLegal;
+use fineprint_bot::{DemoBot, RandomLegal};
 use fineprint_core::{
     api::{CardDatabaseArtifact, GameOverReason, IRulesEngine, MatchConfig, RulesEngine},
     format::{DeckSubmission, RULES_BASELINE, preset},
@@ -20,6 +20,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::Path,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 #[path = "../../tests/fixtures/cards/loader.rs"]
@@ -27,7 +28,8 @@ mod library;
 
 const DECKS: &str = include_str!("../../tests/demo-decks/decks.json");
 const LABELS: &str = include_str!("../../tests/demo-decks/labels.json");
-const USAGE: &str = "cargo xtask demo-db [--games <count>] [--seed <first>]";
+const USAGE: &str =
+    "cargo xtask demo-db [--games <count>] [--seed <first>] [--policy demo|random] [--jobs <1-64>]";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -140,28 +142,66 @@ fn load(db: &[u8]) -> Result<RulesEngine, String> {
     Ok(engine)
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Policy {
+    Demo,
+    Random,
+}
+
 impl Demo {
-    fn exercise(&self, first: u64, games: u64) -> Result<(), String> {
-        // Drop completed matches in bounded batches instead of retaining the whole sweep.
-        let mut engine = load(&self.db)?;
+    fn exercise(&self, first: u64, games: u64, policy: Policy, jobs: usize) -> Result<(), String> {
         let last = first
             .checked_add(games.saturating_sub(1))
             .ok_or("seed range overflows")?;
-        if games > 0 {
-            eprintln!("Playing {games} demo games with seeds {first} through {last}");
+        if games == 0 {
+            return load(&self.db)?
+                .create_match(self.config.clone(), first)
+                .map(|_| ())
+                .map_err(|e| format!("seed {first}: {e:?}"));
         }
-        for seed in first..=last {
-            if seed != first && (seed - first).is_multiple_of(16) {
+        let jobs = jobs.min(usize::try_from(games).unwrap_or(usize::MAX));
+        eprintln!(
+            "Playing {games} {policy:?} games with seeds {first} through {last} on {jobs} workers"
+        );
+        let completed = AtomicU64::new(0);
+        std::thread::scope(|scope| {
+            let mut workers = Vec::new();
+            for worker in 0..jobs {
+                let count = &completed;
+                workers.push(scope.spawn(move || {
+                    let seeds = (first..=last).skip(worker).step_by(jobs);
+                    self.play(seeds, policy, games, count)
+                }));
+            }
+            for worker in workers {
+                worker.join().map_err(|_| "demo worker panicked")??;
+            }
+            Ok(())
+        })
+    }
+    fn play(
+        &self,
+        seeds: impl Iterator<Item = u64>,
+        policy: Policy,
+        games: u64,
+        count: &AtomicU64,
+    ) -> Result<(), String> {
+        // Drop completed matches in bounded batches instead of retaining the whole sweep.
+        let mut engine = load(&self.db)?;
+        for (index, seed) in seeds.enumerate() {
+            if index != 0 && index.is_multiple_of(16) {
                 engine = load(&self.db)?;
             }
             let session = engine
                 .create_match(self.config.clone(), seed)
                 .map_err(|e| format!("seed {seed}: {e:?}"))?;
-            if games == 0 {
-                break;
-            }
-            let result = RandomLegal::new(!seed)
-                .play(&mut engine, session, 16384)
+            let mut random = RandomLegal::new(!seed);
+            let mut demo = DemoBot::new(!seed);
+            let result = engine
+                .simulate_match(session, 16384, |request| match policy {
+                    Policy::Demo => demo.answer(request),
+                    Policy::Random => random.answer(request),
+                })
                 .map_err(|e| format!("seed {seed}: {e:?}"))?;
             if !matches!(
                 result.reason,
@@ -169,7 +209,7 @@ impl Demo {
             ) {
                 return Err(format!("seed {seed}: unexpected result {result:?}"));
             }
-            let completed = seed - first + 1;
+            let completed = count.fetch_add(1, Ordering::Relaxed) + 1;
             if completed == 1 || completed == games || completed.is_multiple_of(10) {
                 eprintln!("{completed} / {games} completed");
             }
@@ -187,11 +227,31 @@ impl Demo {
 fn execute(args: &[String]) -> Result<(), String> {
     let mut games = None;
     let mut seed = None;
+    let mut policy = None;
+    let mut jobs = None;
     for pair in args.chunks(2) {
         let [key, value] = pair else {
             return Err(USAGE.into());
         };
         let slot = match key.as_str() {
+            "--policy" if policy.is_none() => {
+                policy = Some(match value.as_str() {
+                    "demo" => Policy::Demo,
+                    "random" => Policy::Random,
+                    _ => return Err(USAGE.into()),
+                });
+                continue;
+            }
+            "--jobs" if jobs.is_none() => {
+                jobs = Some(
+                    value
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|n| (1..=64).contains(n))
+                        .ok_or(USAGE)?,
+                );
+                continue;
+            }
             "--games" if games.is_none() => &mut games,
             "--seed" if seed.is_none() => &mut seed,
             _ => return Err(USAGE.into()),
@@ -200,7 +260,12 @@ fn execute(args: &[String]) -> Result<(), String> {
     }
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/demo");
     let demo = build(DECKS, LABELS)?;
-    demo.exercise(seed.unwrap_or_default(), games.unwrap_or_default())?;
+    demo.exercise(
+        seed.unwrap_or_default(),
+        games.unwrap_or_default(),
+        policy.unwrap_or(Policy::Demo),
+        jobs.unwrap_or(1),
+    )?;
     demo.write(&dir)?;
     println!("Wrote demo.fpdb and decks.json in {}", dir.display());
     Ok(())
@@ -226,8 +291,8 @@ mod tests {
         let again = build(DECKS, LABELS).unwrap();
         assert_eq!(demo.db, again.db);
         assert_eq!(demo.json, again.json);
-        demo.exercise(u64::MAX, 0).unwrap();
-        assert!(demo.exercise(u64::MAX, 2).is_err());
+        demo.exercise(u64::MAX, 0, Policy::Demo, 1).unwrap();
+        assert!(demo.exercise(u64::MAX, 2, Policy::Random, 1).is_err());
         let data: serde_json::Value = serde_json::from_slice(&demo.json).unwrap();
         assert_ne!(data["decks"][0]["deck"], data["decks"][1]["deck"]);
         for d in &demo.config.decks {
@@ -250,11 +315,84 @@ mod tests {
         assert!(build(&DECKS.replacen("12", "11", 1), LABELS).is_err());
         assert!(build(DECKS, "{}").is_err());
         assert!(load(&[]).is_err());
+        assert_eq!(run(&["--jobs".into(), "0".into()]), 1);
+        assert_eq!(run(&["--jobs".into(), "65".into()]), 1);
+        assert_eq!(run(&["--policy".into(), "unknown".into()]), 1);
         assert_eq!(run(&["--seed".into()]), 1);
         assert_eq!(run(&["--games".into(), "x".into()]), 1);
         assert_eq!(
             run(&["--games".into(), "1".into(), "--games".into(), "2".into()]),
             1
         );
+    }
+    fn check_parity(demo: &Demo, seed: u64) {
+        use fineprint_core::api::{ApiError, PlayerAction, UNSUPPORTED};
+        use fineprint_core::choice::ChoiceResponse;
+        let mut simulated = load(&demo.db).unwrap();
+        let mut interactive = load(&demo.db).unwrap();
+        let session = simulated.create_match(demo.config.clone(), seed).unwrap();
+        let live = interactive.create_match(demo.config.clone(), seed).unwrap();
+        let mut first = DemoBot::new(!seed);
+        let mut second = DemoBot::new(!seed);
+        let mut cast = false;
+        let mut attacked = false;
+        let result = simulated.simulate_match(session,16384,|q| {
+            let pending = interactive.get_pending_choice(live).unwrap().unwrap();
+            assert_eq!(*q,pending,"seed {seed}");
+            let answer = first.answer(q).unwrap();
+            assert_eq!(Some(answer.clone()),second.answer(&pending));
+            let outcome = interactive.submit_action(live,pending.chooser,PlayerAction::Respond {
+                request_id:pending.request_id,
+                response:answer.clone(),
+            });
+            if let Err(e) = outcome {
+                assert!(matches!(&e, ApiError::IllegalResponse(reason) if !reason.starts_with(UNSUPPORTED)), "seed {seed}: {e:?}");
+            } else {
+                cast |= matches!(answer,ChoiceResponse::InitiateCast {..});
+                attacked |= matches!(&answer, ChoiceResponse::SubmitAttackers {attacks} if !attacks.is_empty());
+            }
+            Some(answer)
+        }).unwrap();
+        assert_eq!(interactive.game_over(live).unwrap(), Some(result));
+        assert!(
+            cast && attacked,
+            "seed {seed} must exercise spells and combat"
+        );
+    }
+
+    #[test]
+    fn short_demo_matches_interactive_engine() {
+        let mut demo = build(DECKS, LABELS).unwrap();
+        demo.config.format.deck.min_main = 8;
+        demo.config.format.starting_hand_size = 6;
+        demo.config.format.starting_life = 2;
+        for deck in &mut demo.config.decks {
+            deck.main.retain(|entry| {
+                matches!(
+                    entry.card_def_id.as_str(),
+                    "test.basic_mountain"
+                        | "test.haste_2_1"
+                        | "test.basic_forest_control"
+                        | "test.vanilla_green_2_2"
+                )
+            });
+            for entry in &mut deck.main {
+                entry.count = 4;
+            }
+        }
+        for seed in [0, 1] {
+            check_parity(&demo, seed);
+        }
+        demo.exercise(0, 2, Policy::Demo, 2).unwrap();
+    }
+
+    #[test]
+    #[ignore = "two complete 60-card interactive games, run explicitly for the acceptance gate"]
+    fn full_demo_matches_interactive_engine() {
+        let demo = build(DECKS, LABELS).unwrap();
+        for seed in [0, 1] {
+            check_parity(&demo, seed);
+            eprintln!("seed {seed} matched the interactive game");
+        }
     }
 }
