@@ -951,7 +951,11 @@ impl StateHost {
     fn build_world(&self, setup: &Setup) -> Result<World, String> {
         RulesVocabulary::bundled().map_err(|e| format!("rules vocabulary: {e}"))?;
         let live = live_format(setup)?;
-        let trial = if setup.format == smoke::FORMAT && setup.priority.is_none() {
+        // REQ-ING-010. A placement trial inspects one non-castable object.
+        // No priority session starts, so its triggered and replacement
+        // abilities are observable characteristics, never executed effects.
+        let placement = setup.format == smoke::FORMAT && setup.priority.is_none();
+        let trial = if placement {
             let objects = setup.objects();
             let [object] = objects.as_slice() else {
                 return Err("expected one placed subject".into());
@@ -1075,7 +1079,7 @@ impl StateHost {
                     super::error::quote(&o.card)
                 ));
             };
-            if o.zone == ZoneName::Battlefield && live.is_none() {
+            if o.zone == ZoneName::Battlefield && live.is_none() && !placement {
                 for face in &def.faces {
                     for a in &face.abilities {
                         if matches!(a, AbilityAST::Triggered(_) | AbilityAST::Replacement(_)) {
@@ -1876,6 +1880,41 @@ mod tests {
         let w = h.build_world(&s.setup).unwrap();
         let id = w.zones.contents(ZoneId::Battlefield)[0];
         (w, id)
+    }
+
+    // CR 701.52, 702.159. REQ-ING-010, REQ-TEST-001.
+    #[test]
+    fn req_ing_010_attraction_placement_observes_trigger_without_priority() {
+        let mut def = CardDefinitionDSL::from_json(FLIER).unwrap();
+        def.layout = fineprint_dsl::card::LayoutBehavior::Attraction;
+        def.card_def_id = "test.placement".into();
+        let face = &mut def.faces[0];
+        face.card_types = vec!["Artifact".into()];
+        face.subtypes = vec!["Attraction".into()];
+        face.power = None;
+        face.toughness = None;
+        face.abilities = vec![serde_json::from_value(json!({
+            "kind":"TRIGGERED","abilityId":"visit",
+            "trigger":{"mode":"EVENT","event":{"kind":"ROLLED_DIE","subject":{"ref":"SELF"},"filters":{"variant":"VISIT_1"}}},
+            "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]
+        })).unwrap()];
+        let def = def.seal().unwrap();
+        let doc = json!({
+            "pzlVersion":1,"title":"Placement","requirements":["REQ-ING-010"],"cr":[],
+            "format":smoke::FORMAT, "rulesBaseline":crate::format::RULES_BASELINE,
+            "cardDatabase":{"version":"v","definitionHashes":{(def.card_def_id.clone()):def.definition_hash}},
+            "prngSeed":1,"players":[{"id":"p1","life":20},{"id":"p2","life":20}],
+            "battlefield":[{"id":"subject","card":def.card_def_id,"owner":"p1"}],
+            "turn":{"number":1,"activePlayer":"p1","phase":"PRECOMBAT_MAIN","step":"MAIN"},
+            "priority":null,"assertions":[{"kind":"characteristics","object":"subject","expect":{"abilities":["TRIGGERED"]}}]
+        });
+        let mut scenario = parse_scenario(&serde_json::to_vec(&doc).unwrap()).unwrap();
+        let mut host = StateHost::new();
+        host.add_card(def).unwrap();
+        let report = crate::scenario::run_scenario(&scenario, &mut host);
+        assert!(report.passed, "{}", report.to_text());
+        scenario.setup.format = "f".into();
+        assert!(host.build_world(&scenario.setup).is_err());
     }
 
     #[test]
