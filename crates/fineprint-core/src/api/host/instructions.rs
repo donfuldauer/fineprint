@@ -395,6 +395,9 @@ impl EffectHost for World {
         choices: &mut ChoiceContext<'_>,
         batch: EventBatch,
     ) -> Result<BusReport, Interrupt> {
+        // Nested proposals (e.g. milling for dredge) have already been
+        // executed and observed when the rewritten batch is ready.
+        let batch = self.apply_live_replacements(choices, batch)?;
         let before = self.clone();
         let mut registry = self.replacements.clone();
         let report = self

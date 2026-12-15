@@ -37,6 +37,7 @@ mod instructions;
 mod payments;
 mod play;
 mod puzzle;
+mod replacement;
 mod resolve;
 mod sagas;
 mod sandbox;
@@ -670,7 +671,28 @@ impl HeartbeatHost for World {
             }
             _ => None,
         };
-        match crate::resolve::resolve_top(self, choices)? {
+        let entrant = match &top.kind {
+            crate::resolve::EntryKind::Spell(facts)
+                if facts.permanent.is_some()
+                    && !crate::resolve::recheck_targets(self, top).all_illegal() =>
+            {
+                self.zones.object(top.id).map(|r| (top.id, r.card))
+            }
+            _ => None,
+        };
+        if let Some((id, _)) = entrant {
+            self.play.entry = self.plan_entry(choices, id, controller)?;
+        }
+        let outcome = crate::resolve::resolve_top(self, choices)?;
+        if let Some((_, card)) = entrant {
+            let plan = std::mem::take(&mut self.play.entry);
+            if let Some(id) = self.zones.object_of_card(card)
+                && self.permanents.get(id).is_some()
+            {
+                self.complete_entry(choices, id, plan)?;
+            }
+        }
+        match outcome {
             crate::resolve::ResolveOutcome::Resolved { object, .. } => {
                 self.publish(Domain::StackResolved { controller, object })
             }
@@ -829,12 +851,17 @@ impl TurnHost for World {
     fn draw_card(
         &mut self,
         player: PlayerId,
-        _choices: &mut ChoiceContext<'_>,
+        choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
         if self.game_over.is_some() {
             return Ok(());
         }
-        self.execute_one(GameEvent::Draw { player })
+        crate::effects::EffectHost::emit(
+            self,
+            choices,
+            EventBatch::from_events(vec![GameEvent::Draw { player }]),
+        )
+        .map(|_| ())
     }
 
     fn hand(&self, player: PlayerId) -> Vec<ObjectId> {

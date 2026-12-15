@@ -182,6 +182,13 @@ fn matches(
 ) -> bool {
     let subject_ok = match &matcher.subject {
         None => true,
+        // CR 603.2, CR 121.1. CONTROLLER references the player who drew,
+        // even though this event also carries the drawn object's new ID.
+        Some(EventSubject::Object(ObjectSelectorAST::Ref(
+            fineprint_dsl::expr::ReferenceAST::Controller,
+        ))) if matcher.kind == fineprint_dsl::ability::EventKind::Drawn => {
+            event.subject_player == Some(reg.controller)
+        }
         Some(EventSubject::Object(sel)) => {
             subject_object(event, view).is_some_and(|o| env.object_matches(view, reg, o, sel))
         }

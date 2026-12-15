@@ -269,7 +269,18 @@ impl World {
             events,
         );
         self.memories = memory;
-        self.enqueue(waiting, TriggerOrigin::Event);
+        // CR 603.10a. Snapshot a departing source's ability before the
+        // simultaneous zone changes remove its registration.
+        for t in waiting {
+            if let Some(a) = before
+                .triggered(t.source, &t.ability_id)
+                .or_else(|| self.triggered(t.source, &t.ability_id))
+            {
+                self.play
+                    .waiting
+                    .push((PendingTrigger::from_waiting(t, &a, TriggerOrigin::Event), a));
+            }
+        }
         if self.play.waiting.len() > 4096 {
             return Err(failure("trigger limit exceeded".into()));
         }

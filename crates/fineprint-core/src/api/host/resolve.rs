@@ -567,7 +567,7 @@ impl ResolveState for World {
         match self.move_card(
             id,
             ZoneKind::Battlefield,
-            Some(entry.controller),
+            Some(self.play.entry.controller.unwrap_or(entry.controller)),
             ZoneChangeCause::Other,
         ) {
             Ok(new) => {

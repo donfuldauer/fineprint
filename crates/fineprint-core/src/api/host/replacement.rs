@@ -1,0 +1,575 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Resolve active replacement definitions at live event boundaries (REQ-EVENT-001).
+use super::*;
+use crate::choice::{
+    AllowedValues, ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceValue, PendingChoiceRequest,
+    ValidatorContract, ValidatorRule,
+};
+use crate::effects::EffectHost;
+use crate::events::CounterTarget;
+use crate::replacement::{Tier, choose_replacement, tier_from_ability};
+use fineprint_dsl::ability::{
+    AbilityAST, EventKind, EventSubject, FilterValue as Field, ReplacementAbilityAST, ReplacementOp,
+};
+use fineprint_dsl::expr::{ObjectSelectorAST, PlayerGroup, ReferenceAST};
+use std::collections::BTreeSet;
+
+#[derive(Clone)]
+struct Rule {
+    source: ObjectId,
+    controller: PlayerId,
+    ability: ReplacementAbilityAST,
+}
+
+impl Rule {
+    fn tier(&self) -> Tier {
+        tier_from_ability(self.ability.is_self_replacement, self.ability.tier_hint)
+    }
+    fn field(&self, key: &str) -> Option<&Field> {
+        self.ability.replace_with.iter().find_map(|op| match op {
+            ReplacementOp::ModifyEvent { set } => set.get(key),
+            _ => None,
+        })
+    }
+    fn filter(&self, key: &str) -> Option<&Field> {
+        self.ability.matcher.filters.as_ref()?.get(key)
+    }
+    fn self_only(&self) -> bool {
+        matches!(
+            self.ability.matcher.affected,
+            EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
+        )
+    }
+    fn matches(&self, w: &World, id: ObjectId) -> bool {
+        if self.self_only() {
+            return self.source == id;
+        }
+        let EventSubject::Object(sel) = &self.ability.matcher.affected else {
+            return false;
+        };
+        let ctx = environment::context(self.controller, self.source);
+        // CR 614.12. A replacement's affected subject is bound by the
+        // event, including an entrant currently on the stack. Only an
+        // explicit zone filter restricts the proposed object's residency.
+        let mut sel = sel.clone();
+        if let ObjectSelectorAST::Filter(filter) = &mut sel
+            && filter.zones.is_none()
+            && let Some(o) = crate::interp::InterpEnv::object(w, id)
+        {
+            filter.zones = Some(vec![o.zone]);
+        }
+        crate::interp::select_objects(w, &ctx, &sel).is_ok_and(|set| set.items.contains(&id))
+    }
+}
+
+fn ask(
+    c: &mut ChoiceContext<'_>,
+    p: PlayerId,
+    source: ObjectId,
+    payload: ChoicePayload,
+    default: ChoiceResponse,
+) -> Result<ChoiceResponse, Interrupt> {
+    c.ask(PendingChoiceRequest {
+        request_id: c.next_request_id(),
+        chooser: p,
+        choice_type: default.choice_type(),
+        reason: ChoiceReason {
+            cr: "CR 616.1".into(),
+            source: Some(source),
+        },
+        min: 1,
+        max: 1,
+        hidden: false,
+        reveal_to: vec![],
+        default_on_timeout: default,
+        options: ChoiceOptions::Validator(ValidatorContract {
+            min: 1,
+            max: 1,
+            rule: ValidatorRule::Payload,
+        }),
+        payload,
+    })
+}
+
+fn text(
+    c: &mut ChoiceContext<'_>,
+    p: PlayerId,
+    source: ObjectId,
+    kind: &str,
+    values: Vec<String>,
+) -> Result<String, Interrupt> {
+    let first = values
+        .first()
+        .ok_or_else(|| failure("empty choice domain".into()))?
+        .clone();
+    let response = ask(
+        c,
+        p,
+        source,
+        ChoicePayload::ChooseOptionOrValue {
+            option_type: kind.into(),
+            allowed: AllowedValues::Texts(values),
+        },
+        ChoiceResponse::SubmitChoiceValue {
+            value: ChoiceValue::Text(first),
+        },
+    )?;
+    match response {
+        ChoiceResponse::SubmitChoiceValue {
+            value: ChoiceValue::Text(t),
+        } => Ok(t),
+        _ => Err(failure("expected replacement value".into())),
+    }
+}
+
+// CR 616.1a–e. Filter to the first available tier, then ask the affected
+// player. A decline is scoped to the proposed event, not a future event.
+fn select<'a>(
+    choices: &mut ChoiceContext<'_>,
+    player: PlayerId,
+    event: &GameEvent,
+    mut options: Vec<&'a Rule>,
+) -> Result<Option<(&'a Rule, bool)>, Interrupt> {
+    let Some(tier) = options.iter().map(|r| r.tier()).min() else {
+        return Ok(None);
+    };
+    options.retain(|r| r.tier() == tier);
+    let i = choose_replacement(
+        choices,
+        event,
+        player,
+        options
+            .iter()
+            .map(|r| format!("{}:{}", r.source.get(), r.ability.base.ability_id))
+            .collect(),
+    )?;
+    let r = options[i];
+    let accepted = r.ability.optional != Some(true)
+        || ask(
+            choices,
+            player,
+            r.source,
+            ChoicePayload::ChooseOptionalTrigger {
+                description: r.ability.base.ability_id.clone(),
+            },
+            ChoiceResponse::No,
+        )? == ChoiceResponse::Yes;
+    Ok(Some((r, accepted)))
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Entry {
+    pub(super) controller: Option<PlayerId>,
+    copy: Option<ObjectId>,
+    values: Vec<(String, String)>,
+    counters: Vec<(String, i64)>,
+}
+
+impl World {
+    fn rules_for(&self, event: EventKind) -> Vec<Rule> {
+        let mut rules = vec![];
+        let mut sources = self.zones.contents(ZoneId::Battlefield);
+        sources.extend(self.zones.contents(ZoneId::Stack));
+        for player in self.zones.players() {
+            sources.extend(self.zones.contents(ZoneId::Graveyard(player)));
+        }
+        sources.sort_unstable();
+        for source in sources {
+            let Some(o) = self.zones.object(source) else {
+                continue;
+            };
+            if self
+                .permanents
+                .get(source)
+                .is_some_and(|p| p.status().phased_out || p.status().face_down)
+            {
+                continue;
+            }
+            let Some(face) = self.face(source) else {
+                continue;
+            };
+            for a in &face.abilities {
+                let AbilityAST::Replacement(a) = a else {
+                    continue;
+                };
+                if a.matcher.event != event {
+                    continue;
+                }
+                let active =
+                    a.base
+                        .functions_in
+                        .as_ref()
+                        .map_or(o.zone == ZoneId::Battlefield, |zs| {
+                            zs.iter()
+                                .any(|z| crate::effects::zone_kind(*z) == Some(o.zone.kind()))
+                        });
+                if active {
+                    rules.push(Rule {
+                        source,
+                        controller: self
+                            .permanents
+                            .get(source)
+                            .map_or(o.controller, |p| p.controller()),
+                        ability: a.clone(),
+                    });
+                }
+            }
+        }
+        rules
+    }
+
+    // CR 614.5, CR 614.6, CR 903.9b. Only the destination reset by a
+    // competing replacement may be offered again after a decline.
+    fn redirect(
+        &self,
+        choices: &mut ChoiceContext<'_>,
+        id: ObjectId,
+        mut request: MoveRequest,
+        cause: ZoneChangeCause,
+    ) -> Result<MoveRequest, Interrupt> {
+        let Some(object) = self.zones.object(id) else {
+            return Ok(request);
+        };
+        let rules = self.rules_for(EventKind::ZoneChange);
+        let mut used = BTreeSet::new();
+        let mut declined = BTreeSet::new();
+        let player = self
+            .permanents
+            .get(id)
+            .map_or(object.owner, |p| p.controller());
+        loop {
+            let event = GameEvent::ZoneChange {
+                object: id,
+                request,
+                cause,
+            };
+            let pool = rules
+                .iter()
+                .filter(|r| {
+                    let key = (r.source, &r.ability.base.ability_id);
+                    if used.contains(&key) || declined.contains(&key) || !r.matches(self, id) {
+                        return false;
+                    }
+                    if let Some(Field::Zone(from)) = r.filter("from")
+                        && crate::effects::zone_kind(*from) != Some(object.zone.kind())
+                    {
+                        return false;
+                    }
+                    if !matches!(r.field("to"), Some(Field::Zone(_))) {
+                        return false;
+                    }
+                    match r.filter("to") {
+                        Some(Field::Zone(to)) => crate::effects::zone_kind(*to) == Some(request.to),
+                        Some(Field::Name(n)) if n == "HAND_OR_LIBRARY" => {
+                            matches!(request.to, ZoneKind::Hand | ZoneKind::Library)
+                                && self
+                                    .permanents
+                                    .get(id)
+                                    .is_some_and(|p| p.designation("commander").is_some())
+                        }
+                        None | Some(Field::Any) => true,
+                        _ => false,
+                    }
+                })
+                .collect();
+            let Some((r, accepted)) = select(choices, player, &event, pool)? else {
+                break;
+            };
+            let key = (r.source, &r.ability.base.ability_id);
+            if !accepted && r.ability.overrides_614_5 == Some(true) {
+                declined.insert(key);
+                continue;
+            }
+            used.insert(key);
+            if accepted && let Some(Field::Zone(to)) = r.field("to") {
+                let to = crate::effects::zone_kind(*to)
+                    .ok_or_else(|| failure("unsupported destination".into()))?;
+                if request.to != to {
+                    declined.clear();
+                }
+                request = MoveRequest::new(to);
+            }
+        }
+        Ok(request)
+    }
+
+    // CR 121.6. A replacement completes before the next draw, without
+    // generating an artificial draw for the card put into the player's hand.
+    fn replace_draw(
+        &mut self,
+        p: PlayerId,
+        c: &mut ChoiceContext<'_>,
+    ) -> Result<Option<Vec<GameEvent>>, Interrupt> {
+        let rules = self.rules_for(EventKind::Drawn);
+        let library = self.library(p);
+        let mut pool: Vec<_> = rules
+            .iter()
+            .filter(|r| {
+                let affected = match r.ability.matcher.affected {
+                    EventSubject::Players(PlayerGroup::AllPlayers) => true,
+                    EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Controller)) => {
+                        r.controller == p
+                    }
+                    _ => false,
+                };
+                let player = match r.filter("player") {
+                    Some(Field::Name(v)) if v == "CONTROLLER" => r.controller == p,
+                    None | Some(Field::Any) => true,
+                    _ => false,
+                };
+                if !affected || !player {
+                    return false;
+                }
+                if let Some(Field::Int(n)) = r.field("dredge") {
+                    return *n > 0 && usize::try_from(*n).is_ok_and(|n| library.len() >= n);
+                }
+                matches!(r.field("drawSelection"), Some(Field::Name(v)) if v == "LAND_OR_NONLAND")
+            })
+            .collect();
+        while let Some((rule, accepted)) =
+            select(c, p, &GameEvent::Draw { player: p }, pool.clone())?
+        {
+            if !accepted {
+                pool.retain(|r| !std::ptr::eq(*r, rule));
+                continue;
+            }
+            let change = |object, to, cause| GameEvent::ZoneChange {
+                object,
+                request: MoveRequest::new(to),
+                cause,
+            };
+            if let Some(Field::Int(n)) = rule.field("dredge") {
+                let count = usize::try_from(*n).map_err(|e| failure(e.to_string()))?;
+                let mill = library
+                    .iter()
+                    .take(count)
+                    .map(|&id| change(id, ZoneKind::Graveyard, ZoneChangeCause::Mill))
+                    .collect();
+                self.emit(c, EventBatch::from_events(mill))?;
+                return Ok(Some(vec![change(
+                    rule.source,
+                    ZoneKind::Hand,
+                    ZoneChangeCause::Other,
+                )]));
+            }
+            let land = text(
+                c,
+                p,
+                rule.source,
+                "CARD_TYPE",
+                vec!["LAND".into(), "NONLAND".into()],
+            )? == "LAND";
+            let mut result = vec![];
+            for id in library {
+                self.publish(Domain::CardRevealed { object: id });
+                if self
+                    .face(id)
+                    .is_some_and(|f| play::has_type(f, "Land") == land)
+                {
+                    result.push(change(id, ZoneKind::Hand, ZoneChangeCause::Other));
+                    break;
+                }
+                result.push(GameEvent::ZoneChange {
+                    object: id,
+                    request: MoveRequest {
+                        position: Position::Bottom,
+                        ..MoveRequest::new(ZoneKind::Library)
+                    },
+                    cause: ZoneChangeCause::Other,
+                });
+            }
+            return Ok(Some(result));
+        }
+        Ok(None)
+    }
+
+    // CR 614.6 and CR 616.1. Rewrite proposed events before the common
+    // prevention and replacement bus snapshots simultaneous departures.
+    pub(super) fn apply_live_replacements(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        batch: EventBatch,
+    ) -> Result<EventBatch, Interrupt> {
+        let mut events = Vec::new();
+        for instance in batch.events() {
+            let proposed = match instance.event() {
+                GameEvent::Draw { player } => self
+                    .replace_draw(*player, c)?
+                    .unwrap_or_else(|| vec![instance.event().clone()]),
+                other => vec![other.clone()],
+            };
+            for mut e in proposed {
+                match &mut e {
+                    GameEvent::ZoneChange {
+                        object,
+                        request,
+                        cause,
+                    } => {
+                        *request = self.redirect(c, *object, *request, *cause)?;
+                    }
+                    GameEvent::AddCounters {
+                        target: CounterTarget::Object(id),
+                        amount,
+                        ..
+                    } => {
+                        for rule in self.rules_for(EventKind::CountersPut) {
+                            if let Some(Field::Int(n)) = rule.field("multiply")
+                                && *n >= 0
+                                && rule.matches(self, *id)
+                            {
+                                *amount = amount.saturating_mul(*n);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                events.push(EventInstance::new(e).with_applied(instance.applied_effects().clone()));
+            }
+        }
+        Ok(EventBatch::new(events))
+    }
+
+    // CR 614.12 and CR 616.1b–g. Recompute eligibility after each
+    // replacement using the projected controller and copiable values.
+    pub(super) fn plan_entry(
+        &self,
+        c: &mut ChoiceContext<'_>,
+        object: ObjectId,
+        mut controller: PlayerId,
+    ) -> Result<Entry, Interrupt> {
+        let rules = self.rules_for(EventKind::Enters);
+        let mut plan = Entry::default();
+        let mut used = BTreeSet::new();
+        loop {
+            let template = plan.copy.unwrap_or(object);
+            let event = GameEvent::ZoneChange {
+                object,
+                request: MoveRequest {
+                    controller: Some(controller),
+                    ..MoveRequest::new(ZoneKind::Battlefield)
+                },
+                cause: ZoneChangeCause::Other,
+            };
+            let pool = rules
+                .iter()
+                .filter(|r| {
+                    if used.contains(&(r.source, &r.ability.base.ability_id)) {
+                        return false;
+                    }
+                    if r.self_only() {
+                        if template != r.source {
+                            return false;
+                        }
+                    } else if self.permanents.get(r.source).is_none() || !r.matches(self, template)
+                    {
+                        return false;
+                    }
+                    match r.filter("controller") {
+                        Some(Field::Name(n)) if n == "OPPONENT" => controller != r.controller,
+                        Some(Field::Name(n)) if n == "CONTROLLER" => controller == r.controller,
+                        Some(Field::Any) | None => true,
+                        _ => false,
+                    }
+                })
+                .collect();
+            let Some((rule, accepted)) = select(c, controller, &event, pool)? else {
+                break;
+            };
+            used.insert((rule.source, &rule.ability.base.ability_id));
+            if !accepted {
+                continue;
+            }
+            for op in &rule.ability.replace_with {
+                match op {
+                    ReplacementOp::ModifyEvent { set } => {
+                        if matches!(set.get("controller"),Some(Field::Name(n)) if n=="CONTROLLER") {
+                            controller = rule.controller;
+                            plan.controller = Some(controller);
+                        }
+                        if matches!(set.get("copyFrom"),Some(Field::Name(n)) if n=="SOURCE") {
+                            plan.copy = Some(rule.source);
+                        }
+                        if let (Some(Field::Name(kind)), Some(Field::Int(amount))) =
+                            (set.get("counterKind"), set.get("amount"))
+                            && *amount > 0
+                        {
+                            plan.counters.push((kind.clone(), *amount));
+                        }
+                    }
+                    ReplacementOp::Choose { choice, store }
+                        if choice.kind == fineprint_dsl::choice::ChoiceKind::CreatureType =>
+                    {
+                        let value = text(
+                            c,
+                            controller,
+                            rule.source,
+                            "CREATURE_TYPE",
+                            self.vocabulary
+                                .subtypes_of("Creature")
+                                .map(str::to_owned)
+                                .collect(),
+                        )?;
+                        plan.values.push((store.clone(), value));
+                    }
+                    _ => return Err(unsupported("unsupported entry replacement")),
+                }
+            }
+        }
+        Ok(plan)
+    }
+
+    pub(super) fn complete_entry(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        id: ObjectId,
+        plan: Entry,
+    ) -> Result<(), Interrupt> {
+        use crate::layers::{EffectOrigin, copiable_effect, copiable_values};
+        if let Some(copied) = plan.copy {
+            let board = Board::of(self);
+            let env = GameEnvironment::new(&self.game, &board);
+            let values = copiable_values(self.game.effects(), &env, copied)
+                .map_err(|e| failure(e.to_string()))?;
+            let controller = self
+                .permanents
+                .get(id)
+                .ok_or_else(|| failure("missing entrant".into()))?
+                .controller();
+            let timestamp = self
+                .game
+                .stamp_resolved_effect()
+                .map_err(|e| failure(e.to_string()))?;
+            let effect = copiable_effect(
+                &values,
+                None,
+                controller,
+                EffectOrigin::Resolved,
+                timestamp,
+                BTreeSet::from([id]),
+            );
+            self.game
+                .register_effect(effect, None)
+                .map_err(|e| failure(e.to_string()))?;
+            self.execute_one(GameEvent::BecomeCopy { object: id, copied })?;
+        }
+        for (key, value) in plan.values {
+            self.memories
+                .get_mut_or_default(id)
+                .set_choice(&key, crate::memory::ChoiceValue::CreatureType(value));
+        }
+        for (kind, amount) in plan.counters {
+            self.emit(
+                c,
+                EventBatch::from_events(vec![GameEvent::AddCounters {
+                    target: CounterTarget::Object(id),
+                    kind,
+                    amount,
+                }]),
+            )?;
+        }
+        Ok(())
+    }
+}
