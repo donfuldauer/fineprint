@@ -1406,3 +1406,23 @@ agenda choices and an opt-in public ante zone without changing duel saves.
 Consumers affected: setup and validation, all mode menus, view serialization
 and live rules. No new response variants. Old strict readers reject the
 optional ante view and unknown format ids.
+
+## CR-069 — Optional Un-set layouts and actions (#139)
+Requested by: #139   Kind: additive   Status: open
+
+Change: register preset unset for ext.unset. DeckSubmission.commandZone
+accepts supplementary Attractions and Contraptions, shuffled separately.
+Resolve native.action.open_an_attraction, native.action.roll_to_visit_your_attractions,
+and native.action.assemble_a_contraption at version 1 with empty parameters.
+Event variants VISIT_1 through VISIT_6 on ROLLED_DIE encode lit-number
+triggers. CRANK on DESIGNATION_GAINED denotes a selected crank.
+Sector and sprocket choices use the existing option protocol. Expose
+assignments on public permanents in optional view fields.
+
+Why: REQ-OBJ-002 and REQ-SBA-001 require opt-in Attraction gameplay and
+ordered sector designations. Existing formats keep their deck restrictions
+and omit the new fields.
+
+Consumers affected: format discovery, clients, validation, native registry,
+replay fingerprints, trigger projection and public views. Strict older
+engines reject new format ids and native actions.
