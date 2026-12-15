@@ -1472,6 +1472,11 @@ struct CeasingLki<'a> {
 }
 
 impl CharacteristicsProvider for CeasingLki<'_> {
+    // CR 613.1b: carry the evaluated controller into departure LKI.
+    fn controller(&self, id: ObjectId) -> Option<PlayerId> {
+        self.inner.controller(id)
+    }
+
     fn characteristics(&self, id: ObjectId) -> Option<Characteristics> {
         self.inner.characteristics(id)
     }
