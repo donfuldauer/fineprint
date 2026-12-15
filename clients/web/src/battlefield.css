@@ -33,9 +33,17 @@
   box-shadow: inset 0 1px 4px #11222022;
   --lane: #b7d6c3;
 }
-.field-zone[data-zone="supports"] {
+.field-zone:not([data-zone="creatures"], [data-zone="lands"]) {
   --lane: #b9d6f5;
   background: #172c3a6e;
+}
+.field-zone[data-zone="enchantments"] {
+  --lane: #e3c7fc;
+  background: #43354d5c;
+}
+.field-zone[data-zone="planeswalkers"] {
+  --lane: #ffc8a6;
+  background: #44302552;
 }
 .field-zone[data-zone="creatures"] {
   flex-basis: 100%;
@@ -51,7 +59,7 @@
   font-size: 0.64rem;
   font-weight: 750;
   letter-spacing: 0.09em;
-  width: 5.25rem;
+  min-width: 5.25rem;
   flex-shrink: 0;
 }
 .zone-cards {
@@ -179,8 +187,7 @@
   .field-zone .card {
     --art-h: 45px;
   }
-  .field-zone[data-zone="lands"] .card:not(.attached),
-  .field-zone[data-zone="supports"] .card:not(.attached) {
+  .field-zone:not([data-zone="creatures"]) .card:not(.attached) {
     --art-h: 29px;
   }
   .mat .hud {
@@ -212,7 +219,7 @@
   .field-zone h3 {
     writing-mode: vertical-rl;
     transform: rotate(180deg);
-    width: auto;
+    min-width: 0;
     line-height: 1;
     font-size: 0.61rem;
   }
@@ -227,6 +234,11 @@
 @media (max-width: 670px) {
   .field-zone .card, .field-zone:not([data-zone="creatures"]) .card:not(.attached) {
     --w: clamp(89px, 24vw, 110px);
+  }
+  .field-zone:not([data-zone="creatures"]) .card .action-badge {
+    left: 3px;
+    font-size: 0.66rem;
+    padding-inline: 2px;
   }
   .field-zone .card .inspect-icon {
     width: 22px;
@@ -267,5 +279,12 @@
     bottom: 5px;
     left: 4px;
     padding-inline: 2px;
+  }
+}
+@media (min-width: 1121px) {
+  /* Keep labels above narrow lanes when several reserve types share one row. */
+  .battlefield:has(.field-zone:nth-child(4)) .field-zone:not([data-zone="creatures"]) {
+    flex-direction: column;
+    gap: 0.3rem;
   }
 }

@@ -9,13 +9,15 @@ import { stackPanel } from "./stack";
 import { el, name, player, seat, title } from "./ui";
 import "./battlefield.css";
 
-type Zone = "creatures" | "lands" | "supports";
+// Multi-type cards occupy one lane. Creatures face the combat line even
+// when they also have a reserve type.
+const lanes = [
+  "creatures", "lands", "enchantments", "artifacts", "planeswalkers", "battles", "supports",
+] as const;
 
-function zone(c: CardView): Zone {
+function zone(c: CardView) {
   const types = c.evaluatedCharacteristics?.cardTypes.map((s) => s.toLowerCase());
-  if (types?.includes("creature")) return "creatures";
-  if (types?.includes("land")) return "lands";
-  return "supports";
+  return lanes.find((lane) => types?.includes(lane.slice(0, -1))) ?? "supports";
 }
 
 // Every relationship is resolved against this viewer's current battlefield and HUDs.
@@ -122,10 +124,10 @@ function layout(view: View, pack: Pack) {
     const permanents = field.filter((c) => c.controllerId === id && roots.get(c.objectId) === c.objectId);
     if (!permanents.length) return el("div", "empty battlefield", "Battlefield");
     const fieldNode = el("div", "cards battlefield");
-    for (const kind of ["creatures", "lands", "supports"] as const) {
+    for (const kind of lanes) {
       const cards = permanents.filter((c) => zone(c) === kind);
       if (!cards.length) continue;
-      const heading = kind === "supports" ? "Support" : title(kind);
+      const heading = kind === "supports" ? "Other" : title(kind);
       const section = el("section", "field-zone",
         el("h3", "", heading),
         el("div", "zone-cards", ...cards.map(group)),
