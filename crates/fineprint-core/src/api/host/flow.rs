@@ -101,6 +101,13 @@ impl World {
     // CR 607.1. Resolve durable links against current generations on each read.
     pub(super) fn install_links(&self, ctx: &mut EvalContext) {
         let Some(source) = ctx.source else { return };
+        // CR 702.95b. LINKED PAIRED follows the current partner, never LKI.
+        if let Some(other) = self.paired_with(source) {
+            ctx.linked.insert(
+                super::designation::PAIRED.into(),
+                vec![Referent::Object(other)],
+            );
+        }
         let Some(names) = self.play.hooks.flow.links.get(&source) else {
             return;
         };
@@ -210,6 +217,7 @@ impl World {
                 self.play.hooks.flow.post.remove(id);
                 self.game.remove_effect(id);
             }
+            self.expire_pairs();
         }
         let mut events = vec![];
         for object in changed {
@@ -417,6 +425,7 @@ impl ContinuousHost for World {
             registry.register_group(&env, parts).map_err(err)?;
         }
         *self.game.effects_mut() = registry;
+        self.expire_pairs();
         Ok(true)
     }
     fn register_player_effect(

@@ -35,10 +35,22 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
 fn combat_triggers(world: &World, id: ObjectId) -> Vec<TriggeredAbilityAST> {
     let mut registry = None;
     let mut out = Vec::new();
+    // CR 702.95a, 113.7a. Discover Soulbond from current characteristics
+    // when layers grant or remove it. Pending triggers retain their snapshot.
+    let live = (!world.game.effects().is_empty())
+        .then(|| world.combat_object(id))
+        .flatten();
+    let soulbond = |a: &&AbilityAST| matches!(a, AbilityAST::Keyword(k) if k.keyword == "SOULBOND");
     for ability in world
         .active_faces(id)
         .into_iter()
         .flat_map(|face| &face.abilities)
+        .filter(|a| live.is_none() || !soulbond(a))
+        .chain(
+            live.iter()
+                .flat_map(|view| &view.characteristics.abilities)
+                .filter(soulbond),
+        )
     {
         match ability {
             AbilityAST::Triggered(t) => out.push(t.clone()),

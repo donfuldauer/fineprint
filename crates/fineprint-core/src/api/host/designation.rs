@@ -14,9 +14,105 @@ use crate::zones::OutsidePool;
 use fineprint_dsl::ability::{AbilityAST, EventKind};
 use fineprint_dsl::card::LayoutBehavior;
 
+pub(super) const PAIRED: &str = "PAIRED";
 const ROOM: &str = "ventureMarker";
 
 impl World {
+    // CR 702.95a–e. Save both original controller and partner incarnation in
+    // the permanent designation. Changing control of BOTH also ends the pair.
+    fn pair_link(&self, id: ObjectId) -> Option<(PlayerId, ObjectId)> {
+        let Text(link) = self.permanents.get(id)?.designation(PAIRED)? else {
+            return None;
+        };
+        let (owner, other) = link.split_once(':')?;
+        Some((
+            PlayerId::new(owner.parse().ok()?),
+            ObjectId::new(other.parse().ok()?),
+        ))
+    }
+
+    fn controlled_creature(&self, id: ObjectId, controller: PlayerId) -> bool {
+        self.combat_object(id).is_some_and(|view| {
+            view.controller == Some(controller)
+                && view.characteristics.card_types.contains("Creature")
+        })
+    }
+
+    // CR 702.95b, 702.95e, 702.26f. Never expose a one-sided or expired link.
+    pub(super) fn paired_with(&self, id: ObjectId) -> Option<ObjectId> {
+        let (controller, other) = self.pair_link(id)?;
+        (other != id
+            && self.pair_link(other) == Some((controller, id))
+            && self.controlled_creature(id, controller)
+            && self.controlled_creature(other, controller))
+        .then_some(other)
+    }
+
+    // CR 702.95e. Recheck at the event or layer transition, before more
+    // abilities can trigger or a later instruction can restore eligibility.
+    pub(super) fn expire_pairs(&mut self) {
+        for id in self.permanents.ids() {
+            if self
+                .permanents
+                .get(id)
+                .is_some_and(|p| p.designation(PAIRED).is_some())
+                && self.paired_with(id).is_none()
+            {
+                self.set_object_designation(id, PAIRED, None);
+            }
+        }
+    }
+
+    // CR 702.95a–d, 608.2d. Resolution has already checked the intervening
+    // condition and asked "may". Count is the number to choose, not a
+    // truncation of the candidates. The bound entry keeps its exact identity.
+    pub(super) fn pair_creatures(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        controller: PlayerId,
+        source: ObjectId,
+        trigger: &PendingTrigger,
+        selector: &ObjectSelectorAST,
+    ) -> Result<(), Interrupt> {
+        let mut ctx = super::environment::context(controller, source);
+        super::triggers::bind_fields(&mut ctx, &trigger.bindings);
+        let mut all = selector.clone();
+        if let ObjectSelectorAST::Filter(filter) = &mut all {
+            filter.count = None;
+        }
+        let eligible = |id| {
+            self.controlled_creature(id, controller)
+                && self
+                    .permanents
+                    .get(id)
+                    .is_some_and(|p| p.designation(PAIRED).is_none())
+        };
+        if !eligible(source) {
+            return Ok(());
+        }
+        let candidates = crate::interp::select_objects(self, &ctx, &all)
+            .map_err(|e| failure(e.to_string()))?
+            .items
+            .into_iter()
+            .filter(|&id| id != source && eligible(id))
+            .collect();
+        let Some(other) = choose_object(choices, &ctx, controller, candidates, "CR 702.95a")?
+        else {
+            return Ok(());
+        };
+        for (id, partner) in [(source, other), (other, source)] {
+            self.set_object_designation(
+                id,
+                PAIRED,
+                Some(Text(format!("{}:{}", controller.get(), partner.get()))),
+            );
+        }
+        self.check_action()?;
+        self.detect_events(&[source, other].map(|id| {
+            TriggerEvent::new(vec![EventKind::DesignationGained]).with_object(Some(id), Some(id))
+        }))
+    }
+
     // CR-047: layout data is part of the definition hash and the session catalog.
     pub(in crate::api) fn dungeon_data(d: &CardDefinitionDSL) -> Option<DungeonLayout> {
         if d.layout != LayoutBehavior::Dungeon {
@@ -397,6 +493,7 @@ impl World {
     pub(super) fn designation_events(&mut self, before: &World, events: &[TriggerEvent]) {
         use crate::triggers::EventField;
         use fineprint_dsl::ability::FilterValue;
+        self.expire_pairs();
         let mut combat: BTreeMap<PlayerId, Vec<PlayerId>> = BTreeMap::new();
         for e in events {
             if e.kinds.contains(&EventKind::LifeLost)

@@ -185,6 +185,18 @@ impl World {
         let Some(source) = t.source else {
             return Ok(false);
         };
+        if let [
+            Instruction::SetDesignation {
+                kind,
+                value: fineprint_dsl::effect::DesignationValue::Flag(true),
+                to: Some(fineprint_dsl::ability::EventSubject::Object(selector)),
+            },
+        ] = e.instructions.as_slice()
+            && kind == super::designation::PAIRED
+        {
+            self.pair_creatures(c, e.controller, source, t, selector)?;
+            return Ok(true);
+        }
         if matches!(
             e.instructions.as_slice(),
             [Instruction::CastFrom {
@@ -1248,5 +1260,168 @@ mod tests {
         assert_eq!(state.zones.contents(ZoneId::Library(P1))[0], library[2]);
         assert_eq!(state.zones.contents(ZoneId::Library(P1)).len(), 2);
         assert!(state.zones.contents(ZoneId::Exile).is_empty());
+    }
+
+    fn creatures() -> World {
+        let (mut w, _) = world(4, 0);
+        for def in Arc::make_mut(&mut w.defs).values_mut() {
+            let f = &mut def.faces[0];
+            f.card_types = vec!["Creature".into()];
+            f.abilities.clear();
+        }
+        w
+    }
+
+    fn enter(w: &mut World, p: PlayerId, keyword: &str) -> ObjectId {
+        let id = w.zones.contents(ZoneId::Library(p))[0];
+        grant(w, id, keyword, json!(null));
+        w.move_card(id, ZoneKind::Battlefield, Some(p), ZoneChangeCause::Other)
+            .unwrap()
+    }
+
+    fn resolve_pair(w: World, p: PlayerId, answers: Vec<ChoiceResponse>) -> World {
+        let mut session = ChoiceSession::start(w, |w, c| {
+            w.stack_waiting(&[P1, P2], c)?;
+            assert_eq!(w.play.stack.len(), 1);
+            assert!(w.play.stack[0].targets.is_empty());
+            w.resolve_top(c)
+        })
+        .unwrap();
+        for answer in answers {
+            let q = session.pending().unwrap();
+            assert_eq!(q.chooser, p);
+            assert!(!q.hidden);
+            if matches!(answer, ChoiceResponse::SubmitObjectSelection { .. }) {
+                let ChoicePayload::SelectObjectsFromZone { candidates } = &q.payload else {
+                    panic!("expected partner choice");
+                };
+                assert_eq!(candidates.len(), 2);
+            } else {
+                assert_eq!(q.choice_type, ChoiceType::ChooseOptionalTrigger);
+            }
+            session.submit(q.request_id, answer).unwrap();
+        }
+        let Status::Done { state, .. } = session.status() else {
+            panic!("unexpected additional choice");
+        };
+        state.clone()
+    }
+
+    // REQ-DSL-014, CR 702.95a–d. Both controllers choose on resolution,
+    // including a shrouded partner. A decline has no effect.
+    #[test]
+    fn req_dsl_014_soulbond_self_entry_optional_and_untargeted() {
+        for p in [P1, P2] {
+            let mut w = creatures();
+            if p == P2 {
+                enter(&mut w, p, "FLYING");
+            }
+            let partner = enter(&mut w, p, "SHROUD");
+            let source = enter(&mut w, p, "SOULBOND");
+            assert_eq!(w.play.waiting.len(), 1);
+            let declined = resolve_pair(w.clone(), p, vec![ChoiceResponse::No]);
+            assert_eq!(declined.paired_with(source), None);
+            let w = resolve_pair(
+                w,
+                p,
+                vec![
+                    ChoiceResponse::Yes,
+                    ChoiceResponse::SubmitObjectSelection {
+                        objects: vec![partner],
+                    },
+                ],
+            );
+            for (a, b) in [(source, partner), (partner, source)] {
+                assert_eq!(w.paired_with(a), Some(b));
+                assert!(w.object(a).unwrap().designations.contains("PAIRED"));
+                let mut ctx = environment::context(p, a);
+                w.install_links(&mut ctx);
+                assert_eq!(ctx.linked["PAIRED"], [crate::interp::Referent::Object(b)]);
+            }
+        }
+    }
+
+    // REQ-DSL-014, CR 603.4, 702.95a–e. The other-entry ability cannot
+    // substitute another partner or survive a competing pair.
+    #[test]
+    fn req_dsl_014_soulbond_specific_entry_and_blink() {
+        let mut w = creatures();
+        let source = enter(&mut w, P2, "SOULBOND");
+        assert!(w.play.waiting.is_empty());
+        let first = enter(&mut w, P2, "SHROUD");
+        let mut w = resolve_pair(w, P2, vec![ChoiceResponse::No]);
+        let other = enter(&mut w, P2, "FLYING");
+        let mut gone = w.clone();
+        gone.move_card(other, ZoneKind::Exile, None, ZoneChangeCause::Other)
+            .unwrap();
+        let gone = resolve_pair(gone, P2, vec![]);
+        assert_eq!(gone.paired_with(first), None);
+        let mut w = resolve_pair(w, P2, vec![ChoiceResponse::Yes]);
+        assert_eq!(w.paired_with(source), Some(other));
+        enter(&mut w, P2, "SHROUD");
+        assert!(w.play.waiting.is_empty());
+        let exile = w
+            .move_card(other, ZoneKind::Exile, None, ZoneChangeCause::Other)
+            .unwrap();
+        assert!(!w.object(source).unwrap().designations.contains("PAIRED"));
+        let back = w
+            .move_card(
+                exile,
+                ZoneKind::Battlefield,
+                Some(P2),
+                ZoneChangeCause::Other,
+            )
+            .unwrap();
+        assert_ne!(other, back);
+        let w = resolve_pair(w, P2, vec![ChoiceResponse::Yes]);
+        assert_eq!(w.paired_with(source), Some(back));
+    }
+
+    // REQ-DSL-014, CR 113.7a, 702.95e, 702.26f. Losing the keyword
+    // preserves the link. Control, type and phasing break it permanently.
+    #[test]
+    fn req_dsl_014_soulbond_duration_uses_original_controller() {
+        use crate::effects::StateHost;
+        use fineprint_dsl::effect::DurationAST;
+        let mut w = creatures();
+        let source = enter(&mut w, P2, "SOULBOND");
+        let partner = enter(&mut w, P2, "SHROUD");
+        let card = w.zones.object(source).unwrap().card;
+        Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0]
+            .abilities
+            .clear();
+        let mut w = resolve_pair(w, P2, vec![ChoiceResponse::Yes]);
+        assert_eq!(w.paired_with(source), Some(partner));
+        let mut phased = w.clone();
+        phased.phase_out(partner, false).unwrap();
+        phased.phasing_step(P2).unwrap();
+        assert_eq!(phased.paired_with(source), None);
+        let mut changed = w.clone();
+        Arc::make_mut(&mut changed.defs)
+            .get_mut(&card)
+            .unwrap()
+            .faces[0]
+            .card_types
+            .clear();
+        changed.detect_events(&[]).unwrap();
+        assert!(
+            !changed
+                .object(partner)
+                .unwrap()
+                .designations
+                .contains("PAIRED")
+        );
+        w.play.hooks.current = Some(environment::context(P2, source));
+        for p in [P1, P2] {
+            w.change_control(
+                &[(source, p), (partner, p)],
+                &DurationAST::UntilEndOfTurn,
+                Some(source),
+            )
+            .unwrap();
+            for id in [partner, source] {
+                assert!(!w.object(id).unwrap().designations.contains("PAIRED"));
+            }
+        }
     }
 }
