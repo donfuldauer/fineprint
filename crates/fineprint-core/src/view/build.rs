@@ -64,8 +64,14 @@ impl ObjectWorld for Board<'_> {
             ..LayoutStatus::default()
         };
         let kind = record.zone.kind();
-        let query = LayoutQuery::new(kind).with_status(status);
-        let characteristics = base_characteristics(def, &query, self.vocab?).ok()?;
+        let query = crate::api::modal_query(
+            def,
+            LayoutQuery::new(kind).with_status(status),
+            self.src.back_faces.is_some_and(|s| s.contains(&id)),
+        );
+        let characteristics = base_characteristics(def, &query, self.vocab?)
+            .ok()
+            .or_else(|| crate::support::smoke::characteristics(def, kind).ok())?;
         let controller = match permanent {
             Some(p) => Some(p.controller()),
             None => record.rules_controller(),

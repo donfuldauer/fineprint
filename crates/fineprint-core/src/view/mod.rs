@@ -142,6 +142,7 @@ pub struct ViewSource<'a> {
     defs: &'a BTreeMap<CardId, CardDefinitionDSL>,
     events: Option<&'a EventState>,
     play: Option<PlayState<'a>>,
+    back_faces: Option<&'a std::collections::BTreeSet<fineprint_base::ids::ObjectId>>,
     day_night: Option<DayNight>,
     format: Option<&'a FormatConfig>,
     state_version: u64,
@@ -189,12 +190,21 @@ impl<'a> ViewSource<'a> {
             defs,
             events: None,
             play: None,
+            back_faces: None,
             day_night: None,
             format: None,
             state_version: 0,
             match_id: "match-0".to_owned(),
             sandboxed: false,
         }
+    }
+
+    pub(crate) fn with_back_faces(
+        mut self,
+        faces: &'a std::collections::BTreeSet<fineprint_base::ids::ObjectId>,
+    ) -> Self {
+        self.back_faces = Some(faces);
+        self
     }
 
     /// The event state: phase, step, counters and marked damage on objects, and the turn log

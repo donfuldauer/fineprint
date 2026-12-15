@@ -289,6 +289,13 @@ triggered abilities on the resolution stack. A session save replays this state f
 definitions and accepted responses. The scripts in `api/play_tests.rs` cover a complete game,
 explicit targets, pregame choices, plot, hidden information and restoration.
 
+The demo gameplay tests in `api/effects_tests.rs` cover attachment and reattachment,
+named and inline token creation, Saga chapter triggers and modal face selection.
+A chapter is a self-referencing `COUNTERS_PUT` trigger with a positive integer in
+`filters.chapter`. Each chapter triggers when the lore count first crosses its
+number from below, including multiple crossings in one event. Register named
+token definitions alongside the deck so the session can retain them for replay.
+
 ### Remaining adapter work
 
 The following gaps concern the API host. Individual engine modules can already support
@@ -300,8 +307,8 @@ definition may therefore require additional work before all of its abilities fun
 | Area | Forms still outside the adapter |
 | --- | --- |
 | Damage and counters | Divided `DEAL_DAMAGE`, `COUNTER_SPELL` with `unless`, `REGENERATE`, `MOVE_COUNTERS`, `PROLIFERATE` |
-| Tokens and copies | `CREATE_TOKEN`, `CREATE_PREDEFINED_TOKEN`, `CREATE_COPY_TOKEN`, `POPULATE`, `AMASS`, `INCUBATE`, `COPY_SPELL_OR_ABILITY`, `CHANGE_TARGETS`, `CAST_FROM` |
-| Layouts and control | `TRANSFORM`, `CONVERT`, `TURN_FACE_UP`, `TURN_FACE_DOWN`, `PHASE_OUT`, `ATTACH`, `GAIN_CONTROL`, `EXCHANGE_CONTROL`, `GOAD`, `MELD`, `MUTATE_MERGE`, `MANIFEST`, `CLOAK` |
+| Tokens and copies | `CREATE_PREDEFINED_TOKEN`, `CREATE_COPY_TOKEN`, `POPULATE`, `AMASS`, `INCUBATE`, `COPY_SPELL_OR_ABILITY`, `CHANGE_TARGETS`, `CAST_FROM` |
+| Layouts and control | `TRANSFORM`, `CONVERT`, `TURN_FACE_UP`, `TURN_FACE_DOWN`, `PHASE_OUT`, `GAIN_CONTROL`, `EXCHANGE_CONTROL`, `GOAD`, `MELD`, `MUTATE_MERGE`, `MANIFEST`, `CLOAK` |
 | Designations and keyword actions | `SET_DESIGNATION`, `VENTURE`, `RING_TEMPTS`, `INCREASE_SPEED`, `EMPOWER_JACE`, `EXPLORE`, `CONNIVE`, `DISCOVER`, `BLIGHT`, `WATERBEND` |
 | Persistent effects and triggers | `CREATE_CONTINUOUS_EFFECT`, `CREATE_DELAYED_TRIGGER`, `REFLEXIVE_TRIGGER`, and predicate-dependent expiry |
 | Script control and memory | `IF`, `FOR_EACH`, `REPEAT`, `REPEAT_WHILE`, `MAY`, `UNLESS`, `CHOOSE_MODE`, `VOTE`, `REMEMBER`. Ability-level modes use the casting pipeline separately. |
@@ -313,8 +320,8 @@ hybrid or Phyrexian symbol choices, alternate reduction orders, additional or al
 spell cost choices beyond plot and foretell, or payment methods such as convoke, improvise
 and delve. The affordability preview considers one output per mana source. Multiple
 outputs on the same source can require floating the desired mana first. Plot and foretell
-use mana already in the pool. Aura casting, alternate faces, general special actions and
-chapter counters still need host integration. Synthetic pregame markers are
+use mana already in the pool. The host supports modal double-faced spells and lands. Other alternate faces,
+Aura casting and general special actions still need host integration. Synthetic pregame markers are
 `BEGIN_ON_BATTLEFIELD` and `REVEAL_FROM_OPENING_HAND`.
 
 ## Wire protocol and redacted views (#80 FP-078)

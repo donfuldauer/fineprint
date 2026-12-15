@@ -18,6 +18,7 @@ use fineprint_dsl::effect::{DurationAST, Instruction, TapAction};
 #[derive(Debug, Clone, Default)]
 pub(super) struct Hooks {
     current: Option<EvalContext>,
+    pub(super) token_id: Option<String>,
     shields: Vec<(EffectId, ExpiryHook)>,
     returns: Vec<(ExileReturn, ExpiryHook)>,
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
@@ -28,6 +29,8 @@ pub(super) fn supported(i: &Instruction) -> bool {
     matches!(
         i,
         Draw { .. }
+            | Attach { .. }
+            | CreateToken { .. }
             | Mill { .. }
             | Discard { .. }
             | Move { .. }
@@ -136,6 +139,40 @@ impl World {
             | Destroy { .. }
             | Sacrifice { .. }
             | CounterSpell { .. } => effects::execute_damage_instruction(self, choices, ctx, i)?,
+            CreateToken { token, .. } => {
+                self.play.hooks.token_id = match token {
+                    fineprint_dsl::effect::TokenSource::Def(id) => Some(id.clone()),
+                    _ => None,
+                };
+                let result = effects::execute_token_instruction(self, choices, ctx, i);
+                self.play.hooks.token_id = None;
+                result?;
+            }
+            Attach { objects, to } => {
+                let select = |sel| {
+                    interp::select_objects(self, ctx, sel)
+                        .map(|s| {
+                            s.items
+                                .into_iter()
+                                .filter(|id| self.permanents.get(*id).is_some())
+                                .collect::<Vec<_>>()
+                        })
+                        .map_err(|e| failure(e.to_string()))
+                };
+                if let [target] = select(to)?.as_slice() {
+                    let events = select(objects)?
+                        .into_iter()
+                        .filter(|id| self.legal_attachment(*id, *target))
+                        .map(|attachment| GameEvent::Attach {
+                            attachment,
+                            target: AttachTarget::Permanent(*target),
+                        })
+                        .collect::<Vec<_>>();
+                    if !events.is_empty() {
+                        self.emit(choices, EventBatch::from_events(events))?;
+                    }
+                }
+            }
             TapOrUntap { objects, action } => {
                 let ids = interp::select_objects(self, ctx, objects)
                     .map_err(|e| failure(e.to_string()))?
@@ -196,6 +233,29 @@ impl World {
         self.play.hooks.current = None;
         self.check_action()
     }
+    // CR 701.3a-b. The executor maintains both sides of the attachment,
+    // reattachment timestamps and detach records when either object leaves.
+    fn legal_attachment(&self, id: ObjectId, target: ObjectId) -> bool {
+        let host = AttachTarget::Permanent(target);
+        if id == target || self.permanents.attached_to(id) == Some(host) {
+            return false;
+        }
+        let (Some(source), Some(dest)) = (self.object(id), self.object(target)) else {
+            return false;
+        };
+        let s = &source.characteristics;
+        let types = &dest.characteristics.card_types;
+        if s.card_types.contains("Creature") || s.card_types.contains("Battle") {
+            return false;
+        }
+        if s.subtypes.contains("Aura") {
+            return types.contains("Creature") && self.sba_env.aura_can_enchant(id, host);
+        }
+        ((s.subtypes.contains("Equipment") && types.contains("Creature"))
+            || (s.subtypes.contains("Fortification") && types.contains("Land")))
+            && self.sba_env.equipment_can_attach(id, host)
+    }
+
     fn hook(&self, d: &DurationAST) -> Result<ExpiryHook, ChoiceError> {
         let ctx = self
             .play
