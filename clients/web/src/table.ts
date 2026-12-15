@@ -14,9 +14,11 @@ import type {
 } from "@fineprint/wasm";
 import type { Pack } from "./main";
 import { CastDraft } from "./cast";
-import { landscape } from "./art";
+import { card, clearCardPreview, manaDisplay, phaseDisplay } from "./card";
+import { connectBoard } from "./interactions";
+import "./interactions.css";
 import { decision } from "./choices";
-import { button, el, name, player, seat, title } from "./ui";
+import { button, el, name, player, seat, title, visible } from "./ui";
 
 interface Game {
   app: HTMLElement;
@@ -32,81 +34,15 @@ interface Game {
   pack: Pack;
 }
 
-function card(c: CardView, pack: Pack) {
-  const a = c.evaluatedCharacteristics;
-  const color = a?.colors[0] ?? "";
-  const stats = a?.power != null ? a.power + "/" + a.toughness : "";
-  const shortName = String(
-    (c.cardDefId && pack.cards?.[c.cardDefId]?.name) || name(c),
-  );
-  const state = c.combatState as
-    | { attacking: string | null; blocking: string[] }
-    | undefined;
-  const flags = [
-    c.status.tapped && "Tapped",
-    c.summoningSick && "Sick",
-    c.markedDamage > 0 && c.markedDamage + " damage",
-    state?.attacking && "Attacking " + title(state.attacking),
-    state?.blocking.length && "Blocking",
-    c.attachedTo && "Attached to " + title(c.attachedTo),
-    ...Object.entries(c.counters).map(([k, v]) => k + " × " + v),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const id = "#" + c.objectId.slice(4);
-  const types = (a?.cardTypes ?? []).map(title).join(" · ");
-  const tile = el(
-    "button",
-    "card" + (c.status.tapped ? " tapped" : ""),
-    landscape(shortName, color),
-    el("span", "cost", a?.manaCost ?? ""),
-    el("b", "", shortName),
-    el("small", "", id + "  " + types),
-    el("strong", "stats", stats),
-    el("span", "flags", flags),
-  );
-  tile.type = "button";
-  tile.onclick = () => {
-    const dialog = el("dialog", "inspect");
-    const desc = c.cardDefId ? pack.cards?.[c.cardDefId]?.description : "";
-    dialog.append(
-      landscape(shortName, color),
-      el(
-        "div",
-        "detail",
-        el("div", "eyebrow", types + " " + id),
-        el("h2", "", shortName),
-        el("strong", "", [a?.manaCost, stats].filter(Boolean).join(" · ")),
-        el("p", "", String(desc ?? "")),
-        el("p", "", flags),
-        ...Object.values(c.memory ?? {})
-          .filter((m) => m.kind === "CARD_NAME")
-          .map((m) =>
-            el(
-              "p",
-              "hint",
-              "Chosen name · " + (pack.cards?.[m.value]?.name ?? m.value),
-            ),
-          ),
-        el("p", "", "Controlled by " + seat(c.controllerId)),
-        ...(a?.abilities ?? []).map((ab) =>
-          el("p", "hint", title(ab.keyword || ab.kind) + " · " + ab.abilityId),
-        ),
-        button("Close", () => dialog.close()),
-      ),
-    );
-    dialog.onclose = () => dialog.remove();
-    document.body.append(dialog);
-    dialog.showModal();
-  };
-  return tile;
-}
-
 function board(view: View, pack: Pack, humans: Set<Integer>, format: string) {
   const { zones: z, turnInfo: t } = view;
   const board = el("section", "mat");
   const row = (cards: CardView[]) =>
-    el("div", "cards", ...cards.map((c) => card(c, pack)));
+    el("div", "cards", ...cards.map((c) => {
+      const tile = card(c, pack);
+      tile.dataset.object = c.objectId;
+      return tile;
+    }));
   const shelf = (text: string, cards: CardView[]) =>
     el(
       "details",
@@ -124,7 +60,6 @@ function board(view: View, pack: Pack, humans: Set<Integer>, format: string) {
     const id = p.playerId,
       mine = id === view.viewerId;
     const human = Array.from(humans).some((h) => player(h) === id);
-    const mana = p.manaPool.map((m) => m.color + " × " + m.amount).join(" · ");
     const hud = el(
       "div",
       "hud",
@@ -138,10 +73,11 @@ function board(view: View, pack: Pack, humans: Set<Integer>, format: string) {
       el("div", "pile", "Hand " + p.handCount),
       el("div", "pile", "Library " + p.libraryCount),
       el("div", "pile", "Grave " + z.graveyards[id].length),
-      mana && el("div", "pile", mana),
+      manaDisplay(p),
       id === t.activePlayerId && el("span", "active", "Active"),
       !p.inGame && el("span", "active", "Out"),
     );
+    hud.dataset.player = id;
     if (id === t.priorityPlayerId) hud.append(el("span", "active", "Priority"));
     const index = view.players.indexOf(p);
     if (format === "two-headed-giant")
@@ -173,11 +109,13 @@ function board(view: View, pack: Pack, humans: Set<Integer>, format: string) {
         ),
       );
     const permanents = z.battlefield.filter((c) => c.controllerId === id);
+    const battlefield = permanents.length ? row(permanents) : el("div", "empty", "Battlefield");
+    battlefield.classList.add("battlefield");
     const area = el(
       "section",
       "side" + (mine ? " mine" : ""),
       hud,
-      permanents.length ? row(permanents) : el("div", "empty", "Battlefield"),
+      battlefield,
     );
     area.dataset.seat = id;
     if (id === t.activePlayerId) area.dataset.active = "true";
@@ -218,15 +156,7 @@ function board(view: View, pack: Pack, humans: Set<Integer>, format: string) {
       area.append(shelf("Graveyard", z.graveyards[id]));
     board.append(area);
     if (p === players[players.length - 2]) {
-      board.append(
-        el(
-          "div",
-          "phase",
-          el("span", "", "Turn " + t.turnNumber),
-          el("b", "", title(t.step ?? t.phase ?? "Setup")),
-          el("span", "", "Stack · " + z.stack.length),
-        ),
-      );
+      board.append(phaseDisplay(view));
       if (z.stack.length) board.append(row(z.stack));
     }
   }
@@ -278,9 +208,13 @@ export function play(game: Game) {
   const history: string[] = [];
   const autoPass = new Set<Integer>();
   let draft: CastDraft | undefined;
+  let proposal: string | undefined;
+  let disconnect: (() => void) | undefined;
+  let activity = "";
   function discardDraft() {
     draft?.engine.free();
     draft = undefined;
+    proposal = undefined;
   }
   const error = el("p", "error");
   error.role = "alert";
@@ -291,9 +225,13 @@ export function play(game: Game) {
     stopped = true;
     window.clearTimeout(timer);
     discardDraft();
+    clearView();
     game.restart();
   }
   function clearView() {
+    disconnect?.();
+    disconnect = undefined;
+    clearCardPreview();
     document.querySelectorAll("dialog").forEach((dialog) => dialog.remove());
     app.replaceChildren();
     error.textContent = "";
@@ -305,6 +243,7 @@ export function play(game: Game) {
       const events = step.events.map(
         (e) => title(e.type) + (e.amount != null ? " " + e.amount : ""),
       );
+      if (events.length) activity = seat(q.chooser) + " · " + events.join(" · ");
       history.push(
         seat(q.chooser) +
           " · " +
@@ -320,10 +259,14 @@ export function play(game: Game) {
     });
     record(step, q);
   }
-  function answer(q: PendingChoice, response: Answer) {
+  function answer(q: PendingChoice, response: Answer, view: View) {
     if (q.choiceType === "PRIORITY_ACTION" &&
         typeof response === "object" && "initiateCast" in response) {
       draft = new CastDraft(engine.serializeState(session), game.database);
+      const id = "OBJ_" + response.initiateCast.object;
+      const source = visible(view).find((c) => c.objectId === id);
+      if (source)
+        proposal = (source.cardDefId && pack.cards?.[source.cardDefId]?.name) || name(source);
     }
     if (!draft) {
       submit(q, response);
@@ -359,6 +302,7 @@ export function play(game: Game) {
     clearView();
     const bot = q && !humans.has(q.chooser);
     const rail = el("aside", "rail");
+    const mat = board(view, pack, humans, format);
     if (over) rail.append(finish(over, view.stateHash));
     else if (q && bot) {
       rail.append(
@@ -380,14 +324,14 @@ export function play(game: Game) {
           ),
         ),
       );
-    } else if (q && viewer === q.chooser) {
+    } else if (q && viewer === q.chooser && view.viewerId === player(q.chooser)) {
       const form = decision(
         q,
         view,
         (response) => {
           if (!form.isConnected) return;
           try {
-            answer(q, response);
+            answer(q, response, view);
             render();
           } catch (err) {
             // A rejected answer leaves the pending choice intact. If the
@@ -400,14 +344,18 @@ export function play(game: Game) {
           }
         },
         pack.cards,
+        proposal,
       );
+      let cancel: HTMLButtonElement | undefined;
       if (draft) {
-        form.append(button("Cancel cast", () => {
+        cancel = button("Cancel cast", () => {
           if (!form.isConnected) return;
           discardDraft();
           render();
-        }));
+        });
+        form.append(cancel);
       }
+      disconnect = connectBoard(mat, form, cancel);
       const toggle = el("input");
       toggle.type = "checkbox";
       toggle.checked = autoPass.has(q.chooser);
@@ -421,6 +369,9 @@ export function play(game: Game) {
       rail.append(form, el("label", "autopass", toggle, "Auto-pass when I have no actions"));
     }
     rail.append(error);
+    if (activity) rail.append(el("div", "activity",
+      el("h3", "", "Latest event"), el("span", "", activity)));
+
     const log = el(
       "ol",
       "events",
@@ -481,7 +432,7 @@ export function play(game: Game) {
       );
     }
     app.dataset.viewer = view.viewerId ?? "SPECTATOR";
-    app.append(board(view, pack, humans, format), rail);
+    app.append(mat, rail);
   }
   let timer = 0;
   function render() {

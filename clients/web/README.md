@@ -17,6 +17,13 @@ npm run preview
 
 Choose a format and assign each seat to a human or bot. The engine supplies the format names and player counts. The synthetic decks do not use an external ban list. A single human sees their own hand. Games with multiple humans pause behind a handoff screen whenever the chooser changes. Pass the device before pressing **Show my hand**. Bot-only matches show a spectator view and run at high speed by default. Use **Watch turns** to slow playback. All bot seats share one seeded decision stream. The engine’s demo policy prioritizes playing lands, casting spells and attacking. It receives the match seed and uses its bitwise complement for choices, matching the demo deck sweep.
 
+### Playing at the table
+
+- Hover over a card or focus it with Tab for a preview. Click its **ⓘ**, right-click or press **I** while focused for full details.
+- At priority, tap a highlighted card to take its action. Play a land by tapping it in hand or dragging it onto your own battlefield. Tap a land on the battlefield to activate its offered ability. When several actions are available, choose one in the picker.
+- Tap a highlighted player or card to select it as a target, then use **Confirm targets**. During payment, tap highlighted mana sources in order and choose **Pay selected**, or use **Auto-pay** when offered. The decision panel shows the same selections.
+- Press **Space** to pass priority with the page focused. Press **Escape** to dismiss a preview or dialog, or to cancel a pending cast announcement. All decisions remain available in the panel.
+
 When casting from priority, use **Cancel cast** while choosing modes, costs, targets or how to divide an effect. This returns you to the same priority decision. At payment, **Cancel** is available only when the engine allows it. Spells already cast cannot be taken back.
 
 Each human starts with manual priority. Check **Auto-pass when I have no actions** in your decision panel to pass automatically only when passing is the sole action offered. Uncheck it to hold priority again. All other decisions remain manual. This setting applies to your seat for the current match, including turns when another player is active.
