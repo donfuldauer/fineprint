@@ -411,6 +411,31 @@ pub(crate) fn cast_prohibition(
         .map(|e| e.id)
 }
 
+/// CR 601.3b-d. Consult the same cast checks for suspend and offering
+/// without requiring a payable printed cost or constructing the whole menu.
+pub(crate) fn cast_timing_allows(
+    host: &dyn ActionHost,
+    player: PlayerId,
+    zone: Zone,
+    object: ObjectId,
+) -> bool {
+    let ctx = Ctx {
+        rules: host.rule_set(),
+        timing: host.timing(player),
+        player,
+    };
+    let candidate = CastCandidate {
+        object,
+        zone,
+        face_index: 0,
+        cast_mode: "NORMAL".into(),
+        is_land: false,
+        instant_timing: false,
+        own_permission: None,
+    };
+    !matches!(check_cast(&ctx,&candidate), Legality::Illegal{reasons} if reasons.iter().any(|r|matches!(r, Reason::Timing(_))))
+}
+
 /// Checks beginning to cast `c` (one face, one cast mode: CR 601.2b, 712.8c, 709.3a).
 fn check_cast(ctx: &Ctx<'_>, c: &CastCandidate) -> Legality {
     let mut reasons = Vec::new();

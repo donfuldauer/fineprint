@@ -618,15 +618,12 @@ impl World {
     // a card with an optional additional cost that would also grant flash.
     pub(super) fn timing_permission(&self, p: PlayerId, object: ObjectId) -> bool {
         self.zones.object(object).is_some_and(|record| {
-            crate::actions::scoped_permission(
-                &self.play.rules,
+            crate::actions::cast_timing_allows(
+                self,
                 p,
-                RuleKind::TimingPermission,
-                crate::actions::ACTION_CAST,
                 super::environment::zone(record.zone.kind()),
                 object,
             )
-            .is_some()
         })
     }
 
