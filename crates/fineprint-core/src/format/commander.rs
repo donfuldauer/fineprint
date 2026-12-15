@@ -208,3 +208,123 @@ pub(super) fn validate(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fineprint_dsl::card::{ColorBitmask, CommanderEligibilityDSL, PartnerAbilityDSL};
+    use serde_json::json;
+    fn sample(id: &str, kw: &str, params: serde_json::Value) -> Card {
+        let mut c = Card::from_json(include_bytes!(
+            "../../../../tests/fixtures/cards/creatures/vanilla_green_2_2.json"
+        ))
+        .unwrap();
+        c.card_def_id = id.into();
+        c.faces[0].name = id.into();
+        c.faces[0].supertypes = vec!["Legendary".into()];
+        let p: PartnerAbilityDSL = serde_json::from_value(
+            json!({"kind":"KEYWORD","abilityId":"a1","keyword":kw,"params":params}),
+        )
+        .unwrap();
+        c.commander_eligibility = Some(CommanderEligibilityDSL {
+            eligible: true,
+            partner_abilities: vec![p],
+        });
+        c
+    }
+    #[test]
+    fn req_fmt_002_pairings() {
+        let f = commander();
+        for k in [
+            "PARTNER",
+            "FRIENDS_FOREVER",
+            "CHARACTER_SELECT",
+            "FATHER_AND_SON",
+            "SURVIVORS",
+        ] {
+            let a = sample("test.a", k, json!({}));
+            let b = sample("test.b", k, json!({}));
+            assert!(pairs(&a, &b, &f));
+            assert!(!pairs(
+                &a,
+                &sample("test.b", "PARTNER", json!({"variant":"other"})),
+                &f
+            ));
+        }
+        let a = sample("test.a", "PARTNER", json!({"with":"test.b"}));
+        assert!(pairs(
+            &a,
+            &sample("test.b", "PARTNER", json!({"with":"test.a"})),
+            &f
+        ));
+        assert!(!pairs(
+            &a,
+            &sample("test.b", "PARTNER", json!({"with":"test.other"})),
+            &f
+        ));
+        let a = sample("test.a", "CHOOSE_A_BACKGROUND", json!({}));
+        let mut b = sample("test.b", "PARTNER", json!({}));
+        assert!(!pairs(&a, &b, &f));
+        b.faces[0].subtypes = vec!["Background".into()];
+        b.faces[0].card_types = vec!["Enchantment".into()];
+        assert!(pairs(&a, &b, &f));
+        let a = sample("test.a", "DOCTORS_COMPANION", json!({}));
+        b.faces[0].card_types = vec!["Creature".into()];
+        b.faces[0].subtypes = vec!["Time Lord".into(), "Doctor".into()];
+        assert!(pairs(&a, &b, &f));
+        b.faces[0].subtypes.push("Human".into());
+        assert!(!pairs(&a, &b, &f));
+    }
+    #[test]
+    fn req_fmt_002_brawl_land_exception_and_partner_union() {
+        struct Cards(Vec<Card>);
+        impl CardCatalog for Cards {
+            fn definition(&self, id: &str) -> Option<&Card> {
+                self.0.iter().find(|x| x.card_def_id == id)
+            }
+            fn card_facts(&self, _: &str) -> Option<super::super::CardFacts> {
+                None
+            }
+        }
+        let mut data = Cards(
+            ["test.a", "test.b", "test.c"]
+                .map(|id| sample(id, "PARTNER", json!({})))
+                .to_vec(),
+        );
+        let mut deck = DeckSubmission {
+            main: data
+                .0
+                .iter()
+                .map(|x| super::super::DeckEntry {
+                    card_def_id: x.card_def_id.clone(),
+                    count: 1,
+                })
+                .collect(),
+            sideboard: vec![],
+            command_zone: vec!["test.a".into(), "test.b".into()],
+        };
+        data.0[0].color_identity = ColorBitmask::RED;
+        data.0[1].color_identity = ColorBitmask::GREEN;
+        assert!(validate(&deck, &commander(), &data).is_ok());
+        data.0[2].color_identity = ColorBitmask::WHITE;
+        assert_eq!(
+            validate(&deck, &commander(), &data),
+            Err(Error::ColorIdentity)
+        );
+        deck.command_zone.pop();
+        data.0[0].color_identity = ColorBitmask::NONE;
+        for x in &mut data.0[1..] {
+            x.color_identity = ColorBitmask::NONE;
+            x.faces[0].card_types = vec!["Land".into()];
+            x.faces[0].supertypes = vec!["Basic".into()];
+            x.faces[0].subtypes = vec!["Forest".into()];
+        }
+        assert!(validate(&deck, &brawl(), &data).is_ok());
+        assert_eq!(
+            validate(&deck, &commander(), &data),
+            Err(Error::ColorIdentity)
+        );
+        data.0[1].faces[0].subtypes = vec!["Island".into()];
+        assert_eq!(validate(&deck, &brawl(), &data), Err(Error::ColorIdentity));
+    }
+}
