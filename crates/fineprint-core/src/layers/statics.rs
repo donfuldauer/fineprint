@@ -50,6 +50,9 @@ fn supported(p: &PredicateAST) -> bool {
     match p {
         P::And(ps) | P::Or(ps) => ps.iter().all(supported),
         P::Not(inner) => supported(inner),
+        P::HasCounter { compare, .. } => compare
+            .as_ref()
+            .is_none_or(|(_, value)| matches!(value.as_ref(), ValueExpressionAST::Literal(_))),
         P::IsCreature
         | P::IsLand
         | P::HasCardType { .. }
@@ -120,6 +123,7 @@ pub(crate) fn matches(
                 ctx.candidate_view.characteristics.clone(),
             );
             subject.controller = ctx.candidate_view.controller;
+            subject.counters = board.world.counters(id);
             let mut eval = EvalContext::new(ctx.effect_controller);
             eval.source = ctx.source;
             // Only total predicates with all word references resolved are registered.
@@ -167,6 +171,7 @@ impl InterpEnv for StaticEnv<'_> {
         let base = self.0.world.base(id)?;
         let mut result = ObjectView::new(id, zone, record.owner, base.characteristics);
         result.controller = base.controller;
+        result.counters = self.0.world.counters(id);
         Some(result)
     }
     // CR 604.7: a static ability never reads LKI.
