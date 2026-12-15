@@ -986,7 +986,7 @@ fn req_dsl_014_endure_asks_the_permanents_controller() {
 }
 
 /// REQ-DSL-014. Every opponent uses their own total and makes
-/// their own choice in each round.
+/// all their choices before the next player (CR 701.55c, 701.55d).
 #[test]
 fn req_dsl_014_action_each_opponent() {
     use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
@@ -1013,7 +1013,7 @@ fn req_dsl_014_action_each_opponent() {
         json!({"optionA":a,"optionB":b,"player":{"ref":"EACH_OPPONENT"},"n":2}),
     );
     let mut answers = vec![];
-    for (who, index) in [(3, 0), (2, 1), (3, 0), (2, 1)] {
+    for (who, index) in [(3, 0), (3, 0), (2, 1), (2, 1)] {
         assert_eq!(frun(&h, &ctx, &villain, &answers).pending().chooser, p(who));
         answers.push(ChoiceResponse::SelectModes { modes: vec![index] });
     }

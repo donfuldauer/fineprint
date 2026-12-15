@@ -2157,7 +2157,7 @@ const FACE_A_VILLAINOUS_CHOICE: ActionMacro = ActionMacro {
     id: "FACE_A_VILLAINOUS_CHOICE",
     name: "Face a Villainous Choice",
     cr_ref: "701.55",
-    cr_rules: &["701.55a", "701.55b"],
+    cr_rules: &["701.55a", "701.55b", "701.55c", "701.55d"],
     params: &[
         spec(OPTION_A, ParamKind::Instructions, true),
         spec(OPTION_B, ParamKind::Instructions, true),
@@ -2173,12 +2173,37 @@ fn expand_villainous_choice(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, Key
     let option_a = instructions_req(a, OPTION_A)?;
     let option_b = instructions_req(a, OPTION_B)?;
     let p = player_or_controller(a, PLAYER)?;
-    let choice = choose_one(p, vec![("A", option_a), ("B", option_b)]);
+    // CR 701.55c, 701.55d: each player finishes every repetition,
+    // including the chosen actions, before the next player chooses.
+    let key = "$villainPlayer";
+    let iterator = match &p {
+        PlayerSelectorAST::Players(g) => Some(EventSubject::Players(*g)),
+        PlayerSelectorAST::Ref(
+            r @ (ReferenceAST::EachOpponent
+            | ReferenceAST::Linked { .. }
+            | ReferenceAST::Bound { .. }
+            | ReferenceAST::Remembered { .. }),
+        ) => Some(EventSubject::Object(ObjectSelectorAST::Ref(r.clone()))),
+        _ => None,
+    };
+    let chooser = if iterator.is_some() {
+        PlayerSelectorAST::Ref(bound(key))
+    } else {
+        p
+    };
+    let mut body = vec![choose_one(chooser, vec![("A", option_a), ("B", option_b)])];
     if a.raw(N).is_some() {
-        return Ok(vec![Instruction::Repeat {
+        body = vec![Instruction::Repeat {
             times: literal(count_n(a)?),
-            body: vec![choice],
-        }]);
+            body,
+        }];
     }
-    Ok(vec![choice])
+    if let Some(iterator) = iterator {
+        body = vec![Instruction::ForEach {
+            iterator,
+            bind: Some(key.into()),
+            body,
+        }];
+    }
+    Ok(body)
 }

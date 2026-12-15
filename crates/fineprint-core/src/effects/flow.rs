@@ -225,7 +225,9 @@ fn for_each<H: FlowHost>(
 ) -> Result<(), Interrupt> {
     // CR 608.2h: determined only once.
     let elements: Vec<Referent> = match iterator {
-        EventSubject::Object(ObjectSelectorAST::Ref(r)) if bind == Some("$lifePlayer") => {
+        EventSubject::Object(ObjectSelectorAST::Ref(r))
+            if matches!(bind, Some("$lifePlayer" | "$villainPlayer")) =>
+        {
             players_of(host, ctx, &PlayerSelectorAST::Ref(r.clone()))?
                 .into_iter()
                 .map(Referent::Player)
@@ -257,6 +259,12 @@ fn for_each<H: FlowHost>(
             && let Referent::Player(player) = element
         {
             inner.controller = player;
+        }
+        // CR 701.55d: resolve each branch with the current chooser.
+        if key == "$villainPlayer"
+            && let Referent::Player(player) = element
+        {
+            inner.that_player = Some(player);
         }
         inner.bindings.insert(key.to_owned(), vec![element]);
         run_body(host, choices, &inner, body)?;
@@ -390,7 +398,7 @@ fn choose_mode<H: FlowHost>(
     max: u32,
     modes: &[InstructionMode],
 ) -> Result<(), Interrupt> {
-    // CR 101.4, 701.55. All affected players choose in APNAP order
+    // CR 101.4. All affected players choose in APNAP order
     // before the first selected branch can change the available game state.
     let mut players = players_of(host, ctx, chooser)?;
     if players.is_empty() {

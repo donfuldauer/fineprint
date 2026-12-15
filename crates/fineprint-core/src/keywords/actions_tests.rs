@@ -803,7 +803,10 @@ fn villainous_choice_modes() {
         &["CHOOSE_MODE", "DRAW", "MILL"],
         &["EACH_OPPONENT"],
     );
-    match out.as_slice() {
+    let [Instruction::ForEach { body, .. }] = out.as_slice() else {
+        panic!("{out:?}");
+    };
+    match body.as_slice() {
         [
             Instruction::ChooseMode {
                 min, max, modes, ..
