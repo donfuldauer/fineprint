@@ -26,6 +26,32 @@ impl World {
         zones
     }
     pub(super) fn loop_position(&self) -> LoopComponents {
+        // REQ-LAYER-005: one immutable layer snapshot per fingerprint. Loop
+        // identity includes every battlefield and stack object, including
+        // phased-out ones, so a combat-only view would drop information.
+        let board = Board::of(self);
+        let env = GameEnvironment::new(&self.game, &board);
+        let effects = self.game.effects();
+        // Without continuous effects a literal object uses the singleton path
+        // and need not enumerate hidden zones.
+        let mut snapshot = (!effects.is_empty()).then(|| {
+            let mut ids = self.zones.contents(ZoneId::Battlefield);
+            ids.extend(self.zones.contents(ZoneId::Stack));
+            crate::layers::evaluate_live(&board.static_inputs(), &ids, None)
+        });
+        self.encode_loop_position(|id| {
+            snapshot
+                .as_mut()
+                .and_then(|batch| batch.remove(&id))
+                .map(|(value, _)| value)
+                .or_else(|| crate::layers::evaluate(effects, &env, id).ok())
+        })
+    }
+
+    fn encode_loop_position(
+        &self,
+        mut read: impl FnMut(ObjectId) -> Option<crate::layers::Evaluated>,
+    ) -> LoopComponents {
         let mut out = LoopComponents::new();
         let mut data = Vec::new();
         self.events.phase().encode_canonical(&mut data);
@@ -71,8 +97,6 @@ impl World {
         }
         let rank = |id: &ObjectId| ranks.get(id).copied().unwrap_or(0);
         let markers = self.events.markers();
-        let board = Board::of(self);
-        let env = GameEnvironment::new(&self.game, &board);
         for id in ordered {
             let Some(o) = self.zones.object(id) else {
                 continue;
@@ -110,14 +134,14 @@ impl World {
                 }
             }
             if matches!(o.zone, ZoneId::Stack | ZoneId::Battlefield) {
-                match crate::layers::evaluate(self.game.effects(), &env, id) {
-                    Ok(e) => {
+                match read(id) {
+                    Some(e) => {
                         data.push(1);
                         e.controller.encode_canonical(&mut data);
                         crate::layers::LayerModification::CopyValues(Box::new(e.characteristics))
                             .encode_canonical(&mut data);
                     }
-                    Err(_) => data.push(0),
+                    None => data.push(0),
                 }
             }
         }
@@ -216,6 +240,82 @@ impl World {
 mod tests {
     use super::*;
     use crate::loops::{LoopConfig, LoopDetector, LoopVerdict, STEP_BUDGET_EXCEEDED};
+
+    /// REQ-LOOP-001, REQ-LAYER-005, REQ-CORE-006: compare every canonical
+    /// component with the original per-object read across revisions.
+    #[test]
+    fn req_loop_001_scoped_layers_preserve_position_bytes() {
+        use crate::api::test_support::{P1, P2, defs};
+        use crate::layers::{Affected, ContinuousEffect, EffectOrigin, LayerModification};
+        use fineprint_dsl::ability::Layer;
+
+        fn check(w: &World) -> LoopComponents {
+            let board = Board::of(w);
+            let env = GameEnvironment::new(&w.game, &board);
+            let expected = w.encode_loop_position(|id| {
+                crate::layers::evaluate(w.game.effects(), &env, id).ok()
+            });
+            assert_eq!(w.loop_position(), expected);
+            expected
+        }
+
+        let (mut w, permanent) = super::super::host_tests::world(3, 1);
+        w.permanents.set_phased_out(permanent, true).unwrap();
+        let spell = w.game.issue_card_id().unwrap();
+        Arc::make_mut(&mut w.defs).insert(spell, defs().remove(1));
+        let stack = w
+            .zones
+            .create_object(&mut w.ids, spell, P2, MoveRequest::new(ZoneKind::Stack))
+            .unwrap();
+        w.events.markers_mut().mark_spell_copy(spell);
+        let original = check(&w);
+        for power in [1, 2] {
+            let timestamp = w.game.stamp_resolved_effect().unwrap();
+            w.game
+                .register_effect(
+                    ContinuousEffect {
+                        source: None,
+                        controller: P1,
+                        timestamp,
+                        layer: Layer::L7c,
+                        is_cda: false,
+                        origin: EffectOrigin::Resolved,
+                        affected: Affected::Objects([permanent, stack].into_iter().collect()),
+                        modification: LayerModification::ModifyPt {
+                            power,
+                            toughness: 1,
+                        },
+                    },
+                    None,
+                )
+                .unwrap();
+        }
+        let boosted = check(&w);
+        assert_ne!(boosted["zones"], original["zones"]);
+        let restored = w.clone();
+        let timestamp = w.game.stamp_resolved_effect().unwrap();
+        w.game
+            .register_effect(
+                ContinuousEffect {
+                    source: None,
+                    controller: P2,
+                    timestamp,
+                    layer: Layer::L2,
+                    is_cda: false,
+                    origin: EffectOrigin::Resolved,
+                    affected: Affected::Objects([permanent].into_iter().collect()),
+                    modification: LayerModification::SetController(P2),
+                },
+                None,
+            )
+            .unwrap();
+        let controlled = check(&w);
+        assert_ne!(controlled["zones"], boosted["zones"]);
+        // Unknown base: preserve the absent-result tag, still evaluate peers.
+        Arc::make_mut(&mut w.defs).remove(&spell);
+        assert_ne!(check(&w)["zones"], controlled["zones"]);
+        assert_eq!(check(&restored), boosted);
+    }
 
     #[test]
     fn req_loop_001_budget_pause_preserves_position_and_publishes_fault() {
