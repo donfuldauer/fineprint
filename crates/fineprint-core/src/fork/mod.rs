@@ -25,7 +25,8 @@
 //!
 //! 1. **Classify.** Every object in a zone is IDENTIFIED for P iff
 //!    [`Knowledge::can_identify`] is true (a face-up object in a public zone, P's own hand, a
-//!    face-down permanent or spell P controls, or P in the card's stored `KnownTo`). Every
+//!    face-down permanent or spell P controls, or P in the card's stored `KnownTo`) for P
+//!    or an in-game seat P controls. A teammate shares only their hand. Every
 //!    other object is an UNKNOWN SLOT: an opponent's hand card, a library card (P's own
 //!    included) P does not identify, an unidentified face-down object anywhere. An unknown
 //!    slot that is a token is [`ForkError::Internal`]: a token has no deck list entry to be
@@ -282,8 +283,17 @@ pub fn fork_components(
     request: &ForkRequest,
     ctx: &ForkContext,
 ) -> Result<ForkComponents, ForkError> {
+    fork_with_control(parent, request, ctx, &crate::turn::PlayerControl::new())
+}
+
+pub(crate) fn fork_with_control(
+    parent: &ForkComponents,
+    request: &ForkRequest,
+    ctx: &ForkContext,
+    control: &crate::turn::PlayerControl,
+) -> Result<ForkComponents, ForkError> {
     match request.determinize_for {
         None => Ok(parent.clone()),
-        Some(viewer) => sample::determinize(parent, viewer, request.fork_salt, ctx),
+        Some(viewer) => sample::determinize(parent, viewer, request.fork_salt, ctx, control),
     }
 }

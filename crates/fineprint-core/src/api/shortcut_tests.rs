@@ -223,3 +223,116 @@ fn req_loop_001_shortcut_different_choice_and_land_events() {
     }
     panic!("expected a playable land")
 }
+
+fn multiplayer_priority(policy: TimeoutPolicy, seats: usize) -> (RulesEngine, MatchSessionId) {
+    use super::test_support::{config, engine, mixed_deck};
+    let mut cfg = config(policy);
+    cfg.format.players.max = 4;
+    cfg.starting_player = Some(P1);
+    cfg.decks.resize_with(seats, mixed_deck);
+    let mut e = engine();
+    let id = e.create_match(cfg, 42).expect("multiplayer");
+    for _ in 0..12 {
+        let q = pending(&e, id);
+        if q.choice_type == ChoiceType::PriorityAction {
+            assert_eq!(q.chooser, P1);
+            return (e, id);
+        }
+        play(&mut e, id, 1);
+    }
+    panic!("expected priority")
+}
+
+// REQ-FMT-003, REQ-API-002, REQ-LOOP-001, REQ-NFR-003. CR 800.4, 733.2a–c.
+#[test]
+fn req_fmt_003_shortcut_skips_departed_seats() {
+    let (mut e, id) = multiplayer_priority(TimeoutPolicy::AutoPass, 4);
+    let (p3, p4) = (PlayerId::new(3), PlayerId::new(4));
+    e.concede(id, P2).expect("leave");
+    let before = e.serialize_state(id).expect("save");
+    let pass = (P1, ChoiceResponse::PassPriority);
+    let departed = (P2, ChoiceResponse::PassPriority);
+    assert!(e.propose_shortcut(id, P2, vec![departed.clone()]).is_err());
+    assert!(matches!(
+        e.propose_shortcut(id, P1, vec![pass.clone(), departed]),
+        Err(ApiError::IllegalResponse(_))
+    ));
+    assert_eq!(e.serialize_state(id).expect("unchanged"), before);
+    e.propose_shortcut(id, P1, vec![pass]).expect("propose");
+    let saved = e.serialize_state(id).expect("save negotiation");
+    let restored = e.deserialize_state(&saved).expect("restore negotiation");
+    for responder in [p3, p4] {
+        let q = pending(&e, id);
+        assert_eq!(q, pending(&e, restored));
+        assert_eq!(q.choice_type, ChoiceType::ShortcutResponse);
+        assert_eq!(q.chooser, responder);
+        assert_eq!(q.reveal_to, [P1, p3, p4]);
+        let step = answer(&mut e, id, ChoiceResponse::Accept).expect("accept");
+        assert_eq!(
+            step,
+            answer(&mut e, restored, ChoiceResponse::Accept).expect("restored accept")
+        );
+        if responder == p4 {
+            assert!(matches!(
+                step.domain_events.last(),
+                Some(EngineDomainEvent::ShortcutApplied { iterations: 1, .. })
+            ));
+        }
+    }
+    assert_eq!(pending(&e, id).choice_type, ChoiceType::PriorityAction);
+    assert_eq!(pending(&e, id).chooser, p3);
+    assert_eq!(
+        e.serialize_state(id).unwrap(),
+        e.serialize_state(restored).unwrap()
+    );
+    answer(&mut e, id, ChoiceResponse::PassPriority).expect("continue");
+    assert_eq!(pending(&e, id).chooser, p4);
+}
+
+// REQ-API-002, REQ-LOOP-001, REQ-TEST-001. CR 733.2b–c.
+#[test]
+fn req_api_002_shortcut_timeout_after_shortening_to_zero() {
+    for policy in [
+        TimeoutPolicy::AutoPass,
+        TimeoutPolicy::AutoPassThenDefaultChoice,
+    ] {
+        let (mut e, id) = multiplayer_priority(policy, 3);
+        e.propose_shortcut(id, P1, vec![(P1, ChoiceResponse::PassPriority)])
+            .expect("propose");
+        let first = pending(&e, id);
+        let zero = ChoiceResponse::Shorten { at_index: 0 };
+        assert_eq!(first.chooser, P2);
+        assert_eq!(first.default_on_timeout, zero);
+        first.validate(&zero).expect("can shorten");
+        answer(&mut e, id, zero.clone()).expect("shorten");
+        let last = pending(&e, id);
+        assert_eq!(last.chooser, PlayerId::new(3));
+        assert!(
+            matches!(&last.payload, crate::choice::ChoicePayload::ShortcutResponse { sequence } if sequence.is_empty())
+        );
+        assert_eq!(last.default_on_timeout, ChoiceResponse::Accept);
+        last.validate(&last.default_on_timeout)
+            .expect("valid default");
+        let saved = e.serialize_state(id).expect("save");
+        assert!(answer(&mut e, id, zero).is_err());
+        assert_eq!(saved, e.serialize_state(id).expect("unchanged"));
+        let restored = e.deserialize_state(&saved).expect("restore");
+        assert_eq!(pending(&e, restored), last);
+        let step = e.submit_timeout(id, last.chooser).expect("timeout");
+        assert_eq!(
+            step,
+            e.submit_timeout(restored, last.chooser)
+                .expect("restored timeout")
+        );
+        assert!(matches!(
+            step.domain_events.last(),
+            Some(EngineDomainEvent::ShortcutApplied { iterations: 0, .. })
+        ));
+        assert_eq!(pending(&e, id).choice_type, ChoiceType::PriorityAction);
+        assert_eq!(pending(&e, id).chooser, P1);
+        assert_eq!(
+            e.serialize_state(id).unwrap(),
+            e.serialize_state(restored).unwrap()
+        );
+    }
+}

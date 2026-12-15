@@ -479,6 +479,7 @@ fn copy_face(v: &CopiableValues) -> CardFaceDSL {
 }
 
 fn definition(
+    layout: LayoutBehavior,
     front: CardFaceDSL,
     back: Option<CardFaceDSL>,
 ) -> Result<CardDefinitionDSL, ChoiceError> {
@@ -487,7 +488,7 @@ fn definition(
     let mut def:CardDefinitionDSL=serde_json::from_value(serde_json::json!({
         "cardDefId":"inline","definitionHash":"","dslVersion":fineprint_dsl::card::DSL_VERSION,
         "source":{"oracleTextHash":"0".repeat(64),"origin":"PARSER","rulesBaseline":crate::format::RULES_BASELINE},
-        "supportStatus":"AUTO_PARSED","layout":"TOKEN","colorIdentity":colors,"digitalOnly":false,"legalities":{},
+        "supportStatus":"AUTO_PARSED","layout":layout,"colorIdentity":colors,"digitalOnly":false,"legalities":{},
         "faces":[front]
     })).map_err(|e|error(e.to_string()))?;
     if let Some(mut other) = back {
@@ -562,7 +563,11 @@ impl TokenHost for World {
                 .get(id)
                 .cloned()
                 .ok_or_else(|| ChoiceError::Procedure("unknown token".into()))?,
-            None => definition(inline(&spec.front), spec.back.as_ref().map(inline))?,
+            None => definition(
+                LayoutBehavior::Token,
+                inline(&spec.front),
+                spec.back.as_ref().map(inline),
+            )?,
         };
         self.issue_token(def)
     }
@@ -609,7 +614,7 @@ impl TokenHost for World {
             back = Some(other_face);
         }
         let fixed = back.is_none().then_some(values);
-        let card = self.issue_token(definition(front, back)?)?;
+        let card = self.issue_token(definition(LayoutBehavior::Token, front, back)?)?;
         self.play
             .hooks
             .token_copies
@@ -653,6 +658,22 @@ impl TokenHost for World {
 }
 
 impl World {
+    // CR 707.2, 708.2. A face-down original contributes only its layer-one
+    // values. The copy has neither a hidden face nor a link to the printed card.
+    pub(super) fn public_copy_definition(
+        &self,
+        source: ObjectId,
+    ) -> Result<CardDefinitionDSL, Interrupt> {
+        let board = Board::of(self);
+        let env = GameEnvironment::new(&self.game, &board);
+        let values = copiable_values(self.game.effects(), &env, source)
+            .map_err(|e| failure(e.to_string()))?;
+        // CR 707.10f. A spell copy needs a stack-capable layout. Resolution
+        // marks its battlefield incarnation as a token.
+        definition(LayoutBehavior::Normal, copy_face(&values), None)
+            .map_err(|e| failure(e.to_string()))
+    }
+
     fn issue_token(&mut self, def: CardDefinitionDSL) -> Result<CardId, ChoiceError> {
         let card = self
             .game

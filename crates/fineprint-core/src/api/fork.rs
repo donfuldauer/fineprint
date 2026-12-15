@@ -4,7 +4,7 @@
 
 //! State-rooted AI search (REQ-API-004). Never clone a parent session into a search.
 use super::*;
-use crate::fork::{ForkComponents, ForkContext, ForkRequest, UnknownCardPrior, fork_components};
+use crate::fork::{ForkComponents, ForkContext, ForkRequest, UnknownCardPrior, fork_with_control};
 use crate::txn::Transactional;
 use fineprint_base::encode::CanonicalEncode;
 use fineprint_base::hash::sha256;
@@ -131,7 +131,7 @@ impl RulesEngine {
             determinize_for: Some(viewer),
             fork_salt: opts.fork_salt.unwrap_or_default(),
         };
-        let sampled = fork_components(&parts, &request, &context)
+        let sampled = fork_with_control(&parts, &request, &context, &live.play.control)
             .map_err(|e| ApiError::IllegalResponse(e.to_string()))?;
         let mut world = live.clone();
         world.game = sampled.game;
@@ -376,6 +376,41 @@ mod tests {
     use crate::api::test_support::*;
     use crate::zones::ZoneId;
 
+    /// REQ-API-002, REQ-NET-002: unset, explicitly neither, day and night are distinct.
+    #[test]
+    fn req_net_002_live_day_night_views() {
+        use crate::designations::{DayNight, DesignationHost};
+        let (mut e, parent) = started(TimeoutPolicy::AutoPass, 123);
+        for (designation, expected) in [
+            (None, None),
+            (Some(DayNight::Neither), Some("NEITHER")),
+            (Some(DayNight::Day), Some("DAY")),
+            (Some(DayNight::Night), Some("NIGHT")),
+        ] {
+            if let Some(value) = designation {
+                e.session_mut(parent).unwrap().live.set_day_night(value);
+            }
+            for viewer in [Viewer::Player(P1), Viewer::Player(P2), Viewer::Spectator] {
+                assert_eq!(
+                    e.get_player_view(parent, viewer)
+                        .unwrap()
+                        .turn_info
+                        .day_night
+                        .as_deref(),
+                    expected
+                );
+            }
+            assert_eq!(
+                e.get_omniscient_state(parent)
+                    .unwrap()
+                    .turn_info
+                    .day_night
+                    .as_deref(),
+                expected
+            );
+        }
+    }
+
     fn opts(salt: Option<u64>) -> ForkOptions {
         ForkOptions {
             determinize_for: Some(P1),
@@ -433,6 +468,50 @@ mod tests {
                 e.serialize_state(child).unwrap(),
                 e.serialize_state(restored).unwrap()
             );
+        }
+    }
+
+    /// REQ-API-004, REQ-CORE-004: controlling a seat makes its hand visible, without
+    /// adding the controller to the stored knowledge of each card.
+    #[test]
+    fn req_api_004_host_controlled_hand_survives_sampling() {
+        for open in [false, true] {
+            let mut e = engine();
+            let mut cfg = config(TimeoutPolicy::AutoPass);
+            cfg.format.deck_lists_open = open;
+            if open {
+                cfg.decks[1] = mixed_deck();
+            }
+            let parent = e.create_match(cfg, 73).unwrap();
+            play(&mut e, parent, 3);
+            let w = &mut e.session_mut(parent).unwrap().live;
+            w.play.control.add_control_effect(P2, P1);
+            w.play.control.begin_turn(P2);
+            let hand = w.zones.contents(ZoneId::Hand(P2))[0];
+            let before = e.live_cards(parent, P2);
+            for salt in [0, 17, 42] {
+                let child = e.fork_match(parent, opts(Some(salt))).unwrap();
+                same_projection(&e, parent, child);
+                let (library, sampled) = e.live_cards(child, P2);
+                assert_eq!(sampled, before.1);
+                if !open {
+                    assert!(!library.is_empty() && library.iter().all(|d| d == BLUE));
+                }
+                let world = &e.session(child).unwrap().live;
+                assert!(
+                    !world
+                        .play
+                        .knowledge
+                        .can_identify(&world.zones, P1, hand)
+                        .unwrap()
+                );
+                let repeated = e.fork_match(parent, opts(Some(salt))).unwrap();
+                assert_eq!(
+                    e.serialize_state(child).unwrap(),
+                    e.serialize_state(repeated).unwrap()
+                );
+                assert_eq!(e.live_cards(parent, P2), before);
+            }
         }
     }
 

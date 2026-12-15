@@ -38,6 +38,7 @@ pub(super) fn determinize(
     viewer: PlayerId,
     salt: u64,
     ctx: &ForkContext,
+    control: &crate::turn::PlayerControl,
 ) -> Result<ForkComponents, ForkError> {
     let mut players = parent.zones.players();
     players.sort_unstable();
@@ -46,13 +47,16 @@ pub(super) fn determinize(
         return Err(ForkError::UnknownPlayer(viewer));
     }
     // 1. Classify.
-    let hidden = classify(parent, viewer)?;
+    // Mirror the view projection without granting the viewer permanent knowledge.
+    let subjects = control.viewing_players(viewer);
+    let partner = crate::format::thg::partner(&parent.game, viewer);
+    let hidden = classify(parent, &subjects, partner)?;
     // 2. Pools, every owner before any sampling.
     let mut pools = Vec::with_capacity(hidden.slots.len());
     for (&owner, slots) in &hidden.slots {
         pools.push((slots, pool_for(owner, slots.len(), viewer, &hidden, ctx)?));
     }
-    let library_plans = plan_libraries(parent, viewer, &players)?;
+    let library_plans = plan_libraries(parent, &subjects, &players)?;
     // 4. Reseed.
     let mut prng = parent.game.prng().fork(salt);
     let mut child = parent.clone();
@@ -74,14 +78,18 @@ pub(super) fn determinize(
     }
     // 6. Positions.
     for plan in library_plans {
-        permute_library(&mut child, viewer, plan, &mut prng)?;
+        permute_library(&mut child, plan, &mut prng)?;
     }
     *child.game.prng_mut() = prng;
     Ok(child)
 }
 
 /// Step 1: the unknown slots and the identified counts. Reads `defs` of identified cards only.
-pub(super) fn classify(parent: &ForkComponents, viewer: PlayerId) -> Result<Hidden, ForkError> {
+fn classify(
+    parent: &ForkComponents,
+    subjects: &BTreeSet<PlayerId>,
+    partner: Option<PlayerId>,
+) -> Result<Hidden, ForkError> {
     let mut ids = parent.zones.all_object_ids();
     ids.sort_unstable();
     let mut hidden = Hidden {
@@ -94,10 +102,13 @@ pub(super) fn classify(parent: &ForkComponents, viewer: PlayerId) -> Result<Hidd
         let Some(record) = parent.zones.object(id).copied() else {
             continue;
         };
-        let known = parent
-            .knowledge
-            .can_identify(&parent.zones, viewer, id)
-            .map_err(internal)?;
+        let mut known = partner.is_some_and(|p| record.zone == ZoneId::Hand(p));
+        for &subject in subjects {
+            known |= parent
+                .knowledge
+                .can_identify(&parent.zones, subject, id)
+                .map_err(internal)?;
+        }
         let token = markers.is_token(record.card);
         if known {
             if token {
@@ -280,8 +291,9 @@ pub(super) fn rejection_sample(
 /// The permutation plan of one library: P's live position entries and the free objects.
 pub(super) struct LibraryPlan {
     owner: PlayerId,
-    /// P's position entries (index to object), live in the parent.
+    /// The pinned positions and the original holders of that knowledge.
     known: BTreeMap<usize, ObjectId>,
+    holders: Vec<(PlayerId, usize, ObjectId)>,
     /// The free indices, ascending.
     free_indices: Vec<usize>,
     /// The free objects, ascending object id.
@@ -294,15 +306,23 @@ pub(super) struct LibraryPlan {
 /// entry naming an object P cannot identify is [`ForkError::Internal`].
 fn plan_libraries(
     parent: &ForkComponents,
-    viewer: PlayerId,
+    subjects: &BTreeSet<PlayerId>,
     players: &[PlayerId],
 ) -> Result<Vec<LibraryPlan>, ForkError> {
     let mut plans = Vec::new();
     for &owner in players {
         let library = parent.zones.contents(ZoneId::Library(owner));
-        let known = parent
-            .knowledge
-            .position_known(&parent.zones, viewer, owner);
+        let mut known = BTreeMap::new();
+        let mut holders = Vec::new();
+        for &subject in subjects {
+            for (index, id) in parent
+                .knowledge
+                .position_known(&parent.zones, subject, owner)
+            {
+                known.insert(index, id);
+                holders.push((subject, index, id));
+            }
+        }
         let mut free_indices = Vec::new();
         let mut free_objects = Vec::new();
         for (i, &id) in library.iter().enumerate() {
@@ -314,7 +334,7 @@ fn plan_libraries(
         if free_objects.len() < 2 {
             continue;
         }
-        for &id in known.values() {
+        for &(viewer, _, id) in &holders {
             let identified = parent
                 .knowledge
                 .can_identify(&parent.zones, viewer, id)
@@ -330,6 +350,7 @@ fn plan_libraries(
         plans.push(LibraryPlan {
             owner,
             known,
+            holders,
             free_indices,
             free_objects,
             len: library.len(),
@@ -339,16 +360,16 @@ fn plan_libraries(
 }
 
 /// Step 6 for one library: shuffle the free objects into the free indices, rebuild the order
-/// with same-zone moves, clear every viewer's entries and restore P's.
+/// with same-zone moves, clear every viewer's entries and restore only those in the effective view to their original holders.
 fn permute_library(
     child: &mut ForkComponents,
-    viewer: PlayerId,
     plan: LibraryPlan,
     prng: &mut Pcg64Dxsm,
 ) -> Result<(), ForkError> {
     let LibraryPlan {
         owner,
         known,
+        holders,
         free_indices,
         mut free_objects,
         len,
@@ -384,7 +405,7 @@ fn permute_library(
         .knowledge
         .shuffle_library(&child.zones, owner, &[])
         .map_err(internal)?;
-    for (index, id) in known {
+    for (viewer, index, id) in holders {
         child
             .knowledge
             .set_position_known(&child.zones, viewer, owner, index, id)
