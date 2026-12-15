@@ -2695,3 +2695,31 @@ fn req_turn_003_combat_exit_does_not_regrant_priority() {
             .any(|s| s.segment == Segment::Step(Step::End))
     );
 }
+
+#[test]
+fn req_turn_003_controlled_session_authenticates_the_decider() {
+    let mut session = ChoiceSession::start_controlled(
+        world(3),
+        |_, c| c.ask(request(p(1), vec![])),
+        controlled_turn(),
+    )
+    .unwrap();
+    let route = session.routed_pending().unwrap();
+    assert_eq!(route.decider, p(2));
+    assert_eq!(route.request.chooser, p(1));
+    let id = route.request.request_id;
+    assert!(session.submit(id, ChoiceResponse::PassPriority).is_err());
+    assert!(session.submit_default(id).is_err());
+    for actor in [p(1), p(3)] {
+        assert!(
+            session
+                .submit_by(actor, id, ChoiceResponse::PassPriority)
+                .is_err()
+        );
+        assert_eq!(session.routed_pending().unwrap(), route);
+    }
+    session
+        .submit_by(p(2), id, ChoiceResponse::PassPriority)
+        .unwrap();
+    assert!(session.pending().is_none());
+}
