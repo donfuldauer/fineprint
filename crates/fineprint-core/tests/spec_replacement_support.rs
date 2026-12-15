@@ -659,6 +659,19 @@ pub fn drive(
 pub fn drive_with(
     base: Bus,
     call: Call,
+    answer: impl FnMut(usize, &PendingChoiceRequest) -> ChoiceResponse,
+) -> Run {
+    drive_with_ordered(base, call, true, answer)
+}
+
+/// Earlier tests script only the original decisions. Explicitly take the
+/// timeout on new arrival orders (CR 404.3, 401.4, 405.3), and retain the
+/// original script's request/answer indexing. Ordering tests opt into the
+/// complete transcript.
+pub fn drive_with_ordered(
+    base: Bus,
+    call: Call,
+    timeout_arrivals: bool,
     mut answer: impl FnMut(usize, &PendingChoiceRequest) -> ChoiceResponse,
 ) -> Run {
     let before = base.clone();
@@ -667,19 +680,31 @@ pub fn drive_with(
         Err(e) => panic!("session start failed: {e:?}"),
     };
     let mut requests = Vec::new();
+    let mut answers = Vec::new();
     while let Some(req) = session.pending().cloned() {
         assert!(
             requests.len() < MAX_REQUESTS,
             "the bus did not terminate within {MAX_REQUESTS} requests"
         );
+        if timeout_arrivals
+            && matches!(req.payload, ChoicePayload::OrderCards { .. })
+            && matches!(req.reason.cr.as_str(), "CR 404.3" | "CR 401.4" | "CR 405.3")
+        {
+            assert!(session.answers().len() < MAX_REQUESTS);
+            session
+                .submit_default(req.request_id)
+                .expect("arrival timeout");
+            continue;
+        }
         let response = answer(requests.len(), &req);
+        answers.push(response.clone());
         if let Err(e) = session.submit(req.request_id, response.clone()) {
             panic!("answer {response:?} to {req:?} rejected: {e:?}");
         }
         requests.push(req);
     }
     let hash = session.state_hash();
-    let answers = session.answers().to_vec();
+
     match session.status() {
         Status::Done { state, output } => Run {
             before,
