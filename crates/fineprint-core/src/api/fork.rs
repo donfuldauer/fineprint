@@ -4,10 +4,17 @@
 
 //! State-rooted AI search (REQ-API-004). Never clone a parent session into a search.
 use super::*;
-use crate::fork::{ForkComponents, ForkContext, ForkRequest, UnknownCardPrior, fork_assignments};
+use crate::fork::{
+    ForkComponents, ForkContext, ForkRequest, UnknownCardPrior, fork_assignments, identifies_card,
+    physical_cards,
+};
 use crate::txn::Transactional;
 use fineprint_base::encode::CanonicalEncode;
 use fineprint_base::hash::sha256;
+use fineprint_base::ids::CardId;
+
+#[path = "fork/supplements.rs"]
+mod supplements;
 
 /// Options of `forkMatch`. Default is a plain copy, with no resampling.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -16,7 +23,9 @@ pub struct ForkOptions {
     pub determinize_for: Option<PlayerId>,
     /// The salt used to derive the search PRNG. Defaults to zero.
     pub fork_salt: Option<u64>,
-    /// Host estimates for opponents in closed-list formats.
+    /// Host estimates for opponents in closed-list formats. Entries for planes, phenomena,
+    /// schemes, venues and devices describe the supplementary deck; without enough of them its
+    /// hidden cards have no definition in the fork.
     pub unknown_card_prior: UnknownCardPrior,
 }
 
@@ -169,19 +178,22 @@ impl RulesEngine {
             let Some(o) = live.zones.object(id) else {
                 continue;
             };
-            if (!context.deck_lists_open && o.owner != viewer)
-                || live.events.markers().is_token(o.card)
-            {
+            if !context.deck_lists_open && o.owner != viewer {
                 continue;
             }
-            if let Some(def) = live.printed_card(o.card) {
-                *context
-                    .deck_lists
-                    .entry(o.owner)
-                    .or_default()
-                    .entry(def.card_def_id.clone())
-                    .or_default() += 1;
-                context.catalog.insert(def.card_def_id.clone(), def.clone());
+            for card in physical_cards(o, &live.permanents) {
+                if live.events.markers().is_token(card) {
+                    continue;
+                }
+                if let Some(def) = live.printed_card(card) {
+                    *context
+                        .deck_lists
+                        .entry(o.owner)
+                        .or_default()
+                        .entry(def.card_def_id.clone())
+                        .or_default() += 1;
+                    context.catalog.insert(def.card_def_id.clone(), def.clone());
+                }
             }
         }
         for name in context.prior.lists.values().flat_map(|list| list.keys()) {
@@ -192,6 +204,7 @@ impl RulesEngine {
                     .or_insert_with(|| def.clone());
             }
         }
+        let supplementary = supplements::split_prior(&live.format, &mut context);
         let request = ForkRequest {
             determinize_for: Some(viewer),
             fork_salt: opts.fork_salt.unwrap_or_default(),
@@ -199,9 +212,10 @@ impl RulesEngine {
         let (sampled, hidden) =
             fork_assignments(&parts, &request, &context, &live.play.control, linked)
                 .map_err(fork_error)?;
+        let residences = residences(live);
         for (&card, def) in linked {
             // A card already identified in this game cannot be reassigned.
-            if live.zones.object_of_card(card).is_none()
+            if !residences.contains_key(&card)
                 || (!hidden.contains(&card) && live.printed_card(card) != Some(def))
             {
                 return Err(inconsistent_links());
@@ -214,6 +228,7 @@ impl RulesEngine {
         world.lki = sampled.lki;
         world.play.knowledge = sampled.knowledge;
         world.defs = Arc::new(sampled.defs);
+        let decks = supplements::sample(&mut world, live, viewer, &supplementary, &context);
         prune_departed(&mut world, viewer);
         world.prune_digital(&hidden);
         world.play.domain.clear();
@@ -239,11 +254,26 @@ impl RulesEngine {
         }
         World::include_tokens(&mut cards, &self.cards);
         world.catalog = Arc::new(cards);
-        continuation(chunk, world, viewer, &hidden)
+        continuation(chunk, world, viewer, &hidden, &decks)
     }
 }
 
-type Assignments = BTreeMap<fineprint_base::ids::CardId, CardDefinitionDSL>;
+type Assignments = BTreeMap<CardId, CardDefinitionDSL>;
+
+/// Every card in a zone with the object it represents, components included (CR 731.2).
+fn residences(world: &World) -> BTreeMap<CardId, crate::zones::ObjectRecord> {
+    world
+        .zones
+        .all_object_ids()
+        .into_iter()
+        .filter_map(|id| world.zones.object(id).copied())
+        .flat_map(|record| {
+            physical_cards(&record, &world.permanents)
+                .into_iter()
+                .map(move |card| (card, record))
+        })
+        .collect()
+}
 
 fn inconsistent_links() -> ApiError {
     ApiError::IllegalResponse("inconsistent subgame card evidence".into())
@@ -259,21 +289,19 @@ fn observed_links(
     let subjects = child.play.control.viewing_players(viewer);
     let partner = crate::format::paired::partner(&child.game, viewer);
     let mut links = Assignments::new();
+    let residences = residences(child);
     for (&card, &parent) in &child.play.parent_cards {
-        let Some(record) = child
-            .zones
-            .object_of_card(card)
-            .and_then(|id| child.zones.object(id))
-        else {
+        let Some(&record) = residences.get(&card) else {
             continue;
         };
         let known = partner.is_some_and(|p| record.zone == crate::zones::ZoneId::Hand(p))
-            || child
-                .play
-                .knowledge
-                .live_object_view(*record, &subjects, &child.permanents)
-                .card
-                .is_some();
+            || identifies_card(
+                &child.play.knowledge,
+                &child.permanents,
+                record,
+                card,
+                &subjects,
+            );
         let definition = if known {
             let visible = child.printed_card(card).ok_or_else(inconsistent_links)?;
             if deeper
@@ -296,11 +324,12 @@ fn observed_links(
 /// Take identity from the sampled parent only. Child-local edits are not
 /// imported across the boundary, nor are hidden edits used as evidence.
 fn inherited_links(child: &World, parent: &World) -> Result<Assignments, ApiError> {
+    let residences = residences(child);
     child
         .play
         .parent_cards
         .iter()
-        .filter(|(card, _)| child.zones.object_of_card(**card).is_some())
+        .filter(|(card, _)| residences.contains_key(card))
         .map(|(&card, &source)| {
             let def = parent.printed_card(source).ok_or_else(inconsistent_links)?;
             Ok((card, def.clone()))
@@ -355,8 +384,24 @@ fn prune_departed(world: &mut World, viewer: PlayerId) {
     let subjects = world.play.control.viewing_players(viewer);
     let partner = crate::format::paired::partner(&world.game, viewer);
     let mut retained = std::collections::BTreeSet::new();
+    // Components have no zone record of their own, and hidden ones were resampled.
+    retained.extend(residences(world).into_keys());
+    // So were the supplementary decks: only defined cards the fork may use are left.
+    retained.extend(world.play.variants.decks.values().flatten());
     // Public cards outside the game remain actionable after a fork.
     for player in world.zones.players() {
+        // A sideboard is known to its owner, and to everyone only with open lists.
+        retained.extend(
+            world
+                .zones
+                .outside_cards(player, crate::zones::OutsidePool::Sideboard)
+                .into_iter()
+                .filter(|&card| {
+                    player == viewer
+                        || world.format.deck_lists_open
+                        || !world.play.knowledge.known_set(card).is_disjoint(&subjects)
+                }),
+        );
         for pool in [
             crate::zones::OutsidePool::Companion,
             crate::zones::OutsidePool::Dungeon,
@@ -382,8 +427,7 @@ fn prune_departed(world: &mut World, viewer: PlayerId) {
         }
         known
     });
-    Arc::make_mut(&mut world.defs)
-        .retain(|&card, _| world.zones.object_of_card(card).is_some() || retained.contains(&card));
+    Arc::make_mut(&mut world.defs).retain(|card, _| retained.contains(card));
 }
 
 // These are the boundaries that have a direct resume adapter. In particular
@@ -431,7 +475,8 @@ fn continuation(
     chunk: Option<&Chunk>,
     sampled: World,
     viewer: PlayerId,
-    hidden: &std::collections::BTreeSet<fineprint_base::ids::CardId>,
+    hidden: &std::collections::BTreeSet<CardId>,
+    decks: &supplements::Decks,
 ) -> Result<(World, Vec<ChoiceResponse>), ApiError> {
     let Some(chunk) = chunk else {
         return Ok((sampled, vec![]));
@@ -448,6 +493,7 @@ fn continuation(
     anchor.play.checkpoints.clear();
     anchor.play.resume = None;
     anchor.play.domain.clear();
+    decks.apply(&mut anchor);
     anchor.defs = sampled.defs;
     anchor.catalog = sampled.catalog;
     anchor.prune_digital(hidden);
@@ -545,6 +591,9 @@ fn root_key(
         world.play.parent_cards.encode_canonical(&mut bytes);
     }
     world.play.injections.encode_canonical(&mut bytes);
+    if !world.play.variants.seen.is_empty() {
+        world.play.variants.seen.encode_canonical(&mut bytes);
+    }
     world.replacements.encode_canonical(&mut bytes);
     for edit in &world.play.interventions {
         serde_json::to_vec(&edit.movement)

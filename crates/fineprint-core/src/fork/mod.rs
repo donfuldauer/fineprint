@@ -26,7 +26,10 @@
 //! 1. **Classify.** Every object in a zone is IDENTIFIED for P iff
 //!    [`Knowledge::can_identify`] is true (a face-up object in a public zone, P's own hand, a
 //!    face-down permanent or spell P controls, or P in the card's stored `KnownTo`) for P
-//!    or an in-game seat P controls. A teammate shares only their hand. Every
+//!    or an in-game seat P controls. A teammate shares only their hand. Each component card
+//!    of a merged or melded permanent is classified on its own: a face-up component is
+//!    identified, a face-down one only for the permanent's controller or through `KnownTo`
+//!    (CR 708.5, CR 731.2e), whatever the status of the whole permanent. Every
 //!    other object is an UNKNOWN SLOT: an opponent's hand card, a library card (P's own
 //!    included) P does not identify, an unidentified face-down object anywhere. An unknown
 //!    slot that is a token is [`ForkError::Internal`]: a token has no deck list entry to be
@@ -55,7 +58,7 @@
 //!    fork's final PRNG is this generator after sampling. A world whose resampling is fully
 //!    forced draws nothing and ends with exactly `parent.game.prng().fork(fork_salt)`.
 //! 5. **Identities (S5, rejection sampling).** For each owner O ascending, the unknown slots
-//!    sorted by ascending [`ObjectId`] receive identities. A CANDIDATE is drawn by sequential
+//!    sorted by ascending [`ObjectId`] (then component order) receive identities. A CANDIDATE is drawn by sequential
 //!    sampling without replacement from `M_O`: for each slot in order, if the remaining pool
 //!    holds more than one distinct `cardDefId`, `r = prng.next_bounded(remaining)` picks the
 //!    `cardDefId` whose cumulative range (`cardDefId`s in ascending byte order, each with its
@@ -102,8 +105,9 @@
 //!
 //! - `game` (GameState): no per-card identity; only the PRNG changes.
 //! - `zones`, `ids`: unchanged except the order of free library objects.
-//! - `permanents`: status, designations, control, attachments and combat only; no identity.
-//!   Unchanged.
+//! - `permanents`: status, designations, control, attachments, combat and the [`CardId`]s of
+//!   merged components; no identity. Unchanged (a hidden component is an unknown slot, so its
+//!   definition is resampled in `defs`).
 //! - `memories`: choices are announced values and spell history uses generic rule identifiers
 //!   (never card names, REQ-DSL-013); no definition is stored. Unchanged.
 //! - `lki`: records hold evaluated characteristics, so a record of an unknown slot's card
@@ -144,7 +148,9 @@ use crate::knowledge::Knowledge;
 use crate::memory::{LkiStore, MemoryTable};
 use crate::permanent::Permanents;
 use crate::state::GameState;
-use crate::zones::Zones;
+use crate::zones::{ObjectRecord, ZoneId, Zones};
+
+pub(crate) use sample::draw_candidate;
 
 /// The fixed attempt budget of the rejection sampler, per owner: at most this many candidate
 /// assignments are drawn before [`ForkError::Unsatisfiable`] (REQ-API-004).
@@ -284,6 +290,42 @@ pub fn fork_components(
     ctx: &ForkContext,
 ) -> Result<ForkComponents, ForkError> {
     fork_with_control(parent, request, ctx, &crate::turn::PlayerControl::new())
+}
+
+/// The cards that represent an object: every component of a merged or melded permanent
+/// (CR 731.2), else its own card.
+pub(crate) fn physical_cards(record: &ObjectRecord, permanents: &Permanents) -> Vec<CardId> {
+    components(record, permanents).map_or_else(|| vec![record.card], |p| p.components.clone())
+}
+
+fn components<'a>(
+    record: &ObjectRecord,
+    permanents: &'a Permanents,
+) -> Option<&'a crate::permanent::Permanent> {
+    permanents
+        .get(record.id)
+        .filter(|p| record.zone == ZoneId::Battlefield && !p.components.is_empty())
+}
+
+/// Whether one of `subjects` can identify `card`, a card that represents the object `record`.
+/// CR 708.5, CR 731.2e: the status of a merged permanent says nothing about a component below
+/// the topmost one, so each component is judged by its own face.
+pub(crate) fn identifies_card(
+    knowledge: &Knowledge,
+    permanents: &Permanents,
+    record: ObjectRecord,
+    card: CardId,
+    subjects: &std::collections::BTreeSet<PlayerId>,
+) -> bool {
+    let Some(p) = components(&record, permanents) else {
+        return knowledge
+            .live_object_view(record, subjects, permanents)
+            .card
+            .is_some();
+    };
+    !p.hidden_parts.contains(&card)
+        || subjects.contains(&p.controller())
+        || !knowledge.known_set(card).is_disjoint(subjects)
 }
 
 pub(crate) fn fork_with_control(
