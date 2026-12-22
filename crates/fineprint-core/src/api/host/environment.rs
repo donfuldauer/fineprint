@@ -129,7 +129,7 @@ impl InterpEnv for World {
             return info
                 .symbols
                 .iter()
-                .filter(|s| colors.iter().any(|c| s.contains(c)))
+                .filter(|s| colors.iter().any(|c| crate::interp::symbol_has_color(s, c)))
                 .count() as i64;
         }
         self.interp_env().devotion(p, colors)

@@ -106,3 +106,27 @@ fn req_dsl_014_protection_from_a_player_prevents_damage_from_a_spell() {
     assert_eq!(damaged(json!([{"player":{"ref":"CONTROLLER"}}])), 1);
     assert_eq!(damaged(json!([{"player":{"ref":"EACH_OPPONENT"}}])), 0);
 }
+
+fn gain(amount: Value) -> Value {
+    json!({"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":amount})
+}
+fn devotion(words: &[&str]) -> Value {
+    let words: Vec<_> = words.iter().map(|w| json!({"name":w})).collect();
+    let v = run(
+        json!([
+            deploy(),
+            gain(json!({"PLAYER_ATTR":{"ref":"CONTROLLER","attr":{"DEVOTION":words}}}))
+        ]),
+        json!([]),
+    );
+    v["players"][0]["life"].clone()
+}
+
+/// CR 700.5: devotion takes the canonical colour words as well as letters.
+#[test]
+fn req_dsl_003_devotion_accepts_color_words() {
+    assert_eq!(devotion(&["green"]), 21);
+    assert_eq!(devotion(&["red"]), 20);
+    assert_eq!(devotion(&["black", "green"]), 21);
+    assert_eq!(devotion(&["G"]), 21);
+}

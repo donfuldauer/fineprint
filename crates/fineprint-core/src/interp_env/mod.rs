@@ -232,7 +232,11 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
             .map(|mana| {
                 mana.symbols()
                     .iter()
-                    .filter(|s| colors.iter().any(|c| s.to_string().contains(c)))
+                    .filter(|s| {
+                        colors
+                            .iter()
+                            .any(|c| crate::interp::symbol_has_color(&s.to_string(), c))
+                    })
                     .count() as i64
             })
             .sum()
