@@ -2038,7 +2038,14 @@ mod keyword_tests {
             let mut h = SpellHistory::default();
             keywords::record_spell_history(&mut h, Some(name), &[]);
             let p = PlayerId::new(1);
-            w.cost_entry(id, p, &h, BTreeMap::new()).unwrap();
+            w.cost_entry(
+                &mut ChoiceContext::auto_default(),
+                id,
+                p,
+                &h,
+                BTreeMap::new(),
+            )
+            .unwrap();
             assert!(w.play.delayed_costs.contains_key(&id));
             assert!(w.play.waiting.is_empty());
             w.phase_triggers(fineprint_dsl::ability::StepId::End);
@@ -2069,7 +2076,14 @@ mod keyword_tests {
         let mut h = SpellHistory::default();
         keywords::record_spell_history(&mut h, Some("IMPENDING"), &[]);
         let counters = w.cost_entry_counters(id, PlayerId::new(1), &h).unwrap();
-        w.cost_entry(id, PlayerId::new(1), &h, counters).unwrap();
+        w.cost_entry(
+            &mut ChoiceContext::auto_default(),
+            id,
+            PlayerId::new(1),
+            &h,
+            counters,
+        )
+        .unwrap();
         assert_eq!(w.events.markers().counter(id, "time"), 2);
         assert!(
             !w.object(id)

@@ -1,0 +1,208 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! REQ-EVENT-001, REQ-API-001. Live replacement effects (CR 614.6) apply to events that come
+//! from casting costs, special actions and damage results, exactly as they
+//! apply to the same event proposed by an effect. Synthetic cards, public API only.
+#[path = "spec_api_support.rs"]
+mod support;
+
+use fineprint_base::ids::PlayerId;
+use fineprint_core::api::{IRulesEngine, RulesEngine};
+use fineprint_core::choice::{ChoicePayload, ChoiceResponse};
+use fineprint_core::view::Viewer;
+use fineprint_dsl::card::CardDefinitionDSL;
+use fineprint_dsl::mana::ManaCostDSL;
+use serde_json::{Value, json};
+use support::*;
+
+const FIRST: PlayerId = PlayerId::new(1);
+
+/// A zero-cost card named `id`. Creatures are 2/2.
+fn card(id: &str, ty: &str, abilities: Value) -> CardDefinitionDSL {
+    let mut card = def(GREEN_2_2);
+    card.card_def_id = id.into();
+    let f = &mut card.faces[0];
+    f.name = id.into();
+    f.card_types = vec![ty.into()];
+    if ty != "Creature" {
+        f.power = None;
+        f.toughness = None;
+        f.subtypes = vec![];
+    }
+    f.mana_cost = Some(ManaCostDSL::parse("{0}").expect("cost"));
+    f.abilities = serde_json::from_value(abilities).expect("abilities");
+    card.seal().expect("seal")
+}
+
+fn creature(id: &str, keyword: &str, params: Value) -> CardDefinitionDSL {
+    card(
+        id,
+        "Creature",
+        json!([{"kind":"KEYWORD","abilityId":"k","keyword":keyword,"params":params}]),
+    )
+}
+
+/// Plays the listed (card, action) pairs in order on an empty stack for the first player, who
+/// draws `hand` cards at the start. Every other decision is scripted, optional ones with yes.
+/// Returns the first player's view once the script is done and priority returns on an empty
+/// stack.
+fn play(cards: Vec<CardDefinitionDSL>, hand: u32, script: &[(&str, &str)]) -> Value {
+    let mut engine = RulesEngine::new();
+    let mut config = cfg();
+    config.starting_player = Some(FIRST);
+    config.format.starting_hand_size = hand;
+    config.format.deck.max_copies = 30;
+    config.format.deck.max_main = None;
+    let list: Vec<_> = cards.iter().map(|c| (c.card_def_id.as_str(), 4)).collect();
+    config.decks = vec![deck(&list), deck(&[(ID_GREEN_2_2, 20)])];
+    let mut all = cards.clone();
+    all.push(def(GREEN_2_2));
+    let report = engine.register_card_definitions(all);
+    assert!(report.rejected.is_empty(), "{report:?}");
+    let s = start(&mut engine, config, 78);
+    let mut done = 0;
+    for _ in 0..400 {
+        let req = pending(&engine, s).expect("decision");
+        let view = json!(
+            engine
+                .get_player_view(s, Viewer::Player(FIRST))
+                .expect("view")
+        );
+        let empty = len(&view["zones"]["stack"]) == 0;
+        if done == script.len()
+            && empty
+            && matches!(req.payload, ChoicePayload::PriorityAction { .. })
+        {
+            return view;
+        }
+        let mut answer = scripted_answer(&req);
+        if req.validate(&ChoiceResponse::Yes).is_ok() {
+            answer = ChoiceResponse::Yes;
+        }
+        // A manifested card turns up for its mana cost (0) or its megamorph cost (1).
+        if matches!(answer, ChoiceResponse::SelectModes { .. }) {
+            answer = ChoiceResponse::SelectModes { modes: vec![1] };
+        }
+        if let ChoicePayload::PriorityAction { actions, .. } = &req.payload
+            && req.chooser == FIRST
+            && empty
+            && let Some((name, kind)) = script.get(done)
+            && let Some(action) = actions.iter().find(|a| {
+                let text = format!("{a:?}");
+                let id: String = text
+                    .split("ObjectId(")
+                    .nth(1)
+                    .unwrap_or_default()
+                    .chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect();
+                text.contains(kind) && (name.is_empty() || is_card(&view, &id, name))
+            })
+        {
+            answer = action.clone();
+            done += 1;
+        }
+        if let (
+            ChoicePayload::ChooseCostsAndX {
+                alternative_costs, ..
+            },
+            ChoiceResponse::ConfigureCosts { alternative, .. },
+        ) = (&req.payload, &mut answer)
+            && !alternative_costs.is_empty()
+        {
+            *alternative = Some(0);
+        }
+        respond(&mut engine, s, req.chooser, req.request_id, answer)
+            .unwrap_or_else(|e| panic!("{req:?}: {e:?}"));
+    }
+    panic!("script stopped at step {done}: {:?}", pending(&engine, s));
+}
+
+fn len(v: &Value) -> usize {
+    v.as_array().expect("list").len()
+}
+
+/// Whether the object `id` is visible in `v` as the card `name`.
+fn is_card(v: &Value, id: &str, name: &str) -> bool {
+    match v {
+        Value::Object(m) => {
+            let digits: String = m
+                .get("objectId")
+                .map(Value::to_string)
+                .unwrap_or_default()
+                .chars()
+                .filter(char::is_ascii_digit)
+                .collect();
+            digits == id && m.get("cardDefId").is_some_and(|c| c == name)
+                || m.values().any(|v| is_card(v, id, name))
+        }
+        Value::Array(a) => a.iter().any(|v| is_card(v, id, name)),
+        _ => false,
+    }
+}
+
+fn spell(id: &str, effect: Value) -> CardDefinitionDSL {
+    card(
+        id,
+        "Sorcery",
+        json!([{"kind":"SPELL","abilityId":"s","effect":effect}]),
+    )
+}
+
+/// An artifact that doubles the counters put on the affected objects or players.
+fn doubler(affected: Value) -> CardDefinitionDSL {
+    card(
+        "test.doubler",
+        "Artifact",
+        json!([{"kind":"REPLACEMENT","abilityId":"a0","functionsIn":["BATTLEFIELD"],
+            "match":{"event":"COUNTERS_PUT","affected":affected,"filters":{}},
+            "replaceWith":[{"op":"MODIFY_EVENT","set":{"multiply":2}}]}]),
+    )
+}
+
+/// The counters of the only permanent other than the doubler, after playing `script` with an
+/// object counter doubler on the battlefield.
+fn doubled(mut cards: Vec<CardDefinitionDSL>, script: &[(&str, &str)]) -> Value {
+    cards.insert(0, doubler(json!({"pred":"IS_CARD_OR_TOKEN"})));
+    let mut steps = vec![("test.doubler", "InitiateCast")];
+    steps.extend(script);
+    let hand = if cards.len() > 2 { 11 } else { 7 };
+    let v = play(cards, hand, &steps);
+    let field = v["zones"]["battlefield"].as_array().expect("battlefield");
+    let others: Vec<_> = field
+        .iter()
+        .filter(|o| o["cardDefId"] != "test.doubler")
+        .collect();
+    assert_eq!(others.len(), 1, "{field:#?}");
+    others[0]["counters"].clone()
+}
+
+/// REQ-EVENT-001, REQ-DSL-014; CR 122.6, CR 614.16, CR 702.176a: the time counters of a permanent
+/// cast for its impending cost are counters put on it as it enters.
+#[test]
+fn req_event_001_impending_entry_counters_are_replaced() {
+    let params = json!({"n":2,"cost":[{"cost":"PAY_MANA","mana":"{0}"}]});
+    let counters = doubled(
+        vec![creature("test.impending", "IMPENDING", params)],
+        &[("test.impending", "IMPENDING")],
+    );
+    assert_eq!(counters["time"], 4);
+}
+
+/// REQ-EVENT-001, REQ-DSL-014; CR 122.6, CR 614.16, CR 702.138c: escape entry counters.
+#[test]
+fn req_event_001_escape_entry_counters_are_replaced() {
+    let params = json!({"cost":[{"cost":"PAY_MANA","mana":"{0}"}],
+        "counters":{"kind":"+1/+1","count":1}});
+    let discard = json!([{"op":"DISCARD","player":{"ref":"CONTROLLER"},"count":{"LITERAL":9}}]);
+    let counters = doubled(
+        vec![
+            creature("test.escape", "ESCAPE", params),
+            spell("test.discard", discard),
+        ],
+        &[("test.discard", "InitiateCast"), ("test.escape", "ESCAPE")],
+    );
+    assert_eq!(counters["+1/+1"], 2);
+}

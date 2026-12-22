@@ -1020,17 +1020,23 @@ impl World {
     // CR 608.3g. Create the delayed ability during permanent resolution.
     pub(super) fn cost_entry(
         &mut self,
+        choices: &mut ChoiceContext<'_>,
         id: ObjectId,
         controller: PlayerId,
         history: &crate::memory::SpellHistory,
         counters: BTreeMap<String, i64>,
     ) -> Result<(), Interrupt> {
+        // CR 122.6, 614.16. Counters given on entry are open to counter replacements.
         for (kind, amount) in counters {
-            self.execute_one(GameEvent::AddCounters {
-                target: crate::events::CounterTarget::Object(id),
-                kind,
-                amount,
-            })?;
+            crate::effects::EffectHost::emit(
+                self,
+                choices,
+                EventBatch::from_events(vec![GameEvent::AddCounters {
+                    target: crate::events::CounterTarget::Object(id),
+                    kind,
+                    amount,
+                }]),
+            )?;
         }
         let Some(f) = self.face(id) else {
             return Ok(());
@@ -1618,7 +1624,14 @@ mod registration_tests {
         let mut history = crate::memory::SpellHistory::default();
         crate::keywords::record_spell_history(&mut history, Some("IMPENDING"), &[]);
         let counters = w.cost_entry_counters(id, P1, &history).unwrap();
-        w.cost_entry(id, P1, &history, counters).unwrap();
+        w.cost_entry(
+            &mut ChoiceContext::auto_default(),
+            id,
+            P1,
+            &history,
+            counters,
+        )
+        .unwrap();
         w.permanents.set_phased_out(id, true).unwrap();
         w.phase_triggers(StepId::End);
         assert!(w.play.waiting.is_empty());

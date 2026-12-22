@@ -1383,8 +1383,22 @@ impl ResolveState for World {
         self.pop_entry(id);
     }
     fn enter_battlefield(&mut self, id: ObjectId, mode: EntryMode) -> bool {
+        match self.enter_with_choices(&mut ChoiceContext::auto_default(), id, mode) {
+            Ok(entered) => entered,
+            Err(e) => {
+                self.play.error = Some(e);
+                false
+            }
+        }
+    }
+    fn enter_with_choices(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        id: ObjectId,
+        mode: EntryMode,
+    ) -> Result<bool, Interrupt> {
         let Some(entry) = self.stack_entry(id) else {
-            return false;
+            return Ok(false);
         };
         let history = self
             .memories
@@ -1393,50 +1407,32 @@ impl ResolveState for World {
             .filter(|_| !self.zones.object(id).is_some_and(|o| o.face_down))
             .cloned();
         let controller = self.play.entry.controller.unwrap_or(entry.controller);
-        let counters = match history
+        let counters = history
             .as_ref()
             .map(|h| self.cost_entry_counters(id, controller, h))
-            .transpose()
-        {
-            Ok(counters) => counters.unwrap_or_default(),
-            Err(e) => {
-                self.play.error = Some(e);
-                return false;
-            }
-        };
-        match self.resolve_permanent_entry(&entry, controller, mode) {
-            Ok(new) => {
-                use crate::objects::SplitHalf;
-                if self.zones.object(new).is_some_and(|o| o.face_down) {
-                    self.pop_entry(id);
-                    return true;
-                }
-                if self.room_half(new, SplitHalf::Left).is_some() {
-                    let half = if self.play.back_faces.contains(&new) {
-                        SplitHalf::Right
-                    } else {
-                        SplitHalf::Left
-                    };
-                    if let Err(err) = self.unlock_door(new, half) {
-                        self.play.error = Some(err);
-                        return false;
-                    }
-                }
-                if let Some(h) = history
-                    && self.permanents.get(new).is_some()
-                    && let Err(e) = self.cost_entry(new, controller, &h, counters)
-                {
-                    self.play.error = Some(e);
-                    return false;
-                }
-                self.pop_entry(id);
-                true
-            }
-            Err(e) => {
-                self.play.error = Some(e);
-                false
-            }
+            .transpose()?
+            .unwrap_or_default();
+        let new = self.resolve_permanent_entry(&entry, controller, mode)?;
+        if self.zones.object(new).is_some_and(|o| o.face_down) {
+            self.pop_entry(id);
+            return Ok(true);
         }
+        use crate::objects::SplitHalf;
+        if self.room_half(new, SplitHalf::Left).is_some() {
+            let half = if self.play.back_faces.contains(&new) {
+                SplitHalf::Right
+            } else {
+                SplitHalf::Left
+            };
+            self.unlock_door(new, half)?;
+        }
+        if let Some(h) = history
+            && self.permanents.get(new).is_some()
+        {
+            self.cost_entry(choices, new, controller, &h, counters)?;
+        }
+        self.pop_entry(id);
+        Ok(true)
     }
     fn merge_with(
         &mut self,
