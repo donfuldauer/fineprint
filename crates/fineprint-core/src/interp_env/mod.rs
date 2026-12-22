@@ -140,7 +140,7 @@ impl<W: ObjectWorld> StateInterpEnv<'_, W> {
             v.face_down = p.status().face_down;
             v.attacking = matches!(p.combat().attack, AttackState::Attacking(_));
             v.blocking = !p.combat().blocking.is_empty();
-            v.entered_this_turn = p.controlled_since_turn() == self.turn_number();
+            v.entered_this_turn = p.entered_turn() == self.turn_number();
             v.designations = p.designations().keys().cloned().collect();
         }
         v.was_cast = self.memory(id).and_then(Memory::spell_history).is_some();
