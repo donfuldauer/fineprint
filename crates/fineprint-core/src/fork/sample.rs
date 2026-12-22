@@ -19,7 +19,8 @@ type Counts = BTreeMap<PlayerId, BTreeMap<String, u64>>;
 
 /// What the viewer can and cannot identify in the parent.
 pub(super) struct Hidden {
-    /// Per owner, the unknown slots (object and card) in ascending object id.
+    /// Per owner, the unknown slots (object and card) in ascending object id, then in
+    /// component order for a merged permanent.
     pub(super) slots: BTreeMap<PlayerId, Vec<(ObjectId, CardId)>>,
     /// The cards of every unknown slot.
     pub(super) slot_cards: BTreeSet<CardId>,
@@ -121,39 +122,43 @@ fn classify(
         let Some(record) = parent.zones.object(id).copied() else {
             continue;
         };
-        let known = partner.is_some_and(|p| record.zone == ZoneId::Hand(p))
-            || parent
-                .knowledge
-                .live_object_view(record, subjects, &parent.permanents)
-                .card
-                .is_some();
-        let token = markers.is_token(record.card);
-        if known {
-            if token {
-                continue;
-            }
-            if let Some(def) = parent.defs.get(&record.card) {
-                let n = hidden
-                    .identified
+        for card in super::physical_cards(&record, &parent.permanents) {
+            let known = partner.is_some_and(|p| record.zone == ZoneId::Hand(p))
+                || super::identifies_card(
+                    &parent.knowledge,
+                    &parent.permanents,
+                    record,
+                    card,
+                    subjects,
+                );
+            let token = markers.is_token(card);
+            if known {
+                if token {
+                    continue;
+                }
+                if let Some(def) = parent.defs.get(&card) {
+                    let n = hidden
+                        .identified
+                        .entry(record.owner)
+                        .or_default()
+                        .entry(def.card_def_id.clone())
+                        .or_default();
+                    *n = n.saturating_add(1);
+                }
+            } else {
+                if token {
+                    return Err(ForkError::Internal(format!(
+                        "object {} is an unidentified token and has no deck list entry",
+                        id.get()
+                    )));
+                }
+                hidden
+                    .slots
                     .entry(record.owner)
                     .or_default()
-                    .entry(def.card_def_id.clone())
-                    .or_default();
-                *n = n.saturating_add(1);
+                    .push((id, card));
+                hidden.slot_cards.insert(card);
             }
-        } else {
-            if token {
-                return Err(ForkError::Internal(format!(
-                    "object {} is an unidentified token and has no deck list entry",
-                    id.get()
-                )));
-            }
-            hidden
-                .slots
-                .entry(record.owner)
-                .or_default()
-                .push((id, record.card));
-            hidden.slot_cards.insert(record.card);
         }
     }
     Ok(hidden)
@@ -222,7 +227,7 @@ fn drop_resampled_lki(child: &mut ForkComponents, hidden: &Hidden) {
 
 /// One candidate draw: `needed` `cardDefId`s sampled sequentially without replacement from
 /// `pool` (the module documentation of [`super`], step 5).
-pub(super) fn draw_candidate(
+pub(crate) fn draw_candidate(
     prng: &mut Pcg64Dxsm,
     pool: &BTreeMap<String, u64>,
     needed: usize,
