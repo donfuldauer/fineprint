@@ -96,6 +96,20 @@ fn color_bit(word: &str) -> Option<u8> {
     }
 }
 
+/// CR 700.5: whether a mana symbol's text form is of the colour that `word` names (a letter or
+/// a name, ASCII case-insensitive, like `HAS_COLOR`).
+pub(crate) fn symbol_has_color(symbol: &str, word: &str) -> bool {
+    let letter = match color_bit(word) {
+        Some(1) => 'W',
+        Some(2) => 'U',
+        Some(4) => 'B',
+        Some(8) => 'R',
+        Some(16) => 'G',
+        _ => return false,
+    };
+    symbol.contains(letter)
+}
+
 fn eval_pred(
     env: &dyn InterpEnv,
     ctx: &EvalContext,

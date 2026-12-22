@@ -37,6 +37,7 @@ mod types;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use expr::symbol_has_color;
 pub use expr::{compare, eval_predicate_object, eval_predicate_player, eval_value};
 pub(crate) use resolve::select_filtered;
 pub use resolve::{partition_possible, resolve_players, resolve_reference, select_objects};

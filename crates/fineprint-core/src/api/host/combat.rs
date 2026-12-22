@@ -26,7 +26,7 @@ use crate::combat::{
 };
 use crate::effects::EffectHost;
 use crate::events::{CounterTarget, DamageTarget, EventBatch, GameEvent, Step};
-use crate::interp::{EvalContext, resolve_players, select_objects};
+use crate::interp::{EvalContext, resolve_players, select_filtered, select_objects};
 use crate::keywords::{KeywordFacts, KeywordRegistry};
 use crate::layers::{
     EffectOrigin, Evaluated, PlayerAffected, PostLayerEnvironment, RuleEffect, RuleEntry, RuleSet,
@@ -339,6 +339,31 @@ impl World {
         select_objects(self, &context, &selector).is_ok_and(|r| r.items.contains(&id))
     }
 
+    /// Whether `sel` selects damage source `id` where it is, or where it last was (CR 608.2h).
+    /// The event binds the source, so a selector without zones does not mean the battlefield.
+    fn protected_from_source(
+        &self,
+        ctx: &EvalContext,
+        sel: &ObjectSelectorAST,
+        id: ObjectId,
+    ) -> bool {
+        let ObjectSelectorAST::Filter(filter) = sel else {
+            return false;
+        };
+        let live = crate::interp::InterpEnv::object(self, id);
+        let departed = if live.is_none() {
+            crate::interp::InterpEnv::lki(self, id)
+        } else {
+            None
+        };
+        let Some(view) = live.as_ref().or(departed.as_ref()) else {
+            return false;
+        };
+        let mut filter = filter.clone();
+        filter.zones.get_or_insert_with(|| vec![view.zone]);
+        select_filtered(self, ctx, &filter, departed.as_ref()).is_ok_and(|r| r.items.contains(&id))
+    }
+
     // CR 702.16e, 615.1: compile prevention only for this batch. Register it
     // on the replacement bus so other applicable effects still compete.
     pub(super) fn protection_effects(
@@ -356,6 +381,15 @@ impl World {
         {
             return Ok(ids);
         }
+        // CR 702.16e covers sources anywhere, such as a spell on the stack.
+        let batch_sources: BTreeSet<ObjectId> = batch
+            .events()
+            .iter()
+            .filter_map(|e| match e.event() {
+                GameEvent::Damage { source, .. } => *source,
+                _ => None,
+            })
+            .collect();
         let mut next = u64::MAX;
         for id in self.permanents.ids() {
             let Some(card) = self.combat_object(id) else {
@@ -381,9 +415,15 @@ impl World {
                     let EventSubject::Object(sel) = &r.matcher.affected else {
                         continue;
                     };
-                    let Ok(sources) = select_objects(self, &ctx, sel) else {
+                    let Ok(mut sources) = select_objects(self, &ctx, sel) else {
                         continue;
                     };
+                    sources.items.extend(
+                        batch_sources
+                            .iter()
+                            .copied()
+                            .filter(|&s| self.protected_from_source(&ctx, sel, s)),
+                    );
                     while registry.get(EffectId::new(next)).is_some() {
                         next = next.saturating_sub(1);
                     }

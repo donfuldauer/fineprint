@@ -121,6 +121,7 @@ impl World {
                 p.status().encode_canonical(&mut data);
                 p.designations().encode_canonical(&mut data);
                 p.controlled_since_turn().encode_canonical(&mut data);
+                p.encode_entered(&mut data);
                 match p.attached_to() {
                     None => data.push(0),
                     Some(AttachTarget::Permanent(target)) => {

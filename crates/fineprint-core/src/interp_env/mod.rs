@@ -140,7 +140,7 @@ impl<W: ObjectWorld> StateInterpEnv<'_, W> {
             v.face_down = p.status().face_down;
             v.attacking = matches!(p.combat().attack, AttackState::Attacking(_));
             v.blocking = !p.combat().blocking.is_empty();
-            v.entered_this_turn = p.controlled_since_turn() == self.turn_number();
+            v.entered_this_turn = p.entered_turn() == self.turn_number();
             v.designations = p.designations().keys().cloned().collect();
         }
         v.was_cast = self.memory(id).and_then(Memory::spell_history).is_some();
@@ -194,6 +194,9 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
         v.controller = r.controller();
         v.counters = r.counters().clone();
         v.face_down = r.face_down();
+        // CR 111.6. Token marks are per card and outlive the object. A spell copy only
+        // became a token after it left the stack.
+        v.is_token = r.zone().kind() != ZoneKind::Stack && self.events.markers().is_token(r.card());
         v.mana_value = r
             .characteristics()
             .mana_value(mana_context(r.zone().kind(), Some(r.memory())));
@@ -232,7 +235,11 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
             .map(|mana| {
                 mana.symbols()
                     .iter()
-                    .filter(|s| colors.iter().any(|c| s.to_string().contains(c)))
+                    .filter(|s| {
+                        colors
+                            .iter()
+                            .any(|c| crate::interp::symbol_has_color(&s.to_string(), c))
+                    })
                     .count() as i64
             })
             .sum()
