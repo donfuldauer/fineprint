@@ -206,3 +206,20 @@ fn req_event_001_escape_entry_counters_are_replaced() {
     );
     assert_eq!(counters["+1/+1"], 2);
 }
+
+/// REQ-EVENT-001, REQ-DSL-014; CR 614.16, CR 702.37b: the counter of a permanent turned face up
+/// for its megamorph cost. Manifesting it avoids the face-down casting cost.
+#[test]
+fn req_event_001_megamorph_counter_is_replaced() {
+    let params = json!({"cost":{"cost":"PAY_MANA","mana":"{0}"},"megamorph":true});
+    let manifest = json!([{"op":"MANIFEST",
+        "objects":{"zones":["HAND"],"pred":"IS_CREATURE","count":{"LITERAL":1}}}]);
+    let counters = doubled(
+        vec![
+            creature("test.megamorph", "MORPH", params),
+            spell("test.manifest", manifest),
+        ],
+        &[("test.manifest", "InitiateCast"), ("", "TURN_FACE_UP")],
+    );
+    assert_eq!(counters["+1/+1"], 2);
+}

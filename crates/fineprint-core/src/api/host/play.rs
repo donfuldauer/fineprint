@@ -1575,11 +1575,16 @@ impl World {
         if action_kind == "TURN_FACE_UP" {
             self.execute_one(GameEvent::TurnFaceUp { object: id })?;
             if route.mega {
-                self.execute_one(GameEvent::AddCounters {
-                    target: crate::events::CounterTarget::Object(id),
-                    kind: "+1/+1".into(),
-                    amount: 1,
-                })?;
+                // CR 614.16, 702.37b.
+                crate::effects::EffectHost::emit(
+                    self,
+                    choices,
+                    EventBatch::from_events(vec![GameEvent::AddCounters {
+                        target: crate::events::CounterTarget::Object(id),
+                        kind: "+1/+1".into(),
+                        amount: 1,
+                    }]),
+                )?;
             }
             return Ok(());
         }
