@@ -644,6 +644,17 @@ impl World {
         Ok(value)
     }
 
+    /// CR 611.3a, 613.5. Bring the P/T counts of static abilities up to date after a change
+    /// that moved no object, such as the start or end of a control or type effect.
+    pub(super) fn refresh_counts(&mut self) -> Result<(), Interrupt> {
+        let game = crate::layers::statics::recount(&Board::of(self).static_inputs())
+            .map_err(|e| unsupported(&e))?;
+        if let Some(game) = game {
+            self.game = game;
+        }
+        Ok(())
+    }
+
     pub(super) fn observe_batches(&mut self, before: &World) -> Result<(), Interrupt> {
         if self.play.hooks.assembling_entry {
             return Ok(());
@@ -798,6 +809,8 @@ impl World {
         if refresh {
             self.game = crate::layers::statics::rebuild(&Board::of(self).static_inputs(), false)
                 .map_err(|e| unsupported(&e))?;
+        } else {
+            self.refresh_counts()?;
         }
         let mut counters = BTreeMap::new();
         let mut entries = Vec::new();

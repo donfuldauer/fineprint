@@ -879,6 +879,7 @@ impl HeartbeatHost for World {
             self.carnival_sba(choices)? | self.variant_sba()? | self.command_returns(choices)?;
         self.refresh_dungeons();
         self.refresh_chapters();
+        self.refresh_counts()?;
         let snap = self.clone();
         let board = Board::of(&snap);
         let env = GameEnvironment::new(&snap.game, &board);
