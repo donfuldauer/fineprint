@@ -345,3 +345,41 @@ fn long_cost_list() {
         1025
     );
 }
+
+// REQ-ING-002, REQ-ING-005. CR 702.14a, 702.29e, 702.48a: the source list also names the
+// variants of a keyword. It is a cross-check, so a known variant is not an unsupported keyword.
+#[test]
+fn source_variant_names() {
+    let b = binder();
+    let check = |text: &str, names: &[&str]| {
+        let names: Vec<_> = names.iter().map(|s| (*s).to_owned()).collect();
+        b.card(&[face(text)], &names)
+    };
+    for (text, names) in [
+        ("Swampwalk", &["Landwalk", "Swampwalk"][..]),
+        ("Goblin offering", &["Offering", "Goblin offering"]),
+    ] {
+        let report = check(text, names);
+        assert!(report.unsupported.is_empty(), "{report:?}");
+        assert!(report.warnings.is_empty(), "{report:?}");
+    }
+    // The text form is not bound yet, which is a gap and not an unknown keyword.
+    let names = ["Typecycling", "Plainscycling", "Basic landcycling"];
+    let report = check("Plainscycling {2}", &names);
+    assert!(report.unsupported.is_empty(), "{report:?}");
+    assert_eq!(
+        report.warnings,
+        BTreeSet::from([Warning::SourceOnly("CYCLING".into())])
+    );
+    assert!(check("", &["Nonbasic landwalk"]).unsupported.is_empty());
+    for name in [
+        "Boardwalk",
+        "Recycling",
+        "walk",
+        "cycling up",
+        "Unknown offering",
+    ] {
+        let report = check("", &[name]);
+        assert_eq!(report.unsupported, BTreeSet::from([name.to_owned()]));
+    }
+}

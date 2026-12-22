@@ -355,6 +355,8 @@ export function play(game: Game) {
               if (window.confirm(seat(you) + ", concede this game?")) {
                 try {
                   mirror!.concede(you);
+                  // The state changed without a submission. Observe it again.
+                  observed = -1;
                   proposal = undefined;
                   viewer = null;
                   history.push(seat(you) + " conceded");

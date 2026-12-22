@@ -267,6 +267,7 @@ pub fn build(
     if sorted.len() != records.len() {
         return Err("duplicate source_id".into());
     }
+    let meld_ids = parse::meld_ids(records);
     let mut out = Build::default();
     let mut ctx = LintContext {
         known_token_ids: Some(sorted.keys().cloned().collect()),
@@ -276,7 +277,7 @@ pub fn build(
     let mut changes = vec![];
     let mut tests = vec![];
     for (id, record) in &sorted {
-        let mut parsed = match parse::candidate(record, grammar) {
+        let mut parsed = match parse::candidate(record, &meld_ids, grammar) {
             Ok(p) => p,
             Err(reason) => {
                 out.issue(id, reason);

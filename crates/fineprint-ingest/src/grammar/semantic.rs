@@ -148,6 +148,24 @@ fn inline(vocab: &RulesVocabulary, token: Pair<'_, Rule>) -> Option<Value> {
     Some(inline)
 }
 
+/// The condition under which `[action]` in "You may [action]. If you do, ..." can be chosen
+/// (CR 118.3, 118.12, 608.2d): `Some(None)` when it always can. It is tested before the
+/// question, because the "if you do" clause checks the choice and not the resulting events.
+/// None leaves the line as residue: no condition states whether every member of a group can
+/// be acted on.
+fn possible(action: &Value) -> Option<Option<Value>> {
+    let Some(objects) = action.get("objects") else {
+        return Some(None);
+    };
+    let reference = objects.get("ref")?;
+    if action["op"] != "REMOVE_COUNTERS" {
+        return Some(None);
+    }
+    Some(Some(json!({"pred":"COMPARE","cmp":"GE",
+        "lhs":{"ATTR":{"ref":reference,"attr":{"COUNTERS":action["kind"]}}},
+        "rhs":action["count"]})))
+}
+
 pub(super) fn compile(
     vocab: &RulesVocabulary,
     id: &str,
@@ -182,7 +200,12 @@ pub(super) fn compile(
             if !targets.0.is_empty() {
                 return None;
             }
-            envelope["effect"] = json!([{"op":"MAY","player":{"ref":"CONTROLLER"},"body":actions}]);
+            let possible = possible(actions.first()?)?;
+            let mut effect = json!({"op":"MAY","player":{"ref":"CONTROLLER"},"body":actions});
+            if let Some(cond) = possible {
+                effect = json!({"op":"IF","cond":cond,"then":[effect]});
+            }
+            envelope["effect"] = json!([effect]);
             return serde_json::from_value(envelope).ok();
         }
         Rule::replacement => {
