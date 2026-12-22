@@ -223,3 +223,56 @@ fn req_event_001_megamorph_counter_is_replaced() {
     );
     assert_eq!(counters["+1/+1"], 2);
 }
+
+/// A sorcery with `keyword` dealing 1 damage to `recipients`.
+fn hit(keyword: &str, recipients: Value) -> CardDefinitionDSL {
+    card(
+        "test.hit",
+        "Sorcery",
+        json!([{"kind":"KEYWORD","abilityId":"k","keyword":keyword},
+            {"kind":"SPELL","abilityId":"s","effect":[{"op":"DEAL_DAMAGE",
+                "source":{"ref":"SELF"},"recipients":recipients,"amount":{"LITERAL":1}}]}]),
+    )
+}
+
+/// REQ-EVENT-001, REQ-DSL-014; CR 120.3d, CR 120.4c: the -1/-1 counters of wither and infect
+/// damage are a result of the damage that counter replacements modify.
+#[test]
+fn req_event_001_wither_and_infect_counters_are_replaced() {
+    for keyword in ["WITHER", "INFECT"] {
+        let token = json!([{"op":"CREATE_TOKEN","count":{"LITERAL":1},
+            "inline":{"cardTypes":["Creature"],"subtypes":["Fish"],"colors":["blue"],
+                "power":2,"toughness":7}}]);
+        let creatures = json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"});
+        let counters = doubled(
+            vec![hit(keyword, creatures), spell("test.token", token)],
+            &[("test.token", "InitiateCast"), ("test.hit", "InitiateCast")],
+        );
+        assert_eq!(counters["-1/-1"], 2, "{keyword}");
+    }
+}
+
+/// REQ-EVENT-001, REQ-DSL-014; CR 120.3b, CR 120.4c, CR 616.1: poison counters given by infect
+/// damage are modified by a replacement of counters put on players, and by no replacement of
+/// counters put on objects.
+#[test]
+fn req_event_001_infect_poison_counters_are_replaced() {
+    for (affected, poison) in [
+        (json!({"players":"ALL_PLAYERS"}), 2),
+        (json!({"ref":"CONTROLLER"}), 2),
+        (json!({"pred":"IS_CARD_OR_TOKEN"}), 1),
+    ] {
+        let cards = vec![
+            doubler(affected.clone()),
+            hit("INFECT", json!({"ref":"CONTROLLER"})),
+        ];
+        let script = [
+            ("test.doubler", "InitiateCast"),
+            ("test.hit", "InitiateCast"),
+        ];
+        let v = play(cards, 7, &script);
+        let me = &v["players"][0];
+        assert_eq!(me["counters"]["poison"], poison, "{affected}: {me}");
+        assert_eq!(me["life"], 20, "{affected}: {me}");
+    }
+}

@@ -433,6 +433,8 @@ impl World {
         let env = GameEnvironment::new(&snap.game, &board);
         let life_rule = |p, delta| snap.life_prohibited(p, delta);
         let provider = LayeredProvider::new(snap.game.effects(), &env).with_life_rule(&life_rule);
+        // CR 120.4c. `apply_damage_results` puts these counters through the live replacements.
+        self.events.defer_damage_counters();
         let mut ctx = EventContext {
             game: &mut self.game,
             zones: &mut self.zones,

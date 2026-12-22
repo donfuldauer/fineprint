@@ -71,6 +71,22 @@ impl Rule {
         }
         crate::interp::select_objects(w, &ctx, &sel).is_ok_and(|set| set.items.contains(&id))
     }
+    /// Whether an event affecting player `p` is in this rule's scope.
+    fn matches_player(&self, w: &World, p: PlayerId) -> bool {
+        let affected = match self.ability.matcher.affected {
+            EventSubject::Players(PlayerGroup::AllPlayers) => true,
+            EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Controller)) => {
+                self.controller == p
+            }
+            _ => false,
+        };
+        let player = match self.filter("player") {
+            Some(Field::Name(v)) if v == "CONTROLLER" => self.controller == p,
+            None | Some(Field::Any) => true,
+            _ => false,
+        };
+        affected && player && w.influence(self.controller, p)
+    }
 }
 
 pub(super) fn ask(
@@ -485,19 +501,7 @@ impl World {
         let mut pool: Vec<_> = rules
             .iter()
             .filter(|r| {
-                let affected = match r.ability.matcher.affected {
-                    EventSubject::Players(PlayerGroup::AllPlayers) => true,
-                    EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Controller)) => {
-                        r.controller == p
-                    }
-                    _ => false,
-                };
-                let player = match r.filter("player") {
-                    Some(Field::Name(v)) if v == "CONTROLLER" => r.controller == p,
-                    None | Some(Field::Any) => true,
-                    _ => false,
-                };
-                if !affected || !player || !self.influence(r.controller, p) {
+                if !r.matches_player(self, p) {
                     return false;
                 }
                 if let Some(Field::Int(n)) = r.field("dredge") {
@@ -569,7 +573,7 @@ impl World {
     fn replace_counters(
         &self,
         c: &mut ChoiceContext<'_>,
-        id: ObjectId,
+        target: CounterTarget,
         kind: &str,
         amount: &mut i64,
     ) -> Result<(), Interrupt> {
@@ -578,7 +582,10 @@ impl World {
             .iter()
             .filter(|r| {
                 matches!(r.field("multiply"),Some(Field::Int(n)) if *n>=0)
-                    && r.matches(self, id)
+                    && match target {
+                        CounterTarget::Object(id) => r.matches(self, id),
+                        CounterTarget::Player(p) => r.matches_player(self, p),
+                    }
                     && r.filter("kind").is_none_or(|f| {
                         matches!(f, Field::Any) || matches!(f,Field::Name(name) if name==kind)
                     })
@@ -587,16 +594,20 @@ impl World {
         if pool.is_empty() {
             return Ok(());
         }
-        let Some(record) = self.zones.object(id) else {
-            return Ok(());
+        let player = match target {
+            CounterTarget::Player(p) => p,
+            CounterTarget::Object(id) => {
+                let Some(record) = self.zones.object(id) else {
+                    return Ok(());
+                };
+                self.combat_object(id)
+                    .and_then(|o| o.controller)
+                    .unwrap_or(record.owner)
+            }
         };
-        let player = self
-            .combat_object(id)
-            .and_then(|o| o.controller)
-            .unwrap_or(record.owner);
         while *amount > 0 {
             let event = GameEvent::AddCounters {
-                target: CounterTarget::Object(id),
+                target,
                 kind: kind.into(),
                 amount: *amount,
             };
@@ -664,11 +675,11 @@ impl World {
                         }
                     }
                     GameEvent::AddCounters {
-                        target: CounterTarget::Object(id),
+                        target,
                         amount,
                         kind,
                     } => {
-                        self.replace_counters(c, *id, kind, amount)?;
+                        self.replace_counters(c, *target, kind, amount)?;
                     }
                     _ => {}
                 }
