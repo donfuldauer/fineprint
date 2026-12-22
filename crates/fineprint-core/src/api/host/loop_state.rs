@@ -97,7 +97,7 @@ impl World {
         }
         let rank = |id: &ObjectId| ranks.get(id).copied().unwrap_or(0);
         let markers = self.events.markers();
-        for id in ordered {
+        for &id in &ordered {
             let Some(o) = self.zones.object(id) else {
                 continue;
             };
@@ -146,6 +146,10 @@ impl World {
             }
         }
         out.insert("zones".into(), data);
+        let data = self.limit_position(&ordered);
+        if !data.is_empty() {
+            out.insert("limits".into(), data);
+        }
         let trigger = |p: &PendingTrigger, bytes: &mut Vec<u8>| {
             p.source.as_ref().map(rank).encode_canonical(bytes);
             p.controller.encode_canonical(bytes);
@@ -234,6 +238,69 @@ impl World {
         out.insert("stack".into(), data);
         out
     }
+
+    /// SRS 12.1 item 1. The spent uses of limited abilities decide whether they can trigger or
+    /// be activated again. Only the counts a limit reads are kept, and never beyond the limit:
+    /// a total that grows forever would hide every repeated position (CR 104.4b).
+    fn limit_position(&self, ordered: &[ObjectId]) -> Vec<u8> {
+        let mut data = Vec::new();
+        let mut put = |tag: u8, rank: u64, name: &str, (turn, game): (i64, i64)| {
+            if (turn, game) != (0, 0) {
+                data.push(tag);
+                rank.encode_canonical(&mut data);
+                name.encode_canonical(&mut data);
+                turn.encode_canonical(&mut data);
+                game.encode_canonical(&mut data);
+            }
+        };
+        let cap = |used: i64, limit: Option<u32>| limit.map_or(0, |n| used.min(i64::from(n)));
+        let mut rank = 0;
+        for &id in ordered {
+            rank += 1;
+            for (name, (turn, game)) in
+                crate::triggers::limited_counts(&self.memories, id, self.game.turn().turn_number())
+            {
+                // Only a limited ability is ever counted. If it is absent now it may return.
+                let used = match self.triggered(id, &name) {
+                    Some(a) => a
+                        .limit
+                        .map_or((0, 0), |l| (cap(turn, l.per_turn), cap(game, l.per_game))),
+                    None => (turn, game),
+                };
+                put(0, rank, &name, used);
+            }
+            // The turn's uses are a subset of the game's.
+            let first = (id, String::new());
+            for ((_, name), &game) in self
+                .play
+                .used_game
+                .range(first..)
+                .take_while(|((source, _), _)| *source == id)
+            {
+                let Some(limits) = self.activation(id, name).and_then(|a| a.limits) else {
+                    continue;
+                };
+                let turn = self
+                    .play
+                    .used_turn
+                    .get(&(id, name.clone()))
+                    .copied()
+                    .unwrap_or_default();
+                let used = (
+                    cap(
+                        i64::from(turn),
+                        limits.iter().filter_map(|l| l.per_turn).min(),
+                    ),
+                    cap(
+                        i64::from(game),
+                        limits.iter().filter_map(|l| l.per_game).min(),
+                    ),
+                );
+                put(1, rank, name, used);
+            }
+        }
+        data
+    }
 }
 
 #[cfg(test)]
@@ -315,6 +382,40 @@ mod tests {
         Arc::make_mut(&mut w.defs).remove(&spell);
         assert_ne!(check(&w)["zones"], controlled["zones"]);
         assert_eq!(check(&restored), boosted);
+    }
+
+    /// REQ-LOOP-001 item 1, CR 602.5b: spent uses count only for a limited ability, never
+    /// beyond its limit, so an unlimited ability cannot hide a repeated position.
+    #[test]
+    fn req_loop_001_activation_uses_are_bounded_by_the_limit() {
+        let position = |limits: serde_json::Value, turn: u32, game: u32| {
+            let (mut w, land) = super::super::host_tests::world(2, 0);
+            let card = w.zones.object(land).unwrap().card;
+            let mut ability = serde_json::json!({"kind":"ACTIVATED","abilityId":"act",
+                "cost":[{"cost":"TAP_SOURCE"}],
+                "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]});
+            if !limits.is_null() {
+                ability["limits"] = limits;
+            }
+            Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0].abilities =
+                vec![serde_json::from_value(ability).unwrap()];
+            for (uses, n) in [(&mut w.play.used_turn, turn), (&mut w.play.used_game, game)] {
+                if n > 0 {
+                    uses.insert((land, "act".into()), n);
+                }
+            }
+            w.loop_position()
+        };
+        let none = serde_json::Value::Null;
+        assert_eq!(position(none.clone(), 0, 0), position(none, 5, 9));
+        let turn = serde_json::json!([{"perTurn":2}]);
+        assert_ne!(position(turn.clone(), 0, 0), position(turn.clone(), 1, 1));
+        assert_ne!(position(turn.clone(), 1, 1), position(turn.clone(), 2, 2));
+        assert_eq!(position(turn.clone(), 2, 2), position(turn.clone(), 2, 7));
+        assert_eq!(position(turn.clone(), 0, 0), position(turn, 0, 7));
+        let game = serde_json::json!([{"perGame":2}]);
+        assert_ne!(position(game.clone(), 0, 0), position(game.clone(), 0, 1));
+        assert_eq!(position(game.clone(), 0, 2), position(game, 2, 3));
     }
 
     #[test]

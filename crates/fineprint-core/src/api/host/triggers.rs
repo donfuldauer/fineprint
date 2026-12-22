@@ -422,7 +422,7 @@ impl World {
             .condition_holds(StateView::PostEvent, &reg, pred, &t.bindings)
         })
     }
-    fn triggered(&self, id: ObjectId, name: &str) -> Option<TriggeredAbilityAST> {
+    pub(super) fn triggered(&self, id: ObjectId, name: &str) -> Option<TriggeredAbilityAST> {
         self.trigger_with_origin(id, name).map(|(a, _)| a)
     }
     fn trigger_with_origin(
