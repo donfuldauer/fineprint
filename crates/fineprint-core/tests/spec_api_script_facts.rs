@@ -130,3 +130,26 @@ fn req_dsl_003_devotion_accepts_color_words() {
     assert_eq!(devotion(&["black", "green"]), 21);
     assert_eq!(devotion(&["G"]), 21);
 }
+
+fn token() -> Value {
+    json!({"op":"CREATE_TOKEN","inline":{"cardTypes":["Creature"],"power":2,"toughness":2},"count":{"LITERAL":1}})
+}
+fn died(condition: Value) -> Value {
+    let v = run(
+        json!([token(), {"op":"DESTROY","objects":creatures()},
+            gain(json!({"HISTORY":{"CREATURES_DIED_THIS_TURN":{"where":condition}}}))]),
+        json!([]),
+    );
+    v["players"][0]["life"].clone()
+}
+
+/// CR 608.2h, 111.6: last-known information keeps the fact that the creature was a token.
+#[test]
+fn req_dsl_003_dead_token_is_still_a_token() {
+    assert_eq!(died(json!({"pred":"IS_CREATURE"})), 21);
+    assert_eq!(died(json!({"pred":"IS_TOKEN"})), 21);
+    assert_eq!(
+        died(json!({"op":"NOT","condition":{"pred":"IS_TOKEN"}})),
+        20
+    );
+}

@@ -194,6 +194,9 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
         v.controller = r.controller();
         v.counters = r.counters().clone();
         v.face_down = r.face_down();
+        // CR 111.6. Token marks are per card and outlive the object. A spell copy only
+        // became a token after it left the stack.
+        v.is_token = r.zone().kind() != ZoneKind::Stack && self.events.markers().is_token(r.card());
         v.mana_value = r
             .characteristics()
             .mana_value(mana_context(r.zone().kind(), Some(r.memory())));
