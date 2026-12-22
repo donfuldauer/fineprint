@@ -182,3 +182,12 @@ fn req_layer_001_static_count_is_not_locked_in() {
     assert_eq!(lord_power(creatures_you_control(), ops.clone(), 1), 2);
     assert_eq!(lord_power(creatures_you_control(), ops, 2), 1);
 }
+
+/// REQ-DSL-003, CR 109.2: a filter without `zones` counts permanents, as with explicit `BATTLEFIELD`.
+#[test]
+fn req_dsl_003_static_count_defaults_to_the_battlefield() {
+    let mut count = creatures_you_control();
+    count.as_object_mut().unwrap().remove("zones");
+    let ops = vec![token("Creature", you()), deploy()];
+    assert_eq!(lord_power(count, ops, 1), 2);
+}

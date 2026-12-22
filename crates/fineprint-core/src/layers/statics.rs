@@ -326,11 +326,11 @@ fn pt(
         Some(PtValue::Int(n)) => return Ok(*n),
         Some(PtValue::Expr(ValueExpressionAST::Literal(n))) => return Ok(*n),
         Some(PtValue::Expr(ValueExpressionAST::Count(s))) => {
-            let zone = if matches!(s.as_ref(),ObjectSelectorAST::Filter(f) if f.zones.as_deref()==Some(&[Zone::Battlefield]))
+            let zone = if matches!(s.as_ref(),ObjectSelectorAST::Filter(f) if f.zones.as_deref()==Some(&[Zone::Graveyard]))
             {
-                Zone::Battlefield
-            } else {
                 Zone::Graveyard
+            } else {
+                Zone::Battlefield
             };
             ValueExpressionAST::Count(Box::new(selector(s, zone, text)?))
         }
