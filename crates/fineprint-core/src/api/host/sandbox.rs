@@ -278,6 +278,8 @@ impl World {
             return Err(failure("wrong destination owner".into()));
         }
         let card = before.card;
+        // CR 613.1b. A live control change does not touch the zone record.
+        let controller = self.live_controller(*object).unwrap_or(before.controller);
         let controlled = |z| matches!(z, ZoneKind::Battlefield | ZoneKind::Stack);
         let event = GameEvent::ZoneChange {
             object: *object,
@@ -286,7 +288,7 @@ impl World {
                 position: *position,
                 face_down: before.zone == *to && before.face_down,
                 controller: (controlled(before.zone.kind()) && controlled(to.kind()))
-                    .then_some(before.controller),
+                    .then_some(controller),
             },
             cause: ZoneChangeCause::Other,
         };
@@ -718,6 +720,28 @@ mod tests {
         .unwrap();
         w.end_of_turn_cleanup().unwrap();
         assert_eq!(w.permanents.get(id).unwrap().controller(), P2);
+    }
+
+    // REQ-API-003. CR 613.1b. An edit keeps the current controller, not the stored one.
+    #[test]
+    fn req_api_003_sandbox_move_to_stack_keeps_live_controller() {
+        let (mut w, id) = world(3, 0);
+        let card = w.zones.object(id).unwrap().card;
+        w.play.hooks.current = Some(super::super::environment::context(P1, id));
+        w.change_controllers(&[(id, P2)], &DurationAST::UntilEndOfTurn, Some(id))
+            .unwrap();
+        w.apply(&SandboxCommand::MoveObject {
+            object: id,
+            to: ZoneId::Stack,
+            position: Position::Top,
+            bypass_replacements: true,
+            bypass_triggers: true,
+        })
+        .unwrap();
+        let spell = w.zones.object_of_card(card).unwrap();
+        let record = w.zones.object(spell).unwrap();
+        assert_eq!(record.zone, ZoneId::Stack);
+        assert_eq!(record.controller, P2);
     }
 
     // REQ-API-003, REQ-EVENT-001. CR 614.12. Reject before installing the rule.
