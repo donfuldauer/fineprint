@@ -233,7 +233,15 @@ impl TriggerEnv for Views<'_> {
         // default to the stack retain their implicit zone.
         let zones = [ZoneId::Stack, ZoneId::Exile, ZoneId::Command]
             .into_iter()
-            .chain(w.zones.players().into_iter().map(ZoneId::Graveyard));
+            .chain(w.zones.players().into_iter().map(ZoneId::Graveyard))
+            // CR 103.5. Opening hands are drawn before the game begins.
+            .chain(
+                w.zones
+                    .players()
+                    .into_iter()
+                    .filter(|_| w.turn_number() > 0)
+                    .map(ZoneId::Hand),
+            );
         for zone in zones {
             for source in w.zones.contents(zone) {
                 let Some(o) = w.zones.object(source) else {
@@ -947,6 +955,15 @@ impl World {
                         "resolving".into(),
                         EventField::Value(FilterValue::Bool(true)),
                     );
+                }
+                // CR 702.94a. "When you reveal this card this way."
+                if e.kinds.contains(&EventKind::Drawn)
+                    && let Some(id) = e.subject_post
+                    && self.play.hooks.revealed_on_draw.remove(&id)
+                {
+                    self.show_action_object(id)?;
+                    e.fields
+                        .insert("miracle".into(), EventField::Value(FilterValue::Bool(true)));
                 }
                 // CR 702.63a. Record the count immediately after this change,
                 // even when other events in the same execution touch it again.
