@@ -702,6 +702,10 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/rules.rs", "life_prohibited") => kind == "LifeRule",
         ("api/host/rules.rs", "draw_prohibited" | "offers_reveal") => kind == "DrawRule",
         ("api/host/state.rs", "flip_prohibited") => kind == "Prohibition",
+        // The default players of a rule, by its kind; it reads no effect.
+        ("api/host/combat.rs", "unnamed_rule_players") => true,
+        // Produces the requirement of an encore token (CR 702.141a).
+        ("api/host/activated_keywords.rs", "attack_requirement") => kind == "AttackRequirement",
         ("api/host/rules.rs", "loss_immunity") => kind == "WinLoseRule",
         ("api/host/rules.rs", "graveyard_abilities_lost")
         | ("layers/post/rules.rs", "removes_graveyard_abilities") => kind == "ZoneRule",
