@@ -4,9 +4,18 @@
 
 //! Keywords that stand for activated abilities: which ones the host offers, and the rules of
 //! those abilities that their DSL expansion does not state (REQ-DSL-014, REQ-ACT-001).
+use super::instructions::moved_key;
 use super::*;
 use crate::events::Step;
-use fineprint_dsl::ability::{AbilityAST, ActivatedAbilityAST, KeywordInstanceAST};
+use crate::interp::{EvalContext, Referent};
+use crate::resolve::{EntryKind, StackEntry};
+use fineprint_dsl::ability::{
+    AbilityAST, ActivatedAbilityAST, EventSubject, KeywordInstanceAST, Trigger,
+};
+use fineprint_dsl::expr::{ObjectSelectorAST, ReferenceAST};
+
+/// The binding under which the source of a leaves-the-battlefield trigger is followed.
+pub(super) const SELF_VAR: &str = "SELF";
 
 /// The keywords whose expansion has activated abilities, ascending. SOLVED has one only when
 /// the ability it wraps is activated (CR 702.169a).
@@ -95,5 +104,35 @@ impl World {
                         && ability_id.strip_suffix(".k0") == Some(k.base.ability_id.as_str()))
                 })
             })
+    }
+
+    /// CR 400.7e. Finds the object that the source of a leaves-the-battlefield trigger became, for
+    /// an instruction that moves the source; the others refer to it as it last existed.
+    pub(super) fn follow_source(&self, ctx: &mut EvalContext, e: &StackEntry) {
+        use crate::triggers::{LookBackKind, look_back_kind};
+        let Some(source) = e.source else {
+            return;
+        };
+        let present = self.zones.object(source).is_some();
+        match &e.kind {
+            EntryKind::Triggered(t) if !present => {
+                let left = matches!(
+                    t.snapshot.as_ref().map(|a| &a.trigger),
+                    Some(Trigger::Event(m))
+                        if matches!(
+                            m.subject,
+                            Some(EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef)))
+                        ) && matches!(
+                            look_back_kind(m),
+                            Some(LookBackKind::LeavesBattlefield | LookBackKind::Sacrificed)
+                        )
+                );
+                if let Some(new) = self.public_successor(source).filter(|_| left) {
+                    ctx.bindings
+                        .insert(moved_key(SELF_VAR), vec![Referent::Object(new)]);
+                }
+            }
+            _ => {}
+        }
     }
 }

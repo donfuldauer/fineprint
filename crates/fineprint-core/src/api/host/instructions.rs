@@ -3,6 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! Instruction dispatch, replacement processing and expiry of registered effects.
+use super::activated_keywords::SELF_VAR;
 use super::*;
 use crate::effects::{
     self, EffectHost, ExileReturn, ExpiryHook, PlayPermission, Prohibited, TurnEvent,
@@ -43,7 +44,7 @@ pub(super) struct Hooks {
 }
 
 // The internal binding of what `var` names for a MOVE once its object has changed zones.
-fn moved_key(var: &str) -> String {
+pub(super) fn moved_key(var: &str) -> String {
     format!("{var}@moved")
 }
 
@@ -493,7 +494,7 @@ impl World {
     }
 
     // The object `old` became in the public zone it moved to, unless that has moved again.
-    fn public_successor(&self, old: ObjectId) -> Option<ObjectId> {
+    pub(super) fn public_successor(&self, old: ObjectId) -> Option<ObjectId> {
         let batches = self.events.log().batches();
         let moved = batches
             .iter()
@@ -528,6 +529,12 @@ impl World {
             && let Some(found) = local.bindings.remove(&moved_key(var))
         {
             local.bindings.insert(var.clone(), found);
+        }
+        if matches!(objects, ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
+            && let Some(found) = local.bindings.remove(&moved_key(SELF_VAR))
+            && let [interp::Referent::Object(id)] = found.as_slice()
+        {
+            local.source = Some(*id);
         }
         if *tapped != Some(true) || *to_zone != Zone::Battlefield {
             return self.zone_action(choices, &local, i);

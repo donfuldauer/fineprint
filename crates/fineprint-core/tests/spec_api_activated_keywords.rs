@@ -344,6 +344,65 @@ fn req_act_001_forecast_in_upkeep() {
     assert_eq!(t.count("hands", SUBJECT), 1);
 }
 
+/// A sorcery with one target creature; the match below offers it the subject first.
+fn aimed(id: &str, effect: Value) -> CardDefinitionDSL {
+    let targets = json!([{"slot": 0, "min": 1, "max": 1, "selector": creatures()}]);
+    sorcery(id, targets, effect, &[])
+}
+fn kill() -> CardDefinitionDSL {
+    aimed(
+        "t.kill",
+        json!([{"op": "DESTROY", "objects": {"ref": "TARGET", "slot": 0}}]),
+    )
+}
+fn creatures() -> Value {
+    json!({"zones": ["BATTLEFIELD"], "pred": "IS_CREATURE"})
+}
+/// The subject enters, then a bear, and `how` is cast on the subject.
+fn after(subject: CardDefinitionDSL, how: CardDefinitionDSL) -> Table {
+    let name = how.card_def_id.clone();
+    let mut t = Table::new(&[(subject, 1), (bear(), 1), (how, 1)], 2, 0);
+    t.act(SUBJECT, None);
+    t.act("t.bear", None);
+    t.act(&name, None);
+    assert_eq!(t.count("battlefield", "t.bear"), 1);
+    assert_eq!(t.count("battlefield", SUBJECT), 0);
+    t
+}
+
+/// REQ-TRG-001, CR 702.55a, 400.7e. A creature with haunt is exiled from the graveyard.
+#[test]
+fn req_trg_001_haunt_exiles_the_card() {
+    let haunt = json!([{"kind": "KEYWORD", "abilityId": "k", "keyword": "HAUNT"}]);
+    let t = after(creature("{0}", haunt), kill());
+    assert_eq!(
+        (t.count("graveyards", SUBJECT), t.count("exile", SUBJECT)),
+        (0, 1)
+    );
+}
+
+/// REQ-TRG-001, CR 400.7e. A dies trigger moves its own card, also inside an optional part, and
+/// a leaves-the-battlefield trigger does not follow the card into a hidden zone.
+#[test]
+fn req_trg_001_dies_trigger_moves_its_card() {
+    let exile = json!({"op": "MOVE", "objects": {"ref": "SELF"}, "toZone": "EXILE"});
+    let may = json!({"op": "MAY", "player": {"ref": "CONTROLLER"}, "body": [exile]});
+    let bounce = aimed(
+        "t.bounce",
+        json!([{"op": "MOVE", "objects": {"ref": "TARGET", "slot": 0}, "toZone": "HAND"}]),
+    );
+    for (event, effect, how, end) in [
+        ("DIES", &exile, kill(), "exile"),
+        ("DIES", &may, kill(), "exile"),
+        ("LEAVES_BATTLEFIELD", &exile, bounce, "hands"),
+    ] {
+        let abilities = json!([{"kind": "TRIGGERED", "abilityId": "t", "effect": [effect],
+            "trigger": {"mode": "EVENT", "event": {"kind": event, "subject": {"ref": "SELF"}}}}]);
+        let t = after(creature("{0}", abilities), how);
+        assert_eq!(t.count(end, SUBJECT), 1, "{event}: {}", t.view()["zones"]);
+    }
+}
+
 /// REQ-DSL-014: a keyword that the host cannot play makes the card unsupported, itself or inside
 /// another keyword.
 #[test]
