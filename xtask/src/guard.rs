@@ -774,12 +774,15 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
                 | "PaymentMethod"
                 | "CostReduction"
         ),
+        ("api/host/combat.rs", "register_stack_prohibitions") => kind == "Prohibition",
         ("api/host/instructions.rs", "attachment_rules_allow") => kind == "SbaRule",
-        // Both helpers construct CostStages before the cost is locked.
+        // All helpers construct CostStages before the cost is locked.
         ("api/host/payments.rs", "spell_stages") => {
             matches!(kind, "CostIncrease" | "CostReduction")
         }
-        ("api/host/payments.rs", "apply_sacrifice_reduction") => kind == "CostReduction",
+        ("api/host/payments.rs", "apply_sacrifice_reduction" | "apply_harmonize_reduction") => {
+            kind == "CostReduction"
+        }
         ("api/host/trigger_keywords.rs", "cascade") | ("api/host/play.rs", "during_search") => {
             kind == "CastPermission"
         }

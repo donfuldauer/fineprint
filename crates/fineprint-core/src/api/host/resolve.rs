@@ -949,13 +949,51 @@ impl CastState for World {
         &self,
         e: &RuleEntry,
         req: &CastRequest,
-        _: ObjectId,
+        stack: ObjectId,
         _: &Proposal,
     ) -> bool {
-        e.applies_to(req.caster)
+        self.prohibits(e, req, stack)
     }
-    fn prohibition_could_lapse(&self, _: &RuleEntry, _: &CastRequest) -> bool {
-        false
+    // CR 601.3a. Choices are not searched for one that would lift the prohibition; one that does
+    // not describe the proposal as it stands does not stop it from beginning.
+    fn prohibition_could_lapse(&self, e: &RuleEntry, req: &CastRequest) -> bool {
+        !self.prohibits(e, req, req.object)
+    }
+}
+
+impl World {
+    /// CR 101.2, 601.2e, 601.3. Whether `e` prohibits this cast or activation. `object` is the
+    /// card to cast, or the spell it has become.
+    fn prohibits(&self, e: &RuleEntry, req: &CastRequest, object: ObjectId) -> bool {
+        use crate::actions::ActionHost;
+        if !e.applies_to(req.caster) {
+            return false;
+        }
+        match &req.kind {
+            CastKind::Spell {
+                face_index,
+                cast_mode,
+            } => {
+                // A card on the stack is looked up where it was cast from.
+                let from = InterpEnv::object(self, req.object)
+                    .or_else(|| InterpEnv::lki(self, req.object))
+                    .map(|view| view.zone);
+                from.is_none_or(|zone| crate::actions::prohibits_from(e, zone))
+                    && self.prohibition_covers(
+                        e,
+                        req.caster,
+                        object,
+                        Some((*face_index, cast_mode)),
+                    )
+            }
+            CastKind::Ability { ability_id } => {
+                let mana = self
+                    .activation(req.object, ability_id)
+                    .is_some_and(|a| a.base.is_mana_ability == Some(true));
+                crate::actions::prohibits_ability(e, mana)
+                    && self.prohibition_covers(e, req.caster, req.object, None)
+            }
+        }
     }
 }
 

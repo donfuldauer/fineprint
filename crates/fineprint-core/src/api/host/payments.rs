@@ -20,7 +20,9 @@ use crate::memory::SpellHistory;
 use crate::triggers::TriggerEvent;
 use fineprint_dsl::ability::{AbilityAST, RuleKind, RuleModification, StaticEffect};
 use fineprint_dsl::ability::{ActivatedAbilityAST, ActivationLimit, CostAST, EventKind};
-use fineprint_dsl::expr::{ObjectSelectorAST, ValueExpressionAST, Zone};
+use fineprint_dsl::expr::{
+    ObjectSelectorAST, PredicateAST, ReferenceAST, ValueExpressionAST, Zone,
+};
 use fineprint_dsl::mana::Color;
 
 // CR 702.56a-b. The request uses distinct indices. Every repeatable
@@ -181,17 +183,41 @@ impl World {
         Ok(())
     }
     fn apply_sacrifice_reduction(stages: &mut CostStages, player: PlayerId, pick: &Sacrifice) {
-        let Some(mana) = pick.reduction.clone() else {
-            return;
-        };
-        let mut modification = RuleModification::new(RuleKind::CostReduction);
+        if let Some(mana) = pick.reduction.clone() {
+            let modification = RuleModification::new(RuleKind::CostReduction);
+            Self::push_reduction(stages, player, pick.object, modification, mana);
+        }
+    }
+    /// CR 702.180a. The power of the creature tapped for harmonize reduces the total cost, so it
+    /// is a reduction like any other, after additional costs and increases (CR 601.2f).
+    pub(super) fn apply_harmonize_reduction(
+        &self,
+        stages: &mut CostStages,
+        player: PlayerId,
+        costs: &CostChoice,
+    ) {
+        if let Some(id) = costs.harmonize
+            && let Some(power) = self.object(id).and_then(|o| o.power).filter(|&n| n > 0)
+            && let Ok(mana) = fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{power}}}"))
+        {
+            let modification = RuleModification::new(RuleKind::CostReduction);
+            Self::push_reduction(stages, player, id, modification, mana);
+        }
+    }
+    fn push_reduction(
+        stages: &mut CostStages,
+        player: PlayerId,
+        source: ObjectId,
+        mut modification: RuleModification,
+        mana: fineprint_dsl::mana::ManaCostDSL,
+    ) {
         modification.cost = Some(vec![CostAST::PayMana { mana }]);
         stages.reductions.push(crate::layers::RuleEntry {
             id: fineprint_base::ids::EffectId::new(u64::MAX - stages.reductions.len() as u64),
             controller: player,
             players: [player].into(),
-            source: Some(pick.object),
-            timestamp: fineprint_base::ids::Timestamp::new(pick.object.get()),
+            source: Some(source),
+            timestamp: fineprint_base::ids::Timestamp::new(source.get()),
             modification,
         });
     }
@@ -206,11 +232,20 @@ impl World {
         let Some(face) = self.face_at(id, index) else {
             return out;
         };
+        // CR 601.2b. A condition on the ability gates the cost change itself.
+        let holds = |pred: &PredicateAST| {
+            self.object(id)
+                .or_else(|| self.lki(id))
+                .is_some_and(|subject| {
+                    let ctx = context(subject.controller.unwrap_or(subject.owner), id);
+                    eval_predicate_object(self, &ctx, pred, &subject).unwrap_or(false)
+                })
+        };
         for a in &face.abilities {
             match a {
                 AbilityAST::Keyword(k)
                     if keywords::cost_kind(&k.keyword).is_some()
-                        || matches!(k.keyword.as_str(), "AFFINITY" | "MORPH") =>
+                        || matches!(k.keyword.as_str(), "AFFINITY" | "MORPH" | "UNDAUNTED") =>
                 {
                     // Costs are checked before proposal and again from the proposed face.
                     let player = self
@@ -236,22 +271,21 @@ impl World {
                                             face.subtypes.iter().any(|s| types.contains(s))
                                         });
                                 }
-                                self.object(id)
-                                    .or_else(|| self.lki(id))
-                                    .is_some_and(|subject| {
-                                        let ctx = context(
-                                            subject.controller.unwrap_or(subject.owner),
-                                            id,
-                                        );
-                                        eval_predicate_object(self, &ctx, pred, &subject)
-                                            .unwrap_or(false)
-                                    })
+                                holds(pred)
                             })
                         });
                         out.extend(e.rules().into_iter().cloned());
                     }
                 }
-                AbilityAST::Static(a) => {
+                // CR 113.6b. An ability stated to function only on the battlefield changes
+                // nothing about its own card elsewhere.
+                AbilityAST::Static(a)
+                    if a.base
+                        .functions_in
+                        .as_ref()
+                        .is_none_or(|zs| zs.iter().any(|z| *z != Zone::Battlefield))
+                        && a.base.condition.as_ref().is_none_or(holds) =>
+                {
                     for e in &a.effects {
                         if let StaticEffect::Rule(r) = e {
                             out.push(r.clone());
@@ -552,10 +586,19 @@ impl World {
         }
         false
     }
-    /// The `{n}` of a cost change stated as `genericAmount`, if positive (CR 601.2f).
+    /// The `{n}` of a cost change stated as `genericAmount`, or as `genericPerOpponent` for each
+    /// opponent still in the game, if positive (CR 601.2f, 702.125a, 702.125b).
     fn generic_cost(&self, ctx: &EvalContext, rule: &RuleModification) -> Option<Vec<CostAST>> {
-        let value = serde_json::from_value(rule.params.get("genericAmount")?.clone()).ok()?;
-        let n = eval_value(self, ctx, &value).ok().filter(|&n| n > 0)?;
+        let n = if let Some(raw) = rule.params.get("genericAmount") {
+            eval_value(self, ctx, &serde_json::from_value(raw.clone()).ok()?).ok()?
+        } else {
+            let per = rule.params.get("genericPerOpponent")?.as_i64()?;
+            let opponents = resolve_reference(self, ctx, &ReferenceAST::EachOpponent).ok()?;
+            per.checked_mul(i64::try_from(opponents.items.len()).ok()?)?
+        };
+        if n <= 0 {
+            return None;
+        }
         let mana = fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{n}}}")).ok()?;
         Some(vec![CostAST::PayMana { mana }])
     }
@@ -610,6 +653,10 @@ impl World {
         let Some(raw) = entry.modification.params.get("objects") else {
             return true;
         };
+        // The targets and variables of a resolved effect exist only while it resolves.
+        if let Some(named) = Self::names_bound(entry, "objects", subject.id) {
+            return named;
+        }
         let mut ctx = EvalContext::new(entry.controller);
         ctx.source = entry.source;
         match serde_json::from_value(raw.clone()) {
@@ -655,7 +702,9 @@ impl World {
         }
         for list in &mut lists {
             list.retain_mut(|entry| {
+                // A bound card keeps the change once it is on the stack as a new object.
                 if entry.modification.params.contains_key("objects")
+                    && Self::names_bound(entry, "objects", req.object) != Some(true)
                     && !subject.as_ref().is_some_and(|s| self.covers(entry, s))
                 {
                     return false;
@@ -762,6 +811,9 @@ impl World {
         stages: &CostStages,
         proposal: &mut Proposal,
     ) -> bool {
+        let mut stages = stages.clone();
+        self.apply_harmonize_reduction(&mut stages, req.caster, &proposal.costs);
+        let stages = &stages;
         let mut slots = self.symbol_slots(req, &proposal.modes, &proposal.costs);
         let n = slots.len();
         slots.extend(super::symbols::reduction_labels(stages));
@@ -1200,6 +1252,8 @@ impl PayState for World {
                     p,
                     Zone::Battlefield,
                     *source,
+                    true,
+                    |e| self.prohibition_covers(e, p, *source, None),
                 )
                 .is_none()
             })
@@ -1268,7 +1322,14 @@ impl PayState for World {
             .find(|e| e.id == id)
             .and_then(|e| e.source)
             .unwrap_or(id);
-        pay_cost_node(self, p, source, item)
+        // CR 701.67a. Waterbend pays mana, so it needs the spell or ability itself: what the mana
+        // is spent on decides whether restricted mana may be used (CR 106.6).
+        let payer = if matches!(item, CostAST::Waterbend { .. }) {
+            id
+        } else {
+            source
+        };
+        pay_cost_node(self, p, payer, item)
     }
     fn pay_cost_item_with_choices(
         &mut self,
@@ -1563,7 +1624,12 @@ impl PayState for World {
         }
     }
     fn purpose(&self, _: PlayerId, id: ObjectId) -> SpendPurpose {
-        if let Some(record) = self.zones.object(id) {
+        // A spell being paid for is never on the battlefield: a permanent stands for its ability.
+        if let Some(record) = self
+            .zones
+            .object(id)
+            .filter(|r| r.zone != ZoneId::Battlefield)
+        {
             self.spell_purpose(
                 id,
                 u32::from(self.play.back_faces.contains(&id)),

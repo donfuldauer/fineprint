@@ -30,8 +30,8 @@ use crate::events::{CounterTarget, DamageTarget, EventBatch, GameEvent, Step};
 use crate::interp::{EvalContext, PlayerStat, resolve_players, select_filtered, select_objects};
 use crate::keywords::{KeywordFacts, KeywordRegistry};
 use crate::layers::{
-    EffectOrigin, Evaluated, PlayerAffected, PostLayerEnvironment, RuleEffect, RuleEntry, RuleSet,
-    build_rule_set, literal_of,
+    EffectOrigin, Evaluated, PlayerAffected, PostLayerEffects, PostLayerEnvironment, RuleEffect,
+    RuleEntry, RuleSet, build_rule_set, literal_of,
 };
 use crate::permanent::{AttackState as Attacking, AttackTarget};
 use crate::sba::SbaEnvironment;
@@ -144,6 +144,113 @@ impl World {
         })
     }
 
+    /// The rules that `ability` of `id` states and that function in `zone` with their conditions
+    /// met. A keyword stands for the abilities it expands to, each with its own zones and
+    /// condition (CR 113.6b, 702.41a, 702.61a).
+    fn functioning_rules(
+        &self,
+        ability: &AbilityAST,
+        id: ObjectId,
+        controller: PlayerId,
+        zone: Zone,
+    ) -> Vec<fineprint_dsl::ability::RuleModification> {
+        let holds = |base: &fineprint_dsl::ability::AbilityBase| {
+            base.condition.as_ref().is_none_or(|predicate| {
+                let ctx = super::environment::context(controller, id);
+                crate::interp::InterpEnv::object(self, id).is_some_and(|subject| {
+                    crate::interp::eval_predicate_object(self, &ctx, predicate, &subject)
+                        .unwrap_or(false)
+                })
+            })
+        };
+        // Some keyword rules (affinity) carry their zones themselves.
+        let here = |rule: &fineprint_dsl::ability::RuleModification| {
+            rule.params.get("functionsIn").is_none_or(|zones| {
+                serde_json::from_value::<Vec<Zone>>(zones.clone())
+                    .is_ok_and(|zones| zones.contains(&zone))
+            })
+        };
+        let mut rules = Vec::new();
+        let mut read = |ability: &AbilityAST| {
+            if let AbilityAST::Static(s) = ability
+                && s.base
+                    .functions_in
+                    .as_deref()
+                    .unwrap_or(&[Zone::Battlefield])
+                    .contains(&zone)
+                && holds(&s.base)
+            {
+                rules.extend(s.effects.iter().filter_map(|e| match e {
+                    StaticEffect::Rule(rule) if here(rule) => Some(rule.clone()),
+                    _ => None,
+                }));
+            }
+        };
+        match ability {
+            AbilityAST::Keyword(k) => {
+                if k.base
+                    .functions_in
+                    .as_ref()
+                    .is_none_or(|zones| zones.contains(&zone))
+                    && holds(&k.base)
+                    && let Ok(expansion) = ALL_KEYWORDS.expand(k)
+                {
+                    expansion.abilities.iter().for_each(read);
+                }
+            }
+            _ => read(ability),
+        }
+        rules
+    }
+
+    /// CR 113.6b, 702.61a. What a spell prohibits while it is on the stack. Its other rules that
+    /// function there are about casting the spell itself and are read then (`cost_rules`).
+    fn register_stack_prohibitions(&self, effects: &mut PostLayerEffects) -> Result<(), Interrupt> {
+        let board = Board::of(self);
+        for entry in &self.play.stack {
+            if !matches!(entry.kind, crate::resolve::EntryKind::Spell(_)) {
+                continue;
+            }
+            let Some(spell) = board.live_value(entry.id) else {
+                continue;
+            };
+            for ability in &spell.characteristics.abilities {
+                for modification in
+                    self.functioning_rules(ability, entry.id, entry.controller, Zone::Stack)
+                {
+                    if modification.kind != RuleKind::Prohibition {
+                        continue;
+                    }
+                    let players = match modification.params.get("players") {
+                        None => {
+                            PlayerAffected::Fixed(self.game.turn_order().iter().copied().collect())
+                        }
+                        Some(raw) => match serde_json::from_value(raw.clone()) {
+                            Ok(selector) => PlayerAffected::Selector(selector),
+                            Err(_) => continue,
+                        },
+                    };
+                    let effect = RuleEffect {
+                        source: Some(entry.id),
+                        controller: entry.controller,
+                        timestamp: self
+                            .game
+                            .timestamps()
+                            .object_timestamp(entry.id)
+                            .unwrap_or_else(|| Timestamp::new(entry.id.get())),
+                        origin: EffectOrigin::Static { granted_at: None },
+                        players,
+                        modification,
+                    };
+                    effects
+                        .register_rule(EffectId::new(effects.len() as u64), effect)
+                        .map_err(|e| failure(format!("stack rule: {e:?}")))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Rebuild from the layer-evaluated board at every declaration and priority window.
     pub(super) fn live_rules(&self) -> Result<RuleSet, Interrupt> {
         let mut effects = self.live_player_effects()?;
@@ -211,43 +318,7 @@ impl World {
                 }
             }
             for ability in &card.characteristics.abilities {
-                let base = ability.base();
-                if base
-                    .functions_in
-                    .as_ref()
-                    .is_some_and(|zones| !zones.contains(&Zone::Battlefield))
-                {
-                    continue;
-                }
-                if let Some(predicate) = &base.condition {
-                    let mut ctx = EvalContext::new(controller);
-                    ctx.source = Some(id);
-                    let Some(subject) = crate::interp::InterpEnv::object(self, id) else {
-                        continue;
-                    };
-                    if !crate::interp::eval_predicate_object(self, &ctx, predicate, &subject)
-                        .unwrap_or(false)
-                    {
-                        continue;
-                    }
-                }
-                let rules = match ability {
-                    AbilityAST::Keyword(k) => {
-                        let Ok(expansion) = ALL_KEYWORDS.expand(k) else {
-                            continue;
-                        };
-                        expansion.rules().into_iter().cloned().collect::<Vec<_>>()
-                    }
-                    AbilityAST::Static(s) => s
-                        .effects
-                        .iter()
-                        .filter_map(|e| match e {
-                            StaticEffect::Rule(rule) => Some(rule.clone()),
-                            _ => None,
-                        })
-                        .collect(),
-                    _ => continue,
-                };
+                let rules = self.functioning_rules(ability, id, controller, Zone::Battlefield);
                 // CR 702.11, 702.16, 702.18: bind the protected object
                 // and expand the current player set into concrete caster ids.
                 let mut bound = Vec::new();
@@ -320,17 +391,23 @@ impl World {
                 }
             }
         }
+        self.register_stack_prohibitions(&mut effects)?;
         Ok(build_rule_set(&effects, self))
     }
 
+    /// The objects that a resolved effect's `key` reference named when the effect began, if it
+    /// was captured then (`register_rule_effect`).
+    pub(super) fn names_bound(entry: &RuleEntry, key: &str, id: ObjectId) -> Option<bool> {
+        let bound = entry.modification.params.get(&format!("bound:{key}"))?;
+        Some(match bound {
+            serde_json::Value::Array(ids) => ids.iter().any(|v| v.as_u64() == Some(id.get())),
+            one => one.as_u64()? == id.get(),
+        })
+    }
+
     pub(super) fn combat_selects(&self, entry: &RuleEntry, key: &str, id: ObjectId) -> bool {
-        if let Some(bound) = entry
-            .modification
-            .params
-            .get(&format!("bound:{key}"))
-            .and_then(serde_json::Value::as_u64)
-        {
-            return bound == id.get();
+        if let Some(named) = Self::names_bound(entry, key, id) {
+            return named;
         }
         let Some(raw) = entry.modification.params.get(key) else {
             return false;
@@ -2560,6 +2637,41 @@ mod tests {
         let rules = w.live_rules().expect("phase out");
         assert_eq!(rules.land_plays_allowed(P1), 1);
         assert_eq!(rules.land_plays_allowed(P2), 1);
+    }
+
+    /// REQ-DSL-014; CR 702.62a, 113.6b: a keyword's rules keep the zones and the condition of
+    /// the ability that states them. Suspend gives haste only to a creature cast with it.
+    #[test]
+    fn req_dsl_014_expanded_rules_keep_their_zone_and_condition() {
+        let (mut w, a, _) = board(&[], &[]);
+        let card = w.zones.object(a).expect("source").card;
+        let mut add = |keyword: &str, params: serde_json::Value| {
+            Arc::make_mut(&mut w.defs)
+                .get_mut(&card)
+                .expect("definition")
+                .faces[0]
+                .abilities
+                .push(
+                    serde_json::from_value(serde_json::json!({"kind":"KEYWORD",
+                        "abilityId":keyword,"keyword":keyword,"params":params}))
+                    .expect("keyword"),
+                );
+        };
+        let cost = serde_json::json!({"cost":"PAY_MANA","mana":"{R}"});
+        add("SUSPEND", serde_json::json!({"n":3,"cost":cost}));
+        add(
+            "AFFINITY",
+            serde_json::json!({"quality":{"pred":"IS_CREATURE"}}),
+        );
+        add("SPLIT_SECOND", serde_json::json!({}));
+        let rules = w.live_rules().expect("rules");
+        for kind in [
+            RuleKind::HasteAsThough,
+            RuleKind::CostReduction,
+            RuleKind::Prohibition,
+        ] {
+            assert!(rules.entries(kind).is_empty(), "{kind:?}");
+        }
     }
 
     #[test]
