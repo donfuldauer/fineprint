@@ -7,7 +7,7 @@
 #[path = "spec_api_hand_support.rs"]
 mod hand;
 
-use fineprint_core::choice::{ChoicePayload, ChoiceResponse as R};
+use fineprint_core::choice::{ChoicePayload, ChoiceResponse as R, ChoiceTarget};
 use fineprint_dsl::card::CardDefinitionDSL;
 use hand::*;
 use serde_json::{Value, json};
@@ -204,4 +204,104 @@ fn awaken_adds_its_target_to_the_printed_ones() {
         t.objects("battlefield", "test.land")[0]["counters"]["+1/+1"],
         2
     );
+}
+
+/// Passes to the main phase after combat of `turn`, attacking player 2 with everything.
+fn attack(t: &mut Table, turn: u64) {
+    for _ in 0..200 {
+        let info = t.view()["turnInfo"].clone();
+        let phase = info["phase"].as_str().unwrap_or_default().to_owned();
+        let q = t.request();
+        if info["turnNumber"] == turn
+            && phase.contains("POST")
+            && matches!(q.payload, ChoicePayload::PriorityAction { .. })
+        {
+            return;
+        }
+        match q.payload {
+            ChoicePayload::DeclareAttackers { attackers, .. } if q.chooser == P1 => {
+                t.answer(R::SubmitAttackers {
+                    attacks: attackers
+                        .iter()
+                        .map(|(id, _)| (*id, ChoiceTarget::Player(P2)))
+                        .collect(),
+                });
+            }
+            _ => t.step(),
+        }
+    }
+    panic!("no combat: {}", t.view()["turnInfo"]);
+}
+
+/// REQ-DSL-014 (CR 702.99a, 702.99b): the card is exiled encoded on a creature, which then
+/// casts a copy each time it deals combat damage to a player.
+#[test]
+fn cipher_casts_a_copy_after_combat_damage() {
+    let mut t = Table::new(
+        &[(spell("CIPHER"), 7), (creature("test.bear", json!([])), 7)],
+        2,
+        7,
+    );
+    t.act("test.bear", None);
+    t.act("test.spell", None);
+    t.act("test.spell", None);
+    assert_eq!(t.life(1), 22);
+    assert_eq!(t.count("exile", "test.spell"), 2);
+    for (turn, life, damaged) in [(3, 24, 18), (5, 26, 16)] {
+        attack(&mut t, turn);
+        assert_eq!(t.life(2), damaged);
+        assert_eq!(t.life(1), life, "each encoded card is copied");
+        assert_eq!(t.count("exile", "test.spell"), 2, "copies are not encoded");
+    }
+}
+
+/// REQ-DSL-014 (CR 702.99a): without a creature, or if its controller declines, the card is
+/// put into the graveyard.
+#[test]
+fn cipher_is_optional_and_needs_a_creature() {
+    for bears in [0, 1] {
+        let mut t = Table::new(
+            &[(spell("CIPHER"), 1), (creature("test.bear", json!([])), 1)],
+            2,
+            0,
+        );
+        for _ in 0..bears {
+            t.act("test.bear", None);
+        }
+        t.accept = false;
+        t.act("test.spell", None);
+        assert_eq!(t.life(1), 21);
+        assert_eq!(t.count("graveyards", "test.spell"), 1);
+        assert_eq!(t.count("exile", "test.spell"), 0);
+    }
+}
+
+/// REQ-DSL-014 (CR 702.99c): a creature that left the battlefield and came back is a new
+/// object without the ability; the card stays exiled.
+#[test]
+fn cipher_ends_when_the_creature_leaves() {
+    let kill = sorcery(
+        "test.kill",
+        Value::Null,
+        json!([{"op": "DESTROY", "objects": of_type("Creature")}]),
+        &[],
+    );
+    let mut t = Table::new(
+        &[
+            (spell("CIPHER"), 1),
+            (creature("test.bear", json!([])), 1),
+            (kill, 1),
+        ],
+        2,
+        0,
+    );
+    t.act("test.bear", None);
+    t.act("test.spell", None);
+    let bear = t.objects("battlefield", "test.bear")[0].to_string();
+    assert!(bear.contains("kw.k1.granted"), "{bear}");
+    t.act("test.kill", None);
+    assert_eq!(t.count("graveyards", "test.bear"), 1);
+    assert_eq!(t.count("exile", "test.spell"), 1);
+    let bear = t.objects("graveyards", "test.bear")[0].to_string();
+    assert!(!bear.contains("kw.k1.granted"), "{bear}");
 }

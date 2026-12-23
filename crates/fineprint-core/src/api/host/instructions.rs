@@ -19,6 +19,7 @@ use fineprint_dsl::expr::{ReferenceAST, Zone};
 pub(super) struct Hooks {
     pub(super) storm: BTreeMap<ObjectId, super::stack::StormSnapshot>,
     pub(super) active_storm: Option<ObjectId>,
+    pub(super) encoded: super::spell_keywords::Encoded,
     pub(super) assembling_entry: bool,
     pub(super) revealed_draws: std::collections::BTreeSet<ObjectId>,
     // The spell whose final move into a graveyard ends its resolution (CR 608.2n), and the

@@ -568,10 +568,15 @@ impl World {
                 .as_bool()
                 .ok_or_else(|| failure("expected withoutPaying boolean".into()))?,
         };
-        for original in interp::select_objects(self, &ctx, &selector)
-            .map_err(|e| failure(e.to_string()))?
-            .items
-        {
+        let originals = match self.encoded_card(call) {
+            Some(card) => vec![card],
+            None => {
+                interp::select_objects(self, &ctx, &selector)
+                    .map_err(|e| failure(e.to_string()))?
+                    .items
+            }
+        };
+        for original in originals {
             let Some(o) = self.zones.object(original) else {
                 continue;
             };
