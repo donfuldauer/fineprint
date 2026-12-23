@@ -66,6 +66,8 @@ impl World {
     }
 }
 
+use super::activated_keywords::ATTACKED_THIS_TURN;
+
 impl InterpEnv for World {
     fn opponents(&self, first: PlayerId, second: PlayerId) -> bool {
         !crate::format::paired::allied(&self.game, first, second)
@@ -107,8 +109,13 @@ impl InterpEnv for World {
         ids
     }
     fn object(&self, id: ObjectId) -> Option<ObjectView> {
-        self.interp_env()
-            .object_with(id, |board| board.live_value(id))
+        let mut view = self
+            .interp_env()
+            .object_with(id, |board| board.live_value(id))?;
+        if self.play.attacked.contains(&id) {
+            view.designations.insert(ATTACKED_THIS_TURN.into());
+        }
+        Some(view)
     }
     fn lki(&self, id: ObjectId) -> Option<ObjectView> {
         self.interp_env().lki(id)

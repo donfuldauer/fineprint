@@ -17,13 +17,17 @@ use fineprint_dsl::ability::{
 use fineprint_dsl::effect::{DurationAST, Instruction};
 use fineprint_dsl::expr::{ObjectSelectorAST, ReferenceAST};
 
+/// The designation of a creature that was declared as an attacker this turn (CR 702.142a).
+pub(super) const ATTACKED_THIS_TURN: &str = "attackedThisTurn";
+
 /// The binding under which the source of a leaves-the-battlefield trigger is followed.
 pub(super) const SELF_VAR: &str = "SELF";
 
 /// The keywords whose expansion has activated abilities, ascending. SOLVED has one only when
 /// the ability it wraps is activated (CR 702.169a).
-const ACTIVATED: [&str; 21] = [
+const ACTIVATED: [&str; 22] = [
     "AURA_SWAP",
+    "BOAST",
     "CREW",
     "CYCLING",
     "EMBALM",
@@ -110,6 +114,25 @@ impl World {
                         && ability_id.strip_suffix(".k0") == Some(k.base.ability_id.as_str()))
                 })
             })
+    }
+
+    /// CR 702.142a. Remembers the creatures declared as attackers, when a card in the match
+    /// asks for them.
+    pub(super) fn record_attacked(&mut self, declaration: &crate::combat::Declaration) {
+        let asks = |a: &AbilityAST| match a {
+            AbilityAST::Keyword(k) if k.keyword == "BOAST" => true,
+            // Another ability can grant or state the condition.
+            a => serde_json::to_string(a)
+                .is_ok_and(|s| s.contains(ATTACKED_THIS_TURN) || s.contains("\"BOAST\"")),
+        };
+        if !declaration.is_empty()
+            && self
+                .defs
+                .values()
+                .any(|d| d.faces.iter().any(|f| f.abilities.iter().any(asks)))
+        {
+            self.play.attacked.extend(declaration.keys().copied());
+        }
     }
 
     /// CR 508.1d, 702.141a. Each token attacks the named player this turn if able.

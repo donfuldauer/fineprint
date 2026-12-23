@@ -1314,6 +1314,7 @@ impl AttackState for World {
 
     fn queue_attack_triggers(&mut self, declaration: &Declaration) {
         self.play.combat.declared |= !declaration.is_empty();
+        self.record_attacked(declaration);
         // CR 702.105a: the most life, or tied for it, among the players still in the game.
         let life = |p| crate::interp::InterpEnv::player_stat(self, p, &PlayerStat::Life);
         let players = crate::interp::InterpEnv::players(self);

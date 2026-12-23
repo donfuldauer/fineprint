@@ -1148,6 +1148,7 @@ impl TurnHost for World {
         self.play.discarded.clear();
         self.play.died.clear();
         self.play.used_turn.clear();
+        self.play.attacked.clear();
         self.play.loyalty.clear();
         // CR 302.6, 500.1. Advance the shared turn clock once before
         // recording each member's control cutoff and expiring effects.

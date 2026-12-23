@@ -422,6 +422,42 @@ fn req_act_001_encore_token_per_opponent() {
     assert!(tokens(&t).is_empty(), "sacrificed");
 }
 
+/// REQ-ACT-001, CR 702.142a. Boast is offered once a turn, only after the creature was declared
+/// as an attacker that turn.
+#[test]
+fn req_act_001_boast_after_attacking() {
+    let boast = keyword("BOAST", json!({"cost": free(), "effect": gain(3)}));
+    let haste = json!({"kind": "KEYWORD", "abilityId": "h", "keyword": "HASTE"});
+    let mut t = long_table(creature("{0}", json!([boast, haste])), "battlefield");
+    assert!(offers(&t).is_empty(), "it did not attack");
+    let subject = t.objects("battlefield", SUBJECT)[0]["objectId"].clone();
+    for _ in 0..40 {
+        if matches!(t.request().payload, ChoicePayload::DeclareAttackers { .. }) {
+            break;
+        }
+        t.step();
+    }
+    let ChoicePayload::DeclareAttackers { attackers, .. } = t.request().payload else {
+        panic!("no attack")
+    };
+    let a = attackers
+        .iter()
+        .find(|a| subject == format!("OBJ_{}", a.0.get()))
+        .unwrap();
+    t.answer(R::SubmitAttackers {
+        attacks: vec![(a.0, a.1[0])],
+    });
+    while !matches!(t.request().payload, ChoicePayload::PriorityAction { .. }) {
+        t.step();
+    }
+    assert_eq!(offers(&t), ["k.k0"]);
+    t.begin(SUBJECT, Some("k.k0"));
+    assert!(offers(&t).is_empty(), "once a turn");
+    t.advance_to(3, "MAIN");
+    assert_eq!(t.life(1), 23);
+    assert!(offers(&t).is_empty(), "a new turn");
+}
+
 /// A sorcery with one target creature; the match below offers it the subject first.
 fn aimed(id: &str, effect: Value) -> CardDefinitionDSL {
     let targets = json!([{"slot": 0, "min": 1, "max": 1, "selector": creatures()}]);

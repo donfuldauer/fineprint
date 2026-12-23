@@ -123,6 +123,9 @@ pub(crate) struct Play {
     pub(super) used_turn: BTreeMap<(ObjectId, String), u32>,
     pub(super) used_game: BTreeMap<(ObjectId, String), u32>,
     pub(super) loyalty: BTreeSet<ObjectId>,
+    /// CR 702.142a. The creatures declared as attackers this turn, kept only in a match with a
+    /// card that asks for it.
+    pub(super) attacked: BTreeSet<ObjectId>,
     pub(crate) rules: RuleSet,
     pub(super) costs: CostStages,
     // Zones stores card-backed spells. This list orders both spells and cardless abilities.
@@ -218,6 +221,10 @@ impl Play {
         if !self.companions.is_empty() {
             out.extend_from_slice(b"companions");
             self.companions.encode_canonical(out);
+        }
+        if !self.attacked.is_empty() {
+            out.extend_from_slice(b"attacked-this-turn");
+            self.attacked.encode_canonical(out);
         }
         self.lands.encode_canonical(out);
         self.pools.encode_canonical(out);
