@@ -77,6 +77,15 @@ pub struct Table {
 impl Table {
     /// Every seat plays the deck `cards` and draws it all but `library` cards.
     pub fn new(cards: &[(CardDefinitionDSL, u32)], seats: usize, library: u32) -> Table {
+        Table::seeded(cards, seats, library, 7)
+    }
+    /// [`Table::new`] with another shuffle.
+    pub fn seeded(
+        cards: &[(CardDefinitionDSL, u32)],
+        seats: usize,
+        library: u32,
+        seed: u64,
+    ) -> Table {
         let mut engine = RulesEngine::new();
         let report = engine.register_card_definitions(cards.iter().map(|c| c.0.clone()).collect());
         assert!(report.rejected.is_empty(), "{report:?}");
@@ -103,7 +112,7 @@ impl Table {
             .map(|(c, n)| (c.card_def_id.as_str(), *n))
             .collect();
         config.decks = vec![deck(&list); seats];
-        let session = start(&mut engine, config, 7);
+        let session = start(&mut engine, config, seed);
         let mut table = Table {
             engine,
             session,

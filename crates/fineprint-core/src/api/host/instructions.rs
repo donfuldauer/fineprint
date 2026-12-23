@@ -21,6 +21,9 @@ pub(super) struct Hooks {
     pub(super) active_storm: Option<ObjectId>,
     pub(super) assembling_entry: bool,
     pub(super) revealed_draws: std::collections::BTreeSet<ObjectId>,
+    // The replacement abilities whose "instead" body is being carried out (CR 614.5). Empty
+    // between two decisions, so it is never encoded or hashed.
+    pub(super) replacing: Vec<(ObjectId, String)>,
     // The spell whose final move into a graveyard ends its resolution (CR 608.2n), and the
     // cards revealed as they were drawn (CR 702.94a). Both mark the event that is observed
     // next, so neither outlives one emitted batch.
@@ -210,8 +213,10 @@ impl World {
         if result.is_ok() && installed(self) != before {
             self.refresh_statics(&[])?;
         }
-        // CR 506.4. A later instruction can give the lost card type back.
+        // CR 702.145c, 702.145d. Immediately, before the next instruction.
         if result.is_ok() {
+            self.apply_daybound()?;
+            // CR 506.4. A later instruction can give the lost card type back.
             self.leave_combat_by_type()?;
         }
         result
@@ -501,7 +506,7 @@ impl World {
     }
 
     // The object `old` became in the public zone it moved to, unless that has moved again.
-    fn public_successor(&self, old: ObjectId) -> Option<ObjectId> {
+    pub(super) fn public_successor(&self, old: ObjectId) -> Option<ObjectId> {
         let batches = self.events.log().batches();
         let moved = batches
             .iter()
@@ -922,6 +927,20 @@ impl EffectHost for World {
         registry.declined_returns = refused;
         let cost_effects = self.cost_replacements(&mut registry, &batch)?;
         let protection = self.protection_effects(&batch, &mut registry)?;
+        let destroys = batch.events().iter().any(|e| {
+            matches!(
+                e.event(),
+                GameEvent::ZoneChange {
+                    cause: ZoneChangeCause::Destroy,
+                    ..
+                }
+            )
+        });
+        let destruction = if destroys {
+            self.destruction_effects(&mut registry)?
+        } else {
+            vec![]
+        };
         let report = self
             .with_context(|ctx| process_batch(ctx, &mut registry, &batch, false, choices))
             .map_err(|e| match e {
@@ -970,6 +989,14 @@ impl EffectHost for World {
         }
         for id in protection {
             registry.remove(id);
+        }
+        for (id, healed) in destruction {
+            registry.remove(id);
+            if report.applications.contains(&id) {
+                for object in healed {
+                    self.events.markers_mut().heal(object);
+                }
+            }
         }
         self.replacements = registry;
         self.reveal_first_draws(choices, &report)?;

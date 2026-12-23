@@ -122,6 +122,10 @@ pub trait StateHost: TokenHost {
     fn double_faced(&self, object: ObjectId) -> Option<DoubleFaced>;
     /// CR 701.27g / 701.28f: true when the instruction's ability is an activated or triggered ability of `object` itself (ctx.source == Some(object)) and `object` has transformed or converted since that ability was put on the stack (since the delayed trigger was created, for a delayed trigger of the permanent). The host owns the stack record; this unit only applies the rule.
     fn flip_blocked_by_once_rule(&self, object: ObjectId, ctx: &EvalContext) -> bool;
+    /// Whether an effect says that `object` can't transform (CR 101.2, CR 701.28g). The default is no.
+    fn flip_prohibited(&self, _object: ObjectId) -> bool {
+        false
+    }
     /// Turns `object` to its other face (each DFC component for a merged permanent, CR 731.2i), gives it a new timestamp (CR 613.7g), and records the Transformed (`convert == false`) or Converted (`true`) event for triggers. Not a new object (CR 701.27c).
     ///
     /// # Errors
@@ -511,6 +515,10 @@ fn flip<H: StateHost>(
         // CR 701.27g, CR 701.28f: already transformed or converted since the ability went on
         // the stack (or since the delayed trigger was created): ignored.
         if host.flip_blocked_by_once_rule(id, ctx) {
+            continue;
+        }
+        // CR 701.28g: a permanent that can't transform can't convert either.
+        if host.flip_prohibited(id) {
             continue;
         }
         // CR 701.27c, CR 613.7g: the same object, with a new timestamp (the host's part).

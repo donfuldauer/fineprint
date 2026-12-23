@@ -8,7 +8,7 @@ use crate::effects::{DoubleFaced, EffectHost, KeywordAction, StateHost};
 use crate::interp::{EvalContext, InterpEnv};
 use crate::state::DesignationValue;
 use crate::triggers::TriggerEvent;
-use fineprint_dsl::ability::{CostAST, EventKind};
+use fineprint_dsl::ability::{CostAST, EventKind, RuleKind};
 use fineprint_dsl::card::LayoutBehavior;
 use fineprint_dsl::effect::DurationAST;
 use fineprint_dsl::mana::{ManaCostDSL, ManaSymbol};
@@ -257,6 +257,14 @@ impl StateHost for World {
                     .get(&e.id)
                     .is_some_and(|n| *n != self.play.flips.get(&id).copied().unwrap_or(0))
             })
+    }
+    fn flip_prohibited(&self, id: ObjectId) -> bool {
+        self.live_rules().is_ok_and(|rules| {
+            rules.entries(RuleKind::Prohibition).iter().any(|e| {
+                e.modification.params.get("action").and_then(|v| v.as_str()) == Some("TRANSFORM")
+                    && self.combat_selects(e, "objects", id)
+            })
+        })
     }
     fn flip_face(&mut self, id: ObjectId, convert: bool) -> Result<(), ChoiceError> {
         let p = self.permanents.get_mut(id).map_err(err)?;

@@ -142,6 +142,10 @@ impl<W: ObjectWorld> StateInterpEnv<'_, W> {
             v.blocking = !p.combat().blocking.is_empty();
             v.entered_this_turn = p.entered_turn() == self.turn_number();
             v.designations = p.designations().keys().cloned().collect();
+            // CR 701.27h: a double-faced permanent with its back face up.
+            if p.transformed {
+                v.designations.insert("TRANSFORMED".into());
+            }
         }
         v.was_cast = self.memory(id).and_then(Memory::spell_history).is_some();
         v.counters = self.events.markers().counters(id);
@@ -205,6 +209,10 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
             v.attacking = matches!(p.combat().attack, AttackState::Attacking(_));
             v.blocking = !p.combat().blocking.is_empty();
             v.designations = p.designations().keys().cloned().collect();
+            // CR 701.27h: a double-faced permanent with its back face up.
+            if p.transformed {
+                v.designations.insert("TRANSFORMED".into());
+            }
         }
         v.was_cast = r.memory().spell_history().is_some();
         Some(complete(v))
