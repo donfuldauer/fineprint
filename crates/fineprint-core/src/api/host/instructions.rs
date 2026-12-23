@@ -28,12 +28,50 @@ pub(super) struct Hooks {
     pub(super) reserved: std::collections::BTreeSet<ObjectId>,
     pub(super) token_id: Option<String>,
     pub(super) token_copies: BTreeMap<CardId, (Option<crate::layers::CopiableValues>, bool)>,
-    shields: Vec<(EffectId, ExpiryHook)>,
-    returns: Vec<(ExileReturn, ExpiryHook)>,
+    pub(super) shields: Vec<(EffectId, ExpiryHook)>,
+    pub(super) returns: Vec<(ExileReturn, ExpiryHook)>,
     // Returns whose "until" event happened, with the event log position after
     // that event. Those of one event move together (CR 610.3d).
-    due: Vec<(usize, ExileReturn)>,
+    pub(super) due: Vec<(usize, ExileReturn)>,
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
+}
+
+impl Hooks {
+    // REQ-CORE-006, REQ-NFR-006. Scheduled returns (CR 610.3) and the ends of
+    // shields change how the match goes on. Written only when there are any.
+    pub(super) fn encode_pending(&self, out: &mut Vec<u8>) {
+        let exiled = |ret: &ExileReturn, out: &mut Vec<u8>| {
+            ret.object.encode_canonical(out);
+            ret.owner.encode_canonical(out);
+            fineprint_base::encode::put_variant(out, ret.return_to.tag());
+            ret.source.encode_canonical(out);
+            ret.face_down.encode_canonical(out);
+        };
+        if !self.returns.is_empty() {
+            out.extend_from_slice(b"exile-returns");
+            (self.returns.len() as u64).encode_canonical(out);
+            for (ret, expiry) in &self.returns {
+                exiled(ret, out);
+                super::play::encode_expiry(expiry, out);
+            }
+        }
+        if !self.due.is_empty() {
+            out.extend_from_slice(b"exile-due");
+            (self.due.len() as u64).encode_canonical(out);
+            for (at, ret) in &self.due {
+                (*at as u64).encode_canonical(out);
+                exiled(ret, out);
+            }
+        }
+        if !self.shields.is_empty() {
+            out.extend_from_slice(b"shield-expiry");
+            (self.shields.len() as u64).encode_canonical(out);
+            for (effect, expiry) in &self.shields {
+                effect.encode_canonical(out);
+                super::play::encode_expiry(expiry, out);
+            }
+        }
+    }
 }
 
 pub(super) fn supported(i: &Instruction) -> bool {
@@ -140,6 +178,13 @@ impl World {
         let old = self.play.hooks.current.replace(local.clone());
         let result = self.dispatch(choices, &local, i);
         self.play.hooks.current = old;
+        // The outermost instruction writes last, with the whole unfinished state.
+        if matches!(result, Err(Interrupt::Pending(_)))
+            && let Some(cell) = &self.play.unfinished
+        {
+            *cell.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some((self.memories.clone(), self.lki.clone()));
+        }
         result
     }
     fn dispatch(
@@ -545,15 +590,7 @@ impl World {
             effects::hook_expires(h, &event)
                 || matches!(h,ExpiryHook::BeginningOfStep{player,..} if Some(*player)==absent)
         };
-        self.play.hooks.grants.retain(|(_, h)| !expired(h));
-        self.play.hooks.shields.retain(|(id, h)| {
-            if expired(h) {
-                self.replacements.remove(*id);
-                false
-            } else {
-                true
-            }
-        });
+        self.expire_grants_and_shields(expired);
         let (at, due) = (self.play.cursor, &mut self.play.hooks.due);
         self.play.hooks.returns.retain(|(ret, h)| {
             if expired(h) {
@@ -564,6 +601,17 @@ impl World {
             }
         });
         Ok(())
+    }
+    pub(super) fn expire_grants_and_shields(&mut self, expired: impl Fn(&ExpiryHook) -> bool) {
+        self.play.hooks.grants.retain(|(_, h)| !expired(h));
+        self.play.hooks.shields.retain(|(id, h)| {
+            if expired(h) {
+                self.replacements.remove(*id);
+                false
+            } else {
+                true
+            }
+        });
     }
     // CR 610.3, 610.3c-d. The due returns of each event are one batch through
     // the ordinary proposal path, so replacements, printed counters and Aura

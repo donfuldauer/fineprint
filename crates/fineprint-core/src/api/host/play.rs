@@ -33,12 +33,22 @@ pub(crate) struct Intervention {
     pub(crate) answers: Vec<ChoiceResponse>,
 }
 
+/// The memory table and last known information of an unfinished resolution.
+pub(super) type Unfinished = Arc<Mutex<Option<(MemoryTable, LkiStore)>>>;
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
     pub(super) child_checkpoint: Option<Tap>,
+    /// What the objects of a suspended resolution remember, recorded as the run unwinds: the
+    /// resolution itself runs on a clone it then drops. Each run has its own cell. Only
+    /// compared by sandbox edits: never encoded or hashed.
+    pub(super) unfinished: Option<Unfinished>,
     pub(crate) child_seed: Option<u64>,
     pub(crate) inline_subgames: bool,
     pub(crate) returned_children: std::collections::VecDeque<BTreeSet<CardId>>,
+    /// How much of the log and of `domain` precedes the last child that returned in this
+    /// chunk. Only used to report the events after it: never encoded or hashed.
+    pub(in crate::api) resumed: Option<crate::api::domain::Reported>,
     pub(crate) parent_cards: BTreeMap<CardId, CardId>,
     pub(in crate::api) variants: super::variants::Supplements,
     pub(super) agenda_reveals: BTreeMap<PlayerId, Vec<String>>,
@@ -250,7 +260,6 @@ impl Play {
         }
         // REQ-CORE-005. Grant order is observable when enumerating legal plays.
         if !self.hooks.grants.is_empty() {
-            use crate::effects::ExpiryHook;
             out.extend_from_slice(b"play-grants");
             (self.hooks.grants.len() as u64).encode_canonical(out);
             for (g, expiry) in &self.hooks.grants {
@@ -259,36 +268,7 @@ impl Play {
                 g.also_as.encode_canonical(out);
                 g.source.encode_canonical(out);
                 g.granted_by.encode_canonical(out);
-                match expiry {
-                    ExpiryHook::EndOfTurnCleanup => out.push(0),
-                    ExpiryHook::EndOfCombatPhase => out.push(1),
-                    ExpiryHook::BeginningOfStep { step, player } => {
-                        out.push(2);
-                        step.as_str().encode_canonical(out);
-                        player.encode_canonical(out);
-                    }
-                    ExpiryHook::BeginningOfNextTurnOf { player, after_turn } => {
-                        out.push(3);
-                        player.encode_canonical(out);
-                        after_turn.encode_canonical(out);
-                    }
-                    ExpiryHook::WhilePredicateHolds(pred) => {
-                        out.push(4);
-                        fineprint_dsl::canonical::to_canonical_vec(pred)
-                            .unwrap_or_else(|_| serde_json::to_vec(pred).unwrap_or_default())
-                            .encode_canonical(out);
-                    }
-                    ExpiryHook::SourceLeavesBattlefield(object) => {
-                        out.push(5);
-                        object.encode_canonical(out);
-                    }
-                    ExpiryHook::PlayerStopsControlling { player, object } => {
-                        out.push(6);
-                        player.encode_canonical(out);
-                        object.encode_canonical(out);
-                    }
-                    ExpiryHook::Never => out.push(7),
-                }
+                encode_expiry(expiry, out);
             }
         }
         // REQ-CORE-005. Permissions to cast exiled cards change the legal plays.
@@ -296,6 +276,42 @@ impl Play {
             out.extend_from_slice(b"exile-permissions");
             self.exiled.encode_canonical(out);
         }
+        self.hooks.encode_pending(out);
+    }
+}
+
+/// The CR-075 encoding of the moment an effect ends.
+pub(super) fn encode_expiry(expiry: &crate::effects::ExpiryHook, out: &mut Vec<u8>) {
+    use crate::effects::ExpiryHook;
+    match expiry {
+        ExpiryHook::EndOfTurnCleanup => out.push(0),
+        ExpiryHook::EndOfCombatPhase => out.push(1),
+        ExpiryHook::BeginningOfStep { step, player } => {
+            out.push(2);
+            step.as_str().encode_canonical(out);
+            player.encode_canonical(out);
+        }
+        ExpiryHook::BeginningOfNextTurnOf { player, after_turn } => {
+            out.push(3);
+            player.encode_canonical(out);
+            after_turn.encode_canonical(out);
+        }
+        ExpiryHook::WhilePredicateHolds(pred) => {
+            out.push(4);
+            fineprint_dsl::canonical::to_canonical_vec(pred)
+                .unwrap_or_else(|_| serde_json::to_vec(pred).unwrap_or_default())
+                .encode_canonical(out);
+        }
+        ExpiryHook::SourceLeavesBattlefield(object) => {
+            out.push(5);
+            object.encode_canonical(out);
+        }
+        ExpiryHook::PlayerStopsControlling { player, object } => {
+            out.push(6);
+            player.encode_canonical(out);
+            object.encode_canonical(out);
+        }
+        ExpiryHook::Never => out.push(7),
     }
 }
 

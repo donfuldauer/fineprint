@@ -1588,6 +1588,12 @@ object), 7 never. Inside combat records immediately after defender, encode singl
 After the grants, only for nonempty permissions to cast exiled cards,
 append literal bytes `exile-permissions` and the canonical map from
 object to player, turn (u64) and kind (string).
+Then, each only when nonempty and in this order, append literal bytes, a
+canonical u64 count and the records in insertion order: `exile-returns`
+(scheduled returns: object, owner, zone kind tag, source, face_down and
+expiry), `exile-due` (returns whose event happened: event log position as
+u64, then the same record without expiry) and `shield-expiry` (effect id
+and expiry). Expiry uses the tags above.
 In a permanent record, only while a component departure has cards bound
 for the command zone, write after `melded` the escaped length u32::MAX,
 u64::MAX - 1 (never emitted for a real length) and the canonical set of

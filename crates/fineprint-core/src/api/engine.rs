@@ -18,6 +18,7 @@ use fineprint_base::ids::{IdGenerator, PlayerId};
 use fineprint_base::prng::ALGORITHM_ID;
 use fineprint_dsl::card::{CardDefinitionDSL, DSL_VERSION, SupportStatus, check_dsl_version};
 
+use super::domain::Reported;
 use super::host::{Procedure, Tap, World, procedure, read_tap, take_tap, write_tap};
 use super::types::{
     ApiError, CardDatabaseArtifact, CoverageReport, EngineInfo, GameOverReason, MatchConfig,
@@ -63,7 +64,8 @@ pub const SUPPORTED_SEATS: usize = 2;
 /// Maximum seats per session to bound untrusted setup and solver inputs.
 pub const MAX_SEATS: usize = 32;
 
-/// The most cards one main deck may put into a library (a guard against untrusted counts).
+/// The most cards one main deck may put into a library, and the largest starting hand size
+/// (a guard against untrusted counts).
 pub const MAX_LIBRARY_CARDS: u64 = 1_000;
 
 /// The most procedure runs one call makes before it reports an internal error (a guard against
@@ -373,6 +375,18 @@ struct Session {
     live: World,
 }
 
+/// What a run up to a decision or the end of the game produced.
+#[derive(Default)]
+struct Settled {
+    /// The events of the games left on the way, in execution order (CR 730.1a).
+    before: Vec<ExecutedEvent>,
+    /// The batches of the live world that earlier calls reported.
+    logged: usize,
+    /// The new markers of the live world. Those of other games are dropped: their object ids
+    /// mean something else in the live world, which projects the notifications.
+    markers: Vec<super::domain::Marker>,
+}
+
 /// What an accepted call may change before it can still fail (REQ-API-002).
 struct Saved {
     parents: Vec<Chunk>,
@@ -644,10 +658,15 @@ impl Session {
             tap,
             live: world,
         };
-        let markers = session.settle()?;
+        let start = Reported {
+            batches: 0,
+            ..Reported::of(&session.live)
+        };
+        let settled = session.settle(start)?;
         session.record_tick();
         if session.root.is_none() {
-            session.delta = super::domain::collect(&session.live, 0, markers, Vec::new());
+            session.delta =
+                super::domain::collect(&session.live, settled.logged, settled.markers, Vec::new());
         }
         Ok(session)
     }
@@ -685,23 +704,29 @@ impl Session {
         })
     }
 
-    /// Runs chunks until one suspends on a decision or the game ends.
+    /// Runs chunks until one suspends on a decision or the game ends. `seen` is what earlier
+    /// calls reported of the world the current chunk runs.
     /// An error can leave the session between chunks: callers run it in [`Self::atomically`].
-    fn settle(&mut self) -> Result<Vec<super::domain::Marker>, ApiError> {
+    fn settle(&mut self, mut seen: Reported) -> Result<Settled, ApiError> {
         // Re-executing the current chunk reproduces the markers already seen at
         // the previous choice. Only emit their suffix, then reset at each boundary.
-        let mut markers = Vec::new();
-        let mut skip = self.live.play.domain.len();
+        let mut out = Settled {
+            logged: seen.batches,
+            ..Settled::default()
+        };
         for _ in 0..MAX_RUNS {
             let Some(chunk) = &self.chunk else {
-                return Ok(markers);
+                return Ok(out);
             };
             match chunk.status() {
                 Status::Pending(_) => {
                     self.live = read_tap(&self.tap).ok_or_else(|| {
                         ApiError::Internal("the suspended state was not recorded".to_owned())
                     })?;
+                    seen.skip_resumed(&self.live);
+                    out.logged = seen.batches;
                     if let Some(seed) = self.live.play.child_seed {
+                        out.before.extend(seen.events(&self.live));
                         // CR 730.1a, 730.2, 730.6. No recursive Rust calls are
                         // needed to suspend an arbitrary number of games.
                         let child = child_world(&self.live, seed)?;
@@ -709,31 +734,38 @@ impl Session {
                             .map_err(internal)?;
                         self.parents
                             .push(self.chunk.replace(next).ok_or(ApiError::NoPendingChoice)?);
-                        markers.clear();
-                        skip = 0;
+                        out.markers.clear();
+                        seen = Reported::default();
+                        out.logged = 0;
                         continue;
                     }
                     self.control = self.live.play.control.clone();
-                    markers.extend(self.live.play.domain.iter().skip(skip).cloned());
-                    return Ok(markers);
+                    out.markers
+                        .extend(self.live.play.domain.iter().skip(seen.markers).cloned());
+                    return Ok(out);
                 }
                 Status::Done { state, .. } => {
                     let mut state = state.clone();
-                    markers.extend(
+                    seen.skip_resumed(&state);
+                    out.logged = seen.batches;
+                    state.play.resumed = None;
+                    out.markers.extend(
                         std::mem::take(&mut state.play.domain)
                             .into_iter()
-                            .skip(skip),
+                            .skip(seen.markers),
                     );
-                    skip = 0;
+                    seen.markers = 0;
                     if state.game_over.is_some() && !self.parents.is_empty() {
-                        self.resume_parent(state.subgame_exclusions())?;
-                        markers.clear();
+                        out.before.extend(seen.events(&state));
+                        seen = self.resume_parent(state.subgame_exclusions())?;
+                        out.markers.clear();
+                        out.logged = seen.batches;
                         continue;
                     }
                     if state.game_over.is_some() || state.play.loop_paused {
                         self.live = state;
                         self.chunk = None;
-                        return Ok(markers);
+                        return Ok(out);
                     }
                     let next = ChoiceSession::start(state, procedure(Arc::clone(&self.tap)))
                         .map_err(internal)?;
@@ -748,19 +780,32 @@ impl Session {
 
     // CR 730.5. Re-run the interrupted parent chunk from its checkpoint,
     // marking only this invocation complete. Earlier children in the same
-    // turn are already accounted for in the parent's base.
+    // turn are already accounted for in the parent's base. Returns what the
+    // call that began the child reported of the parent.
     fn resume_parent(
         &mut self,
         excluded: std::collections::BTreeSet<fineprint_base::ids::CardId>,
-    ) -> Result<(), ApiError> {
+    ) -> Result<Reported, ApiError> {
         let chunk = self.parents.pop().ok_or(ApiError::NoPendingChoice)?;
         let mut base = chunk.base().clone();
         base.play.returned_children.push_back(excluded);
-        self.chunk = Some(
-            ChoiceSession::replay(base, procedure(Arc::clone(&self.tap)), chunk.answers())
-                .map_err(internal)?,
-        );
-        Ok(())
+        let next = ChoiceSession::replay(base, procedure(Arc::clone(&self.tap)), chunk.answers())
+            .map_err(internal)?;
+        // A later choice of the same resolution shows the state before all of it: the
+        // child is not used up there, and nothing of that state is new.
+        let seen = |w: &World| match w.play.resumed {
+            Some(r) if w.play.returned_children.is_empty() => r,
+            _ => Reported::of(w),
+        };
+        let seen = match next.status() {
+            Status::Done { state, .. } => seen(state),
+            Status::Pending(_) => read_tap(&self.tap)
+                .as_ref()
+                .map(seen)
+                .ok_or(ApiError::NoPendingChoice)?,
+        };
+        self.chunk = Some(next);
+        Ok(seen)
     }
 
     /// The state version (REQ-NET-001): the accepted answers, plus 1 once a concession or a
@@ -862,7 +907,7 @@ impl Session {
             .pending()
             .map(|r| (r.request_id, r.chooser))
             .ok_or(ApiError::NoPendingChoice)?;
-        let logged = self.live.events.log().len();
+        let seen = Reported::of(&self.live);
         // Every suspended run writes the tap again, so its content can move.
         let saved = take_tap(&self.tap);
         if let Err(e) = chunk.submit(local, response) {
@@ -876,24 +921,26 @@ impl Session {
             });
         }
         self.excluded = None;
-        let markers = self.settle()?;
+        let settled = self.settle(seen)?;
+        let choice = vec![crate::view::OmniscientEvent::ChoiceMade { player }];
+        Ok(self.report(settled, choice))
+    }
+
+    /// Records the notifications of `settled` after `first` and returns its events.
+    fn report(
+        &mut self,
+        settled: Settled,
+        first: Vec<crate::view::OmniscientEvent>,
+    ) -> Vec<ExecutedEvent> {
         self.record_tick();
-        self.delta = super::domain::collect(
-            &self.live,
-            logged,
-            markers,
-            vec![crate::view::OmniscientEvent::ChoiceMade { player }],
-        );
-        let from = u64::try_from(logged).unwrap_or(u64::MAX);
-        let events = self
-            .live
-            .events
-            .log()
-            .batches_since(from)
-            .iter()
-            .flat_map(|b| b.events.iter().cloned())
-            .collect();
-        Ok(events)
+        self.delta = super::domain::collect(&self.live, settled.logged, settled.markers, first);
+        let seen = Reported {
+            batches: settled.logged,
+            markers: 0,
+        };
+        let mut events = settled.before;
+        events.extend(seen.events(&self.live));
+        events
     }
 
     /// CR 800.4a. Replay the current chunk with a departure at the current
@@ -929,13 +976,15 @@ impl Session {
                 <= 2
         {
             if !self.parents.is_empty() {
-                self.resume_parent(self.live.subgame_exclusions())?;
+                // CR 730.1b. A proposal in the child means nothing to the parent.
+                self.shortcut = None;
+                self.excluded = None;
+                let seen = self.resume_parent(self.live.subgame_exclusions())?;
                 self.departures
                     .push((self.answers.len(), self.edits.len(), wire));
-                self.settle()?;
-                self.delta.clear();
-                self.record_tick();
-                return Ok(self.result(Vec::new()));
+                let settled = self.settle(seen)?;
+                let events = self.report(settled, Vec::new());
+                return Ok(self.result(events));
             }
             return Ok(self.end(terminal));
         }
@@ -943,18 +992,23 @@ impl Session {
         next.lose_seat(player)
             .map_err(|e| ApiError::Internal(format!("departure: {e:?}")))?;
         let logged = self.live.events.log().len();
-        let markers = if self.chunk.is_some() {
+        let settled = if self.chunk.is_some() {
             self.rerun_departure(player, next)?
         } else {
             // A paused match has no run to resume: only the seat leaves (CR 104.3a).
             self.live = next;
-            std::mem::take(&mut self.live.play.domain)
+            Settled {
+                logged,
+                markers: std::mem::take(&mut self.live.play.domain),
+                ..Settled::default()
+            }
         };
         self.shortcut = None;
         self.excluded = None;
         self.departures
             .push((self.answers.len(), self.edits.len(), wire));
-        self.delta = super::domain::collect(&self.live, logged, markers, Vec::new());
+        self.delta =
+            super::domain::collect(&self.live, settled.logged, settled.markers, Vec::new());
         for event in &mut self.delta {
             if let crate::view::OmniscientEvent::PlayerLeftGame {
                 player: seat,
@@ -970,11 +1024,7 @@ impl Session {
     }
 
     /// Re-runs the current chunk with `next`, the world without `player`, at its decision.
-    fn rerun_departure(
-        &mut self,
-        player: PlayerId,
-        next: World,
-    ) -> Result<Vec<super::domain::Marker>, ApiError> {
+    fn rerun_departure(&mut self, player: PlayerId, next: World) -> Result<Settled, ApiError> {
         let chunk = self.chunk.as_ref().ok_or(ApiError::NoPendingChoice)?;
         let mut base = chunk.base().clone();
         let index = u64::try_from(chunk.answers().len()).map_err(internal)?;
@@ -997,7 +1047,7 @@ impl Session {
             .map_err(internal)?;
         self.chunk = Some(chunk);
         self.tap = tap;
-        self.settle()
+        self.settle(Reported::of(&self.live))
     }
 
     /// Ends the game outside the choice protocol.
@@ -1209,6 +1259,10 @@ fn check_config(
     ban_lists: &[BanList],
 ) -> Result<(), ApiError> {
     format.check().map_err(|_| ApiError::InvalidFormat)?;
+    // R12. Each card of a starting hand is one executed draw, whatever the deck holds.
+    if u64::from(format.starting_hand_size) > MAX_LIBRARY_CARDS {
+        return Err(ApiError::InvalidFormat);
+    }
     let seats = u32::try_from(decks.len()).unwrap_or(u32::MAX);
     if (crate::format::paired::enabled(format) && seats != 4)
         || !(SUPPORTED_SEATS..=MAX_SEATS).contains(&decks.len())

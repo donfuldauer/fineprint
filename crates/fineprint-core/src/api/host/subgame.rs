@@ -84,6 +84,7 @@ impl World {
             })?;
             return Err(unsupported("subgame requires a match session"));
         };
+        self.play.resumed = Some(crate::api::domain::Reported::of(self));
         self.return_library(&excluded)
     }
 

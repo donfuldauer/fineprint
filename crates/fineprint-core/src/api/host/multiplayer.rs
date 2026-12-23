@@ -38,7 +38,10 @@ impl World {
             }
         }
         self.play.involved.clear();
-        if let Err(e) = self.departures() {
+        if let Err(e) = self
+            .departures()
+            .and_then(|()| self.return_exiled_unprompted())
+        {
             self.play.error = Some(e);
         }
         self.check_game_over();
@@ -144,7 +147,8 @@ impl World {
 
 impl World {
     /// CR 800.4a-d. Lost designations for simultaneous departures have already
-    /// been installed. Remove owned objects without zone-change triggers.
+    /// been installed. Remove owned objects without zone-change triggers, but end what
+    /// lasts until one of them leaves the battlefield; the caller returns the exiled cards.
     pub(super) fn departures(&mut self) -> Result<(), Interrupt> {
         let seats = self.game.turn_order().to_vec();
         // CR 800.4i. Snapshot simultaneous departures on the same board.
@@ -154,6 +158,7 @@ impl World {
                 self.remember_departing_player(p);
             }
         }
+        let mut left = Vec::new();
         for &p in &seats {
             if !self.has_lost(p) || !self.play.departed.insert(p) {
                 continue;
@@ -186,7 +191,8 @@ impl World {
             self.record_agendas(p);
             for id in owned {
                 self.pop_entry(id);
-                if self.permanents.get(id).is_some() {
+                if let Some(permanent) = self.permanents.get(id) {
+                    left.push((id, permanent.status().phased_out));
                     self.permanents
                         .leave(id)
                         .map_err(|e| failure(format!("departure: {e:?}")))?;
@@ -221,6 +227,17 @@ impl World {
                         crate::events::ZoneChangeCause::Exile,
                     )?;
                 }
+            }
+        }
+        // CR 603.6c, 610.3d. The simultaneous departures are one event.
+        for (id, phased_out) in left {
+            let event = crate::effects::TurnEvent::LeftBattlefield(id);
+            if phased_out {
+                // CR 702.26f, 702.26k. It does not leave the battlefield, but
+                // nothing can last for as long as it stays there.
+                self.expire_grants_and_shields(|h| crate::effects::hook_expires(h, &event));
+            } else {
+                self.fire_hooks(event)?;
             }
         }
         Ok(())
@@ -334,6 +351,80 @@ mod tests {
             w.play.drawn.into_iter().collect::<Vec<_>>(),
             vec![P1, P2, PlayerId::new(5)]
         );
+    }
+
+    /// Schedules the return of the first card of P2's library, now in exile, for the moment
+    /// `jail` leaves the battlefield.
+    fn exile_until(w: &mut World, jail: ObjectId) -> CardId {
+        let card = w.library(P2)[0];
+        let physical = w.zones.object(card).unwrap().card;
+        let object = w
+            .move_card(
+                card,
+                ZoneKind::Exile,
+                None,
+                crate::events::ZoneChangeCause::Exile,
+            )
+            .unwrap();
+        w.play.hooks.returns.push((
+            crate::effects::ExileReturn {
+                object,
+                owner: P2,
+                return_to: ZoneKind::Battlefield,
+                source: Some(jail),
+                face_down: false,
+            },
+            crate::effects::ExpiryHook::SourceLeavesBattlefield(jail),
+        ));
+        physical
+    }
+
+    /// REQ-FMT-003, REQ-DSL-010. CR 603.6c, 610.3, 611.2b, 702.26k. What lasts while a
+    /// permanent is on the battlefield ends with its owner's departure. A phased-out one does
+    /// not leave the battlefield, so it returns no card.
+    #[test]
+    fn req_fmt_003_departure_ends_source_durations() {
+        use crate::effects::{ExpiryHook, PlayPermission};
+        for phased_out in [false, true] {
+            let (mut w, jail) = world(5, 0);
+            w.game.add_player(20).expect("third");
+            let card = exile_until(&mut w, jail);
+            let hook = ExpiryHook::SourceLeavesBattlefield(jail);
+            let grant = |object| PlayPermission {
+                object,
+                who: P2,
+                source: Some(jail),
+                granted_by: P1,
+                also_as: None,
+            };
+            let kept = w.library(P2)[0];
+            w.play.hooks.grants = vec![
+                (grant(kept), hook.clone()),
+                (grant(kept), ExpiryHook::Never),
+            ];
+            w.play.hooks.shields = vec![(fineprint_base::ids::EffectId::new(900), hook)];
+            w.permanents.set_phased_out(jail, phased_out).unwrap();
+            w.lose_seat(P1).expect("exit");
+            assert_eq!(w.play.hooks.grants, [(grant(kept), ExpiryHook::Never)]);
+            assert!(w.play.hooks.shields.is_empty());
+            let now = w.zones.object_of_card(card).unwrap();
+            let zone = w.zones.object(now).unwrap().zone;
+            assert_eq!(zone == ZoneId::Battlefield, !phased_out, "{zone:?}");
+        }
+    }
+
+    /// REQ-FMT-003. CR 610.3, 801.16. Leaving through a drawn loop also ends the exile.
+    #[test]
+    fn req_fmt_003_loop_departure_returns_exiled_card() {
+        let (mut w, jail) = world(5, 0);
+        w.game.add_player(20).expect("third");
+        let card = exile_until(&mut w, jail);
+        Arc::make_mut(&mut w.format).players.range_of_influence = Some(0);
+        w.play.involved.insert(P1, 4);
+        assert!(w.exit_loop_group(2));
+        assert!(w.play.drawn.contains(&P1) && !w.play.drawn.contains(&P2));
+        let now = w.zones.object_of_card(card).unwrap();
+        assert_eq!(w.zones.object(now).unwrap().zone, ZoneId::Battlefield);
     }
 
     /// REQ-FMT-003. A later query reads sizes after all objects have gone.
