@@ -907,6 +907,33 @@ impl World {
         })
     }
 
+    /// CR 118.9. The cast modes of the alternative costs of `object`. One bound to certain
+    /// zones counts only if `from` is one of them.
+    fn alternative_modes(
+        &self,
+        registry: &crate::keywords::KeywordRegistry,
+        object: ObjectId,
+        from: Option<&str>,
+    ) -> Vec<&'static str> {
+        self.cost_rules(object, 0)
+            .into_iter()
+            .filter(|rule| {
+                rule.kind == RuleKind::AltCostGrant
+                    && rule.params.get("from").is_none_or(|v| {
+                        v.as_array()
+                            .is_some_and(|zs| zs.iter().any(|z| from.is_some_and(|f| z == f)))
+                    })
+            })
+            .filter_map(|rule| {
+                let id = rule.params.get("keyword")?.as_str()?;
+                (id == "MORPH"
+                    || crate::keywords::cost_kind(id)
+                        == Some(crate::keywords::CostKind::Alternative))
+                .then(|| registry.get(id).map(|m| m.id))?
+            })
+            .collect()
+    }
+
     // CR 305.1, 601.3. Materialize candidates in public zones only when
     // there is a matching grant. A face-down exile card stays private.
     fn granted_cards(&self, p: PlayerId, kind: RuleKind, action: &str) -> Vec<(ObjectId, Zone)> {
@@ -914,6 +941,7 @@ impl World {
         if !rules.applying(kind, p).any(|e| e.action() == Some(action)) {
             return vec![];
         }
+        let registry = crate::keywords::KeywordRegistry::with_all();
         [ZoneId::Graveyard(p), ZoneId::Exile]
             .into_iter()
             .flat_map(|zone| self.zones.contents(zone))
@@ -924,9 +952,16 @@ impl World {
                 }
                 let zone = super::environment::zone(record.zone.kind());
                 crate::actions::scoped_permission(rules, p, kind, action, zone, id, |e| {
-                    // The generator rechecks the chosen face.
-                    let mode = (action == crate::actions::ACTION_CAST).then_some("NORMAL");
-                    (0..=1).any(|face| self.permission_covers(e, p, id, face, mode))
+                    // The generator rechecks the chosen face and mode.
+                    if action != crate::actions::ACTION_CAST {
+                        return (0..=1).any(|face| self.permission_covers(e, p, id, face, None));
+                    }
+                    (0..=1).any(|face| self.permission_covers(e, p, id, face, Some("NORMAL")))
+                        // CR 702.37c. It may describe only the spell of an alternative cost.
+                        || self
+                            .alternative_modes(&registry, id, None)
+                            .into_iter()
+                            .any(|mode| self.permission_covers(e, p, id, 0, Some(mode)))
                 })
                 .map(|_| (id, zone))
             })
@@ -1391,20 +1426,8 @@ impl ActionHost for World {
             } else {
                 "COMMAND"
             };
-            for rule in self.cost_rules(object, 0) {
-                if rule.kind == fineprint_dsl::ability::RuleKind::AltCostGrant
-                    && rule
-                        .params
-                        .get("from")
-                        .is_none_or(|v| v.as_array().is_some_and(|zs| zs.iter().any(|z| z == from)))
-                    && let Some(keyword_id) = rule.params.get("keyword").and_then(|v| v.as_str())
-                    && (keyword_id == "MORPH"
-                        || crate::keywords::cost_kind(keyword_id)
-                            == Some(crate::keywords::CostKind::Alternative))
-                    && let Some(mode) = registry.get(keyword_id).map(|m| m.id)
-                {
-                    origins.push((object, zone, mode, permission.clone()));
-                }
+            for mode in self.alternative_modes(&registry, object, Some(from)) {
+                origins.push((object, zone, mode, permission.clone()));
             }
         }
         for object in self.zones.contents(ZoneId::Graveyard(p)) {
@@ -1451,6 +1474,8 @@ impl ActionHost for World {
                 origins.push((object, Zone::Exile, "NORMAL", Some("PREPARED".into())));
             }
         }
+        // CR 601.3. Permissions to cast the card, whatever its cost.
+        let mut general = vec![];
         for (&object, (player, turn, kind)) in &self.play.exiled {
             if kind == "ADVENTURE" {
                 if *player == p
@@ -1459,7 +1484,7 @@ impl ActionHost for World {
                         .object(object)
                         .is_some_and(|o| o.zone == ZoneId::Exile)
                 {
-                    origins.push((object, Zone::Exile, "NORMAL", Some(kind.clone())));
+                    general.push((object, Zone::Exile, "NORMAL", Some(kind.clone())));
                 }
                 continue;
             }
@@ -1477,7 +1502,7 @@ impl ActionHost for World {
             if grant.who == p
                 && let Some(o) = self.zones.object(grant.object)
             {
-                origins.push((
+                general.push((
                     grant.object,
                     super::environment::zone(o.zone.kind()),
                     "NORMAL",
@@ -1485,11 +1510,19 @@ impl ActionHost for World {
                 ));
             }
         }
-        origins.extend(
+        general.extend(
             self.granted_cards(p, RuleKind::CastPermission, crate::actions::ACTION_CAST)
                 .into_iter()
                 .map(|(object, zone)| (object, zone, "NORMAL", None)),
         );
+        // CR 118.9, 702.37c. A permission to cast the card allows its alternative
+        // costs too, except one bound to a zone, which has its own permission.
+        for (object, zone, normal, permission) in general {
+            origins.push((object, zone, normal, permission.clone()));
+            for mode in self.alternative_modes(&registry, object, None) {
+                origins.push((object, zone, mode, permission.clone()));
+            }
+        }
         // Alternate costs are chosen by index during announcement. Repeated
         // instances share one cast action for each mode.
         let mut seen = std::collections::BTreeSet::new();
