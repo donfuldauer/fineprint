@@ -1,0 +1,99 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Keywords that stand for activated abilities: which ones the host offers, and the rules of
+//! those abilities that their DSL expansion does not state (REQ-DSL-014, REQ-ACT-001).
+use super::*;
+use crate::events::Step;
+use fineprint_dsl::ability::{AbilityAST, ActivatedAbilityAST, KeywordInstanceAST};
+
+/// The keywords whose expansion has activated abilities, ascending. SOLVED has one only when
+/// the ability it wraps is activated (CR 702.169a).
+const ACTIVATED: [&str; 18] = [
+    "AURA_SWAP",
+    "CREW",
+    "CYCLING",
+    "EQUIP",
+    "EXHAUST",
+    "FORECAST",
+    "FORTIFY",
+    "LEVEL_UP",
+    "NINJUTSU",
+    "OUTLAST",
+    "POWER_UP",
+    "REINFORCE",
+    "SADDLE",
+    "SCAVENGE",
+    "SOLVED",
+    "STATION",
+    "TRANSFIGURE",
+    "TRANSMUTE",
+];
+
+/// Whether the keyword `id` can stand for an activated ability.
+pub(crate) fn names_activated_keyword(id: &str) -> bool {
+    ACTIVATED.iter().any(|k| k.eq_ignore_ascii_case(id))
+}
+
+/// The activated abilities `printed` states, itself or through a keyword.
+pub(super) fn activations(printed: &[AbilityAST]) -> Vec<ActivatedAbilityAST> {
+    let mut abilities = Vec::new();
+    for ability in printed {
+        match ability {
+            AbilityAST::Activated(a) => abilities.push(a.clone()),
+            AbilityAST::Keyword(k) => abilities.extend(of_keyword(k)),
+            _ => {}
+        }
+    }
+    abilities
+}
+
+fn of_keyword(k: &KeywordInstanceAST) -> Vec<ActivatedAbilityAST> {
+    if !ACTIVATED.contains(&k.keyword.as_str()) {
+        return vec![];
+    }
+    super::combat::ALL_KEYWORDS
+        .expand(k)
+        // CR 702.169a. The ability that SOLVED wraps can be a keyword itself. The expansion
+        // depth is bounded by the parameters, which nest strictly.
+        .map(|e| activations(&e.abilities))
+        .unwrap_or_default()
+}
+
+/// Why the host cannot play a card with `keyword`, itself or inside another keyword. Such a card
+/// is reported as unsupported instead of being offered without the ability.
+pub(crate) fn unsupported_keyword(keyword: &KeywordInstanceAST) -> Option<String> {
+    let why = match keyword.keyword.as_str() {
+        // CR 701.12a, 702.65a. The two Auras change places at once or not at all.
+        "AURA_SWAP" => "an exchange of an attached Aura with a card in hand",
+        // The macro cannot carry the effect of the ability.
+        "POWER_UP" => "the effect of a power-up ability",
+        _ => {
+            return super::combat::ALL_KEYWORDS
+                .expand(keyword)
+                .ok()?
+                .abilities
+                .iter()
+                .find_map(|a| match a {
+                    AbilityAST::Keyword(k) => unsupported_keyword(k),
+                    _ => None,
+                });
+        }
+    };
+    Some(format!("{} is unsupported: {why}", keyword.keyword))
+}
+
+impl World {
+    /// CR 702.57b. A forecast ability can be activated only during an upkeep step; its timing
+    /// already limits it to the turn of the card's owner. `true` for every other ability.
+    pub(super) fn keyword_step_allows(&self, id: ObjectId, ability_id: &str) -> bool {
+        self.events.step() == Some(Step::Upkeep)
+            || !self.face(id).is_some_and(|f| {
+                f.abilities.iter().any(|a| {
+                    matches!(a, AbilityAST::Keyword(k) if k.keyword == "FORECAST"
+                        && ability_id.strip_suffix(".k0") == Some(k.base.ability_id.as_str()))
+                })
+            })
+    }
+}

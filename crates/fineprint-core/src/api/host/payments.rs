@@ -1046,7 +1046,8 @@ impl World {
                 self.zones
                     .object(id)
                     .is_some_and(|o| zs.contains(&super::environment::zone(o.zone.kind())))
-            });
+            })
+            && self.keyword_step_allows(id, &a.base.ability_id);
         ActivationFacts {
             controller: self.live_controller(id).unwrap_or(p),
             timing: a.timing,

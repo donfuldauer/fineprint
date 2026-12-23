@@ -50,7 +50,7 @@ mod domain;
 mod engine;
 mod host;
 pub(crate) use host::smoke::SpellTrial;
-pub(crate) use host::{modal_query, room_base};
+pub(crate) use host::{modal_query, room_base, unsupported_keyword};
 mod types;
 mod wire;
 pub(crate) use wire::ResponseWire;

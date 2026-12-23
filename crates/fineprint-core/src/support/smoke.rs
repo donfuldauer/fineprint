@@ -202,6 +202,9 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
                     .get_or_insert_with(KeywordRegistry::with_all)
                     .expand(&normalized)
                     .map_err(|e| e.to_string())?;
+                if let Some(why) = crate::api::unsupported_keyword(&normalized) {
+                    return Err(why);
+                }
             }
         }
         for zone in a.base().functions_in.iter().flatten() {

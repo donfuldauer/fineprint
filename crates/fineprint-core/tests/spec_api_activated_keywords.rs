@@ -1,0 +1,373 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Keywords that stand for activated abilities, played in a live match (REQ-DSL-014,
+//! REQ-ACT-001).
+
+#[path = "spec_api_hand_support.rs"]
+mod hand;
+
+use fineprint_core::api::{IRulesEngine, RulesEngine};
+use fineprint_core::choice::{ChoicePayload, ChoiceResponse as R};
+use fineprint_dsl::card::{CardDefinitionDSL, LayoutBehavior, SupportStatus};
+use hand::*;
+use serde_json::{Value, json};
+
+const SUBJECT: &str = "test.subject";
+
+fn keyword(id: &str, params: Value) -> Value {
+    json!({"kind": "KEYWORD", "abilityId": "k", "keyword": id, "params": params})
+}
+fn free() -> Value {
+    json!({"cost": "PAY_MANA", "mana": "{0}"})
+}
+fn cost_only(id: &str) -> Value {
+    json!([keyword(id, json!({"cost": free()}))])
+}
+fn gain(n: u32) -> Value {
+    json!([{"op": "GAIN_LIFE", "player": {"ref": "CONTROLLER"}, "amount": {"LITERAL": n}}])
+}
+fn bear() -> CardDefinitionDSL {
+    card("t.bear", "Creature", &["Bear"], "{0}", json!([]))
+}
+/// Moves every card of `kind` in the hands to `to`.
+fn mover(id: &str, kind: &str, to: &str) -> CardDefinitionDSL {
+    let all = json!({"zones": ["HAND"], "pred": "HAS_CARD_TYPE", "value": {"name": kind}});
+    sorcery(
+        id,
+        Value::Null,
+        json!([{"op": "MOVE", "objects": all, "toZone": to}]),
+        &[],
+    )
+}
+/// A 2/2 creature with the abilities.
+fn creature(cost: &str, abilities: Value) -> CardDefinitionDSL {
+    card(SUBJECT, "Creature", &["Elf"], cost, abilities)
+}
+
+/// Turn 1, main phase of player 1: a bear and a land are on the battlefield and the subject is
+/// in `zone`. Every seat has the same deck; `library` cards of it stay in the library.
+fn table(subject: CardDefinitionDSL, zone: &str) -> Table {
+    seats(subject, zone, &[], 2)
+}
+/// [`table`] with cards in the libraries, so that later turns can be played.
+fn long_table(subject: CardDefinitionDSL, zone: &str) -> Table {
+    let deck = mover("t.deck", "Artifact", "LIBRARY");
+    let mut t = seats(subject, zone, &[(deck, 1), (rock(), 4)], 2);
+    t.act("t.deck", None);
+    t
+}
+fn seats(
+    subject: CardDefinitionDSL,
+    zone: &str,
+    extra: &[(CardDefinitionDSL, u32)],
+    seats: usize,
+) -> Table {
+    let kind = subject.faces[0].card_types[0].clone();
+    let mut cards = vec![
+        (subject, 1),
+        (bear(), 1),
+        (card("t.land", "Land", &["Plains"], "", json!([])), 1),
+        (mover("t.lands", "Land", "BATTLEFIELD"), 1),
+        (mover("t.bury", &kind, "GRAVEYARD"), 1),
+    ];
+    cards.extend_from_slice(extra);
+    // The first player of a multiplayer game draws.
+    let mut t = Table::new(&cards, seats, u32::from(seats > 2));
+    t.act("t.lands", None);
+    t.act("t.bear", None);
+    match zone {
+        "graveyards" => t.act("t.bury", None),
+        "battlefield" => t.act(SUBJECT, None),
+        _ => {}
+    }
+    assert_eq!(t.count(zone, SUBJECT), 1, "{zone}: {}", t.view()["zones"]);
+    t
+}
+/// The abilities of the subject that can be activated now.
+fn offers(t: &Table) -> Vec<String> {
+    let ChoicePayload::PriorityAction { actions, .. } = t.request().payload else {
+        panic!("no priority: {:?}", t.request())
+    };
+    actions
+        .iter()
+        .filter_map(|a| match a {
+            R::Activate { ability_id, .. } if ability_id.starts_with("k.") => {
+                Some(ability_id.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+/// The subject's only ability, activated and resolved.
+fn use_it(t: &mut Table) {
+    assert_eq!(offers(t), ["k.k0"]);
+    t.begin(SUBJECT, Some("k.k0"));
+    while t.view()["zones"]["stack"] != json!([]) || t.request().chooser != P1 {
+        // A search finds the first card it can.
+        if let ChoicePayload::SelectObjectsFromZone { candidates } = t.request().payload
+            && let Some(&first) = candidates.first()
+        {
+            t.answer(R::SubmitObjectSelection {
+                objects: vec![first],
+            });
+        } else {
+            t.step();
+        }
+    }
+}
+fn stats(o: &Value) -> (i64, i64) {
+    let c = &o["evaluatedCharacteristics"];
+    let n = |k: &str| c[k].as_i64().unwrap_or_else(|| panic!("{k}: {o}"));
+    (n("power"), n("toughness"))
+}
+/// Puts every card of player 1's hand with card type `kind` into the library.
+fn shelve(kind: &str) -> CardDefinitionDSL {
+    mover("t.shelve", kind, "LIBRARY")
+}
+
+/// REQ-ACT-001, CR 702.29a. Cycling discards the card and draws a card.
+#[test]
+fn req_act_001_cycling() {
+    let mut t = seats(
+        creature("{4}", cost_only("CYCLING")),
+        "hands",
+        &[(mover("t.deck", "Artifact", "LIBRARY"), 1), (rock(), 1)],
+        2,
+    );
+    t.act("t.deck", None);
+    assert_eq!(t.count("hands", "t.rock"), 0);
+    use_it(&mut t);
+    assert_eq!(t.count("graveyards", SUBJECT), 1);
+    assert_eq!(t.count("hands", "t.rock"), 1);
+}
+fn rock() -> CardDefinitionDSL {
+    card("t.rock", "Artifact", &["Clue"], "{4}", json!([]))
+}
+
+/// REQ-ACT-001, CR 702.29e. Typecycling searches for a card with the quality instead.
+#[test]
+fn req_act_001_cycling_with_quality() {
+    let quality = json!({"pred": "HAS_SUBTYPE", "value": {"name": "Clue"}});
+    let mut t = seats(
+        creature(
+            "{1}",
+            json!([keyword(
+                "CYCLING",
+                json!({"cost": free(), "quality": quality})
+            )]),
+        ),
+        "hands",
+        &[
+            (mover("t.deck", "Artifact", "LIBRARY"), 1),
+            (rock(), 1),
+            (relic(), 1),
+        ],
+        2,
+    );
+    t.act("t.deck", None);
+    use_it(&mut t);
+    assert_eq!(t.count("graveyards", SUBJECT), 1);
+    assert_eq!(
+        (t.count("hands", "t.rock"), t.count("hands", "t.relic")),
+        (1, 0)
+    );
+}
+fn relic() -> CardDefinitionDSL {
+    card("t.relic", "Artifact", &[], "{1}", json!([]))
+}
+
+/// REQ-ACT-001, CR 702.53a. Transmute finds a card with the mana value of the discarded card.
+#[test]
+fn req_act_001_transmute() {
+    let mut t = seats(
+        creature("{4}", cost_only("TRANSMUTE")),
+        "hands",
+        &[
+            (mover("t.deck", "Artifact", "LIBRARY"), 1),
+            (rock(), 1),
+            (relic(), 1),
+        ],
+        2,
+    );
+    t.act("t.deck", None);
+    use_it(&mut t);
+    assert_eq!(t.count("graveyards", SUBJECT), 1);
+    assert_eq!(
+        (t.count("hands", "t.rock"), t.count("hands", "t.relic")),
+        (1, 0)
+    );
+}
+
+/// REQ-ACT-001, CR 702.77a. Reinforce puts N +1/+1 counters on the target creature.
+#[test]
+fn req_act_001_reinforce() {
+    let k = keyword("REINFORCE", json!({"n": 2, "cost": free()}));
+    let mut t = table(creature("{4}", json!([k])), "hands");
+    use_it(&mut t);
+    assert_eq!(t.count("graveyards", SUBJECT), 1);
+    assert_eq!(stats(&t.objects("battlefield", "t.bear")[0]), (4, 4));
+}
+
+/// REQ-ACT-001, CR 702.97a. Scavenge exiles the card and puts counters equal to its power.
+#[test]
+fn req_act_001_scavenge() {
+    let mut t = table(creature("{4}", cost_only("SCAVENGE")), "graveyards");
+    use_it(&mut t);
+    assert_eq!(t.count("exile", SUBJECT), 1);
+    assert_eq!(stats(&t.objects("battlefield", "t.bear")[0]), (4, 4));
+}
+
+/// REQ-ACT-001, CR 702.107a. Outlast taps the creature and puts a +1/+1 counter on it.
+#[test]
+fn req_act_001_outlast() {
+    let mut abilities = cost_only("OUTLAST");
+    let haste = json!({"kind": "KEYWORD", "abilityId": "h", "keyword": "HASTE"});
+    abilities.as_array_mut().unwrap().push(haste);
+    let mut t = table(creature("{0}", abilities), "battlefield");
+    use_it(&mut t);
+    assert_eq!(stats(&t.objects("battlefield", SUBJECT)[0]), (3, 3));
+    assert!(offers(&t).is_empty(), "it is tapped");
+}
+
+/// REQ-ACT-001, CR 702.87a. Level up puts a level counter on the permanent, repeatedly.
+#[test]
+fn req_act_001_level_up() {
+    let mut d = creature("{0}", cost_only("LEVEL_UP"));
+    d.layout = LayoutBehavior::Leveler;
+    let mut t = table(d.seal().unwrap(), "battlefield");
+    use_it(&mut t);
+    use_it(&mut t);
+    let o = &t.objects("battlefield", SUBJECT)[0];
+    assert_eq!(o["counters"]["level"], 2, "{o}");
+}
+
+/// REQ-ACT-001, CR 702.71a. Transfigure puts a creature card with the same mana value onto the
+/// battlefield.
+#[test]
+fn req_act_001_transfigure() {
+    let twin = card("t.twin", "Creature", &["Elf"], "{0}", json!([]));
+    let mut t = Table::new(
+        &[
+            (creature("{0}", cost_only("TRANSFIGURE")), 1),
+            (shelve("Creature"), 1),
+            (twin, 1),
+        ],
+        2,
+        0,
+    );
+    t.act(SUBJECT, None);
+    t.act("t.shelve", None);
+    use_it(&mut t);
+    assert_eq!(t.count("graveyards", SUBJECT), 1);
+    assert_eq!(t.count("battlefield", "t.twin"), 1);
+}
+
+/// REQ-ACT-001, CR 702.67a. Fortify attaches the Fortification to a land.
+#[test]
+fn req_act_001_fortify() {
+    let d = card(
+        SUBJECT,
+        "Artifact",
+        &["Fortification"],
+        "{0}",
+        cost_only("FORTIFY"),
+    );
+    let mut t = table(d, "battlefield");
+    use_it(&mut t);
+    let land = t.objects("battlefield", "t.land")[0]["objectId"].clone();
+    let o = &t.objects("battlefield", SUBJECT)[0];
+    assert_eq!(o["attachedTo"], land, "{o}");
+}
+
+/// REQ-ACT-001, CR 702.177a. An exhaust ability is activated only once.
+#[test]
+fn req_act_001_exhaust_once() {
+    let k = keyword("EXHAUST", json!({"cost": free(), "effect": gain(3)}));
+    let mut t = long_table(creature("{0}", json!([k])), "battlefield");
+    use_it(&mut t);
+    assert_eq!(t.life(1), 23);
+    assert!(offers(&t).is_empty());
+    t.advance_to(3, "MAIN");
+    assert!(offers(&t).is_empty(), "nor in a later turn");
+}
+
+/// REQ-ACT-001, CR 702.169d. A solved ability is offered once the permanent is solved, also when
+/// the ability is written as a keyword.
+#[test]
+fn req_act_001_solved() {
+    let inner = json!({"kind": "ACTIVATED", "abilityId": "inner", "cost": [free()],
+        "effect": gain(3)});
+    let boost = keyword("LEVEL_UP", json!({"cost": free()}));
+    for (ability, id) in [(inner, "k.k0"), (boost, "k.k0.k0")] {
+        let solve = json!({"kind": "ACTIVATED", "abilityId": "s", "cost": [free()],
+            "effect": [{"op": "SET_DESIGNATION", "kind": "solved", "value": true,
+                "to": {"ref": "SELF"}}]});
+        let k = keyword("SOLVED", json!({"ability": ability}));
+        let d = card(SUBJECT, "Enchantment", &["Case"], "{0}", json!([k, solve]));
+        let mut t = table(d, "battlefield");
+        assert!(offers(&t).is_empty(), "not solved");
+        t.act(SUBJECT, Some("s"));
+        assert_eq!(offers(&t), [id]);
+        t.act(SUBJECT, Some(id));
+    }
+}
+
+/// REQ-ACT-001, CR 702.57a, 702.57b. Forecast is offered from the hand in its owner's upkeep
+/// step only, once a turn, and the card stays in the hand.
+#[test]
+fn req_act_001_forecast_in_upkeep() {
+    let ability = json!({"kind": "ACTIVATED", "abilityId": "f", "cost": [free()],
+        "effect": gain(3)});
+    let k = keyword("FORECAST", json!({"ability": ability}));
+    let mut t = long_table(creature("{4}", json!([k])), "hands");
+    let mut offered = vec![];
+    let mut used = false;
+    for _ in 0..200 {
+        let info = t.view()["turnInfo"].clone();
+        if info["turnNumber"] == 3 && info["phase"].to_string().contains("MAIN") {
+            break;
+        }
+        let priority = matches!(t.request().payload, ChoicePayload::PriorityAction { .. });
+        if priority && t.request().chooser == P1 && !offers(&t).is_empty() {
+            offered.push((info["turnNumber"].clone(), info["step"].clone()));
+            assert!(!used, "once a turn: {offered:?}");
+            t.begin(SUBJECT, Some("k.k0"));
+            used = true;
+        } else {
+            t.step();
+        }
+    }
+    assert_eq!(offered, [(json!(3), json!("UPKEEP"))]);
+    assert_eq!(t.life(1), 23);
+    assert_eq!(t.count("hands", SUBJECT), 1);
+}
+
+/// REQ-DSL-014: a keyword that the host cannot play makes the card unsupported, itself or inside
+/// another keyword.
+#[test]
+fn req_dsl_014_unplayable_activated_keywords_are_unsupported() {
+    let power_up = keyword("POWER_UP", json!({"cost": free()}));
+    for (k, kind, subtypes) in [
+        (
+            keyword("AURA_SWAP", json!({"cost": free()})),
+            "Enchantment",
+            vec!["Aura"],
+        ),
+        (power_up.clone(), "Creature", vec!["Elf"]),
+        (
+            keyword("SOLVED", json!({"ability": power_up})),
+            "Enchantment",
+            vec!["Case"],
+        ),
+    ] {
+        let mut engine = RulesEngine::new();
+        let d = card(SUBJECT, kind, &subtypes, "{0}", json!([k]));
+        let _ = engine.register_card_definitions(vec![d]);
+        let report = engine.get_card_support_report();
+        let r = report.iter().find(|r| r.card_def_id == SUBJECT).unwrap();
+        assert_eq!(r.status, SupportStatus::Unsupported, "{k}");
+        assert!(!r.faults.is_empty(), "{k}");
+    }
+}
