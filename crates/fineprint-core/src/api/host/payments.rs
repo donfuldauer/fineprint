@@ -1995,6 +1995,8 @@ impl World {
             .is_some_and(|f| f.supertypes.iter().any(|s| s == "Snow"));
         // The caller drops this state on an error.
         let paying = std::mem::replace(&mut self.play.source_symbol, own_symbol(id, &costs));
+        let activating =
+            std::mem::replace(&mut self.play.activating, ability.clone().map(|a| (id, a)));
         for item in &costs {
             if let Err(error) = self.pay_cost_item_with_choices(ctx, p, id, item)? {
                 return Ok(Err(error));
@@ -2062,6 +2064,7 @@ impl World {
             }
         }
         self.mark_used(id, name);
+        self.play.activating = activating;
         self.publish(Domain::CostPaid {
             player: p,
             source: id,

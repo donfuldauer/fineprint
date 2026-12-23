@@ -425,3 +425,206 @@ fn req_cast_001_one_source_pays_each_cost_once() {
     ]));
     assert_eq!(payable(&g), [true, true, false]);
 }
+
+/// P1 has a Forest, an artifact and a static ability that modifies every `affected` card, with a
+/// red, a green and a black one-mana spell in hand.
+fn modified(affected: &str, effects: &[(&str, Value)]) -> Game {
+    let effects: Vec<_> = effects
+        .iter()
+        .map(|(layer, modification)| {
+            json!({"type":"CHAR","layer":layer,"modification":modification,"affected":
+                {"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":affected}}})
+        })
+        .collect();
+    let mut g = Game::new(&[
+        (card("test.forest", "Land", &["Forest"], "", json!([])), 1),
+        (
+            card(
+                "test.relic",
+                "Artifact",
+                &[],
+                "{0}",
+                json!([gain("own", tap())]),
+            ),
+            1,
+        ),
+        (
+            card(
+                "test.static",
+                "Enchantment",
+                &[],
+                "{0}",
+                json!([{"kind":"STATIC","abilityId":"s","effects":effects}]),
+            ),
+            1,
+        ),
+        (card("test.red", "Enchantment", &[], "{R}", json!([])), 1),
+        (card("test.green", "Enchantment", &[], "{G}", json!([])), 1),
+        (card("test.black", "Enchantment", &[], "{B}", json!([])), 1),
+    ]);
+    g.act("cast test.relic NORMAL");
+    g.act("land test.forest");
+    assert_eq!(castable(&g), [false, true, false]);
+    g.act("cast test.static NORMAL");
+    g
+}
+
+/// Whether the red, the green and the black spell are offered.
+fn castable(g: &Game) -> [bool; 3] {
+    ["red", "green", "black"].map(|c| g.offered(&format!("cast test.{c} NORMAL")))
+}
+
+fn gain(id: &str, cost: Value) -> Value {
+    json!({"kind":"ACTIVATED","abilityId":id,"cost":cost,"effect":[
+        {"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]})
+}
+
+fn grant(ability: Value) -> (&'static str, Value) {
+    ("6", json!({"op":"ADD_ABILITY","ability":ability}))
+}
+
+fn life(g: &Game) -> i64 {
+    fn find(v: &Value) -> Option<i64> {
+        match v {
+            Value::Object(m) if m.get("playerId").is_some_and(|p| p == "PLAYER_1") => {
+                m.get("life")?.as_i64()
+            }
+            Value::Object(m) => m
+                .get("PLAYER_1")
+                .and_then(|p| p.get("life"))
+                .and_then(Value::as_i64)
+                .or_else(|| m.values().find_map(find)),
+            Value::Array(a) => a.iter().find_map(find),
+            _ => None,
+        }
+    }
+    find(&g.view()["players"]).unwrap()
+}
+
+/// REQ-LAYER-001, REQ-CAST-001. CR 305.6, 305.7: the mana a land makes follows the land types it
+/// has now.
+#[test]
+fn req_cast_001_land_mana_follows_current_land_types() {
+    let mut g = modified(
+        "Land",
+        &[("4", json!({"op":"SET_TYPES","subtypes":["Mountain"]}))],
+    );
+    assert_eq!(castable(&g), [true, false, false]);
+    assert!(g.offered("act test.forest intrinsic:Mountain"));
+    assert!(!g.offered("act test.forest intrinsic:Forest"));
+    g.act("cast test.red NORMAL");
+    assert_eq!(g.count("battlefield", "test.red"), 1);
+
+    let mut g = modified(
+        "Land",
+        &[("4", json!({"op":"ADD_TYPES","subtypes":["Swamp"]}))],
+    );
+    assert_eq!(castable(&g), [false, true, true]);
+    g.act("act test.forest intrinsic:Swamp");
+    g.act("cast test.black NORMAL");
+    assert_eq!(g.count("battlefield", "test.black"), 1);
+}
+
+/// REQ-LAYER-001, REQ-CAST-001. CR 602.1, 605.1a, 613.1f: granted activated abilities can be
+/// activated, mana abilities and others alike, and lost ones cannot.
+#[test]
+fn req_cast_001_granted_and_lost_activated_abilities() {
+    let mut g = modified("Artifact", &[grant(mana("gm", tap(), "{R}"))]);
+    assert_eq!(castable(&g), [true, true, false]);
+    assert!(g.offered("act test.relic own"));
+    g.act("act test.relic gm");
+    g.act("cast test.red NORMAL");
+    assert_eq!(g.count("battlefield", "test.red"), 1);
+
+    let mut g = modified("Artifact", &[grant(gain("gl", tap()))]);
+    let before = life(&g);
+    g.act("act test.relic gl");
+    assert_eq!(life(&g), before + 1);
+    assert!(!g.offered("act test.relic own"), "tapped");
+
+    let g = modified("Artifact", &[("6", json!({"op":"REMOVE_ALL_ABILITIES"}))]);
+    assert!(!g.offered("act test.relic own"));
+    let g = modified("Land", &[("6", json!({"op":"REMOVE_ALL_ABILITIES"}))]);
+    assert_eq!(castable(&g), [false, false, false], "CR 305.6, 613.1f");
+}
+
+/// REQ-CAST-001. CR 602.2, 608.2h, 613.1f: a granted ability resolves although paying for it
+/// removed its source, or what granted it.
+#[test]
+fn req_cast_001_granted_ability_outlives_its_costs() {
+    let mut g = modified("Artifact", &[grant(gain("gl", sacrifice()))]);
+    let before = life(&g);
+    g.act("act test.relic gl");
+    assert_eq!(g.count("graveyards", "test.relic"), 1);
+    assert_eq!(life(&g), before + 1);
+
+    let cost = json!([{"cost":"SACRIFICE","count":{"LITERAL":1},"selector":
+        {"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":"Enchantment"}}}]);
+    let mut g = modified("Artifact", &[grant(gain("gl", cost))]);
+    let before = life(&g);
+    g.act("act test.relic gl");
+    assert_eq!(g.count("graveyards", "test.static"), 1);
+    assert_eq!(life(&g), before + 1);
+}
+
+/// REQ-CAST-001. CR 613.1f: a granted ability whose identifier the card already uses stays
+/// distinct from the printed one.
+#[test]
+fn req_cast_001_granted_ability_with_a_printed_identifier() {
+    let mut g = modified("Artifact", &[grant(mana("own", tap(), "{R}"))]);
+    assert_eq!(castable(&g), [true, true, false]);
+    let before = life(&g);
+    g.act("act test.relic own");
+    assert_eq!(life(&g), before + 1);
+}
+
+/// REQ-CAST-001, REQ-OBJ-003. CR 613.1f, 708.2: a face-down permanent has the abilities it is
+/// granted and none of its own.
+#[test]
+fn req_cast_001_face_down_permanent_uses_granted_abilities() {
+    let hidden = card(
+        "test.hidden",
+        "Creature",
+        &[],
+        "{9}",
+        json!([
+            {"kind":"KEYWORD","abilityId":"morph","keyword":"MORPH",
+             "params":{"cost":{"cost":"PAY_MANA","mana":"{0}"}}},
+            gain("secret", json!([{"cost":"PAY_LIFE","amount":{"LITERAL":1}}]))]),
+    );
+    let land = card(
+        "test.big",
+        "Land",
+        &[],
+        "",
+        json!([mana("supply", tap(), "{C}{C}{C}")]),
+    );
+    let (_, modification) = grant(gain(
+        "open",
+        json!([{"cost":"PAY_LIFE","amount":{"LITERAL":1}}]),
+    ));
+    let grants = card(
+        "test.static",
+        "Enchantment",
+        &[],
+        "{0}",
+        json!([{"kind":"STATIC","abilityId":"s","effects":[
+            {"type":"CHAR","layer":"6","modification":modification,"affected":
+                {"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}}]}]),
+    );
+    let mut g = Game::new(&[(hidden, 1), (land, 1), (grants, 1)]);
+    g.act("land test.big");
+    g.act("cast test.hidden MORPH");
+    let abilities = |g: &Game| -> Vec<String> {
+        g.offers()
+            .into_iter()
+            .filter_map(|(_, a)| match a {
+                R::Activate { ability_id, .. } => Some(ability_id),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(abilities(&g), Vec::<String>::new());
+    g.act("cast test.static NORMAL");
+    assert_eq!(abilities(&g), ["open"]);
+}
