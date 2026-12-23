@@ -198,3 +198,82 @@ fn req_loop_001_growing_total_inside_the_effect_does_not_hide_a_loop() {
     let gate = |gain: Value| json!({"op":"IF","cond":compare("GE", 0),"then":[gain]});
     assert_eq!(effect_chain(30, gate).0.as_deref(), Some("Draw"));
 }
+/// An "enter" trigger that runs `enter` and then gains 1, and a "forth" trigger that answers
+/// every life gain with `forth` and then loses 1.
+fn delayed_chain(enter: Vec<Value>, forth: Vec<Value>, back: Option<Value>) -> Vec<Value> {
+    let you = json!({"ref":"CONTROLLER"});
+    let mut enter = enter;
+    enter.push(gain(1));
+    let mut forth = forth;
+    forth.push(json!({"op":"LOSE_LIFE","player":you,"amount":{"LITERAL":1}}));
+    let mut abilities = vec![
+        trig(
+            "enter",
+            json!({"kind":"ENTERS","subject":{"ref":"SELF"}}),
+            json!(enter),
+        ),
+        trig(
+            "forth",
+            json!({"kind":"LIFE_GAINED","subject":{"players":"ALL_PLAYERS"}}),
+            json!(forth),
+        ),
+    ];
+    abilities.extend(back.map(|effect| {
+        trig(
+            "back",
+            json!({"kind":"LIFE_LOST","subject":{"players":"ALL_PLAYERS"}}),
+            effect,
+        )
+    }));
+    abilities
+}
+fn gain(n: i64) -> Value {
+    json!({"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":n}})
+}
+/// "The next time life is lost, `effect`" (no stated duration, CR 603.7b).
+fn next_loss(effect: Value) -> Value {
+    json!({"op":"CREATE_DELAYED_TRIGGER","oneShot":true,"effect":effect,
+        "trigger":{"mode":"EVENT","event":{"kind":"LIFE_LOST","subject":{"players":"ALL_PLAYERS"}}}})
+}
+/// A delayed trigger that does not trigger during the chain.
+fn at_end_step(one_shot: bool) -> Value {
+    json!({"op":"CREATE_DELAYED_TRIGGER","oneShot":one_shot,"effect":[gain(1)],
+        "trigger":{"mode":"PHASE_STEP","step":"END","whose":{"ref":"CONTROLLER"}}})
+}
+fn play(abilities: Vec<Value>) -> (Option<String>, i64) {
+    let (mut e, s) = game(abilities);
+    let over = run(&mut e, s, |_| ChoiceResponse::Yes);
+    (over, life(&e, s))
+}
+/// REQ-LOOP-001, REQ-EVENT-002 (CR 104.4b, 603.7b): twelve one-shot delayed triggers, each
+/// created by the one before it, are used up, so the chain ends by itself. The last one gains 5
+/// where the others gain 1: the final life total shows that every link ran.
+#[test]
+fn req_loop_001_req_event_002_chain_of_delayed_triggers_is_not_a_draw() {
+    let last = next_loss(json!([gain(5)]));
+    let nested = (1..12).fold(last, |next, _| next_loss(json!([next, gain(1)])));
+    assert_eq!(play(delayed_chain(vec![nested], vec![], None)), (None, 24));
+}
+/// REQ-LOOP-001, REQ-EVENT-002 (CR 104.4b, 603.7b): an endless chain that keeps registering a
+/// delayed trigger that never triggers, with or without a stated duration, is still a draw.
+#[test]
+fn req_loop_001_req_event_002_registering_delayed_triggers_does_not_hide_a_loop() {
+    for one_shot in [false, true] {
+        // Eight a round, so the capped count is full after four rounds.
+        let register = json!({"op":"REPEAT","times":{"LITERAL":8},"body":[at_end_step(one_shot)]});
+        let back = json!([register, gain(1)]);
+        let (over, _) = play(delayed_chain(vec![], vec![], Some(back)));
+        assert_eq!(over.as_deref(), Some("Draw"), "one shot: {one_shot}");
+    }
+}
+/// REQ-LOOP-001, REQ-EVENT-002 (CR 104.4b, 603.7b): an endless chain that passes through a new
+/// one-shot delayed trigger each round is a draw: its registration number is not progress.
+#[test]
+fn req_loop_001_req_event_002_loop_through_new_delayed_triggers_is_a_draw() {
+    let (over, _) = play(delayed_chain(
+        vec![],
+        vec![next_loss(json!([gain(1)]))],
+        None,
+    ));
+    assert_eq!(over.as_deref(), Some("Draw"));
+}

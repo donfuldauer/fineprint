@@ -8,11 +8,13 @@ use crate::effects::{ExileReturn, ExpiryHook};
 use crate::events::{HistoryQuery, HistoryScope, HistoryStat};
 use crate::interp::{EvalContext, eval_value};
 use crate::loops::LoopComponents;
+use crate::permanent::{AttackState, AttackTarget};
 use crate::replacement::{Action, BusEventKind, Modification};
-use crate::triggers::{EventField, PendingTrigger};
+use crate::triggers::{EventField, PendingTrigger, TriggerOrigin};
 use fineprint_dsl::ability::{Trigger, TriggeredAbilityAST};
 use fineprint_dsl::effect::Instruction;
 use fineprint_dsl::expr::{PredicateAST, ValueExpressionAST};
+use std::collections::BTreeSet;
 
 impl World {
     pub(super) fn position_order(&self) -> Vec<ZoneId> {
@@ -186,6 +188,14 @@ impl World {
         if !data.is_empty() {
             out.insert("pending".into(), data);
         }
+        let data = self.delayed_position(rank);
+        if !data.is_empty() {
+            out.insert("delayed".into(), data);
+        }
+        let data = self.combat_position(&ordered, rank);
+        if !data.is_empty() {
+            out.insert("combat".into(), data);
+        }
         let data = self.condition_position(&ordered);
         if !data.is_empty() {
             out.insert("conditions".into(), data);
@@ -193,33 +203,18 @@ impl World {
         let trigger = |p: &PendingTrigger, bytes: &mut Vec<u8>| {
             p.source.as_ref().map(rank).encode_canonical(bytes);
             p.controller.encode_canonical(bytes);
-            p.ability_id.encode_canonical(bytes);
-            p.optional.encode_canonical(bytes);
-            (p.bindings.len() as u64).encode_canonical(bytes);
-            for (k, b) in &p.bindings {
-                k.encode_canonical(bytes);
-                match b {
-                    EventField::Object(id) => {
-                        bytes.push(0);
-                        rank(id).encode_canonical(bytes);
-                    }
-                    EventField::Objects(ids) => {
-                        bytes.push(3);
-                        ids.iter()
-                            .map(rank)
-                            .collect::<Vec<_>>()
-                            .encode_canonical(bytes);
-                    }
-                    EventField::Player(id) => {
-                        bytes.push(1);
-                        id.encode_canonical(bytes);
-                    }
-                    EventField::Value(value) => {
-                        bytes.push(2);
-                        crate::layers::put_typed(bytes, value);
-                    }
+            // A registration number only grows, so the stored ability stands in for it.
+            match p.snapshot.as_deref() {
+                Some(a)
+                    if p.origin == TriggerOrigin::Delayed && a.base.ability_id != p.ability_id =>
+                {
+                    a.base.ability_id.encode_canonical(bytes);
+                    crate::layers::put_typed(bytes, a);
                 }
+                _ => p.ability_id.encode_canonical(bytes),
             }
+            p.optional.encode_canonical(bytes);
+            put_bindings(&p.bindings, rank, bytes);
         };
         let mut data = Vec::new();
         for (pending, _) in &self.play.waiting {
@@ -472,6 +467,82 @@ impl World {
         data
     }
 
+    /// SRS 12.1 item 1. A delayed triggered ability without a stated duration triggers only once
+    /// (CR 603.7b), so a chain that uses them up ends by itself and is not a mandatory loop
+    /// (CR 104.4b). Equal ones count only up to [`MEMORY_WINDOW`] and equal ones with a duration
+    /// once, so a chain that keeps creating them cannot hide a repeated position. Uses count
+    /// only as far as a limit reads them. A departed object has rank 0.
+    fn delayed_position(&self, rank: impl Fn(&ObjectId) -> u64 + Copy) -> Vec<u8> {
+        let mut entries: BTreeMap<Vec<u8>, u64> = BTreeMap::new();
+        let turn = self.game.turn().turn_number();
+        for d in self.play.hooks.flow.delayed.entries(turn) {
+            let mut key = Vec::new();
+            rank(&d.source).encode_canonical(&mut key);
+            d.controller.encode_canonical(&mut key);
+            crate::layers::put_typed(&mut key, d.ability);
+            put_bindings(d.captured, rank, &mut key);
+            d.one_shot.encode_canonical(&mut key);
+            let cap = |used: u32, limit: Option<u32>| limit.map_or(0, |n| used.min(n));
+            let limit = d.ability.limit;
+            cap(d.uses.0, limit.and_then(|l| l.per_turn)).encode_canonical(&mut key);
+            cap(d.uses.1, limit.and_then(|l| l.per_game)).encode_canonical(&mut key);
+            let most = if d.one_shot {
+                MEMORY_WINDOW.unsigned_abs()
+            } else {
+                1
+            };
+            let count = entries.entry(key).or_insert(0);
+            *count = (*count + 1).min(most);
+        }
+        let mut data = Vec::new();
+        for (key, count) in entries {
+            key.encode_canonical(&mut data);
+            count.encode_canonical(&mut data);
+        }
+        data
+    }
+
+    /// SRS 12.1 item 1. Who attacks what (CR 508.1k), who blocks whom (CR 509.1g), who is
+    /// blocked (CR 509.1h) and whether the first of two damage steps has begun (CR 510.4), until
+    /// the combat ends (CR 511.3). An attacker that left combat (CR 506.4) has rank 0.
+    fn combat_position(
+        &self,
+        ordered: &[ObjectId],
+        rank: impl Fn(&ObjectId) -> u64 + Copy,
+    ) -> Vec<u8> {
+        let mut data = Vec::new();
+        for id in ordered {
+            let Some(combat) = self.permanents.get(*id).map(|p| p.combat()) else {
+                continue;
+            };
+            let blocking: BTreeSet<u64> = combat.blocking.iter().map(rank).collect();
+            if combat.attack == AttackState::NotAttacking && blocking.is_empty() && !combat.blocked
+            {
+                continue;
+            }
+            rank(id).encode_canonical(&mut data);
+            match combat.attack {
+                AttackState::NotAttacking => data.push(0),
+                AttackState::Attacking(None) => data.push(1),
+                AttackState::Attacking(Some(AttackTarget::Player(player))) => {
+                    data.push(2);
+                    player.encode_canonical(&mut data);
+                }
+                AttackState::Attacking(Some(AttackTarget::Permanent(target))) => {
+                    data.push(3);
+                    rank(&target).encode_canonical(&mut data);
+                }
+            }
+            blocking.encode_canonical(&mut data);
+            combat.blocked.encode_canonical(&mut data);
+        }
+        if self.play.combat.damage_begun() {
+            // No permanent has this rank.
+            0u64.encode_canonical(&mut data);
+        }
+        data
+    }
+
     /// SRS 12.1 item 1. A number an object remembers can end a chain through an intervening "if"
     /// (CR 603.4) or a condition inside the effect of a triggered ability (CR 608.2c), so the chain is not a mandatory loop (CR 104.4b). Each comparison that reads
     /// one is kept as its distance from the threshold, never the number itself: beyond
@@ -492,22 +563,50 @@ impl World {
         if ranks.is_empty() {
             return data;
         }
+        let read = |source: ObjectId, controller: PlayerId, ability: &TriggeredAbilityAST| {
+            let mut ctx = EvalContext::new(controller);
+            ctx.source = Some(source);
+            let mut distances = Vec::new();
+            for condition in trigger_conditions(ability) {
+                self.memory_distances(&ctx, condition, &mut distances);
+            }
+            distances
+        };
+        let delayed = &self.play.hooks.flow.delayed;
         for reg in self.trigger_registrations() {
+            let id = &reg.ability.base.ability_id;
             let Some(rank) = ranks.get(&reg.source) else {
                 continue;
             };
-            let mut ctx = EvalContext::new(reg.controller);
-            ctx.source = Some(reg.source);
-            let mut distances = Vec::new();
-            for condition in trigger_conditions(&reg.ability) {
-                self.memory_distances(&ctx, condition, &mut distances);
+            if delayed.captured(reg.source, id).is_some() {
+                continue;
             }
+            let distances = read(reg.source, reg.controller, &reg.ability);
             if !distances.is_empty() {
                 rank.encode_canonical(&mut data);
-                reg.ability.base.ability_id.encode_canonical(&mut data);
+                id.encode_canonical(&mut data);
                 distances.encode_canonical(&mut data);
             }
         }
+        // Delayed abilities have only a growing registration number, so they are
+        // listed by what they are, equal ones once: `delayed` holds how many there are.
+        let mut conditions = BTreeSet::new();
+        for d in delayed.entries(self.game.turn().turn_number()) {
+            let Some(rank) = ranks.get(&d.source) else {
+                continue;
+            };
+            let distances = read(d.source, d.controller, d.ability);
+            if !distances.is_empty() {
+                let mut key = Vec::new();
+                rank.encode_canonical(&mut key);
+                d.ability.base.ability_id.encode_canonical(&mut key);
+                d.controller.encode_canonical(&mut key);
+                crate::layers::put_typed(&mut key, d.ability);
+                distances.encode_canonical(&mut key);
+                conditions.insert(key);
+            }
+        }
+        data.extend(conditions.into_iter().flatten());
         data
     }
 
@@ -539,6 +638,39 @@ impl World {
                 }
             }
             _ => {}
+        }
+    }
+}
+
+/// The bound values, objects by `rank`.
+fn put_bindings(
+    bindings: &BTreeMap<String, EventField>,
+    rank: impl Fn(&ObjectId) -> u64 + Copy,
+    bytes: &mut Vec<u8>,
+) {
+    (bindings.len() as u64).encode_canonical(bytes);
+    for (k, b) in bindings {
+        k.encode_canonical(bytes);
+        match b {
+            EventField::Object(id) => {
+                bytes.push(0);
+                rank(id).encode_canonical(bytes);
+            }
+            EventField::Objects(ids) => {
+                bytes.push(3);
+                ids.iter()
+                    .map(rank)
+                    .collect::<Vec<_>>()
+                    .encode_canonical(bytes);
+            }
+            EventField::Player(id) => {
+                bytes.push(1);
+                id.encode_canonical(bytes);
+            }
+            EventField::Value(value) => {
+                bytes.push(2);
+                crate::layers::put_typed(bytes, value);
+            }
         }
     }
 }
@@ -634,13 +766,16 @@ fn literals(value: &ValueExpressionAST) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::test_support::{P1, P2};
     use crate::loops::{LoopConfig, LoopDetector, LoopVerdict, STEP_BUDGET_EXCEEDED};
+    use crate::triggers::{StateView, TriggerRegistration};
+    use fineprint_dsl::card::AbilityAST;
 
     /// REQ-LOOP-001, REQ-LAYER-005, REQ-CORE-006: compare every canonical
     /// component with the original per-object read across revisions.
     #[test]
     fn req_loop_001_scoped_layers_preserve_position_bytes() {
-        use crate::api::test_support::{P1, P2, defs};
+        use crate::api::test_support::defs;
         use crate::layers::{Affected, ContinuousEffect, EffectOrigin, LayerModification};
         use fineprint_dsl::ability::Layer;
 
@@ -780,6 +915,433 @@ mod tests {
         assert_ne!(position(below(6), 7), position(below(6), 8));
         assert_eq!(position(below(6), 100), position(below(6), 101));
         assert_eq!(position(below(6), -100), position(below(6), -101));
+    }
+
+    /// No events; every intervening "if" holds.
+    struct NoEvents;
+    impl crate::triggers::TriggerEnv for NoEvents {
+        fn registrations(&self, _: StateView) -> Vec<TriggerRegistration> {
+            vec![]
+        }
+        fn object_matches(
+            &self,
+            _: StateView,
+            _: &TriggerRegistration,
+            _: ObjectId,
+            _: &fineprint_dsl::expr::ObjectSelectorAST,
+        ) -> bool {
+            false
+        }
+        fn player_matches(
+            &self,
+            _: StateView,
+            _: &TriggerRegistration,
+            _: PlayerId,
+            _: &fineprint_dsl::expr::PlayerGroup,
+        ) -> bool {
+            false
+        }
+        fn predicate_holds(
+            &self,
+            _: StateView,
+            _: &TriggerRegistration,
+            _: &PredicateAST,
+            _: Option<&EventField>,
+        ) -> bool {
+            false
+        }
+        fn condition_holds(
+            &self,
+            _: StateView,
+            _: &TriggerRegistration,
+            _: &PredicateAST,
+            _: &BTreeMap<String, EventField>,
+        ) -> bool {
+            true
+        }
+        fn is_visible_to_all(&self, _: ObjectId) -> bool {
+            true
+        }
+    }
+
+    /// "At the beginning of the end step, gain `n` life", with the members of `extra`.
+    fn at_end_step(n: i64, extra: serde_json::Value) -> TriggeredAbilityAST {
+        let mut ability = serde_json::json!({"kind":"TRIGGERED","abilityId":"delayed",
+            "trigger":{"mode":"PHASE_STEP","step":"END","whose":{"ref":"CONTROLLER"}},
+            "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":n}}]});
+        for (key, value) in extra.as_object().into_iter().flatten() {
+            ability[key] = value.clone();
+        }
+        match serde_json::from_value(ability).unwrap() {
+            AbilityAST::Triggered(ability) => ability,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Another permanent of P1 with the card of `like`.
+    fn add_permanent(w: &mut World, like: ObjectId) -> ObjectId {
+        let def = w.defs[&w.zones.object(like).unwrap().card].clone();
+        let card = w.game.issue_card_id().unwrap();
+        Arc::make_mut(&mut w.defs).insert(card, def);
+        let to = MoveRequest::new(ZoneKind::Battlefield);
+        let id = w.zones.create_object(&mut w.ids, card, P1, to).unwrap();
+        w.permanents.enter(id, P1, 0).unwrap();
+        id
+    }
+
+    /// The labels of every two states whose positions are equal.
+    fn equal_pairs(states: &[(&'static str, LoopComponents)]) -> Vec<(&'static str, &'static str)> {
+        let mut out = vec![];
+        for (i, (a, x)) in states.iter().enumerate() {
+            let same = states[i + 1..].iter().filter(|(_, y)| x == y);
+            out.extend(same.map(|(b, _)| (*a, *b)));
+        }
+        out
+    }
+
+    /// REQ-LOOP-001, REQ-CORE-006: without delayed triggers and outside combat the position has
+    /// neither component, so it is what it was before they existed.
+    #[test]
+    fn req_loop_001_req_core_006_delayed_and_combat_are_absent_when_empty() {
+        let (mut w, land) = super::super::host_tests::world(2, 0);
+        let empty = w.loop_position();
+        assert!(!empty.contains_key("delayed") && !empty.contains_key("combat"));
+        let attack = AttackState::Attacking(Some(AttackTarget::Player(P2)));
+        w.permanents.set_attack(land, attack).unwrap();
+        w.finish_combat();
+        let delayed = &mut w.play.hooks.flow.delayed;
+        let ability = at_end_step(1, serde_json::Value::Null);
+        let id = delayed.register(land, P1, ability, BTreeMap::new(), true);
+        delayed.fire(&NoEvents, 1, id).unwrap();
+        assert_eq!(w.loop_position(), empty);
+    }
+
+    /// REQ-LOOP-001, REQ-EVENT-002, CR 104.4b, 603.7a, 603.7c: what a delayed trigger is and
+    /// what it captured are part of the position.
+    #[test]
+    fn req_loop_001_req_event_002_delayed_triggers_are_told_apart() {
+        let (w, land) = super::super::host_tests::world(2, 1);
+        let hand = w.zones.contents(ZoneId::Hand(P1))[0];
+        let gone = ObjectId::new(9_999);
+        let none = serde_json::Value::Null;
+        let with = |entries: Vec<(ObjectId, PlayerId, i64, Option<EventField>, bool)>| {
+            let mut w = w.clone();
+            for (source, controller, n, captured, one_shot) in entries {
+                let captured = captured.map(|c| ("$it".into(), c)).into_iter().collect();
+                let ability = at_end_step(n, none.clone());
+                let delayed = &mut w.play.hooks.flow.delayed;
+                delayed.register(source, controller, ability, captured, one_shot);
+            }
+            w.loop_position()
+        };
+        let object = |id| Some(EventField::Object(id));
+        let states = [
+            ("none", with(vec![])),
+            ("one", with(vec![(land, P1, 1, None, true)])),
+            ("duration", with(vec![(land, P1, 1, None, false)])),
+            ("controller", with(vec![(land, P2, 1, None, true)])),
+            ("ability", with(vec![(land, P1, 2, None, true)])),
+            ("source", with(vec![(hand, P1, 1, None, true)])),
+            ("source gone", with(vec![(gone, P1, 1, None, true)])),
+            ("land", with(vec![(land, P1, 1, object(land), true)])),
+            ("hand", with(vec![(land, P1, 1, object(hand), true)])),
+            ("object gone", with(vec![(land, P1, 1, object(gone), true)])),
+            (
+                "objects",
+                with(vec![(
+                    land,
+                    P1,
+                    1,
+                    Some(EventField::Objects(vec![land, hand])),
+                    true,
+                )]),
+            ),
+            (
+                "player",
+                with(vec![(land, P1, 1, Some(EventField::Player(P2)), true)]),
+            ),
+            (
+                "two",
+                with(vec![(land, P1, 1, None, true), (land, P1, 2, None, true)]),
+            ),
+        ];
+        assert_eq!(equal_pairs(&states), []);
+        // The order of registration and the id of a departed object say nothing.
+        assert_eq!(
+            with(vec![(land, P1, 2, None, true), (land, P1, 1, None, true)]),
+            states[12].1
+        );
+        let other = ObjectId::new(8_888);
+        assert_eq!(with(vec![(other, P1, 1, None, true)]), states[6].1);
+        assert_eq!(with(vec![(land, P1, 1, object(other), true)]), states[9].1);
+    }
+
+    /// REQ-LOOP-001, REQ-EVENT-002, CR 104.4b, 603.7b: equal one-shot delayed triggers are used
+    /// up one by one, so they count up to 32; one with a stated duration is not used up, so
+    /// equal ones count once.
+    #[test]
+    fn req_loop_001_req_event_002_equal_delayed_triggers_count_up_to_a_cap() {
+        let position = |copies: usize, one_shot: bool| {
+            let (mut w, land) = super::super::host_tests::world(2, 0);
+            for _ in 0..copies {
+                let ability = at_end_step(1, serde_json::Value::Null);
+                let delayed = &mut w.play.hooks.flow.delayed;
+                delayed.register(land, P1, ability, BTreeMap::new(), one_shot);
+            }
+            w.loop_position()
+        };
+        assert_ne!(position(1, true), position(2, true));
+        assert_ne!(position(31, true), position(32, true));
+        assert_eq!(position(32, true), position(33, true));
+        assert_eq!(position(32, true), position(70, true));
+        assert_ne!(position(0, false), position(1, false));
+        assert_eq!(position(1, false), position(2, false));
+    }
+
+    /// REQ-LOOP-001, REQ-EVENT-002, CR 104.4b, 603.7b: the uses of a delayed trigger count only
+    /// as far as its limit reads them, and those of an earlier turn not at all.
+    #[test]
+    fn req_loop_001_req_event_002_delayed_uses_are_bounded_by_the_limit() {
+        // One event per listed turn, then the component in turn 9.
+        let after = |limit: serde_json::Value, turns: &[u64]| {
+            let (mut w, land) = super::super::host_tests::world(2, 0);
+            w.game.set_turn_number(9);
+            let ability = at_end_step(1, limit);
+            let delayed = &mut w.play.hooks.flow.delayed;
+            let id = delayed.register(land, P1, ability, BTreeMap::new(), false);
+            for &turn in turns {
+                let _ = delayed.fire(&NoEvents, turn, id);
+            }
+            w.loop_position()
+        };
+        let none = serde_json::Value::Null;
+        assert_eq!(after(none.clone(), &[]), after(none, &[8, 9, 9]));
+        let turn = serde_json::json!({"limit":{"perTurn":2}});
+        assert_ne!(after(turn.clone(), &[]), after(turn.clone(), &[9]));
+        assert_ne!(after(turn.clone(), &[9]), after(turn.clone(), &[9, 9]));
+        assert_eq!(
+            after(turn.clone(), &[9, 9]),
+            after(turn.clone(), &[7, 8, 9, 9, 9])
+        );
+        assert_eq!(after(turn.clone(), &[]), after(turn, &[7, 8, 8]));
+        let game = serde_json::json!({"limit":{"perGame":2}});
+        assert_ne!(after(game.clone(), &[]), after(game.clone(), &[8]));
+        assert_ne!(after(game.clone(), &[8]), after(game.clone(), &[8, 9]));
+        assert_eq!(after(game.clone(), &[7, 8]), after(game, &[9, 9, 9]));
+    }
+
+    /// REQ-LOOP-001, REQ-CORE-006, CR 104.4b, 603.7b: the registration number of a delayed
+    /// trigger that waits or is on the stack is not part of the position, but its ability is.
+    #[test]
+    fn req_loop_001_req_core_006_triggered_delayed_ability_has_no_registration_number() {
+        // The trigger registered after `earlier` others that are already used up.
+        let fired = |earlier: usize, ability: TriggeredAbilityAST| {
+            let (mut w, land) = super::super::host_tests::world(2, 0);
+            w.game.set_active_player(Some(P1)).unwrap();
+            let delayed = &mut w.play.hooks.flow.delayed;
+            let mut pending = None;
+            for i in 0..=earlier {
+                let ability = if i == earlier {
+                    ability.clone()
+                } else {
+                    at_end_step(7, serde_json::Value::Null)
+                };
+                let id = delayed.register(land, P1, ability, BTreeMap::new(), true);
+                pending = delayed.fire(&NoEvents, 1, id);
+            }
+            let pending = pending.unwrap();
+            assert_eq!(pending.ability_id, format!("delayed#{earlier}"));
+            w.queue_snapshots(vec![pending]);
+            let waiting = w.loop_position();
+            let stack = super::super::host_tests::with_choices(w, |w, c| {
+                w.place_triggers(&[P1, P2], c).unwrap();
+                assert_eq!(w.play.stack.len(), 1);
+                w.loop_position()
+            });
+            (waiting, stack)
+        };
+        let plain = || at_end_step(1, serde_json::Value::Null);
+        let (waiting, stack) = fired(0, plain());
+        assert_eq!(fired(12, plain()).0, waiting);
+        assert_eq!(fired(12, plain()).1["stack"], stack["stack"]);
+        let condition = serde_json::json!({"interveningIf":{"pred":"COMPARE","cmp":"EQ",
+            "lhs":{"LITERAL":1},"rhs":{"LITERAL":1}}});
+        for other in [
+            at_end_step(2, serde_json::Value::Null),
+            at_end_step(1, condition),
+        ] {
+            let (w, s) = fired(0, other);
+            assert_ne!(w["waiting"], waiting["waiting"]);
+            assert_ne!(s["stack"], stack["stack"]);
+        }
+    }
+
+    /// REQ-LOOP-001, REQ-CORE-006: the id of a delayed trigger that comes from an ability of a
+    /// card is not a registration number and stays.
+    #[test]
+    fn req_loop_001_req_core_006_other_delayed_ability_ids_are_kept() {
+        let position = |name: &str| {
+            let (mut w, land) = super::super::host_tests::world(2, 0);
+            let ability = at_end_step(1, serde_json::json!({"abilityId":name}));
+            w.play.waiting.push((
+                PendingTrigger::from_waiting(
+                    crate::triggers::WaitingTrigger {
+                        controller: P1,
+                        source: land,
+                        ability_id: name.into(),
+                        look_back: None,
+                        event_indices: vec![],
+                        bindings: BTreeMap::new(),
+                    },
+                    &ability,
+                    TriggerOrigin::Delayed,
+                ),
+                ability,
+            ));
+            w.loop_position()["waiting"].clone()
+        };
+        assert_ne!(position("cost.1"), position("cost.2"));
+        assert_ne!(position("delayed#1"), position("delayed#2"));
+    }
+
+    /// REQ-LOOP-001, REQ-CORE-006, CR 104.4b, 603.4: the conditions of delayed triggers do not
+    /// depend on registration numbers or order, and equal ones do not pile up.
+    #[test]
+    fn req_loop_001_req_core_006_delayed_conditions_have_no_registration_number() {
+        use crate::memory::ChoiceValue;
+        let position = |limits: &[i64], n: i64| {
+            let (mut w, land) = super::super::host_tests::world(2, 0);
+            let memory = w.memories.get_mut_or_default(land);
+            memory.set_choice("n", ChoiceValue::Number(n));
+            for limit in limits {
+                let below = serde_json::json!({"effect":[{"op":"IF",
+                    "cond":{"pred":"COMPARE","cmp":"LT",
+                        "lhs":{"MEMORY":"n"},"rhs":{"LITERAL":limit}},
+                    "then":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},
+                        "amount":{"LITERAL":1}}]}]});
+                let delayed = &mut w.play.hooks.flow.delayed;
+                delayed.register(land, P1, at_end_step(1, below), BTreeMap::new(), false);
+            }
+            w.loop_position().remove("conditions")
+        };
+        let both = position(&[6, 9], 3);
+        assert!(both.is_some());
+        assert_eq!(both, position(&[9, 6], 3));
+        assert_eq!(both, position(&[6, 9, 9, 6, 6], 3));
+        assert_ne!(both, position(&[6, 9], 4));
+        assert_ne!(both, position(&[6], 3));
+        assert_ne!(position(&[6], 3), position(&[9], 3));
+        // The same distance, but another ability.
+        assert_ne!(position(&[6], 3), position(&[9], 6));
+    }
+
+    /// REQ-LOOP-001, CR 104.4b, 506.4, 508.1k, 509.1g, 509.1h, 510.4, 511.3: who attacks what,
+    /// who blocks whom, the blocked flag and the start of the damage steps are in the position.
+    #[test]
+    fn req_loop_001_combat_states_are_told_apart() {
+        let (mut w, a) = super::super::host_tests::world(2, 0);
+        let b = add_permanent(&mut w, a);
+        let c = add_permanent(&mut w, a);
+        let state = |change: &dyn Fn(&mut World)| {
+            let mut w = w.clone();
+            change(&mut w);
+            w.loop_position()
+        };
+        let attack = |w: &mut World, id: ObjectId, target: Option<AttackTarget>| {
+            w.permanents
+                .set_attack(id, AttackState::Attacking(target))
+                .unwrap();
+        };
+        let player = |p| Some(AttackTarget::Player(p));
+        let block = |blocked: &'static [usize]| {
+            move |w: &mut World| {
+                for id in [a, c] {
+                    attack(w, id, player(P2));
+                    w.permanents.set_blocked(id, true).unwrap();
+                }
+                let ids: Vec<_> = blocked.iter().map(|&i| [a, c][i]).collect();
+                w.permanents.set_blocking(b, &ids).unwrap();
+            }
+        };
+        let states = [
+            ("no combat", state(&|_| {})),
+            ("a attacks", state(&|w| attack(w, a, player(P2)))),
+            ("c attacks", state(&|w| attack(w, c, player(P2)))),
+            ("other player", state(&|w| attack(w, a, player(P1)))),
+            ("nothing", state(&|w| attack(w, a, None))),
+            (
+                "attacks b",
+                state(&|w| w.permanents.attack_permanent(a, b, P2).unwrap()),
+            ),
+            (
+                "attacks c",
+                state(&|w| w.permanents.attack_permanent(a, c, P2).unwrap()),
+            ),
+            (
+                "a blocked, no blocker",
+                state(&|w| {
+                    attack(w, a, player(P2));
+                    w.permanents.set_blocked(a, true).unwrap();
+                }),
+            ),
+            ("blocked, no blocker", state(&block(&[]))),
+            ("b blocks a", state(&block(&[0]))),
+            ("b blocks c", state(&block(&[1]))),
+            ("b blocks both", state(&block(&[0, 1]))),
+            (
+                "damage steps begun",
+                state(&|w| {
+                    attack(w, a, player(P2));
+                    w.play.combat.set_damage_begun(true);
+                }),
+            ),
+        ];
+        assert_eq!(equal_pairs(&states), []);
+    }
+
+    /// REQ-LOOP-001, REQ-CORE-006, CR 104.4b, 506.4: combat names objects by rank, so a loop
+    /// that replaces an attacker each round repeats its position.
+    #[test]
+    fn req_loop_001_req_core_006_combat_names_objects_by_rank() {
+        let position = |unused_ids: usize| {
+            let (mut w, a) = super::super::host_tests::world(2, 0);
+            for _ in 0..unused_ids {
+                w.ids.issue().unwrap();
+            }
+            let b = add_permanent(&mut w, a);
+            let c = add_permanent(&mut w, a);
+            w.permanents.attack_permanent(b, a, P2).unwrap();
+            w.permanents.set_blocking(c, &[b]).unwrap();
+            w.loop_position()["combat"].clone()
+        };
+        assert_eq!(position(0), position(5));
+    }
+
+    /// REQ-LOOP-001, CR 104.4b: using up part of a prevention shield is progress.
+    #[test]
+    fn req_loop_001_remaining_prevention_is_part_of_the_position() {
+        use crate::replacement::Shield;
+        let (w, land) = super::super::host_tests::world(2, 0);
+        let w = super::super::host_tests::with_choices(w, move |w, c| {
+            let prevent = serde_json::from_value(serde_json::json!({"op":"PREVENT",
+                "duration":{"kind":"UNTIL_END_OF_TURN"},"amount":{"LITERAL":3}}))
+            .unwrap();
+            let ctx = super::super::environment::context(P1, land);
+            w.instruction(c, &ctx, &prevent).unwrap();
+            w.clone()
+        });
+        let id = w.replacements.ids()[0];
+        let remaining = |n: i64| {
+            let mut w = w.clone();
+            let mut effect = w.replacements.remove(id).unwrap();
+            assert_eq!(effect.shield, Some(Shield::Pool(3)));
+            effect.shield = Some(Shield::Pool(n));
+            w.replacements.add(effect).unwrap();
+            w.loop_position()
+        };
+        assert_eq!(remaining(3), w.loop_position());
+        assert_ne!(remaining(3), remaining(2));
+        assert_ne!(remaining(2), remaining(1));
     }
 
     #[test]
