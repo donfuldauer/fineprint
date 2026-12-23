@@ -53,6 +53,38 @@ fn scenario(d: &CardDefinitionDSL, power: i64) -> Vec<u8> {
     })).unwrap()
 }
 
+/// REQ-ING-010, CR 608.2m, 725.1b. A resolving instant or sorcery can leave the stack before the
+/// last step of its resolution. That is no fault of the engine.
+#[test]
+fn smoke_accepts_a_spell_that_moves_itself() {
+    for kind in ["Instant", "Sorcery"] {
+        for effect in [
+            json!({"op":"NATIVE_EFFECT","id":"native.turn.end_turn","version":1,"params":{}}),
+            json!({"op":"MOVE","objects":{"ref":"SELF"},"toZone":"EXILE"}),
+            json!({"op":"MOVE","objects":{"ref":"SELF"},"toZone":"HAND"}),
+        ] {
+            let mut d = card();
+            let f = &mut d.faces[0];
+            f.card_types = vec![kind.into()];
+            f.subtypes.clear();
+            f.power = None;
+            f.toughness = None;
+            f.abilities = vec![
+                serde_json::from_value(json!({"kind":"SPELL","abilityId":"run","effect":[effect]}))
+                    .unwrap(),
+            ];
+            let d = d.seal().unwrap();
+            let e = engine(&d);
+            assert_ne!(
+                e.card_definition(&d.card_def_id).unwrap().support_status,
+                SupportStatus::Unsupported,
+                "{kind} {effect}"
+            );
+            assert!(e.get_card_support_report()[0].faults.is_empty());
+        }
+    }
+}
+
 /// REQ-ING-008, REQ-ING-010. Only an actual pass promotes, and replacing tests rechecks.
 #[test]
 fn passing_tests_control_tournament_admission() {
