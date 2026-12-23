@@ -911,6 +911,7 @@ impl HeartbeatHost for World {
         self.refresh_dungeons();
         self.refresh_chapters();
         self.refresh_attachments();
+        self.refresh_battles();
         self.refresh_counts()?;
         self.refresh_worlds();
         let snap = self.clone();

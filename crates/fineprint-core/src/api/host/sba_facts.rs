@@ -7,7 +7,9 @@
 use super::*;
 use crate::interp::InterpEnv;
 use crate::layers::LayerModification;
+use crate::resolve::EntryKind;
 use fineprint_dsl::ability::Layer;
+use std::collections::BTreeSet;
 
 const WORLD: &str = "World";
 
@@ -21,6 +23,25 @@ impl World {
             .into_iter()
             .filter(|&id| self.permanents.attached_to(id).is_some())
             .filter_map(|id| Some((id, stamps.object_timestamp(id)?.get())))
+            .collect();
+    }
+
+    /// CR 704.5v, 310.7: the battles that are the source of an ability that has triggered but
+    /// not yet left the stack.
+    pub(super) fn refresh_battles(&mut self) {
+        let on_stack = self.play.stack.iter().filter_map(|e| match &e.kind {
+            EntryKind::Triggered(t) => t.source,
+            _ => None,
+        });
+        let waiting = self.play.waiting.iter().map(|(t, _)| t);
+        let sources: BTreeSet<ObjectId> = waiting
+            .chain(&self.play.inherent)
+            .filter_map(|t| t.source)
+            .chain(on_stack)
+            .collect();
+        self.sba_env.battle_pending = sources
+            .into_iter()
+            .filter(|&id| self.permanents.get(id).is_some())
             .collect();
     }
 
