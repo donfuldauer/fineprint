@@ -522,3 +522,55 @@ fn req_cast_001_waterbend_symbols_are_announced() {
         assert_eq!(g.life(), life, "{cost} {choice}");
     }
 }
+
+/// REQ-CAST-001, CR 601.2f, 118.7a, 701.67a: a cost reduction also reduces the generic mana of a
+/// waterbend cost, whether it is an additional cost or an activation cost.
+#[test]
+fn req_cast_001_reductions_apply_to_waterbend_mana() {
+    let less = |extra: Value| {
+        let mut r = json!({"type":"RULE","kind":"COST_REDUCTION","genericAmount":one()});
+        r.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        json!({"kind":"STATIC","abilityId":"less","effects":[r]})
+    };
+    for nested in [false, true] {
+        let cost = |mana: &str| {
+            json!([if nested {
+                composite(json!([waterbend(mana)]))
+            } else {
+                waterbend(mana)
+            }])
+        };
+        for (mana, payable) in [("{2}", true), ("{3}", false)] {
+            let abilities = json!([spell(one()), additional(cost(mana)), less(json!({}))]);
+            let mut g = Game::new(&[
+                (card("test.spell", "Instant", "{0}", abilities), 1),
+                (font("test.font"), 1),
+            ]);
+            g.act("cast test.font NORMAL");
+            assert_eq!(g.offered("cast test.spell NORMAL"), payable, "{mana}");
+            if payable {
+                g.act("cast test.spell NORMAL");
+                assert_eq!(g.life(), 21);
+            }
+        }
+        let objects = json!({"objects":{"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE",
+            "value":{"name":"Enchantment"}}});
+        let probe = json!([activated(cost("{2}"), one())]);
+        let mut g = Game::new(&[
+            (card("test.probe", "Enchantment", "{0}", probe), 1),
+            (
+                card("test.less", "Enchantment", "{0}", json!([less(objects)])),
+                1,
+            ),
+            (font("test.font"), 1),
+        ]);
+        g.act("cast test.font NORMAL");
+        g.act("cast test.probe NORMAL");
+        assert!(!g.offered("act test.probe go"));
+        g.act("cast test.less NORMAL");
+        g.act("act test.probe go");
+        assert_eq!(g.life(), 21);
+    }
+}
