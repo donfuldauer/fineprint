@@ -270,12 +270,13 @@ impl<W: ObjectWorld> InterpEnv for StateInterpEnv<'_, W> {
         self.died.to_vec()
     }
     fn mana_spent_to_cast(&self, id: ObjectId, color: Option<&str>) -> i64 {
+        let color = color.map(crate::interp::mana_color_key);
         self.memory(id)
             .and_then(Memory::spell_history)
             .map_or(0, |h| {
                 h.mana_spent
                     .iter()
-                    .filter(|((c, _), _)| color.is_none_or(|t| t == c))
+                    .filter(|((c, _), _)| color.as_ref().is_none_or(|t| t == c))
                     .map(|(_, n)| n)
                     .sum()
             })

@@ -156,6 +156,7 @@ impl InterpEnv for World {
         self.interp_env().creatures_died_this_turn()
     }
     fn mana_spent_to_cast(&self, id: ObjectId, color: Option<&str>) -> i64 {
+        let key = color.map(crate::interp::mana_color_key);
         // CR 603.4. The spell can leave the stack before increment resolves.
         self.lki
             .get(id)
@@ -165,7 +166,7 @@ impl InterpEnv for World {
                 |h| {
                     h.mana_spent
                         .iter()
-                        .filter(|((c, _), _)| color.is_none_or(|t| t == c))
+                        .filter(|((c, _), _)| key.as_ref().is_none_or(|t| t == c))
                         .map(|(_, n)| n)
                         .sum()
                 },
@@ -226,6 +227,41 @@ mod tests {
             state.finish_combat();
             assert!(resolved(&state).is_empty());
         }
+    }
+
+    /// REQ-DSL-003, CR 107.4a: spell history is read by colour whichever form the definition
+    /// uses, from the live spell and from its last known information.
+    #[test]
+    fn req_dsl_003_mana_spent_accepts_every_colour_word() {
+        let (mut w, id) = world(1, 0);
+        let mut history = crate::memory::SpellHistory::default();
+        for (kind, n) in [("red", 2), ("colorless", 1)] {
+            history.mana_spent.insert((kind.into(), "land".into()), n);
+        }
+        w.memories.get_mut_or_default(id).set_spell_history(history);
+        let mut departed = w.clone();
+        departed
+            .execute_one(GameEvent::ZoneChange {
+                object: id,
+                request: MoveRequest::new(ZoneKind::Graveyard),
+                cause: ZoneChangeCause::Other,
+            })
+            .unwrap();
+        for state in [&w, &departed] {
+            for (word, n) in [
+                ("red", 2),
+                ("Red", 2),
+                ("R", 2),
+                ("r", 2),
+                ("green", 0),
+                ("G", 0),
+                ("colorless", 1),
+            ] {
+                assert_eq!(state.mana_spent_to_cast(id, Some(word)), n, "{word}");
+            }
+            assert_eq!(state.mana_spent_to_cast(id, None), 3);
+        }
+        assert_eq!(w.interp_env().mana_spent_to_cast(id, Some("R")), 2);
     }
 
     /// CR 508.5 supplies the previous defender recorded in the hash.

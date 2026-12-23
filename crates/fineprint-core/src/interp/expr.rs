@@ -96,6 +96,19 @@ fn color_bit(word: &str) -> Option<u8> {
     }
 }
 
+/// The key under which spell history records mana of the colour that `word` names (a letter or a
+/// name, ASCII case-insensitive, like `HAS_COLOR`). Any other word is only lowercased.
+pub(crate) fn mana_color_key(word: &str) -> String {
+    match color_bit(word) {
+        Some(1) => "white".to_owned(),
+        Some(2) => "blue".to_owned(),
+        Some(4) => "black".to_owned(),
+        Some(8) => "red".to_owned(),
+        Some(16) => "green".to_owned(),
+        _ => word.to_ascii_lowercase(),
+    }
+}
+
 /// CR 700.5: whether a mana symbol's text form is of the colour that `word` names (a letter or
 /// a name, ASCII case-insensitive, like `HAS_COLOR`).
 pub(crate) fn symbol_has_color(symbol: &str, word: &str) -> bool {
