@@ -19,11 +19,13 @@ pub(super) const SELF_VAR: &str = "SELF";
 
 /// The keywords whose expansion has activated abilities, ascending. SOLVED has one only when
 /// the ability it wraps is activated (CR 702.169a).
-const ACTIVATED: [&str; 18] = [
+const ACTIVATED: [&str; 20] = [
     "AURA_SWAP",
     "CREW",
     "CYCLING",
+    "EMBALM",
     "EQUIP",
+    "ETERNALIZE",
     "EXHAUST",
     "FORECAST",
     "FORTIFY",

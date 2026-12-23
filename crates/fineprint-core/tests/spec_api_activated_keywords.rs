@@ -344,6 +344,38 @@ fn req_act_001_forecast_in_upkeep() {
     assert_eq!(t.count("hands", SUBJECT), 1);
 }
 
+/// REQ-ACT-001, CR 702.128a, 702.129a, 202.1b. The token is a Zombie copy without a mana cost;
+/// eternalize makes it 4/4.
+#[test]
+fn req_act_001_embalm_and_eternalize() {
+    for (id, pt) in [("EMBALM", (2, 2)), ("ETERNALIZE", (4, 4))] {
+        let mut t = table(creature("{4}", cost_only(id)), "graveyards");
+        use_it(&mut t);
+        assert_eq!(t.count("exile", SUBJECT), 1, "{id}");
+        let o = token(&t);
+        assert_eq!(stats(&o), pt, "{id}: {o}");
+        let o = &o["evaluatedCharacteristics"];
+        assert!(o["subtypes"].to_string().contains("Zombie"), "{id}: {o}");
+        assert!(o["subtypes"].to_string().contains("Elf"), "{id}: {o}");
+        assert_eq!(o["manaValue"].as_i64().unwrap_or(0), 0, "{id}: {o}");
+        assert!(o["manaCost"].is_null() || o["manaCost"] == "", "{id}: {o}");
+    }
+}
+fn tokens(t: &Table) -> Vec<Value> {
+    t.view()["zones"]["battlefield"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| !["t.bear", "t.land"].contains(&o["cardDefId"].as_str().unwrap()))
+        .cloned()
+        .collect()
+}
+fn token(t: &Table) -> Value {
+    let all = tokens(t);
+    assert_eq!(all.len(), 1, "{all:?}");
+    all[0].clone()
+}
+
 /// A sorcery with one target creature; the match below offers it the subject first.
 fn aimed(id: &str, effect: Value) -> CardDefinitionDSL {
     let targets = json!([{"slot": 0, "min": 1, "max": 1, "selector": creatures()}]);

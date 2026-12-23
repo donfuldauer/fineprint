@@ -455,6 +455,13 @@ fn exceptions_of(
             "toughness" => {
                 CopyException::SetToughness(ValueExpressionAST::Literal(int_of(WHAT, key, v)?))
             }
+            // CR 202.1b, 707.9b. "It has no mana cost."
+            "noManaCost" => {
+                if !bool_of(WHAT, key, v)? {
+                    continue;
+                }
+                CopyException::SetManaCost(None)
+            }
             "tapped" => {
                 extras.tapped = bool_of(WHAT, key, v)?;
                 continue;
