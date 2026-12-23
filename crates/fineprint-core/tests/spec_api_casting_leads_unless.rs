@@ -2,7 +2,8 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-//! Paying "unless you pay" costs with a mana part and a waterbend part while something resolves
+//! Paying "unless you pay" costs with a mana part and a waterbend part while something resolves,
+//! and what counts as waterbending wherever a waterbend cost is paid
 //! (REQ-CAST-001, REQ-DSL-014; CR 106.6, 118.12, 118.12a, 601.2g, 701.67a, 701.67c). Synthetic
 //! cards only.
 
@@ -229,6 +230,63 @@ fn req_dsl_014_watcher_sees_a_waterbend_instruction() {
     activate(&mut t, it, "go");
     complete(&mut t);
     assert_eq!(t.life(1), 1025);
+}
+
+/// REQ-CAST-001, REQ-DSL-014, CR 601.2h, 602.2b, 701.67a, 701.67c: a waterbend activation cost and a
+/// waterbend additional cost of a spell are waterbending too, exactly once for each payment,
+/// however it was paid: with mana, by tapping, or both.
+#[test]
+fn req_dsl_014_waterbend_costs_of_spells_and_abilities_waterbend_once() {
+    let mut failures = vec![];
+    for is_spell in [false, true] {
+        for (amount, tapped) in [(1, 0), (2, 0), (1, 1), (2, 2), (2, 1)] {
+            let cost = json!([waterbend(&format!("{{{amount}}}"))]);
+            let probe = if is_spell {
+                let run = json!({"kind": "SPELL", "abilityId": "run", "effect": [gain(5)]});
+                let mut more = fixed(
+                    "more",
+                    json!([{"type": "RULE", "kind": "ADDITIONAL_COST_REQUIRE",
+                        "keyword": "EXTRA", "optional": false, "cost": cost}]),
+                );
+                more["functionsIn"] = json!(["STACK"]);
+                card("test.probe", "Sorcery", &[], "{0}", json!([run, more]))
+            } else {
+                let go = activated("go", cost, json!([gain(5)]));
+                card("test.probe", "Enchantment", &[], "{0}", json!([go]))
+            };
+            let mut all = cards();
+            all.push(probe);
+            let mut t = game(all);
+            field(&mut t, "test.watcher");
+            for helper in &["test.trinket", "test.bear"][..tapped] {
+                field(&mut t, helper);
+            }
+            pool(&mut t, units(amount - tapped, &[]));
+            if is_spell {
+                let it = in_hand(&mut t, "test.probe");
+                cast(&mut t, it, "NORMAL");
+            } else {
+                let it = field(&mut t, "test.probe");
+                activate(&mut t, it, "go");
+            }
+            complete(&mut t);
+            let board = t.view()["zones"]["battlefield"].clone();
+            let used = board
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|o| o["status"]["tapped"] == true)
+                .count();
+            let result = (t.life(1), used, mana_left(&t));
+            // 5 from the spell or ability, 1000 for waterbending once.
+            if result != (1025, tapped, 0) {
+                failures.push(format!(
+                    "spell {is_spell}, {amount} with {tapped} tapped: {result:?}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 /// REQ-CAST-001, CR 118.12a, 701.67a: the same with mana made during the payment.

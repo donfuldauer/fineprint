@@ -95,7 +95,7 @@ fn req_ing_010a_creature_with_a_literal_power_comparison() {
 /// REQ-ING-010a, CR 601.2c: every other permanent type a target may need has a helper.
 #[test]
 fn req_ing_010a_other_permanent_types() {
-    let failures: Vec<_> = ["Artifact", "Enchantment", "Luminary", "Battle"]
+    let failures: Vec<_> = ["Artifact", "Enchantment", "Luminary", "Battle", "Land"]
         .into_iter()
         .flat_map(|kind| {
             let mine = json!({"op": "NOT", "condition": has_type("Creature")});
@@ -110,19 +110,24 @@ fn req_ing_010a_other_permanent_types() {
     assert!(failures.is_empty(), "{failures:?}");
 }
 
-/// REQ-ING-010a: a selector the smoke test cannot satisfy is still rejected, the land-only
-/// target included.
+/// REQ-ING-010a, CR 305.9: a selector nothing can satisfy is still rejected: a contradiction, and
+/// "counter target land spell", because a land is never a spell.
 #[test]
 fn req_ing_010a_unsupported_selectors_stay_rejected() {
-    refused(
-        aimed("{0}", within("BATTLEFIELD", has_type("Land"))),
-        "a land only",
-    );
     let never = json!({"op": "NOT", "condition": is_creature()});
     refused(
         aimed("{0}", within("BATTLEFIELD", both(&[is_creature(), never]))),
         "a contradiction",
     );
+    let counter = |predicate: Value| {
+        let spell = json!([{"kind": "SPELL", "abilityId": "run",
+            "targets": [target(0, within("STACK", predicate))],
+            "effect": [{"op": "COUNTER_SPELL", "objects": {"ref": "TARGET", "slot": 0}}]}]);
+        card("test.counter", "Instant", &[], "{0}", spell)
+    };
+    accepted(counter(is_creature()), "control: a creature spell");
+    refused(counter(has_type("Land")), "HAS_CARD_TYPE Land");
+    refused(counter(json!({"pred": "IS_LAND"})), "IS_LAND");
 }
 
 /// REQ-ING-010a, REQ-CAST-001, CR 107.3a, 601.2b, 601.2c: "power X or less" registers for a
