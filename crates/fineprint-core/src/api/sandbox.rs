@@ -19,6 +19,7 @@ impl RulesEngine {
         let json = serde_json::to_string(request).map_err(rejected)?;
         let s = self.sessions.get_mut(&id).ok_or(ApiError::UnknownSession)?;
         let cards = Arc::clone(&s.origin.cards);
+        let mut late = Vec::new();
         if let SandboxCommand::SpawnCard { card_def_id, .. } = &request.command
             && !s.origin.cards.contains_key(card_def_id)
             && let Some(def) = self.cards.get(card_def_id)
@@ -26,6 +27,7 @@ impl RulesEngine {
             let catalog = Arc::make_mut(&mut s.origin.cards);
             catalog.insert(card_def_id.clone(), def.clone());
             World::include_tokens(catalog, &self.cards);
+            late.extend(catalog.keys().filter(|k| !cards.contains_key(*k)).cloned());
         }
         let was_sandboxed = s.sandbox.sandboxed();
         let mut step = s.edit(request, json.clone()).inspect_err(|_| {
@@ -37,6 +39,10 @@ impl RulesEngine {
                 journal.sandbox_latch_at = Some(journal.actions.len());
             }
         })?;
+        if !late.is_empty() {
+            // An accepted edit is always recorded, so this is its position in `edits`.
+            s.late_cards.push((s.edits.len() - 1, late));
+        }
         step.domain_events = s.project_delta(id, Viewer::Spectator)?;
         let hash = s.checkpoint();
         let trusted = s.match_checkpoint();
@@ -728,5 +734,120 @@ mod tests {
             assert_eq!(q.choice_type, ChoiceType::ChooseOptionalTrigger);
             assert_eq!(q.chooser, P1);
         }
+    }
+
+    /// REQ-API-002, REQ-API-003. CR 702.106a. A late card's name is offered from its spawn on,
+    /// also after a restore, and to no choice made from the opening definitions.
+    #[test]
+    fn req_api_002_agenda_names_of_late_cards_survive_restore() {
+        use fineprint_dsl::card::LayoutBehavior;
+        const AGENDA: &str = "test.agenda_hidden";
+        // First of all names, so it becomes the default.
+        const LATE: &str = "test.a_late_name";
+        let named = |id: &str| {
+            let mut d = variant(id, SupportStatus::AutoParsed);
+            d.faces[0].name = id.into();
+            d
+        };
+        let mut agenda = named(AGENDA);
+        agenda.layout = LayoutBehavior::Intrigue;
+        let face = &mut agenda.faces[0];
+        face.card_types = vec!["Intrigue".into()];
+        face.subtypes.clear();
+        (face.power, face.toughness, face.mana_cost) = (None, None, None);
+        face.abilities = vec![
+            serde_json::from_value(serde_json::json!(
+                {"kind":"KEYWORD","abilityId":"agenda","keyword":"HIDDEN_AGENDA"}))
+            .unwrap(),
+        ];
+        let mut e = engine();
+        e.register_card_definitions(vec![agenda.seal().unwrap()]);
+        let mut cfg = config(TimeoutPolicy::AutoPass);
+        cfg.format.format_id = "intrigue".into();
+        cfg.format.deck.max_sideboard = 5;
+        for deck in &mut cfg.decks {
+            deck.sideboard = deck_of(AGENDA, 1).main;
+        }
+        let id = e.create_match(cfg, 23).unwrap();
+        let names = |e: &RulesEngine, id| e.session(id).unwrap().live.agenda_names();
+        let opening = names(&e, id);
+        assert!(!opening.contains(LATE));
+        let report = e.register_card_definitions(vec![named(LATE).seal().unwrap()]);
+        assert!(report.rejected.is_empty(), "{report:?}");
+        let default = |e: &RulesEngine, id| {
+            let q = e.get_pending_choice(id).unwrap().unwrap();
+            assert_eq!(q.choice_type, ChoiceType::ChooseCardName);
+            q.default_on_timeout
+        };
+        let answer = |name: &str| ChoiceResponse::SubmitCardName { name: name.into() };
+        let submit = |e: &mut RulesEngine, id, name: &str| {
+            let q = e.get_pending_choice(id).unwrap().unwrap();
+            let action = PlayerAction::Respond {
+                request_id: q.request_id,
+                response: answer(name),
+            };
+            e.submit_action(id, q.chooser, action)
+        };
+        let restore = |e: &mut RulesEngine, id| {
+            let bytes = e.serialize_state(id).unwrap();
+            let copy = e.deserialize_state(&bytes).unwrap();
+            assert_eq!(e.serialize_state(copy).unwrap(), bytes);
+            assert_eq!(e.get_pending_choice(copy), e.get_pending_choice(id));
+            assert_eq!(names(e, copy), names(e, id));
+            copy
+        };
+        // Player 1 chooses from the opening names, although the engine now knows the late card.
+        assert_eq!(default(&e, id), answer(AGENDA));
+        submit(&mut e, id, LATE).expect_err("not offered yet");
+        submit(&mut e, id, GREEN).unwrap();
+        assert_eq!(default(&e, id), answer(AGENDA));
+        // Player 2 is asked again after the spawn, and may name it.
+        let spawn = SandboxRequest {
+            command: SandboxCommand::SpawnCard {
+                card_def_id: LATE.into(),
+                zone: ZoneId::Hand(P1),
+                position: Position::Bottom,
+                owner: P1,
+                controller: P1,
+                face_down: false,
+            },
+            run_sba_and_triggers_after: true,
+        };
+        e.execute_sandbox_command(id, &spawn).unwrap();
+        let copy = restore(&mut e, id);
+        // The match below the edit opened with the opening names only, live and restored.
+        for session in [id, copy] {
+            let s = e.session(session).unwrap();
+            let mut cards = (*s.origin.cards).clone();
+            for (at, ids) in &s.late_cards {
+                assert_eq!((*at, ids.as_slice()), (0, &[LATE.to_owned()][..]));
+                cards.retain(|id, _| !ids.contains(id));
+            }
+            let opened = Session::open(Origin {
+                cards: Arc::new(cards),
+                ..s.origin.clone()
+            })
+            .unwrap();
+            assert_eq!(opened.live.agenda_names(), opening);
+            let mut expected = opening.clone();
+            expected.insert(LATE.into());
+            assert_eq!(names(&e, session), expected);
+            assert_eq!(default(&e, session), answer(LATE));
+        }
+        for refused in ["test.unknown", ""] {
+            assert_eq!(
+                submit(&mut e, copy, refused).unwrap_err(),
+                submit(&mut e, id, refused).unwrap_err()
+            );
+        }
+        assert_eq!(
+            submit(&mut e, copy, LATE).unwrap(),
+            submit(&mut e, id, LATE).unwrap()
+        );
+        assert_eq!(e.serialize_state(copy), e.serialize_state(id));
+        let copy = e
+            .deserialize_state(&e.serialize_state(id).unwrap())
+            .unwrap();
+        assert_eq!(play(&mut e, copy, 6), play(&mut e, id, 6));
     }
 }
