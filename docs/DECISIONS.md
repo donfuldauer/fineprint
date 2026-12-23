@@ -17731,3 +17731,15 @@ instead.
 **Rationale:** "Whenever one or more cards are put into graveyards" sees one event; "whenever a player discards one or more cards" sees one per player. CR 603.2c, 700.1. `dslVersion` stays "2.0" because the member is additive and omitted when absent.
 
 **Alternatives:** always grouping by player; guessing from the filters; deferring it.
+
+## Bug sweep — delayed triggers and combat state in the loop position (extends "shields, returns, protectors and departed objects in the loop position")
+
+**Decision** (#390):
+1. `delayed` holds the registered delayed triggers as a sorted multiset of source rank, controller, ability, captured values with objects by rank, one-shot flag, and uses capped at the limit that reads them. Equal one-shot entries count up to 32, equal entries with a duration once. A departed object has rank 0 and its entry stays.
+2. `combat` holds, by object rank, who attacks what, who blocks whom, the blocked flag, and whether the first of two damage steps has begun. In every other case the step, already in `turn`, tells whether damage was dealt.
+3. Registration numbers are left out everywhere. In `waiting` and `stack` a triggered delayed ability is written as its stored id and the ability itself; in `conditions` delayed abilities are written the same way, sorted, equal ones once. Other ability ids are unchanged.
+4. Both components are present only when non-empty. Nothing is stored in saves or checkpoints, and the state hash does not change. Prevention shields were already covered, including the remaining amount.
+
+**Rationale:** a one-shot delayed trigger is used up (CR 603.7b), so a chain of them ends by itself and is not a mandatory loop (CR 104.4b). A number that only grows would hide real loops.
+
+**Alternatives:** an uncapped count or the registration numbers (a chain that keeps creating delayed triggers never repeats); renumbering registrations (changes hashed state); the snapshot of first strikers (not needed to tell whether damage has begun).
