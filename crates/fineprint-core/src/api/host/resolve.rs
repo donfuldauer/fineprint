@@ -343,6 +343,7 @@ impl World {
             return false;
         }
         let mut scratch = self.clone();
+        scratch.play.source_symbol = self.source_symbol(req);
         a.cost.iter().all(|c| {
             matches!(c, fineprint_dsl::ability::CostAST::PayMana { .. })
                 || scratch.preview_activation_cost(req, c)
