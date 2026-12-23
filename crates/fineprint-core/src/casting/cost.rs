@@ -42,10 +42,12 @@
 //!   symbols: generic, colored, colorless, snow, hybrid, monocolored hybrid, colorless hybrid,
 //!   LifePaid and hybrid LifePaid; a variable symbol makes the whole entry ignored. Each
 //!   hybrid-type symbol (hybrid, monocolored hybrid, colorless hybrid, hybrid LifePaid) takes
-//!   the next element of the step's `hybrid_halves` (CR 118.7e).
+//!   the next element of the step's `hybrid_halves` (CR 118.7e). The mana of `WATERBEND` items
+//!   (also inside `COMPOSITE`) is reduced too, after the same kind of mana in the mana
+//!   component; it stays in its item (CR 701.67b).
 //! - `COST_MINIMUM`: `params["minimum"]` must be a non-negative JSON integer `N`. If the mana
-//!   component is payable and its total (every mana amount, the LifePaid life excluded) is below
-//!   `N`, generic mana is added to reach `N`.
+//!   component is payable and its total (every mana amount and the mana of `WATERBEND` items, the
+//!   LifePaid life excluded) is below `N`, generic mana is added to reach `N`.
 //! - `COST_SET`: the sum of every `PAY_MANA` in `cost` (generic, colored, colorless or snow
 //!   symbols only; at least one `PAY_MANA`) becomes the mana component; the non-mana part and
 //!   the LifePaid life are unchanged.
@@ -60,6 +62,7 @@ use fineprint_base::ids::EffectId;
 use fineprint_dsl::ability::{CostAST, RuleKind};
 use fineprint_dsl::mana::{Color, MAX_GENERIC, ManaCostDSL, ManaSymbol, Variable};
 
+use crate::keywords::waterbend_portion;
 use crate::layers::{CostStages, RuleEntry};
 
 /// The life paid for one LifePaid mana symbol paid with life (CR 601.2b).
@@ -193,32 +196,38 @@ impl ManaComponent {
             Amount::Snow => self.snow = self.snow.saturating_add(1),
         }
     }
+}
 
-    /// Reduces by one amount (CR 118.7a-d, 118.7g, 107.4h). No field goes below zero.
-    fn reduce_amount(&mut self, amount: Amount) {
-        match amount {
-            // CR 118.7a: a generic reduction affects only the generic component.
-            Amount::Generic(n) => self.generic = self.generic.saturating_sub(n),
-            // CR 118.7b-c: that color first; if the cost has none of it left, generic.
-            Amount::Colored(c) => {
-                let slot = self.colored_mut(c);
-                if *slot > 0 {
-                    *slot -= 1;
-                } else {
-                    self.generic = self.generic.saturating_sub(1);
-                }
+/// Reduces a cost by one amount (CR 118.7a-d, 118.7g, 107.4h). `parts` are the mana components of
+/// that one cost, in the order the reduction uses them up. No field goes below zero.
+fn reduce_amount(parts: &mut [ManaComponent], amount: Amount) {
+    let generic = match amount {
+        // CR 118.7a: a generic reduction affects only the generic component.
+        Amount::Generic(n) => n,
+        // CR 118.7b-c: that color first; if the cost has none of it left, generic.
+        Amount::Colored(c) => {
+            if let Some(part) = parts.iter_mut().find(|part| part.colored(c) > 0) {
+                *part.colored_mut(c) -= 1;
+                return;
             }
-            // CR 118.7b, 118.7d: colorless first, then generic.
-            Amount::Colorless => {
-                if self.colorless > 0 {
-                    self.colorless -= 1;
-                } else {
-                    self.generic = self.generic.saturating_sub(1);
-                }
-            }
-            // CR 118.7g: a snow reduction reduces generic; CR 107.4h: {S} is never reduced.
-            Amount::Snow => self.generic = self.generic.saturating_sub(1),
+            1
         }
+        // CR 118.7b, 118.7d: colorless first, then generic.
+        Amount::Colorless => {
+            if let Some(part) = parts.iter_mut().find(|part| part.colorless > 0) {
+                part.colorless -= 1;
+                return;
+            }
+            1
+        }
+        // CR 118.7g: a snow reduction reduces generic; CR 107.4h: {S} is never reduced.
+        Amount::Snow => 1,
+    };
+    let mut left = generic;
+    for part in parts {
+        let used = part.generic.min(left);
+        part.generic -= used;
+        left -= used;
     }
 }
 
@@ -514,23 +523,38 @@ pub fn determine_total_cost(
     }
 
     // CR 601.2f (c): reductions in the player's order, component-wise (CR 118.7a-g).
+    // CR 701.67a-b: waterbend mana is part of the total cost, but it stays in its own items, which
+    // reductions use after the rest of the mana.
+    let mut parts = vec![ManaComponent::default()];
+    if let ManaPart::Payable(total) = mana {
+        parts = vec![total];
+        collect_waterbend(&other, &mut parts);
+    }
     let ordered = order_reductions(&stages.reductions, reductions)?;
     for (entry, step) in ordered {
         let Some(symbols) = reduction_symbols(entry) else {
             continue;
         };
         let amounts = choose_halves(&symbols, &step.hybrid_halves)?;
-        if let ManaPart::Payable(total) = &mut mana {
-            for amount in amounts {
-                total.reduce_amount(amount);
-            }
+        for amount in amounts {
+            reduce_amount(&mut parts, amount);
         }
+    }
+    let mut waterbend = 0u64;
+    if let ManaPart::Payable(total) = &mut mana
+        && let Some((plain, items)) = parts.split_first()
+    {
+        *total = *plain;
+        waterbend = items
+            .iter()
+            .fold(0, |sum, item| item.total().saturating_add(sum));
+        store_waterbend(&mut other, &mut items.iter())?;
     }
 
     // CR 601.2f (d): effects that directly affect the total cost, in list order.
     for entry in &stages.total_effects {
         if let ManaPart::Payable(total) = &mut mana {
-            apply_total_effect(entry, total);
+            apply_total_effect(entry, total, waterbend);
         }
     }
 
@@ -540,6 +564,37 @@ pub fn determine_total_cost(
         life_payment: life,
         other,
     })
+}
+
+/// Appends the mana of every waterbend item in order, also inside COMPOSITE (CR 701.67a).
+fn collect_waterbend(items: &[CostAST], parts: &mut Vec<ManaComponent>) {
+    for item in items {
+        if let CostAST::Composite { costs } = item {
+            collect_waterbend(costs, parts);
+        } else {
+            parts.extend(waterbend_portion(item));
+        }
+    }
+}
+
+/// Writes the reduced mana back to the items [`collect_waterbend`] read, in the same order.
+fn store_waterbend(
+    items: &mut [CostAST],
+    parts: &mut std::slice::Iter<'_, ManaComponent>,
+) -> Result<(), CostError> {
+    for item in items {
+        if let CostAST::Composite { costs } = item {
+            store_waterbend(costs, parts)?;
+        } else if let Some(before) = waterbend_portion(item)
+            && let Some(after) = parts.next()
+            && before != *after
+        {
+            *item = CostAST::Waterbend {
+                mana: after.to_mana_cost()?,
+            };
+        }
+    }
+    Ok(())
 }
 
 /// The mana and non-mana items a `COST_INCREASE` entry adds, or `None` if the entry is ignored
@@ -655,8 +710,9 @@ fn choose_halves(
 }
 
 /// Applies one `COST_MINIMUM` or `COST_SET` entry to a payable mana component (CR 601.2f);
-/// malformed entries are ignored.
-fn apply_total_effect(entry: &RuleEntry, total: &mut ManaComponent) {
+/// malformed entries are ignored. `waterbend` is the mana of the waterbend items, which counts
+/// toward a minimum.
+fn apply_total_effect(entry: &RuleEntry, total: &mut ManaComponent, waterbend: u64) {
     match entry.modification.kind {
         RuleKind::CostMinimum => {
             let Some(minimum) = entry
@@ -667,7 +723,7 @@ fn apply_total_effect(entry: &RuleEntry, total: &mut ManaComponent) {
             else {
                 return;
             };
-            let current = total.total();
+            let current = total.total().saturating_add(waterbend);
             if current < minimum {
                 total.add_amount(Amount::Generic(minimum - current));
             }
@@ -1610,6 +1666,64 @@ mod tests {
             }
             // Without hybrid halves the result does not depend on the order.
             assert!(results.windows(2).all(|w| w[0] == w[1]));
+        }
+    }
+
+    /// REQ-CAST-001; CR 601.2f, 118.7a, 118.7c, 701.67a-b: reductions use up the generic mana
+    /// outside the waterbend cost first, then the waterbend mana, which stays in its item.
+    #[test]
+    fn req_cast_001_reductions_reach_waterbend_items() {
+        let waterbend = |text: &str| CostAST::Waterbend { mana: mana(text) };
+        let nested = |text: &str| CostAST::Composite {
+            costs: vec![CostAST::TapSource, waterbend(text)],
+        };
+        for (plain, first, second, less, expected) in [
+            ("{2}", "{3}", "{1}", "{1}", ("{1}", "{3}", "{1}")),
+            ("{2}", "{3}", "{1}", "{4}", ("{0}", "{1}", "{1}")),
+            ("{2}", "{3}", "{1}", "{9}", ("{0}", "{0}", "{0}")),
+            // A color anywhere in the cost comes before generic mana; {S} is never reduced.
+            ("{2}", "{1}{U}", "{S}", "{U}", ("{2}", "{1}", "{S}")),
+            (
+                "{1}{U}",
+                "{1}{U}",
+                "{1}",
+                "{U}{U}{U}",
+                ("{0}", "{1}", "{1}"),
+            ),
+            ("{0}", "{1}{C}", "{1}", "{C}{C}{S}", ("{0}", "{0}", "{0}")),
+        ] {
+            let locked = determine_total_cost(
+                &basis(plain),
+                &[CostBasis::free(vec![waterbend(first), nested(second)])],
+                &reductions_stage(vec![entry(1, RuleKind::CostReduction, vec![pay(less)])]),
+                &steps(&[1]),
+            )
+            .expect("locked");
+            assert_eq!(
+                text(&locked),
+                expected.0,
+                "{plain} {first} {second} - {less}"
+            );
+            assert_eq!(
+                locked.other(),
+                &[waterbend(expected.1), nested(expected.2)],
+                "{plain} {first} {second} - {less}"
+            );
+        }
+    }
+
+    /// REQ-CAST-001; CR 601.2f: waterbend mana counts toward a minimum total cost.
+    #[test]
+    fn req_cast_001_waterbend_mana_counts_toward_a_minimum() {
+        for (n, expected) in [(3, "{0}"), (7, "{2}")] {
+            let stages = CostStages {
+                total_effects: vec![minimum(1, json!(n))],
+                ..CostStages::default()
+            };
+            let items = vec![CostAST::Waterbend { mana: mana("{5}") }];
+            let locked =
+                determine_total_cost(&CostBasis::free(items), &[], &stages, &[]).expect("locked");
+            assert_eq!(text(&locked), expected);
         }
     }
 

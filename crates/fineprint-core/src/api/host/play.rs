@@ -71,6 +71,9 @@ pub(crate) struct Play {
     /// The source of the activation being paid and its own `{T}` or `{Q}` item, set only while
     /// costs are paid or previewed: never encoded or hashed.
     pub(super) source_symbol: Option<(ObjectId, CostAST)>,
+    /// While one cost item is paid with choices: the actions it performs, which are proposed to
+    /// the replacement effects afterwards (CR 118.11). Never encoded or hashed.
+    pub(super) cost_actions: Option<Vec<(casting::CostAction, Vec<ObjectId>)>>,
     /// The ability being activated, as it was announced: paying its costs can remove it from its
     /// source. Set only during the activation: never encoded or hashed.
     pub(super) activating: Option<(ObjectId, ActivatedAbilityAST)>,
@@ -698,18 +701,32 @@ impl World {
 
     pub(super) fn available_pool(&self, p: PlayerId, exclude: Option<ObjectId>) -> ManaPool {
         let mut pool = self.mana_pool(p).clone();
+        // CR 118.3, 605.3a. One source can be tapped for mana once and then sacrificed for mana
+        // by another ability, unless one ability does both.
         let mut largest = BTreeMap::new();
         for (id, a) in self.available_mana_abilities(p) {
             if Some(id) != exclude
                 && let Some(units) = self.production(id, &a)
             {
-                let best = largest.entry(id).or_insert_with(Vec::new);
+                let taps = self
+                    .activation(id, &a)
+                    .is_none_or(|a| a.cost.contains(&CostAST::TapSource));
+                let [tap, sacrifice, both]: &mut [Vec<_>; 3] = largest.entry(id).or_default();
+                let best = match (taps, self.mana_ability_uses_up_source(p, id, &a)) {
+                    (true, true) => both,
+                    (false, true) => sacrifice,
+                    (_, false) => tap,
+                };
                 if units.len() > best.len() {
                     *best = units;
                 }
             }
         }
-        for (id, units) in largest {
+        for (id, [mut units, sacrifice, both]) in largest {
+            units.extend(sacrifice);
+            if both.len() > units.len() {
+                units = both;
+            }
             for t in units {
                 pool.add(ManaUnit::new(t, id));
             }
@@ -1190,6 +1207,7 @@ impl World {
                     crate::memory::ChoiceValue::Number(power),
                 );
             txn.state_mut().execute_one(GameEvent::Tap { object: id })?;
+            txn.state_mut().play.hooks.tapped_for_cost.insert(id);
         }
         for power in teamwork {
             txn.state_mut()
@@ -1213,6 +1231,7 @@ impl World {
         *self = txn
             .into_state()
             .map_err(|e| failure(format!("transaction: {e:?}")))?;
+        self.play.hooks.tapped_for_cost.clear();
         if matches!(result, PayOutcome::Committed { .. }) {
             self.finish_entry(req, stack_object, &proposal)?;
             if let Some(source) = prepared

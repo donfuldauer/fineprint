@@ -182,6 +182,53 @@ impl World {
         }
         Ok(())
     }
+    /// CR 601.2b, 601.2f. The most mana that the creature tapped for harmonize and the permanents
+    /// sacrificed for emerge or offering, which are chosen with or after X, can take off.
+    pub(super) fn announced_discount(
+        &self,
+        req: &CastRequest,
+        spec: &CostSpec,
+        all: &CostChoice,
+    ) -> u64 {
+        let tapped = spec
+            .harmonize_candidates
+            .iter()
+            .filter_map(|&id| u64::try_from(self.object(id)?.power?).ok())
+            .max()
+            .unwrap_or(0);
+        let sacrificed = |alternative| {
+            let costs = CostChoice {
+                alternative,
+                ..all.clone()
+            };
+            self.sacrifices_for(req, &costs)
+                .into_iter()
+                .map(|(selector, emerge)| {
+                    self.eligible(
+                        req.caster,
+                        req.object,
+                        &CostAction::Sacrifice,
+                        Some(&selector),
+                    )
+                    .into_iter()
+                    .filter_map(|id| self.sacrifice_pick(id, selector.clone(), emerge).reduction)
+                    .map(|mana| {
+                        mana.symbols()
+                            .iter()
+                            .map(|&s| super::symbols::amount(s))
+                            .fold(0, u64::saturating_add)
+                    })
+                    .max()
+                    .unwrap_or(0)
+                })
+                .fold(0, u64::saturating_add)
+        };
+        (0..spec.alternative_costs.len().max(1))
+            .map(|i| sacrificed(Some(i as u32)))
+            .max()
+            .unwrap_or(0)
+            .saturating_add(tapped)
+    }
     fn apply_sacrifice_reduction(stages: &mut CostStages, player: PlayerId, pick: &Sacrifice) {
         if let Some(mana) = pick.reduction.clone() {
             let modification = RuleModification::new(RuleKind::CostReduction);
@@ -1056,10 +1103,7 @@ impl World {
             only_if_met,
             is_loyalty: a.is_loyalty == Some(true),
             loyalty_activated_this_turn: self.play.loyalty.contains(&id),
-            requires_tap_symbol: a
-                .cost
-                .iter()
-                .any(|c| matches!(c, CostAST::TapSource | CostAST::UntapSource)),
+            requires_tap_symbol: own_symbol(id, &a.cost).is_some(),
             is_creature: self
                 .combat_object(id)
                 .is_some_and(|v| v.characteristics.card_types.contains("Creature")),
@@ -1240,6 +1284,11 @@ impl ActivateState for World {
 }
 
 impl World {
+    /// CR 107.4h, 205.4g. Whether `id` has the snow supertype now, whatever is printed on it.
+    fn is_snow(&self, id: ObjectId) -> bool {
+        self.object(id)
+            .is_some_and(|o| o.characteristics.supertypes.contains("Snow"))
+    }
     fn output_restriction(&self, id: ObjectId, name: &str) -> Option<crate::mana::ManaRestriction> {
         let a = self.activation(id, name)?;
         matches!(a.effect.as_slice(),[fineprint_dsl::effect::Instruction::NativeEffect(n)] if n.params.get("exceptNonartifactSpells").and_then(serde_json::Value::as_bool)==Some(true))
@@ -1287,9 +1336,7 @@ impl PayState for World {
                 entry.uses_tap = self
                     .activation(id, &name)
                     .is_none_or(|a| a.cost.contains(&CostAST::TapSource));
-                entry.source_is_snow = self
-                    .face(id)
-                    .is_some_and(|f| f.supertypes.iter().any(|s| s == "Snow"));
+                entry.source_is_snow = self.is_snow(id);
                 Some(entry)
             })
             .collect();
@@ -1438,7 +1485,10 @@ impl PayState for World {
             }
             CostAST::ReturnToHand { selector } => (CostAction::ReturnToHand, selector, &one),
             CostAST::Reveal { selector } => (CostAction::Reveal, selector, &one),
-            _ => return Ok(self.pay_cost_item(p, id, item)),
+            CostAST::Composite { costs } => {
+                return pay_composite_with_choices(self, ctx, p, id, source, costs);
+            }
+            _ => return self.pay_item_with_replacements(ctx, p, id, source, item),
         };
         let Some(n) = self
             .amount(p, source, count)
@@ -1651,6 +1701,16 @@ impl PayState for World {
         }
     }
     fn purpose(&self, _: PlayerId, id: ObjectId) -> SpendPurpose {
+        // CR 106.6, 602.2b. The source of the ability being activated stands for that ability
+        // in every zone.
+        if self
+            .play
+            .activating
+            .as_ref()
+            .is_some_and(|(source, _)| *source == id)
+        {
+            return SpendPurpose::new(["ability"]);
+        }
         // A spell being paid for is never on the battlefield: a permanent stands for its ability.
         if let Some(record) = self
             .zones
@@ -1668,12 +1728,13 @@ impl PayState for World {
     }
 }
 
-/// The first `{T}` or `{Q}` item of an activation cost, with its source.
+/// The first `{T}` or `{Q}` item of an activation cost, also inside COMPOSITE, with its source.
 fn own_symbol(source: ObjectId, costs: &[CostAST]) -> Option<(ObjectId, CostAST)> {
-    costs
-        .iter()
-        .find(|c| matches!(c, CostAST::TapSource | CostAST::UntapSource))
-        .map(|c| (source, c.clone()))
+    costs.iter().find_map(|c| match c {
+        CostAST::TapSource | CostAST::UntapSource => Some((source, c.clone())),
+        CostAST::Composite { costs } => own_symbol(source, costs),
+        _ => None,
+    })
 }
 
 impl CostHost for World {
@@ -1800,6 +1861,10 @@ impl CostHost for World {
         action: &CostAction,
         objects: &[ObjectId],
     ) -> Result<ManaActivation, PayError> {
+        if let Some(actions) = &mut self.play.cost_actions {
+            actions.push((action.clone(), objects.to_vec()));
+            return Ok(ManaActivation::default());
+        }
         self.apply_with_replacements(p, source, action, objects, None)
             .map_err(|_| PayError::Unpayable)?
     }
@@ -1858,11 +1923,12 @@ impl CostHost for World {
 
 impl World {
     /// Whether this mana ability taps or uses up its source while that is chosen to be tapped
-    /// for the waterbend cost being paid (CR 701.67a, 701.26a). Intrinsic abilities tap.
+    /// for the waterbend, harmonize or teamwork cost being paid (CR 601.2g, 701.67a, 701.26a).
+    /// Intrinsic abilities tap.
     fn uses_up_reserved(&self, id: ObjectId, name: &str) -> bool {
         use fineprint_dsl::expr::ReferenceAST;
         let own = |s: &ObjectSelectorAST| *s == ObjectSelectorAST::Ref(ReferenceAST::SelfRef);
-        self.play.hooks.reserved.contains(&id)
+        (self.play.hooks.reserved.contains(&id) || self.play.hooks.tapped_for_cost.contains(&id))
             && self.activation(id, name).is_none_or(|a| {
                 a.cost.iter().any(|c| match c {
                     CostAST::TapSource | CostAST::UntapSource => true,
@@ -1877,6 +1943,41 @@ impl World {
                     _ => false,
                 })
             })
+    }
+    /// Pays a cost item that asks its payer nothing, with replacements applied to what it does to
+    /// objects (CR 118.11). Such an item performs at most one action, as its last step, so the
+    /// action can wait until the item has checked and paid the rest.
+    fn pay_item_with_replacements(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        id: ObjectId,
+        source: ObjectId,
+        item: &CostAST,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        let outer = self.play.cost_actions.replace(vec![]);
+        let paid = self.pay_cost_item(p, id, item);
+        let actions = std::mem::replace(&mut self.play.cost_actions, outer);
+        let mut done = match paid {
+            Ok(done) => done,
+            Err(error) => return Ok(Err(error)),
+        };
+        for (action, objects) in actions.unwrap_or_default() {
+            match self.apply_with_replacements(p, source, &action, &objects, Some(&mut *ctx))? {
+                Ok(paid) => done.library_touching |= paid.library_touching,
+                Err(error) => return Ok(Err(error)),
+            }
+        }
+        // The symbol is paid even if the permanent did not become tapped or untapped.
+        if self
+            .play
+            .source_symbol
+            .as_ref()
+            .is_some_and(|(object, symbol)| *object == source && symbol == item)
+        {
+            self.play.source_symbol = None;
+        }
+        Ok(Ok(done))
     }
     fn spell_purpose(&self, id: ObjectId, face_index: u32, face_down: bool) -> SpendPurpose {
         let mut purpose = SpendPurpose::new(["spell"]);
@@ -1990,9 +2091,7 @@ impl World {
                 }
             })
             .collect();
-        let snow = self
-            .face(id)
-            .is_some_and(|f| f.supertypes.iter().any(|s| s == "Snow"));
+        let snow = self.is_snow(id);
         // The caller drops this state on an error.
         let paying = std::mem::replace(&mut self.play.source_symbol, own_symbol(id, &costs));
         let activating =

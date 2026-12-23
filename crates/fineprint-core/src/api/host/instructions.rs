@@ -32,6 +32,10 @@ pub(super) struct Hooks {
     pub(super) entry_lore: Vec<GameEvent>,
     // Permanents already chosen to be tapped for the waterbend cost being paid (CR 701.67a).
     pub(super) reserved: std::collections::BTreeSet<ObjectId>,
+    // Creatures tapped for harmonize or teamwork as part of the total cost being paid. Mana
+    // abilities come first (CR 601.2g), so they cannot use these up. Set only while the total
+    // cost of a spell is paid: never encoded or hashed.
+    pub(super) tapped_for_cost: std::collections::BTreeSet<ObjectId>,
     pub(super) token_id: Option<String>,
     pub(super) token_copies: BTreeMap<CardId, (Option<crate::layers::CopiableValues>, bool)>,
     pub(super) shields: Vec<(EffectId, ExpiryHook)>,

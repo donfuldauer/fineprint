@@ -13,7 +13,7 @@ use crate::mana::{SpendPurpose, preview_auto_tap_with};
 use crate::state::DesignationValue;
 use crate::txn::Transactions;
 use fineprint_dsl::ability::{AbilityAST, CostAST};
-use fineprint_dsl::mana::{ManaCostDSL, ManaSymbol, Variable};
+use fineprint_dsl::mana::ManaCostDSL;
 
 pub(super) struct Route {
     route_kind: String,
@@ -262,7 +262,8 @@ impl World {
         }
         let route = routes.remove(index);
         let slots = super::symbols::labels(&route.costs, false);
-        let x_range=route.costs.iter().any(|c|matches!(c,CostAST::PayMana{mana} if mana.symbols().contains(&ManaSymbol::Variable(Variable::X)))).then(||(0,self.available_pool(p,None).len() as u64));
+        let x_range =
+            super::symbols::has_x(&route.costs).then(|| (0, self.x_capacity(p, &route.costs)));
         let (answers, x) = super::symbols::ask_mana(ctx, p, id, slots, x_range, "CR 107.3d")?;
         let cost = route
             .lock(x, &answers)

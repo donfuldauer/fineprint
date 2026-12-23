@@ -359,7 +359,7 @@ impl World {
             // Mana costs, waterbend included, wait for the mana abilities (CR 601.2g):
             // `affordable` checks them.
             matches!(c, fineprint_dsl::ability::CostAST::PayMana { .. })
-                || !waterbend_mana(std::slice::from_ref(c)).is_zero()
+                || super::symbols::has_waterbend(std::slice::from_ref(c))
                 || scratch.preview_activation_cost(req, c)
         })
     }
