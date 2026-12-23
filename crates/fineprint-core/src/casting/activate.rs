@@ -430,7 +430,8 @@ fn timing_allows(timing: ActivationTiming, ctx: &TimingContext) -> bool {
         // CR 602.5d, 307.5: own turn, main phase, empty stack.
         ActivationTiming::Sorcery => ctx.sorcery_timing(),
         ActivationTiming::YourTurn => ctx.is_own_turn(),
-        ActivationTiming::OpponentTurn => !ctx.is_own_turn(),
+        // CR 800.4j: with no active player it is nobody's turn, so not an opponent's either.
+        ActivationTiming::OpponentTurn => ctx.active_player.is_some() && !ctx.is_own_turn(),
         ActivationTiming::CombatOnly => ctx.in_combat(),
     }
 }
