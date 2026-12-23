@@ -210,6 +210,17 @@ fn req_dsl_008_own_cost_change_is_about_the_spell_itself() {
     for (text, cost, castable) in [
         ("This spell costs {1} less to cast.", "{1}", true),
         ("This spell costs {1} more to cast.", "{0}", false),
+        // Nobody controls an artifact.
+        (
+            "As long as you control an artifact, this spell costs {1} less to cast.",
+            "{1}",
+            false,
+        ),
+        (
+            "As long as you control an artifact, this spell costs {1} more to cast.",
+            "{0}",
+            true,
+        ),
         (
             "Creature spells you cast cost {1} less to cast.",
             "{1}",

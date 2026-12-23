@@ -20,7 +20,7 @@ use crate::memory::SpellHistory;
 use crate::triggers::TriggerEvent;
 use fineprint_dsl::ability::{AbilityAST, RuleKind, RuleModification, StaticEffect};
 use fineprint_dsl::ability::{ActivatedAbilityAST, ActivationLimit, CostAST, EventKind};
-use fineprint_dsl::expr::{ObjectSelectorAST, ValueExpressionAST, Zone};
+use fineprint_dsl::expr::{ObjectSelectorAST, PredicateAST, ValueExpressionAST, Zone};
 use fineprint_dsl::mana::Color;
 
 // CR 702.56a-b. The request uses distinct indices. Every repeatable
@@ -206,6 +206,15 @@ impl World {
         let Some(face) = self.face_at(id, index) else {
             return out;
         };
+        // CR 601.2b. A condition on the ability gates the cost change itself.
+        let holds = |pred: &PredicateAST| {
+            self.object(id)
+                .or_else(|| self.lki(id))
+                .is_some_and(|subject| {
+                    let ctx = context(subject.controller.unwrap_or(subject.owner), id);
+                    eval_predicate_object(self, &ctx, pred, &subject).unwrap_or(false)
+                })
+        };
         for a in &face.abilities {
             match a {
                 AbilityAST::Keyword(k)
@@ -236,22 +245,21 @@ impl World {
                                             face.subtypes.iter().any(|s| types.contains(s))
                                         });
                                 }
-                                self.object(id)
-                                    .or_else(|| self.lki(id))
-                                    .is_some_and(|subject| {
-                                        let ctx = context(
-                                            subject.controller.unwrap_or(subject.owner),
-                                            id,
-                                        );
-                                        eval_predicate_object(self, &ctx, pred, &subject)
-                                            .unwrap_or(false)
-                                    })
+                                holds(pred)
                             })
                         });
                         out.extend(e.rules().into_iter().cloned());
                     }
                 }
-                AbilityAST::Static(a) => {
+                // CR 113.6b. An ability stated to function only on the battlefield changes
+                // nothing about its own card elsewhere.
+                AbilityAST::Static(a)
+                    if a.base
+                        .functions_in
+                        .as_ref()
+                        .is_none_or(|zs| zs.iter().any(|z| *z != Zone::Battlefield))
+                        && a.base.condition.as_ref().is_none_or(holds) =>
+                {
                     for e in &a.effects {
                         if let StaticEffect::Rule(r) = e {
                             out.push(r.clone());

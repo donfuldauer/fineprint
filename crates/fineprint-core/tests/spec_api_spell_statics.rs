@@ -240,3 +240,46 @@ fn req_dsl_014_affinity_leaves_the_permanents_abilities_alone() {
     g.play("test.source", "NORMAL");
     assert_eq!(g.offered("test.source", "go"), None, "{{2}} without mana");
 }
+
+/// REQ-DSL-008; CR 601.2f, 113.6b: a card's own cost change applies only while the condition of
+/// the ability holds, and not at all when the ability functions only on the battlefield.
+#[test]
+fn req_dsl_008_own_cost_change_obeys_condition_and_zones() {
+    let artifact = json!({"pred":"COMPARE","cmp":"GE","rhs":{"LITERAL":1},
+        "lhs":{"COUNT":{"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}}}});
+    let change = |kind: &str, extra: Value| {
+        let mut a = rule(json!({"type":"RULE","kind":kind,"genericAmount":{"LITERAL":1}}));
+        a.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        json!([a, spell()])
+    };
+    let gated = json!({"condition":artifact});
+    let mut g = Game::new(vec![
+        card(
+            "test.less",
+            "Instant",
+            "{1}",
+            change("COST_REDUCTION", gated.clone()),
+        ),
+        card(
+            "test.more",
+            "Instant",
+            "{0}",
+            change("COST_INCREASE", gated),
+        ),
+        card(
+            "test.elsewhere",
+            "Instant",
+            "{1}",
+            change("COST_REDUCTION", json!({"functionsIn":["BATTLEFIELD"]})),
+        ),
+        card("test.relic", "Artifact", "{0}", json!([])),
+    ]);
+    assert!(!g.casts("test.less") && g.casts("test.more"), "no artifact");
+    g.play("test.relic", "NORMAL");
+    assert!(g.casts("test.less") && !g.casts("test.more"), "an artifact");
+    assert!(!g.casts("test.elsewhere"));
+    g.play("test.less", "NORMAL");
+    assert_eq!(g.life(), 21);
+}
