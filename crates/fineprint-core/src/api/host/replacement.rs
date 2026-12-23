@@ -241,10 +241,11 @@ impl World {
         self.rules_for_entrant(event, None)
     }
     /// The keyword abilities that replace `event` from the one zone they function in, read from
-    /// the live characteristics of the objects there (CR 113.6b, 702.52a).
+    /// the live characteristics of the objects there (CR 113.6b, 702.52a, 702.88a).
     fn keyword_rules(&self, event: EventKind) -> Vec<Rule> {
         let (keyword, kind) = match event {
             EventKind::Drawn => ("DREDGE", ZoneKind::Graveyard),
+            EventKind::ZoneChange => ("REBOUND", ZoneKind::Stack),
             _ => return vec![],
         };
         let ids: Vec<_> = match kind {
@@ -348,6 +349,29 @@ impl World {
         });
         self.play.hooks.replacing.pop();
         outcome
+    }
+
+    /// Whether spell `id` was cast from `zone` of its controller. The event log keeps the move
+    /// that put it onto the stack (CR 601.2a); a copy of a spell was not moved there.
+    fn spell_cast_from(&self, id: ObjectId, zone: ZoneKind) -> bool {
+        self.zones.object(id).is_some_and(|o| {
+            o.zone == ZoneId::Stack
+                && (zone != ZoneKind::Hand || o.controller == o.owner)
+                && self
+                    .events
+                    .log()
+                    .batches()
+                    .iter()
+                    .rev()
+                    .flat_map(|b| &b.events)
+                    .find_map(|e| match e.outcome {
+                        crate::events::Outcome::ZoneChange(m) if m.new == id && m.old != id => {
+                            Some(m.from.kind())
+                        }
+                        _ => None,
+                    })
+                    == Some(zone)
+        })
     }
 
     fn rules_for_entrant(&self, event: EventKind, entrant: Option<ObjectId>) -> Vec<Rule> {
@@ -510,15 +534,30 @@ impl World {
                     {
                         return false;
                     }
-                    if !matches!(r.field("to"), Some(Field::Zone(_)))
-                        && !(matches!(
-                            r.ability.replace_with.as_slice(),
-                            [ReplacementOp::Skip | ReplacementOp::Instead { .. }]
-                        ) && self
+                    let runs = match r.ability.replace_with.as_slice() {
+                        [ReplacementOp::Skip] => self
                             .play
                             .injected_replacements
                             .iter()
-                            .any(|(s, _, a)| *s == r.source && a == &r.ability))
+                            .any(|(s, _, a)| *s == r.source && a == &r.ability),
+                        [ReplacementOp::Instead { instructions }] => {
+                            instructions.iter().all(super::instructions::supported)
+                                && self.rule_condition_holds(r)
+                        }
+                        _ => matches!(r.field("to"), Some(Field::Zone(_))),
+                    };
+                    if !runs {
+                        return false;
+                    }
+                    // CR 608.2n. Only the last step of a spell that resolved.
+                    if let Some(Field::Bool(resolving)) = r.filter("resolving")
+                        && *resolving != (self.play.hooks.resolved_spell == Some(id))
+                    {
+                        return false;
+                    }
+                    if let Some(Field::Zone(from)) = r.filter("castFrom")
+                        && !crate::effects::zone_kind(*from)
+                            .is_some_and(|zone| self.spell_cast_from(id, zone))
                     {
                         return false;
                     }

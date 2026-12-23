@@ -169,3 +169,88 @@ fn req_dsl_014_dredge_needs_enough_library_cards() {
     assert_eq!(t.count("graveyards", "test.filler"), 0);
     assert_eq!(t.count("hands", "test.k"), 0);
 }
+
+fn rebound() -> CardDefinitionDSL {
+    gain("test.k", &[kw("REBOUND", Value::Null)])
+}
+
+// REQ-DSL-014, REQ-EVENT-001. CR 702.88a, 702.88b, 603.7.
+#[test]
+fn req_dsl_014_rebound_exiles_and_recasts_once() {
+    let mut t = Table::new(&[(rebound(), 3), (filler(), 9)], 2, 4);
+    let held = t.count("hands", "test.k");
+    assert!(held > 0);
+    t.act("test.k", None);
+    assert_eq!(t.life(1), 21);
+    assert_eq!(t.count("exile", "test.k"), 1);
+    assert_eq!(t.count("graveyards", "test.k"), 0);
+    // Not at the opponent's upkeep.
+    t.advance_to(2, "MAIN");
+    assert_eq!(t.life(1), 21);
+    t.advance_to(3, "MAIN");
+    assert_eq!(t.life(1), 22);
+    // Cast from exile, it does not rebound again.
+    assert_eq!(t.count("exile", "test.k"), 0);
+    assert_eq!(t.count("graveyards", "test.k"), 1);
+    t.advance_to(5, "MAIN");
+    assert_eq!(t.life(1), 22);
+}
+
+// REQ-DSL-014. CR 702.88a: the player may decline, and the card stays exiled.
+#[test]
+fn req_dsl_014_rebound_recast_is_optional() {
+    let mut t = Table::new(&[(rebound(), 3), (filler(), 9)], 2, 4);
+    t.act("test.k", None);
+    t.accept = false;
+    t.advance_to(3, "MAIN");
+    assert_eq!(t.life(1), 21);
+    assert_eq!(t.count("exile", "test.k"), 1);
+}
+
+// REQ-DSL-014. CR 702.88a, 702.88c.
+#[test]
+fn req_dsl_014_rebound_needs_a_cast_from_hand_that_resolves() {
+    // Two instances exile and recast the card once.
+    let k = kw("REBOUND", Value::Null);
+    let twice = gain("test.k", &[k.clone(), again(k.clone())]);
+    let mut t = Table::new(&[(twice, 3), (filler(), 9)], 2, 4);
+    t.act("test.k", None);
+    assert_eq!(t.count("exile", "test.k"), 1);
+    t.advance_to(3, "MAIN");
+    assert_eq!(t.life(1), 22);
+    // Cast from the graveyard.
+    let dig = sorcery(
+        "test.dig",
+        Value::Null,
+        json!([
+            {"op": "MILL", "player": {"ref": "CONTROLLER"}, "count": {"LITERAL": 3}},
+            {"op": "CAST_FROM", "withoutPaying": true, "objects": {"zones": ["GRAVEYARD"],
+                "pred": "HAS_KEYWORD", "keyword": "REBOUND"}}
+        ]),
+        &[],
+    );
+    let mut t = (7..)
+        .map(|seed| Table::seeded(&[(dig.clone(), 1), (rebound(), 3)], 2, 3, seed))
+        .find(|t| t.count("hands", "test.dig") == 1)
+        .unwrap();
+    t.act("test.dig", None);
+    assert_eq!(t.life(1), 23);
+    assert_eq!(t.count("exile", "test.k"), 0);
+    assert_eq!(t.count("graveyards", "test.k"), 3);
+    // Countered.
+    let mut counter = sorcery(
+        "test.counter",
+        Value::Null,
+        json!([{"op": "COUNTER_SPELL", "objects": {"zones": ["STACK"],
+            "pred": "HAS_CARD_TYPE", "value": {"name": "Sorcery"}}}]),
+        &[],
+    );
+    counter.faces[0].card_types = vec!["Instant".into()];
+    let counter = counter.seal().unwrap();
+    let mut t = Table::new(&[(rebound(), 1), (counter, 1)], 2, 0);
+    t.begin("test.k", None);
+    t.act("test.counter", None);
+    assert_eq!(t.life(1), 20);
+    assert_eq!(t.count("exile", "test.k"), 0);
+    assert_eq!(t.count("graveyards", "test.k"), 1);
+}
