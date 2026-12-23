@@ -17255,7 +17255,7 @@ module follows the [published Oathbreaker rules](https://oathbreakermtg.org/rule
 
 ## Bug sweep — a cost pick never uses up the source's own {T}
 
-**Decision.** While the source's top-level TAP_SOURCE or UNTAP_SOURCE item is unpaid, the live host does not list the source for picks that tap, untap or move permanents. Items keep their listed order.
+**Decision.** While the source's TAP_SOURCE or UNTAP_SOURCE item, also inside COMPOSITE, is unpaid, the live host does not list the source for picks that tap, untap or move permanents. Items keep their listed order. The item counts as paid even if a replacement effect kept the permanent from becoming tapped or untapped (CR 118.11).
 
 **Rationale.** CR 601.2h allows any order, so a payable activation must not be lost to the lowest-id pick.
 
