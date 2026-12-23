@@ -1557,7 +1557,7 @@ fn expand_split_second(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// CR 702.50b); k1: `[CREATE_DELAYED_TRIGGER{trigger: PHASE_STEP UPKEEP whose CONTROLLER, effect:
 /// [COPY_SPELL_OR_ABILITY{objects: {"ref":"BOUND","var":"$epicSpell"}, newTargets: true}],
 /// captures: {"$epicSpell": S}, oneShot: false}]` (each of your upkeeps; "except for its epic
-/// ability" is seam gap 10). Independent (CR 113.2c).
+/// ability" is done by the match host). Independent (CR 113.2c).
 const EPIC: KeywordMacro = KeywordMacro {
     id: "EPIC",
     name: "Epic",

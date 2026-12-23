@@ -1020,8 +1020,7 @@ impl Session {
         self.excluded = None;
         self.departures
             .push((self.answers.len(), self.edits.len(), wire));
-        self.delta =
-            super::domain::collect(&self.live, settled.logged, settled.markers, Vec::new());
+        let events = self.report(settled, Vec::new());
         for event in &mut self.delta {
             if let crate::view::OmniscientEvent::PlayerLeftGame {
                 player: seat,
@@ -1032,8 +1031,7 @@ impl Session {
                 *cause = reason;
             }
         }
-        self.record_tick();
-        Ok(self.result(Vec::new()))
+        Ok(self.result(events))
     }
 
     /// Re-runs the current chunk with `next`, the world without `player`, at its decision.

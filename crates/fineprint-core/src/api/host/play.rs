@@ -1536,7 +1536,7 @@ impl ActionHost for World {
                     },
                 };
                 let supported = match mode {
-                    "OVERLOAD" | "BESTOW" | "MUTATE" | "MORPH" | "DISGUISE" => {
+                    "OVERLOAD" | "BESTOW" | "MUTATE" | "MORPH" | "DISGUISE" | "AWAKEN" => {
                         self.can_announce(&req)
                     }
                     _ => self.spell_supported(p, object, f),

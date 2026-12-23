@@ -11,7 +11,9 @@ use crate::choice::ChoiceTarget;
 use crate::interp::{self, EvalContext, InterpEnv, Referent};
 use crate::layers::{RuleEntry, RuleSet};
 use crate::resolve::*;
-use fineprint_dsl::ability::{AbilityAST, ActivatedAbilityAST, ModeSetAST, TargetSlotAST};
+use fineprint_dsl::ability::{
+    AbilityAST, ActivatedAbilityAST, KeywordInstanceAST, ModeSetAST, SpellAbilityAST, TargetSlotAST,
+};
 use fineprint_dsl::card::CardFaceDSL;
 use fineprint_dsl::effect::Instruction;
 use fineprint_dsl::expr::{ObjectSelectorAST, PredicateAST, ReferenceAST, Zone};
@@ -40,6 +42,48 @@ pub(super) struct Script {
     pub(super) slots: Vec<TargetSlotAST>,
     pub(super) modes: Option<ModeSetAST>,
     pub(super) effect: Vec<Instruction>,
+    /// How many of `slots` and of `effect` come before those of the chosen modes. Both are
+    /// read in the order written (CR 601.2c, 608.2c).
+    pub(super) modes_at: (usize, usize),
+}
+
+/// The spell abilities that a keyword of a spell cast with `cast_mode` stands for (CR 702.50a,
+/// 702.99a, 702.113a, 702.131a, 702.192a). One with a condition belongs to a spell whose
+/// keyword cost is paid; otherwise the spell is cast as if it did not have it (CR 702.113b).
+fn keyword_spell_abilities(k: &KeywordInstanceAST, cast_mode: &str) -> Vec<SpellAbilityAST> {
+    let Ok(expansion) = super::combat::ALL_KEYWORDS.expand(k) else {
+        return vec![];
+    };
+    expansion
+        .abilities
+        .into_iter()
+        .filter_map(|a| match a {
+            AbilityAST::Spell(a)
+                if a.base.condition.is_none() || k.keyword.eq_ignore_ascii_case(cast_mode) =>
+            {
+                Some(a)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// `value` with every reference to target slot `n` made a reference to slot `n + by`.
+fn shift_target_slots(value: &mut serde_json::Value, by: u32) {
+    match value {
+        serde_json::Value::Object(map) => {
+            if map.get("ref").is_some_and(|r| r == "TARGET")
+                && let Some(n) = map.get("slot").and_then(serde_json::Value::as_u64)
+            {
+                map.insert("slot".into(), n.saturating_add(u64::from(by)).into());
+            }
+            map.values_mut().for_each(|v| shift_target_slots(v, by));
+        }
+        serde_json::Value::Array(items) => {
+            items.iter_mut().for_each(|v| shift_target_slots(v, by));
+        }
+        _ => {}
+    }
 }
 
 pub(super) fn divided_slot(i: &Instruction, slots: &[TargetSlotAST]) -> Option<usize> {
@@ -58,16 +102,64 @@ pub(super) fn divided_slot(i: &Instruction, slots: &[TargetSlotAST]) -> Option<u
 }
 
 impl Script {
+    /// The script of one ability: its modes follow what it says itself.
+    pub(super) fn new(
+        slots: Vec<TargetSlotAST>,
+        modes: Option<ModeSetAST>,
+        effect: Vec<Instruction>,
+    ) -> Self {
+        let modes_at = (slots.len(), effect.len());
+        Script {
+            slots,
+            modes,
+            effect,
+            modes_at,
+        }
+    }
     pub(super) fn select(mut self, indices: &[u32]) -> Self {
         if let Some(set) = self.modes.take() {
+            let later_slots = self.slots.split_off(self.modes_at.0);
+            let later_effect = self.effect.split_off(self.modes_at.1);
             for i in indices {
                 if let Some(m) = set.modes.get(*i as usize) {
                     self.slots.extend(m.targets.clone().unwrap_or_default());
                     self.effect.extend(m.effect.clone());
                 }
             }
+            self.slots.extend(later_slots);
+            self.effect.extend(later_effect);
         }
         self
+    }
+    // CR 601.2c. The targets of a keyword's ability are announced beside those of the others,
+    // so its slots are numbered after theirs.
+    fn push_keyword_ability(&mut self, mut a: SpellAbilityAST) {
+        let used = self
+            .slots
+            .iter()
+            .chain(
+                self.modes
+                    .iter()
+                    .flat_map(|set| &set.modes)
+                    .flat_map(|m| m.targets.iter().flatten()),
+            )
+            .map(|s| s.slot.saturating_add(1))
+            .max()
+            .unwrap_or(0);
+        if used > 0
+            && a.targets.is_some()
+            && let Ok(mut raw) = serde_json::to_value(&a.effect)
+        {
+            shift_target_slots(&mut raw, used);
+            if let Ok(effect) = serde_json::from_value(raw) {
+                a.effect = effect;
+                for slot in a.targets.iter_mut().flatten() {
+                    slot.slot = slot.slot.saturating_add(used);
+                }
+            }
+        }
+        self.slots.extend(a.targets.unwrap_or_default());
+        self.effect.extend(a.effect);
     }
     // CR 601.2d, 603.3d. Only a division among targets is announced.
     // Nontargeted recipient choices are made during resolution.
@@ -114,11 +206,7 @@ impl World {
         if let CastKind::Ability { ability_id } = &req.kind
             && let Some(a) = self.activation(req.object, ability_id)
         {
-            return Script {
-                slots: a.targets.unwrap_or_default(),
-                modes: a.modes,
-                effect: a.effect,
-            };
+            return Script::new(a.targets.unwrap_or_default(), a.modes, a.effect);
         }
         let mut out = Script::default();
         if let Some(face) = self.request_face(req) {
@@ -126,19 +214,28 @@ impl World {
                 match (a, &req.kind) {
                     (AbilityAST::Spell(a), CastKind::Spell { .. }) => {
                         out.slots.extend(a.targets.clone().unwrap_or_default());
+                        out.effect.extend(a.effect.clone());
                         if a.modes.is_some() {
                             out.modes = a.modes.clone();
+                            out.modes_at = (out.slots.len(), out.effect.len());
                         }
-                        out.effect.extend(a.effect.clone());
+                    }
+                    // CR 113.3a. Only an instant or sorcery follows a spell ability.
+                    (AbilityAST::Keyword(k), CastKind::Spell { cast_mode, .. })
+                        if spell_facts(face).permanent.is_none() =>
+                    {
+                        for a in keyword_spell_abilities(k, cast_mode) {
+                            out.push_keyword_ability(a);
+                        }
                     }
                     (AbilityAST::Activated(a), CastKind::Ability { ability_id })
                         if a.base.ability_id == *ability_id =>
                     {
-                        return Script {
-                            slots: a.targets.clone().unwrap_or_default(),
-                            modes: a.modes.clone(),
-                            effect: a.effect.clone(),
-                        };
+                        return Script::new(
+                            a.targets.clone().unwrap_or_default(),
+                            a.modes.clone(),
+                            a.effect.clone(),
+                        );
                     }
                     _ => (),
                 }
@@ -680,6 +777,7 @@ impl World {
         Ok(())
     }
     pub(super) fn expire_cost_layers(&mut self) {
+        self.expire_encoded();
         let mut expired = vec![];
         for (&id, (cast_mode, effect)) in &self.play.cost_layers {
             if self.zones.object(id).is_none()
@@ -807,6 +905,7 @@ impl World {
         self.play.stack.retain(|e| e.id != id);
         if let Some(source) = storm_source
             && !self.has_storm_trigger(source)
+            && !self.copied_later(source)
         {
             self.play.hooks.storm.remove(&source);
         }
@@ -1068,6 +1167,7 @@ impl ResolveState for World {
             || self.resolve_ninjutsu(choices, e)?
             || self.resolve_ripple(choices, e, index)?
             || self.resolve_keyword_instruction(choices, e, index)?
+            || self.resolve_spell_keyword(choices, e, index)?
         {
             return Ok(());
         }

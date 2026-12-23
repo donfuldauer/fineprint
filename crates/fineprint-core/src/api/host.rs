@@ -66,6 +66,7 @@ mod sandbox;
 mod sba_facts;
 pub(crate) mod smoke;
 mod specials;
+mod spell_keywords;
 mod stack;
 mod state;
 mod symbols;
@@ -378,6 +379,7 @@ impl World {
             }
             _ => None,
         };
+        let spell = matches!(top.kind, crate::resolve::EntryKind::Spell(_)).then_some(top.id);
         let entrant = match &top.kind {
             crate::resolve::EntryKind::Spell(facts)
                 if facts.permanent.is_some()
@@ -386,6 +388,10 @@ impl World {
                 self.zones.object(top.id).map(|r| (top.id, r.card))
             }
             _ => None,
+        };
+        let named = match spell {
+            Some(id) => self.begin_paradigm_name(id, controller),
+            None => vec![],
         };
         if let Some((id, _)) = entrant {
             self.play.entry = self.plan_entry(choices, id, controller)?;
@@ -415,6 +421,7 @@ impl World {
         };
         match outcome {
             crate::resolve::ResolveOutcome::Resolved { object, .. } => {
+                self.play.hooks.resolved_names.extend(named);
                 self.publish(Domain::StackResolved { controller, object })
             }
             crate::resolve::ResolveOutcome::DidNotResolve { reason, .. } => {

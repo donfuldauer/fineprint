@@ -746,7 +746,7 @@ impl World {
         if let Some(game) = game {
             self.game = game;
         }
-        Ok(())
+        self.check_ascend()
     }
 
     pub(super) fn observe_batches(&mut self, before: &World) -> Result<(), Interrupt> {
@@ -917,6 +917,7 @@ impl World {
         } else {
             self.refresh_counts()?;
         }
+        self.check_ascend()?;
         let mut counters = BTreeMap::new();
         let mut entries = Vec::new();
         let mut counted = before.memories.clone();
@@ -1420,11 +1421,7 @@ impl World {
             if slots.is_empty() {
                 return;
             }
-            let script = Script {
-                slots: slots.to_vec(),
-                effect: effect.to_vec(),
-                modes: None,
-            };
+            let script = Script::new(slots.to_vec(), None, effect.to_vec());
             for (index, total) in script.divisions(self, &ctx) {
                 slots[index].max = slots[index]
                     .max
@@ -1494,11 +1491,11 @@ impl World {
                 return Err(failure("missing waiting trigger".into()));
             };
             let id = self.ids.issue().map_err(|e| failure(e.to_string()))?;
-            let script = Script {
-                slots: t.targets.clone(),
-                modes: t.modes.clone(),
-                effect: a.map(|a| a.effect.clone()).unwrap_or_default(),
-            }
+            let script = Script::new(
+                t.targets.clone(),
+                t.modes.clone(),
+                a.map(|a| a.effect.clone()).unwrap_or_default(),
+            )
             .select(&s.modes);
             if let Some(source) = t.source {
                 self.play.flip_snapshot.insert(
