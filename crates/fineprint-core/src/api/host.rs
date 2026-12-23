@@ -877,6 +877,7 @@ impl HeartbeatHost for World {
                 self.play.involved.insert(player, step);
             }
         }
+        self.return_exiled(choices)?;
         let returned =
             self.carnival_sba(choices)? | self.variant_sba()? | self.command_returns(choices)?;
         self.refresh_dungeons();
@@ -1036,6 +1037,9 @@ impl HeartbeatHost for World {
             }
             self.check_game_over();
         }
+        if out.is_ok() && self.play.error.is_none() {
+            self.return_exiled(choices)?;
+        }
         out
     }
 
@@ -1067,7 +1071,8 @@ impl HeartbeatHost for World {
         action: &ChoiceResponse,
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
-        self.perform(player, action, choices)
+        self.perform(player, action, choices)?;
+        self.return_exiled(choices)
     }
     fn try_take_action(
         &mut self,
@@ -1121,6 +1126,7 @@ impl TurnHost for World {
                 player: active,
                 turn: self.game.turn().turn_number(),
             })?;
+            self.return_exiled_unprompted()?;
             self.play
                 .turns
                 .insert(active, self.game.turn().turn_number());
@@ -1223,8 +1229,9 @@ impl TurnHost for World {
         &mut self,
         active: PlayerId,
         permanents: &[ObjectId],
-        _choices: &mut ChoiceContext<'_>,
+        choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
+        self.return_exiled(choices)?;
         let key = format!("exertedBy:{}", active.get());
         for id in self.permanents.ids() {
             if self
@@ -1326,7 +1333,7 @@ impl TurnHost for World {
         }
         self.events.markers_mut().clear_all_damage();
         self.fire_hooks(crate::effects::TurnEvent::CleanupStep)?;
-        Ok(())
+        self.return_exiled_unprompted()
     }
 
     fn sagas_with_chapter_abilities(&self, player: PlayerId) -> Vec<ObjectId> {
@@ -1370,6 +1377,7 @@ impl TurnHost for World {
             .turn()
             .active_player()
             .ok_or_else(|| failure("missing active player".into()))?;
+        self.return_exiled(choices)?;
         self.combat_step(step, active, choices)
     }
 
@@ -1464,6 +1472,7 @@ pub(super) fn advance(w: &mut World, choices: &mut ChoiceContext<'_>) -> Result<
             player,
             turn: w.game.turn().turn_number().saturating_add(1),
         })?;
+        w.return_exiled(choices)?;
     }
     let Some(planned) = planned else {
         w.scheduler = Some(scheduler);
@@ -1495,6 +1504,11 @@ pub(super) type Procedure =
 /// Reads the tap.
 pub(super) fn read_tap(tap: &Tap) -> Option<World> {
     tap.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// Empties the tap.
+pub(super) fn take_tap(tap: &Tap) -> Option<World> {
+    tap.lock().unwrap_or_else(PoisonError::into_inner).take()
 }
 
 /// Writes the tap.

@@ -276,7 +276,8 @@ impl World {
         if let Some(mut state) = self.game.player_mut(p) {
             state.set_designation(LOST_THE_GAME, crate::state::DesignationValue::Flag);
         }
-        self.departures()
+        self.departures()?;
+        self.return_exiled_unprompted()
     }
 }
 
