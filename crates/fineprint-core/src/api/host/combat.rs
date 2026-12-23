@@ -471,6 +471,20 @@ impl World {
                 _ => None,
             })
             .collect();
+        let damaging = |target: ObjectId| -> BTreeSet<ObjectId> {
+            batch
+                .events()
+                .iter()
+                .filter_map(|e| match e.event() {
+                    GameEvent::Damage {
+                        source,
+                        target: DamageTarget::Object(o),
+                        ..
+                    } if *o == target => *source,
+                    _ => None,
+                })
+                .collect()
+        };
         let mut next = u64::MAX;
         for id in self.permanents.ids() {
             let Some(card) = self.combat_object(id) else {
@@ -485,14 +499,12 @@ impl World {
                     continue;
                 };
                 for r in exp.replacements() {
-                    if r.matcher.event != EventKind::DamageDealt
-                        || !matches!(
-                            r.replace_with.as_slice(),
-                            [ReplacementOp::Prevent { amount: None }]
-                        )
-                    {
+                    if r.matcher.event != EventKind::DamageDealt {
                         continue;
                     }
+                    let [ReplacementOp::Prevent { amount }] = r.replace_with.as_slice() else {
+                        continue;
+                    };
                     let EventSubject::Object(sel) = &r.matcher.affected else {
                         continue;
                     };
@@ -505,31 +517,50 @@ impl World {
                             .copied()
                             .filter(|&s| self.protected_from_source(&ctx, sel, s)),
                     );
-                    while registry.get(EffectId::new(next)).is_some() {
-                        next = next.saturating_sub(1);
-                    }
-                    let key = EffectId::new(next);
-                    let mut matcher = EventMatcher::new(BusEventKind::Damage);
-                    matcher.affected_object = Some(id);
-                    registry
-                        .add(
+                    let sources: BTreeSet<ObjectId> = sources
+                        .items
+                        .into_iter()
+                        .filter(|&o| {
+                            self.live_controller(o)
+                                .is_none_or(|p| self.influence(controller, p))
+                        })
+                        .collect();
+                    // CR 702.64b, 615.7. "Prevent N of that damage" is a separate allowance for
+                    // each source that deals damage to the permanent in this event.
+                    let shields: Vec<(BTreeSet<ObjectId>, Option<i64>)> = match amount {
+                        None => vec![(sources, None)],
+                        Some(n) => {
+                            let n = crate::interp::eval_value(self, &ctx, n)
+                                .map_err(|e| failure(format!("prevention amount: {e:?}")))?;
+                            if n <= 0 {
+                                continue;
+                            }
+                            damaging(id)
+                                .intersection(&sources)
+                                .map(|&s| ([s].into(), Some(n)))
+                                .collect()
+                        }
+                    };
+                    for (sources, pool) in shields {
+                        while registry.get(EffectId::new(next)).is_some() {
+                            next = next.saturating_sub(1);
+                        }
+                        let key = EffectId::new(next);
+                        let mut matcher = EventMatcher::new(BusEventKind::Damage);
+                        matcher.affected_object = Some(id);
+                        let mut effect =
                             ReplacementEffect::new(key, matcher, Action::Prevent { then: vec![] })
                                 .with_source(id)
-                                .with_description("protection"),
-                        )
-                        .map_err(|e| failure(e.to_string()))?;
-                    registry.damage_sources.insert(
-                        key,
-                        sources
-                            .items
-                            .into_iter()
-                            .filter(|&o| {
-                                self.live_controller(o)
-                                    .is_none_or(|p| self.influence(controller, p))
-                            })
-                            .collect(),
-                    );
-                    ids.push(key);
+                                .with_description(if pool.is_some() {
+                                    r.base.ability_id.as_str()
+                                } else {
+                                    "protection"
+                                });
+                        effect.shield = pool.map(crate::replacement::Shield::Pool);
+                        registry.add(effect).map_err(|e| failure(e.to_string()))?;
+                        registry.damage_sources.insert(key, sources);
+                        ids.push(key);
+                    }
                 }
             }
         }
@@ -2723,6 +2754,46 @@ mod tests {
             panic!("expected mandatory prevention")
         };
         assert_eq!(state.events.markers().damage(b), 0);
+    }
+
+    // REQ-DSL-014, REQ-EVENT-001. CR 702.64b, 615.7.
+    #[test]
+    fn req_dsl_014_absorb_prevents_n_from_each_simultaneous_source() {
+        let (mut w, a, b) = board(&[], &[]);
+        let card = w.zones.object(b).expect("target").card;
+        Arc::make_mut(&mut w.defs)
+            .get_mut(&card)
+            .expect("target")
+            .faces[0]
+            .abilities
+            .push(
+                serde_json::from_value(serde_json::json!({
+                    "kind":"KEYWORD","abilityId":"absorb","keyword":"ABSORB","params":{"n":2}
+                }))
+                .expect("keyword"),
+            );
+        let hit = move |source, amount| CombatDamage {
+            source,
+            target: DamageTarget::Object(b),
+            amount,
+        };
+        for (batch, marked) in [
+            (vec![hit(a, 3), hit(b, 5)], 4),
+            // Less than N is prevented whole and leaves nothing over for the other source.
+            (vec![hit(a, 1), hit(b, 5)], 3),
+        ] {
+            let session = ChoiceSession::start(
+                w.clone(),
+                move |world: &mut World, choices: &mut ChoiceContext<'_>| {
+                    world.apply_combat_damage(&batch, choices)
+                },
+            )
+            .expect("damage");
+            let Status::Done { state, .. } = session.status() else {
+                panic!("expected no choice")
+            };
+            assert_eq!(state.events.markers().damage(b), marked);
+        }
     }
 
     #[test]
