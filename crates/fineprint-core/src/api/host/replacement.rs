@@ -244,6 +244,9 @@ pub(super) struct Entry {
     values: Vec<(String, String)>,
     counters: Vec<(String, i64)>,
     counts: BTreeMap<String, i64>,
+    /// For a created token, the card types among its copiable values: only these give it
+    /// intrinsic counters. `None` for a card, whose evaluated types decide alone.
+    copiable_types: Option<BTreeSet<String>>,
 }
 
 impl World {
@@ -1414,6 +1417,54 @@ impl World {
         Ok(())
     }
 
+    /// CR 111.3, 306.5b, 310.4b, 310.9a, 707.2. The created tokens of `report` still on the
+    /// battlefield that enter with intrinsic counters or need a battle protector, in creation
+    /// order, each with the plan [`World::complete_entry`] takes.
+    pub(super) fn token_entries(
+        &self,
+        report: &crate::replacement::BusReport,
+    ) -> Result<Vec<(ObjectId, Entry)>, Interrupt> {
+        let created: Vec<_> = report
+            .executed
+            .iter()
+            .flat_map(|b| &b.events)
+            .filter_map(|e| match e.outcome {
+                crate::events::Outcome::TokenCreated { object } => Some(object),
+                _ => None,
+            })
+            .collect();
+        if created.is_empty() {
+            return Ok(vec![]);
+        }
+        let values = self.evaluated_permanents(&created);
+        let board = Board::of(self);
+        let env = GameEnvironment::new(&self.game, &board);
+        let mut entries = Vec::new();
+        for id in created {
+            let Some(live) = values.get(&id) else {
+                continue;
+            };
+            let types = &live.characteristics.card_types;
+            let battle = types.contains("Battle");
+            if !battle && !types.contains("Luminary") {
+                continue;
+            }
+            // CR 707.2. A type that another continuous effect adds is not copiable.
+            let own = crate::layers::copiable_values(self.game.effects(), &env, id)
+                .map_err(|e| failure(e.to_string()))?
+                .characteristics;
+            let loyal = own.card_types.contains("Luminary") && own.loyalty.is_some_and(|n| n > 0);
+            if battle || loyal {
+                let plan = Entry {
+                    copiable_types: Some(own.card_types),
+                    ..Entry::default()
+                };
+                entries.push((id, plan));
+            }
+        }
+        Ok(entries)
+    }
+
     pub(super) fn complete_entry(
         &mut self,
         c: &mut ChoiceContext<'_>,
@@ -1474,9 +1525,11 @@ impl World {
         // CR 306.5b, CR 310.4b, CR 614.12. The resulting face (including
         // any as-enters copy) supplies printed values, not current counters.
         let mut counters = plan.counters;
+        let own = |t: &str| plan.copiable_types.as_ref().is_none_or(|s| s.contains(t));
         if let Some(view) = crate::interp::InterpEnv::object(self, id) {
             let face = view.characteristics;
             if face.card_types.contains("Luminary")
+                && own("Luminary")
                 && let Some(n) = face.loyalty
                 && n > plan.loyalty_reduction
             {
@@ -1485,7 +1538,7 @@ impl World {
             if face.card_types.contains("Battle") {
                 let controller = view.controller.unwrap_or(view.owner);
                 self.choose_entry_protector(c, id, controller, face.subtypes.contains("Siege"))?;
-                if let Some(n) = face.defense.filter(|&n| n > 0) {
+                if let Some(n) = face.defense.filter(|&n| n > 0 && own("Battle")) {
                     counters.push(("defense".into(), n));
                 }
             }

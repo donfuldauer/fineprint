@@ -17730,3 +17730,18 @@ instead.
 **Rationale:** "Whenever one or more cards are put into graveyards" sees one event; "whenever a player discards one or more cards" sees one per player. CR 603.2c, 700.1. `dslVersion` stays "2.0" because the member is additive and omitted when absent.
 
 **Alternatives:** always grouping by player; guessing from the filters; deferring it.
+
+## #393 — Tokens enter with their intrinsic counters and a protector
+
+**Decision:** the live host completes the entry of every created token that is a battle or a Luminary as it does for a card, inside the same entry assembly as the planned cards of the batch, so entering triggers see the result and counter replacements apply.
+
+- This covers copies, tokens of a definition and tokens a replacement adds. `World::token_entries` finds them in the bus report. Planned cards come first, in batch order, then the tokens in creation order; the counters of each object go on in a batch of their own, as for cards.
+- The number is the printed loyalty or defense among the copiable values of the face that is up. Counters are given only if the type is copiable as well as evaluated, so a type that another continuous effect adds gives none, even if the token has a number.
+- The protector follows the evaluated types and subtypes, as for a card. The choice made for the original is not copied.
+- A token that is a battle or a Luminary without a printed number (an inline `CREATE_TOKEN` with `cardTypes` Battle, or a type from an outside continuous effect) gets zero counters. CR 704.5v, 704.5w or 306.9 then applies. The CR does not settle this case.
+- A batch without a created battle, or a created Luminary with loyalty above 0, is processed as before: same events, hashes and questions.
+- Out of scope: other "enters with" and "as enters" abilities of tokens (CR 707.5), because `plan_entry` is not run for tokens. The `counters` modifier still follows in its own batch ("#60 FP-058 - Token counters arrive right after the token enters").
+
+**Rationale:** CR 111.3, 306.5b, 310.4b, 310.9a, 310.12a, 603.6a, 603.6d, 614.16, 707.2, 707.6, 707.8a and 707.9b. Before, only `ZoneChange` events had an entry plan, so a token battle had defense 0 and left at the next state-based action check.
+
+**Alternatives:** adding the counters in the token instructions (after the entering triggers were detected, and missed for tokens from other emitters); a counters field on `GameEvent::CreateToken` (changes the event encoding, and the protector needs a choice anyway); limiting cards to copiable types too (changes existing behaviour outside this issue).
