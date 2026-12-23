@@ -1772,3 +1772,21 @@ TAPPED `paidCost` and `paidFor` (only when an optional attack cost is paid).
 
 Consumers affected: token, effect, interpreter and attack hosts. Existing
 definitions, answers and saves keep their encodings.
+
+## CR-085 — PayState: mana abilities that use up their source (#329)
+Requested by: #329   Kind: additive   Status: open
+
+Change: add PayState::mana_ability_uses_up_source(&self, player: PlayerId,
+source: ObjectId, ability_id: &str) -> bool, defaulting to false.
+preview_auto_tap_on uses no entry of the same source after an activation for
+which it is true. A host that overrides it lists such an entry, in
+PayState::mana_sources, after the entries of the source it can follow.
+preview_auto_tap, ManaSource and the wire encodings are unchanged.
+
+Why: REQ-CAST-001 and REQ-API-002. A source with a `{T}` ability and a
+sacrifice ability without `{T}` can pay with both, in that order (CR 118.3,
+605.3a). `uses_tap` alone states either that the two conflict or that two
+sacrifices of one permanent do not.
+
+Consumers affected: none need to change; hosts whose mana abilities can
+sacrifice their source should override it.

@@ -243,6 +243,8 @@ struct Entry {
     outputs: Vec<usize>,
     /// The number of distinct types over all the entry's outputs (rank key K3).
     flex: usize,
+    /// Whether the activation uses up its source ([`PayState::mana_ability_uses_up_source`]).
+    last: bool,
 }
 
 /// A valid candidate with its rank key (K1 is the level).
@@ -264,6 +266,8 @@ struct Search<'a> {
     exhausted: bool,
     chosen: Vec<(usize, usize)>,
     tapped: Vec<ObjectId>,
+    /// The sources a chosen activation used up (CR 118.3).
+    gone: Vec<ObjectId>,
     /// The valid candidates of the current level, ascending by the rank key
     /// `(wasted, flex, pairs)`, at most `keep` of them.
     found: Vec<Scored>,
@@ -273,18 +277,25 @@ struct Search<'a> {
 
 impl Search<'_> {
     /// The most entries that can still be picked from `entries[from..]` given the sources
-    /// already tapped (CR 118.3: one `{T}` activation per source object).
+    /// already tapped (CR 118.3: one `{T}` activation per source object) or used up.
     fn capacity(&self, from: usize) -> usize {
         let mut free: usize = 0;
-        let mut sources: Vec<ObjectId> = Vec::new();
+        let mut sources: Vec<(ObjectId, bool)> = Vec::new();
         for e in self.entries.get(from..).unwrap_or(&[]) {
             let Some(src) = self.sources.get(e.index) else {
                 continue;
             };
-            if !src.uses_tap {
+            if self.gone.contains(&src.source) {
+                continue;
+            }
+            if src.uses_tap {
+                if !self.tapped.contains(&src.source) {
+                    sources.push((src.source, true));
+                }
+            } else if e.last {
+                sources.push((src.source, false));
+            } else {
                 free = free.saturating_add(1);
-            } else if !self.tapped.contains(&src.source) {
-                sources.push(src.source);
             }
         }
         sources.sort_unstable();
@@ -316,12 +327,16 @@ impl Search<'_> {
             };
             // CR 118.3: a `{T}` cost can be paid once per source object.
             let taps = src.uses_tap;
+            let last = e.last;
             let source = src.source;
-            if taps && self.tapped.contains(&source) {
+            if (taps && self.tapped.contains(&source)) || self.gone.contains(&source) {
                 continue;
             }
             if taps {
                 self.tapped.push(source);
+            }
+            if last {
+                self.gone.push(source);
             }
             for o in outputs {
                 self.chosen.push((pos, o));
@@ -333,6 +348,9 @@ impl Search<'_> {
             }
             if taps {
                 self.tapped.pop();
+            }
+            if last {
+                self.gone.pop();
             }
         }
     }
@@ -493,6 +511,19 @@ pub fn preview_auto_tap(
     purpose: &SpendPurpose,
     max_solutions: usize,
 ) -> Vec<AutoTapSolution> {
+    preview_auto_tap_with(pool, sources, |_| false, cost, purpose, max_solutions)
+}
+
+/// [`preview_auto_tap`] in which an entry for which `uses_up` holds is the last activation of its
+/// source: no entry of the same source at a higher index is used with it (CR 118.3, 602.5).
+pub(crate) fn preview_auto_tap_with(
+    pool: &ManaPool,
+    sources: &[ManaSource],
+    uses_up: impl Fn(&ManaSource) -> bool,
+    cost: &ManaComponent,
+    purpose: &SpendPurpose,
+    max_solutions: usize,
+) -> Vec<AutoTapSolution> {
     let limit = max_solutions.min(MAX_SOLUTIONS);
     if limit == 0 {
         return Vec::new();
@@ -528,6 +559,7 @@ pub fn preview_auto_tap(
             index,
             outputs,
             flex,
+            last: uses_up(src),
         });
         best_useful.push(best);
     }
@@ -573,6 +605,7 @@ pub fn preview_auto_tap(
         exhausted: false,
         chosen: Vec::new(),
         tapped: Vec::new(),
+        gone: Vec::new(),
         found: Vec::new(),
         keep: limit,
     };
@@ -629,9 +662,10 @@ pub fn preview_auto_tap_on<S: PayState>(
         return Vec::new();
     }
     let pool = state.mana_pool(player);
-    let candidates = preview_auto_tap(
+    let candidates = preview_auto_tap_with(
         pool,
         &state.mana_sources(player),
+        |s| state.mana_ability_uses_up_source(player, s.source, &s.ability_id),
         cost,
         &state.purpose(player, stack),
         MAX_SOLUTIONS,
@@ -1188,12 +1222,14 @@ mod tests {
                     index,
                     outputs: vec![0],
                     flex: 1,
+                    last: false,
                 })
                 .collect(),
             evaluations: 0,
             exhausted: false,
             chosen: Vec::new(),
             tapped: Vec::new(),
+            gone: Vec::new(),
             found: Vec::new(),
             keep: MAX_SOLUTIONS,
         };
@@ -1256,6 +1292,7 @@ mod tests {
                         index,
                         outputs: (0..e.outputs.len()).collect(),
                         flex: types.len(),
+                        last: false,
                     }
                 })
                 .collect(),
@@ -1263,6 +1300,7 @@ mod tests {
             exhausted: false,
             chosen: Vec::new(),
             tapped: Vec::new(),
+            gone: Vec::new(),
             found: Vec::new(),
             keep,
         }

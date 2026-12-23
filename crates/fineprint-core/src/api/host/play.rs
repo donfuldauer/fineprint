@@ -68,6 +68,9 @@ pub(crate) struct Play {
     /// The source of the activation being paid and its own `{T}` or `{Q}` item, set only while
     /// costs are paid or previewed: never encoded or hashed.
     pub(super) source_symbol: Option<(ObjectId, CostAST)>,
+    /// The ability being activated, as it was announced: paying its costs can remove it from its
+    /// source. Set only during the activation: never encoded or hashed.
+    pub(super) activating: Option<(ObjectId, ActivatedAbilityAST)>,
     pub(super) announced_sacrifices: BTreeMap<ObjectId, Vec<super::payments::Sacrifice>>,
     pub(super) read_ahead: BTreeSet<ObjectId>,
     pub(super) entry_x: BTreeMap<ObjectId, i64>,
@@ -315,6 +318,17 @@ pub(super) fn encode_expiry(expiry: &crate::effects::ExpiryHook, out: &mut Vec<u
     }
 }
 
+/// The keywords that stand for activated abilities the host offers.
+const ACTIVATED_KEYWORDS: [&str; 5] = ["EQUIP", "STATION", "CREW", "SADDLE", "NINJUTSU"];
+
+const BASIC_LAND_TYPES: [&str; 5] = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
+
+/// The land type of an intrinsic mana ability, by the identifier the layers give it.
+fn intrinsic_type(ability_id: &str) -> Option<&'static str> {
+    let name = ability_id.strip_prefix("intrinsic.")?;
+    BASIC_LAND_TYPES.into_iter().find(|t| *t == name)
+}
+
 pub(super) fn has_type(face: &CardFaceDSL, kind: &str) -> bool {
     face.card_types.iter().any(|t| t == kind)
 }
@@ -374,17 +388,12 @@ impl World {
         self.play.error.take().map_or(Ok(()), Err)
     }
 
-    fn activations(face: &CardFaceDSL) -> Vec<ActivatedAbilityAST> {
+    fn activations(printed: &[AbilityAST]) -> Vec<ActivatedAbilityAST> {
         let mut abilities = Vec::new();
-        for ability in &face.abilities {
+        for ability in printed {
             match ability {
                 AbilityAST::Activated(a) => abilities.push(a.clone()),
-                AbilityAST::Keyword(k)
-                    if matches!(
-                        k.keyword.as_str(),
-                        "EQUIP" | "STATION" | "CREW" | "SADDLE" | "NINJUTSU"
-                    ) =>
-                {
+                AbilityAST::Keyword(k) if ACTIVATED_KEYWORDS.contains(&k.keyword.as_str()) => {
                     if let Ok(exp) = crate::keywords::KeywordRegistry::with_all().expand(k) {
                         abilities.extend(exp.activated().into_iter().cloned());
                     }
@@ -395,10 +404,123 @@ impl World {
         abilities
     }
 
-    pub(super) fn activation(&self, object: ObjectId, id: &str) -> Option<ActivatedAbilityAST> {
-        self.active_faces(object)
+    /// Whether a continuous effect could change the activated abilities of this permanent
+    /// (CR 613.1a, 613.1d, 613.1f). If not, they are those of its faces.
+    fn abilities_modified(&self, id: ObjectId) -> bool {
+        use crate::layers::{Affected, LayerModification as M};
+        self.permanents
+            .get(id)
+            .is_some_and(|p| !p.status().phased_out)
+            && self.game.effects().iter().any(|(_, e)| {
+                let here = match &e.affected {
+                    Affected::Objects(set) => set.contains(&id),
+                    _ => true,
+                };
+                here && match &e.modification {
+                    M::AddAbility(AbilityAST::Activated(_)) | M::RemoveAllAbilities => true,
+                    M::AddAbility(AbilityAST::Keyword(k)) => {
+                        ACTIVATED_KEYWORDS.contains(&k.keyword.as_str())
+                    }
+                    M::RemoveKeyword(k) => {
+                        ACTIVATED_KEYWORDS.iter().any(|a| a.eq_ignore_ascii_case(k))
+                    }
+                    M::CopyValues(_)
+                    | M::CopyValuesWithProvenance { .. }
+                    | M::ApplyCopyExceptions(_)
+                    | M::FaceDown(_)
+                    | M::AddTypes { .. }
+                    | M::SetTypes { .. }
+                    | M::RemoveSubtypes(_) => true,
+                    _ => false,
+                }
+            })
+    }
+
+    /// The abilities `id` has after the layers, or `None` where no effect changes them. `live`
+    /// is its evaluation, if the caller has it.
+    fn modified_abilities(
+        &self,
+        id: ObjectId,
+        live: Option<&crate::layers::Evaluated>,
+    ) -> Option<Vec<AbilityAST>> {
+        if !self.abilities_modified(id) {
+            return None;
+        }
+        // CR 708.2. Without its layer-1b effect a face-down permanent would show its face.
+        if self.permanents.get(id)?.status().face_down
+            && !self.play.face_down_effects.contains_key(&id)
+        {
+            return Some(vec![]);
+        }
+        Some(match live {
+            Some(v) => v.characteristics.abilities.clone(),
+            None => self.combat_object(id)?.characteristics.abilities,
+        })
+    }
+
+    /// The activated abilities of `id` now, except the intrinsic ones of basic land types.
+    fn activated_abilities(
+        &self,
+        id: ObjectId,
+        live: Option<&crate::layers::Evaluated>,
+    ) -> Vec<ActivatedAbilityAST> {
+        let Some(abilities) = self.modified_abilities(id, live) else {
+            return self
+                .active_faces(id)
+                .into_iter()
+                .flat_map(|f| Self::activations(&f.abilities))
+                .collect();
+        };
+        let mut out = Self::activations(&abilities);
+        out.retain(|a| intrinsic_type(&a.base.ability_id).is_none());
+        // Identifiers are local to a card: a grant can repeat a printed or a granted one. The
+        // first keeps it.
+        let mut ids: BTreeSet<_> = out.iter().map(|a| a.base.ability_id.clone()).collect();
+        let mut seen = BTreeSet::new();
+        for (i, a) in out.iter_mut().enumerate() {
+            if !seen.insert(a.base.ability_id.clone()) {
+                let mut candidate = format!("{}.instance.{i}", a.base.ability_id);
+                while !ids.insert(candidate.clone()) {
+                    candidate.push('_');
+                }
+                a.base.ability_id = candidate;
+            }
+        }
+        out
+    }
+
+    /// CR 305.6, 305.7. The basic land types whose intrinsic mana ability `id` has now.
+    fn intrinsic_types(
+        &self,
+        id: ObjectId,
+        live: Option<&crate::layers::Evaluated>,
+    ) -> Vec<&'static str> {
+        if let Some(abilities) = self.modified_abilities(id, live) {
+            return abilities
+                .iter()
+                .filter_map(|a| match a {
+                    AbilityAST::Activated(a) => intrinsic_type(&a.base.ability_id),
+                    _ => None,
+                })
+                .collect();
+        }
+        self.face(id)
+            .filter(|f| has_type(f, "Land"))
             .into_iter()
-            .flat_map(Self::activations)
+            .flat_map(|f| &f.subtypes)
+            .filter_map(|s| BASIC_LAND_TYPES.into_iter().find(|t| t == s))
+            .collect()
+    }
+
+    pub(super) fn activation(&self, object: ObjectId, id: &str) -> Option<ActivatedAbilityAST> {
+        if let Some((source, a)) = &self.play.activating
+            && *source == object
+            && a.base.ability_id == id
+        {
+            return Some(a.clone());
+        }
+        self.activated_abilities(object, None)
+            .into_iter()
             .find(|a| a.base.ability_id == id)
     }
 
@@ -410,9 +532,8 @@ impl World {
 
     // Intrinsic land abilities and fixed-output mana instructions resolve immediately.
     pub(super) fn production(&self, object: ObjectId, id: &str) -> Option<Vec<ManaType>> {
-        let f = self.face(object)?;
         if let Some(subtype) = id.strip_prefix("intrinsic:") {
-            if !has_type(f, "Land") || !f.subtypes.iter().any(|s| s == subtype) {
+            if !self.intrinsic_types(object, None).contains(&subtype) {
                 return None;
             }
             return Some(vec![match subtype {
@@ -424,7 +545,10 @@ impl World {
                 _ => return None,
             }]);
         }
-        let a = self.activation(object, id)?;
+        Self::fixed_production(&self.activation(object, id)?)
+    }
+
+    fn fixed_production(a: &ActivatedAbilityAST) -> Option<Vec<ManaType>> {
         if a.base.is_mana_ability != Some(true)
             || a.is_loyalty == Some(true)
             || !matches!(
@@ -502,10 +626,15 @@ impl World {
                 continue;
             };
             let Some(face) = self.face(id) else { continue };
-            if perm.status().face_down || perm.status().phased_out {
+            if perm.status().phased_out {
                 continue;
             }
-            if !has_type(face, "Land")
+            let modified = self.abilities_modified(id);
+            if perm.status().face_down && !modified {
+                continue;
+            }
+            if !modified
+                && !has_type(face, "Land")
                 && !face
                     .abilities
                     .iter()
@@ -526,10 +655,9 @@ impl World {
             if controller != Some(p) {
                 continue;
             }
-            for s in &face.subtypes {
+            for s in self.intrinsic_types(id, live.as_ref()) {
                 let name = format!("intrinsic:{s}");
                 if !perm.status().tapped
-                    && self.production(id, &name).is_some()
                     && (!creature
                         || self.has_live_haste(id)
                         || perm.controlled_continuously_since_start_of(
@@ -539,13 +667,10 @@ impl World {
                     out.push((id, name));
                 }
             }
-            for a in &face.abilities {
-                let AbilityAST::Activated(a) = a else {
-                    continue;
-                };
+            for a in self.activated_abilities(id, live.as_ref()) {
                 let name = &a.base.ability_id;
                 if (!perm.status().tapped || !a.cost.contains(&CostAST::TapSource))
-                    && self.production(id, name).is_some()
+                    && Self::fixed_production(&a).is_some()
                     && casting::check_activation(
                         &CastRequest {
                             caster: p,
@@ -554,7 +679,7 @@ impl World {
                                 ability_id: name.clone(),
                             },
                         },
-                        &self.facts(p, id, a),
+                        &self.facts(p, id, &a),
                     )
                     .is_none()
                 {
@@ -695,6 +820,10 @@ impl World {
                     };
                     self.play.costs = self.spell_stages(&req, *object);
                     self.play.source_symbol = self.source_symbol(&req);
+                    // CR 113.7a, 602.2a. The ability no longer depends on its source.
+                    let previous = self.play.activating.take();
+                    self.play.activating =
+                        self.activation(*object, ability_id).map(|a| (*object, a));
                     let outcome = casting::activate(self, choices, &req);
                     self.play.source_symbol = None;
                     match outcome? {
@@ -708,6 +837,7 @@ impl World {
                         ActivateOutcome::RolledBack(_) => self.play.reversed = true,
                         other => return Err(failure(format!("activation: {other:?}"))),
                     }
+                    self.play.activating = previous;
                 }
             }
             ChoiceResponse::SpecialAction { kind, object } => {
@@ -942,7 +1072,10 @@ impl World {
             proposal,
         } = casting::announce_with_entwine(txn.state_mut(), ctx, req, self.entwine_cost(req))?
         else {
-            return Err(failure("illegal proposal".into()));
+            // CR 601.2, 734.1. The cast is illegal: it is reversed, not refused.
+            txn.state_mut().check_action()?;
+            self.play.reversed = true;
+            return Ok(());
         };
         txn.state_mut().check_action()?;
         if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="SNEAK") {
@@ -957,7 +1090,9 @@ impl World {
             )
             .is_err()
         {
-            return Err(failure("invalid keyword cost choice".into()));
+            // CR 601.2b, 734.1. The answers do not announce this kind of cast.
+            self.play.reversed = true;
+            return Ok(());
         }
         // CR 702.48a, 608.2g. Require offering only if it supplied timing.
         if !during_resolution
@@ -975,7 +1110,8 @@ impl World {
                 .iter()
                 .any(|payment| payment.keyword == "OFFERING")
         {
-            return Err(failure("instant timing requires offering".into()));
+            self.play.reversed = true;
+            return Ok(());
         }
         if additional.iter().any(|payment| payment.keyword == "GIFT") {
             use crate::choice::*;
@@ -1224,21 +1360,27 @@ impl ActionHost for World {
             }
         }
         // CR 601.2b, 702.180a. An alternative with a zone restriction grants
-        // permission only from that zone.
-        for object in self.zones.contents(ZoneId::Hand(p)) {
+        // permission only from that zone. The others apply wherever the card
+        // may be cast, the command zone included (CR 118.9, 702.37c, 903.8).
+        for (object, zone, _, permission) in origins.clone() {
+            let from = if zone == Zone::Hand {
+                "HAND"
+            } else {
+                "COMMAND"
+            };
             for rule in self.cost_rules(object, 0) {
                 if rule.kind == fineprint_dsl::ability::RuleKind::AltCostGrant
-                    && rule.params.get("from").is_none_or(|v| {
-                        v.as_array()
-                            .is_some_and(|zs| zs.iter().any(|z| z == "HAND"))
-                    })
+                    && rule
+                        .params
+                        .get("from")
+                        .is_none_or(|v| v.as_array().is_some_and(|zs| zs.iter().any(|z| z == from)))
                     && let Some(keyword_id) = rule.params.get("keyword").and_then(|v| v.as_str())
                     && (keyword_id == "MORPH"
                         || crate::keywords::cost_kind(keyword_id)
                             == Some(crate::keywords::CostKind::Alternative))
                     && let Some(mode) = registry.get(keyword_id).map(|m| m.id)
                 {
-                    origins.push((object, Zone::Hand, mode, None));
+                    origins.push((object, zone, mode, permission.clone()));
                 }
             }
         }
@@ -1436,7 +1578,9 @@ impl ActionHost for World {
             // zone is required except for the variant command-zone objects.
             let perm = self.permanents.get(object);
             let (zone, default_active) = if let Some(perm) = perm {
-                if self.live_controller(object) != Some(p) || perm.status().face_down {
+                if self.live_controller(object) != Some(p)
+                    || perm.status().face_down && !self.abilities_modified(object)
+                {
                     continue;
                 }
                 (Zone::Battlefield, true)
@@ -1468,11 +1612,7 @@ impl ActionHost for World {
                     });
                 (zone, variant)
             };
-            for a in self
-                .active_faces(object)
-                .into_iter()
-                .flat_map(Self::activations)
-            {
+            for a in self.activated_abilities(object, None) {
                 if super::carnival::augment(&a.effect) {
                     if zone != Zone::Hand
                         || !crate::format::ext_carnival::enabled(&self.format)

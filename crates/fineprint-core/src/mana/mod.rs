@@ -107,11 +107,11 @@ use fineprint_base::ids::ObjectId;
 use fineprint_dsl::mana::Color;
 
 pub use crate::casting::ManaComponent;
-pub(crate) use autotap::output_max;
 pub use autotap::{
     AutoTapActivation, AutoTapSolution, MAX_SOLUTIONS, MAX_SOURCES, ManaOutput, ManaSource,
     SEARCH_BUDGET, preview_auto_tap, preview_auto_tap_on,
 };
+pub(crate) use autotap::{output_max, preview_auto_tap_with};
 pub use plan::{PaymentPlan, plan_payment, spend};
 pub use pool::ManaPool;
 

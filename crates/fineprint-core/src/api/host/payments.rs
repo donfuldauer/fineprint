@@ -873,6 +873,11 @@ impl World {
                     a.timing != Some(fineprint_dsl::ability::ActivationTiming::Sorcery)
                 })
         });
+        let sacrificed: std::collections::BTreeSet<_> = sources
+            .iter()
+            .filter(|s| self.mana_ability_uses_up_source(player, s.source, &s.ability_id))
+            .map(|s| (s.source, s.ability_id.clone()))
+            .collect();
         let spell = matches!(req.kind, CastKind::Spell { .. });
         let mut substitutions = Vec::new();
         if spell && !cost.is_zero() {
@@ -914,7 +919,14 @@ impl World {
                     let mut portion = waterbend;
                     portion.generic -= taps;
                     portion.add(&remaining);
-                    crate::mana::preview_auto_tap(pool, &available, &portion, &purpose, limit)
+                    crate::mana::preview_auto_tap_with(
+                        pool,
+                        &available,
+                        |s| sacrificed.contains(&(s.source, s.ability_id.clone())),
+                        &portion,
+                        &purpose,
+                        limit,
+                    )
                 })
                 .peekable();
             if !other && plans.peek().is_some() {
@@ -1260,23 +1272,38 @@ impl PayState for World {
             .collect()
     }
     fn mana_sources(&self, p: PlayerId) -> Vec<ManaSource> {
-        self.available_mana_abilities(p)
+        let mut sources: Vec<_> = self
+            .available_mana_abilities(p)
             .into_iter()
             .filter_map(|(id, name)| {
                 let units = self.production(id, &name)?;
-                // All choices for one source consume the same activation opportunity,
-                // including colors offered by sacrificing a single permanent.
                 let mut output = ManaOutput::new(&units);
                 if let Some(r) = self.output_restriction(id, &name) {
                     output = output.restricted(r);
                 }
-                let mut entry = ManaSource::new(id, &name, vec![output]).taps();
+                let mut entry = ManaSource::new(id, &name, vec![output]);
+                // CR 118.3, 602.5. Intrinsic abilities tap. A cost without {T} can still be
+                // paid once the source is tapped.
+                entry.uses_tap = self
+                    .activation(id, &name)
+                    .is_none_or(|a| a.cost.contains(&CostAST::TapSource));
                 entry.source_is_snow = self
                     .face(id)
                     .is_some_and(|f| f.supertypes.iter().any(|s| s == "Snow"));
                 Some(entry)
             })
-            .collect()
+            .collect();
+        // Entries are activated in this order: a source is tapped before it is sacrificed.
+        sources.sort_by_key(|s| (s.source, !s.uses_tap));
+        sources
+    }
+    fn mana_ability_uses_up_source(&self, _: PlayerId, id: ObjectId, name: &str) -> bool {
+        // `production` accepts no other cost that removes the source.
+        self.activation(id, name).is_some_and(|a| {
+            a.cost
+                .iter()
+                .any(|c| matches!(c, CostAST::Sacrifice { .. }))
+        })
     }
     fn activate_mana_ability(
         &mut self,
@@ -1968,6 +1995,8 @@ impl World {
             .is_some_and(|f| f.supertypes.iter().any(|s| s == "Snow"));
         // The caller drops this state on an error.
         let paying = std::mem::replace(&mut self.play.source_symbol, own_symbol(id, &costs));
+        let activating =
+            std::mem::replace(&mut self.play.activating, ability.clone().map(|a| (id, a)));
         for item in &costs {
             if let Err(error) = self.pay_cost_item_with_choices(ctx, p, id, item)? {
                 return Ok(Err(error));
@@ -2035,6 +2064,7 @@ impl World {
             }
         }
         self.mark_used(id, name);
+        self.play.activating = activating;
         self.publish(Domain::CostPaid {
             player: p,
             source: id,

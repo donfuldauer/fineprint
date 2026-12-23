@@ -440,6 +440,41 @@ mod tests {
         assert_eq!(w.command_tax(leader), 0);
         assert!(!w.can_cast_command(current, P1));
     }
+    /// REQ-FMT-002. CR 118.9d, 702.37c, 903.8: a face-down cast from the command zone costs
+    /// the tax too, and counts for the next one.
+    #[test]
+    fn req_fmt_002_face_down_command_cast_is_taxed() {
+        use crate::casting::{ActivateState, CastKind, CastRequest, CastState, ManaPart, PayState};
+        let (mut w, leader) = world(1, 0);
+        let card = w.zones.object(leader).unwrap().card;
+        Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0].abilities =
+            serde_json::from_value(serde_json::json!([
+                {"kind":"KEYWORD","abilityId":"morph","keyword":"MORPH",
+                 "params":{"cost":{"cost":"PAY_MANA","mana":"{0}"}}}]))
+            .unwrap();
+        w.format = Arc::new(crate::format::preset("leader").unwrap());
+        w.play.command.leaders.insert(card, P1);
+        let id = w
+            .move_card(leader, ZoneKind::Command, None, ZoneChangeCause::Other)
+            .unwrap();
+        w.play.command.casts.insert(card, 1);
+        let req = CastRequest {
+            caster: P1,
+            object: id,
+            kind: CastKind::Spell {
+                face_index: 0,
+                cast_mode: "MORPH".into(),
+            },
+        };
+        let stack = w.put_on_stack(&req);
+        let basis = w.cost_basis(&req, stack, &crate::casting::Proposal::default());
+        let ManaPart::Payable(mana) = basis.mana else {
+            panic!("unpayable")
+        };
+        assert_eq!(mana.generic, 3 + 2);
+        w.record_cast(P1, stack, crate::memory::SpellHistory::default());
+        assert_eq!(w.play.command.casts[&card], 2);
+    }
     #[test]
     fn req_fmt_002_005_command_cast() {
         for mut f in [
