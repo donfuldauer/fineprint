@@ -33,9 +33,16 @@ pub(crate) struct Intervention {
     pub(crate) answers: Vec<ChoiceResponse>,
 }
 
+/// The memory table and last known information of an unfinished resolution.
+pub(super) type Unfinished = Arc<Mutex<Option<(MemoryTable, LkiStore)>>>;
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Play {
     pub(super) child_checkpoint: Option<Tap>,
+    /// What the objects of a suspended resolution remember, recorded as the run unwinds: the
+    /// resolution itself runs on a clone it then drops. Each run has its own cell. Only
+    /// compared by sandbox edits: never encoded or hashed.
+    pub(super) unfinished: Option<Unfinished>,
     pub(crate) child_seed: Option<u64>,
     pub(crate) inline_subgames: bool,
     pub(crate) returned_children: std::collections::VecDeque<BTreeSet<CardId>>,

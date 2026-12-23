@@ -174,7 +174,7 @@ impl Session {
                 Some(chunk)
             } else {
                 // Only commute a nested edit across an action prefix if doing
-                // so reproduces the edited world.
+                // so reproduces the edited world, and what it remembers.
                 use crate::txn::Transactional;
                 let (mut anchor, start) = fork::before_action(current)?;
                 anchor.catalog = Arc::clone(&self.origin.cards);
@@ -184,6 +184,7 @@ impl Session {
                         .map_err(rejected)?;
                 let reached = read_tap(&tap).ok_or(ApiError::NoPendingChoice)?;
                 if reached.state_hash() != next.state_hash()
+                    || !reached.remembers_like(&next)
                     || chunk.pending().map(|r| r.choice_type) != Some(req.choice_type)
                 {
                     return Err(rejected("edit would change the unfinished action"));

@@ -174,6 +174,13 @@ impl World {
         let old = self.play.hooks.current.replace(local.clone());
         let result = self.dispatch(choices, &local, i);
         self.play.hooks.current = old;
+        // The outermost instruction writes last, with the whole unfinished state.
+        if matches!(result, Err(Interrupt::Pending(_)))
+            && let Some(cell) = &self.play.unfinished
+        {
+            *cell.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some((self.memories.clone(), self.lki.clone()));
+        }
         result
     }
     fn dispatch(

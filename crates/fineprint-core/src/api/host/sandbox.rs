@@ -14,10 +14,25 @@ fn reject(message: impl std::fmt::Debug) -> SandboxError {
 }
 
 impl World {
+    /// Whether two suspended worlds remember the same choices, links and last known
+    /// information (CR 607.2, 608.2h), including those of an unfinished resolution.
+    /// `state_hash` covers none of it.
+    pub(in crate::api) fn remembers_like(&self, other: &World) -> bool {
+        let unfinished = |w: &World| {
+            let cell = w.play.unfinished.as_ref()?;
+            cell.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        };
+        self.memories == other.memories
+            && self.lki == other.lki
+            && unfinished(self) == unfinished(other)
+    }
+
     pub(super) fn restore_edit(&mut self, index: u64) {
         if let Some(snapshot) = self.play.checkpoints.remove(&index) {
             let later = std::mem::take(&mut self.play.checkpoints);
+            let unfinished = self.play.unfinished.take();
             *self = snapshot.as_ref().clone();
+            self.play.unfinished = unfinished;
             self.play.checkpoints = later;
             // These are owned by the surrounding procedure until it suspends.
             self.scheduler = None;

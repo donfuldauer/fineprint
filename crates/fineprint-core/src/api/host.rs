@@ -1538,6 +1538,7 @@ pub(super) fn procedure(tap: Tap) -> Procedure {
         // with a replay, a rejected submission or a fork of the session.
         w.play.child_checkpoint =
             crate::format::subgames::enabled(&w.format).then(|| Arc::new(Mutex::new(None)));
+        w.play.unfinished = Some(Default::default());
         let result = advance(w, choices);
         let checkpoint = w.play.child_checkpoint.take();
         w.apply_nested_losses(choices.next_request_id().get())?;
