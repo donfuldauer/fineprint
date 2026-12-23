@@ -1,0 +1,197 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! REQ-EVENT-002, REQ-SUB-002, REQ-SUB-003. Which events a live match counts as trigger
+//! events, how often, and for which players. Synthetic zero-cost cards only (R5).
+#[path = "spec_api_support.rs"]
+mod support;
+
+use fineprint_base::ids::PlayerId;
+use fineprint_core::api::{IRulesEngine, MatchConfig, RulesEngine};
+use fineprint_core::choice::{ChoicePayload, ChoiceResponse};
+use fineprint_core::view::Viewer;
+use fineprint_dsl::card::CardDefinitionDSL;
+use fineprint_dsl::mana::ManaCostDSL;
+use serde_json::{Value, json};
+use support::*;
+
+/// A zero-cost card named `id`. Creatures are 2/2.
+fn card(id: &str, ty: &str, abilities: Value) -> CardDefinitionDSL {
+    let mut card = def(GREEN_2_2);
+    card.card_def_id = id.into();
+    let f = &mut card.faces[0];
+    f.name = id.into();
+    f.card_types = vec![ty.into()];
+    if ty != "Creature" {
+        f.power = None;
+        f.toughness = None;
+        f.subtypes = vec![];
+    }
+    f.mana_cost = Some(ManaCostDSL::parse("{0}").expect("cost"));
+    f.abilities = serde_json::from_value(abilities).expect("abilities");
+    card.seal().expect("seal")
+}
+
+fn sorcery(id: &str, effect: Value) -> CardDefinitionDSL {
+    card(
+        id,
+        "Sorcery",
+        json!([{"kind":"SPELL","abilityId":"s","effect":effect}]),
+    )
+}
+
+/// Gives its controller speed 1.
+fn speed() -> CardDefinitionDSL {
+    sorcery(
+        "test.speed",
+        json!([{"op":"INCREASE_SPEED","player":{"ref":"CONTROLLER"}}]),
+    )
+}
+
+/// Two seats, or the four seats (1, 2) against (3, 4) of the paired-teams format. Every player
+/// has `copies` of each card in the opening hand.
+fn table(cards: &[CardDefinitionDSL], copies: u32, teams: bool) -> MatchConfig {
+    let mut config = cfg();
+    if teams {
+        let mut f = fineprint_core::format::preset("paired-teams").expect("preset");
+        f.deck = config.format.deck.clone();
+        f.timeout_policy = config.format.timeout_policy;
+        config.format = f;
+    }
+    let hand = u32::try_from(cards.len()).expect("few cards") * copies;
+    config.format.starting_hand_size = hand;
+    config.format.deck.max_copies = 40;
+    config.format.deck.max_main = None;
+    config.starting_player = Some(PlayerId::new(1));
+    let mut list: Vec<_> = cards
+        .iter()
+        .map(|c| (c.card_def_id.as_str(), copies))
+        .collect();
+    if !teams {
+        // Drawn on later turns.
+        list[0].1 += 10;
+    }
+    config.decks = vec![deck(&list); if teams { 4 } else { 2 }];
+    config
+}
+
+/// Casts the (seat, card) script in order, each on an empty stack, and returns the omniscient
+/// state once everything has resolved and turn `turn` has begun.
+fn play(
+    cards: Vec<CardDefinitionDSL>,
+    config: MatchConfig,
+    script: &[(u64, &str)],
+    turn: u64,
+) -> Value {
+    let mut engine = RulesEngine::new();
+    let report = engine.register_card_definitions(cards);
+    assert!(report.rejected.is_empty(), "{report:?}");
+    let s = start(&mut engine, config, 78);
+    let mut done = 0;
+    for _ in 0..600 {
+        let req = pending(&engine, s).expect("decision");
+        let view = json!(
+            engine
+                .get_player_view(s, Viewer::Player(req.chooser))
+                .expect("view")
+        );
+        let empty = view["zones"]["stack"].as_array().expect("stack").is_empty();
+        let prio = matches!(req.payload, ChoicePayload::PriorityAction { .. });
+        if done == script.len()
+            && empty
+            && prio
+            && view["turnInfo"]["turnNumber"].as_u64() >= Some(turn)
+        {
+            return json!(engine.get_omniscient_state(s).expect("state"));
+        }
+        let mut answer = scripted_answer(&req);
+        if req.validate(&ChoiceResponse::Yes).is_ok() {
+            answer = ChoiceResponse::Yes;
+        }
+        if let ChoicePayload::PriorityAction { actions, .. } = &req.payload
+            && empty
+            && let Some((seat, name)) = script.get(done)
+            && req.chooser == PlayerId::new(*seat)
+            && let Some(action) = actions.iter().find(|a| {
+                matches!(a, ChoiceResponse::InitiateCast { .. })
+                    && is_card(&view, &object_digits(&format!("{a:?}")), name)
+            })
+        {
+            answer = action.clone();
+            done += 1;
+        }
+        respond(&mut engine, s, req.chooser, req.request_id, answer)
+            .unwrap_or_else(|e| panic!("{req:?}: {e:?}"));
+    }
+    panic!("script stopped at step {done}: {:?}", pending(&engine, s));
+}
+
+/// The digits of the first object id in a debug rendering.
+fn object_digits(text: &str) -> String {
+    text.split("ObjectId(")
+        .nth(1)
+        .unwrap_or_default()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect()
+}
+
+/// Whether the object with the id digits `id` is visible in `v` as the card `name`.
+fn is_card(v: &Value, id: &str, name: &str) -> bool {
+    match v {
+        Value::Object(m) => {
+            let digits: String = m
+                .get("objectId")
+                .map(Value::to_string)
+                .unwrap_or_default()
+                .chars()
+                .filter(char::is_ascii_digit)
+                .collect();
+            digits == id && m.get("cardDefId").is_some_and(|c| c == name)
+                || m.values().any(|v| is_card(v, id, name))
+        }
+        Value::Array(a) => a.iter().any(|v| is_card(v, id, name)),
+        _ => false,
+    }
+}
+
+// =============================================================================================
+// Speed in a shared team turn
+// =============================================================================================
+
+/// The speed of `seat` after the script, in turn 1 of the team of seats 1 and 2.
+fn team_speed(script: &[(u64, &str)], seat: usize) -> Value {
+    let lose = |id: &str, who: &str| {
+        sorcery(
+            id,
+            json!([{"op":"LOSE_LIFE","player":{"ref":who},"amount":{"LITERAL":1}}]),
+        )
+    };
+    let cards = vec![
+        speed(),
+        lose("test.self", "CONTROLLER"),
+        lose("test.opp", "EACH_OPPONENT"),
+    ];
+    let config = table(&cards, 3, true);
+    let v = play(cards, config, script, 1);
+    assert_eq!(v["turnInfo"]["turnNumber"], 1);
+    v["players"][seat - 1]["designations"]["speed"].clone()
+}
+
+/// REQ-SUB-003 (CR 702.179d): the player's own life loss and a teammate's are no trigger
+/// event; an opponent's is.
+#[test]
+fn req_sub_003_cr_702_179d_only_opponents_losing_life_raise_speed() {
+    assert_eq!(team_speed(&[(1, "test.speed"), (1, "test.opp")], 1), 2);
+    assert_eq!(team_speed(&[(1, "test.speed"), (1, "test.self")], 1), 1);
+    assert_eq!(team_speed(&[(1, "test.speed"), (2, "test.self")], 1), 1);
+}
+
+/// REQ-SUB-003 (CR 702.179d, CR 805.4a): the shared turn is every member's turn.
+#[test]
+fn req_sub_003_cr_805_4a_each_active_team_member_gains_speed() {
+    let script = [(1, "test.speed"), (2, "test.speed"), (1, "test.opp")];
+    assert_eq!(team_speed(&script, 1), 2);
+    assert_eq!(team_speed(&script, 2), 2);
+}
