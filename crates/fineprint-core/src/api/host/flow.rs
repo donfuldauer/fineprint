@@ -508,7 +508,10 @@ impl ContinuousHost for World {
                 ReferenceAST::Bound { .. }
                 | ReferenceAST::Remembered { .. }
                 | ReferenceAST::Linked { .. }
-                | ReferenceAST::Chosen { .. } => {
+                | ReferenceAST::Chosen { .. }
+                | ReferenceAST::Enchanted
+                | ReferenceAST::Equipped
+                | ReferenceAST::AttachedTo => {
                     let Ok(found) = interp::resolve_reference(self, ctx, &reference) else {
                         continue;
                     };
@@ -520,7 +523,15 @@ impl ContinuousHost for World {
                             Referent::Player(_) => None,
                         })
                         .collect();
-                    if ids.is_empty() {
+                    // CR 608.2h. A source attached to nothing names nothing, now or later.
+                    let unattached = found.items.is_empty()
+                        && matches!(
+                            reference,
+                            ReferenceAST::Enchanted
+                                | ReferenceAST::Equipped
+                                | ReferenceAST::AttachedTo
+                        );
+                    if ids.is_empty() && !unattached {
                         continue;
                     }
                     ids.into()
@@ -570,12 +581,30 @@ impl ContinuousHost for World {
     }
     fn rule_effect_players(
         &self,
-        _: &EvalContext,
-        _: &RuleModification,
+        ctx: &EvalContext,
+        rule: &RuleModification,
     ) -> Result<PlayerAffected, ChoiceError> {
-        Ok(PlayerAffected::Fixed(
-            self.game.turn_order().iter().copied().collect(),
-        ))
+        let Some(raw) = rule.params.get("players") else {
+            return Ok(self.unnamed_rule_players(rule.kind, ctx.controller));
+        };
+        // R12: a malformed selector names nobody.
+        let Ok(selector) = serde_json::from_value::<PlayerSelectorAST>(raw.clone()) else {
+            return Ok(PlayerAffected::Fixed(Default::default()));
+        };
+        Ok(match selector {
+            // CR 611.2c. A group stays open.
+            PlayerSelectorAST::Players(_) | PlayerSelectorAST::Ref(ReferenceAST::EachOpponent) => {
+                PlayerAffected::Selector(selector)
+            }
+            // CR 608.2h. Who any other reference names is known only now.
+            PlayerSelectorAST::Ref(_) => PlayerAffected::Fixed(
+                interp::resolve_players(self, ctx, &selector)
+                    .map_err(err)?
+                    .items
+                    .into_iter()
+                    .collect(),
+            ),
+        })
     }
     fn new_timestamp(&mut self) -> Timestamp {
         self.game.stamp_resolved_effect().unwrap_or_else(|e| {
