@@ -1195,6 +1195,27 @@ impl World {
             ));
         }
     }
+    // CR 122.1i, 729.1, 805.4d. Once for each active player with rad counters. The
+    // ability exists only while there are counters, so it stays unregistered.
+    fn rad_triggers(&mut self, active: PlayerId) {
+        use crate::triggers::{SourcelessAbility, SourcelessKind};
+        for p in crate::format::paired::members(&self.game, active) {
+            if self.game.player(p).is_none_or(|s| s.counter("rad") <= 0) {
+                continue;
+            }
+            self.play
+                .sourceless
+                .register(p, SourcelessKind::RadCounters);
+            let trigger = self
+                .play
+                .sourceless
+                .fire(p, p, SourcelessAbility::RadCounters);
+            self.play
+                .sourceless
+                .unregister(p, SourcelessKind::RadCounters);
+            self.play.inherent.extend(trigger);
+        }
+    }
     pub(super) fn phase_triggers(&mut self, at: StepId) {
         if let Some(p) = self.active_player() {
             let trigger = match at {
@@ -1203,6 +1224,9 @@ impl World {
                 _ => None,
             };
             self.play.inherent.extend(trigger);
+            if at == StepId::PrecombatMain {
+                self.rad_triggers(p);
+            }
         }
         if at == StepId::End {
             self.end_cost_triggers();

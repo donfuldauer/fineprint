@@ -575,7 +575,8 @@ impl World {
                     resolve_initiative_combat_damage(self, *taker);
                 }
             }
-            RadCounters => return Err(failure("unexpected rad registration".into())),
+            // CR 603.4. The number of counters is read, and checked, on resolution.
+            RadCounters => crate::effects::resolve_rad_counters(self, choices, p)?,
         }
         self.check_action()
     }

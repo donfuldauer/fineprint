@@ -323,3 +323,53 @@ fn req_event_002_cr_603_2c_limit_holds_across_simultaneous_entrants() {
     }
     assert_eq!(two_entrants(json!({"perTurn":2}), true), 22);
 }
+
+// =============================================================================================
+// Rad counters
+// =============================================================================================
+
+fn rad(who: &str) -> CardDefinitionDSL {
+    sorcery(
+        "test.rad",
+        json!([{"op":"PUT_COUNTERS","objects":{"ref":who},"kind":"rad","count":{"LITERAL":2}}]),
+    )
+}
+
+/// (life, rad counters, graveyard size) of `seat`.
+fn irradiated(v: &Value, seat: usize) -> (Value, Value, usize) {
+    let p = &v["players"][seat - 1];
+    let graveyard = v["zones"]["graveyards"][format!("PLAYER_{seat}")]
+        .as_array()
+        .unwrap_or_else(|| panic!("graveyard: {:#}", v["zones"]))
+        .len();
+    (p["life"].clone(), p["counters"]["rad"].clone(), graveyard)
+}
+
+/// REQ-SUB-002 (CR 122.1i, CR 729.1): the ability triggers at the beginning of the precombat
+/// main phase of the player with the counters, and of nobody else.
+#[test]
+fn req_sub_002_cr_729_1_rad_counters_mill_in_the_holders_precombat_main() {
+    let cards = vec![rad("CONTROLLER")];
+    let run = |turn| {
+        let config = table(&cards, 3, false);
+        irradiated(&play(cards.clone(), config, &[(1, "test.rad")], turn), 1)
+    };
+    // The spell card itself is in the graveyard.
+    assert_eq!(run(1), (json!(20), json!(2), 1));
+    assert_eq!(run(3).1, json!(2), "upkeep of turn 3: not yet");
+    assert_eq!(run(4), (json!(18), json!(null), 3));
+}
+
+/// REQ-SUB-002 (CR 729.1, CR 805.4d): in a shared turn it triggers once for each member of the
+/// active team with rad counters.
+#[test]
+fn req_sub_002_cr_805_4d_rad_counters_of_each_active_team_member() {
+    let cards = vec![rad("EACH_OPPONENT")];
+    let mut config = table(&cards, 3, true);
+    config.decks = vec![deck(&[("test.rad", 12)]); 4];
+    let v = play(cards, config, &[(1, "test.rad")], 3);
+    for seat in [3, 4] {
+        // One life total for the team: two nonland cards for each of its members.
+        assert_eq!(irradiated(&v, seat), (json!(26), json!(null), 2), "{seat}");
+    }
+}
