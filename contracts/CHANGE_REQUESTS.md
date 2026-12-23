@@ -1773,7 +1773,7 @@ TAPPED `paidCost` and `paidFor` (only when an optional attack cost is paid).
 Consumers affected: token, effect, interpreter and attack hosts. Existing
 definitions, answers and saves keep their encodings.
 
-## CR-085 — PayState: mana abilities that use up their source (#329)
+## CR-084 — PayState: mana abilities that use up their source (#329)
 Requested by: #329   Kind: additive   Status: open
 
 Change: add PayState::mana_ability_uses_up_source(&self, player: PlayerId,

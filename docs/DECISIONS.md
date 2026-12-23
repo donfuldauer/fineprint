@@ -17404,3 +17404,11 @@ module follows the [published Oathbreaker rules](https://oathbreakermtg.org/rule
 **Rationale.** CR 103.5, 400.7e, 603.2e, 603.7c, 603.10a, 702.94a.
 
 **Alternatives.** A Tap event after entry (would trigger "becomes tapped"); following captured objects for every instruction and every delayed trigger (would find objects that CR 400.7 makes new).
+
+## Bug sweep — activated abilities come from the evaluated permanent
+
+**Decision.** The host takes a permanent's activated abilities from its evaluated characteristics whenever a continuous effect could change them, and from its faces otherwise. An ability being activated is fixed at announcement. A repeated ability id becomes `<id>.instance.N`, as triggers already do.
+
+**Rationale.** CR 113.7a, 305.7 and 613.1f. Games without such effects keep their exact behaviour and cost.
+
+**Alternatives.** Always evaluating (slower, and changes the lookup path for every game); falling back to last known information after costs (fails when the cost removes the granting permanent instead of the source).
