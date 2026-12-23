@@ -17,8 +17,8 @@
 #   workflow. differential runs only when fineprint-base, -dsl or -core, tests/ or one of those
 #   build files changes.
 # - pushes to main, the nightly schedule and workflow_dispatch run everything; job
-#   `main-status` opens (or comments on) a `ci:main-broken` issue when such a run fails and
-#   closes it when one passes.
+#   `main-status` opens (or comments on) a `ci:main-broken` issue when a job of such a run
+#   fails, closes it when every job succeeds, and otherwise leaves it as it is.
 # Caches are restored on every run but saved only on non-PR runs (a PR's cache is visible only to
 # that PR, and saving the Windows target took up to 19 minutes).
 # Third-party actions: actions/checkout, actions/cache (with its restore and save sub-actions) and
@@ -993,10 +993,15 @@ jobs:
 
   main-status:
     name: main-status
-    # Pull requests skip this job. On main (push, nightly, workflow_dispatch from main) a failed
-    # run opens or comments on the `ci:main-broken` issue, and a passing run closes it, so a
-    # Windows- or macOS-only break that the pull-request tier did not run is fixed first
-    # (docs/DECISIONS.md "CI — PR tiers").
+    # Pull requests skip this job. On main (push, nightly, workflow_dispatch from main) it gives
+    # one of three verdicts on the other jobs, so a Windows- or macOS-only break that the
+    # pull-request tier did not run is fixed first (docs/DECISIONS.md "CI — PR tiers"):
+    # - broken: a job failed. Open or comment on the `ci:main-broken` issue. A `golden` failure
+    #   does not count when none of its inputs failed and at least one did not succeed.
+    # - passed: every job succeeded. Comment on and close the issue.
+    # - incomplete: anything else (abandoned, cancelled, skipped, ...). Print a notice only.
+    # Unreadable job results fail the step without writing anything.
+    # (docs/DECISIONS.md "#378 — main-status verdicts and runner shortages")
     needs: [changes, c-abi, fmt, clippy, test, pzl, guards, req-coverage, differential, bench, golden-corpus, golden-native, golden, wasm, web-demo, dotnet, dotnet-pack, dotnet-install, dotnet-demo, cli-demo, c-demo]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -1009,16 +1014,30 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          FAILED: ${{ contains(needs.*.result, 'failure') }}
-          CANCELLED: ${{ contains(needs.*.result, 'cancelled') }}
+          NEEDS: ${{ toJSON(needs) }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           SHA: ${{ github.sha }}
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           label="ci:main-broken"
+          # REQ-NFR-011. -s and -e make empty input fail instead of printing nothing.
+          verdict=$(jq -ers '
+            if length == 1 and (.[0] | type == "object" and length > 0 and all(.[]; type == "object"))
+            then .[0] else error("NEEDS is not a non-empty object of job objects") end
+            | . as $needs
+            | ["golden-corpus", "golden-native", "wasm"] as $inputs
+            | (all($inputs[]; in($needs))
+               and all($inputs[]; $needs[.].result != "failure")
+               and any($inputs[]; $needs[.].result != "success")) as $excused
+            | if any(to_entries[]; .value.result == "failure" and (.key != "golden" or ($excused | not)))
+              then "broken"
+              elif all(.[]; .result == "success") then "passed"
+              else "incomplete"
+              end
+          ' <<<"$NEEDS")
           open=$(gh api "repos/$REPO/issues?labels=$label&state=open&per_page=100" --jq '.[].number')
-          if [ "$FAILED" = "true" ]; then
+          if [ "$verdict" = "broken" ]; then
             gh api "repos/$REPO/labels" -f name="$label" -f color=B60205 \
               -f description="CI fails on main; fix before starting new work" > /dev/null 2>&1 || true
             msg="CI failed on main at $SHA ($EVENT): $RUN_URL"
@@ -1031,11 +1050,13 @@ jobs:
               gh api "repos/$REPO/issues" -f title="CI failing on main" -f body="$body" \
                 -f "labels[]=$label" > /dev/null
             fi
-          elif [ "$CANCELLED" = "true" ]; then
-            echo "Run cancelled; leaving any ci:main-broken issue as it is."
-          else
+          elif [ "$verdict" = "passed" ]; then
             for n in $open; do
               gh api "repos/$REPO/issues/$n/comments" -f body="CI passed on main at $SHA: $RUN_URL" > /dev/null
               gh api -X PATCH "repos/$REPO/issues/$n" -f state=closed -f state_reason=completed > /dev/null
             done
+          else
+            others=$(jq -r '[to_entries[] | select(.value.result != "success")
+              | "\(.key): \(.value.result // "no result")"] | join(", ") | gsub("[\r\n]+"; " ")' <<<"$NEEDS")
+            echo "::notice::CI on main is incomplete; leaving any ci:main-broken issue as it is. Not successful: $others"
           fi
