@@ -1424,14 +1424,11 @@ impl TurnHost for World {
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
         use crate::effects::EffectHost;
-        let events = sagas
-            .iter()
-            .copied()
-            .filter_map(|id| self.entry_lore(id))
-            .collect::<Vec<_>>();
-        if events.len() != sagas.len() {
+        // CR 715.3c. Unlike the entry counter, this applies with read ahead too.
+        if !sagas.iter().all(|&id| self.is_saga(id)) {
             return Err(unsupported("lore counters on non-Saga"));
         }
+        let events: Vec<_> = sagas.iter().copied().map(sagas::lore).collect();
         if !events.is_empty() {
             self.emit(choices, EventBatch::from_events(events))?;
         }

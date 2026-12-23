@@ -77,6 +77,10 @@ impl World {
         })
     }
 
+    pub(super) fn is_saga(&self, id: ObjectId) -> bool {
+        self.saga(id).is_some()
+    }
+
     pub(super) fn sagas(&self, player: PlayerId) -> Vec<ObjectId> {
         self.permanents
             .ids()

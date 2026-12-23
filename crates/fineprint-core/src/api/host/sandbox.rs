@@ -31,8 +31,14 @@ impl World {
         if let Some(snapshot) = self.play.checkpoints.remove(&index) {
             let later = std::mem::take(&mut self.play.checkpoints);
             let unfinished = self.play.unfinished.take();
+            let child_checkpoint = self.play.child_checkpoint.take();
+            let returned_children = std::mem::take(&mut self.play.returned_children);
             *self = snapshot.as_ref().clone();
+            // CR 730.1a, 730.5. These belong to the run, not to the snapshot: a later child game
+            // starts from the checkpoint and resumes with the children still to be returned.
             self.play.unfinished = unfinished;
+            self.play.child_checkpoint = child_checkpoint;
+            self.play.returned_children = returned_children;
             self.play.checkpoints = later;
             // These are owned by the surrounding procedure until it suspends.
             self.scheduler = None;

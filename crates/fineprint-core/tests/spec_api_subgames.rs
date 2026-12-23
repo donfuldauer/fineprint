@@ -5,9 +5,12 @@
 //! REQ-ZONE-002. Explicit child play, nested return and save replay.
 #[path = "spec_api_support.rs"]
 mod support;
+use fineprint_base::ids::PlayerId;
 use fineprint_core::api::{IRulesEngine, MatchSessionId, RulesEngine, StepResult};
 use fineprint_core::choice::{ChoicePayload, ChoiceResponse, ChoiceType, PendingChoiceRequest};
 use fineprint_core::events::{ExecutedEvent, GameEvent};
+use fineprint_core::sandbox::{PlayerMutation, SandboxCommand, SandboxRequest};
+use fineprint_core::view::Viewer;
 use fineprint_dsl::mana::ManaCostDSL;
 use serde_json::{Value, json};
 use support::*;
@@ -113,6 +116,10 @@ fn nested(fork: bool) {
 
 /// A subgame match whose only card resolves `before`, a child game, then `after`.
 fn inner(before: Value, after: Value) -> (RulesEngine, MatchSessionId) {
+    inner_with_seats(before, after, 2)
+}
+
+fn inner_with_seats(before: Value, after: Value, seats: u8) -> (RulesEngine, MatchSessionId) {
     let mut spell = def(GREEN_2_2);
     spell.card_def_id = "test.inner_spell".into();
     let face = &mut spell.faces[0];
@@ -132,7 +139,8 @@ fn inner(before: Value, after: Value) -> (RulesEngine, MatchSessionId) {
     let mut cfg = cfg();
     cfg.format.deck.max_copies = 24;
     cfg.format.deck.max_main = Some(24);
-    cfg.decks = vec![deck(&[("test.inner_spell", 24)]); 2];
+    cfg.decks = vec![deck(&[("test.inner_spell", 24)]); usize::from(seats)];
+    cfg.format.players.max = seats.into();
     cfg.format.format_id = "subgame".into();
     cfg.format.starting_hand_size = 7;
     let id = start(&mut engine, cfg, 7);
@@ -279,4 +287,51 @@ fn req_loop_001_child_departure_drops_its_shortcut() {
     );
     let copy = e.deserialize_state(&bytes(&e, id)).unwrap();
     assert_eq!(pending(&e, copy).unwrap(), next);
+}
+
+/// Runs to the first priority decision that offers a cast and returns its chooser.
+fn caster(e: &mut RulesEngine, id: MatchSessionId) -> PlayerId {
+    run_until(e, id, |q| {
+        matches!(&q.payload, ChoicePayload::PriorityAction { actions, .. }
+            if actions.iter().any(|a| matches!(a, ChoiceResponse::InitiateCast { .. })))
+    })
+    .chooser
+}
+
+/// REQ-ZONE-002, REQ-API-003 (CR 730.1a): a sandbox edit at an earlier decision of the turn
+/// does not keep a child game from starting, and the parent resumes with the edit.
+#[test]
+fn req_zone_002_child_starts_after_sandbox_edit() {
+    let (mut e, id) = inner(life("LOSE_LIFE", 2), life("GAIN_LIFE", 1));
+    let player = caster(&mut e, id);
+    let request = SandboxRequest {
+        command: SandboxCommand::MutatePlayer {
+            player,
+            mutations: vec![PlayerMutation::SetLife(30)],
+        },
+        run_sba_and_triggers_after: false,
+    };
+    e.execute_sandbox_command(id, &request).unwrap();
+    let entry = enter(&mut e, id, 0).pop().unwrap();
+    assert_eq!(life_changes(&entry.events), [-2]);
+    let copy = e.deserialize_state(&bytes(&e, id)).unwrap();
+    assert_eq!(pending(&e, copy).unwrap(), pending(&e, id).unwrap());
+    let q = pending(&e, id).unwrap();
+    let back = e.concede(id, q.chooser).unwrap();
+    assert!(!in_child(back.pending.as_ref().unwrap()));
+    let view = e.get_player_view(id, Viewer::Player(player)).unwrap();
+    let seat = usize::try_from(player.get() - 1).unwrap();
+    assert_eq!(json!(view)["players"][seat]["life"], 29);
+}
+
+/// REQ-ZONE-002, REQ-FMT-003 (CR 730.1a, 800.4a): neither does the departure of a player.
+#[test]
+fn req_zone_002_child_starts_after_departure() {
+    let (mut e, id) = inner_with_seats(life("LOSE_LIFE", 2), life("GAIN_LIFE", 1), 3);
+    let player = caster(&mut e, id);
+    let other = (1..=3).map(PlayerId::new).find(|&p| p != player).unwrap();
+    assert!(e.concede(id, other).unwrap().game_over.is_none());
+    let entry = enter(&mut e, id, 0).pop().unwrap();
+    assert_eq!(life_changes(&entry.events), [-2]);
+    assert_ne!(pending(&e, id).unwrap().chooser, other);
 }
