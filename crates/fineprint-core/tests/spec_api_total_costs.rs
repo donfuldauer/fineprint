@@ -438,3 +438,87 @@ fn req_cast_001_teamwork_creatures_make_no_mana() {
     assert_eq!(g.life(), 21);
     assert_eq!(g.permanent("test.body")["status"]["tapped"], true);
 }
+
+fn waterbend(mana: &str) -> Value {
+    json!({"cost":"WATERBEND","mana":mana})
+}
+fn composite(costs: Value) -> Value {
+    json!({"cost":"COMPOSITE","costs":costs})
+}
+/// "`cost`: You gain `amount` life."
+fn activated(cost: Value, amount: Value) -> Value {
+    json!({"kind":"ACTIVATED","abilityId":"go","cost":cost,"effect":gain(amount)})
+}
+/// The spell's mandatory additional cost.
+fn additional(cost: Value) -> Value {
+    json!({"kind":"STATIC","abilityId":"more","functionsIn":["STACK"],"effects":[{"type":"RULE",
+        "kind":"ADDITIONAL_COST_REQUIRE","keyword":"EXTRA","optional":false,"cost":cost}]})
+}
+
+/// REQ-CAST-001, REQ-DSL-007, CR 107.3a, 601.2b, 602.2b, 701.67a: the X of a waterbend cost is
+/// announced; mana and tapped creatures pay it.
+#[test]
+fn req_cast_001_waterbend_x_is_announced_and_paid() {
+    let ability = |cost: Value| {
+        let probe = json!([activated(json!([cost]), json!("X"))]);
+        (
+            card("test.probe", "Enchantment", "{0}", probe),
+            "act test.probe go",
+        )
+    };
+    let abilities = json!([spell(one()), additional(json!([waterbend("{X}")]))]);
+    for ((probe, label), life) in [
+        (ability(waterbend("{X}")), 22),
+        (ability(composite(json!([waterbend("{X}")]))), 22),
+        (
+            (
+                card("test.probe", "Sorcery", "{0}", abilities),
+                "cast test.probe NORMAL",
+            ),
+            21,
+        ),
+    ] {
+        let mut g = Game::new(&[
+            (probe, 1),
+            (font("test.font"), 1),
+            (card("test.body", "Creature", "{0}", json!([])), 1),
+        ]);
+        g.act("cast test.font NORMAL");
+        g.act("cast test.body NORMAL");
+        if label.starts_with("act") {
+            g.act("cast test.probe NORMAL");
+        }
+        assert_eq!(x_range(&g.begin(label)), Some((0, 2)), "{label}");
+        g.configure(Some(2), &[]);
+        g.settle();
+        assert_eq!(g.life(), life, "{label}");
+        assert_eq!(g.permanent("test.body")["status"]["tapped"], true);
+    }
+}
+
+/// REQ-CAST-001, CR 601.2b, 107.4e, 107.4f: so are its hybrid and life-paid symbols.
+#[test]
+fn req_cast_001_waterbend_symbols_are_announced() {
+    for (cost, choice, life) in [("{G/U}", 0, 21), ("{G/P}", 1, 19), ("{G/P}", 0, 21)] {
+        let probe = json!([activated(json!([waterbend(cost)]), one())]);
+        let mut g = Game::new(&[
+            (card("test.probe", "Enchantment", "{0}", probe), 1),
+            (
+                card("test.font", "Enchantment", "{0}", json!([tap("t", "{G}")])),
+                1,
+            ),
+        ]);
+        g.act("cast test.font NORMAL");
+        g.act("cast test.probe NORMAL");
+        g.begin("act test.probe go");
+        g.answer(R::ConfigureCosts {
+            alternative: None,
+            additional: vec![],
+            x: None,
+            symbol_options: vec![choice],
+            harmonize: None,
+        });
+        g.settle();
+        assert_eq!(g.life(), life, "{cost} {choice}");
+    }
+}

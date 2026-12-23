@@ -8,7 +8,7 @@ use crate::casting::*;
 use crate::choice::*;
 use crate::layers::CostStages;
 use fineprint_dsl::ability::CostAST;
-use fineprint_dsl::mana::{ManaSymbol, Variable};
+use fineprint_dsl::mana::{ManaCostDSL, ManaSymbol, Variable};
 
 fn options(symbol: ManaSymbol, reduction: bool) -> Vec<(SymbolChoice, String)> {
     use ManaSymbol::*;
@@ -36,14 +36,40 @@ fn options(symbol: ManaSymbol, reduction: bool) -> Vec<(SymbolChoice, String)> {
     choices
 }
 
+// The symbols of every mana payment in written order: PAY_MANA items and, also inside COMPOSITE,
+// waterbend items (CR 601.2b, 701.67a).
 fn symbols(nodes: &[CostAST]) -> impl Iterator<Item = ManaSymbol> + '_ {
-    nodes
-        .iter()
-        .flat_map(|node| match node {
-            CostAST::PayMana { mana } => mana.symbols(),
-            _ => &[],
-        })
-        .copied()
+    fn visit<'a>(node: &'a CostAST, top: bool, out: &mut Vec<&'a [ManaSymbol]>) {
+        match node {
+            CostAST::PayMana { mana } if top => out.push(mana.symbols()),
+            CostAST::Waterbend { mana } => out.push(mana.symbols()),
+            CostAST::Composite { costs } => {
+                costs.iter().for_each(|cost| visit(cost, false, out));
+            }
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    nodes.iter().for_each(|node| visit(node, true, &mut found));
+    found.into_iter().flatten().copied()
+}
+
+fn is_x(symbol: ManaSymbol) -> bool {
+    symbol == ManaSymbol::Variable(Variable::X)
+}
+
+/// Whether an {X} in these costs has to be announced (CR 107.3a).
+pub(super) fn has_x(nodes: &[CostAST]) -> bool {
+    symbols(nodes).any(is_x)
+}
+
+/// Whether these costs contain a waterbend item, also inside COMPOSITE.
+pub(super) fn has_waterbend(nodes: &[CostAST]) -> bool {
+    nodes.iter().any(|node| match node {
+        CostAST::Waterbend { .. } => true,
+        CostAST::Composite { costs } => has_waterbend(costs),
+        _ => false,
+    })
 }
 
 /// The most mana a symbol of a cost reduction can take off.
@@ -81,8 +107,53 @@ fn unpayable() -> CostBasis {
     }
 }
 
+// The announced choices for one mana cost: one per hybrid or LifePaid symbol.
+fn choices(
+    mana: &ManaCostDSL,
+    answers: &mut std::slice::Iter<'_, u32>,
+) -> Option<Vec<SymbolChoice>> {
+    let mut choices = vec![];
+    for &symbol in mana.symbols() {
+        let slot = options(symbol, false);
+        if !slot.is_empty() {
+            let &index = answers.next()?;
+            choices.push(slot.get(index as usize)?.0);
+        }
+    }
+    Some(choices)
+}
+
+// CR 601.2b, 701.67a. Replaces X and the hybrid and LifePaid symbols of every waterbend item in
+// `node` with what was announced. Returns the life announced for LifePaid symbols.
+fn announce_waterbend(
+    node: &mut CostAST,
+    x: Option<u64>,
+    answers: &mut std::slice::Iter<'_, u32>,
+) -> Option<u64> {
+    match node {
+        CostAST::Waterbend { mana }
+            if mana
+                .symbols()
+                .iter()
+                .any(|&s| is_x(s) || !options(s, false).is_empty()) =>
+        {
+            let choices = choices(mana, answers)?;
+            let basis = CostBasis::from_mana_cost(Some(mana), x, &choices, vec![]).ok()?;
+            let ManaPart::Payable(component) = basis.mana else {
+                return None;
+            };
+            *mana = component.to_mana_cost().ok()?;
+            Some(basis.life_payment)
+        }
+        CostAST::Composite { costs } => costs.iter_mut().try_fold(0u64, |life, cost| {
+            Some(life.saturating_add(announce_waterbend(cost, x, answers)?))
+        }),
+        _ => Some(0),
+    }
+}
+
 // Consume exactly one answer per hybrid or LifePaid symbol, across every
-// PayMana node. A mana-less alternative never swallows the first additional cost.
+// PayMana node and waterbend item. A mana-less alternative never swallows the first additional cost.
 pub(super) fn bases(
     nodes: Vec<CostAST>,
     x: Option<u64>,
@@ -90,28 +161,29 @@ pub(super) fn bases(
 ) -> Vec<CostBasis> {
     let mut bases = vec![];
     let mut other = vec![];
-    for node in nodes {
+    let mut other_life = 0u64;
+    for mut node in nodes {
         let CostAST::PayMana { mana } = node else {
+            let Some(life) = announce_waterbend(&mut node, x, answers) else {
+                return vec![unpayable()];
+            };
+            other_life = other_life.saturating_add(life);
             other.push(node);
             continue;
         };
-        let mut choices = vec![];
-        for &symbol in mana.symbols() {
-            let slot = options(symbol, false);
-            if !slot.is_empty() {
-                let Some(&(choice, _)) = answers.next().and_then(|&i| slot.get(i as usize)) else {
-                    return vec![unpayable()];
-                };
-                choices.push(choice);
-            }
-        }
+        let Some(choices) = choices(&mana, answers) else {
+            return vec![unpayable()];
+        };
         bases.push(
             CostBasis::from_mana_cost(Some(&mana), x, &choices, vec![])
                 .unwrap_or_else(|_| unpayable()),
         );
     }
     if !other.is_empty() {
-        bases.push(CostBasis::free(other));
+        bases.push(CostBasis {
+            life_payment: other_life,
+            ..CostBasis::free(other)
+        });
     }
     bases
 }
@@ -343,6 +415,16 @@ impl World {
         (basis, extra)
     }
 
+    /// The most mana `p` can make now, plus the permanents that can be tapped for a waterbend
+    /// item of `nodes` (CR 107.3a, 701.67a).
+    pub(super) fn x_capacity(&self, p: PlayerId, nodes: &[CostAST]) -> u64 {
+        let mut n = self.available_pool(p, None).len();
+        if has_waterbend(nodes) {
+            n += self.waterbend_tappers(p).len();
+        }
+        n as u64
+    }
+
     pub(super) fn announced_spec(&self, req: &CastRequest, modes: &[u32]) -> CostSpec {
         if super::resolve::face_down_cast(req).is_some() {
             return CostSpec::default();
@@ -352,13 +434,12 @@ impl World {
             additional: (0..spec.additional_costs.len() as u32).collect(),
             ..Default::default()
         };
-        let has_x =
-            |nodes: &[CostAST]| symbols(nodes).any(|s| s == ManaSymbol::Variable(Variable::X));
-        if has_x(&self.extra_nodes(req, modes, &all))
-            || (0..spec.alternative_costs.len().max(1))
-                .any(|i| has_x(&self.cost_nodes(req, Some(i as u32))))
-        {
-            let mana = self.available_pool(req.caster, None).len() as u64;
+        let mut nodes = self.extra_nodes(req, modes, &all);
+        for i in 0..spec.alternative_costs.len().max(1) {
+            nodes.extend(self.cost_nodes(req, Some(i as u32)));
+        }
+        if has_x(&nodes) {
+            let mana = self.x_capacity(req.caster, &nodes);
             let discounts = self
                 .spell_stages(req, req.object)
                 .reductions
