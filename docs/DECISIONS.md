@@ -17412,3 +17412,115 @@ module follows the [published Oathbreaker rules](https://oathbreakermtg.org/rule
 **Rationale.** CR 113.7a, 305.7 and 613.1f. Games without such effects keep their exact behaviour and cost.
 
 **Alternatives.** Always evaluating (slower, and changes the lookup path for every game); falling back to last known information after costs (fails when the cost removes the granting permanent instead of the source).
+
+## Bug sweep — persona modifiers in the normalized record
+
+**Decision:** optional face members `handModifier` and `lifeModifier` hold the source strings and are omitted when absent; `formatVersion` stays 2; a missing or non-numeric modifier on a persona is a known gap.
+
+**Rationale:** REQ-ING-002, CR 313.6, 313.7; the change is additive and every other record stays byte-identical.
+
+**Alternatives:** writing null on every face and raising the version (changes every record for one layout); defaulting a missing modifier to 0 (silently wrong life total and hand size).
+
+## Bug sweep — conditions inside effects in the loop position (extends "remembered numbers in the loop position")
+
+**Decision:** the `conditions` component also covers the gate of a triggered ability and every condition in its instructions, including nested bodies, modes, and delayed and reflexive triggers, with the same bounded distance.
+
+**Rationale:** such a condition ends a chain just as an intervening "if" does (CR 104.4b, 608.2c).
+
+**Alternatives:** intervening-if conditions only (declares a finite chain a draw).
+
+## Bug sweep — shields, returns, protectors and departed objects in the loop position
+
+**Decision:** `pending` holds live replacement and prevention effects and pending exile returns, by object rank. Equal shields count up to 32; equal effects without a use limit count once. `protectors` holds each battle protector. Both are present only when non-empty. Timestamps of objects that no longer exist are left out when the host lists its objects.
+
+**Rationale:** using up a shield, waiting for a return or choosing a protector is progress (CR 104.4b). Entries for departed objects grew forever and hid real loops.
+
+**Alternatives:** an uncapped shield count (a chain that adds shields never repeats); deleting stamps from the ledger (changes hashed state).
+
+## Bug sweep — the reveal question on a first draw does not depend on the card drawn (amends item 1 of "Bug sweep — miracle, triggers in a hand")
+
+**Decision:** when any card in the submitted decks or sideboards offers the reveal of CR 702.94a, every player is asked on their first draw of each turn, whatever card was drawn. If that card can't be revealed, No is the only legal answer. The fact is fixed at match creation and carried into subgames and determinized forks. Matches without such a card are unchanged.
+
+**Rationale:** asking only for cards with the ability told opponents what was drawn (SRS 2.4, R12), and made a fork fail when the sample held another card (SRS 13.4). What remains observable is that the match contains such a card, not whose it is or when it was drawn.
+
+**Alternatives:** hiding only the choice event (the state version step and the visible wait remain); resampling until the drawn card offers the reveal (biases the sample, and fails when the prior has no such card).
+
+## Bug sweep — shared team turns: effects that name one member
+
+**Decision:** skips, additions and player control that name one member of a team apply to the team's turn. The last pending control effect on any member works and controls every member except the controller. A self-control effect means no control. A beginning-of-step ability triggers once per step, or once per matching member if it refers to `THAT_PLAYER`.
+
+**Rationale:** CR 805.8, 805.4d, 724.1a, 724.9.
+
+**Alternatives:** rewriting each effect to the primary member when it is created (the primary can change when a coalition member loses, and an extra turn can have another member as the active player).
+
+## Bug sweep — reductions and waterbend mana
+
+**Decision:** cost reductions apply to the mana of WATERBEND items, also inside COMPOSITE. Generic reductions use up the plain generic mana first, then the generic mana of the waterbend items in written order. A colored or colorless reduction takes that kind of mana anywhere in the cost before generic mana. Reduced waterbend mana stays in its own item and counts toward COST_MINIMUM. COST_SET still sets only the plain mana part.
+
+**Rationale:** CR 601.2f and 118.7a-d reduce the total cost, which includes the waterbend cost. Using plain mana first favours the payer, because only waterbend generic mana can be paid by tapping (CR 701.67b).
+
+**Alternatives:** asking the player how to split each reduction (an extra question with a dominant answer); folding waterbend into the locked mana part (loses the CR 701.67b limit).
+
+## Bug sweep — creatures tapped for harmonize or teamwork make no mana by being used up
+
+**Decision:** while the total cost of a spell is paid, creatures tapped for harmonize or teamwork cannot pay for a mana ability that taps or uses them up. They may still be sacrificed, returned or exiled for another cost.
+
+**Rationale:** CR 601.2g, 601.2h: mana abilities come before the costs are paid.
+
+**Alternatives:** tapping them after the mana window (changes the pinned order of events); the waterbend `reserved` set (also refuses legal sacrifice costs).
+
+## Bug sweep — the players a resolved rule effect applies to
+
+**Decision:** a resolved RULE effect keeps `players` open for `ALL_PLAYERS`, `TEAMMATES` and `EACH_OPPONENT`. Any other reference is resolved once, when the effect is applied. Without `players`, permission kinds apply to the controller and other kinds to everyone, as for static abilities. A malformed selector names nobody.
+
+**Rationale:** CR 611.2c lets rules-modifying effects reach players not affected at first. CR 608.2h fixes information such as a target at resolution, and those references mean nothing later.
+
+**Alternatives:** keeping every selector live (targets and bindings are gone after resolution); locking every set (contradicts CR 611.2c and "#35 FP-034").
+
+## Bug sweep — live consumers for ABSORB, DREDGE, REBOUND, UMBRA_ARMOR and DAYBOUND_AND_NIGHTBOUND
+
+**Decision:** these keywords have live consumers. This closes their seam gaps under "#76 FP-074" (ABSORB, REBOUND and UMBRA_ARMOR items 1, 17 and 23; DREDGE item 16; DAYBOUND items 1-4). Destruction replacements are registered on the bus for one batch or one state-based-action pass. Daybound checks run after each instruction, in the untap step and before each state-based-action pass.
+
+**Rationale:** the bus gives the CR 616.1 choice against regeneration, and CR 702.145c/f require an immediate transform that is not a state-based action.
+
+**Alternatives:** keyword-specific branches in DESTROY and in the state-based actions; reporting the keywords as UNSUPPORTED.
+
+## Bug sweep — attach and counter timestamps live in the ledger (supersedes the "returned only in `Outcome::Attached`" part of "#27 FP-026 — Attach timestamps")
+
+**Decision:** executing an attach stamps the attachment in `GameState`'s ledger, and `Outcome::Attached` reports the same number. Executing `AddCounters` stamps that counter kind on its holder (object or player); removing the last one clears the stamp. The host recompiles the attachment's static abilities.
+
+**Rationale:** CR 613.7a, 613.7c, 613.7e. The event executor is the one place every host shares.
+
+**Alternatives:** stamping in each host (easily missed, as happened).
+
+## Bug sweep — live world-rule stamps
+
+**Decision:** the live host records a stamp when it first sees a permanent with the evaluated world supertype, after each observed batch and before each SBA pass. Permanents first seen together share a stamp. Losing the supertype drops it; a phased-out permanent keeps it.
+
+**Rationale:** CR 704.5k measures time with the supertype, not time on the battlefield.
+
+**Alternatives:** the entry timestamp (already rejected in "#42 FP-041"); drawing from the game's timestamp generator (changes hashes for no benefit).
+
+## Bug sweep — characteristic-defining STATIC abilities outside the battlefield
+
+**Decision:** `run_board` applies self-affecting isCDA parts directly for objects not on the battlefield, before other steps of layers 4 and 5 and at the start of 7a. Permanents keep using installed effects. Unsupported forms do nothing there.
+
+**Rationale:** CR 604.3, 113.6a, 613.3, 613.4a.
+
+**Alternatives:** registering an effect for every card in every zone (recompiles on each move, consumes ids, slower).
+
+## Bug sweep — activated abilities of keywords in the live host
+
+**Decision:** the host keeps one list of the keywords whose expansion has activated abilities, and a test keeps it equal to the macro registry. A listed keyword that the host cannot play correctly (AURA_SWAP, POWER_UP) makes the card UNSUPPORTED at registration. Attackers of the turn are recorded only when a definition in the match asks for them. A leaves-the-battlefield trigger follows its source only for a MOVE of SELF; an activated ability follows a source that its own cost or effect moved. This closes the ENCORE, BOAST, CRAFT, RECONFIGURE, EMBALM and ETERNALIZE seam gaps of "#76 FP-074", except: craft references to the exiled materials, haunt abilities that trigger from exile, and forecast's reveal lasting for the step.
+
+**Rationale:** a card is never accepted while one of these abilities is silently missing, other state hashes stay the same, and other reads still use last known information (CR 400.7e, 400.7j, 608.2h).
+
+**Alternatives:** expanding every keyword at each query (slower, hides unsupported ones); always hashing the attackers (changes goldens); rebinding SELF for the whole trigger (breaks last-known-information reads).
+
+## Bug sweep — spell keywords in the live host
+
+**Decision:** a spell's script is its literal SPELL abilities plus those its keywords expand to, in printed order, with keyword target slots numbered after the printed ones; an ability with a condition is included only when cast in that keyword's mode. The host carries out what the expansion cannot express: cipher's encoding, removal of epic from the upkeep copy, and paradigm's copy from last known information.
+
+**Rationale:** CR 113.3a, 702.50a, 702.99a-c, 702.113a-b, 702.131a-d, 702.192a; the tested macro structure stays unchanged.
+
+**Alternatives:** reporting the keywords UNSUPPORTED (the changes were contained); new DSL nodes (a contract change).
