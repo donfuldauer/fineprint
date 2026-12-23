@@ -283,3 +283,42 @@ fn req_dsl_008_own_cost_change_obeys_condition_and_zones() {
     g.play("test.less", "NORMAL");
     assert_eq!(g.life(), 21);
 }
+
+/// REQ-DSL-014; CR 702.125a, 702.125c, 601.2f: undaunted reduces the cost by {1} for each
+/// opponent, once per instance.
+#[test]
+fn req_dsl_014_undaunted_counts_each_opponent() {
+    for (seats, instances, cost, locked) in [
+        (2, 1, "{3}", "{2}"),
+        (2, 2, "{3}", "{1}"),
+        (4, 1, "{4}", "{1}"),
+        (4, 1, "{3}{C}", "{C}"),
+    ] {
+        let mut abilities = vec![spell()];
+        for i in 0..instances {
+            let mut k = keyword("UNDAUNTED", json!({}));
+            k["abilityId"] = json!(format!("kw{i}"));
+            abilities.push(k);
+        }
+        let mut g = Game::seats(
+            vec![
+                card("test.probe", "Instant", cost, json!(abilities)),
+                rock("test.rock_a", colorless()),
+                rock("test.rock_b", colorless()),
+            ],
+            seats,
+        );
+        g.play("test.rock_a", "NORMAL");
+        if locked == "{2}" {
+            assert!(!g.casts("test.probe"));
+            g.play("test.rock_b", "NORMAL");
+        }
+        g.begin("test.probe", "NORMAL");
+        if instances > 1 {
+            // The order of the two reductions.
+            let order = g.req().default_on_timeout.clone();
+            g.answer(order);
+        }
+        assert_eq!(g.window().0, locked, "{seats} seats, {cost}");
+    }
+}

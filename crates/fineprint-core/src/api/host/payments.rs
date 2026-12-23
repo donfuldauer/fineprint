@@ -20,7 +20,9 @@ use crate::memory::SpellHistory;
 use crate::triggers::TriggerEvent;
 use fineprint_dsl::ability::{AbilityAST, RuleKind, RuleModification, StaticEffect};
 use fineprint_dsl::ability::{ActivatedAbilityAST, ActivationLimit, CostAST, EventKind};
-use fineprint_dsl::expr::{ObjectSelectorAST, PredicateAST, ValueExpressionAST, Zone};
+use fineprint_dsl::expr::{
+    ObjectSelectorAST, PredicateAST, ReferenceAST, ValueExpressionAST, Zone,
+};
 use fineprint_dsl::mana::Color;
 
 // CR 702.56a-b. The request uses distinct indices. Every repeatable
@@ -219,7 +221,7 @@ impl World {
             match a {
                 AbilityAST::Keyword(k)
                     if keywords::cost_kind(&k.keyword).is_some()
-                        || matches!(k.keyword.as_str(), "AFFINITY" | "MORPH") =>
+                        || matches!(k.keyword.as_str(), "AFFINITY" | "MORPH" | "UNDAUNTED") =>
                 {
                     // Costs are checked before proposal and again from the proposed face.
                     let player = self
@@ -556,10 +558,19 @@ impl World {
         }
         false
     }
-    /// The `{n}` of a cost change stated as `genericAmount`, if positive (CR 601.2f).
+    /// The `{n}` of a cost change stated as `genericAmount`, or as `genericPerOpponent` for each
+    /// opponent still in the game, if positive (CR 601.2f, 702.125a, 702.125b).
     fn generic_cost(&self, ctx: &EvalContext, rule: &RuleModification) -> Option<Vec<CostAST>> {
-        let value = serde_json::from_value(rule.params.get("genericAmount")?.clone()).ok()?;
-        let n = eval_value(self, ctx, &value).ok().filter(|&n| n > 0)?;
+        let n = if let Some(raw) = rule.params.get("genericAmount") {
+            eval_value(self, ctx, &serde_json::from_value(raw.clone()).ok()?).ok()?
+        } else {
+            let per = rule.params.get("genericPerOpponent")?.as_i64()?;
+            let opponents = resolve_reference(self, ctx, &ReferenceAST::EachOpponent).ok()?;
+            per.checked_mul(i64::try_from(opponents.items.len()).ok()?)?
+        };
+        if n <= 0 {
+            return None;
+        }
         let mana = fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{n}}}")).ok()?;
         Some(vec![CostAST::PayMana { mana }])
     }
