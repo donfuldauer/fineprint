@@ -211,6 +211,16 @@ pub(super) fn initialize(w: &mut World, value: &Value) -> Result<(), String> {
         let executed = w
             .with_context(|ctx| ctx.execute_batch(&batch))
             .map_err(|e| e.to_string())?;
+        for e in &executed.events {
+            // CR 704.5z, 613.7e: attached later than everything the setup declared.
+            if let (GameEvent::Attach { attachment, .. }, Outcome::Attached { .. }) =
+                (e.instance.event(), e.outcome)
+            {
+                let since = &mut w.sba_env.attachment_since;
+                let latest = since.values().max().copied().unwrap_or(0);
+                since.insert(*attachment, latest.saturating_add(1));
+            }
+        }
         w.journal_batch(&executed, &before);
         statics::refresh(w)?;
     }

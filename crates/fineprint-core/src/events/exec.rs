@@ -17,6 +17,7 @@ use super::types::{
     CounterTarget, DamageTarget, EventBatch, EventInstance, ExecutedBatch, ExecutedEvent,
     GameEvent, Outcome, Phase, Step, UnattachRecord,
 };
+use crate::layers::StampReason;
 use crate::memory::{CharacteristicsProvider, LkiStore, MemoryTable, capture_lki_on_move};
 use crate::objects::Characteristics;
 use crate::permanent::{AttachTarget, Permanents};
@@ -1027,8 +1028,8 @@ impl EventContext<'_> {
             // CR 701.3d: it ceases to be attached to its previous host.
             unattached.push(UnattachRecord { attachment, host });
         }
-        // CR 701.3c
-        let timestamp = self.game.issue_timestamp()?;
+        // CR 701.3c, 613.7e: the object's own timestamp, which its static abilities use.
+        let timestamp = self.game.stamp_object(attachment, StampReason::Attached)?;
         Ok(Some(Outcome::Attached { timestamp }))
     }
 

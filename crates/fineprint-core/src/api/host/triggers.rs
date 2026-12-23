@@ -738,6 +738,7 @@ impl World {
         self.expire_cost_layers();
         let mut transfers = Vec::new();
         let mut refresh = false;
+        let mut attached = Vec::new();
         let mut digital_entries = Vec::new();
         for batch in self.events.log().batches().iter().skip(self.play.cursor) {
             for event in &batch.events {
@@ -860,6 +861,13 @@ impl World {
                         refresh = true;
                         Some(object)
                     }
+                    // CR 613.7a, 613.7e. Its static abilities take the new timestamp.
+                    crate::events::Outcome::Attached { .. } => {
+                        if let GameEvent::Attach { attachment, .. } = *event.instance.event() {
+                            attached.push(attachment);
+                        }
+                        None
+                    }
                     _ => None,
                 };
                 if let Some(id) = entered
@@ -881,6 +889,8 @@ impl World {
         if refresh {
             self.game = crate::layers::statics::rebuild(&Board::of(self).static_inputs(), false)
                 .map_err(|e| unsupported(&e))?;
+        } else if !attached.is_empty() {
+            self.refresh_statics(&attached)?;
         } else {
             self.refresh_counts()?;
         }

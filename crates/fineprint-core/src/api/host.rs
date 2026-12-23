@@ -61,6 +61,7 @@ mod rules;
 mod rules_tests;
 mod sagas;
 mod sandbox;
+mod sba_facts;
 pub(crate) mod smoke;
 mod specials;
 mod stack;
@@ -909,6 +910,7 @@ impl HeartbeatHost for World {
             self.carnival_sba(choices)? | self.variant_sba()? | self.command_returns(choices)?;
         self.refresh_dungeons();
         self.refresh_chapters();
+        self.refresh_attachments();
         self.refresh_counts()?;
         let snap = self.clone();
         let board = Board::of(&snap);

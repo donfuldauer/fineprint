@@ -34,6 +34,7 @@ use crate::events::{
     Outcome, Phase, Step, ZoneChangeCause,
 };
 use crate::knowledge::Knowledge;
+use crate::layers::StampReason;
 use crate::mana::{ManaPool, ManaUnit};
 use crate::memory::{CharacteristicsProvider, LkiStore, MemoryTable};
 use crate::objects::Characteristics;
@@ -717,7 +718,19 @@ impl StateSandboxHost {
                 if let AttachTarget::Player(p) = target {
                     self.require_player(*p)?;
                 }
-                self.permanents_mut().attach(id, *target).map_err(rejected)
+                if self.state.components.permanents.attached_to(id) == Some(*target) {
+                    return Ok(());
+                }
+                self.permanents_mut()
+                    .attach(id, *target)
+                    .map_err(rejected)?;
+                // CR 613.7e: as for an attach event.
+                self.state
+                    .components
+                    .game
+                    .stamp_object(id, StampReason::Attached)
+                    .map(|_| ())
+                    .map_err(rejected)
             }
             PermanentMutation::Detach => self
                 .permanents_mut()
