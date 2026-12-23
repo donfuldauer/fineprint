@@ -387,3 +387,26 @@ fn the_last_control_effect_on_the_team_works() {
     let script = [(3, "test.first", "NORMAL"), (4, "test.last", "NORMAL")];
     assert_eq!(deciders(vec![first, last], &script), [[4], [4]]);
 }
+
+// ---- Day and night (CR 502.2a) ----
+fn day_after(set: &str, seat: u64, casts: &[u64]) -> Value {
+    let c = sorcery(
+        "test.sky",
+        json!([{"op":"SET_DESIGNATION","kind":"dayNight","value":set}]),
+    );
+    let mut script = vec![(seat, "test.sky", "NORMAL")];
+    script.extend(casts.iter().map(|&p| (p, "test.null", "NORMAL")));
+    play(vec![c], &script, 2).last().unwrap().state["turnInfo"]["dayNight"].clone()
+}
+/// REQ-TURN-002, CR 502.2a, 732.2a: a spell of any member keeps it day.
+#[test]
+fn a_spell_of_either_teammate_keeps_day() {
+    assert_eq!(day_after("DAY", 1, &[]), "DAY");
+    assert_eq!(day_after("DAY", 2, &[]), "DAY");
+}
+/// REQ-TURN-002, CR 502.2a, 732.2b: two spells of one member make it day, one of each do not.
+#[test]
+fn two_spells_of_one_teammate_make_it_day() {
+    assert_eq!(day_after("NIGHT", 1, &[2, 2]), "DAY");
+    assert_eq!(day_after("NIGHT", 1, &[2]), "NIGHT");
+}

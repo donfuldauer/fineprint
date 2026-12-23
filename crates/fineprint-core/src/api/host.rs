@@ -1222,13 +1222,16 @@ impl TurnHost for World {
 
     fn check_day_night(&mut self, previous_active: Option<PlayerId>) -> Result<(), Interrupt> {
         if let Some(player) = previous_active {
-            let n = self
+            // CR 502.2a. One count per member of the previous active team, also of a member
+            // who has lost since. A player without an entry cast nothing.
+            let counts: Vec<_> = self
                 .play
                 .previous_casts
-                .get(&player)
-                .copied()
-                .unwrap_or_default();
-            crate::designations::apply_untap_day_night_check(self, &[n]);
+                .iter()
+                .filter(|&(&p, _)| crate::format::paired::allied(&self.game, player, p))
+                .map(|(_, &n)| n)
+                .collect();
+            crate::designations::apply_untap_day_night_check(self, &counts);
         }
         self.check_action()
     }
