@@ -1672,6 +1672,94 @@ fn req_event_002_batch_by_player_that_player() {
     }
 }
 
+/// REQ-EVENT-002. CR 603.2c. The copy of a `batchBy` ability on the stack keeps the player of its
+/// group: whoever copies it is offered the permanents of that player as new targets.
+#[test]
+fn req_event_002_batch_by_player_copy_new_targets() {
+    use crate::choice::{ChoicePayload, ChoiceSession, ChoiceTarget, Status};
+    let (mut w, source) = world(6, 0);
+    own_turn(&mut w);
+    let mut enter = |p| {
+        let id = w.library(p)[0];
+        w.move_card(id, ZoneKind::Battlefield, Some(p), ZoneChangeCause::Other)
+            .expect("enters")
+    };
+    let mine = [source, enter(P1)];
+    let theirs = [enter(P2), enter(P2)];
+    face_mut(&mut w, source).abilities.push(
+        serde_json::from_value(json!({
+            "kind":"TRIGGERED","abilityId":"each",
+            "trigger":{"mode":"EVENT","event":{"kind":"MILLED",
+                "batch":"ONE_OR_MORE","batchBy":"PLAYER"}},
+            "targets":[{"slot":0,"min":1,"max":1,"selector":{"zones":["BATTLEFIELD"],
+                "pred":"CONTROLLED_BY","player":{"ref":"THAT_PLAYER"}}}],
+            "effect":[
+                {"op":"LOSE_LIFE","player":{"ref":"THAT_PLAYER"},"amount":{"LITERAL":3}},
+                {"op":"TAP_OR_UNTAP","objects":{"ref":"TARGET","slot":0},"action":"TAP"}
+            ]
+        }))
+        .expect("trigger"),
+    );
+    run_for_all(&mut w, source, mill_each(1));
+    w.place_triggers(&[P1, P2], &mut ChoiceContext::auto_default())
+        .expect("place");
+    assert_eq!(w.play.stack.len(), 2);
+    // The copier is never the player of the group, so its own permanents would be wrong.
+    for (player, copier, permanents) in [(P1, P2, mine), (P2, P1, theirs)] {
+        let legal = permanents.map(ChoiceTarget::Object);
+        let original = w
+            .play
+            .stack
+            .iter()
+            .find(|e| legal.contains(&e.targets[0].target))
+            .expect("the group's trigger")
+            .clone();
+        let mut ctx = environment::context(copier, source);
+        ctx.targets = vec![Some(Referent::Object(original.id))];
+        let copy: Instruction = serde_json::from_value(json!({
+            "op":"COPY_SPELL_OR_ABILITY","objects":{"ref":"TARGET","slot":0},"newTargets":true
+        }))
+        .expect("copy");
+        let mut session = ChoiceSession::start(w.clone(), move |w: &mut World, c| {
+            w.instruction(c, &ctx, &copy)
+        })
+        .expect("starts");
+        let request = session.pending().expect("new targets").clone();
+        assert_eq!(request.chooser, copier);
+        let ChoicePayload::ChooseTargets { slots, .. } = &request.payload else {
+            panic!("target prompt")
+        };
+        assert_eq!(slots[0].legal, legal);
+        assert_eq!(slots[0].current, [original.targets[0].target]);
+        let new = permanents[1];
+        assert_ne!(original.targets[0].target, ChoiceTarget::Object(new));
+        session
+            .submit(
+                request.request_id,
+                ChoiceResponse::SelectTargets {
+                    targets: vec![vec![ChoiceTarget::Object(new)]],
+                },
+            )
+            .expect("legal target");
+        let Status::Done { state, .. } = session.status() else {
+            panic!("copied")
+        };
+        let mut after = state.clone();
+        assert_eq!(after.play.stack.len(), 3);
+        let top = after.play.stack.last().expect("copy");
+        assert_eq!(top.controller, copier);
+        assert_eq!(top.targets[0].target, ChoiceTarget::Object(new));
+        after
+            .resolve_top(&mut ChoiceContext::auto_default())
+            .expect("resolves");
+        assert!(after.permanents.get(new).expect("stays").status().tapped);
+        for p in [P1, P2] {
+            let life = if p == player { 17 } else { 20 };
+            assert_eq!(after.player_stat(p, &PlayerStat::Life), Some(life));
+        }
+    }
+}
+
 /// REQ-EVENT-001. CR 101.3, 614.6. What happens instead of one player's mill can move the card
 /// another player would mill in the same batch; that move is then ignored.
 #[test]
