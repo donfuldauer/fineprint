@@ -17537,17 +17537,35 @@ module follows the [published Oathbreaker rules](https://oathbreakermtg.org/rule
 ## #378 — main-status verdicts and runner shortages
 
 **Decision.**
-1. No engine change. Re-run the failed jobs of the latest `main` run once. The `ci:main-broken`
-   issue closes only when a run on `main` has every job green.
+1. No engine change. The failed jobs of the latest `main` run are re-run (item 4; by hand once if
+   the workflow did not do it). The `ci:main-broken` issue closes only when a run on `main` has
+   every job green.
 2. `main-status` gives one of three verdicts. Broken: a job ended `failure`, except a `golden`
    failure when none of `golden-corpus`, `golden-native` and `wasm` failed and at least one did
    not succeed. Passed: every job ended `success`. Incomplete: anything else; print a notice and
    leave the issue as it is. Unreadable job results fail the step without any write. `golden`
    itself keeps failing closed.
 3. A `ci:main-broken` issue whose run shows only zero-step jobs, plus a `golden` failure caused
-   solely by them, is a runner shortage. Re-run once. It does not block other issues or merges.
+   solely by them, is a runner shortage. Item 4 re-runs it. It does not block other issues or
+   merges.
    `golden` is not a required check. A job that ran any step and failed, or was cancelled after
    starting, still blocks, as does a `golden` failure with another cause.
+4. Re-run `main` CI automatically after a runner shortage (requested by the repository owner). A
+   separate workflow, `rerun-main.yml`, starts when a CI run on `main` completes, and re-runs only
+   its failed jobs when the sole cause is a runner shortage.
+   - **Shortage only.** Every job that did not succeed ended with no steps run because no runner
+     was assigned, apart from `golden` failing solely because of those jobs and jobs skipped
+     because of them. Any job that ran a step and failed, or anything unclear, means no re-run.
+   - **Bounded.** At most 3 attempts per run (two automatic re-runs), with a 30-minute delay before
+     each so that the shortage has time to pass. At the limit it stops and leaves a notice.
+   - **Newest commit only.** No re-run if `main` has moved on or a newer CI run on `main` exists,
+     checked before and after the delay.
+   - **Least privilege.** Only this workflow gets `actions: write`, and only pushes, schedules and
+     manual runs on `main` of this repository qualify, never pull requests or forks. It runs no
+     code from the triggering run.
+   - **One rule.** `scripts/main_ci.py` holds the only copy of the verdict function. `main-status`
+     (which now checks out the repository for it) and the re-run both use it, so they cannot
+     disagree. An invalid delay setting also means no re-run.
 
 **Rationale.** In run 51305775955 the only jobs that did not succeed were three macOS jobs with
 zero steps (`c-demo`, `dotnet-demo`, `golden-native`) and `golden`, which failed in its first step
@@ -17555,8 +17573,16 @@ because its macOS input never ran. Every job that got a runner passed, including
 `test (macos-latest)`. Run 51361783594 showed the same pattern, with no code failure in any
 completed job. Run 50309689781 had an abandoned macOS job, was evaluated as not failed and not
 cancelled, commented that CI passed and closed #376 although the run's conclusion was failure;
-run 51089819638 evaluated the same way.
+run 51089819638 evaluated the same way. A job cannot re-run the run it belongs to while that run is
+in progress; a workflow that starts after completion can. A job without a runner gives up after
+about 15 to 70 minutes, hence the long delay.
+
+**To check on the first real run.** The workflow runs only from the default branch, so it cannot be
+tried before merge. Two points are open: whether a re-run started with the workflow's own token
+raises another `workflow_run` event (if not, there is only one automatic re-run), and whether
+`rerun-failed-jobs` picks up the zero-step `cancelled` jobs.
 
 **Alternatives.** Dropping the macOS jobs, or letting `golden` pass without macOS: rejected, both
-lose platform verification. Only waiting: rejected. An automatic re-run from `main-status`:
-rejected, it cannot re-run a run that is still in progress and needs broader permissions.
+lose platform verification. Only waiting: rejected. An automatic re-run from inside `main-status`:
+rejected, it cannot re-run a run that is still in progress; the separate workflow (item 4) is used
+instead.

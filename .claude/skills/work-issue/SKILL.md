@@ -26,8 +26,10 @@ REST (`gh api repos/donfuldauer/fineprint/...`) and the session's `ccr` routes f
      the issue), then continue below. This step opens on a failed run, not an incomplete one
      (`main-status` leaves the issue alone then).
      **Runner shortage:** if the issue's run shows only zero-step jobs (no runner was assigned),
-     plus a `golden` failure caused solely by them, re-run the failed jobs once. It does not
-     block other issues or merges. The issue still closes only when a run on `main` has every
+     plus a `golden` failure caused solely by them, workflow `rerun-main` re-runs the failed jobs
+     by itself, 30 minutes after the run ends. Re-run them once by hand only when it did not, and
+     never while its job is still waiting. A shortage does not block other issues or merges. The
+     issue still closes only when a run on `main` has every
      job green.
    - **Finish unblocking first.** A merge starts this session (§8), sometimes before the
      merging session reaches §7 step 3, and a session can end before finishing it. So run §7

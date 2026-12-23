@@ -998,8 +998,9 @@ classifies a pull request with three outputs:
   `full`. When false, `differential (ubuntu-latest)` reports success with its steps skipped.
 
 Pushes to `main`, the nightly run and `workflow_dispatch` set all three to true and run
-everything. Job `main-status` (runs on `main` only, permission `issues: write`) gives each such
-run one of three verdicts from the other jobs' results:
+everything. Job `main-status` (runs on `main` only, permissions `contents: read` and
+`issues: write`) gives each such run one of three verdicts from the other jobs' results, using
+`python3 scripts/main_ci.py verdict`:
 
 - **Broken:** a job ended `failure`. It opens an issue labelled `ci:main-broken`, or comments on
   the open one. A `golden` failure does not count when none of `golden-corpus`, `golden-native`
@@ -1007,6 +1008,14 @@ run one of three verdicts from the other jobs' results:
 - **Passed:** every job ended `success`. It comments on the open issue and closes it.
 - **Incomplete:** anything else (`abandoned`, `cancelled`, `skipped`, ...). It prints a notice and
   leaves the issue as it is.
+
+**Automatic re-run.** Workflow `.github/workflows/rerun-main.yml` starts when a CI run on `main`
+completes and failed. `python3 scripts/main_ci.py rerun` re-runs its failed jobs only when jobs that
+got no runner are the sole cause, judged by the same verdict function. It waits 30 minutes first,
+stops at 3 attempts per run, and skips a run that is no longer the newest on `main`. In every other
+or unclear case it prints a notice and does nothing. Its job runs from the default branch, so a
+change to it takes effect only after merge (docs/DECISIONS.md "#378 — main-status verdicts and
+runner shortages").
 
 `work-issue` §1 step 0 works that issue before any plan issue. Gate PRs and platform-specific
 changes carry `ci:full` (`work-issue` §5).
@@ -1033,8 +1042,9 @@ workflow sets `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=line-tables-onl
 | `differential (ubuntu-latest)` | `cargo test --workspace --locked --features fineprint-core/full-recompute`, then `spec_layers_cache_diff` (layer-result `*.digest` files) and `spec_layers_cache_diff_state` (`GameState::state_hash` `*.statehash` files) in both modes with an absolute `FINEPRINT_DIFF_DIR` (`target/differential/cached` and `target/differential/full`), then a step that fails unless both directories hold the same files with identical bytes and at least 7 `*.statehash` files (REQ-LAYER-005; the cached-mode suite is the `test` job). On a pull request, only when `differential` (above) |
 | `bench (ubuntu-latest)` | `cargo bench --locked -p fineprint-core --bench layers_recompute -- --noplot`; Criterion writes to `$RUNNER_TEMP/criterion` (`CRITERION_HOME`, outside the cached `target`, so no earlier result is published); the summary step fails unless all four groups have results, writes their median table to the job summary, and that directory is uploaded as an artifact (actions/upload-artifact v4.6.2) for the trend (REQ-NFR-009). NOT a required status check |
 | `c-abi` | Regenerate the header and run the C transcript with AddressSanitizer on Linux, plus native C runs on Windows and macOS for code changes |
-| `req-coverage` | `python3 -m unittest discover -s scripts/tests -v` runs the scanner regression suite and the `main-status` script tests before `python3 scripts/req_coverage.py` (whole plan, `GH_TOKEN` from `github.token`, permissions `contents: read`, `issues: read`) |
-| `main-status` | `main` only (skipped on pull requests): opens or comments on the `ci:main-broken` issue when broken, closes it only when every job succeeded, and leaves it alone when incomplete (permission `issues: write`). NOT a required status check |
+| `req-coverage` | `python3 -m unittest discover -s scripts/tests -v` runs the scanner regression suite and the `main-status` and `rerun-main` tests before `python3 scripts/req_coverage.py` (whole plan, `GH_TOKEN` from `github.token`, permissions `contents: read`, `issues: read`) |
+| `main-status` | `main` only (skipped on pull requests): opens or comments on the `ci:main-broken` issue when broken, closes it only when every job succeeded, and leaves it alone when incomplete (permissions `contents: read`, `issues: write`). NOT a required status check |
+| `rerun-main` (workflow `.github/workflows/rerun-main.yml`) | `python3 scripts/main_ci.py rerun` after a failed CI run on `main` (permissions `actions: write`, `contents: read`). NOT a required status check |
 | `cr` (workflow `.github/workflows/cr.yml`) | `cargo xtask cr fetch` (pull requests; `--force` on the weekly schedule and `workflow_dispatch`), then `cargo xtask cr check`, then `cargo run --locked -p fineprint-ingest -- vocab --cr cr-cache/rules.txt --check` (runs even if the citation check failed), then `cargo test --locked -p fineprint-ingest --test spec_ingest_vocab` with `FINEPRINT_REQUIRE_CR_CACHE=1` (step `env:`; the real-CR test fails instead of skipping when `cr-cache/rules.txt` is missing; also runs even if an earlier check failed), then `cargo test --locked -p fineprint-core --lib keywords::` and the `spec_keywords_*` tests of `fineprint-core` (FP-074; the keyword macro tests) with the same `FINEPRINT_REQUIRE_CR_CACHE=1` step `env:` (their rule-exists checks skip without the cache in the CI test jobs and fail here; also runs even if an earlier check failed); `cr-cache/` cached with actions/cache. Runs on pull requests touching `docs/SRS.md`, `docs/cr-citations.json`, `xtask/src/cr/**`, `crates/fineprint-dsl/data/vocab.json`, `crates/fineprint-dsl/src/vocab/**`, `crates/fineprint-ingest/src/vocab/**`, `**/*.rs` or the workflow, and weekly (Monday). NOT a required status check (it depends on the network) |
 
 `fmt` and `clippy` run on Linux only: formatting and lints do not depend on the OS, and `test`
