@@ -13,6 +13,23 @@ use crate::triggers::*;
 use fineprint_dsl::ability::{AbilityAST, StepId, Trigger, TriggeredAbilityAST};
 use fineprint_dsl::expr::{PlayerGroup, PlayerSelectorAST, PredicateAST};
 
+/// The binding of the player `THAT_PLAYER` names in a beginning-of-step ability.
+const STEP_PLAYER: &str = "$stepPlayer";
+
+/// Whether the body or intervening "if" of a beginning-of-step ability refers to "that player".
+fn names_that_player(ability: &TriggeredAbilityAST) -> bool {
+    fn refers(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Object(m) => {
+                m.get("ref").is_some_and(|r| r == "THAT_PLAYER") || m.values().any(refers)
+            }
+            serde_json::Value::Array(a) => a.iter().any(refers),
+            _ => false,
+        }
+    }
+    serde_json::to_value(ability).is_ok_and(|v| refers(&v))
+}
+
 pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, EventField>) {
     for (k, v) in fields {
         let item = match v {
@@ -24,7 +41,12 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
                 );
                 continue;
             }
-            EventField::Player(p) => Referent::Player(*p),
+            EventField::Player(p) => {
+                if k == STEP_PLAYER {
+                    ctx.that_player = Some(*p);
+                }
+                Referent::Player(*p)
+            }
             // CR 702.121a. Melee's own X, read after any X of its source.
             EventField::Value(fineprint_dsl::ability::FilterValue::Int(n))
                 if k == "$entryX" || k == "$meleeOpponents" =>
@@ -1284,23 +1306,31 @@ impl World {
         }
     }
     pub(super) fn phase_triggers(&mut self, at: StepId) {
-        if let Some(p) = self.active_player() {
+        // CR 805.4. The step belongs to every member of the active team.
+        let team: Vec<PlayerId> = self
+            .active_player()
+            .into_iter()
+            .flat_map(|p| crate::format::paired::members(&self.game, p))
+            .collect();
+        for &p in &team {
             let trigger = match at {
                 StepId::End => crate::designations::monarch_end_step_trigger(self, p),
                 StepId::Upkeep => crate::designations::initiative_upkeep_trigger(self, p),
                 _ => None,
             };
             self.play.inherent.extend(trigger);
-            if at == StepId::PrecombatMain {
-                self.rad_triggers(p);
-            }
+        }
+        if at == StepId::PrecombatMain
+            && let Some(&p) = team.first()
+        {
+            self.rad_triggers(p);
         }
         if at == StepId::End {
             self.end_cost_triggers();
         }
-        let Some(active) = self.active_player() else {
+        if team.is_empty() {
             return;
-        };
+        }
         let view = Views {
             before: self,
             after: self,
@@ -1309,20 +1339,36 @@ impl World {
         for r in view.registrations(StateView::PostEvent) {
             if let Trigger::PhaseStep { step, whose } = &r.ability.trigger
                 && *step == at
-                && interp::resolve_players(self, &context(r.controller, r.source), whose)
-                    .is_ok_and(|s| s.items.contains(&active))
-                && r.ability.intervening_if.as_ref().is_none_or(|pred| {
-                    view.condition_holds(StateView::PostEvent, &r, pred, &BTreeMap::new())
-                })
+                && let Ok(whose) =
+                    interp::resolve_players(self, &context(r.controller, r.source), whose)
             {
-                waiting.push(WaitingTrigger {
-                    source: r.source,
-                    controller: r.controller,
-                    ability_id: r.ability.base.ability_id.clone(),
-                    look_back: None,
-                    event_indices: vec![],
-                    bindings: BTreeMap::new(),
-                });
+                let mut players = team.iter().filter(|&p| whose.items.contains(p)).peekable();
+                if players.peek().is_none() {
+                    continue;
+                }
+                // CR 805.4d. Once for each such player if the ability refers to "that
+                // player", otherwise once for the step.
+                let bindings: Vec<_> = if team.len() > 1 && names_that_player(&r.ability) {
+                    players
+                        .map(|&p| BTreeMap::from([(STEP_PLAYER.into(), EventField::Player(p))]))
+                        .collect()
+                } else {
+                    vec![BTreeMap::new()]
+                };
+                for bindings in bindings {
+                    if r.ability.intervening_if.as_ref().is_none_or(|pred| {
+                        view.condition_holds(StateView::PostEvent, &r, pred, &bindings)
+                    }) {
+                        waiting.push(WaitingTrigger {
+                            source: r.source,
+                            controller: r.controller,
+                            ability_id: r.ability.base.ability_id.clone(),
+                            look_back: None,
+                            event_indices: vec![],
+                            bindings,
+                        });
+                    }
+                }
             }
         }
         if !self.play.hooks.flow.delayed.is_empty() {
@@ -1341,12 +1387,10 @@ impl World {
                 }
             }
             for id in self.permanents.ids() {
-                if self
-                    .permanents
-                    .get(id)
-                    .is_some_and(|o| o.controller() == active)
+                if let Some(p) = self.permanents.get(id).map(|o| o.controller())
+                    && team.contains(&p)
                 {
-                    self.play.upkeep_control.insert(id, active);
+                    self.play.upkeep_control.insert(id, p);
                 }
             }
         }

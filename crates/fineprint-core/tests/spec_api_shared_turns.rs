@@ -2,8 +2,8 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-//! REQ-DSL-014, REQ-TURN-002 (CR 702.176a, 805). Beginning-of-step abilities through the public
-//! API. In a team game seats (1, 2) play against (3, 4).
+//! REQ-TURN-002, REQ-TURN-003 (CR 805). Shared team turns through the public API, seats (1, 2)
+//! against (3, 4). Seats 1 and 3 are primary.
 
 #[path = "spec_api_support.rs"]
 mod support;
@@ -36,6 +36,12 @@ fn sorcery(id: &str, effect: Value) -> CardDefinitionDSL {
         id,
         "Sorcery",
         json!([{"kind":"SPELL","abilityId":"s","effect":effect}]),
+    )
+}
+fn native(id: &str, effect: &str, params: Value) -> CardDefinitionDSL {
+    sorcery(
+        id,
+        json!([{"op":"NATIVE_EFFECT","id":format!("native.turn.{effect}"),"version":1,"params":params}]),
     )
 }
 fn nothing() -> CardDefinitionDSL {
@@ -73,6 +79,9 @@ struct Snap {
 /// Casts the (seat, card, mode) script, each on an empty stack as soon as the seat can, and
 /// returns the omniscient state at every decision until turn `until` reaches its main phase.
 /// A mode `NORMAL@3` waits for turn 3.
+fn play(cards: Vec<CardDefinitionDSL>, script: &[(u64, &str, &str)], until: u64) -> Vec<Snap> {
+    play_in(cards, script, until, true)
+}
 fn play_in(
     mut cards: Vec<CardDefinitionDSL>,
     script: &[(u64, &str, &str)],
@@ -212,4 +221,128 @@ fn an_end_step_removes_one_impending_counter() {
         .max();
     assert_eq!(stacked, Some(1));
     assert_eq!(time_left(&snaps), 3);
+}
+/// REQ-DSL-014, REQ-TURN-002, CR 702.176a, 805.4: also for either member of a team.
+#[test]
+fn a_team_end_step_removes_one_impending_counter() {
+    for seat in [1, 2] {
+        let snaps = play(vec![soon()], &[(seat, "test.soon", "IMPENDING")], 2);
+        assert_eq!(time_left(&snaps), 3, "seat {seat}");
+    }
+}
+
+// ---- Beginning-of-step abilities (CR 726.2, 727.2, 702.30a, 805.4d) ----
+fn library(s: &Snap, seat: usize) -> u64 {
+    s.state["players"][seat - 1]["libraryCount"]
+        .as_u64()
+        .unwrap()
+}
+fn upkeep_stack(snaps: &[Snap], turn: u64) -> usize {
+    snaps
+        .iter()
+        .filter(|s| s.turn == turn && s.step == "UPKEEP")
+        .map(|s| s.stack)
+        .max()
+        .unwrap()
+}
+/// REQ-SUB-003, REQ-TURN-002, CR 726.2, 805.4: the monarch draws in the team's end step.
+#[test]
+fn either_teammate_draws_as_the_monarch() {
+    let c = sorcery(
+        "test.crown",
+        json!([{"op":"SET_DESIGNATION","kind":"monarch","value":true}]),
+    );
+    for seat in [1, 2] {
+        let snaps = play(vec![c.clone()], &[(seat, "test.crown", "NORMAL")], 2);
+        let i = usize::try_from(seat).unwrap();
+        assert_eq!(
+            library(&snaps[0], i) - library(snaps.last().unwrap(), i),
+            1,
+            "seat {seat}"
+        );
+    }
+}
+/// REQ-SUB-003, REQ-TURN-002, CR 727.2, 805.4: the upkeep venture.
+#[test]
+fn either_teammate_ventures_with_the_initiative() {
+    let c = sorcery(
+        "test.init",
+        json!([{"op":"SET_DESIGNATION","kind":"initiative","value":true}]),
+    );
+    for seat in [1, 2] {
+        let snaps = play(vec![c.clone()], &[(seat, "test.init", "NORMAL")], 3);
+        assert_eq!(upkeep_stack(&snaps, 3), 1, "seat {seat}");
+    }
+}
+fn clock(whose: Value, player: &str) -> CardDefinitionDSL {
+    card(
+        "test.clock",
+        "Artifact",
+        json!([{"kind":"TRIGGERED","abilityId":"t",
+        "trigger":{"mode":"PHASE_STEP","step":"UPKEEP","whose":whose},
+        "effect":[{"op":"LOSE_LIFE","player":{"ref":player},"amount":{"LITERAL":1}}]}]),
+    )
+}
+/// REQ-EVENT-002, REQ-TURN-002, CR 805.4: "your upkeep" is the team's upkeep.
+#[test]
+fn a_teammates_own_upkeep_ability_triggers() {
+    let c = clock(json!({"ref":"CONTROLLER"}), "CONTROLLER");
+    for seat in [1, 2] {
+        let snaps = play(vec![c.clone()], &[(seat, "test.clock", "NORMAL")], 3);
+        assert_eq!(
+            (upkeep_stack(&snaps, 2), upkeep_stack(&snaps, 3)),
+            (0, 1),
+            "seat {seat}"
+        );
+    }
+}
+/// REQ-EVENT-002, REQ-TURN-002, CR 805.4d: "each player's upkeep" triggers once per member
+/// only if the ability refers to "that player".
+#[test]
+fn each_players_upkeep_counts_members_only_for_that_player() {
+    for (player, n) in [("CONTROLLER", 1), ("THAT_PLAYER", 2)] {
+        let c = clock(json!({"players":"ALL_PLAYERS"}), player);
+        let snaps = play(vec![c], &[(1, "test.clock", "NORMAL")], 2);
+        assert_eq!(upkeep_stack(&snaps, 2), n, "{player}");
+        let life = |s: &Snap| s.state["players"][2]["life"].as_i64().unwrap();
+        let lost = life(&snaps[0]) - life(snaps.last().unwrap());
+        assert_eq!(lost, if n == 2 { 2 } else { 0 }, "{player}");
+    }
+}
+fn echo() -> CardDefinitionDSL {
+    card(
+        "test.echo",
+        "Creature",
+        json!([{"kind":"KEYWORD","abilityId":"k",
+        "keyword":"ECHO","params":{"cost":{"cost":"PAY_LIFE","amount":{"LITERAL":1}}}}]),
+    )
+}
+/// REQ-DSL-014, REQ-TURN-002, CR 702.30a, 805.4: echo is asked for at the first upkeep only.
+#[test]
+fn a_teammates_echo_is_asked_for_once() {
+    for seat in [1, 2] {
+        let snaps = play(vec![echo()], &[(seat, "test.echo", "NORMAL")], 5);
+        assert_eq!(
+            (upkeep_stack(&snaps, 3), upkeep_stack(&snaps, 5)),
+            (1, 0),
+            "seat {seat}"
+        );
+    }
+}
+/// REQ-DSL-014, REQ-TURN-003, CR 702.30a: nor at the upkeep of a later extra turn.
+#[test]
+fn a_teammates_echo_is_not_asked_for_in_an_extra_turn() {
+    let extra = native("test.time", "extra_turn", json!({}));
+    for seat in [1, 2] {
+        let script = [
+            (seat, "test.echo", "NORMAL"),
+            (seat, "test.time", "NORMAL@3"),
+        ];
+        let snaps = play(vec![echo(), extra.clone()], &script, 4);
+        assert_eq!(
+            (upkeep_stack(&snaps, 3), upkeep_stack(&snaps, 4)),
+            (1, 0),
+            "seat {seat}"
+        );
+    }
 }
