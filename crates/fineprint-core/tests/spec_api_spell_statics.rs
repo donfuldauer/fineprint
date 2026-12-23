@@ -1,0 +1,242 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! REQ-DSL-008, REQ-DSL-013, REQ-DSL-014, REQ-CAST-001. Rules a card states about casting and
+//! activating, in live games: the zones and conditions they work under, what they apply to, and
+//! the total cost that results (CR 113.6b, 601.2f, 601.3, 602.5).
+
+#[path = "spec_api_support.rs"]
+mod support;
+
+use fineprint_base::ids::{ObjectId, PlayerId};
+use fineprint_core::api::{IRulesEngine, MatchSessionId, RulesEngine};
+use fineprint_core::choice::{ChoicePayload, ChoiceResponse, PendingChoiceRequest};
+use fineprint_core::format::preset;
+use fineprint_core::view::Viewer;
+use fineprint_dsl::card::CardDefinitionDSL;
+use fineprint_dsl::mana::ManaCostDSL;
+use serde_json::{Value, json};
+use support::*;
+
+const P1: PlayerId = PlayerId::new(1);
+const P2: PlayerId = PlayerId::new(2);
+
+fn card(id: &str, kind: &str, cost: &str, abilities: Value) -> CardDefinitionDSL {
+    let mut c = def(GREEN_2_2);
+    c.card_def_id = id.into();
+    let f = &mut c.faces[0];
+    f.name = id.into();
+    f.card_types = vec![kind.into()];
+    f.mana_cost = Some(ManaCostDSL::parse(cost).expect("cost"));
+    f.subtypes.clear();
+    if kind != "Creature" {
+        f.power = None;
+        f.toughness = None;
+    }
+    f.abilities = serde_json::from_value(abilities).expect("abilities");
+    c.seal().expect("seal")
+}
+fn gain() -> Value {
+    json!([{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}])
+}
+fn spell() -> Value {
+    json!({"kind":"SPELL","abilityId":"run","effect":gain()})
+}
+fn pay(mana: &str) -> Value {
+    json!([{"cost":"PAY_MANA","mana":mana}])
+}
+fn activated(id: &str, cost: Value) -> Value {
+    json!({"kind":"ACTIVATED","abilityId":id,"cost":cost,"effect":gain()})
+}
+fn keyword(name: &str, params: Value) -> Value {
+    json!({"kind":"KEYWORD","abilityId":"kw","keyword":name,"params":params})
+}
+fn rule(r: Value) -> Value {
+    json!({"kind":"STATIC","abilityId":"rule","effects":[r]})
+}
+/// An artifact with "{T}: Add {C}".
+fn rock(id: &str, params: Value) -> CardDefinitionDSL {
+    let make = json!({"kind":"ACTIVATED","abilityId":"make","isManaAbility":true,
+        "cost":[{"cost":"TAP_SOURCE"}],
+        "effect":[{"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,"params":params}]});
+    card(id, "Artifact", "{0}", json!([make]))
+}
+fn colorless() -> Value {
+    json!({"mana":"{C}"})
+}
+
+struct Game {
+    e: RulesEngine,
+    s: MatchSessionId,
+}
+impl Game {
+    /// P1's first main phase, with the whole deck (one copy of each card) in hand.
+    fn new(cards: Vec<CardDefinitionDSL>) -> Game {
+        Game::seats(cards, 2)
+    }
+    fn seats(cards: Vec<CardDefinitionDSL>, seats: usize) -> Game {
+        let mut e = RulesEngine::new();
+        let ids: Vec<String> = cards.iter().map(|c| c.card_def_id.clone()).collect();
+        let mut defs = library();
+        for c in cards {
+            if defs.iter().all(|d| d.card_def_id != c.card_def_id) {
+                defs.push(c);
+            }
+        }
+        let report = e.register_card_definitions(defs);
+        assert!(report.rejected.is_empty(), "{report:?}");
+        for r in e.get_card_support_report() {
+            assert!(r.faults.is_empty(), "{} {:?}", r.card_def_id, r.faults);
+        }
+        let mut config = cfg();
+        if seats > 2 {
+            config.format = preset("multiplayer").expect("preset");
+            config.format.banlist_ref = None;
+        }
+        config.starting_player = Some(P1);
+        config.format.deck.max_copies = 8;
+        // Only a multiplayer game draws on the first turn (CR 103.8c).
+        config.format.starting_hand_size = ids.len() as u32 - u32::from(seats > 2);
+        config.format.deck.min_main = 1;
+        config.format.deck.max_main = Some(20);
+        let main: Vec<_> = ids.iter().map(|i| (i.as_str(), 1)).collect();
+        config.decks = vec![deck(&main); seats];
+        if seats > 2 {
+            for d in &mut config.decks[1..] {
+                *d = deck(&[(ID_LAND_GREEN, 8)]);
+            }
+        }
+        let s = start(&mut e, config, 5);
+        let mut g = Game { e, s };
+        for _ in 0..50 {
+            let r = g.req();
+            if r.chooser == P1
+                && matches!(r.payload, ChoicePayload::PriorityAction { .. })
+                && g.view()["turnInfo"].to_string().contains("PRECOMBAT_MAIN")
+            {
+                return g;
+            }
+            g.answer(scripted_answer(&r));
+        }
+        panic!("no main phase");
+    }
+    fn req(&self) -> PendingChoiceRequest {
+        pending(&self.e, self.s).expect("running")
+    }
+    fn view(&self) -> Value {
+        json!(
+            self.e
+                .get_player_view(self.s, Viewer::Player(P1))
+                .expect("view")
+        )
+    }
+    fn answer(&mut self, a: ChoiceResponse) {
+        let r = self.req();
+        respond(&mut self.e, self.s, r.chooser, r.request_id, a)
+            .unwrap_or_else(|e| panic!("{r:?}: {e:?}"));
+    }
+    fn actions(&self) -> Vec<ChoiceResponse> {
+        match self.req().payload {
+            ChoicePayload::PriorityAction { actions, .. } => actions,
+            p => panic!("no priority: {p:?}"),
+        }
+    }
+    /// P1's object with this definition in hand, in the graveyard, on the battlefield or on the
+    /// stack.
+    fn object(&self, id: &str) -> ObjectId {
+        fn find(v: &Value, id: &str) -> Option<u64> {
+            match v {
+                Value::Object(m) => {
+                    if m.get("cardDefId").and_then(Value::as_str) == Some(id)
+                        && let Some(x) = m.get("objectId").or_else(|| m.get("id"))
+                    {
+                        let digits: String =
+                            x.to_string().chars().filter(char::is_ascii_digit).collect();
+                        return digits.parse().ok();
+                    }
+                    m.values().find_map(|v| find(v, id))
+                }
+                Value::Array(a) => a.iter().find_map(|v| find(v, id)),
+                _ => None,
+            }
+        }
+        let view = self.view();
+        ObjectId::new(find(&view["zones"], id).unwrap_or_else(|| panic!("{id}: {view}")))
+    }
+    /// The priority action that casts `id` in mode `how`, plays it (`LAND`) or activates its
+    /// ability `how`.
+    fn offered(&self, id: &str, how: &str) -> Option<ChoiceResponse> {
+        let o = self.object(id);
+        self.actions().into_iter().find(|a| match a {
+            ChoiceResponse::InitiateCast {
+                object, cast_mode, ..
+            } => *object == o && cast_mode == how,
+            ChoiceResponse::PlayLand { object, .. } => *object == o && how == "LAND",
+            ChoiceResponse::Activate { object, ability_id } => *object == o && ability_id == how,
+            _ => false,
+        })
+    }
+    fn casts(&self, id: &str) -> bool {
+        self.offered(id, "NORMAL").is_some()
+    }
+    fn begin(&mut self, id: &str, how: &str) {
+        let a = self
+            .offered(id, how)
+            .unwrap_or_else(|| panic!("{id} {how} not offered: {:?}", self.actions()));
+        self.answer(a);
+    }
+    fn settle(&mut self) {
+        for _ in 0..30 {
+            let r = self.req();
+            if matches!(r.payload, ChoicePayload::PriorityAction { .. })
+                && self.view()["zones"]["stack"] == json!([])
+            {
+                return;
+            }
+            self.answer(scripted_answer(&r));
+        }
+        panic!("stack not empty");
+    }
+    /// Plays a land, or casts a free card and lets it resolve.
+    fn play(&mut self, id: &str, how: &str) {
+        self.begin(id, how);
+        self.settle();
+    }
+    fn life(&self) -> i64 {
+        self.view()["players"][0]["life"].as_i64().expect("life")
+    }
+    /// The locked total and whether it can be paid automatically.
+    fn window(&self) -> (String, bool) {
+        match self.req().payload {
+            ChoicePayload::PayManaAndCosts {
+                locked_total,
+                auto_pay,
+                ..
+            } => (locked_total, auto_pay),
+            p => panic!("no payment window: {p:?}"),
+        }
+    }
+}
+
+/// REQ-DSL-014; CR 702.41a, 113.6b: affinity makes the spell cheaper, not the abilities of the
+/// permanent it becomes.
+#[test]
+fn req_dsl_014_affinity_leaves_the_permanents_abilities_alone() {
+    let source = |cost: &str| {
+        let quality = json!({"quality":{"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}}});
+        card(
+            "test.source",
+            "Artifact",
+            cost,
+            json!([activated("go", pay("{2}")), keyword("AFFINITY", quality)]),
+        )
+    };
+    let relic = |id: &str| card(id, "Artifact", "{0}", json!([]));
+    let mut g = Game::new(vec![source("{2}"), relic("test.one"), relic("test.two")]);
+    g.play("test.one", "NORMAL");
+    assert!(!g.casts("test.source"));
+    g.play("test.two", "NORMAL");
+    g.play("test.source", "NORMAL");
+    assert_eq!(g.offered("test.source", "go"), None, "{{2}} without mana");
+}
