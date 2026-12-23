@@ -53,6 +53,8 @@ use crate::zones::{MoveRequest, Position, ZoneKind, Zones, ZonesConfig};
 
 mod advice;
 mod demo_stack;
+#[cfg(test)]
+mod paused_tests;
 #[cfg(feature = "simulation")]
 mod simulation;
 
@@ -941,7 +943,13 @@ impl Session {
         next.lose_seat(player)
             .map_err(|e| ApiError::Internal(format!("departure: {e:?}")))?;
         let logged = self.live.events.log().len();
-        let markers = self.rerun_departure(player, next)?;
+        let markers = if self.chunk.is_some() {
+            self.rerun_departure(player, next)?
+        } else {
+            // A paused match has no run to resume: only the seat leaves (CR 104.3a).
+            self.live = next;
+            std::mem::take(&mut self.live.play.domain)
+        };
         self.shortcut = None;
         self.excluded = None;
         self.departures
