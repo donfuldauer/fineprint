@@ -9,7 +9,7 @@ use crate::actions::{ActionHost, FaceDownOrigin};
 use crate::casting::{self, CostBasis, LockedCost, ManaPart, PayOutcome, PayState};
 use crate::choice::*;
 use crate::effects::StateHost;
-use crate::mana::{SpendPurpose, preview_auto_tap};
+use crate::mana::{SpendPurpose, preview_auto_tap_with};
 use crate::state::DesignationValue;
 use crate::txn::Transactions;
 use fineprint_dsl::ability::{AbilityAST, CostAST};
@@ -198,9 +198,10 @@ impl World {
                     {
                         return false;
                     }
-                    !preview_auto_tap(
+                    !preview_auto_tap_with(
                         scratch.mana_pool(p),
                         &scratch.mana_sources(p),
+                        |s| scratch.mana_ability_uses_up_source(p, s.source, &s.ability_id),
                         m,
                         &SpendPurpose::new(["special"]),
                         1,

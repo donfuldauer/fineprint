@@ -184,6 +184,18 @@ pub trait PayState: crate::txn::Transactional {
         Vec::new()
     }
 
+    /// Whether activating this mana ability uses up its source, as a sacrifice does (CR-085;
+    /// CR 118.3). [`crate::mana::preview_auto_tap_on`] uses no later entry of that source with
+    /// it, so [`PayState::mana_sources`] lists it after the entries it can follow.
+    fn mana_ability_uses_up_source(
+        &self,
+        _player: PlayerId,
+        _source: ObjectId,
+        _ability_id: &str,
+    ) -> bool {
+        false
+    }
+
     /// Number of selectable outputs now, in [`ManaSource::outputs`] order (CR-026).
     /// Zero or a last index outside the numeric choice domain means unavailable.
     fn mana_output_count(&self, _player: PlayerId, _source: ObjectId, _ability_id: &str) -> usize {

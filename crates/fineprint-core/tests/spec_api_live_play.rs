@@ -348,3 +348,80 @@ fn req_cast_001_leader_alternative_costs_from_command_zone() {
         .count();
     assert_eq!(down, 1);
 }
+
+fn tap() -> Value {
+    json!([{"cost":"TAP_SOURCE"}])
+}
+fn sacrifice() -> Value {
+    json!([{"cost":"SACRIFICE","selector":{"ref":"SELF"},"count":{"LITERAL":1}}])
+}
+
+/// P1 has one land with these mana abilities, in hand a spell for {G}, one for {1}{G} and one
+/// for {R}{G}.
+fn one_land(abilities: Value) -> Game {
+    let mut g = Game::new(&[
+        (card("test.land", "Land", &[], "", abilities), 1),
+        (card("test.one", "Artifact", &[], "{G}", json!([])), 1),
+        (card("test.two", "Artifact", &[], "{1}{G}", json!([])), 1),
+        (card("test.gold", "Artifact", &[], "{R}{G}", json!([])), 1),
+    ]);
+    g.act("land test.land");
+    g
+}
+
+fn payable(g: &Game) -> [bool; 3] {
+    ["one", "two", "gold"].map(|c| g.offered(&format!("cast test.{c} NORMAL")))
+}
+
+/// REQ-CAST-001, REQ-API-002. CR 118.3, 601.2g, 605.3a: a source can be tapped for mana and
+/// then sacrificed for more, whatever order its abilities are printed in.
+#[test]
+fn req_cast_001_tap_then_sacrifice_pays() {
+    for ids in [["a", "b"], ["b", "a"]] {
+        let mut g = one_land(json!([
+            mana(ids[0], tap(), "{C}"),
+            mana(ids[1], sacrifice(), "{G}")
+        ]));
+        assert_eq!(payable(&g), [true, true, false]);
+        let cost = fineprint_core::mana::ManaComponent {
+            green: 1,
+            generic: 1,
+            ..Default::default()
+        };
+        let plans = g.e.preview_auto_tap(g.s, P1, &cost).unwrap();
+        let order: Vec<_> = plans[0]
+            .activations
+            .iter()
+            .map(|a| a.ability_id.as_str())
+            .collect();
+        assert_eq!((plans.len(), order), (1, ids.to_vec()));
+        for id in ids {
+            g.act(&format!("act test.land {id}"));
+        }
+        g.act("cast test.two NORMAL");
+        assert_eq!(g.count("battlefield", "test.two"), 1);
+    }
+}
+
+/// REQ-CAST-001. CR 118.3: neither the tap nor the sacrifice of one source pays twice.
+#[test]
+fn req_cast_001_one_source_pays_each_cost_once() {
+    let both = json!([{"cost":"TAP_SOURCE"}, sacrifice()[0]]);
+    for costs in [
+        [tap(), tap()],
+        [tap(), both.clone()],
+        [both.clone(), sacrifice()],
+        [sacrifice(), both],
+        [sacrifice(), sacrifice()],
+    ] {
+        let [a, b] = costs;
+        let g = one_land(json!([mana("a", a, "{R}"), mana("b", b, "{G}")]));
+        assert_eq!(payable(&g), [true, false, false]);
+    }
+    let g = one_land(json!([
+        mana("a", sacrifice(), "{R}"),
+        mana("b", sacrifice(), "{G}"),
+        mana("c", tap(), "{C}")
+    ]));
+    assert_eq!(payable(&g), [true, true, false]);
+}
