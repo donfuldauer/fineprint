@@ -410,3 +410,81 @@ fn two_spells_of_one_teammate_make_it_day() {
     assert_eq!(day_after("NIGHT", 1, &[2, 2]), "DAY");
     assert_eq!(day_after("NIGHT", 1, &[2]), "NIGHT");
 }
+
+// ---- Skips and additions (CR 500.10a, 614.10, 805.8) ----
+fn after_skip(params: Value, until: u64) -> Vec<Snap> {
+    play(
+        vec![native("test.skip", "skip", params)],
+        &[(3, "test.skip", "NORMAL")],
+        until,
+    )
+}
+/// REQ-TURN-003, CR 614.10, 805.8: the team skips what either member skips, once.
+#[test]
+fn a_team_skips_what_either_member_skips() {
+    for seat in [1, 2] {
+        let snaps = after_skip(json!({"player":seat,"step":"Draw"}), 5);
+        let drew = |turn| snaps.iter().any(|s| s.turn == turn && s.step == "DRAW");
+        assert_eq!((drew(3), drew(5)), (false, true), "seat {seat}");
+        let snaps = after_skip(json!({"player":seat,"phase":"Combat"}), 4);
+        assert!(
+            !snaps.iter().any(|s| s.turn == 3 && s.phase == "COMBAT"),
+            "seat {seat}"
+        );
+        let snaps = after_skip(json!({"player":seat}), 3);
+        assert_eq!(
+            snaps.last().unwrap().state["turnInfo"]["activePlayerId"],
+            "PLAYER_3"
+        );
+    }
+}
+/// REQ-TURN-002, CR 614.10, 805.8: a static skip of either member's draw step.
+#[test]
+fn a_team_skips_the_draw_step_for_a_static_ability_of_either_member() {
+    let c = card(
+        "test.still",
+        "Artifact",
+        json!([{"kind":"STATIC","abilityId":"s","effects":[
+        {"type":"RULE","kind":"SKIP","players":{"ref":"CONTROLLER"},"step":"DRAW"}]}]),
+    );
+    for seat in [1, 2] {
+        let snaps = play(vec![c.clone()], &[(seat, "test.still", "NORMAL")], 3);
+        assert!(
+            !snaps.iter().any(|s| s.turn == 3 && s.step == "DRAW"),
+            "seat {seat}"
+        );
+    }
+}
+/// REQ-TURN-003, CR 500.10a, 805.8: phases and steps either member gets in the team's turn.
+#[test]
+fn a_team_gets_the_additions_of_either_member() {
+    let phase = native(
+        "test.more",
+        "extra_phase",
+        json!({"after":"PostcombatMain","phase":"Combat"}),
+    );
+    let step = native(
+        "test.more",
+        "extra_step",
+        json!({"after":"End","step":"End"}),
+    );
+    for seat in [1, 2] {
+        let snaps = play(vec![phase.clone()], &[(seat, "test.more", "NORMAL")], 2);
+        let main = snaps
+            .iter()
+            .position(|s| s.phase == "POSTCOMBAT_MAIN")
+            .unwrap();
+        assert!(
+            snaps[main..]
+                .iter()
+                .any(|s| s.turn == 1 && s.phase == "COMBAT"),
+            "seat {seat}"
+        );
+        let snaps = play(vec![step.clone()], &[(seat, "test.more", "NORMAL")], 2);
+        let ends = snaps
+            .iter()
+            .filter(|s| s.turn == 1 && s.step == "END")
+            .count();
+        assert_eq!(ends, 8, "seat {seat}");
+    }
+}

@@ -1291,15 +1291,18 @@ impl TurnHost for World {
     }
 
     fn skip_draw_step(&self, active: PlayerId) -> Result<bool, Interrupt> {
-        Ok(self
-            .live_rules()?
-            .applying(fineprint_dsl::ability::RuleKind::Skip, active)
-            .any(|e| {
-                e.modification
-                    .params
-                    .get("step")
-                    .is_some_and(|v| v == "DRAW")
-            }))
+        let rules = self.live_rules()?;
+        // CR 805.8. The team skips the step if any member does.
+        Ok(crate::format::paired::members(&self.game, active).any(|p| {
+            rules
+                .applying(fineprint_dsl::ability::RuleKind::Skip, p)
+                .any(|e| {
+                    e.modification
+                        .params
+                        .get("step")
+                        .is_some_and(|v| v == "DRAW")
+                })
+        }))
     }
 
     fn first_turn_draw_rule(&self) -> FirstTurnDrawRule {
@@ -1473,6 +1476,7 @@ pub(super) fn advance(w: &mut World, choices: &mut ChoiceContext<'_>) -> Result<
         w.scheduler = Some(TurnScheduler::new(report.starting_player));
         return Ok(());
     };
+    scheduler.set_teams(crate::format::paired::teams(&w.game));
     let registry = TurnBasedRegistry::standard();
     if let Some(choice) = w.play.suspended.take() {
         let mut turn_state = std::mem::take(&mut w.turn_state);
