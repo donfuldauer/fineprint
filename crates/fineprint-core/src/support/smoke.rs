@@ -35,8 +35,31 @@ pub struct Plan {
     pub result: Characteristics,
     /// A synthetic permanent for a required battlefield target.
     pub target: Option<CardDefinitionDSL>,
-    /// Whether the player who casts the spell has to control one of those permanents.
-    own_target: bool,
+    /// Whether the player who casts the spell has to control that permanent.
+    controls_target: bool,
+    /// Whether the player who casts the spell has to own that permanent.
+    owns_target: bool,
+}
+
+impl Plan {
+    /// The owner and the controller of [`Plan::target`], for a spell that player 1 casts. The
+    /// helper of an instant or sorcery is the opponent's as far as the target allows, which keeps
+    /// the caster's graveyard independent of what the spell does to it.
+    #[must_use]
+    pub fn target_seats(&self) -> (PlayerId, PlayerId) {
+        let caster = PlayerId::new(1);
+        let seat = |own: bool| {
+            if own || self.destination != ZoneKind::Graveyard {
+                caster
+            } else {
+                PlayerId::new(2)
+            }
+        };
+        (
+            seat(self.owns_target),
+            seat(self.controls_target || self.owns_target),
+        )
+    }
 }
 
 fn placement(d: &CardDefinitionDSL) -> Option<ZoneKind> {
@@ -261,7 +284,8 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
             destination,
             result,
             target: None,
-            own_target: false,
+            controls_target: false,
+            owns_target: false,
         });
     }
     let land = if d.layout == LayoutBehavior::DfcModal {
@@ -296,7 +320,7 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
         }
         k.params.as_ref()?.get("object")
     });
-    let mut own_target = false;
+    let (mut controls_target, mut owns_target) = (false, false);
     let target = if c.subtypes.contains("Aura") && enchant.and_then(|s| s.get("player")).is_none() {
         let what = enchant
             .and_then(|s| serde_json::from_value::<ObjectSelectorAST>(s.clone()).ok())
@@ -306,7 +330,8 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
         Some(target_of(d, &types)?)
     } else {
         let wanted = required_permanents(&c.abilities);
-        own_target = wanted.iter().any(|w| w.own);
+        controls_target = wanted.iter().any(|w| w.controlled);
+        owns_target = wanted.iter().any(|w| w.owned);
         let types: std::collections::BTreeSet<_> = wanted
             .iter()
             .flat_map(|w| w.types.iter().copied())
@@ -328,7 +353,8 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
         destination,
         result,
         target,
-        own_target,
+        controls_target,
+        owns_target,
     })
 }
 
@@ -336,8 +362,10 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
 pub(crate) struct Wanted {
     /// The card types it needs all of. Empty if the selector names none.
     pub(crate) types: Vec<&'static str>,
-    /// Whether it has to be controlled or owned by the player who chooses it.
-    pub(crate) own: bool,
+    /// Whether the player who chooses it has to control it.
+    pub(crate) controlled: bool,
+    /// Whether the player who chooses it has to own it.
+    pub(crate) owned: bool,
 }
 
 impl Wanted {
@@ -348,7 +376,8 @@ impl Wanted {
         };
         let mut out = Wanted {
             types: vec![],
-            own: false,
+            controlled: false,
+            owned: false,
         };
         out.add(filter.predicate.as_deref()?);
         Some(out)
@@ -361,8 +390,12 @@ impl Wanted {
                 all.iter().for_each(|p| self.add(p));
                 return;
             }
-            PredicateAST::ControlledBy { player } | PredicateAST::OwnedBy { player } => {
-                self.own |= *player == PlayerSelectorAST::Ref(ReferenceAST::Controller);
+            PredicateAST::ControlledBy { player } => {
+                self.controlled |= *player == PlayerSelectorAST::Ref(ReferenceAST::Controller);
+                return;
+            }
+            PredicateAST::OwnedBy { player } => {
+                self.owned |= *player == PlayerSelectorAST::Ref(ReferenceAST::Controller);
                 return;
             }
             PredicateAST::IsCreature => "Creature",
@@ -419,14 +452,15 @@ fn check(d: &CardDefinitionDSL) -> Result<(), String> {
 }
 
 fn check_face(d: &CardDefinitionDSL, face_index: u32) -> Result<(), String> {
+    let plan = plan_face(d, face_index)?;
+    let (target_owner, target_controller) = plan.target_seats();
     let Plan {
         placement,
         land,
         destination: expected,
         target,
-        own_target,
         ..
-    } = plan_face(d, face_index)?;
+    } = plan;
     let player = PlayerId::new(1);
     let mut game = GameState::new(1, 2, 20).map_err(|e| e.to_string())?;
     game.set_active_player(Some(player))
@@ -473,21 +507,21 @@ fn check_face(d: &CardDefinitionDSL, face_index: u32) -> Result<(), String> {
     }
     let mut permanents = crate::permanent::Permanents::default();
     if let Some(target) = target {
-        let owner = if expected == ZoneKind::Graveyard && !own_target {
-            PlayerId::new(2)
-        } else {
-            player
-        };
         let other = game.issue_card_id().map_err(|e| e.to_string())?;
         let o = zones
             .create_object(
                 &mut ids,
                 other,
-                owner,
-                MoveRequest::new(ZoneKind::Battlefield),
+                target_owner,
+                MoveRequest {
+                    controller: Some(target_controller),
+                    ..MoveRequest::new(ZoneKind::Battlefield)
+                },
             )
             .map_err(|e| e.to_string())?;
-        permanents.enter(o, owner, 0).map_err(|e| e.to_string())?;
+        permanents
+            .enter(o, target_controller, 0)
+            .map_err(|e| e.to_string())?;
         defs.insert(other, target);
     }
     defs.insert(card, d.clone());

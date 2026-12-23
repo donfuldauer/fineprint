@@ -125,6 +125,65 @@ fn layout_matrix() {
     }
 }
 
+// REQ-ING-010(a), REQ-CAST-001; CR 601.2c. The helper permanent is one the caster can target, and
+// what the spell does to it leaves the expected zones right.
+#[test]
+fn targeted_spells() {
+    let creature = json!({"pred":"IS_CREATURE"});
+    let named = |name: &str| json!({"pred":"HAS_CARD_TYPE","value":{"name":name}});
+    let whose = |pred: &str, who: Value| json!({"pred":pred,"player":who});
+    let all =
+        |conditions: Value| json!({"zones":["BATTLEFIELD"],"op":"AND","conditions":conditions});
+    let you = |pred: &str| whose(pred, json!({"ref":"CONTROLLER"}));
+    // The target, and the owner and the controller of the helper.
+    for (selector, owner, controller) in [
+        (all(json!([creature, you("CONTROLLED_BY")])), "p2", "p1"),
+        (all(json!([named("Creature"), you("OWNED_BY")])), "p1", "p1"),
+        (
+            all(json!([named("Artifact"), you("CONTROLLED_BY")])),
+            "p2",
+            "p1",
+        ),
+        (
+            all(json!([
+                creature,
+                whose("CONTROLLED_BY", json!({"ref":"EACH_OPPONENT"}))
+            ])),
+            "p2",
+            "p2",
+        ),
+        (all(json!([named("Artifact")])), "p2", "p2"),
+    ] {
+        for effect in [
+            json!({"op":"DESTROY","objects":{"ref":"TARGET","slot":0}}),
+            json!({"op":"TAP_OR_UNTAP","action":"TAP","objects":{"ref":"TARGET","slot":0}}),
+        ] {
+            for ty in ["Instant", "Sorcery"] {
+                let mut d = vanilla();
+                let f = &mut d.faces[0];
+                f.card_types = vec![ty.into()];
+                f.subtypes.clear();
+                f.power = None;
+                f.toughness = None;
+                f.abilities = vec![
+                    serde_json::from_value(json!({"kind":"SPELL","abilityId":"run",
+                        "targets":[{"slot":0,"min":1,"max":1,"selector":selector}],
+                        "effect":[effect]}))
+                    .unwrap(),
+                ];
+                let d = d.seal().unwrap();
+                let bytes =
+                    run_smoke(&d).unwrap_or_else(|e| panic!("{selector} {effect} {ty}: {e}"));
+                let doc: Value = serde_json::from_slice(&bytes).unwrap();
+                let helper = &doc["battlefield"][0];
+                assert_eq!(helper["owner"], owner, "{selector}");
+                let seat = helper.get("controller").unwrap_or(&helper["owner"]);
+                assert_eq!(seat, controller, "{selector}");
+            }
+        }
+    }
+}
+
 // REQ-ING-010(a). A broken pin, modified play or invalid availability must fail.
 #[test]
 fn rejects_invalid_subjects() {

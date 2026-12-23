@@ -17705,8 +17705,12 @@ instead.
    are offered; warp is not. Plotted, foretold and similar cards are unchanged.
 4. **Smoke-test targets.** `HAS_CARD_TYPE` Creature means the same as `IS_CREATURE`, also inside
    `AND`, for permanents and on the stack. Other permanent types get a matching helper. One helper
-   has all the types that the slots need, and is controlled by the caster if a selector requires
-   that. Unsupported selectors are still rejected.
+   has all the types that the slots need, and is controlled or owned by the caster if a selector
+   requires that. `Plan::target_seats` gives its owner and controller to the smoke test and to the
+   generated scenario alike. For an instant or sorcery the opponent owns it unless the caster must,
+   so its fate does not touch the caster's graveyard; if the caster owns it, the scenario checks
+   the spell's way to the graveyard by its events, not by the contents of the graveyard.
+   Unsupported selectors are still rejected.
 5. **Equip luminary.** The exception is read from the ability that is activated, printed or
    granted, by the id it is offered under, and is fixed on activation. A printed ability that the
    permanent has lost gives nothing. The exception covers the target and the attaching only.

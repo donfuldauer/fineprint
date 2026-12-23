@@ -289,7 +289,7 @@ impl World {
                 }
                 // CR 305.9. A land is never a spell.
                 let wanted = Wanted::of(&s.selector);
-                let own = wanted.as_ref().is_some_and(|w| w.own);
+                let own = wanted.as_ref().is_some_and(|w| w.controlled || w.owned);
                 let types = wanted
                     .map(|w| w.types)
                     .filter(|t| !t.is_empty() && !t.contains(&"Land"))
