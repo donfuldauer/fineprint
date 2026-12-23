@@ -266,6 +266,14 @@ impl TokenHost for World {
             crate::effects::Remembered::Objects(tokens),
         )
     }
+    fn enter_attacking(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        tokens: &[ObjectId],
+        player: Option<PlayerId>,
+    ) -> Result<(), Interrupt> {
+        self.put_attacking(choices, tokens, player)
+    }
     fn vocabulary(&self) -> &RulesVocabulary {
         self.vocabulary
     }

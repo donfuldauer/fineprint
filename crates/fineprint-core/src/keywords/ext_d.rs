@@ -1683,6 +1683,8 @@ fn expand_enlist(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
                 count: literal(1),
             }]),
             vec![
+                // Only this creature's own attack may pay it.
+                ("attackers", json(a, OBJECTS, &self_ref())?),
                 ("optional", Value::Bool(true)),
                 ("linkId", Value::String(link.clone())),
             ],
@@ -1693,7 +1695,11 @@ fn expand_enlist(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let trigger = event(
         EventKind::Tapped,
         on_battlefield(PredicateAST::And(vec![PredicateAST::IsCreature, yours()])),
-        Some(BTreeMap::from([("paidCost".to_owned(), link_value)])),
+        Some(BTreeMap::from([
+            ("paidCost".to_owned(), link_value),
+            // Another creature's enlist cost may have the same link id.
+            ("paidFor".to_owned(), FilterValue::Predicate(same_as_self())),
+        ])),
         Some(BTreeMap::from([(OBJECT.to_owned(), ENLIST_VAR.to_owned())])),
     );
     let mut pump = Modification::new("MODIFY_PT");

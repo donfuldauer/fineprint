@@ -662,6 +662,9 @@ impl World {
     }
 }
 impl EffectHost for World {
+    fn record_life_lost(&mut self, amount: i64) {
+        self.play.hooks.flow.life_lost = amount;
+    }
     fn zones(&self) -> &Zones {
         &self.zones
     }

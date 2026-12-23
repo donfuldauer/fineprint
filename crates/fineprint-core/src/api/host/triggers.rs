@@ -25,13 +25,30 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
                 continue;
             }
             EventField::Player(p) => Referent::Player(*p),
-            EventField::Value(fineprint_dsl::ability::FilterValue::Int(n)) if k == "$entryX" => {
+            // CR 702.121a. Melee's own X, read after any X of its source.
+            EventField::Value(fineprint_dsl::ability::FilterValue::Int(n))
+                if k == "$entryX" || k == "$meleeOpponents" =>
+            {
                 ctx.x = Some(*n);
                 continue;
             }
             EventField::Value(_) => continue,
         };
         ctx.bindings.insert(k.clone(), vec![item]);
+    }
+    // CR 603.7c. A delayed trigger that captured several objects stores the later ones
+    // under `name#1`, `name#2` and so on. The variable names all of them.
+    for name in fields.keys() {
+        let mut later = (1u64..).map_while(|k| match fields.get(&format!("{name}#{k}")) {
+            Some(EventField::Object(o)) => Some(Referent::Object(*o)),
+            _ => None,
+        });
+        if let Some(first) = later.next()
+            && let Some(all) = ctx.bindings.get_mut(name)
+        {
+            all.push(first);
+            all.extend(later);
+        }
     }
 }
 
@@ -901,6 +918,24 @@ impl World {
             }
             let mut events = events_from_batch_with_lki(batch, &self.lki);
             let mut placed = Vec::new();
+            // CR 607.2h, 702.154a. The linked ability triggers on the payment of its own cost.
+            if let Some((link, attacker)) = &self.play.combat.paying
+                && let Ok(link) = fineprint_dsl::ability::FilterValue::name(link.as_str())
+            {
+                for event in &mut events {
+                    if event
+                        .kinds
+                        .contains(&fineprint_dsl::ability::EventKind::Tapped)
+                    {
+                        event
+                            .fields
+                            .insert("paidCost".into(), EventField::Value(link.clone()));
+                        event
+                            .fields
+                            .insert("paidFor".into(), EventField::Object(*attacker));
+                    }
+                }
+            }
             for e in &mut events {
                 use fineprint_dsl::ability::{EventKind, FilterValue};
                 // CR 702.63a. Record the count immediately after this change,

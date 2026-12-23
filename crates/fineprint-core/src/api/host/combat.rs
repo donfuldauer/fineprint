@@ -6,18 +6,19 @@
 //! The choice session replays from the turn boundary. Declarations use the same transactions
 //! as casting so a suspended cost payment cannot publish a partially declared attack.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
-use fineprint_dsl::ability::{EventKind, RuleKind, StaticEffect};
+use fineprint_dsl::ability::{CostAST, EventKind, RuleKind, StaticEffect};
 use fineprint_dsl::card::AbilityAST;
-use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, Zone};
+use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, ValueExpressionAST, Zone};
 
 use super::{Board, Domain, World, failure};
-use crate::casting::PayError;
+use crate::casting::{CostAction, CostHost, PayError};
 use crate::choice::{
     ChoiceContext, ChoiceError, ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceResponse,
-    ChoiceTarget, ChoiceType, Interrupt, PendingChoiceRequest, ValidatorContract, ValidatorRule,
+    ChoiceTarget, ChoiceType, Interrupt, PendingChoiceRequest, TargetSlot, ValidatorContract,
+    ValidatorRule,
 };
 use crate::combat::{
     self, AttackCandidate, AttackHost, AttackOutcome, AttackState, Attacked, BlockCandidate,
@@ -26,7 +27,7 @@ use crate::combat::{
 };
 use crate::effects::EffectHost;
 use crate::events::{CounterTarget, DamageTarget, EventBatch, GameEvent, Step};
-use crate::interp::{EvalContext, resolve_players, select_filtered, select_objects};
+use crate::interp::{EvalContext, PlayerStat, resolve_players, select_filtered, select_objects};
 use crate::keywords::{KeywordFacts, KeywordRegistry};
 use crate::layers::{
     EffectOrigin, Evaluated, PlayerAffected, PostLayerEnvironment, RuleEffect, RuleEntry, RuleSet,
@@ -51,6 +52,9 @@ pub(super) struct Combat {
     rules: RuleSet,
     triggers: Vec<TriggerEvent>,
     damage: Vec<CombatDamage>,
+    /// The link id of the optional attack cost being paid by tapping and its attacker, set only
+    /// during that payment: never encoded or hashed.
+    pub(super) paying: Option<(String, ObjectId)>,
 }
 
 fn keywords(card: &Evaluated) -> impl Iterator<Item = &fineprint_dsl::ability::KeywordInstanceAST> {
@@ -641,6 +645,107 @@ impl World {
         }
     }
 
+    /// CR 508.4: `entrants` enter attacking, each attacking what its controller chooses: with
+    /// `player`, that player or a planeswalker they control. They aren't declared, so attack
+    /// restrictions, requirements, costs and triggers don't apply (CR 508.4c). Without a legal
+    /// choice an entrant isn't attacking (CR 506.3a-c, 506.3f, 508.4a). It enters unblocked
+    /// (CR 508.4d).
+    pub(super) fn put_attacking(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        entrants: &[ObjectId],
+        player: Option<PlayerId>,
+    ) -> Result<(), Interrupt> {
+        if self.events.phase() != Some(crate::events::Phase::Combat) {
+            return Ok(());
+        }
+        for &id in entrants {
+            let Some(card) = self.combat_object(id) else {
+                continue;
+            };
+            let types = &card.characteristics.card_types;
+            let Some(chooser) = card.controller.filter(|&p| {
+                types.contains("Creature")
+                    && !types.contains("Battle")
+                    && crate::format::paired::members(&self.game, self.attacking_player())
+                        .any(|q| p == q)
+            }) else {
+                continue;
+            };
+            let defenders = AttackHost::defending_players(self);
+            let mut legal: Vec<ChoiceTarget> = match player {
+                Some(p) => vec![p],
+                None => defenders.iter().copied().collect(),
+            }
+            .into_iter()
+            .filter(|&p| !self.has_lost(p))
+            .map(ChoiceTarget::Player)
+            .collect();
+            let mut permanents = AttackHost::luminaries(self);
+            if player.is_none() {
+                permanents.extend(self.battles());
+            }
+            permanents.sort_unstable();
+            legal.extend(
+                permanents
+                    .into_iter()
+                    .filter(|(_, p)| defenders.contains(p) && player.is_none_or(|q| q == *p))
+                    .map(|(o, _)| ChoiceTarget::Object(o)),
+            );
+            let Some(&first) = legal.first() else {
+                continue;
+            };
+            let target = if legal.len() == 1 {
+                first
+            } else {
+                let request = PendingChoiceRequest {
+                    request_id: choices.next_request_id(),
+                    chooser,
+                    choice_type: ChoiceType::ChooseTargets,
+                    reason: ChoiceReason {
+                        cr: "CR 508.4".into(),
+                        source: Some(id),
+                    },
+                    min: 1,
+                    max: 1,
+                    hidden: false,
+                    reveal_to: vec![],
+                    default_on_timeout: ChoiceResponse::SelectTargets {
+                        targets: vec![vec![first]],
+                    },
+                    options: ChoiceOptions::Validator(ValidatorContract {
+                        min: 1,
+                        max: 1,
+                        rule: ValidatorRule::Payload,
+                    }),
+                    payload: ChoicePayload::ChooseTargets {
+                        slots: vec![TargetSlot {
+                            min: 1,
+                            max: 1,
+                            legal,
+                            current: vec![],
+                        }],
+                        may_keep_illegal: false,
+                    },
+                };
+                let answer = choices.ask(request.clone())?;
+                request.validate(&answer).map_err(failure)?;
+                let ChoiceResponse::SelectTargets { targets } = answer else {
+                    return Err(failure("expected what the creature attacks".into()));
+                };
+                targets[0][0]
+            };
+            self.set_attacking(
+                id,
+                match target {
+                    ChoiceTarget::Player(p) => AttackTarget::Player(p),
+                    ChoiceTarget::Object(o) => AttackTarget::Permanent(o),
+                },
+            );
+        }
+        Ok(())
+    }
+
     // CR 702.22c-k. The same "bands with other" quality selector is
     // applied to the holder and to each other creature in the group.
     fn banding_right(&self, group: &BTreeSet<ObjectId>, declaration: bool) -> bool {
@@ -1005,6 +1110,107 @@ impl AttackState for World {
             .map_err(|e| PayError::Illegal(format!("tap: {e:?}")))
     }
 
+    fn offer_optional_cost(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        entry: &RuleEntry,
+        attacker: ObjectId,
+        declaration: &Declaration,
+    ) -> Result<Vec<CostAST>, Interrupt> {
+        let items = entry.modification.cost.clone().unwrap_or_default();
+        let player = entry.controller;
+        let param = |key| {
+            let value = entry.modification.params.get(key);
+            value.and_then(serde_json::Value::as_str)
+        };
+        let reason = |cr: &str| ChoiceReason {
+            cr: cr.into(),
+            source: Some(attacker),
+        };
+        let [
+            CostAST::TapObjects {
+                selector,
+                count: ValueExpressionAST::Literal(1),
+            },
+        ] = items.as_slice()
+        else {
+            let request = PendingChoiceRequest {
+                request_id: choices.next_request_id(),
+                chooser: player,
+                choice_type: ChoiceType::ChooseOptionalTrigger,
+                reason: reason("CR 508.1g"),
+                min: 1,
+                max: 1,
+                hidden: false,
+                reveal_to: vec![],
+                default_on_timeout: ChoiceResponse::No,
+                options: ChoiceOptions::Validator(ValidatorContract {
+                    min: 1,
+                    max: 1,
+                    rule: ValidatorRule::Payload,
+                }),
+                payload: ChoicePayload::ChooseOptionalTrigger {
+                    description: "pay the optional cost to attack".into(),
+                },
+            };
+            let paid = choices.ask(request)? == ChoiceResponse::Yes;
+            return Ok(if paid { items } else { Vec::new() });
+        };
+        // Choosing the permanent to tap is choosing to pay, so it is tapped at once.
+        let mut candidates = self.eligible(player, attacker, &CostAction::Tap, Some(selector));
+        if param("keyword") == Some("ENLIST") {
+            // CR 702.154a: a creature not chosen to attack that has haste or has been under
+            // the player's control continuously since the turn began.
+            let ready: BTreeSet<ObjectId> = AttackHost::candidates(self)
+                .into_iter()
+                .filter(|c| c.has_haste || c.controlled_since_turn_began)
+                .map(|c| c.id)
+                .collect();
+            candidates.retain(|id| ready.contains(id) && !declaration.contains_key(id));
+        }
+        candidates.sort_unstable();
+        candidates.dedup();
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+        let request = PendingChoiceRequest {
+            request_id: choices.next_request_id(),
+            chooser: player,
+            choice_type: ChoiceType::SelectObjectsFromZone,
+            reason: reason("CR 508.1g"),
+            min: 0,
+            max: 1,
+            hidden: false,
+            reveal_to: vec![],
+            default_on_timeout: ChoiceResponse::SubmitObjectSelection { objects: vec![] },
+            options: ChoiceOptions::Validator(ValidatorContract {
+                min: 0,
+                max: 1,
+                rule: ValidatorRule::Subset {
+                    candidates: candidates.clone(),
+                },
+            }),
+            payload: ChoicePayload::SelectObjectsFromZone { candidates },
+        };
+        let ChoiceResponse::SubmitObjectSelection { objects } = choices.ask(request)? else {
+            return Err(failure("expected a creature to tap".into()));
+        };
+        if objects.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.play.combat.paying = param("linkId").map(|link| (link.to_owned(), attacker));
+        let paid = self.apply_with_replacements(
+            player,
+            attacker,
+            &CostAction::Tap,
+            &objects,
+            Some(choices),
+        );
+        self.play.combat.paying = None;
+        paid?.map_err(|e| failure(format!("optional attack cost: {e:?}")))?;
+        Ok(Vec::new())
+    }
+
     fn set_attacking(&mut self, id: ObjectId, target: AttackTarget) {
         if let AttackTarget::Permanent(o) = target
             && let Some(player) = self.defense(target)
@@ -1023,6 +1229,19 @@ impl AttackState for World {
 
     fn queue_attack_triggers(&mut self, declaration: &Declaration) {
         self.play.combat.declared |= !declaration.is_empty();
+        // CR 702.105a: the most life, or tied for it, among the players still in the game.
+        let life = |p| crate::interp::InterpEnv::player_stat(self, p, &PlayerStat::Life);
+        let players = crate::interp::InterpEnv::players(self);
+        let most = players.iter().copied().filter_map(life).max();
+        let leading: BTreeSet<PlayerId> =
+            players.into_iter().filter(|&p| life(p) == most).collect();
+        // CR 702.121a, 508.6: the opponents each player attacked with a creature.
+        let mut attacked: BTreeMap<PlayerId, BTreeSet<PlayerId>> = BTreeMap::new();
+        for (&id, &target) in declaration {
+            if let (Some(p), AttackTarget::Player(opponent)) = (self.live_controller(id), target) {
+                attacked.entry(p).or_default().insert(opponent);
+            }
+        }
         for (&id, &target) in declaration {
             self.publish(Domain::AttackDeclared {
                 attacker: id,
@@ -1031,7 +1250,16 @@ impl AttackState for World {
                     AttackTarget::Player(p) => crate::view::Holder::Player(p),
                 },
             });
-            let mut event = combat_event(EventKind::Attacks, id);
+            let opponents = self
+                .live_controller(id)
+                .and_then(|p| attacked.get(&p))
+                .map_or(0, BTreeSet::len);
+            let mut event = combat_event(EventKind::Attacks, id).with_field(
+                "opponentsAttacked",
+                EventField::Value(fineprint_dsl::ability::FilterValue::Int(
+                    i64::try_from(opponents).unwrap_or(i64::MAX),
+                )),
+            );
             if declaration.len() == 1 {
                 event.kinds.push(EventKind::AttacksAlone);
             }
@@ -1040,7 +1268,18 @@ impl AttackState for World {
             }
             let field = match target {
                 AttackTarget::Permanent(o) => EventField::Object(o),
-                AttackTarget::Player(p) => EventField::Player(p),
+                AttackTarget::Player(p) => {
+                    // Only an attacked player is a `defender`, not one whose permanent is.
+                    event = event
+                        .with_field("defender", EventField::Player(p))
+                        .with_field(
+                            "defenderHasMostLife",
+                            EventField::Value(fineprint_dsl::ability::FilterValue::Bool(
+                                leading.contains(&p),
+                            )),
+                        );
+                    EventField::Player(p)
+                }
             };
             self.play
                 .combat
