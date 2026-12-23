@@ -1309,7 +1309,14 @@ impl PayState for World {
             .find(|e| e.id == id)
             .and_then(|e| e.source)
             .unwrap_or(id);
-        pay_cost_node(self, p, source, item)
+        // CR 701.67a. Waterbend pays mana, so it needs the spell or ability itself: what the mana
+        // is spent on decides whether restricted mana may be used (CR 106.6).
+        let payer = if matches!(item, CostAST::Waterbend { .. }) {
+            id
+        } else {
+            source
+        };
+        pay_cost_node(self, p, payer, item)
     }
     fn pay_cost_item_with_choices(
         &mut self,
@@ -1604,7 +1611,12 @@ impl PayState for World {
         }
     }
     fn purpose(&self, _: PlayerId, id: ObjectId) -> SpendPurpose {
-        if let Some(record) = self.zones.object(id) {
+        // A spell being paid for is never on the battlefield: a permanent stands for its ability.
+        if let Some(record) = self
+            .zones
+            .object(id)
+            .filter(|r| r.zone != ZoneId::Battlefield)
+        {
             self.spell_purpose(
                 id,
                 u32::from(self.play.back_faces.contains(&id)),

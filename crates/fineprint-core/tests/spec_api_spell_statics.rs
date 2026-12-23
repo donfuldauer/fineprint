@@ -357,3 +357,41 @@ fn req_dsl_014_harmonize_reduces_the_total_cost() {
         assert_eq!(g.window().0, "{G}", "increase: {increase}");
     }
 }
+
+/// REQ-CAST-001; CR 106.6, 602.2b, 701.67a: the mana of a waterbend cost is spent on the ability
+/// whose cost it is, wherever the source of the ability is.
+#[test]
+fn req_cast_001_waterbend_cost_of_an_ability_takes_ability_mana() {
+    for graveyard in [false, true] {
+        let mut go = activated("go", json!([{"cost":"WATERBEND","mana":"{1}"}]));
+        let probe = if graveyard {
+            go["functionsIn"] = json!(["GRAVEYARD"]);
+            card("test.probe", "Sorcery", "{0}", json!([spell(), go]))
+        } else {
+            card("test.probe", "Enchantment", "{0}", json!([go]))
+        };
+        let restricted = json!({"mana":"{C}","exceptNonartifactSpells":true});
+        let mut g = Game::new(vec![rock("test.rock", restricted), probe]);
+        g.play("test.rock", "NORMAL");
+        g.play("test.probe", "NORMAL");
+        let before = g.life();
+        g.begin("test.probe", "go");
+        let rock = g.object("test.rock");
+        g.answer(ChoiceResponse::PayCosts {
+            auto_pay: false,
+            methods: vec![],
+            mana_abilities: vec![(rock, "make".into())],
+        });
+        assert!(
+            g.window().1,
+            "the mana in the pool pays; graveyard: {graveyard}"
+        );
+        g.answer(ChoiceResponse::PayCosts {
+            auto_pay: true,
+            methods: vec![],
+            mana_abilities: vec![],
+        });
+        g.settle();
+        assert_eq!(g.life(), before + 1);
+    }
+}
