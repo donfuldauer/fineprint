@@ -363,6 +363,7 @@ fn take_flat(o: &mut Obj<'_>, op: &str) -> JResult<Instruction> {
             objects: req(o, "objects")?,
             without_paying: opt_bool(o, "withoutPaying")?,
             alt_cost: opt_costs(o, "altCost")?,
+            transformed: opt_bool(o, "transformed")?,
         },
         // State and designations
         "TAP_OR_UNTAP" => I::TapOrUntap {

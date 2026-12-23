@@ -139,6 +139,18 @@ pub fn plan(d: &CardDefinitionDSL) -> Result<Plan, String> {
     plan_face(d, 0)
 }
 
+/// CR 712.6b, 712.8a, 305.9. Whether `a` is an ability of the spell that casting the nonmodal
+/// double-faced card `d` transformed makes. A land back face is never a spell.
+fn back_spell_has(d: &CardDefinitionDSL, a: &AbilityAST) -> Result<bool, String> {
+    if d.layout != LayoutBehavior::DfcNonmodal {
+        return Ok(false);
+    }
+    let query = crate::api::modal_query(d, LayoutQuery::new(ZoneKind::Stack), true);
+    let vocabulary = RulesVocabulary::bundled().map_err(|e| e.to_string())?;
+    let back = base_characteristics(d, &query, vocabulary).map_err(|e| e.to_string())?;
+    Ok(!back.card_types.contains("Land") && back.abilities.contains(a))
+}
+
 fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
     let chars = |zone| {
         if d.layout == LayoutBehavior::DfcModal {
@@ -218,7 +230,9 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
                 Zone::Command => ZoneKind::Command,
                 Zone::Ante | Zone::OutsideGame => return Err("unsupported functionsIn zone".into()),
             };
-            if !chars(zone)?.abilities.contains(a) {
+            if !chars(zone)?.abilities.contains(a)
+                && !(zone == ZoneKind::Stack && back_spell_has(d, a)?)
+            {
                 return Err(format!("{} unavailable in {zone:?}", a.base().ability_id));
             }
         }
@@ -226,6 +240,9 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
     if let Some(destination) = initial {
         let mut result = chars(destination)?;
         crate::layers::intrinsic_mana(&mut result);
+        if destination == ZoneKind::Battlefield {
+            crate::layers::intrinsic_siege(&mut result);
+        }
         return Ok(Plan {
             placement: true,
             land: false,
@@ -284,6 +301,9 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
     };
     let mut result = chars(destination)?;
     crate::layers::intrinsic_mana(&mut result);
+    if destination == ZoneKind::Battlefield {
+        crate::layers::intrinsic_siege(&mut result);
+    }
     Ok(Plan {
         placement: false,
         land,

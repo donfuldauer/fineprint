@@ -20,6 +20,7 @@ use crate::memory::SpellHistory;
 use crate::triggers::TriggerEvent;
 use fineprint_dsl::ability::{AbilityAST, RuleKind, RuleModification, StaticEffect};
 use fineprint_dsl::ability::{ActivatedAbilityAST, ActivationLimit, CostAST, EventKind};
+use fineprint_dsl::card::CardFaceDSL;
 use fineprint_dsl::expr::{
     ObjectSelectorAST, PredicateAST, ReferenceAST, ValueExpressionAST, Zone,
 };
@@ -36,6 +37,14 @@ fn repeatable_payment(r: &RuleModification) -> bool {
 fn optional_payment(r: &RuleModification) -> bool {
     r.params.get("optional").is_none_or(|v| v != false)
         && r.params.get("allModes").is_none_or(|v| v != true)
+}
+
+/// CR 113.6b. Whether a cost rule of a card changes the cost of that card itself: a selector
+/// other than SELF describes the spells it applies to once its source is on the battlefield.
+fn own_cost(r: &RuleModification) -> bool {
+    r.params
+        .get("objects")
+        .is_none_or(|v| *v == serde_json::json!({"ref":"SELF"}))
 }
 
 pub(super) fn automatic_payments(r: &RuleModification, modes: usize) -> usize {
@@ -278,15 +287,45 @@ impl World {
     }
     // CR 601.2b, 118.8a, 118.9a. Read the same generic rules emitted by keyword expansion.
     pub(super) fn cost_rules(&self, id: ObjectId, index: u32) -> Vec<RuleModification> {
-        let mut out = vec![];
         if let Some(ZoneId::Graveyard(p)) = self.zones.object(id).map(|r| r.zone)
             && self.graveyard_abilities_lost(p)
         {
-            return out;
+            return vec![];
         }
         let Some(face) = self.face_at(id, index) else {
-            return out;
+            return vec![];
         };
+        self.face_rules(id, face)
+    }
+
+    /// The cost rules of the spell that casting `id` with this face and mode makes: those of its
+    /// face and, for a transformed cast, the alternative cost of the front face that allows it
+    /// (CR 712.8c, 712.8d).
+    pub(super) fn spell_rules(
+        &self,
+        id: ObjectId,
+        index: u32,
+        mode: &str,
+    ) -> Vec<RuleModification> {
+        if !self.casts_transformed(id, mode) {
+            return self.cost_rules(id, index);
+        }
+        let mut out = self.cost_rules(id, 0);
+        out.retain(|r| {
+            r.kind == RuleKind::AltCostGrant && r.params.get("keyword").is_some_and(|k| k == mode)
+        });
+        let lost = matches!(self.zones.object(id).map(|r| r.zone),
+            Some(ZoneId::Graveyard(p)) if self.graveyard_abilities_lost(p));
+        if let Some(face) = self.spell_face(id, index, mode).filter(|_| !lost) {
+            let own = self.face_rules(id, face);
+            // CR 118.9a. The back face offers no other alternative cost for this cast.
+            out.extend(own.into_iter().filter(|r| r.kind != RuleKind::AltCostGrant));
+        }
+        out
+    }
+
+    fn face_rules(&self, id: ObjectId, face: &CardFaceDSL) -> Vec<RuleModification> {
+        let mut out = vec![];
         // CR 601.2b. A condition on the ability gates the cost change itself.
         let holds = |pred: &PredicateAST| {
             self.object(id)
@@ -365,7 +404,7 @@ impl World {
             return spec;
         };
         let mut repeatable = Vec::new();
-        for r in self.cost_rules(req.object, *face_index) {
+        for r in self.spell_rules(req.object, *face_index, cast_mode) {
             let Some(name) = r.params.get("keyword").and_then(|v| v.as_str()) else {
                 continue;
             };
@@ -381,7 +420,9 @@ impl World {
                     }
                 }
                 RuleKind::AdditionalCostRequire
-                    if !r.params.contains_key("onlyWithPermission") && optional_payment(&r) =>
+                    if !r.params.contains_key("onlyWithPermission")
+                        && optional_payment(&r)
+                        && own_cost(&r) =>
                 {
                     spec.additional_costs.push(name.into());
                     if repeatable_payment(&r) {
@@ -399,22 +440,55 @@ impl World {
         }
         spec
     }
+    /// The additional costs of a spell: first its own, then the mandatory ones other permanents
+    /// impose on it.
     pub(super) fn additional_rules(&self, req: &CastRequest) -> Vec<RuleModification> {
-        if super::resolve::face_down_cast(req).is_some() {
-            return vec![];
-        }
-        let CastKind::Spell { face_index, .. } = req.kind else {
+        let CastKind::Spell {
+            face_index,
+            cast_mode,
+        } = &req.kind
+        else {
             return vec![];
         };
-        self.cost_rules(req.object, face_index)
-            .into_iter()
-            .filter(|r| {
+        let mut out = vec![];
+        if super::resolve::face_down_cast(req).is_none() {
+            out = self.spell_rules(req.object, *face_index, cast_mode);
+            out.retain(|r| {
                 r.kind == RuleKind::AdditionalCostRequire
                     && !r.params.contains_key("onlyWithPermission")
                     && r.params.get("keyword").and_then(|v| v.as_str()).is_some()
-            })
+                    && own_cost(r)
+            });
+        }
+        out.extend(self.imposed_costs(req));
+        out
+    }
+
+    /// CR 118.9d, 601.2f. The mandatory additional costs that other objects impose on this
+    /// spell; their selectors read the characteristics it has on the stack (CR 712.8c).
+    fn imposed_costs(&self, req: &CastRequest) -> Vec<RuleModification> {
+        let imposed = |e: &RuleEntry| {
+            let r = &e.modification;
+            r.kind == RuleKind::AdditionalCostRequire
+                && !r.params.contains_key("onlyWithPermission")
+                && automatic_payments(r, 0) > 0
+                && e.source != Some(req.object)
+        };
+        // Most games have none; look before describing the proposed spell.
+        let grants = self.play.rules.cost_stages(req.caster).grants;
+        if !grants.iter().any(imposed) {
+            return vec![];
+        }
+        let moved = self.lki.get(req.object).map(|r| r.card());
+        let own = moved.and_then(|card| self.zones.object_of_card(card));
+        self.applicable_stages(req, req.object)
+            .grants
+            .into_iter()
+            .filter(|e| imposed(e) && (own.is_none() || e.source != own))
+            .map(|e| e.modification)
             .collect()
     }
+
     pub(super) fn chosen_costs(
         &self,
         req: &CastRequest,
@@ -684,8 +758,17 @@ impl World {
                     .characteristics()
                     .clone();
             } else if face_index != 0 {
-                let face = self.face_at(id, face_index)?;
+                let face = self.spell_face(id, face_index, mode)?;
                 *c = crate::objects::Characteristics::from_face(face, self.vocabulary).ok()?;
+                // CR 202.3b. The mana value comes from the front face, or is 0 for a copy.
+                let card = self.zones.object(id)?.card;
+                value.mana_value_provenance = super::mana_value_source(
+                    self.defs.get(&card)?,
+                    ZoneKind::Stack,
+                    true,
+                    None,
+                    self.events.markers().is_copy(card),
+                );
             }
             // The same changes as `cost_layer` makes to the spell.
             if matches!(mode, "BESTOW" | "IMPENDING") {
@@ -786,10 +869,14 @@ impl World {
         if super::resolve::face_down_cast(req).is_some() {
             return stages;
         }
-        let CastKind::Spell { face_index, .. } = req.kind else {
+        let CastKind::Spell {
+            face_index,
+            cast_mode,
+        } = &req.kind
+        else {
             return stages;
         };
-        for mut modification in self.cost_rules(req.object, face_index) {
+        for mut modification in self.spell_rules(req.object, *face_index, cast_mode) {
             let list = match modification.kind {
                 RuleKind::CostReduction => &mut stages.reductions,
                 RuleKind::CostIncrease => &mut stages.increases,
@@ -797,11 +884,7 @@ impl World {
             };
             // CR 113.6b: a selector other than the spell itself describes what the ability does
             // once its source is on the battlefield, not a change to the source's own cost.
-            let own = modification
-                .params
-                .get("objects")
-                .is_none_or(|v| *v == serde_json::json!({"ref":"SELF"}));
-            if modification.cost.is_some() || !own {
+            if modification.cost.is_some() || !own_cost(&modification) {
                 continue;
             }
             let Some(cost) = self.generic_cost(&context(req.caster, source), &modification) else {
@@ -907,10 +990,12 @@ impl World {
         let ManaPart::Payable(cost) = total.mana() else {
             return false;
         };
-        let purpose = match req.kind {
-            CastKind::Spell { face_index, .. } => self.spell_purpose(
-                req.object,
+        let purpose = match &req.kind {
+            CastKind::Spell {
                 face_index,
+                cast_mode,
+            } => Self::spell_purpose(
+                self.spell_face(req.object, *face_index, cast_mode),
                 super::resolve::face_down_cast(req).is_some(),
             ),
             CastKind::Ability { .. } => SpendPurpose::new(["ability"]),
@@ -1180,7 +1265,7 @@ impl World {
                 }
                 if cast_mode != "NORMAL"
                     && let Some(nodes) = self
-                        .cost_rules(request.object, *face_index)
+                        .spell_rules(request.object, *face_index, cast_mode)
                         .into_iter()
                         .filter(|r| {
                             r.kind == RuleKind::AltCostGrant
@@ -1729,9 +1814,8 @@ impl PayState for World {
             .object(id)
             .filter(|r| r.zone != ZoneId::Battlefield)
         {
-            self.spell_purpose(
-                id,
-                u32::from(self.play.back_faces.contains(&id)),
+            Self::spell_purpose(
+                self.face(id),
                 record.face_down && record.zone != ZoneId::Exile,
             )
         } else {
@@ -2003,11 +2087,11 @@ impl World {
         }
         Ok(Ok(done))
     }
-    fn spell_purpose(&self, id: ObjectId, face_index: u32, face_down: bool) -> SpendPurpose {
+    fn spell_purpose(face: Option<&CardFaceDSL>, face_down: bool) -> SpendPurpose {
         let mut purpose = SpendPurpose::new(["spell"]);
         if face_down {
             purpose.tags.insert("spell:creature".into());
-        } else if let Some(face) = self.face_at(id, face_index) {
+        } else if let Some(face) = face {
             purpose.tags.extend(
                 face.card_types
                     .iter()

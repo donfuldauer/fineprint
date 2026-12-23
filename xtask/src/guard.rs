@@ -795,7 +795,9 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host/play.rs", "cast_candidates" | "alternative_modes") => {
             matches!(kind, "AltCostGrant" | "CastPermission" | "PlayPermission")
         }
-        ("api/host/payments.rs", "cost_nodes") => kind == "AltCostGrant",
+        ("api/host/play.rs", "casts_transformed") => kind == "AltCostGrant",
+        ("api/host/payments.rs", "cost_nodes" | "spell_rules") => kind == "AltCostGrant",
+        ("api/host/payments.rs", "imposed_costs") => kind == "AdditionalCostRequire",
         ("api/host/payments.rs", "keyword_cost_spec" | "additional_rules") => {
             matches!(kind, "AdditionalCostRequire" | "AltCostGrant")
         }
@@ -1367,6 +1369,24 @@ mod tests {
                 "cast_candidates",
                 "PlayPermission",
                 "special_candidates",
+            ),
+            (
+                "api/host/play.rs",
+                "casts_transformed",
+                "AltCostGrant",
+                "spell_face",
+            ),
+            (
+                "api/host/payments.rs",
+                "spell_rules",
+                "AltCostGrant",
+                "cost_rules",
+            ),
+            (
+                "api/host/payments.rs",
+                "imposed_costs",
+                "AdditionalCostRequire",
+                "chosen_costs",
             ),
             (
                 "layers/post/rules.rs",

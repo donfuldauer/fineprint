@@ -456,9 +456,12 @@ impl World {
         }
         // CR 107.3b. A free or alternate cast replacing a printed X
         // cannot choose a positive value without an X in the substitute cost.
-        if let CastKind::Spell { face_index, .. } = req.kind
+        if let CastKind::Spell {
+            face_index,
+            cast_mode,
+        } = &req.kind
             && self
-                .face_at(req.object, face_index)
+                .spell_face(req.object, *face_index, cast_mode)
                 .and_then(|f| f.mana_cost.as_ref())
                 .is_some_and(|m| m.symbols().contains(&ManaSymbol::Variable(Variable::X)))
             && !(0..spec.alternative_costs.len().max(1))

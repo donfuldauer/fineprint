@@ -607,7 +607,7 @@ pub enum Instruction {
         /// The decision.
         choice: Option<ChoiceSpec>,
     },
-    /// `CAST_FROM{objects, withoutPaying?, altCost?}`.
+    /// `CAST_FROM{objects, withoutPaying?, altCost?, transformed?}`.
     CastFrom {
         /// What may be cast.
         objects: ObjectSelectorAST,
@@ -615,6 +615,9 @@ pub enum Instruction {
         without_paying: Option<bool>,
         /// An alternative cost (JSON `altCost`, non-empty when present).
         alt_cost: Option<Vec<CostAST>>,
+        /// Cast "transformed" or "converted", with the back face up (CR 712.8a). Absent means
+        /// the front face, the default of CR 712.8.
+        transformed: Option<bool>,
     },
 
     // --- State and designations ---

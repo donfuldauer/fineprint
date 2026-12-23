@@ -387,6 +387,15 @@ impl World {
             CreateDelayedTrigger { .. } | ReflexiveTrigger { .. } => {
                 effects::execute_continuous_instruction(self, choices, ctx, i)?;
             }
+            // CR 608.2d. An option that can't be carried out isn't offered.
+            May { body, .. }
+                if matches!(
+                    body.as_slice(),
+                    [CastFrom {
+                        transformed: Some(true),
+                        ..
+                    }]
+                ) && !self.transformed_cast_offered(ctx, &body[0])? => {}
             If { .. }
             | ForEach { .. }
             | Repeat { .. }

@@ -283,7 +283,11 @@ pub(super) fn run_board(
         }
         if layer == Layer::L4 {
             for slot in slots.values_mut() {
-                super::pipeline::intrinsic_mana(&mut slot.scratch.state.characteristics);
+                let c = &mut slot.scratch.state.characteristics;
+                super::pipeline::intrinsic_mana(c);
+                if slot.on_battlefield {
+                    super::pipeline::intrinsic_siege(c);
+                }
             }
         }
     }

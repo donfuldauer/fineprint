@@ -17532,3 +17532,93 @@ module follows the [published Oathbreaker rules](https://oathbreakermtg.org/rule
 **Rationale:** CR 113.2c and 602.5c. Offered ids depend on which copies are present, so counting by them moves uses between copies.
 
 **Alternatives:** origin-based offered ids (changes the ids clients match against the view); effect ids for static grants (reissued on every board refresh).
+
+## #380 — One `transformed` member for `CAST_FROM`
+
+**Decision:** `CAST_FROM` has an optional boolean `transformed`, omitted when absent, like the member of `MOVE`. It covers both "cast transformed" and "cast converted" (CR-086).
+
+**Rationale:** CR 712.8a gives both wordings the same result, and CR 712.8 makes the front face the default, so an absent member means the front face. Existing digests do not change.
+
+**Alternatives:** a face index (exposes the layout and invites illegal faces); a separate instruction (duplicates `CAST_FROM`).
+
+## #380 — The engine confers the defeat ability of a Siege
+
+**Decision:** every permanent whose evaluated subtypes include Siege has the ability `intrinsic:Siege`; definitions do not print it. It triggers on `COUNTERS_REMOVED` of SELF, kind `defense`, `remaining: 0`, once per batch, and has the instructions `MOVE` SELF to exile, then `MAY` controller `CAST_FROM` SELF without paying, transformed. The board adds it after layer 4 and before layer 6, as it does the mana abilities of "#112 FP-110 — Land type abilities in evaluated characteristics". So a copy or a type change to Siege gains it, a type change away from Siege loses it, and an effect that removes all abilities removes it; such a Siege does not trigger and goes to the graveyard. Only permanents get it, so cards in other zones evaluate as before. A Siege that never had defense counters does not trigger.
+
+**Rationale:** CR 310.12b calls the ability intrinsic; CR 613.1d, 613.1f and 603.2c. That layer 6 removes it is an inference: no rule says so for this ability in particular, but it is an ability like any other when layer 6 applies.
+
+**Alternatives:** printing it on each definition (wrong for copies and type changes, easy to omit); a state-based action (the ability uses the stack and can be countered).
+
+## #380 — A former Siege while its defeat ability is on the stack
+
+**Decision:** nothing special is done. A permanent that is no longer a Siege but still a battle with defense 0 goes to the graveyard at the next check, so the ability exiles and casts nothing. One that is no longer a battle stays, and the ability exiles it and offers the cast.
+
+**Rationale:** CR 704.5w has no exception for the source of a waiting ability, unlike CR 704.5v, and CR 113.7a keeps the ability independent of its source.
+
+**Alternatives:** extending the exception of CR 704.5v to former Sieges (no rule supports it).
+
+## #380 — Who casts a defeated Siege, when, and which object
+
+**Decision:** the controller of the ability, who is the player that controlled the Siege when it triggered, casts while it resolves, without timing restrictions and without priority in between. The cast finds only the object that this ability moved. If the Siege left first, nothing happens; if the player declines or cannot cast, the card stays in exile. `follow_source` therefore also follows the source of a triggered ability that an earlier instruction of the same ability moved, for a later `MOVE` or `CAST_FROM` of SELF. This extends "Bug sweep — activated abilities of keywords in the live host", which allowed it only for leaves-the-battlefield triggers. The note of the moved object is kept in the ability's memory, and only when a later instruction looks for it, so other states encode as before.
+
+**Rationale:** CR 113.8, 608.2g, 400.7 and 400.7j.
+
+**Alternatives:** a permission that lasts after resolution; letting the owner cast; following a card that something else moved; noting every move (changes the hashes of unrelated abilities).
+
+## #380 — What can be cast transformed
+
+**Decision:** only a card whose own layout is `DFC_NONMODAL`, with its own back face, whatever it was a copy of. Anything else stays in exile, and a token ceases to exist. Only the back face is checked: a permanent, instant or sorcery can be cast and a land cannot. Prohibitions apply to the back face. Mandatory additional costs and cost increases apply, no other alternative cost may be used, and X is 0.
+
+**Rationale:** CR 712.8c, 305.9, 101.2, 601.3e, 118.9a, 118.9d, 107.3b and 111.8. CR 712.8a read literally also covers modal double-faced cards. Published rulings limit this ability to nonmodal ones, so the host does too; the tension is recorded here on purpose.
+
+**Alternatives:** offering the front face as a fallback; casting the back face of a modal card.
+
+## #380 — No question for an impossible transformed cast
+
+**Decision:** a `MAY` whose whole body is one `CAST_FROM` with `transformed: true` is skipped without a question when no transformed cast is legal and payable at that moment. Other `MAY` instructions ask as before.
+
+**Rationale:** CR 608.2d does not let a player choose an impossible option, and the settled scope requires no question for cards that cannot be cast. Limiting it to the new member leaves recorded games of other cards unchanged.
+
+**Alternatives:** asking and then doing nothing (a dead choice); applying the check to every optional cast (changes existing request sequences).
+
+## #380 — State of a spell cast transformed
+
+**Decision:** the spell is in the encoded marker `back_faces` and evaluates as `CastChoice::Transformed`: the characteristics of the back face, with the mana value of the front face. The permanent enters with its back face up, without a `TRANSFORMED` event and without counting as a transformation. In every other zone the front face applies. The marker was already part of the loop position and the trusted checkpoint, so states without it encode as before. `World::face_at` keeps refusing face 1 of a nonmodal card; `World::spell_face`, which takes the cast mode, is the only way to select it.
+
+**Rationale:** CR 712.6a, 712.6b, 712.10 and 202.3b.
+
+**Alternatives:** entering front face up and then transforming (visible to triggers); allowing face 1 in general (ordinary casting would offer the back face).
+
+## #380 — Mana value while a back face is up: the front face's for an original, 0 for a copy
+
+**Decision:** the board and the views derive the mana value of a nonmodal back face from the front face's cost, on the stack and on the battlefield, however the object came to have that face up. Before, a transformed permanent had the back face's own value, usually 0. Every copy has mana value 0 while its back face is up, even if the copy is itself double-faced: a copy of a transformed spell, the token that copy becomes, a token created as a copy of a permanent with its back face up, a copy of a card cast transformed, and an ordinary permanent that copies a back face. A double-faced token copy with its front face up uses that face's cost. A double-faced token that an effect defines, and is not a copy, follows the rule for originals. The object markers record which cards stand for double-faced copies (CR-089), because a token copy cannot otherwise be told from a defined token. An entry copy (`install_entry_copy`) now installs the values as a copy's, so it also has mana value 0.
+
+**Rationale:** CR 202.3b, second sentence, names this case: the mana value of a copy of the back face is 0 "even if the card representing that copy is itself a double-faced card". CR 712.6d says the same for permanents. The competing reading is that CR 707.10g and 707.8a give the copy a front face of its own, whose cost the first sentence of CR 202.3b would then use. The second sentence is the more specific one and would mean nothing for double-faced copies under that reading, so it wins. That the token a spell copy becomes is still a copy is inferred from CR 111.13 and 608.3f.
+
+**Alternatives:** the front face's value for double-faced copies (the competing reading); correcting only the stack (the value would change as the spell resolves); telling copies by their layout or definition id (a defined token can have the same).
+
+## #380 — Disturb and the "converted" alternative cost
+
+**Decision:** `ALT_COST_GRANT.castMode` `TRANSFORMED` and `CONVERTED` use the same path. The offered action is `InitiateCast` with `face_index: 1` and the keyword as its `cast_mode`; it used to have `face_index: 0`. The front face supplies the alternative cost, and the back face supplies timing, legality, targets, additional costs and characteristics. No replacement that exiles the card is added: where a card has one, it is text of its back face.
+
+**Rationale:** CR 702.146a, 702.146b, 702.162a, 712.8c and 712.8d. The action names the face that is put on the stack, as for modal cards.
+
+A cost of this kind that another object grants, as the keyword or as the rule, is not offered at all: the host reads the alternative costs of a card from its printed face, for every keyword. So the printed front face is the only source to check.
+
+**Alternatives:** a follow-up issue (reopens the same functions); keeping `face_index: 0` (the action would name a face that is not cast).
+
+## #380 — Mandatory additional costs that another permanent imposes
+
+**Decision:** `World::additional_rules` adds, after the spell's own additional costs, every mandatory `ADDITIONAL_COST_REQUIRE` in force from another object whose `objects` selector describes the spell as it is cast, that is with the characteristics of the chosen face. It is the one list that all casts use, so ordinary casts, casts during a resolution and face-down casts all pay. A card's own rule with a selector other than SELF no longer applies to casting that card. An optional cost that another object grants is still not offered.
+
+**Rationale:** CR 118.9d, 601.2f and 712.8c; CR 113.6b for the card's own rule, as `spell_stages` already did for cost increases. Before, no cast paid such a cost, and the card with the ability paid it for itself.
+
+**Alternatives:** charging it only for `CAST_FROM` (the same spell would cost less when cast from hand); offering granted optional costs too (needs indices in the announced choices, outside this issue).
+
+## #380 — The smoke test knows the spell with its back face up
+
+**Decision:** for a nonmodal double-faced card, an ability with `functionsIn` `STACK` is available there when either the front face or the back face has it, unless the back face is a land.
+
+**Rationale:** CR 712.6b and 712.8a put the back face on the stack in a transformed cast, and CR 305.9 keeps a land from being cast.
+
+**Alternatives:** accepting every zone for a back face (it is never in a hand or library); accepting it only with a printed way to cast the card transformed (`CAST_FROM` of another card can do it).

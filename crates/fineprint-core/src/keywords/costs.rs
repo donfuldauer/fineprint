@@ -1259,6 +1259,7 @@ fn expand_madness(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
                     objects: self_ref(),
                     without_paying: None,
                     alt_cost: Some(cost),
+                    transformed: None,
                 }],
             },
             Instruction::If {

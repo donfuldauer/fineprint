@@ -194,8 +194,11 @@ impl Script {
 
 impl World {
     fn request_face(&self, req: &CastRequest) -> Option<&CardFaceDSL> {
-        match req.kind {
-            CastKind::Spell { face_index, .. } => self.face_at(req.object, face_index),
+        match &req.kind {
+            CastKind::Spell {
+                face_index,
+                cast_mode,
+            } => self.spell_face(req.object, *face_index, cast_mode),
             CastKind::Ability { .. } => self.face(req.object),
         }
     }
@@ -404,6 +407,14 @@ impl World {
                 | fineprint_dsl::card::FaceKind::Omen
                 | fineprint_dsl::card::FaceKind::RightHalf
         ));
+        // CR 712.8a. Only a transformed cast offers the back of a nonmodal card.
+        let back = f.face_kind == fineprint_dsl::card::FaceKind::Back
+            && self.nonmodal_back(object).is_some();
+        let cast_mode = if back {
+            super::play::TRANSFORMED
+        } else {
+            "NORMAL"
+        };
         if f.subtypes.iter().any(|s| s == "Aura") {
             // Aura entry is performed by the permanent resolver. Accept only
             // an unambiguous attachment of the source to one required target.
@@ -412,7 +423,7 @@ impl World {
                 object,
                 kind: CastKind::Spell {
                     face_index,
-                    cast_mode: "NORMAL".into(),
+                    cast_mode: cast_mode.into(),
                 },
             });
             let [slot] = script.slots.as_slice() else {
@@ -442,7 +453,7 @@ impl World {
             object,
             kind: CastKind::Spell {
                 face_index,
-                cast_mode: "NORMAL".into(),
+                cast_mode: cast_mode.into(),
             },
         })
     }
@@ -812,13 +823,28 @@ impl World {
             .map(|(profile, _)| profile.clone())
             .filter(|profile| matches!(profile.as_str(), "MORPH" | "DISGUISE"));
         let sneak = self.play.sneak.get(&id).copied().flatten();
+        // CR 712.10, 702.146b. The permanent enters with the face that was up on the stack.
+        let back = self.play.back_faces.contains(&id) && self.nonmodal_back(id).is_some();
         if sneak.is_none() && profile.is_none() && mode.attach_to.is_none() && !mode.as_token {
-            return self.move_card(
-                id,
-                ZoneKind::Battlefield,
-                Some(controller),
-                ZoneChangeCause::Other,
-            );
+            let enter = |w: &mut World| {
+                w.move_card(
+                    id,
+                    ZoneKind::Battlefield,
+                    Some(controller),
+                    ZoneChangeCause::Other,
+                )
+            };
+            if !back {
+                return enter(self);
+            }
+            let before = self.clone();
+            return self.assemble_entry(&before, |w| {
+                let new = enter(w)?;
+                if w.permanents.get(new).is_some() {
+                    w.show_back(new)?;
+                }
+                Ok(new)
+            });
         }
         let before = self.clone();
         let card = self
@@ -843,6 +869,9 @@ impl World {
             .object_of_card(card)
             .ok_or_else(|| failure("missing permanent".into()))?;
         if self.permanents.get(new).is_some() {
+            if back {
+                self.show_back(new)?;
+            }
             if let Some(target) = sneak {
                 self.permanents
                     .set_tapped(new, true)

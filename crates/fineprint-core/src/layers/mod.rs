@@ -174,7 +174,7 @@ mod lockin;
 mod ordering;
 pub(crate) mod overload;
 mod pipeline;
-pub(crate) use pipeline::intrinsic_mana;
+pub(crate) use pipeline::{SIEGE_DEFEAT, intrinsic_mana, intrinsic_siege};
 mod post;
 mod provider;
 mod registry;

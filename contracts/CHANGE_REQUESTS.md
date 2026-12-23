@@ -1829,3 +1829,40 @@ in one of these parts play out differently (CR 310.9, 500.7, 603.7, 611.2a,
 Consumers affected: trusted replay verification. A `matchHashesV1` stream
 recorded while one of these parts was nonempty no longer matches; record it
 again. Client hashes and other streams are unchanged.
+
+## CR-086 — `CAST_FROM.transformed` (#380)
+Requested by: #380   Kind: additive   Status: open
+
+Change: `CAST_FROM` (SRS §14.4.5, REQ-DSL-010) gains an optional boolean:
+`CAST_FROM{objects, withoutPaying?, altCost?, transformed?}`. With `true` the
+card is cast with its back face up, whether the text says "transformed" or
+"converted" (CR 712.8a). Absent or `false` keeps the default of CR 712.8. It is
+encoded and decoded like the `transformed` member of `MOVE`: omitted when
+absent, and any value that is not a boolean is refused. In Rust,
+`Instruction::CastFrom` has the new field `transformed: Option<bool>`.
+
+Why: REQ-DSL-010, REQ-CAST-001. An instruction could not say that a card is
+cast transformed, which the ability of CR 310.12b needs.
+
+Consumers affected: Rust code that builds `Instruction::CastFrom` literally adds
+`transformed: None`. No existing document changes: the canonical bytes and
+digests of an instruction without the member are the same. No binding mirrors
+the instruction.
+
+## CR-089 — Double-faced copies in the object markers (#380)
+Requested by: #380   Kind: additive   Status: open
+
+Change: extend the V1 transactional digest of CR-075. At the end of the object
+markers (after the copy map and the extended block of CR-033) comes, only when
+nonempty, `double-faced-copies` as literal bytes, then the set of card ids that
+stand for copies with both faces of a nonmodal double-faced object: a count and
+the ids in ascending order. The loop position has a component of the same name
+under the same condition, with the ranks of those objects.
+
+Why: REQ-NFR-006, REQ-CORE-006. A copy whose back face is up has mana value 0,
+and a double-faced token that is no copy has that of its front face (CR 202.3b).
+Two states that differ only in this play out differently.
+
+Consumers affected: trusted replay verification. A `matchHashesV1` stream
+recorded after such a copy was created no longer matches; record it again.
+The marker is in no client hash; a view shows only the mana value.

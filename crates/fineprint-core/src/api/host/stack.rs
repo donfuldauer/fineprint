@@ -269,6 +269,7 @@ impl World {
                 )
                 .map_err(|e| failure(e.to_string()))?;
             self.events.markers_mut().mark_spell_copy(card);
+            self.note_double_faced_copy(card);
             if !face_down && back {
                 self.play.back_faces.insert(id);
             }
@@ -310,6 +311,20 @@ use crate::interp::{self, EvalContext};
 use fineprint_dsl::ability::CostAST;
 use fineprint_dsl::effect::Instruction;
 
+/// The face index and cast mode of each spell a nested cast may offer.
+type Faces = &'static [(u32, &'static str)];
+const FRONT_OR_CHOSEN: Faces = &[(0, "NORMAL"), (1, "NORMAL")];
+const BACK_UP: Faces = &[(1, super::play::TRANSFORMED)];
+
+/// What a `CAST_FROM` pays instead of the mana cost (CR 118.9).
+fn nested_cost(without_paying: Option<bool>, alt: &Option<Vec<CostAST>>) -> Option<Vec<CostAST>> {
+    if without_paying == Some(true) {
+        Some(vec![])
+    } else {
+        alt.clone()
+    }
+}
+
 impl World {
     // CR 608.2g: no new priority window between the announcement and the
     // remaining instructions on the resolving object.
@@ -320,6 +335,98 @@ impl World {
         object: ObjectId,
         alt: Option<Vec<CostAST>>,
     ) -> Result<(), Interrupt> {
+        self.cast_nested_as(choices, caster, object, alt, FRONT_OR_CHOSEN)
+    }
+
+    /// CR 712.8a, 712.8c. As [`World::cast_nested`], with the back face up.
+    fn cast_transformed(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        caster: PlayerId,
+        object: ObjectId,
+        alt: Option<Vec<CostAST>>,
+    ) -> Result<(), Interrupt> {
+        if !self.may_be_transformed_spell(object) {
+            return Ok(());
+        }
+        self.cast_nested_as(choices, caster, object, alt, BACK_UP)
+    }
+
+    /// CR 712.2, 111.8. Only a card with a nonmodal double-faced layout of its own can be cast
+    /// transformed; a token that left the battlefield never moves again.
+    fn may_be_transformed_spell(&self, object: ObjectId) -> bool {
+        self.nonmodal_back(object).is_some()
+            && self
+                .zones
+                .object(object)
+                .is_some_and(|o| !self.events.markers().is_token(o.card))
+    }
+
+    /// CR 608.2d, 608.2g. Whether `caster` could now cast one of `objects` transformed, so that
+    /// the option to do so exists.
+    pub(super) fn transformed_cast_offered(
+        &self,
+        ctx: &EvalContext,
+        i: &Instruction,
+    ) -> Result<bool, Interrupt> {
+        let Instruction::CastFrom {
+            objects,
+            without_paying,
+            alt_cost,
+            ..
+        } = i
+        else {
+            return Ok(false);
+        };
+        let ids = interp::select_objects(self, &Self::moved_source(ctx, objects), objects)
+            .map_err(|e| failure(e.to_string()))?
+            .items;
+        for id in ids {
+            let Some(record) = self
+                .zones
+                .object(id)
+                .filter(|_| self.may_be_transformed_spell(id))
+            else {
+                continue;
+            };
+            if matches!(record.zone, ZoneId::Stack | ZoneId::Battlefield) {
+                continue;
+            }
+            let mut probe = self.clone();
+            probe.play.rules = self.live_rules()?;
+            probe.play.nested_cost = nested_cost(*without_paying, alt_cost).map(|c| (id, c));
+            if !probe.nested_options(ctx.controller, id, BACK_UP).is_empty() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// CR 400.7j. The context in which `objects` finds what SELF became when an earlier
+    /// instruction of the same ability moved it.
+    fn moved_source(ctx: &EvalContext, objects: &ObjectSelectorAST) -> EvalContext {
+        let mut local = ctx.clone();
+        if matches!(
+            objects,
+            ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef)
+        ) && let Some([interp::Referent::Object(id)]) = ctx
+            .bindings
+            .get(super::activated_keywords::MOVED_BY_ABILITY)
+            .map(Vec::as_slice)
+        {
+            local.source = Some(*id);
+        }
+        local
+    }
+
+    fn cast_nested_as(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        caster: PlayerId,
+        object: ObjectId,
+        alt: Option<Vec<CostAST>>,
+        faces: Faces,
+    ) -> Result<(), Interrupt> {
         let Some(record) = self.zones.object(object) else {
             return Ok(());
         };
@@ -328,37 +435,40 @@ impl World {
             return Ok(());
         }
         let rules = self.live_rules()?;
-        if !(0..=1).any(|face| self.may_cast_face(&rules, caster, zone, object, face)) {
+        if !faces
+            .iter()
+            .any(|&face| self.may_cast_as(&rules, caster, zone, object, face))
+        {
             return Ok(());
         }
         self.play.rules = rules;
         let was_reversed = self.play.reversed;
         let previous = self.play.nested_cost.take();
         self.play.nested_cost = alt.map(|nodes| (object, nodes));
-        let result = self.choose_nested_face(choices, caster, object);
+        let result = self.choose_nested_face(choices, caster, object, faces);
         self.play.nested_cost = previous;
         self.play.reversed = was_reversed;
         result
     }
 
-    // CR 601.2a. Select only from legal spell faces. A printed land
-    // face does not prevent the player from casting the other face.
-    fn choose_nested_face(
-        &mut self,
-        choices: &mut ChoiceContext<'_>,
+    /// The legal and payable spells among `faces` of `object`, with their names.
+    fn nested_options(
+        &self,
         caster: PlayerId,
         object: ObjectId,
-    ) -> Result<(), Interrupt> {
-        use crate::choice::*;
+        faces: Faces,
+    ) -> Vec<(String, CastRequest)> {
         let Some(record) = self.zones.object(object) else {
-            return Ok(());
+            return vec![];
         };
         let zone = super::environment::zone(record.zone.kind());
-        let options: Vec<_> = (0..=1)
-            .filter_map(|face_index| {
-                let face = self.face_at(object, face_index)?;
+        faces
+            .iter()
+            .filter_map(|&(face_index, mode)| {
+                let face = self.spell_face(object, face_index, mode)?;
+                // CR 305.9. A land is never cast.
                 if super::play::has_type(face, "Land")
-                    || !self.may_cast_face(&self.play.rules, caster, zone, object, face_index)
+                    || !self.may_cast_as(&self.play.rules, caster, zone, object, (face_index, mode))
                     || !self.spell_supported(caster, object, face)
                 {
                     return None;
@@ -368,12 +478,25 @@ impl World {
                     object,
                     kind: CastKind::Spell {
                         face_index,
-                        cast_mode: "NORMAL".into(),
+                        cast_mode: mode.into(),
                     },
                 };
                 self.affordable(&req).then(|| (face.name.clone(), req))
             })
-            .collect();
+            .collect()
+    }
+
+    // CR 601.2a. Select only from legal spell faces. A printed land
+    // face does not prevent the player from casting the other face.
+    fn choose_nested_face(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        caster: PlayerId,
+        object: ObjectId,
+        faces: Faces,
+    ) -> Result<(), Interrupt> {
+        use crate::choice::*;
+        let options = self.nested_options(caster, object, faces);
         let selected = match options.as_slice() {
             [] => return Ok(()),
             [(_, req)] => req,
@@ -457,6 +580,9 @@ impl World {
             | Instruction::CastFrom { objects, .. } => objects,
             _ => return Err(failure("expected stack instruction".into())),
         };
+        let moved =
+            matches!(i, Instruction::CastFrom { .. }).then(|| Self::moved_source(ctx, objects));
+        let ctx = moved.as_ref().unwrap_or(ctx);
         let ids = if let ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::Target { slot }) =
             objects
             && let Some(Some(interp::Referent::Object(target))) = ctx.targets.get(*slot as usize)
@@ -535,18 +661,15 @@ impl World {
                 Instruction::CastFrom {
                     without_paying,
                     alt_cost,
+                    transformed,
                     ..
                 } => {
-                    self.cast_nested(
-                        choices,
-                        ctx.controller,
-                        id,
-                        if *without_paying == Some(true) {
-                            Some(vec![])
-                        } else {
-                            alt_cost.clone()
-                        },
-                    )?;
+                    let cost = nested_cost(*without_paying, alt_cost);
+                    if *transformed == Some(true) {
+                        self.cast_transformed(choices, ctx.controller, id, cost)?;
+                    } else {
+                        self.cast_nested(choices, ctx.controller, id, cost)?;
+                    }
                 }
                 _ => unreachable!(),
             }
@@ -603,6 +726,7 @@ impl World {
             let copy = self
                 .with_context(|ec| ec.create_card_copy(card, call.controller, zone, None))
                 .map_err(|e| failure(e.to_string()))?;
+            self.note_double_faced_copy(card);
             self.cast_nested(choices, call.controller, copy, free.then(Vec::new))?;
         }
         Ok(crate::native::NativeOutput::default())
