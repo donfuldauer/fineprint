@@ -27,6 +27,7 @@ use fineprint_dsl::card::CardDefinitionDSL;
 use fineprint_dsl::expr::ObjectSelectorAST;
 use fineprint_dsl::vocab::RulesVocabulary;
 
+mod ability_copies;
 mod action_native;
 mod activated_keywords;
 pub(crate) use activated_keywords::{names_activated_keyword, unsupported_keyword};
@@ -657,7 +658,11 @@ impl Transactional for World {
                 < *uses
                 && let Some(perm) = before.permanents.get(*id)
                 && restored
-                    .activate_mana_ability(perm.controller(), *id, name)
+                    .activate_mana_ability(
+                        perm.controller(),
+                        *id,
+                        &restored.ability_with_uses(*id, name).0,
+                    )
                     .is_err()
             {
                 restored.play.error = Some(failure(

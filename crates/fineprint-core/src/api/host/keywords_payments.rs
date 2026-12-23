@@ -195,9 +195,7 @@ impl World {
         }
         // CR 602.2b. Preview the payment as real payment does, with the ability being activated.
         let activating = match &req.kind {
-            CastKind::Ability { ability_id } => self
-                .activation(req.object, ability_id)
-                .map(|a| (req.object, a)),
+            CastKind::Ability { ability_id } => self.activation_with_key(req.object, ability_id),
             CastKind::Spell { .. } => None,
         };
         let outer = std::mem::replace(&mut self.play.activating, activating);
