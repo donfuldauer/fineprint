@@ -247,3 +247,108 @@ fn req_sub_002_loyalty_put_as_a_cost_is_replaced() {
         assert_eq!(v["players"][0]["life"], 21, "{cost}");
     }
 }
+
+/// An instruction on every creature on the battlefield.
+fn on_creatures(mut op: Value) -> Value {
+    op["objects"] = json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"});
+    op
+}
+
+fn put(kind: &str) -> Value {
+    on_creatures(json!({"op":"PUT_COUNTERS","kind":kind,"count":{"LITERAL":1}}))
+}
+
+fn enters_with(kind: &str) -> Value {
+    json!([{"kind":"REPLACEMENT","abilityId":"e","match":{"event":"ENTERS","affected":{"ref":"SELF"}},
+        "replaceWith":[{"op":"MODIFY_EVENT","set":{"counterKind":kind,"counterCount":1}}]}])
+}
+
+/// The creature after `effect`, with one counter of `kind` that it entered with, that an effect
+/// put on it, or that was put on it to pay a cost.
+fn with_counter(kind: &str, effect: &Value) -> [Value; 3] {
+    let cost = json!([{"kind":"ACTIVATED","abilityId":"up","effect":gain(),
+        "cost":[{"cost":"PUT_COUNTERS","on":{"ref":"SELF"},"kind":kind,"amount":{"LITERAL":1}}]}]);
+    let act = |first: Option<Value>| {
+        let mut all: Vec<Value> = first.into_iter().collect();
+        all.extend(effect.as_array().expect("effect").iter().cloned());
+        spell(json!(all))
+    };
+    let cast = [(BODY, "CAST"), (ACT, "CAST")];
+    [
+        drive(
+            vec![card(BODY, "Creature", enters_with(kind)), act(None)],
+            &cast,
+            false,
+        ),
+        drive(
+            vec![card(BODY, "Creature", json!([])), act(Some(put(kind)))],
+            &cast,
+            false,
+        ),
+        drive(
+            vec![card(BODY, "Creature", cost), act(None)],
+            &[(BODY, "CAST"), (BODY, "ACTIVATE"), (ACT, "CAST")],
+            false,
+        ),
+    ]
+}
+
+fn tap(action: &str) -> Value {
+    on_creatures(json!({"op":"TAP_OR_UNTAP","action":action}))
+}
+
+/// REQ-SUB-002. CR 122.1c: a shield counter saves the permanent from an effect that would
+/// destroy it and from damage, however the counter got there.
+#[test]
+fn req_sub_002_shield_counter_works_however_it_was_put() {
+    let damage = json!({"op":"DEAL_DAMAGE","source":{"ref":"SELF"},"amount":{"LITERAL":2},
+        "recipients":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}});
+    for harm in [on_creatures(json!({"op":"DESTROY"})), damage] {
+        for (i, v) in with_counter("shield", &json!([harm])).iter().enumerate() {
+            assert!(permanent(v, BODY).is_some(), "{harm} case {i}");
+            assert_eq!(counters(v, BODY, "shield"), 0, "{harm} case {i}");
+        }
+    }
+}
+
+/// REQ-SUB-002. CR 122.1d: a stun counter is removed instead of the untapping.
+#[test]
+fn req_sub_002_stun_counter_works_however_it_was_put() {
+    let effect = json!([tap("TAP"), tap("UNTAP")]);
+    for (i, v) in with_counter("stun", &effect).iter().enumerate() {
+        let o = permanent(v, BODY).expect("body");
+        assert_eq!(o["status"]["tapped"], true, "case {i}");
+        assert_eq!(counters(v, BODY, "stun"), 0, "case {i}");
+    }
+}
+
+/// REQ-SUB-002. CR 122.1h: a finality counter exiles the permanent instead of letting it go to
+/// the graveyard.
+#[test]
+fn req_sub_002_finality_counter_works_however_it_was_put() {
+    let effect = json!([on_creatures(json!({"op":"DESTROY"}))]);
+    for (i, v) in with_counter("finality", &effect).iter().enumerate() {
+        assert!(permanent(v, BODY).is_none(), "case {i}");
+        assert!(v["zones"]["exile"].to_string().contains(BODY), "case {i}");
+    }
+}
+
+/// REQ-TURN-002, REQ-SUB-002. CR 502.3, 122.1d: the untap step removes one stun counter instead
+/// of untapping the permanent, and untaps a permanent without one.
+#[test]
+fn req_turn_002_untap_step_applies_stun_counters() {
+    for (effect, tapped, left) in [
+        (json!([tap("TAP")]), false, 0),
+        (json!([put("stun"), tap("TAP")]), true, 0),
+        (json!([put("stun"), put("stun"), tap("TAP")]), true, 1),
+    ] {
+        let v = drive(
+            vec![card(BODY, "Creature", json!([])), spell(effect.clone())],
+            &[(BODY, "CAST"), (ACT, "CAST")],
+            true,
+        );
+        let o = permanent(&v, BODY).expect("body");
+        assert_eq!(o["status"]["tapped"], tapped, "{effect}");
+        assert_eq!(counters(&v, BODY, "stun"), left, "{effect}");
+    }
+}

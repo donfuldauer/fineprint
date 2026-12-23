@@ -1257,8 +1257,12 @@ impl TurnHost for World {
         let events = permanents
             .iter()
             .map(|&object| GameEvent::Untap { object })
-            .collect();
-        self.execute(events)
+            .collect::<Vec<_>>();
+        if events.is_empty() {
+            return Ok(());
+        }
+        // CR 502.3, 122.1d. Replacements apply to this untapping as to any other.
+        crate::effects::EffectHost::emit(self, choices, EventBatch::from_events(events)).map(|_| ())
     }
 
     fn skip_draw_step(&self, active: PlayerId) -> Result<bool, Interrupt> {
