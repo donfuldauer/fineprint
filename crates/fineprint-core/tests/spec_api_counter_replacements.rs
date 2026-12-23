@@ -352,3 +352,23 @@ fn req_turn_002_untap_step_applies_stun_counters() {
         assert_eq!(counters(&v, BODY, "stun"), left, "{effect}");
     }
 }
+
+/// REQ-DSL-010. CR 701.34a, 702.26b: a phased-out permanent cannot be chosen to proliferate.
+#[test]
+fn req_dsl_010_proliferate_ignores_phased_out_permanents() {
+    let phase_out = on_creatures(json!({"op":"PHASE_OUT"}));
+    let proliferate = json!({"op":"PROLIFERATE"});
+    for (effect, phased, count) in [
+        (json!([put("+1/+1"), proliferate]), false, 2),
+        (json!([put("+1/+1"), phase_out, proliferate]), true, 1),
+    ] {
+        let v = drive(
+            vec![card(BODY, "Creature", json!([])), spell(effect)],
+            &[(BODY, "CAST"), (ACT, "CAST")],
+            false,
+        );
+        let o = permanent(&v, BODY).expect("body");
+        assert_eq!(o["status"]["phasedOut"], phased);
+        assert_eq!(counters(&v, BODY, "+1/+1"), count);
+    }
+}
