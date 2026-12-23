@@ -153,6 +153,17 @@ impl World {
             }
         }
         out.insert("zones".into(), data);
+        // CR 704.5x, 704.5y. Choosing a protector is progress even if nothing else changes.
+        let mut data = Vec::new();
+        for (id, rank) in &ranks {
+            if let Some(player) = self.sba_env.battle_protector(*id) {
+                rank.encode_canonical(&mut data);
+                player.encode_canonical(&mut data);
+            }
+        }
+        if !data.is_empty() {
+            out.insert("protectors".into(), data);
+        }
         let data = self.limit_position(&ordered);
         if !data.is_empty() {
             out.insert("limits".into(), data);

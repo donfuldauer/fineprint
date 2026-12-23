@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! REQ-LOOP-001: a chain that replaces objects can be a mandatory loop, and one that uses up
-//! shields or scheduled returns is not (CR 104.4b, 400.7, 610.3, 615.7, 701.19a), through the
+//! shields or scheduled returns is not; neither is a protector choice (CR 104.4b, 400.7, 610.3, 615.7, 701.19a), through the
 //! public API.
 #[path = "spec_api_support.rs"]
 mod support;
@@ -402,4 +402,20 @@ fn req_loop_001_growing_shields_do_not_hide_a_loop() {
         }
     }
     panic!("no end")
+}
+/// CR 310.11, 704.5x: a creature that becomes a battle gets a protector. The choice changes the
+/// position although nothing else changes, so the repeated check is not a loop.
+#[test]
+fn req_loop_001_choosing_a_protector_is_not_a_repeated_position() {
+    let me = json!({"ref":"SELF"});
+    let turn = json!({"kind":"ACTIVATED","abilityId":"turn",
+        "cost":[{"cost":"PAY_LIFE","amount":{"LITERAL":1}}],"effect":[
+        {"op":"PUT_COUNTERS","objects":me,"kind":"defense","count":{"LITERAL":4}},
+        {"op":"CREATE_CONTINUOUS_EFFECT","duration":{"kind":"UNTIL_END_OF_TURN"},"effects":[
+            {"type":"CHAR","layer":"4","affected":me,
+             "modification":{"op":"ADD_TYPES","cardTypes":["Battle"]}}]}]});
+    let mut g = Game::new(vec![subject(json!([turn]))], vec![]);
+    g.play(SUBJECT);
+    activate(&mut g, "turn");
+    assert!(g.board().iter().any(|c| c["cardDefId"] == SUBJECT));
 }
