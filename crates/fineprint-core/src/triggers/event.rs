@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use fineprint_base::encode::{CanonicalEncode, put_variant};
 use fineprint_base::ids::{ObjectId, PlayerId};
 use fineprint_dsl::ability::{EventKind, FilterValue};
 use fineprint_dsl::expr::Zone;
@@ -27,6 +28,30 @@ pub enum EventField {
     Player(PlayerId),
     /// A plain value compared with a filter value of the same variant.
     Value(FilterValue),
+}
+
+impl CanonicalEncode for EventField {
+    /// `Object` 0, `Player` 1, `Value` 2 or `Objects` 3, then the value.
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        match self {
+            EventField::Object(id) => {
+                put_variant(out, 0);
+                id.encode_canonical(out);
+            }
+            EventField::Player(id) => {
+                put_variant(out, 1);
+                id.encode_canonical(out);
+            }
+            EventField::Value(value) => {
+                put_variant(out, 2);
+                crate::layers::put_typed(out, value);
+            }
+            EventField::Objects(ids) => {
+                put_variant(out, 3);
+                ids.encode_canonical(out);
+            }
+        }
+    }
 }
 
 /// One occurrence of an event, normalised for matching (REQ-EVENT-002). One executed event is

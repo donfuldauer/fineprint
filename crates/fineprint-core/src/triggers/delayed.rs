@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use fineprint_base::encode::CanonicalEncode;
 use fineprint_base::ids::{ObjectId, PlayerId};
 use fineprint_dsl::ability::{ActivationLimit, TriggeredAbilityAST};
 
@@ -96,6 +97,31 @@ impl LimitCounts {
 pub struct DelayedTriggers {
     entries: BTreeMap<u64, Delayed>,
     next: u64,
+}
+
+fineprint_base::impl_canonical_struct!(LimitCounts {
+    turn,
+    this_turn,
+    this_game
+});
+
+impl CanonicalEncode for Delayed {
+    /// The fields in declaration order; the ability as a DSL value.
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        self.source.encode_canonical(out);
+        self.controller.encode_canonical(out);
+        crate::layers::put_typed(out, &self.ability);
+        self.captured.encode_canonical(out);
+        self.one_shot.encode_canonical(out);
+        self.counts.encode_canonical(out);
+    }
+}
+
+impl CanonicalEncode for DelayedTriggers {
+    /// The registrations by id (REQ-NFR-006).
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        self.entries.encode_canonical(out);
+    }
 }
 
 impl DelayedTriggers {

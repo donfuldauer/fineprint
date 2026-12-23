@@ -2812,3 +2812,47 @@ fn req_fmt_003_departure_turn_boundary() {
     assert_eq!(next.player, p(4));
     assert_eq!(dropped, vec![p(3), p(2), p(3)]);
 }
+
+/// REQ-NFR-006, REQ-TURN-003 (CR 500.7, 614.10, 614.10b): turns to come that effects added or skip
+/// and the actions bound to them each give their own bytes; a scheduler without any gives none.
+#[test]
+fn pending_turn_changes_encode_distinctly() {
+    let player = PlayerId::new;
+    let bytes = |change: &dyn Fn(&mut TurnScheduler)| {
+        let mut scheduler = TurnScheduler::new(player(1));
+        change(&mut scheduler);
+        let mut out = Vec::new();
+        scheduler.encode_pending(&mut out);
+        out
+    };
+    let skip = |who: u64, window: super::control::SkipWindow| {
+        bytes(&|s| {
+            s.install_skip(
+                &fineprint_dsl::ability::ReplacementOp::Skip,
+                player(who),
+                window,
+                None,
+            )
+            .unwrap();
+        })
+    };
+    assert!(bytes(&|_| ()).is_empty());
+    let all = [
+        bytes(&|s| s.add_extra_turn(player(1))),
+        bytes(&|s| s.add_extra_turn(player(2))),
+        bytes(&|s| s.add_extra_turns_apnap(&[player(1), player(2)])),
+        bytes(&|s| s.add_extra_turns_apnap(&[player(2), player(1)])),
+        skip(1, super::control::SkipWindow::Turn),
+        skip(2, super::control::SkipWindow::Turn),
+        skip(1, super::control::SkipWindow::Phase(Phase::Combat)),
+        skip(1, super::control::SkipWindow::Step(Step::Draw)),
+        bytes(&|s| {
+            s.bind_follow_up(crate::interp::EvalContext::new(player(1)), vec![]);
+        }),
+        bytes(&|s| {
+            s.bind_follow_up(crate::interp::EvalContext::new(player(2)), vec![]);
+        }),
+    ];
+    let distinct: std::collections::BTreeSet<_> = all.iter().collect();
+    assert_eq!(distinct.len(), all.len());
+}

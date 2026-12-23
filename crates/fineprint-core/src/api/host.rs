@@ -616,6 +616,19 @@ impl Transactional for World {
         self.permanents.encode_records(&mut out);
         self.events.encode_canonical(&mut out);
         self.play.encode(&self.permanents, &mut out);
+        // CR 615.7. A shield keeps its remaining amount only in the registry.
+        if !self.replacements.is_empty() {
+            out.extend_from_slice(b"replacements");
+            self.replacements.encode_canonical(&mut out);
+        }
+        // CR 310.9. The protector of a battle decides who can attack it.
+        if !self.sba_env.battle_protectors.is_empty() {
+            out.extend_from_slice(b"battle-protectors");
+            self.sba_env.battle_protectors.encode_canonical(&mut out);
+        }
+        if let Some(scheduler) = &self.scheduler {
+            scheduler.encode_pending(&mut out);
+        }
         sha256(&out)
     }
 

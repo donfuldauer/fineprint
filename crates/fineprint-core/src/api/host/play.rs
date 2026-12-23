@@ -280,6 +280,7 @@ impl Play {
             self.exiled.encode_canonical(out);
         }
         self.hooks.encode_pending(out);
+        self.hooks.flow.encode_pending(out);
     }
 }
 

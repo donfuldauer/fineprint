@@ -1790,3 +1790,42 @@ sacrifices of one permanent do not.
 
 Consumers affected: none need to change; hosts whose mana abilities can
 sacrifice their source should override it.
+
+## CR-085 — Pending effects in the trusted match checkpoint
+Requested by: engine fixes   Kind: additive   Status: open
+
+Change: extend the V1 transactional digest of CR-075. Each part below is
+written only when it is nonempty, as literal bytes followed by its canonical
+encoding, so the bytes of a state without any of them are unchanged. Counts
+are canonical u64. DSL values use their canonical JSON bytes, tagged as in
+the layer encoding.
+
+At the end of the play encoding, after `shield-expiry`, in this order:
+- `effect-expiry`: count, then per resolved effect in id order its effect id
+  and expiry (the CR-075 tags) and, for tag 4 (predicate) only, the
+  evaluation context: source, controller, x, that player, targets, chosen
+  values, bindings and linked objects.
+- `delayed-triggers`: the map from registration number to source, controller,
+  ability (DSL value), captured fields, one-shot flag and limit counters
+  (turn, this turn, this game).
+
+After the play encoding, in this order:
+- `replacements`: the replacement registry (effects by id with matcher,
+  action and remaining shield).
+- `battle-protectors`: the map from battle to protector.
+- `extra-turns`: the players, in the order the turns were added.
+- `turn-skips`, `phase-skips`, `step-skips`: the pending skips, oldest first
+  (player, follow-up and creation number, then the phase or step).
+- `skip-follow-ups`: the due follow-ups, the deferred follow-ups, a count and
+  per follow-up its id, evaluation context and instructions (DSL value).
+
+Tags: a referent is 0 object or 1 player; a chosen value 0 object, 1 player
+or 2 number; an event field 0 object, 1 player, 2 value or 3 objects.
+
+Why: REQ-NFR-006, REQ-CORE-006 and REQ-API-005. Two states that differ only
+in one of these parts play out differently (CR 310.9, 500.7, 603.7, 611.2a,
+614.10, 615.7), but had equal checkpoints.
+
+Consumers affected: trusted replay verification. A `matchHashesV1` stream
+recorded while one of these parts was nonempty no longer matches; record it
+again. Client hashes and other streams are unchanged.
