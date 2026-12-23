@@ -422,6 +422,7 @@ fn event(
         filters,
         bind,
         batch: None,
+        batch_by: None,
     })
 }
 
@@ -1652,6 +1653,7 @@ fn expand_rebound(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
                 objects: card,
                 without_paying: Some(true),
                 alt_cost: None,
+                transformed: None,
             }])
         },
     );
@@ -1796,6 +1798,7 @@ fn expand_miracle(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             objects: self_ref(),
             without_paying: None,
             alt_cost: Some(cost),
+            transformed: None,
         }])],
     );
     Ok(expansion(vec![k0, AbilityAST::Triggered(k1)]))

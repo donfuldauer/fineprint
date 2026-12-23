@@ -361,6 +361,7 @@ fn event(
         filters,
         bind,
         batch,
+        batch_by: None,
     })
 }
 

@@ -205,6 +205,8 @@ pub(crate) fn modal_query(
         match def.layout {
             LayoutBehavior::Adventurer => query.cast = CastChoice::Adventure,
             LayoutBehavior::Omen => query.cast = CastChoice::Omen,
+            // CR 712.6b, 712.8a. Only a cast marked transformed puts one here.
+            LayoutBehavior::DfcNonmodal => query.cast = CastChoice::Transformed,
             _ => (),
         }
     }
@@ -219,7 +221,55 @@ pub(crate) fn modal_query(
     query
 }
 
+/// CR 202.3b, 712.6b, 712.6d. How the mana value of an object with the definition `def` is
+/// derived: its back face uses the mana cost of the front face. `back` is the face of a spell and
+/// `permanent` the state of a permanent. That of a `copy` is 0, even if the copy has both faces.
+pub(crate) fn mana_value_source(
+    def: &CardDefinitionDSL,
+    kind: ZoneKind,
+    back: bool,
+    permanent: Option<&Permanent>,
+    copy: bool,
+) -> crate::layers::ManaValueProvenance {
+    use fineprint_dsl::card::LayoutBehavior;
+    let up = match kind {
+        ZoneKind::Stack => back,
+        ZoneKind::Battlefield => {
+            permanent.is_some_and(|p| p.transformed && p.components.is_empty())
+        }
+        _ => false,
+    };
+    // A double-faced token that is no copy follows the first sentence of CR 202.3b.
+    if up
+        && matches!(
+            def.layout,
+            LayoutBehavior::DfcNonmodal | LayoutBehavior::DfcToken
+        )
+    {
+        let face = def.faces.first().filter(|_| !copy);
+        let front = face.and_then(|f| f.mana_cost.as_ref());
+        return crate::layers::ManaValueProvenance::nonmodal_back_face(front);
+    }
+    crate::layers::ManaValueProvenance::plain()
+}
+
 impl ObjectWorld for Board<'_> {
+    fn base_mana_value_provenance(&self, id: ObjectId) -> crate::layers::ManaValueProvenance {
+        let departed = self.departed.filter(|d| d.record.object() == id);
+        let (card, zone, permanent) = match (self.zones.object(id), departed) {
+            (Some(o), _) => (o.card, o.zone, self.permanents.get(id)),
+            (None, Some(d)) => (d.record.card(), d.record.zone(), d.permanent),
+            (None, None) => return crate::layers::ManaValueProvenance::plain(),
+        };
+        self.defs
+            .get(&card)
+            .map_or_else(crate::layers::ManaValueProvenance::plain, |def| {
+                let back = self.back_faces.contains(&id);
+                let copy = self.events.markers().is_copy(card);
+                mana_value_source(def, zone.kind(), back, permanent, copy)
+            })
+    }
+
     fn layer_inputs(&self) -> Option<crate::layers::LayerInputs<'_>> {
         Some((self.zones, self.permanents, self.events.markers()))
     }
@@ -1656,3 +1706,6 @@ mod interaction_tests;
 
 #[cfg(test)]
 mod state_tests;
+
+#[cfg(test)]
+mod transformed_tests;

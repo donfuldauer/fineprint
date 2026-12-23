@@ -452,6 +452,7 @@ fn event(
         filters,
         bind,
         batch: None,
+        batch_by: None,
     })
 }
 
@@ -1673,6 +1674,7 @@ fn expand_suspend(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             objects: self_ref(),
             without_paying: Some(true),
             alt_cost: None,
+            transformed: None,
         }],
     );
     cast.optional = Some(true);
@@ -1929,6 +1931,7 @@ fn expand_ripple(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             objects: revealed_in_library(),
             without_paying: Some(true),
             alt_cost: None,
+            transformed: None,
         },
         Instruction::Move {
             objects: revealed_in_library(),

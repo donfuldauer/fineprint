@@ -455,6 +455,7 @@ fn gen_op(rng: &mut Pcg64Dxsm, op: usize, depth: u32) -> Instruction {
             objects: sel(rng),
             without_paying: flag(rng),
             alt_cost: maybe(rng, gen_costs),
+            transformed: flag(rng),
         },
         35 => I::TapOrUntap {
             objects: sel(rng),
@@ -747,7 +748,7 @@ const SHAPES: [Shape; 72] = [
     (
         "CAST_FROM",
         &["objects"],
-        &["withoutPaying", "altCost"],
+        &["withoutPaying", "altCost", "transformed"],
         &[],
     ),
     ("TAP_OR_UNTAP", &["objects", "action"], &[], &[]),

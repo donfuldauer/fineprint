@@ -928,8 +928,26 @@ impl World {
         entries: &mut Vec<(CardId, Entry)>,
         refused: &mut BTreeMap<ObjectId, ZoneKind>,
     ) -> Result<EventBatch, Interrupt> {
+        // CR 101.3, 400.7. What happens instead of one event can move the object of another
+        // event of this batch, whose own move then can't be carried out.
+        let live: BTreeMap<ObjectId, CardId> = batch
+            .events()
+            .iter()
+            .filter_map(|e| match e.event() {
+                GameEvent::ZoneChange { object, .. } => Some(*object),
+                _ => None,
+            })
+            .filter_map(|id| self.zones.object(id).map(|o| (id, o.card)))
+            .collect();
+        let gone = |w: &World, e: &GameEvent| {
+            matches!(e, GameEvent::ZoneChange { object, .. }
+                if live.contains_key(object) && w.zones.object(*object).is_none())
+        };
         let mut events = Vec::new();
         for instance in batch.events() {
+            if gone(self, instance.event()) {
+                continue;
+            }
             let proposed = match instance.event() {
                 GameEvent::Draw { player } if self.draw_prohibited(*player) => continue,
                 GameEvent::LifeChange { player, delta }
@@ -983,6 +1001,13 @@ impl World {
                         EventInstance::new(e).with_applied(instance.applied_effects().clone()),
                     );
                 }
+            }
+        }
+        events.retain(|e: &EventInstance| !gone(self, e.event()));
+        // The entry planned for such an object must not complete another entry of its card.
+        for (&id, card) in &live {
+            if self.zones.object(id).is_none() {
+                entries.retain(|(planned, _)| planned != card);
             }
         }
         Ok(EventBatch::new(events))
@@ -1357,7 +1382,9 @@ impl World {
         Ok(plan)
     }
 
-    fn install_entry_copy(
+    /// CR 707.2, 707.5. Gives the entrant `id` the copiable `values` of what it copies, as a
+    /// copy: that of a back face or a melded permanent has mana value 0 (CR 202.3b, 202.3c).
+    pub(super) fn install_entry_copy(
         &mut self,
         id: ObjectId,
         values: &crate::layers::CopiableValues,
@@ -1372,8 +1399,9 @@ impl World {
             .game
             .stamp_resolved_effect()
             .map_err(|e| failure(e.to_string()))?;
+        let values = values.copy_with(&values.characteristics, &[]);
         let effect = copiable_effect(
-            values,
+            &values,
             None,
             controller,
             EffectOrigin::Resolved,

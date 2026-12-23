@@ -64,6 +64,26 @@ impl ObjectWorld for Board<'_> {
         self.src.zones.all_object_ids()
     }
 
+    fn base_mana_value_provenance(&self, id: ObjectId) -> crate::layers::ManaValueProvenance {
+        let Some((record, def)) = self
+            .src
+            .zones
+            .object(id)
+            .and_then(|r| Some((r, self.src.defs.get(&r.card)?)))
+        else {
+            return crate::layers::ManaValueProvenance::plain();
+        };
+        crate::api::mana_value_source(
+            def,
+            record.zone.kind(),
+            self.src.back_faces.is_some_and(|s| s.contains(&id)),
+            self.src.permanents.get(id),
+            self.src
+                .events
+                .is_some_and(|e| e.markers().is_copy(record.card)),
+        )
+    }
+
     fn base(&self, id: ObjectId) -> Option<ObjectBase> {
         let record = self.src.zones.object(id)?;
         let def = self.src.defs.get(&record.card)?;

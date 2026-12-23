@@ -418,7 +418,7 @@ fn req_nfr_006_unknown_member_in_every_object_rejected() {
 }
 
 /// Valid documents with a `<<N>>` placeholder holding the value of one optional member.
-const OPTIONAL_TEMPLATES: [(&str, &str); 32] = [
+const OPTIONAL_TEMPLATES: [(&str, &str); 33] = [
     (
         r#"{"abilityId":"a","kind":"SPELL","functionsIn":<<N>>,"effect":[]}"#,
         r#"["HAND"]"#,
@@ -510,6 +510,10 @@ const OPTIONAL_TEMPLATES: [(&str, &str); 32] = [
     (
         r#"{"abilityId":"a","kind":"TRIGGERED","trigger":{"mode":"EVENT","event":{"kind":"DIES","batch":<<N>>}},"effect":[]}"#,
         r#""EACH""#,
+    ),
+    (
+        r#"{"abilityId":"a","kind":"TRIGGERED","trigger":{"mode":"EVENT","event":{"kind":"DIES","batch":"ONE_OR_MORE","batchBy":<<N>>}},"effect":[]}"#,
+        r#""PLAYER""#,
     ),
     (
         r#"{"abilityId":"a","kind":"STATIC","effects":[{"type":"CHAR","layer":"6","affected":{"ref":"SELF"},"modification":{"op":"TEST_OP"},"isCDA":<<N>>}]}"#,
@@ -823,6 +827,9 @@ fn gen_matcher(rng: &mut Pcg64Dxsm) -> Value {
             "batch".into(),
             json!(if coin(rng) { "EACH" } else { "ONE_OR_MORE" }),
         );
+        if m["batch"] == "ONE_OR_MORE" && coin(rng) {
+            m.insert("batchBy".into(), json!("PLAYER"));
+        }
     }
     Value::Object(m)
 }
@@ -1149,6 +1156,64 @@ fn req_dsl_005_property_round_trip_and_mutations() {
         }
     }
     assert_eq!(kinds_seen.len(), 6, "{kinds_seen:?}");
+}
+
+/// REQ-DSL-006, REQ-NFR-006 (R12, seed 0x0F12_0000_0000_0381): over 600 random matchers, a
+/// matcher with `batchBy` decodes exactly when `batch` is ONE_OR_MORE and the value is PLAYER; a
+/// member-shuffled spelling gives the same canonical bytes; without it the bytes never name it.
+#[test]
+fn req_dsl_006_property_batch_by_valid_only_with_one_or_more() {
+    let mut rng = Pcg64Dxsm::from_u64_seed(0x0F12_0000_0000_0381);
+    let (mut grouped, mut refused) = (0u32, 0u32);
+    for _ in 0..600 {
+        let v = gen_matcher(&mut rng);
+        let txt = serde_json::to_string(&v).unwrap();
+        let m: EventMatcher = accept(&txt);
+        assert_eq!(serde_json::to_value(&m).unwrap(), v);
+        let canon = to_canonical_vec(&m).unwrap();
+        let mut sh = String::new();
+        write_shuffled(&v, &mut rng, &mut sh);
+        let again: EventMatcher = serde_json::from_str(&sh).unwrap();
+        assert_eq!(to_canonical_vec(&again).unwrap(), canon);
+        let names = String::from_utf8(canon).unwrap().contains("batchBy");
+        assert_eq!(names, v.get("batchBy").is_some(), "{txt}");
+        grouped += u32::from(names);
+
+        let mut forced = v.clone();
+        let by = pick(&mut rng, &["PLAYER", "PLAYER", "player", "EACH", ""]);
+        forced["batchBy"] = json!(by);
+        let txt = serde_json::to_string(&forced).unwrap();
+        if v.get("batch") == Some(&json!("ONE_OR_MORE")) && by == "PLAYER" {
+            accept::<EventMatcher>(&txt);
+        } else {
+            reject_all::<EventMatcher>(&txt);
+            refused += 1;
+        }
+    }
+    assert!(grouped > 20 && refused > 20, "{grouped} {refused}");
+}
+
+/// REQ-DSL-006, REQ-NFR-006 (R12, seed 0x0F12_0000_0000_0382): truncated and byte-flipped
+/// spellings of a grouped matcher never panic, and whatever decodes round-trips.
+#[test]
+fn req_nfr_006_batch_by_random_bytes_never_panic() {
+    let mut rng = Pcg64Dxsm::from_u64_seed(0x0F12_0000_0000_0382);
+    let doc = br#"{"batch":"ONE_OR_MORE","batchBy":"PLAYER","kind":"MILLED"}"#;
+    for cut in 0..=doc.len() {
+        try_all(&doc[..cut]);
+    }
+    for _ in 0..1500 {
+        let mut b = doc.to_vec();
+        for _ in 0..=below(&mut rng, 3) {
+            let j = below(&mut rng, b.len() as u64) as usize;
+            if coin(&mut rng) {
+                b[j] = rng.next_u64() as u8;
+            } else {
+                b.remove(j);
+            }
+        }
+        try_all(&b);
+    }
 }
 
 fn try_all(bytes: &[u8]) {

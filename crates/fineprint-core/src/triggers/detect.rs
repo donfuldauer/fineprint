@@ -3,20 +3,28 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! Matching event-triggered abilities against one batch of events (REQ-EVENT-002, CR 603.2,
-//! CR 603.10, CR 603.4), with per-ability trigger limits kept in Memory.
+//! CR 603.10, CR 603.4), with per-ability trigger limits kept in Memory. A `ONE_OR_MORE`
+//! matcher triggers once per batch, or once per affected player with `batchBy: "PLAYER"`
+//! (CR 603.2c, CR 700.1).
 
 use std::collections::BTreeMap;
 
 use fineprint_base::ids::{ObjectId, PlayerId};
 use fineprint_dsl::ability::{
-    ActivationLimit, EventBatch as DslEventBatch, EventMatcher, EventSubject, FilterValue, Trigger,
-    TriggeredAbilityAST,
+    ActivationLimit, BatchBy, EventBatch as DslEventBatch, EventMatcher, EventSubject, FilterValue,
+    Trigger, TriggeredAbilityAST,
 };
 use fineprint_dsl::expr::{ObjectSelectorAST, PlayerGroup, PredicateAST};
 
 use super::event::{EventField, TriggerEvent};
 use super::lookback::{LookBackKind, StateView, look_back_kind};
 use crate::memory::{ChoiceValue, Memory, MemoryTable};
+
+/// The reserved binding with the affected player of a `batchBy: "PLAYER"` triggering, which
+/// `THAT_PLAYER` names in the condition, targets and effect of the ability (REQ-EVENT-002). The
+/// `.` can't occur in a DSL variable, so neither `bind` nor a delayed trigger's captured
+/// bindings can set or replace it.
+pub const BATCH_PLAYER: &str = "$batch.player";
 
 /// A triggered ability as registered on an object (REQ-EVENT-002). Only abilities with a
 /// [`Trigger::Event`] trigger are considered by [`detect`]; others are ignored.
@@ -125,9 +133,10 @@ pub struct WaitingTrigger {
     /// `Some(category)` iff it was detected in the pre-event view (CR 603.10a-g).
     pub look_back: Option<LookBackKind>,
     /// Indices into the `events` passed to [`detect`]: one for `EACH`; every matching event,
-    /// ascending, for `ONE_OR_MORE`.
+    /// ascending, for `ONE_OR_MORE` (of the one player's group with `batchBy: "PLAYER"`).
     pub event_indices: Vec<usize>,
-    /// Bound variable name to captured value, from the first matching event.
+    /// Bound variable name to captured value, from the first matching event, and
+    /// [`BATCH_PLAYER`] for a `batchBy: "PLAYER"` matcher.
     pub bindings: BTreeMap<String, EventField>,
 }
 
@@ -337,11 +346,12 @@ pub(super) fn record(
     );
 }
 
-/// A matched ability instance with the view of its first matching event and its matching event
-/// indices.
+/// A matched ability instance with the view of its first matching event, the affected player it
+/// is grouped by (`batchBy: "PLAYER"` only) and its matching event indices.
 struct Candidate<'a> {
     view: StateView,
     reg: &'a EventReg<'a>,
+    player: Option<PlayerId>,
     indices: Vec<usize>,
 }
 
@@ -374,7 +384,9 @@ pub fn detect(
 /// library category only when the object was visible to all) and the post-event state
 /// otherwise (CR 603.10), and the registration must be listed in that view; the subject and
 /// filters must match in that view. `EACH` matchers yield one candidate per matching event and
-/// `ONE_OR_MORE` matchers one per ability instance per call (CR 603.2c), whichever view each
+/// `ONE_OR_MORE` matchers one per ability instance per call (CR 603.2c), or with
+/// `batchBy: "PLAYER"` one per ability instance and affected player
+/// ([`TriggerEvent::affected_player`]; an event without one does not match), whichever view each
 /// event matched in; its view, bindings and look-back category are those of its first matching
 /// event. An ability instance is (source, ability id) as listed by
 /// [`TriggerEnv::registrations`] (see [`TriggerRegistration`]). Candidates are taken in order
@@ -454,8 +466,9 @@ pub(crate) fn detect_in_scope(
 
     // CR 603.2, CR 603.10: match every event against the registrations of its view.
     let mut candidates: Vec<Candidate<'_>> = Vec::new();
-    // CR 603.2c, CR 603.10a: ONE_OR_MORE groups by ability instance, across views.
-    let mut grouped: BTreeMap<(ObjectId, &str), usize> = BTreeMap::new();
+    // CR 603.2c, CR 603.10a: ONE_OR_MORE groups by ability instance, across views, and by
+    // affected player if the matcher asks for it (CR 700.1).
+    let mut grouped: BTreeMap<(ObjectId, &str, Option<PlayerId>), usize> = BTreeMap::new();
     for (i, event) in events.iter().enumerate() {
         for (view, regs) in [(StateView::PreEvent, &pre), (StateView::PostEvent, &post)] {
             for er in regs {
@@ -466,7 +479,15 @@ pub(crate) fn detect_in_scope(
                 {
                     continue;
                 }
-                // CR 603.2c: EACH triggers per occurrence; ONE_OR_MORE once per batch.
+                let player = match er.matcher.batch_by {
+                    None => None,
+                    // CR 603.2c: "a player ..." is no event of an occurrence without a player.
+                    Some(BatchBy::Player) => match event.affected_player() {
+                        Some(p) => Some(p),
+                        None => continue,
+                    },
+                };
+                // CR 603.2c: EACH triggers per occurrence; ONE_OR_MORE once per batch or group.
                 if er.matcher.batch == Some(DslEventBatch::OneOrMore) {
                     // CR 509.3c: a new blocker on an already blocked attacker
                     // is still a pair occurrence, but no new transition.
@@ -478,7 +499,11 @@ pub(crate) fn detect_in_scope(
                     {
                         continue;
                     }
-                    let key = (er.reg.source, er.reg.ability.base.ability_id.as_str());
+                    let key = (
+                        er.reg.source,
+                        er.reg.ability.base.ability_id.as_str(),
+                        player,
+                    );
                     if let Some(&c) = grouped.get(&key) {
                         let indices = &mut candidates[c].indices;
                         if indices.last() != Some(&i) {
@@ -491,6 +516,7 @@ pub(crate) fn detect_in_scope(
                 candidates.push(Candidate {
                     view,
                     reg: er,
+                    player,
                     indices: vec![i],
                 });
             }
@@ -541,6 +567,9 @@ pub(crate) fn detect_in_scope(
                     binds.insert(name, EventField::Objects(objects));
                 }
             }
+        }
+        if let Some(p) = cand.player {
+            binds.insert(BATCH_PLAYER.to_owned(), EventField::Player(p));
         }
         // CR 603.4: the intervening "if" condition is checked when the event occurs.
         if let Some(pred) = &ability.intervening_if

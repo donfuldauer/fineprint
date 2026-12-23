@@ -548,6 +548,7 @@ fn self_event(kind: EventKind, filters: Option<BTreeMap<String, FilterValue>>) -
         filters,
         bind: None,
         batch: None,
+        batch_by: None,
     })
 }
 
@@ -1259,6 +1260,7 @@ fn expand_madness(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
                     objects: self_ref(),
                     without_paying: None,
                     alt_cost: Some(cost),
+                    transformed: None,
                 }],
             },
             Instruction::If {

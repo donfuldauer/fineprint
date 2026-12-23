@@ -1829,3 +1829,85 @@ in one of these parts play out differently (CR 310.9, 500.7, 603.7, 611.2a,
 Consumers affected: trusted replay verification. A `matchHashesV1` stream
 recorded while one of these parts was nonempty no longer matches; record it
 again. Client hashes and other streams are unchanged.
+
+## CR-086 — `CAST_FROM.transformed` (#380)
+Requested by: #380   Kind: additive   Status: open
+
+Change: `CAST_FROM` (SRS §14.4.5, REQ-DSL-010) gains an optional boolean:
+`CAST_FROM{objects, withoutPaying?, altCost?, transformed?}`. With `true` the
+card is cast with its back face up, whether the text says "transformed" or
+"converted" (CR 712.8a). Absent or `false` keeps the default of CR 712.8. It is
+encoded and decoded like the `transformed` member of `MOVE`: omitted when
+absent, and any value that is not a boolean is refused. In Rust,
+`Instruction::CastFrom` has the new field `transformed: Option<bool>`.
+
+Why: REQ-DSL-010, REQ-CAST-001. An instruction could not say that a card is
+cast transformed, which the ability of CR 310.12b needs.
+
+Consumers affected: Rust code that builds `Instruction::CastFrom` literally adds
+`transformed: None`. No existing document changes: the canonical bytes and
+digests of an instruction without the member are the same. No binding mirrors
+the instruction.
+
+## CR-089 — Double-faced copies in the object markers (#380)
+Requested by: #380   Kind: additive   Status: open
+
+Change: extend the V1 transactional digest of CR-075. At the end of the object
+markers (after the copy map and the extended block of CR-033) comes, only when
+nonempty, `double-faced-copies` as literal bytes, then the set of card ids that
+stand for copies with both faces of a nonmodal double-faced object: a count and
+the ids in ascending order. The loop position has a component of the same name
+under the same condition, with the ranks of those objects.
+
+Why: REQ-NFR-006, REQ-CORE-006. A copy whose back face is up has mana value 0,
+and a double-faced token that is no copy has that of its front face (CR 202.3b).
+Two states that differ only in this play out differently.
+
+Consumers affected: trusted replay verification. A `matchHashesV1` stream
+recorded after such a copy was created no longer matches; record it again.
+The marker is in no client hash; a view shows only the mana value.
+
+## CR-088 — Session save (REQ-API-002): optional `lateCards` member
+Requested by: #379   Kind: additive   Status: open
+
+Change: the session envelope (`SessionWire`) gains `lateCards`, after `edits`:
+an array of two-element arrays `[editIndex, [cardDefId, ...]]`. `editIndex` is
+the 0-based position in `edits` of a card spawn that added definitions to the
+match; the ids are all the definitions it added, tokens included. Indexes and
+ids are strictly ascending. The member is omitted when empty. `cards` stays the
+union of all definitions and `formatVersion` stays 2. On restore the match
+opens without the late definitions, and each entry is added just before its
+edit is replayed. A malformed list is refused with `CorruptState`.
+
+Why: a restore opened the match with every saved definition, so a dungeon first
+added by a sandbox spawn got opening card ids it never had, and the save was
+refused as a different game state.
+
+Consumers affected: older engines refuse saves that carry the member (unknown
+field). Saves without late cards keep identical bytes, and older saves restore
+as before. Forks and restores record and read the member through the same
+envelope.
+
+## CR-087 — EventMatcher batchBy PLAYER (#381)
+Requested by: #381   Kind: additive   Status: open
+
+Change: EventMatcher (SRS §14.4.1, REQ-DSL-006) gains the optional member
+`batchBy?: "PLAYER"`. It is valid only with `batch: "ONE_OR_MORE"`; any other
+combination or value is rejected on decode and on write. The ability then
+triggers once per affected player in the batch: the player whose cards were
+milled or discarded, who sacrificed, or who was dealt the damage. An event that
+affects no player does not trigger it. The fields that `bind` captures come
+from that player's events only, and THAT_PLAYER is that player. In
+fineprint-core, TriggerEvent::affected_player and the reserved binding name
+triggers::BATCH_PLAYER are new. dslVersion stays "2.0": the member is omitted
+when absent, so existing canonical bytes and definition hashes do not change.
+
+Why: REQ-EVENT-002 (CR 603.2c, CR 700.1). An instruction to several players is
+now one batch, so "whenever a player discards one or more cards" needs to tell
+the players of one batch apart, and "whenever one or more cards are put into
+graveyards" must not.
+
+Consumers affected: Rust code that builds an EventMatcher literal adds
+`batch_by: None`. There is no JSON schema, binding or TypeScript/.NET mirror of
+EventMatcher. By the owner's decision this lands with #381, not in a separate
+contract pull request.

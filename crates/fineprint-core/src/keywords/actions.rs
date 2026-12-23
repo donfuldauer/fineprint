@@ -1992,6 +1992,7 @@ fn expand_earthbend(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordErro
             filters,
             bind: None,
             batch: None,
+            batch_by: None,
         }),
         effect: vec![Instruction::Move {
             objects: land(),

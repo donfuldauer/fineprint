@@ -42,7 +42,7 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
                 continue;
             }
             EventField::Player(p) => {
-                if k == STEP_PLAYER {
+                if k == STEP_PLAYER || k == BATCH_PLAYER {
                     ctx.that_player = Some(*p);
                 }
                 Referent::Player(*p)
@@ -125,6 +125,11 @@ impl TriggerScan {
         } else {
             Vec::new()
         };
+        // CR 310.12b. Without continuous effects the printed type line is the evaluated one.
+        let siege = world.permanents.get(id).is_some()
+            && printed.first().is_some_and(|face| {
+                super::play::has_type(face, "Battle") && face.subtypes.iter().any(|s| s == "Siege")
+            });
         for ability in printed.into_iter().flat_map(|face| &face.abilities).chain(
             live.into_iter()
                 .flat_map(|view| &view.characteristics.abilities),
@@ -154,6 +159,9 @@ impl TriggerScan {
                 }
                 _ => {}
             }
+        }
+        if siege {
+            out.push(crate::layers::SIEGE_DEFEAT.clone());
         }
         // A local identifier may occur on several merged components or
         // repeated grants. Keep it for the first occurrence and allocate
@@ -863,7 +871,9 @@ impl World {
                     if (chosen && matches!(m.to, ZoneId::Stack | ZoneId::Battlefield))
                         || (m.from == ZoneId::Stack
                             && m.to == ZoneId::Battlefield
-                            && self.play.back_faces.contains(&m.old))
+                            && self.play.back_faces.contains(&m.old)
+                            // CR 712.10. The permanent itself says which face is up.
+                            && self.nonmodal_back(m.new).is_none())
                     {
                         self.play.back_faces.insert(m.new);
                     }
