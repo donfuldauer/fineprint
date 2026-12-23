@@ -1150,8 +1150,10 @@ impl TurnHost for World {
         // CR 302.6, 500.1. Advance the shared turn clock once before
         // recording each member's control cutoff and expiring effects.
         self.execute_one(GameEvent::TurnBegins { player: active })?;
-        for active in crate::format::paired::members(&self.game, active) {
-            self.play.control.begin_turn(active);
+        let team: Vec<_> = crate::format::paired::members(&self.game, active).collect();
+        // CR 805.8, 724.1. The members take one turn, so one effect controls them all.
+        self.play.control.begin_team_turn(&team);
+        for active in team {
             self.fire_hooks(crate::effects::TurnEvent::TurnBegins {
                 player: active,
                 turn: self.game.turn().turn_number(),

@@ -69,6 +69,7 @@ fn dungeon() -> CardDefinitionDSL {
 }
 
 struct Snap {
+    chooser: PlayerId,
     turn: u64,
     phase: String,
     step: String,
@@ -118,6 +119,7 @@ fn play_in(
         let state = json!(engine.get_omniscient_state(s).expect("state"));
         let t = &state["turnInfo"];
         let snap = Snap {
+            chooser: req.chooser,
             turn: t["turnNumber"].as_u64().unwrap(),
             phase: t["phase"].as_str().unwrap_or("").into(),
             step: t["step"].as_str().unwrap_or("").into(),
@@ -345,4 +347,43 @@ fn a_teammates_echo_is_not_asked_for_in_an_extra_turn() {
             "seat {seat}"
         );
     }
+}
+
+// ---- Control of a player (CR 724.1, 805.8) ----
+/// The seats deciding for (seat 1, seat 2) in turn 3 after `script` is cast.
+fn deciders(cards: Vec<CardDefinitionDSL>, script: &[(u64, &str, &str)]) -> Vec<Vec<u64>> {
+    let snaps = play(cards, script, 4);
+    ["PLAYER_1", "PLAYER_2"]
+        .iter()
+        .map(|who| {
+            let mut seats: Vec<_> = snaps
+                .iter()
+                .filter(|s| s.turn == 3 && s.state["turnInfo"]["priorityPlayerId"] == *who)
+                .map(|s| s.chooser.get())
+                .collect();
+            seats.sort_unstable();
+            seats.dedup();
+            seats
+        })
+        .collect()
+}
+/// REQ-TURN-003, CR 724.1, 805.8: control of either member is control of the team.
+#[test]
+fn control_of_either_member_covers_the_team_turn() {
+    for target in [1, 2] {
+        let c = native("test.mind", "control_player", json!({"player":target}));
+        assert_eq!(
+            deciders(vec![c], &[(3, "test.mind", "NORMAL")]),
+            [[3], [3]],
+            "seat {target}"
+        );
+    }
+}
+/// REQ-TURN-003, CR 724.1a, 805.8: the last effect on the team works, whichever member it names.
+#[test]
+fn the_last_control_effect_on_the_team_works() {
+    let first = native("test.first", "control_player", json!({"player":2}));
+    let last = native("test.last", "control_player", json!({"player":1}));
+    let script = [(3, "test.first", "NORMAL"), (4, "test.last", "NORMAL")];
+    assert_eq!(deciders(vec![first, last], &script), [[4], [4]]);
 }

@@ -1255,10 +1255,12 @@ pub fn end_the_combat_phase<H: EndTurnHost + ?Sized>(
 /// only (R3).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlayerControl {
-    /// Pending effects: controlled player -> controller (the last created, CR 724.1a).
-    pending: BTreeMap<PlayerId, PlayerId>,
-    /// The effect of the current turn: (controlled, controller).
-    active: Option<(PlayerId, PlayerId)>,
+    /// Pending effects (controlled, controller) in creation order, at most one for each
+    /// controlled player (the last created, CR 724.1a).
+    pending: Vec<(PlayerId, PlayerId)>,
+    /// The effect of the current turn: (controlled players, controller). Several players are
+    /// controlled only in a shared team turn (CR 805.8).
+    active: Option<(BTreeSet<PlayerId>, PlayerId)>,
 }
 
 /// A request routed to the player who decides it (CR 724.5).
@@ -1325,7 +1327,8 @@ impl PlayerControl {
     /// overwrite each other. The last one to be created is the one that works." A self-control
     /// effect (CR 724.9) overwrites too.
     pub fn add_control_effect(&mut self, controlled: PlayerId, controller: PlayerId) {
-        self.pending.insert(controlled, controller);
+        self.pending.retain(|&(p, _)| p != controlled);
+        self.pending.push((controlled, controller));
     }
 
     /// A turn of `active` actually begins. CR 724.1: "the effect doesn't end until the
@@ -1333,11 +1336,25 @@ impl PlayerControl {
     /// `active` becomes this turn's (a self-control effect means no control, CR 724.9). Other
     /// pending effects wait; a skipped turn never calls this (CR 724.1b).
     pub fn begin_turn(&mut self, active: PlayerId) {
+        self.begin_team_turn(&[active]);
+    }
+
+    /// As [`PlayerControl::begin_turn`] for the one turn all of `members` share. CR 805.8: an
+    /// effect that controls a member controls the team, so the last pending effect on any of
+    /// them works (CR 724.1a). A controller who is a member keeps their own decisions.
+    pub fn begin_team_turn(&mut self, members: &[PlayerId]) {
         self.active = None;
-        if let Some(controller) = self.pending.remove(&active)
-            && controller != active
+        let last = self
+            .pending
+            .iter()
+            .rfind(|(p, _)| members.contains(p))
+            .copied();
+        self.pending.retain(|(p, _)| !members.contains(p));
+        if let Some((affected, controller)) = last
+            && controller != affected
         {
-            self.active = Some((active, controller));
+            let controlled = members.iter().copied().filter(|&p| p != controller);
+            self.active = Some((controlled.collect(), controller));
         }
     }
 
@@ -1345,12 +1362,12 @@ impl PlayerControl {
     /// or players end; effects controlling `player` are removed too.
     pub fn player_left(&mut self, player: PlayerId) {
         self.pending
-            .retain(|&controlled, &mut controller| controlled != player && controller != player);
-        if self
-            .active
-            .is_some_and(|(controlled, controller)| controlled == player || controller == player)
-        {
-            self.active = None;
+            .retain(|&(controlled, controller)| controlled != player && controller != player);
+        if let Some((controlled, controller)) = &mut self.active {
+            controlled.remove(&player);
+            if *controller == player || controlled.is_empty() {
+                self.active = None;
+            }
         }
     }
 
@@ -1358,8 +1375,8 @@ impl PlayerControl {
     /// controlled, otherwise `player` (CR 724.5, CR 724.8, CR 724.9).
     #[must_use]
     pub fn controller_of(&self, player: PlayerId) -> PlayerId {
-        match self.active {
-            Some((controlled, controller)) if controlled == player => controller,
+        match &self.active {
+            Some((controlled, controller)) if controlled.contains(&player) => *controller,
             _ => player,
         }
     }
@@ -1373,7 +1390,10 @@ impl PlayerControl {
     /// The controller of the pending effect on `player`, if any.
     #[must_use]
     pub fn pending_controller(&self, player: PlayerId) -> Option<PlayerId> {
-        self.pending.get(&player).copied()
+        self.pending
+            .iter()
+            .find(|(p, _)| *p == player)
+            .map(|&(_, controller)| controller)
     }
 
     /// Routes `request` to its decider (CR 724.5: "a player makes all choices and decisions the
@@ -1435,15 +1455,15 @@ impl PlayerControl {
         controlled
     }
 
-    /// The players whose in-game information `viewer` may see: `viewer`, plus the player
+    /// The players whose in-game information `viewer` may see: `viewer`, plus the players
     /// `viewer` controls this turn (CR 724.4).
     #[must_use]
     pub fn viewing_players(&self, viewer: PlayerId) -> BTreeSet<PlayerId> {
         let mut players = BTreeSet::from([viewer]);
-        if let Some((controlled, controller)) = self.active
-            && controller == viewer
+        if let Some((controlled, controller)) = &self.active
+            && *controller == viewer
         {
-            players.insert(controlled);
+            players.extend(controlled);
         }
         players
     }
