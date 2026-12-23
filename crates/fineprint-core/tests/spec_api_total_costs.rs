@@ -354,6 +354,43 @@ fn req_cast_001_x_range_counts_the_sacrifice_reduction() {
     }
 }
 
+/// REQ-CAST-001, CR 107.3g, 118.7e, 702.48a, 702.48c: an {X} in the mana cost of the permanent
+/// sacrificed for offering is 0; the other symbols still reduce the cost.
+#[test]
+fn req_cast_001_offering_reduces_by_a_mana_cost_with_x() {
+    for (body, cost, most) in [
+        ("{X}{C}", "{2}{C}", 0),
+        ("{X}{C/G}", "{2}{C}", 0),
+        ("{X}{X}", "{2}", 0),
+        ("{X}{C}", "{X}{C}", 2),
+        ("{X}", "{X}", 2),
+    ] {
+        let params = json!({"quality":{"pred":"IS_CREATURE"}});
+        let abilities = json!([keyword("OFFERING", params), spell(one())]);
+        let mut g = Game::new(&[
+            (card("test.spell", "Sorcery", cost, abilities), 1),
+            (card("test.body", "Creature", body, json!([])), 1),
+            (font("test.font"), 3),
+        ]);
+        g.act("cast test.font NORMAL");
+        g.act("cast test.body NORMAL");
+        assert_eq!(g.count("battlefield", "test.body"), 1, "{body}");
+        for _ in 0..2 {
+            g.act("cast test.font NORMAL");
+        }
+        // One font paid for the body unless its cost was {X} alone.
+        assert!(g.offered("cast test.spell NORMAL"), "{body} for {cost}");
+        let r = g.begin("cast test.spell NORMAL");
+        if cost == "{X}" {
+            assert_eq!(x_range(&r), Some((0, 3)), "{body} for {cost}");
+        }
+        g.configure(cost.contains('X').then_some(most), &[0]);
+        g.settle();
+        assert_eq!(g.life(), 21, "{body} for {cost}");
+        assert_eq!(g.count("graveyards", "test.body"), 1, "{body} for {cost}");
+    }
+}
+
 /// REQ-CAST-001, CR 107.3a, 605.3a: a source that can be tapped for mana and then sacrificed for
 /// mana counts twice in the range of X.
 #[test]

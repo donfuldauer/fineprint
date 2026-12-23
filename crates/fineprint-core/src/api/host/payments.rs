@@ -23,7 +23,7 @@ use fineprint_dsl::ability::{ActivatedAbilityAST, ActivationLimit, CostAST, Even
 use fineprint_dsl::expr::{
     ObjectSelectorAST, PredicateAST, ReferenceAST, ValueExpressionAST, Zone,
 };
-use fineprint_dsl::mana::Color;
+use fineprint_dsl::mana::{Color, ManaSymbol};
 
 // CR 702.56a-b. The request uses distinct indices. Every repeatable
 // payment therefore has its own slot. Subsequent rounds are interleaved
@@ -118,7 +118,15 @@ impl World {
                 fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{}}}", o.mana_value.max(0)))
                     .ok()
             } else {
-                o.characteristics.mana_cost
+                // CR 107.3g. X is 0 in the mana cost of a permanent.
+                let cost = o.characteristics.mana_cost?;
+                let fixed = cost
+                    .symbols()
+                    .iter()
+                    .copied()
+                    .filter(|s| !matches!(s, ManaSymbol::Variable(_)))
+                    .collect();
+                fineprint_dsl::mana::ManaCostDSL::new(fixed).ok()
             }
         });
         Sacrifice {
