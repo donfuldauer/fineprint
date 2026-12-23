@@ -5,7 +5,8 @@
 """Tests for the `main-status` job of .github/workflows/ci.yml (REQ-NFR-011).
 
 The real `run:` script is extracted from the workflow and run with a stub `gh`
-that records its calls. Needs bash and jq; no network.
+that records its calls, from the repository root (the step uses
+scripts/main_ci.py). Needs bash and jq; no network.
 
 Run: python3 -m unittest discover -s scripts/tests -v
 """
@@ -19,7 +20,8 @@ import tempfile
 import textwrap
 import unittest
 
-WORKFLOW = pathlib.Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 REPO = "owner/repo"
 RUN_URL = "https://example.invalid/runs/1"
 SHA = "0123abc"
@@ -115,7 +117,7 @@ class MainStatusScript(unittest.TestCase):
                        GH_OPEN="" if number is None else f"{number}\n")
             done = subprocess.run(
                 ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
-                env=env, cwd=tmp, capture_output=True, text=True, timeout=60)
+                env=env, cwd=ROOT, capture_output=True, text=True, timeout=60)
             recorded = []
             if calls.exists():
                 recorded = [json.loads(line) for line in calls.read_text().splitlines()]
@@ -212,12 +214,15 @@ class MainStatusWiring(unittest.TestCase):
         listed = sorted(name.strip() for name in line[1].split(","))
         self.assertEqual(listed, sorted(j for j in job_ids() if j != "main-status"))
 
-    def test_env_permissions_and_no_checkout(self):
+    def test_env_permissions_and_checkout(self):
         """REQ-NFR-011."""
         job = main_status_job()
         self.assertIn("          NEEDS: ${{ toJSON(needs) }}\n", job)
-        self.assertIn("    permissions:\n      issues: write\n    steps:\n", job)
-        self.assertNotIn("uses:", job)
+        self.assertIn("    permissions:\n      contents: read\n      issues: write\n    steps:\n"
+                      "      - uses: actions/checkout@v4.2.2\n        with:\n"
+                      "          persist-credentials: false\n      - name: ", job)
+        self.assertEqual(job.count("uses:"), 1)
+        self.assertEqual(job.count("permissions:"), 1)
         self.assertNotIn("${{", run_script())
 
 

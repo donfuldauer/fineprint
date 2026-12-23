@@ -18,7 +18,8 @@
 #   build files changes.
 # - pushes to main, the nightly schedule and workflow_dispatch run everything; job
 #   `main-status` opens (or comments on) a `ci:main-broken` issue when a job of such a run
-#   fails, closes it when every job succeeds, and otherwise leaves it as it is.
+#   fails, closes it when every job succeeds, and otherwise leaves it as it is. When jobs only
+#   got no runner, workflow rerun-main.yml re-runs them.
 # Caches are restored on every run but saved only on non-PR runs (a PR's cache is visible only to
 # that PR, and saving the Windows target took up to 19 minutes).
 # Third-party actions: actions/checkout, actions/cache (with its restore and save sub-actions) and
@@ -1000,15 +1001,20 @@ jobs:
     #   does not count when none of its inputs failed and at least one did not succeed.
     # - passed: every job succeeded. Comment on and close the issue.
     # - incomplete: anything else (abandoned, cancelled, skipped, ...). Print a notice only.
-    # Unreadable job results fail the step without writing anything.
+    # Unreadable job results fail the step without writing anything. scripts/main_ci.py holds the
+    # rule; rerun-main.yml uses the same copy to re-run a run that was only short of runners.
     # (docs/DECISIONS.md "#378 — main-status verdicts and runner shortages")
     needs: [changes, c-abi, fmt, clippy, test, pzl, guards, req-coverage, differential, bench, golden-corpus, golden-native, golden, wasm, web-demo, dotnet, dotnet-pack, dotnet-install, dotnet-demo, cli-demo, c-demo]
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read
       issues: write
     steps:
+      - uses: actions/checkout@v4.2.2
+        with:
+          persist-credentials: false
       - name: Open, update or close the ci:main-broken issue
         shell: bash
         env:
@@ -1021,21 +1027,7 @@ jobs:
         run: |
           set -euo pipefail
           label="ci:main-broken"
-          # REQ-NFR-011. -s and -e make empty input fail instead of printing nothing.
-          verdict=$(jq -ers '
-            if length == 1 and (.[0] | type == "object" and length > 0 and all(.[]; type == "object"))
-            then .[0] else error("NEEDS is not a non-empty object of job objects") end
-            | . as $needs
-            | ["golden-corpus", "golden-native", "wasm"] as $inputs
-            | (all($inputs[]; in($needs))
-               and all($inputs[]; $needs[.].result != "failure")
-               and any($inputs[]; $needs[.].result != "success")) as $excused
-            | if any(to_entries[]; .value.result == "failure" and (.key != "golden" or ($excused | not)))
-              then "broken"
-              elif all(.[]; .result == "success") then "passed"
-              else "incomplete"
-              end
-          ' <<<"$NEEDS")
+          verdict=$(python3 scripts/main_ci.py verdict <<<"$NEEDS")
           open=$(gh api "repos/$REPO/issues?labels=$label&state=open&per_page=100" --jq '.[].number')
           if [ "$verdict" = "broken" ]; then
             gh api "repos/$REPO/labels" -f name="$label" -f color=B60205 \
