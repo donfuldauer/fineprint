@@ -18,14 +18,16 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
 use fineprint_dsl::ability::{
-    AbilityBase, ActivatedAbilityAST, CostAST, KeywordInstanceAST, Layer,
+    AbilityBase, ActivatedAbilityAST, CostAST, EventKind, EventMatcher, EventSubject, FilterValue,
+    KeywordInstanceAST, Layer, Trigger, TriggeredAbilityAST,
 };
 use fineprint_dsl::card::{AbilityAST, ColorBitmask, ValueExpressionAST};
 use fineprint_dsl::effect::{Instruction, NativeEffectAST};
-use fineprint_dsl::expr::ObjectSelectorAST;
+use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, ReferenceAST, Zone as DslZone};
 
 use super::board::{EvaluatedView, run_board, universe_all, universe_for};
 use super::copy::apply_exceptions;
@@ -832,6 +834,61 @@ pub(crate) fn intrinsic_mana(c: &mut Characteristics) {
                 rule_kinds: None,
             })],
         }));
+    }
+}
+
+/// The id of the intrinsic ability of a Siege (CR 310.12b).
+pub(crate) const SIEGE_ABILITY: &str = "intrinsic:Siege";
+
+/// CR 310.12b. "When the last defense counter is removed from this permanent, exile it, then you
+/// may cast it transformed without paying its mana cost."
+pub(crate) static SIEGE_DEFEAT: LazyLock<TriggeredAbilityAST> = LazyLock::new(|| {
+    let this = || ObjectSelectorAST::Ref(ReferenceAST::SelfRef);
+    let mut event = EventMatcher::new(EventKind::CountersRemoved);
+    event.subject = Some(EventSubject::Object(this()));
+    event.filters = Some(BTreeMap::from([
+        ("kind".to_owned(), FilterValue::Name("defense".to_owned())),
+        ("remaining".to_owned(), FilterValue::Int(0)),
+    ]));
+    TriggeredAbilityAST {
+        base: AbilityBase::new(SIEGE_ABILITY),
+        trigger: Trigger::Event(event),
+        intervening_if: None,
+        optional: None,
+        limit: None,
+        targets: None,
+        modes: None,
+        effect: vec![
+            Instruction::Move {
+                objects: this(),
+                to_zone: DslZone::Exile,
+                position: None,
+                face_down: None,
+                tapped: None,
+                under_control_of: None,
+                transformed: None,
+                choice: None,
+            },
+            Instruction::May {
+                player: PlayerSelectorAST::Ref(ReferenceAST::Controller),
+                body: vec![Instruction::CastFrom {
+                    objects: this(),
+                    without_paying: Some(true),
+                    alt_cost: None,
+                    transformed: Some(true),
+                }],
+            },
+        ],
+    }
+});
+
+/// CR 310.12b, 205.3d: a battle with the subtype Siege has the ability, whatever gave it the
+/// subtype. Derived like [`intrinsic_mana`], for permanents only: after layer 4, once, and
+/// before the ability grants and removals of layer 6 (CR 613.1f).
+pub(crate) fn intrinsic_siege(c: &mut Characteristics) {
+    if c.card_types.contains("Battle") && c.subtypes.contains("Siege") {
+        c.abilities
+            .push(AbilityAST::Triggered(SIEGE_DEFEAT.clone()));
     }
 }
 

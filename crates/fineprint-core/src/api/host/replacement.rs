@@ -1382,7 +1382,9 @@ impl World {
         Ok(plan)
     }
 
-    fn install_entry_copy(
+    /// CR 707.2, 707.5. Gives the entrant `id` the copiable `values` of what it copies, as a
+    /// copy: that of a back face or a melded permanent has mana value 0 (CR 202.3b, 202.3c).
+    pub(super) fn install_entry_copy(
         &mut self,
         id: ObjectId,
         values: &crate::layers::CopiableValues,
@@ -1397,8 +1399,9 @@ impl World {
             .game
             .stamp_resolved_effect()
             .map_err(|e| failure(e.to_string()))?;
+        let values = values.copy_with(&values.characteristics, &[]);
         let effect = copiable_effect(
-            values,
+            &values,
             None,
             controller,
             EffectOrigin::Resolved,

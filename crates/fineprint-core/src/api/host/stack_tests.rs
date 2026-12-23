@@ -246,6 +246,7 @@ fn req_cast_002_cast_from_replaces_printed_mana_and_pays_alt_cost() {
                             amount: ValueExpressionAST::Literal(2),
                         }]
                     }),
+                    transformed: None,
                 },
             )?;
             assert_eq!(w.play.stack.len(), 1);
