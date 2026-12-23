@@ -1114,6 +1114,7 @@ impl ResolveState for World {
             .and_then(|h| h.x_value);
         if let EntryKind::Triggered(t) = &e.kind {
             super::triggers::bind_fields(&mut ctx, &t.bindings);
+            self.follow_captured(&mut ctx, t);
         }
         for t in &check.legal {
             let i = t.slot as usize;

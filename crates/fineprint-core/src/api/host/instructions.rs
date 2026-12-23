@@ -13,6 +13,7 @@ use crate::replacement::{BusReport, process_batch};
 use fineprint_base::ids::EffectId;
 use fineprint_dsl::ability::{CostAST, StepId};
 use fineprint_dsl::effect::{DurationAST, Instruction, TapAction};
+use fineprint_dsl::expr::{ReferenceAST, Zone};
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Hooks {
@@ -39,6 +40,11 @@ pub(super) struct Hooks {
     // that event. Those of one event move together (CR 610.3d).
     pub(super) due: Vec<(usize, ExileReturn)>,
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
+}
+
+// The internal binding of what `var` names for a MOVE once its object has changed zones.
+fn moved_key(var: &str) -> String {
+    format!("{var}@moved")
 }
 
 impl Hooks {
@@ -254,7 +260,7 @@ impl World {
             | PutOnTopOrBottom { .. }
             | ExileUntil { .. }
             | PlayPermissionGrant { .. } => {
-                self.zone_action(choices, ctx, i)?;
+                self.move_action(choices, ctx, i)?;
                 if let Reveal {
                     objects,
                     choice: None,
@@ -428,6 +434,130 @@ impl World {
         self.expire_flow(None)?;
         self.return_exiled(choices)?;
         self.check_action()
+    }
+    // CR 400.7e. A delayed trigger on a zone change of a captured object can find the new
+    // object in a public zone. Only a MOVE reads it: other instructions still refer to the
+    // object as it last existed.
+    pub(super) fn follow_captured(
+        &self,
+        ctx: &mut EvalContext,
+        t: &crate::triggers::PendingTrigger,
+    ) {
+        use crate::triggers::{LookBackKind, look_back_kind};
+        use fineprint_dsl::ability::{EventSubject, Trigger};
+        if t.origin != crate::triggers::TriggerOrigin::Delayed {
+            return;
+        }
+        let Some(Trigger::Event(matcher)) = t.snapshot.as_ref().map(|a| &a.trigger) else {
+            return;
+        };
+        let Some(EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Bound { var }))) =
+            &matcher.subject
+        else {
+            return;
+        };
+        if !matches!(
+            look_back_kind(matcher),
+            Some(
+                LookBackKind::LeavesBattlefield
+                    | LookBackKind::LeavesGraveyard
+                    | LookBackKind::Sacrificed
+                    | LookBackKind::Countered
+            )
+        ) {
+            return;
+        }
+        let Some(captured) = ctx.bindings.get(var) else {
+            return;
+        };
+        let found = captured
+            .iter()
+            .map(|item| match item {
+                interp::Referent::Object(id) if self.zones.object(*id).is_none() => {
+                    interp::Referent::Object(self.public_successor(*id).unwrap_or(*id))
+                }
+                other => *other,
+            })
+            .collect();
+        ctx.bindings.insert(moved_key(var), found);
+    }
+
+    // The object `old` became in the public zone it moved to, unless that has moved again.
+    fn public_successor(&self, old: ObjectId) -> Option<ObjectId> {
+        let batches = self.events.log().batches();
+        let moved = batches
+            .iter()
+            .rev()
+            .flat_map(|b| &b.events)
+            .find_map(|e| match e.outcome {
+                crate::events::Outcome::ZoneChange(m) if m.old == old && m.new != old => Some(m),
+                _ => None,
+            })?;
+        (!matches!(moved.to.kind(), ZoneKind::Library | ZoneKind::Hand)
+            && self.zones.object(moved.new).is_some())
+        .then_some(moved.new)
+    }
+
+    fn move_action(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        i: &Instruction,
+    ) -> Result<(), Interrupt> {
+        let Instruction::Move {
+            objects,
+            to_zone,
+            tapped,
+            ..
+        } = i
+        else {
+            return self.zone_action(choices, ctx, i);
+        };
+        let mut local = ctx.clone();
+        if let ObjectSelectorAST::Ref(ReferenceAST::Bound { var }) = objects
+            && let Some(found) = local.bindings.remove(&moved_key(var))
+        {
+            local.bindings.insert(var.clone(), found);
+        }
+        if *tapped != Some(true) || *to_zone != Zone::Battlefield {
+            return self.zone_action(choices, &local, i);
+        }
+        let mut step = i.clone();
+        if let Instruction::Move { tapped, .. } = &mut step {
+            *tapped = None;
+        }
+        // CR 603.2e, 614.12. The permanents enter tapped. They do not become tapped, so the
+        // status is set before the entry is observed, without a Tap event.
+        let before = self.clone();
+        let mark = self.events.log().len();
+        self.assemble_entry(&before, |w| {
+            w.zone_action(choices, &local, &step)?;
+            let entered: Vec<_> = w
+                .events
+                .log()
+                .batches()
+                .iter()
+                .skip(mark)
+                .flat_map(|b| &b.events)
+                .filter_map(|e| match e.outcome {
+                    crate::events::Outcome::ZoneChange(m)
+                        if m.to == ZoneId::Battlefield && m.from != m.to =>
+                    {
+                        Some(m.new)
+                    }
+                    _ => None,
+                })
+                .collect();
+            for id in entered {
+                if w.permanents.get(id).is_some() {
+                    w.permanents
+                        .set_tapped(id, true)
+                        .map_err(|e| failure(format!("{e:?}")))?;
+                }
+            }
+            Ok(())
+        })?;
+        self.place_entry_lore(choices)
     }
     // CR 701.3a-b. The executor maintains both sides of the attachment,
     // reattachment timestamps and detach records when either object leaves.
