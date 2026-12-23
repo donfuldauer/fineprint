@@ -195,3 +195,77 @@ fn req_sub_003_cr_805_4a_each_active_team_member_gains_speed() {
     assert_eq!(team_speed(&script, 1), 2);
     assert_eq!(team_speed(&script, 2), 2);
 }
+
+// =============================================================================================
+// Damage that causes no life loss
+// =============================================================================================
+
+/// A sorcery with `keyword` that deals 1 damage to each opponent.
+fn hit(keyword: &str) -> CardDefinitionDSL {
+    card(
+        "test.hit",
+        "Sorcery",
+        json!([{"kind":"KEYWORD","abilityId":"k","keyword":keyword},
+            {"kind":"SPELL","abilityId":"s","effect":[{"op":"DEAL_DAMAGE",
+                "source":{"ref":"SELF"},"recipients":{"ref":"EACH_OPPONENT"},
+                "amount":{"LITERAL":1}}]}]),
+    )
+}
+
+/// Gains its controller 1 life whenever a player loses life.
+fn life_loss_watcher() -> CardDefinitionDSL {
+    card(
+        "test.watcher",
+        "Artifact",
+        json!([{"kind":"TRIGGERED","abilityId":"w",
+            "trigger":{"mode":"EVENT","event":{"kind":"LIFE_LOST",
+                "subject":{"players":"ALL_PLAYERS"}}},
+            "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},
+                "amount":{"LITERAL":1}}]}]),
+    )
+}
+
+/// Player 1 casts one of each card in order; both players afterwards.
+fn cast_all(cards: Vec<CardDefinitionDSL>, copies: u32) -> Value {
+    let script: Vec<_> = cards.iter().map(|c| (1, c.card_def_id.clone())).collect();
+    let script: Vec<_> = script.iter().map(|(p, c)| (*p, c.as_str())).collect();
+    let config = table(&cards, copies, false);
+    play(cards, config, &script, 1)
+}
+
+/// REQ-EVENT-002 (CR 120.3a, CR 120.3b): damage by a source with infect gives poison counters
+/// and is no life loss; damage by a source without infect is.
+#[test]
+fn req_event_002_cr_120_3b_infect_damage_is_no_life_loss() {
+    let v = cast_all(vec![life_loss_watcher(), hit("WITHER")], 3);
+    assert_eq!(v["players"][1]["life"], 19);
+    assert_eq!(v["players"][0]["life"], 21, "the life loss triggered");
+
+    let v = cast_all(vec![life_loss_watcher(), hit("INFECT")], 3);
+    assert_eq!(v["players"][1]["life"], 20);
+    assert_eq!(v["players"][1]["counters"]["poison"], 1);
+    assert_eq!(v["players"][0]["life"], 20, "no life loss to trigger on");
+}
+
+/// REQ-SUB-003 (CR 702.179d, CR 120.3b): infect damage to an opponent raises no speed.
+#[test]
+fn req_sub_003_cr_120_3b_infect_damage_raises_no_speed() {
+    let v = cast_all(vec![speed(), hit("INFECT")], 3);
+    assert_eq!(v["players"][0]["designations"]["speed"], 1);
+    let v = cast_all(vec![speed(), hit("WITHER")], 3);
+    assert_eq!(v["players"][0]["designations"]["speed"], 2);
+}
+
+/// REQ-EVENT-002 (CR 101.2, CR 603.2g): damage to a player who can't lose life is no life loss.
+#[test]
+fn req_event_002_cr_603_2g_damage_without_life_loss_does_not_trigger() {
+    let shield = card(
+        "test.shield",
+        "Artifact",
+        json!([{"kind":"STATIC","abilityId":"s",
+            "effects":[{"type":"RULE","kind":"LIFE_RULE","action":"CANT_LOSE_LIFE"}]}]),
+    );
+    let v = cast_all(vec![shield, life_loss_watcher(), hit("WITHER")], 3);
+    assert_eq!(v["players"][1]["life"], 20);
+    assert_eq!(v["players"][0]["life"], 20, "no life loss to trigger on");
+}
