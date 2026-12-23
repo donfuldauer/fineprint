@@ -120,6 +120,9 @@ impl CopyState for World {
             .copy_proposal(id)
             .and_then(|a| a.costs.x)
             .and_then(|x| i64::try_from(x).ok());
+        if let EntryKind::Triggered(t) = &entry.kind {
+            super::triggers::bind_fields(&mut ctx, &t.bindings);
+        }
         let spell = matches!(entry.kind, EntryKind::Spell(_));
         self.copy_slots(id)
             .iter()

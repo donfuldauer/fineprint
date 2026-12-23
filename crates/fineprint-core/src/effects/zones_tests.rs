@@ -1097,8 +1097,21 @@ fn discard_replaced() {
     assert_eq!(out.zone(ZoneId::Exile).len(), 2);
 }
 
-/// REQ-DSL-010, CR 101.4: every player discards; all questions are asked before any card
-/// moves, in APNAP order, and then one batch per player.
+/// The moves of the only submitted batch, as (object, cause).
+fn one_batch(run: &Host) -> Vec<(ObjectId, ZoneChangeCause)> {
+    assert_eq!(run.submitted.len(), 1);
+    run.submitted_events()
+        .iter()
+        .map(|e| match e {
+            GameEvent::ZoneChange { object, cause, .. } => (*object, *cause),
+            other => panic!("unexpected {other:?}"),
+        })
+        .collect()
+}
+
+/// REQ-DSL-010, REQ-EVENT-001, CR 101.4, CR 608.2e: every player discards; all questions are
+/// asked before any card moves, in APNAP order, and then every card is discarded in one batch,
+/// in that order.
 #[test]
 fn discard_each_player_asks_first() {
     let mut h = Host::new();
@@ -1112,9 +1125,60 @@ fn discard_each_player_asks_first() {
     let req = zrun(&h, &ctx1(), &ins, &[select(&[h1[0]])]).pending();
     assert_eq!(req.chooser, p(2));
     let out = zrun(&h, &ctx1(), &ins, &[select(&[h1[0]]), select(&[h2[1]])]).done();
-    assert_eq!(out.submitted.len(), 2);
+    assert_eq!(
+        one_batch(&out),
+        vec![
+            (h1[0], ZoneChangeCause::Discard),
+            (h2[1], ZoneChangeCause::Discard)
+        ]
+    );
     assert_eq!(out.zone(ZoneId::Graveyard(p(1))).len(), 1);
     assert_eq!(out.zone(ZoneId::Graveyard(p(2))).len(), 1);
+}
+
+/// REQ-DSL-010, REQ-EVENT-001, CR 608.2f, CR 701.17b: with player 3 active, "each player mills
+/// two" is one batch in the order 3, 1, 2, each player's top card first; a short library mills
+/// what it has and an empty one nothing.
+#[test]
+fn mill_each_player_is_one_batch() {
+    let mut h = Host::with(4, 3, 7);
+    let l1 = library(&mut h, 1, 1);
+    let l2 = library(&mut h, 2, 3);
+    let l3 = library(&mut h, 3, 3);
+    let ins = Instruction::Mill {
+        player: all_players(),
+        count: lit(2),
+    };
+    let out = ordered_graveyards(&h, &ins, &[3, 2]).done();
+    let milled = [l3[0], l3[1], l1[0], l2[0], l2[1]];
+    assert_eq!(
+        one_batch(&out),
+        milled.map(|id| (id, ZoneChangeCause::Mill)).to_vec()
+    );
+    assert_eq!(out.events.log().batches().len(), 1);
+    assert_eq!(out.zone(ZoneId::Library(p(2))), vec![l2[2]]);
+}
+
+/// REQ-CORE-006, REQ-EVENT-001, CR 101.4, CR 701.9b: random discards of several players use the
+/// PRNG in APNAP order, before anything moves, and make one batch.
+#[test]
+fn discard_each_player_random_draw_order() {
+    let mut h = Host::with(3, 2, 7);
+    hand(&mut h, 1, 3);
+    hand(&mut h, 2, 4);
+    hand(&mut h, 3, 5);
+    let ins = Instruction::Discard {
+        player: all_players(),
+        count: lit(1),
+        choice: Some(random_spec(ChoiceKind::Objects)),
+    };
+    let out = zrun(&h, &ctx1(), &ins, &[]).done();
+    assert_eq!(out.random_calls, vec![4, 5, 3]);
+    let owners: Vec<PlayerId> = one_batch(&out)
+        .into_iter()
+        .map(|(id, _)| h.zones.object(id).unwrap().owner)
+        .collect();
+    assert_eq!(owners, vec![p(2), p(3), p(1)]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1289,6 +1353,42 @@ fn search(selector: ObjectSelectorAST, count: i64, choice: Option<ChoiceSpec>) -
         position: None,
         choice,
     }
+}
+
+/// REQ-DSL-010, REQ-EVENT-001, REQ-ZONE-001, CR 701.23i, CR 101.4, CR 401.4: with player 2
+/// active, every player searches and puts cards on the bottom of their library: the finds are
+/// chosen, moved (in one batch) and arranged in the order 2, 1.
+#[test]
+fn search_each_player_is_one_batch() {
+    let mut h = Host::with(2, 2, 7);
+    let l1 = library(&mut h, 1, 3);
+    let l2 = library(&mut h, 2, 3);
+    let ins = Instruction::SearchLibrary {
+        player: all_players(),
+        selector: filter(&[Zone::Library], None),
+        count: lit(2),
+        to_zone: Zone::Library,
+        position: Some(DslPosition::Bottom),
+        choice: None,
+    };
+    let mut answers = Vec::new();
+    for (chooser, found) in [(2, [l2[0], l2[1]]), (1, [l1[0], l1[1]])] {
+        let req = zrun(&h, &ctx1(), &ins, &answers).pending();
+        assert_eq!(req.chooser, p(chooser));
+        assert_eq!(req.choice_type, ChoiceType::SelectObjectsFromZone);
+        answers.push(select(&found));
+    }
+    for owner in [2, 1] {
+        let req = zrun(&h, &ctx1(), &ins, &answers).pending();
+        assert_eq!(
+            (req.chooser, req.reason.cr.as_str()),
+            (p(owner), "CR 401.4")
+        );
+        answers.push(req.default_on_timeout);
+    }
+    let out = zrun(&h, &ctx1(), &ins, &answers).done();
+    let moved: Vec<ObjectId> = one_batch(&out).into_iter().map(|(id, _)| id).collect();
+    assert_eq!(moved, vec![l2[0], l2[1], l1[0], l1[1]]);
 }
 
 /// REQ-DSL-010, REQ-CORE-004, CR 701.23a, CR 701.23b, CR 701.23e: a search for a creature card
@@ -1703,18 +1803,12 @@ fn zone_runs_are_deterministic() {
     assert_eq!(a.hash(), b.hash());
     let (a, b) = (a.done(), b.done());
     assert_eq!(a.events.log(), b.events.log());
-    // APNAP: player 3 (active) first, then 1, then 2.
-    let owners: Vec<PlayerId> = a
-        .submitted
-        .iter()
-        .map(|batch| {
-            let GameEvent::ZoneChange { object, .. } = batch.events()[0].event() else {
-                panic!()
-            };
-            h.zones.object(*object).unwrap().owner
-        })
+    // APNAP: player 3 (active) first, then 1, then 2, in one batch (CR 608.2f).
+    let owners: Vec<PlayerId> = one_batch(&a)
+        .into_iter()
+        .map(|(id, _)| h.zones.object(id).unwrap().owner)
         .collect();
-    assert_eq!(owners, vec![p(3), p(1), p(2)]);
+    assert_eq!(owners, vec![p(3), p(3), p(1), p(1), p(2), p(2)]);
 }
 
 /// REQ-DSL-011: a malformed spec (upTo with min) is refused by request generation; the run

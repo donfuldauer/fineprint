@@ -959,6 +959,7 @@ fn expand_ward(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         filters: Some(filters),
         bind: Some(bind),
         batch: None,
+        batch_by: None,
     });
     let ward = TriggeredAbilityAST {
         base: a.base(0),

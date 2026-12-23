@@ -201,8 +201,9 @@ fn draw<H: EffectHost>(
     Ok(())
 }
 
-/// MILL (CR 701.17a, CR 701.17b): per player in APNAP order, one batch moving the top
-/// `min(count, library size)` cards to the graveyard, top card first.
+/// MILL (CR 701.17a, CR 701.17b, CR 101.4, CR 608.2f): one batch moving the top
+/// `min(count, library size)` cards of every player's library to the graveyard: the players in
+/// APNAP order, each player's top card first.
 fn mill<H: EffectHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
@@ -211,30 +212,26 @@ fn mill<H: EffectHost>(
     count: &ValueExpressionAST,
 ) -> Result<(), Interrupt> {
     let n = super::count_of(value_of(host, ctx, count)?);
+    let mut events = Vec::new();
     for p in players_of(host, ctx, player)? {
         // CR 701.17b: as many as possible.
-        let events: Vec<GameEvent> = host
-            .zones()
-            .contents(ZoneId::Library(p))
-            .into_iter()
-            .take(n)
-            .map(|id| {
-                zone_change(
-                    id,
-                    MoveRequest::new(ZoneKind::Graveyard),
-                    ZoneChangeCause::Mill,
-                )
-            })
-            .collect();
-        emit_all(host, choices, events)?;
+        let library = host.zones().contents(ZoneId::Library(p));
+        events.extend(library.into_iter().take(n).map(|id| {
+            zone_change(
+                id,
+                MoveRequest::new(ZoneKind::Graveyard),
+                ZoneChangeCause::Mill,
+            )
+        }));
     }
+    emit_all(host, choices, events)?;
     Ok(())
 }
 
-/// DISCARD (CR 701.9a, CR 701.9b, CR 608.2d): each player in APNAP order discards
+/// DISCARD (CR 701.9a, CR 701.9b, CR 608.2d, CR 608.2e): each player in APNAP order discards
 /// `min(count, hand size)` cards chosen by the spec's chooser (default: the discarding player);
 /// the whole hand is discarded without a question when it is not larger; a `random` spec uses
-/// the PRNG. Every choice is made first, then one batch per player.
+/// the PRNG. Every choice is made first, then one batch, the players in APNAP order (CR 101.4).
 fn discard<H: EffectHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
@@ -262,21 +259,23 @@ fn discard<H: EffectHost>(
         )?;
         chosen.push((p, picked));
     }
+    let mut events = Vec::new();
     for (p, cards) in chosen {
         // CR 101.3: a card that left the hand meanwhile is ignored.
-        let events: Vec<GameEvent> = cards
-            .into_iter()
-            .filter(|id| host.zones().object(*id).map(|r| r.zone) == Some(ZoneId::Hand(p)))
-            .map(|id| {
-                zone_change(
-                    id,
-                    MoveRequest::new(ZoneKind::Graveyard),
-                    ZoneChangeCause::Discard,
-                )
-            })
-            .collect();
-        emit_all(host, choices, events)?;
+        events.extend(
+            cards
+                .into_iter()
+                .filter(|id| host.zones().object(*id).map(|r| r.zone) == Some(ZoneId::Hand(p)))
+                .map(|id| {
+                    zone_change(
+                        id,
+                        MoveRequest::new(ZoneKind::Graveyard),
+                        ZoneChangeCause::Discard,
+                    )
+                }),
+        );
     }
+    emit_all(host, choices, events)?;
     Ok(())
 }
 
@@ -450,7 +449,9 @@ struct SearchSpec<'a> {
 /// SEARCH_LIBRARY (CR 701.23a, CR 701.23b, CR 701.23d, CR 701.23e, CR 608.2d): the searcher
 /// looks at their whole library; the chooser finds up to `count` cards matching the selector
 /// (none required for a stated quality, CR 701.23b; exactly as many as possible for a plain
-/// quantity, CR 701.23d); the found cards move without being revealed; no shuffle.
+/// quantity, CR 701.23d); the found cards move without being revealed; no shuffle. Several
+/// players choose in APNAP order (CR 701.23i), then every found card moves in one batch, the
+/// players in that order (CR 101.4, CR 608.2e).
 fn search_library<H: EffectHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
@@ -513,15 +514,14 @@ fn search_library<H: EffectHost>(
         position: position_of(s.position),
         ..MoveRequest::new(to)
     };
-    for (_, _, found) in plans {
-        // CR 701.23e: the found cards are not revealed.
-        let events = found
-            .into_iter()
-            .filter(|id| host.zones().object(*id).is_some())
-            .map(|id| zone_change(id, request, move_cause(to)))
-            .collect();
-        emit_all(host, choices, events)?;
-    }
+    // CR 701.23e: the found cards are not revealed.
+    let events = plans
+        .into_iter()
+        .flat_map(|(_, _, found)| found)
+        .filter(|id| host.zones().object(*id).is_some())
+        .map(|id| zone_change(id, request, move_cause(to)))
+        .collect();
+    emit_all(host, choices, events)?;
     Ok(())
 }
 

@@ -148,8 +148,19 @@ wire_enum! {
     EventBatch {
         /// `EACH`: one trigger per event.
         Each => "EACH",
-        /// `ONE_OR_MORE`: one trigger per batch.
+        /// `ONE_OR_MORE`: one trigger per batch, or per group of [`EventMatcher::batch_by`].
         OneOrMore => "ONE_OR_MORE",
+    }
+}
+
+wire_enum! {
+    /// How a `ONE_OR_MORE` matcher splits a batch into groups that each trigger once
+    /// (REQ-DSL-006, CR 603.2c, CR 700.1): "Whenever a player discards one or more cards".
+    BatchBy {
+        /// `PLAYER`: one trigger per affected player: the player whose card was milled or
+        /// discarded, who sacrificed, or who was dealt the damage. An event that affects no
+        /// player does not trigger the ability.
+        Player => "PLAYER",
     }
 }
 
@@ -370,6 +381,9 @@ pub struct EventMatcher {
     pub bind: Option<BTreeMap<String, String>>,
     /// Per-event or per-batch triggering.
     pub batch: Option<EventBatch>,
+    /// How a batch is split into groups that each trigger once (JSON `batchBy`); valid only
+    /// with `batch` [`EventBatch::OneOrMore`]. Absent: one trigger for the whole batch.
+    pub batch_by: Option<BatchBy>,
 }
 
 impl EventMatcher {
@@ -382,16 +396,20 @@ impl EventMatcher {
             filters: None,
             bind: None,
             batch: None,
+            batch_by: None,
         }
     }
 
-    /// Checks E5 and the `bind` variable shape.
+    /// Checks E5, the `bind` variable shape and that `batchBy` has a `ONE_OR_MORE` batch.
     fn check(&self) -> JResult<()> {
         if let Some(f) = &self.filters {
             check_filters(f, "filters", true)?;
         }
         if let Some(b) = &self.bind {
             check_bind(b)?;
+        }
+        if self.batch_by.is_some() && self.batch != Some(EventBatch::OneOrMore) {
+            return Err("batchBy needs \"batch\": \"ONE_OR_MORE\"".to_owned());
         }
         Ok(())
     }
@@ -416,6 +434,7 @@ impl FromJson for EventMatcher {
             })
             .transpose()?;
         let batch = o.opt("batch")?.map(EventBatch::from_json).transpose()?;
+        let batch_by = o.opt("batchBy")?.map(BatchBy::from_json).transpose()?;
         o.finish()?;
         let out = EventMatcher {
             kind,
@@ -423,6 +442,7 @@ impl FromJson for EventMatcher {
             filters,
             bind,
             batch,
+            batch_by,
         };
         out.check()?;
         Ok(out)
@@ -436,7 +456,8 @@ impl Members for EventMatcher {
         put_opt(m, "subject", self.subject.as_ref())?;
         put_opt(m, "filters", self.filters.as_ref())?;
         put_opt(m, "bind", self.bind.as_ref())?;
-        put_opt(m, "batch", self.batch.as_ref())
+        put_opt(m, "batch", self.batch.as_ref())?;
+        put_opt(m, "batchBy", self.batch_by.as_ref())
     }
 }
 

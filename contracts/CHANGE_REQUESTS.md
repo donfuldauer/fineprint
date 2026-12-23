@@ -1850,3 +1850,27 @@ Consumers affected: older engines refuse saves that carry the member (unknown
 field). Saves without late cards keep identical bytes, and older saves restore
 as before. Forks and restores record and read the member through the same
 envelope.
+
+## CR-087 — EventMatcher batchBy PLAYER (#381)
+Requested by: #381   Kind: additive   Status: open
+
+Change: EventMatcher (SRS §14.4.1, REQ-DSL-006) gains the optional member
+`batchBy?: "PLAYER"`. It is valid only with `batch: "ONE_OR_MORE"`; any other
+combination or value is rejected on decode and on write. The ability then
+triggers once per affected player in the batch: the player whose cards were
+milled or discarded, who sacrificed, or who was dealt the damage. An event that
+affects no player does not trigger it. The fields that `bind` captures come
+from that player's events only, and THAT_PLAYER is that player. In
+fineprint-core, TriggerEvent::affected_player and the reserved binding name
+triggers::BATCH_PLAYER are new. dslVersion stays "2.0": the member is omitted
+when absent, so existing canonical bytes and definition hashes do not change.
+
+Why: REQ-EVENT-002 (CR 603.2c, CR 700.1). An instruction to several players is
+now one batch, so "whenever a player discards one or more cards" needs to tell
+the players of one batch apart, and "whenever one or more cards are put into
+graveyards" must not.
+
+Consumers affected: Rust code that builds an EventMatcher literal adds
+`batch_by: None`. There is no JSON schema, binding or TypeScript/.NET mirror of
+EventMatcher. By the owner's decision this lands with #381, not in a separate
+contract pull request.
