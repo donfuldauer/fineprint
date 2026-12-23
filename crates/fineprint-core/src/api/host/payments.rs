@@ -183,17 +183,41 @@ impl World {
         Ok(())
     }
     fn apply_sacrifice_reduction(stages: &mut CostStages, player: PlayerId, pick: &Sacrifice) {
-        let Some(mana) = pick.reduction.clone() else {
-            return;
-        };
-        let mut modification = RuleModification::new(RuleKind::CostReduction);
+        if let Some(mana) = pick.reduction.clone() {
+            let modification = RuleModification::new(RuleKind::CostReduction);
+            Self::push_reduction(stages, player, pick.object, modification, mana);
+        }
+    }
+    /// CR 702.180a. The power of the creature tapped for harmonize reduces the total cost, so it
+    /// is a reduction like any other, after additional costs and increases (CR 601.2f).
+    pub(super) fn apply_harmonize_reduction(
+        &self,
+        stages: &mut CostStages,
+        player: PlayerId,
+        costs: &CostChoice,
+    ) {
+        if let Some(id) = costs.harmonize
+            && let Some(power) = self.object(id).and_then(|o| o.power).filter(|&n| n > 0)
+            && let Ok(mana) = fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{power}}}"))
+        {
+            let modification = RuleModification::new(RuleKind::CostReduction);
+            Self::push_reduction(stages, player, id, modification, mana);
+        }
+    }
+    fn push_reduction(
+        stages: &mut CostStages,
+        player: PlayerId,
+        source: ObjectId,
+        mut modification: RuleModification,
+        mana: fineprint_dsl::mana::ManaCostDSL,
+    ) {
         modification.cost = Some(vec![CostAST::PayMana { mana }]);
         stages.reductions.push(crate::layers::RuleEntry {
             id: fineprint_base::ids::EffectId::new(u64::MAX - stages.reductions.len() as u64),
             controller: player,
             players: [player].into(),
-            source: Some(pick.object),
-            timestamp: fineprint_base::ids::Timestamp::new(pick.object.get()),
+            source: Some(source),
+            timestamp: fineprint_base::ids::Timestamp::new(source.get()),
             modification,
         });
     }
@@ -777,6 +801,9 @@ impl World {
         stages: &CostStages,
         proposal: &mut Proposal,
     ) -> bool {
+        let mut stages = stages.clone();
+        self.apply_harmonize_reduction(&mut stages, req.caster, &proposal.costs);
+        let stages = &stages;
         let mut slots = self.symbol_slots(req, &proposal.modes, &proposal.costs);
         let n = slots.len();
         slots.extend(super::symbols::reduction_labels(stages));

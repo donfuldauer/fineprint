@@ -6,7 +6,6 @@
 use super::*;
 use crate::casting::*;
 use crate::choice::*;
-use crate::interp::InterpEnv;
 use crate::layers::CostStages;
 use fineprint_dsl::ability::CostAST;
 use fineprint_dsl::mana::{ManaSymbol, Variable};
@@ -319,12 +318,6 @@ impl World {
                 unpayable()
             }
         });
-        if let Some(id) = prop.costs.harmonize
-            && let ManaPart::Payable(mana) = &mut basis.mana
-        {
-            let power = self.object(id).and_then(|o| o.power).unwrap_or(0);
-            mana.generic = mana.generic.saturating_sub(power.max(0) as u64);
-        }
         if matches!(req.kind, CastKind::Spell { .. })
             && let ManaPart::Payable(mana) = &mut basis.mana
         {

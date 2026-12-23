@@ -322,3 +322,38 @@ fn req_dsl_014_undaunted_counts_each_opponent() {
         assert_eq!(g.window().0, locked, "{seats} seats, {cost}");
     }
 }
+
+/// REQ-DSL-014, REQ-CAST-001; CR 702.180a, 601.2f: the tapped creature's power reduces the total
+/// harmonize cost, after cost increases are added.
+#[test]
+fn req_dsl_014_harmonize_reduces_the_total_cost() {
+    for increase in [false, true] {
+        let harmonize = keyword("HARMONIZE", json!({"cost":pay("{5}{G}")}));
+        let mut big = card("test.big", "Creature", "{0}", json!([]));
+        big.faces[0].power = serde_json::from_value(json!({"LITERAL":7})).unwrap();
+        let mut cards = vec![
+            card("test.probe", "Instant", "{0}", json!([harmonize, spell()])),
+            big.seal().unwrap(),
+            def(LAND_GREEN),
+        ];
+        let tax = json!({"type":"RULE","kind":"COST_INCREASE","cost":pay("{1}")});
+        cards.push(card("test.tax", "Enchantment", "{0}", json!([rule(tax)])));
+        let mut g = Game::new(cards);
+        g.play("test.probe", "NORMAL");
+        g.play("test.big", "NORMAL");
+        if increase {
+            g.play("test.tax", "NORMAL");
+        }
+        g.play(ID_LAND_GREEN, "LAND");
+        // The only mana source makes {G}.
+        g.begin("test.probe", "HARMONIZE");
+        g.answer(ChoiceResponse::ConfigureCosts {
+            alternative: Some(0),
+            additional: vec![],
+            x: None,
+            symbol_options: vec![],
+            harmonize: Some(g.object("test.big")),
+        });
+        assert_eq!(g.window().0, "{G}", "increase: {increase}");
+    }
+}
