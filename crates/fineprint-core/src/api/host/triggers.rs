@@ -947,9 +947,7 @@ impl World {
                 self.fire_hooks(crate::effects::TurnEvent::LeftBattlefield(id))?;
             }
         }
-        if !entries.is_empty() {
-            self.execute(entries)?;
-        }
+        self.play.hooks.entry_lore.append(&mut entries);
         Ok(())
     }
 
@@ -1293,6 +1291,7 @@ impl World {
         }
         if self.play.cursor != self.events.log().len() {
             self.observe_batches(&self.clone())?;
+            self.place_entry_lore(choices)?;
         }
         let mut states = std::mem::take(&mut self.play.state_triggers);
         let mut memory = self.memories.clone();

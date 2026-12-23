@@ -372,7 +372,7 @@ impl World {
         }
         let outcome = if let Some((_, card)) = entrant {
             let before = self.clone();
-            self.assemble_entry(&before, |w| {
+            let outcome = self.assemble_entry(&before, |w| {
                 let outcome = crate::resolve::resolve_top(w, choices)?;
                 let plan = std::mem::take(&mut w.play.entry);
                 if let Some(id) = w.zones.object_of_card(card)
@@ -381,7 +381,9 @@ impl World {
                     w.complete_entry(choices, id, plan)?;
                 }
                 Ok(outcome)
-            })?
+            })?;
+            self.place_entry_lore(choices)?;
+            outcome
         } else {
             crate::resolve::resolve_top(self, choices)?
         };
@@ -457,7 +459,10 @@ impl World {
         let batch = EventBatch::from_events(events);
         self.with_context(|ctx| ctx.execute_batch(&batch).map(|_| ()))
             .map_err(|e| failure(format!("event: {e}")))?;
-        self.observe_batches(&before)
+        self.observe_batches(&before)?;
+        // No choices can be asked here, so the entry lore of a Saga is put directly.
+        let lore = std::mem::take(&mut self.play.hooks.entry_lore);
+        self.execute(lore)
     }
 
     /// Executes one event.
@@ -470,7 +475,10 @@ impl World {
         let before = self.clone();
         self.with_context(|ctx| ctx.execute(EventInstance::new(event)).map(|_| ()))
             .map_err(|e| failure(format!("event: {e}")))?;
-        self.observe_batches(&before)
+        self.observe_batches(&before)?;
+        // No choices can be asked here, so the entry lore of a Saga is put directly.
+        let lore = std::mem::take(&mut self.play.hooks.entry_lore);
+        self.execute(lore)
     }
 
     /// Whether `player` has lost the game (the `LOST_THE_GAME` designation).
@@ -1009,7 +1017,9 @@ impl HeartbeatHost for World {
         self.sba_env.illegal_aura_targets = old_aura;
         self.sba_env.illegal_equipment_targets = old_equip;
         if out.is_ok()
-            && let Err(e) = self.observe_batches(&snap)
+            && let Err(e) = self
+                .observe_batches(&snap)
+                .and_then(|()| self.place_entry_lore(choices))
         {
             self.play.error = Some(e);
         }
