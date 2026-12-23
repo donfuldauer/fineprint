@@ -6,7 +6,9 @@
 use super::super::test_support::{P1, P2, defs};
 use super::host_tests::{with_choices, world};
 use super::*;
+use crate::choice::{ChoiceSession, Status};
 use crate::designations::DesignationHost;
+use crate::effects::EffectHost;
 use crate::interp::{InterpEnv, PlayerStat};
 use crate::zones::OutsidePool;
 use fineprint_dsl::card::LayoutBehavior;
@@ -410,4 +412,86 @@ fn req_cast_002_mutate_choice_and_illegal_target() {
             );
         }
     }
+}
+
+/// REQ-NFR-006, REQ-CORE-006, CR 716.3d: a permission to cast an exiled card changes the
+/// legal plays, so it is part of the state hash.
+#[test]
+fn req_nfr_006_exile_cast_permission_changes_the_state_hash() {
+    let (mut w, _) = world(3, 1);
+    let card = w.zones.contents(ZoneId::Hand(P1))[0];
+    let spell = w
+        .move_card(card, ZoneKind::Exile, None, ZoneChangeCause::Exile)
+        .unwrap();
+    // A free spell, so that the cast is offered.
+    let id = w.zones.object(spell).unwrap().card;
+    let face = &mut Arc::make_mut(&mut w.defs).get_mut(&id).unwrap().faces[0];
+    face.card_types = vec!["Creature".into()];
+    face.mana_cost = Some(fineprint_dsl::mana::ManaCostDSL::parse("{0}").unwrap());
+    w.game.set_active_player(Some(P1)).unwrap();
+    w.begin_phase(Phase::PrecombatMain).unwrap();
+    let plain = w.clone();
+    // Exactly what after_spell_move records.
+    w.play.exiled.insert(spell, (P1, 0, "ADVENTURE".into()));
+    let a = w.clone().priority_actions(P1);
+    let p = plain.clone().priority_actions(P1);
+    assert_ne!(
+        a, p,
+        "precondition: the permission changes the legal actions"
+    );
+    assert_ne!(
+        w.state_hash(),
+        plain.state_hash(),
+        "permission missing from the hash"
+    );
+}
+
+/// REQ-NFR-006, REQ-CORE-006, CR 903.9c: while the second component's owner decides, the answer
+/// already given for the first component is part of the live state and of its hash.
+#[test]
+fn req_nfr_006_pending_component_return_changes_the_state_hash() {
+    let run = |first: ChoiceResponse| {
+        let (mut w, id) = world(2, 1);
+        let other = w.zones.contents(ZoneId::Hand(P1))[0];
+        let a = w.zones.object(id).unwrap().card;
+        let b = w.zones.object(other).unwrap().card;
+        w.zones.fold_component(other).unwrap();
+        w.permanents.get_mut(id).unwrap().components = vec![a, b];
+        w.play.command.leaders.insert(a, P1);
+        w.play.command.leaders.insert(b, P1);
+        w.format = Arc::new(crate::format::leader());
+        let tap: Tap = Arc::new(Mutex::new(None));
+        let inner = Arc::clone(&tap);
+        let session = ChoiceSession::replay(
+            w,
+            move |w: &mut World, c: &mut ChoiceContext<'_>| {
+                let r = w.emit(
+                    c,
+                    EventBatch::from_events(vec![GameEvent::ZoneChange {
+                        object: id,
+                        request: MoveRequest::new(ZoneKind::Hand),
+                        cause: ZoneChangeCause::Other,
+                    }]),
+                );
+                // As `procedure` does for the match's live world.
+                if r.is_err() {
+                    write_tap(&inner, Some(w.clone()));
+                }
+                r?;
+                Ok::<_, Interrupt>(())
+            },
+            std::slice::from_ref(&first),
+        )
+        .unwrap();
+        assert!(
+            matches!(session.status(), Status::Pending(_)),
+            "second component"
+        );
+        let live = read_tap(&tap).unwrap();
+        let held = live.permanents.get(id).unwrap().command_returns.len();
+        (held, live.state_hash())
+    };
+    let (yes, no) = (run(ChoiceResponse::Yes), run(ChoiceResponse::No));
+    assert_eq!((yes.0, no.0), (1, 0), "precondition: live states differ");
+    assert_ne!(yes.1, no.1, "first answer missing from the hash");
 }

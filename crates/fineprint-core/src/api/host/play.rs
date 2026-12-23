@@ -288,6 +288,11 @@ impl Play {
                 }
             }
         }
+        // REQ-CORE-005. Permissions to cast exiled cards change the legal plays.
+        if !self.exiled.is_empty() {
+            out.extend_from_slice(b"exile-permissions");
+            self.exiled.encode_canonical(out);
+        }
     }
 }
 

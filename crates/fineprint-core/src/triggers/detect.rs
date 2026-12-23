@@ -281,6 +281,24 @@ pub(super) fn counts(
     )
 }
 
+/// The (this turn, this game) counts of every ability on `source` that triggered under a limit,
+/// in ability id order.
+pub(crate) fn limited_counts(
+    memory: &MemoryTable,
+    source: ObjectId,
+    turn: u64,
+) -> Vec<(String, (i64, i64))> {
+    let turn = i64::try_from(turn).unwrap_or(i64::MAX);
+    let prefix = game_count_key("");
+    memory
+        .get(source)
+        .into_iter()
+        .flat_map(Memory::choices)
+        .filter_map(|(key, _)| key.strip_prefix(&prefix))
+        .map(|id| (id.to_owned(), counts(memory, source, id, turn)))
+        .collect()
+}
+
 /// Whether the counts are below `limit` (SRS 8.2 item 8; CR 603.2h covers the "Do this only
 /// once each turn" form).
 pub(super) fn within(limit: &ActivationLimit, (this_turn, this_game): (i64, i64)) -> bool {

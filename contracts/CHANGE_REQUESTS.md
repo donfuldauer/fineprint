@@ -1585,6 +1585,17 @@ also_as, source, granted_by and expiry. Expiry uses u8 tags 0 cleanup,
 of next turn (player, after_turn), 4 predicate (canonical DSL JSON bytes
 as a byte vector), 5 source leaves (object), 6 control ends (player,
 object), 7 never. Inside combat records immediately after defender, encode single_defender only when present as literal bytes `SINGLE-DEFENDER` and canonical PlayerId. Grant-free transactional bytes without single_defender remain unchanged.
+After the grants, only for nonempty permissions to cast exiled cards,
+append literal bytes `exile-permissions` and the canonical map from
+object to player, turn (u64) and kind (string).
+In a permanent record, only while a component departure has cards bound
+for the command zone, write after `melded` the escaped length u32::MAX,
+u64::MAX - 1 (never emitted for a real length) and the canonical set of
+those card ids; the component block is then present. When a permanent
+entered on another turn than its controlled-since turn, write u8 255 and
+the entry turn (u64) immediately after the controlled-since turn, before
+the attachment's Option tag. Other records and
+transactional bytes remain unchanged.
 
 Why: REQ-NFR-006, REQ-CORE-006 and REQ-API-005 require deterministic
 playback to detect divergences outside GameState, including a changed

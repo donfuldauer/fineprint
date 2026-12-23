@@ -269,7 +269,10 @@ impl Permanent {
 
 impl CanonicalEncode for Permanent {
     /// The id, controller, status, designations, controlled-since turn (8 bytes little-endian),
-    /// the entry turn if different, attachment (`Option`) and combat state, in that order.
+    /// the entry turn if different, attachment (`Option`) and combat state, in that order. A
+    /// pending component departure is marked by an escaped length that
+    /// [`put_len`](fineprint_base::encode::put_len) never writes, so records without one keep
+    /// their bytes.
     fn encode_canonical(&self, out: &mut Vec<u8>) {
         self.id.encode_canonical(out);
         self.controller.encode_canonical(out);
@@ -280,9 +283,14 @@ impl CanonicalEncode for Permanent {
         self.encode_entered(out);
         self.attached_to.encode_canonical(out);
         self.combat.encode_canonical(out);
-        if self.transformed || !self.components.is_empty() {
+        if self.transformed || !self.components.is_empty() || !self.command_returns.is_empty() {
             self.transformed.encode_canonical(out);
             self.melded.encode_canonical(out);
+            if !self.command_returns.is_empty() {
+                out.extend_from_slice(&u32::MAX.to_le_bytes());
+                out.extend_from_slice(&(u64::MAX - 1).to_le_bytes());
+                self.command_returns.encode_canonical(out);
+            }
             if !self.hidden_parts.is_empty() {
                 out.extend_from_slice(&u32::MAX.to_le_bytes());
                 out.extend_from_slice(&u64::MAX.to_le_bytes());
