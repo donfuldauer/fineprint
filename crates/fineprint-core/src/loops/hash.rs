@@ -16,7 +16,8 @@
 //! - `/game/timestamp_order`: the timestamp ledger with every timestamp replaced by its dense
 //!   rank (see below): `put_len` of the entry count, then the object entries (tag `0`, object
 //!   id, rank), the counter entries (tag `1`, holder, kind, rank) and the sticker entries
-//!   (tag `2`, host, sticker number, rank), each group in ascending key order;
+//!   (tag `2`, host, sticker number, rank), each group in ascending key order. Entries of
+//!   objects that no longer exist are omitted when the host lists its objects;
 //! - `/game/effects`: `put_len` of the effect count, then per effect in ascending `EffectId`
 //!   order: the dense rank of its id, its source, controller, the rank of its timestamp, the
 //!   layer tag, `is_cda`, its origin (`Static` `0` + `Option` of the rank of `granted_at`;
@@ -97,14 +98,41 @@ pub(super) fn check_name(name: &str) -> Result<(), LoopError> {
     }
 }
 
-/// The timestamp ranks of `game`: the ledger's timestamps and every effect's timestamp and
-/// granting timestamp (module documentation; relative timestamp order, SRS 12.1 item 1).
-fn timestamp_ranks(game: &GameState) -> BTreeMap<Timestamp, u64> {
+/// Whether the ledger entry of object `id` counts. The ledger keeps the entries of objects that
+/// no longer exist, and with them a loop that replaces an object each time would never repeat
+/// (CR 104.4b, 400.7). `ranks` holds every existing object; empty means they are unknown.
+fn exists(ranks: &ObjectRanks, id: ObjectId) -> bool {
+    ranks.is_empty() || ranks.contains_key(&id)
+}
+
+/// [`exists`] for the holder of a counter.
+fn holder_exists(ranks: &ObjectRanks, holder: CounterHolder) -> bool {
+    match holder {
+        CounterHolder::Object(id) => exists(ranks, id),
+        CounterHolder::Player(_) => true,
+    }
+}
+
+/// The timestamp ranks of `game`: the ledger's timestamps (of existing objects) and every
+/// effect's timestamp and granting timestamp (module documentation; relative timestamp order,
+/// SRS 12.1 item 1).
+fn timestamp_ranks(game: &GameState, ranks: &ObjectRanks) -> BTreeMap<Timestamp, u64> {
     let mut universe: BTreeSet<Timestamp> = BTreeSet::new();
     let entries = game.timestamps().entries();
-    universe.extend(entries.objects.values().copied());
-    universe.extend(entries.counters.values().copied());
-    universe.extend(entries.stickers.values().copied());
+    let objects = entries.objects.iter();
+    universe.extend(objects.filter(|(id, _)| exists(ranks, **id)).map(|e| *e.1));
+    let counters = entries.counters.iter();
+    universe.extend(
+        counters
+            .filter(|((holder, _), _)| holder_exists(ranks, *holder))
+            .map(|e| *e.1),
+    );
+    let stickers = entries.stickers.iter();
+    universe.extend(
+        stickers
+            .filter(|((id, _), _)| exists(ranks, *id))
+            .map(|e| *e.1),
+    );
     for (_, effect) in game.effects().iter() {
         universe.insert(effect.timestamp);
         if let EffectOrigin::Static {
@@ -134,23 +162,16 @@ fn timestamp_order_payload(
     let rank = |id: ObjectId| ranks.get(&id).copied().unwrap_or(id);
     let entries = game.timestamps().entries();
     let mut out = Vec::new();
-    put_len(
-        &mut out,
-        entries.objects.len() + entries.counters.len() + entries.stickers.len(),
-    );
     let objects: BTreeMap<_, _> = entries
         .objects
         .iter()
+        .filter(|(id, _)| exists(ranks, **id))
         .map(|(&id, t)| (rank(id), t))
         .collect();
-    for (id, t) in objects {
-        put_variant(&mut out, 0);
-        id.encode_canonical(&mut out);
-        rank_of(ts, t).encode_canonical(&mut out);
-    }
     let counters: BTreeMap<_, _> = entries
         .counters
         .iter()
+        .filter(|((holder, _), _)| holder_exists(ranks, *holder))
         .map(|((holder, kind), t)| {
             let h = match *holder {
                 CounterHolder::Object(id) => CounterHolder::Object(rank(id)),
@@ -159,17 +180,24 @@ fn timestamp_order_payload(
             ((h, kind), t)
         })
         .collect();
+    let stickers: BTreeMap<_, _> = entries
+        .stickers
+        .iter()
+        .filter(|((id, _), _)| exists(ranks, *id))
+        .map(|(&(id, n), t)| ((rank(id), n), t))
+        .collect();
+    put_len(&mut out, objects.len() + counters.len() + stickers.len());
+    for (id, t) in objects {
+        put_variant(&mut out, 0);
+        id.encode_canonical(&mut out);
+        rank_of(ts, t).encode_canonical(&mut out);
+    }
     for ((holder, kind), t) in counters {
         put_variant(&mut out, 1);
         holder.encode_canonical(&mut out);
         kind.encode_canonical(&mut out);
         rank_of(ts, t).encode_canonical(&mut out);
     }
-    let stickers: BTreeMap<_, _> = entries
-        .stickers
-        .iter()
-        .map(|(&(id, n), t)| ((rank(id), n), t))
-        .collect();
     for ((host, sticker), t) in stickers {
         put_variant(&mut out, 2);
         host.encode_canonical(&mut out);
@@ -291,7 +319,7 @@ pub(super) fn ranked_leaves(
             encode_to_vec(player.designations()),
         );
     }
-    let ts = timestamp_ranks(game);
+    let ts = timestamp_ranks(game, ranks);
     let ids = effect_ranks(game);
     out.insert(
         named(&["game", "timestamp_order"]),

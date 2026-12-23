@@ -290,6 +290,11 @@ fn req_loop_001_chain_with_a_scheduled_return_ends() {
     let r = blink("WHILE_SOURCE_ON_BATTLEFIELD", false);
     assert_eq!(r.0, None, "{r:?}");
 }
+#[test]
+fn req_loop_001_endless_blink_chain_is_a_draw() {
+    let r = blink("PERMANENT", true);
+    assert_eq!(r.0.as_deref(), Some("Draw"), "{r:?}");
+}
 /// The creature has `shields` regeneration shields. "Life gained: destroy this, lose 1" and
 /// "life lost: gain 1" use one shield per round, so the chain ends when it dies (CR 701.19a).
 fn regenerate(shields: usize) -> (Option<String>, bool) {
