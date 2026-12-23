@@ -888,6 +888,20 @@ impl EffectHost for World {
         registry.declined_returns = refused;
         let cost_effects = self.cost_replacements(&mut registry, &batch)?;
         let protection = self.protection_effects(&batch, &mut registry)?;
+        let destroys = batch.events().iter().any(|e| {
+            matches!(
+                e.event(),
+                GameEvent::ZoneChange {
+                    cause: ZoneChangeCause::Destroy,
+                    ..
+                }
+            )
+        });
+        let destruction = if destroys {
+            self.destruction_effects(&mut registry)?
+        } else {
+            vec![]
+        };
         let report = self
             .with_context(|ctx| process_batch(ctx, &mut registry, &batch, false, choices))
             .map_err(|e| match e {
@@ -936,6 +950,14 @@ impl EffectHost for World {
         }
         for id in protection {
             registry.remove(id);
+        }
+        for (id, healed) in destruction {
+            registry.remove(id);
+            if report.applications.contains(&id) {
+                for object in healed {
+                    self.events.markers_mut().heal(object);
+                }
+            }
         }
         self.replacements = registry;
         self.reveal_first_draws(choices, &report)?;

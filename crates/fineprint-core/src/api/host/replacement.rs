@@ -241,11 +241,12 @@ impl World {
         self.rules_for_entrant(event, None)
     }
     /// The keyword abilities that replace `event` from the one zone they function in, read from
-    /// the live characteristics of the objects there (CR 113.6b, 702.52a, 702.88a).
+    /// the live characteristics of the objects there (CR 113.6b, 702.52a, 702.88a, 702.89a).
     fn keyword_rules(&self, event: EventKind) -> Vec<Rule> {
         let (keyword, kind) = match event {
             EventKind::Drawn => ("DREDGE", ZoneKind::Graveyard),
             EventKind::ZoneChange => ("REBOUND", ZoneKind::Stack),
+            EventKind::Destroyed => ("UMBRA_ARMOR", ZoneKind::Battlefield),
             _ => return vec![],
         };
         let ids: Vec<_> = match kind {
@@ -372,6 +373,118 @@ impl World {
                     })
                     == Some(zone)
         })
+    }
+
+    /// CR 614.8, 701.8b. Registers, for one proposed batch or one state-based-action pass, the
+    /// live abilities that replace a destruction. Returns each effect with the permanents that
+    /// lose their marked damage when it is applied; the caller removes the effects again.
+    pub(super) fn destruction_effects(
+        &self,
+        registry: &mut crate::replacement::ReplacementRegistry,
+    ) -> Result<Vec<(fineprint_base::ids::EffectId, Vec<ObjectId>)>, Interrupt> {
+        use crate::replacement::{Action, BusEventKind, EventMatcher, ReplacementEffect, Shield};
+        use fineprint_base::ids::EffectId;
+        use fineprint_dsl::effect::Instruction;
+        let select = |ctx: &crate::interp::EvalContext, sel: &ObjectSelectorAST| {
+            crate::interp::select_objects(self, ctx, sel).map(|set| {
+                set.items
+                    .into_iter()
+                    .filter(|&id| {
+                        self.permanents
+                            .get(id)
+                            .is_some_and(|p| !p.status().phased_out)
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        let mut added = vec![];
+        let mut next = u64::MAX;
+        for rule in self.rules_for(EventKind::Destroyed) {
+            let [ReplacementOp::Instead { instructions }] = rule.ability.replace_with.as_slice()
+            else {
+                continue;
+            };
+            let EventSubject::Object(affected) = &rule.ability.matcher.affected else {
+                continue;
+            };
+            if rule.ability.optional == Some(true)
+                || rule
+                    .ability
+                    .matcher
+                    .filters
+                    .as_ref()
+                    .is_some_and(|f| !f.is_empty())
+                || !self.rule_condition_holds(&rule)
+            {
+                continue;
+            }
+            let ctx = environment::context(rule.controller, rule.source);
+            let mut healed = vec![];
+            let mut events = vec![];
+            let mut known = true;
+            for i in instructions {
+                match i {
+                    // CR 101.2, 614.6. A part of the new event that can't happen is ignored.
+                    Instruction::Destroy {
+                        objects,
+                        no_regeneration: None | Some(false),
+                    } => events.extend(
+                        select(&ctx, objects)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(|&id| {
+                                !self.prohibited(&crate::effects::Prohibited::Destroy(id))
+                            })
+                            .map(|object| GameEvent::ZoneChange {
+                                object,
+                                request: MoveRequest::new(ZoneKind::Graveyard),
+                                cause: ZoneChangeCause::Destroy,
+                            }),
+                    ),
+                    Instruction::NativeEffect(n) if n.id == "native.damage.remove_all" => {
+                        let objects = n
+                            .params
+                            .get("objects")
+                            .and_then(|v| serde_json::from_value(v.clone()).ok());
+                        match objects {
+                            Some(sel) => healed.extend(select(&ctx, &sel).unwrap_or_default()),
+                            None => known = false,
+                        }
+                    }
+                    _ => known = false,
+                }
+            }
+            if !known {
+                continue;
+            }
+            for object in select(&ctx, affected).unwrap_or_default() {
+                if !rule.matches(self, object) {
+                    continue;
+                }
+                // CR 701.8b. Both an effect and lethal damage or deathtouch destroy.
+                for cause in [ZoneChangeCause::Destroy, ZoneChangeCause::StateBasedDestroy] {
+                    while registry.get(EffectId::new(next)).is_some() {
+                        next = next.saturating_sub(1);
+                    }
+                    let key = EffectId::new(next);
+                    let matcher = EventMatcher {
+                        affected_object: Some(object),
+                        from: Some(ZoneKind::Battlefield),
+                        cause: Some(cause),
+                        ..EventMatcher::new(BusEventKind::ZoneChange)
+                    };
+                    let effect =
+                        ReplacementEffect::new(key, matcher, Action::Instead(events.clone()))
+                            .with_source(rule.source)
+                            .with_tier(rule.tier())
+                            .with_description(rule.ability.base.ability_id.clone())
+                            .with_shield(Shield::Uses(1));
+                    registry.add(effect).map_err(|e| failure(e.to_string()))?;
+                    added.push((key, healed.clone()));
+                }
+            }
+        }
+        Ok(added)
     }
 
     fn rules_for_entrant(&self, event: EventKind, entrant: Option<ObjectId>) -> Vec<Rule> {

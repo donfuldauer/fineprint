@@ -170,6 +170,116 @@ fn req_dsl_014_dredge_needs_enough_library_cards() {
     assert_eq!(t.count("hands", "test.k"), 0);
 }
 
+fn aura(id: &str) -> CardDefinitionDSL {
+    card(
+        id,
+        "Enchantment",
+        &["Aura"],
+        "{0}",
+        json!([
+            {"kind": "KEYWORD", "abilityId": "enchant", "keyword": "ENCHANT",
+                "params": {"what": "CREATURE"}},
+            kw("UMBRA_ARMOR", Value::Null)
+        ]),
+    )
+}
+
+/// A 2/2 that `umbras` Auras with umbra armor enchant, then each effect of `effects`.
+fn umbra(umbras: u32, effects: &[Value]) -> Table {
+    let mut cards = vec![
+        (creature("test.bear", json!([])), 1),
+        (aura("test.umbra"), umbras),
+    ];
+    for (i, effect) in effects.iter().enumerate() {
+        cards.push((
+            sorcery(&format!("test.run{i}"), Value::Null, effect.clone(), &[]),
+            1,
+        ));
+    }
+    let mut t = Table::new(&cards, 2, 0);
+    t.act("test.bear", None);
+    for _ in 0..umbras {
+        t.act("test.umbra", None);
+    }
+    for i in 0..effects.len() {
+        t.act(&format!("test.run{i}"), None);
+    }
+    t
+}
+
+// REQ-DSL-014, REQ-EVENT-001, REQ-SBA-001. CR 702.89a, 614.8, 704.5g.
+#[test]
+fn req_dsl_014_umbra_armor_replaces_every_destruction() {
+    let destroy = json!([{"op": "DESTROY", "objects": creatures()}]);
+    let unregenerated = json!([{"op": "DESTROY", "objects": creatures(), "noRegeneration": true}]);
+    // An effect, lethal damage, and an effect that stops only regeneration.
+    for effect in [destroy.clone(), json!([hit(5)]), unregenerated] {
+        let t = umbra(1, std::slice::from_ref(&effect));
+        assert_eq!(t.count("battlefield", "test.bear"), 1, "{effect}");
+        assert_eq!(t.count("graveyards", "test.umbra"), 1, "{effect}");
+    }
+    // CR 614.6. The Aura is destroyed at the same time as the creature would be.
+    let all = json!([{"op": "DESTROY", "objects": {"zones": ["BATTLEFIELD"]}}]);
+    let t = umbra(1, std::slice::from_ref(&all));
+    assert_eq!(t.count("battlefield", "test.bear"), 1);
+    assert_eq!(t.count("graveyards", "test.umbra"), 1);
+    // It is spent: the second destruction is not replaced.
+    let t = umbra(1, &[destroy.clone(), destroy.clone()]);
+    assert_eq!(t.count("graveyards", "test.bear"), 1);
+    // CR 616.1. Each destruction uses one of two.
+    let t = umbra(2, std::slice::from_ref(&destroy));
+    assert_eq!(t.count("battlefield", "test.bear"), 1);
+    assert_eq!(t.count("battlefield", "test.umbra"), 1);
+    // CR 701.21a. Sacrificing is not destroying.
+    let t = umbra(
+        1,
+        &[
+            json!([{"op": "SACRIFICE", "player": {"ref": "CONTROLLER"}, "selector": creatures(),
+            "count": {"LITERAL": 1}}]),
+        ],
+    );
+    assert_eq!(t.count("battlefield", "test.bear"), 0);
+}
+
+// REQ-DSL-014, REQ-SBA-001. CR 702.89a, 704.5h.
+#[test]
+fn req_dsl_014_umbra_armor_replaces_deathtouch_destruction() {
+    let hit = sorcery(
+        "test.hit",
+        Value::Null,
+        json!([hit(1)]),
+        &[kw("DEATHTOUCH", Value::Null)],
+    );
+    for umbras in [0, 1] {
+        let mut t = Table::new(
+            &[
+                (creature("test.bear", json!([])), 1),
+                (aura("test.umbra"), 1),
+                (hit.clone(), 1),
+            ],
+            2,
+            0,
+        );
+        t.act("test.bear", None);
+        if umbras == 1 {
+            t.act("test.umbra", None);
+        }
+        t.act("test.hit", None);
+        assert_eq!(t.count("battlefield", "test.bear"), umbras);
+        assert_eq!(t.count("graveyards", "test.umbra"), umbras);
+    }
+}
+
+// REQ-DSL-014, REQ-EVENT-001. CR 702.89a: the damage already marked is removed.
+#[test]
+fn req_dsl_014_umbra_armor_removes_marked_damage() {
+    let destroy = json!([{"op": "DESTROY", "objects": creatures()}]);
+    let t = umbra(1, &[json!([hit(1)]), destroy, json!([hit(1)])]);
+    assert_eq!(t.count("battlefield", "test.bear"), 1);
+    let t = umbra(1, &[json!([hit(2)]), json!([hit(1)])]);
+    assert_eq!(t.count("battlefield", "test.bear"), 1);
+}
+
 fn rebound() -> CardDefinitionDSL {
     gain("test.k", &[kw("REBOUND", Value::Null)])
 }

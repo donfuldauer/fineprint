@@ -974,6 +974,20 @@ impl HeartbeatHost for World {
             view(ctx.game.effects(), &env, &view_env);
         };
         self.replacements.command_choices = self.command_choices();
+        // CR 704.5g, 704.5h. Only marked damage makes a state-based action destroy.
+        let destruction = if self
+            .permanents
+            .ids()
+            .into_iter()
+            .any(|id| self.events.markers().damage(id) > 0)
+        {
+            let mut registry = std::mem::take(&mut self.replacements);
+            let added = self.destruction_effects(&mut registry);
+            self.replacements = registry;
+            added?
+        } else {
+            vec![]
+        };
         let out = {
             let mut ctx = EventContext {
                 game: &mut self.game,
@@ -999,6 +1013,14 @@ impl HeartbeatHost for World {
             )
         };
         self.replacements.command_choices.clear();
+        // An applied effect used itself up; the others last for this pass only.
+        for (id, healed) in destruction {
+            if self.replacements.remove(id).is_none() && out.is_ok() {
+                for object in healed {
+                    self.events.markers_mut().heal(object);
+                }
+            }
+        }
         let mut out = out;
         if let Ok(result) = &mut out {
             result.performed |= returned;
