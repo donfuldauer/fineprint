@@ -384,6 +384,9 @@ impl World {
                         &Board::of(self).static_inputs(),
                         &ctx,
                         &Default::default(),
+                        Some(&crate::layers::statics::count_values(
+                            &Board::of(self).static_inputs(),
+                        )),
                         &c,
                     )
                     .map_err(reject)?;

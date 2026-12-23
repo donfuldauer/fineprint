@@ -9,15 +9,18 @@ use super::*;
 use crate::actions::ActionHost;
 use crate::casting::*;
 use crate::events::CounterTarget;
-use crate::interp::{InterpEnv, eval_predicate_object, eval_value, select_objects};
+use crate::interp::{
+    EvalContext, InterpEnv, ObjectView, Referent, eval_predicate_object, eval_value,
+    resolve_reference, select_objects,
+};
 use crate::keywords::{self, MethodUse, PaymentMethod as Method, Pays};
-use crate::layers::CostStages;
+use crate::layers::{CostStages, RuleEntry};
 use crate::mana::{ManaOutput, ManaPool, ManaSource, ManaUnit, SpendPurpose};
 use crate::memory::SpellHistory;
 use crate::triggers::TriggerEvent;
 use fineprint_dsl::ability::{AbilityAST, RuleKind, RuleModification, StaticEffect};
 use fineprint_dsl::ability::{ActivatedAbilityAST, ActivationLimit, CostAST, EventKind};
-use fineprint_dsl::expr::{ValueExpressionAST, Zone};
+use fineprint_dsl::expr::{ObjectSelectorAST, ValueExpressionAST, Zone};
 use fineprint_dsl::mana::Color;
 
 // CR 702.56a-b. The request uses distinct indices. Every repeatable
@@ -545,11 +548,133 @@ impl World {
         }
         false
     }
+    /// The `{n}` of a cost change stated as `genericAmount`, if positive (CR 601.2f).
+    fn generic_cost(&self, ctx: &EvalContext, rule: &RuleModification) -> Option<Vec<CostAST>> {
+        let value = serde_json::from_value(rule.params.get("genericAmount")?.clone()).ok()?;
+        let n = eval_value(self, ctx, &value).ok().filter(|&n| n > 0)?;
+        let mana = fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{n}}}")).ok()?;
+        Some(vec![CostAST::PayMana { mana }])
+    }
+
+    /// `object` as the spell `player` would cast from it with this face and mode: the live
+    /// object once it is on the stack, otherwise what it will become there (CR 601.3b, 708.2a).
+    pub(super) fn proposed_view(
+        &self,
+        player: PlayerId,
+        object: ObjectId,
+        face_index: u32,
+        mode: &str,
+    ) -> Option<ObjectView> {
+        let id = match self.zones.object(object) {
+            Some(_) => object,
+            None => self
+                .zones
+                .object_of_card(self.lki.get(object).map(|r| r.card())?)?,
+        };
+        if self.zones.object(id)?.zone == ZoneId::Stack {
+            return self.object(id);
+        }
+        let mut view = self.interp_env().object_with(id, |board| {
+            let mut value = board.live_value(id)?;
+            let c = &mut value.characteristics;
+            if matches!(mode, "MORPH" | "DISGUISE") {
+                *c = crate::layouts::FaceDownProfile::default_2_2()
+                    .characteristics()
+                    .clone();
+            } else if face_index != 0 {
+                let face = self.face_at(id, face_index)?;
+                *c = crate::objects::Characteristics::from_face(face, self.vocabulary).ok()?;
+            }
+            // The same changes as `cost_layer` makes to the spell.
+            if matches!(mode, "BESTOW" | "IMPENDING") {
+                c.card_types.remove("Creature");
+            }
+            if mode == "BESTOW" {
+                c.card_types.insert("Enchantment".into());
+                c.subtypes = ["Aura".into()].into();
+            }
+            Some(value)
+        })?;
+        view.zone = Zone::Stack;
+        view.controller = Some(player);
+        Some(view)
+    }
+
+    /// Whether the entry's optional `"objects"` selector admits `subject` as it is described
+    /// (R12: a malformed selector admits nothing).
+    pub(super) fn covers(&self, entry: &RuleEntry, subject: &ObjectView) -> bool {
+        let Some(raw) = entry.modification.params.get("objects") else {
+            return true;
+        };
+        let mut ctx = EvalContext::new(entry.controller);
+        ctx.source = entry.source;
+        match serde_json::from_value(raw.clone()) {
+            Ok(ObjectSelectorAST::Ref(r)) => resolve_reference(self, &ctx, &r)
+                .is_ok_and(|found| found.items.contains(&Referent::Object(subject.id))),
+            Ok(ObjectSelectorAST::Filter(f)) => {
+                f.count.is_none()
+                    && f.zones
+                        .as_deref()
+                        .unwrap_or(&[Zone::Battlefield])
+                        .contains(&subject.zone)
+                    && f.predicate.as_deref().is_none_or(|p| {
+                        eval_predicate_object(self, &ctx, p, subject).unwrap_or(false)
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    /// CR 601.2f, 602.2b. The cost effects in force that apply to this spell or ability, with
+    /// every `genericAmount` turned into the mana it stands for.
+    fn applicable_stages(&self, req: &CastRequest, source: ObjectId) -> CostStages {
+        let mut stages = self.play.rules.cost_stages(req.caster);
+        let CostStages {
+            grants,
+            increases,
+            reductions,
+            total_effects,
+        } = &mut stages;
+        let mut lists = [grants, increases, reductions, total_effects];
+        let mut subject = None;
+        if lists.iter().any(|l| {
+            l.iter()
+                .any(|e| e.modification.params.contains_key("objects"))
+        }) {
+            subject = match &req.kind {
+                CastKind::Spell {
+                    face_index,
+                    cast_mode,
+                } => self.proposed_view(req.caster, source, *face_index, cast_mode),
+                CastKind::Ability { .. } => self.object(source).or_else(|| self.lki(source)),
+            };
+        }
+        for list in &mut lists {
+            list.retain_mut(|entry| {
+                if entry.modification.params.contains_key("objects")
+                    && !subject.as_ref().is_some_and(|s| self.covers(entry, s))
+                {
+                    return false;
+                }
+                if entry.modification.cost.is_none()
+                    && entry.modification.params.contains_key("genericAmount")
+                {
+                    let mut ctx = EvalContext::new(entry.controller);
+                    ctx.source = entry.source;
+                    entry.modification.cost = self.generic_cost(&ctx, &entry.modification);
+                    return entry.modification.cost.is_some();
+                }
+                true
+            });
+        }
+        stages
+    }
+
     // CR 702.41a-b, 601.2f. Compute after placement for the locked cost and
     // separately for the menu preview. Each instance is a distinct reduction.
     pub(super) fn spell_stages(&self, req: &CastRequest, source: ObjectId) -> CostStages {
         use fineprint_base::ids::{EffectId, Timestamp};
-        let mut stages = self.play.rules.cost_stages(req.caster);
+        let mut stages = self.applicable_stages(req, source);
         if super::resolve::face_down_cast(req).is_some() {
             return stages;
         }
@@ -557,28 +682,26 @@ impl World {
             return stages;
         };
         for mut modification in self.cost_rules(req.object, face_index) {
-            if modification.kind != RuleKind::CostReduction || modification.cost.is_some() {
-                continue;
-            }
-            let Some(value) = modification
+            let list = match modification.kind {
+                RuleKind::CostReduction => &mut stages.reductions,
+                RuleKind::CostIncrease => &mut stages.increases,
+                _ => continue,
+            };
+            // CR 113.6b: a selector other than the spell itself describes what the ability does
+            // once its source is on the battlefield, not a change to the source's own cost.
+            let own = modification
                 .params
-                .get("genericAmount")
-                .and_then(|n| serde_json::from_value(n.clone()).ok())
-            else {
-                continue;
-            };
-            let Ok(n) = eval_value(self, &context(req.caster, source), &value) else {
-                continue;
-            };
-            if n <= 0 {
+                .get("objects")
+                .is_none_or(|v| *v == serde_json::json!({"ref":"SELF"}));
+            if modification.cost.is_some() || !own {
                 continue;
             }
-            let Ok(mana) = fineprint_dsl::mana::ManaCostDSL::parse(&format!("{{{n}}}")) else {
+            let Some(cost) = self.generic_cost(&context(req.caster, source), &modification) else {
                 continue;
             };
-            modification.cost = Some(vec![CostAST::PayMana { mana }]);
-            stages.reductions.push(crate::layers::RuleEntry {
-                id: EffectId::new(u64::MAX - stages.reductions.len() as u64),
+            modification.cost = Some(cost);
+            list.push(RuleEntry {
+                id: EffectId::new(u64::MAX - list.len() as u64),
                 controller: req.caster,
                 players: [req.caster].into(),
                 source: Some(source),

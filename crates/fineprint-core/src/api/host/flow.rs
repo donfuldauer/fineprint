@@ -510,6 +510,7 @@ impl ContinuousHost for World {
             &Board::of(self).static_inputs(),
             ctx,
             &Default::default(),
+            None,
             &frozen,
         )
         .map_err(ChoiceError::Procedure)
