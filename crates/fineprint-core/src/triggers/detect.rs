@@ -387,13 +387,47 @@ pub fn detect_with_pre_event_memory(
     turn: u64,
     events: &[TriggerEvent],
 ) -> Vec<WaitingTrigger> {
-    detect_in_scope(env, pre_memory, memory, turn, events, |_, _, _| true)
+    let mut counted = pre_memory.clone();
+    detect_in_scope(env, &mut counted, memory, turn, events, |_, _, _| true)
 }
 
-/// CR 801.7. Filter before grouping occurrences and consuming limits.
+/// Copies to `counted` the trigger-limit counts that `current` holds and `counted` does not yet
+/// include. The per-game count never decreases, so the higher one is the later one.
+pub(crate) fn carry_limits(counted: &mut MemoryTable, current: &MemoryTable) {
+    let prefix = game_count_key("");
+    for id in current.ids() {
+        let Some(memory) = current.get(id) else {
+            continue;
+        };
+        for (key, _) in memory.choices() {
+            let Some(ability_id) = key.strip_prefix(&prefix) else {
+                continue;
+            };
+            if number(Some(memory), key) <= number(counted.get(id), key) {
+                continue;
+            }
+            for key in [
+                turn_key(ability_id),
+                turn_count_key(ability_id),
+                game_count_key(ability_id),
+            ] {
+                if let Some(value) = memory.choice(&key) {
+                    counted
+                        .get_mut_or_default(id)
+                        .set_choice(&key, value.clone());
+                }
+            }
+        }
+    }
+}
+
+/// CR 801.7. Filter before grouping occurrences and consuming limits. `counted` is the
+/// `pre_memory` of [`detect_with_pre_event_memory`]; every accepted triggering is recorded in
+/// it, also for a departed source, so that a caller can pass it on to the next batch observed
+/// against the same pre-event state.
 pub(crate) fn detect_in_scope(
     env: &dyn TriggerEnv,
-    pre_memory: &MemoryTable,
+    counted: &mut MemoryTable,
     memory: &mut MemoryTable,
     turn: u64,
     events: &[TriggerEvent],
@@ -468,8 +502,6 @@ pub(crate) fn detect_in_scope(
     // Sources that still exist after the batch, even if inactive (CR 702.26d), keep their
     // counters; a source retired by a zone change does not (CR 400.7). Asked once per source.
     let mut survives: BTreeMap<ObjectId, bool> = BTreeMap::new();
-    // Triggerings accepted in this call, per ability instance.
-    let mut tally: BTreeMap<(ObjectId, &str), i64> = BTreeMap::new();
 
     let turn = i64::try_from(turn).unwrap_or(i64::MAX);
     let mut out = Vec::new();
@@ -507,17 +539,11 @@ pub(crate) fn detect_in_scope(
         }
         // SRS 8.2 item 8: limits per ability instance, tracked in Memory (CR 603.2h).
         if let Some(limit) = &ability.limit {
-            let key = (reg.source, ability_id.as_str());
-            let earlier = tally.get(&key).copied().unwrap_or(0);
-            let (this_turn, this_game) = counts(pre_memory, reg.source, ability_id, turn);
-            let c = (
-                this_turn.saturating_add(earlier),
-                this_game.saturating_add(earlier),
-            );
+            let c = counts(counted, reg.source, ability_id, turn);
             if !within(limit, c) {
                 continue;
             }
-            tally.insert(key, earlier.saturating_add(1));
+            record(counted, reg.source, ability_id, turn, c);
             let alive = *survives
                 .entry(reg.source)
                 .or_insert_with(|| env.source_survives(reg.source));

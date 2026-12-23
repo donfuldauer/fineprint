@@ -513,12 +513,19 @@ impl World {
         self.expire_pairs();
         let mut combat: BTreeMap<PlayerId, Vec<PlayerId>> = BTreeMap::new();
         for e in events {
+            // CR 702.179d, 805.4a. Each member of the active team has its own ability, and
+            // a teammate is no opponent.
             if e.kinds.contains(&EventKind::LifeLost)
                 && let Some(active) = self.active_player()
-                && e.subject_player.is_some_and(|p| p != active)
-                && let Some(t) = speed_trigger(self, active)
+                && let Some(loser) = e.subject_player
             {
-                self.play.inherent.push(t);
+                for p in crate::format::paired::members(&self.game, active) {
+                    if crate::casting::CastState::are_opponents(self, p, loser)
+                        && let Some(t) = speed_trigger(self, p)
+                    {
+                        self.play.inherent.push(t);
+                    }
+                }
             }
             if e.kinds.contains(&EventKind::DamageDealt)
                 && e.fields.get("combat") == Some(&EventField::Value(FilterValue::Bool(true)))
@@ -568,7 +575,8 @@ impl World {
                     resolve_initiative_combat_damage(self, *taker);
                 }
             }
-            RadCounters => return Err(failure("unexpected rad registration".into())),
+            // CR 603.4. The number of counters is read, and checked, on resolution.
+            RadCounters => crate::effects::resolve_rad_counters(self, choices, p)?,
         }
         self.check_action()
     }

@@ -755,6 +755,7 @@ impl EventContext<'_> {
                 damage_keywords(&c)
             });
         let turn = self.turn();
+        let mut outcome = Outcome::Applied;
         match target {
             DamageTarget::Player(p) => {
                 // CR 120.3a-b: toxic is additive and combat-only. Infect replaces life loss.
@@ -764,9 +765,12 @@ impl EventContext<'_> {
                     0
                 };
                 let poison = if facts.infect {
+                    outcome = Outcome::DamageWithoutLifeLoss;
                     amount.checked_add(toxic).ok_or(EventError::Overflow)?
                 } else {
-                    self.life_change(p, -amount)?;
+                    if self.life_change(p, -amount)?.is_none() {
+                        outcome = Outcome::DamageWithoutLifeLoss;
+                    }
                     toxic
                 };
                 if !self.events.damage_counters_deferred() {
@@ -808,7 +812,7 @@ impl EventContext<'_> {
                 .history_mut()
                 .add(turn, HistoryStat::DamageDealtBy, controller, amount);
         }
-        Ok(Some(Outcome::Applied))
+        Ok(Some(outcome))
     }
 
     /// Adds `delta` to `player`'s life total with checked arithmetic (CR 119.3); a total
