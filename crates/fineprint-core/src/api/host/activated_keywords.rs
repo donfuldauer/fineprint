@@ -16,8 +16,9 @@ use fineprint_dsl::ability::{
     AbilityAST, ActivatedAbilityAST, EventSubject, KeywordInstanceAST, RuleKind, RuleModification,
     StaticEffect, Trigger,
 };
+use fineprint_dsl::card::LayoutBehavior;
 use fineprint_dsl::effect::{DurationAST, Instruction};
-use fineprint_dsl::expr::{ObjectSelectorAST, ReferenceAST};
+use fineprint_dsl::expr::{ObjectSelectorAST, ReferenceAST, Zone};
 use std::sync::LazyLock;
 
 /// The designation of a creature that was declared as an attacker this turn (CR 702.142a).
@@ -31,9 +32,10 @@ pub(super) const SELF_VAR: &str = "SELF";
 
 /// The keywords whose expansion has activated abilities, ascending. SOLVED has one only when
 /// the ability it wraps is activated (CR 702.169a).
-const ACTIVATED: [&str; 23] = [
+const ACTIVATED: [&str; 24] = [
     "AURA_SWAP",
     "BOAST",
+    "CRAFT",
     "CREW",
     "CYCLING",
     "EMBALM",
@@ -225,6 +227,20 @@ impl World {
             .collect()
     }
 
+    /// CR 400.7j. Notes that paying the cost of the ability `entry` moved its source.
+    pub(super) fn note_moved_source(&mut self, entry: ObjectId, source: ObjectId) {
+        let returns = self
+            .play
+            .stack
+            .iter()
+            .any(|e| e.id == entry && e.instructions.iter().any(moves_source));
+        if returns && self.zones.object(source).is_none() {
+            self.memories
+                .get_mut_or_default(entry)
+                .set_choice(MOVED_SOURCE, ChoiceValue::Number(1));
+        }
+    }
+
     /// CR 400.7e, 400.7j. Before instruction `index` of `e`, finds the object that the source
     /// became: for an activated ability, when its own cost or effect moved it; for a
     /// leaves-the-battlefield trigger, only for an instruction that moves the source, since the
@@ -271,5 +287,80 @@ impl World {
             }
             _ => {}
         }
+    }
+
+    /// CR 712.11a. Puts double-faced cards onto the battlefield with the back face up; any other
+    /// card stays where it is.
+    pub(super) fn enter_transformed(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        i: &Instruction,
+    ) -> Result<(), Interrupt> {
+        let Instruction::Move {
+            objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
+            to_zone: Zone::Battlefield,
+            ..
+        } = i
+        else {
+            return Err(unsupported("MOVE transformed"));
+        };
+        let Some(card) = ctx
+            .source
+            .and_then(|id| self.zones.object(id))
+            .map(|o| o.card)
+        else {
+            return Ok(());
+        };
+        let Some(old) = self.zones.object_of_card(card) else {
+            return Ok(());
+        };
+        let turns = self.defs.get(&card).is_some_and(|d| {
+            d.layout == LayoutBehavior::DfcNonmodal
+                && d.faces.get(1).is_some_and(|f| {
+                    !super::play::has_type(f, "Instant") && !super::play::has_type(f, "Sorcery")
+                })
+        });
+        if !turns {
+            return Ok(());
+        }
+        let mut step = i.clone();
+        if let Instruction::Move { transformed, .. } = &mut step {
+            *transformed = None;
+        }
+        let before = self.clone();
+        // CR 614.12. The entry reads the face that will be up.
+        self.play.back_faces.insert(old);
+        let entered = self.assemble_entry(&before, |w| {
+            let moved = w.move_action(choices, ctx, &step);
+            w.play.back_faces.remove(&old);
+            moved?;
+            if let Some(new) = w.zones.object_of_card(card) {
+                w.play.back_faces.remove(&new);
+                if w.permanents.get(new).is_some() {
+                    w.show_back(new)?;
+                }
+            }
+            Ok(())
+        });
+        self.play.back_faces.remove(&old);
+        entered?;
+        self.place_entry_lore(choices)
+    }
+
+    /// Turns the back face of a nonmodal double-faced permanent up without an event.
+    pub(super) fn show_back(&mut self, id: ObjectId) -> Result<(), Interrupt> {
+        let nonmodal = self
+            .zones
+            .object(id)
+            .and_then(|o| self.defs.get(&o.card))
+            .is_some_and(|d| d.layout == LayoutBehavior::DfcNonmodal);
+        if nonmodal {
+            self.permanents
+                .get_mut(id)
+                .map_err(|e| failure(format!("{e:?}")))?
+                .transformed = true;
+        }
+        Ok(())
     }
 }

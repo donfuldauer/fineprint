@@ -509,7 +509,7 @@ impl World {
         .then_some(moved.new)
     }
 
-    fn move_action(
+    pub(super) fn move_action(
         &mut self,
         choices: &mut ChoiceContext<'_>,
         ctx: &EvalContext,
@@ -519,6 +519,7 @@ impl World {
             objects,
             to_zone,
             tapped,
+            transformed,
             ..
         } = i
         else {
@@ -535,6 +536,9 @@ impl World {
             && let [interp::Referent::Object(id)] = found.as_slice()
         {
             local.source = Some(*id);
+        }
+        if *transformed == Some(true) {
+            return self.enter_transformed(choices, &local, i);
         }
         if *tapped != Some(true) || *to_zone != Zone::Battlefield {
             return self.zone_action(choices, &local, i);

@@ -10,7 +10,7 @@ mod hand;
 
 use fineprint_core::api::{IRulesEngine, RulesEngine};
 use fineprint_core::choice::{ChoicePayload, ChoiceResponse as R};
-use fineprint_dsl::card::{CardDefinitionDSL, LayoutBehavior, SupportStatus};
+use fineprint_dsl::card::{CardDefinitionDSL, FaceKind, LayoutBehavior, SupportStatus};
 use hand::*;
 use serde_json::{Value, json};
 
@@ -544,6 +544,60 @@ fn req_trg_001_dies_trigger_moves_its_card() {
         let t = after(creature("{0}", abilities), how);
         assert_eq!(t.count(end, SUBJECT), 1, "{event}: {}", t.view()["zones"]);
     }
+}
+
+/// A double-faced artifact whose back face enters with two charge counters.
+fn crafted(material: Value) -> CardDefinitionDSL {
+    let k = keyword("CRAFT", json!({"materials": [material], "cost": free()}));
+    let mut d = card(SUBJECT, "Artifact", &[], "{0}", json!([k]));
+    d.layout = LayoutBehavior::DfcNonmodal;
+    let mut back = d.faces[0].clone();
+    back.face_kind = FaceKind::Back;
+    back.name = "test.back".into();
+    back.mana_cost = None;
+    back.abilities = serde_json::from_value(json!([
+        {"kind": "ACTIVATED", "abilityId": "k.back", "cost": [free()], "effect": gain(1)},
+        {"kind": "REPLACEMENT", "abilityId": "e",
+            "match": {"event": "ENTERS", "affected": {"ref": "SELF"}},
+            "replaceWith": [{"op": "MODIFY_EVENT", "set": {"counterKind": "charge", "counterCount": 2}}]}
+    ]))
+    .unwrap();
+    d.faces.push(back);
+    d.seal().unwrap()
+}
+
+/// REQ-ACT-001, CR 702.167a, 702.167b, 712.11a. Craft exiles the permanent and a material, a
+/// permanent its player controls or a card in their graveyard, and returns the card transformed.
+#[test]
+fn req_act_001_craft() {
+    let material = json!({"pred": "IS_CREATURE"});
+    let mut t = table(crafted(material.clone()), "battlefield");
+    use_it(&mut t);
+    assert_eq!(t.count("exile", "t.bear"), 1);
+    assert_eq!(t.count("battlefield", SUBJECT), 1);
+    assert_eq!(offers(&t), ["k.back"], "the back face is up");
+    let o = &t.objects("battlefield", SUBJECT)[0];
+    assert_eq!(
+        o["counters"]["charge"], 2,
+        "it enters as its back face: {o}"
+    );
+
+    // A creature card in the graveyard.
+    let mut t = Table::new(
+        &[
+            (crafted(material), 1),
+            (bear(), 1),
+            (mover("t.bury", "Creature", "GRAVEYARD"), 1),
+        ],
+        2,
+        0,
+    );
+    t.act(SUBJECT, None);
+    assert!(offers(&t).is_empty(), "no material");
+    t.act("t.bury", None);
+    use_it(&mut t);
+    assert_eq!(t.count("exile", "t.bear"), 1);
+    assert_eq!(offers(&t), ["k.back"]);
 }
 
 /// REQ-DSL-014: a keyword that the host cannot play makes the card unsupported, itself or inside

@@ -349,6 +349,13 @@ impl World {
             .zones
             .object(id)
             .is_some_and(|o| self.events.markers().is_prepare_spell(o.card));
+        // CR 712.11a. A nonmodal card has its back face up here only while it enters transformed.
+        if self.play.back_faces.contains(&id)
+            && let Some(def) = self.zones.object(id).and_then(|o| self.defs.get(&o.card))
+            && def.layout == fineprint_dsl::card::LayoutBehavior::DfcNonmodal
+        {
+            return def.faces.get(1);
+        }
         self.face_at(
             id,
             u32::from(prepared || self.play.back_faces.contains(&id)),
@@ -822,6 +829,7 @@ impl World {
                             ..
                         } => {
                             self.finish_entry(&req, stack_object, &proposal)?;
+                            self.note_moved_source(stack_object, *object);
                         }
                         ActivateOutcome::RolledBack(_) => self.play.reversed = true,
                         other => return Err(failure(format!("activation: {other:?}"))),

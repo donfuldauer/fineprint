@@ -866,6 +866,7 @@ impl World {
                 .ok_or_else(|| failure("missing entry projection".into()))?;
             if self.play.back_faces.contains(&object) || self.play.play_back == Some(object) {
                 projected.play.back_faces.insert(entrant);
+                projected.show_back(entrant)?;
             }
             if let Some((_, values)) = &plan.copy {
                 projected.install_entry_copy(entrant, values)?;
