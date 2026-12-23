@@ -7,7 +7,7 @@
 #[path = "spec_api_support.rs"]
 mod support;
 use fineprint_core::api::{IRulesEngine, MatchSessionId, RulesEngine};
-use fineprint_core::choice::{ChoicePayload, ChoiceResponse, ChoiceTarget};
+use fineprint_core::choice::{ChoicePayload, ChoiceResponse, ChoiceTarget, PendingChoiceRequest};
 use fineprint_core::events::{GameEvent, Outcome};
 use fineprint_core::view::Viewer;
 use fineprint_core::zones::ZoneId;
@@ -102,11 +102,21 @@ fn counters(e: &RulesEngine, id: MatchSessionId) -> Vec<Value> {
 /// Casts `name` from the first hand and passes until the stack is empty again.
 /// Returns the number of relics that each executed batch of returns moved.
 fn cast(e: &mut RulesEngine, id: MatchSessionId, name: &str) -> usize {
+    cast_with(e, id, name, |_| None)
+}
+
+/// [`cast`], with `reply` answering the requests it recognises.
+fn cast_with(
+    e: &mut RulesEngine,
+    id: MatchSessionId,
+    name: &str,
+    reply: impl Fn(&PendingChoiceRequest) -> Option<ChoiceResponse>,
+) -> usize {
     let mut done = false;
     let mut returned = 0;
     for _ in 0..60 {
         let q = pending(e, id).unwrap();
-        let mut answer = scripted_answer(&q);
+        let mut answer = reply(&q).unwrap_or_else(|| scripted_answer(&q));
         if let ChoicePayload::PriorityAction { actions, .. } = &q.payload {
             let v = json!(e.get_player_view(id, Viewer::Player(q.chooser)).unwrap());
             if done && v["zones"]["stack"] == json!([]) {
@@ -250,4 +260,43 @@ fn req_dsl_010_exile_until_end_of_turn_returns_an_aura_to_a_chosen_host() {
         return;
     }
     panic!("no host was chosen: {}", zones(&e, id));
+}
+
+/// REQ-NFR-006, REQ-CORE-006, REQ-API-005 (CR 610.3): a scheduled return is part of the match
+/// checkpoint. Both matches differ only in the mode of one resolved ability.
+#[test]
+fn req_nfr_006_pending_return_changes_the_checkpoint() {
+    let exile = |duration: &str| json!([{"op":"EXILE_UNTIL","objects":of("Enchantment"),"duration":{"kind":duration}}]);
+    let modal = card(
+        JAIL,
+        "Artifact",
+        json!([{"kind":"TRIGGERED","abilityId":"jail",
+            "trigger":{"mode":"EVENT","event":{"kind":"ENTERS","subject":{"ref":"SELF"}}},
+            "effect":[{"op":"CHOOSE_MODE","chooser":{"ref":"CONTROLLER"},"min":1,"max":1,"modes":[
+                {"id":"until","effect":exile("WHILE_SOURCE_ON_BATTLEFIELD")},
+                {"id":"forever","effect":exile("PERMANENT")}]}]}]),
+    );
+    let run = |mode: u32| {
+        let cards = vec![
+            card(RELIC, "Enchantment", json!([])),
+            modal.clone(),
+            breaker(),
+        ];
+        let (mut e, id) = match_of(cards, &[(RELIC, 3), (JAIL, 2), (BREAK, 2)]);
+        cast(&mut e, id, RELIC);
+        cast_with(&mut e, id, JAIL, |q| {
+            matches!(q.payload, ChoicePayload::ChooseModes { .. })
+                .then(|| ChoiceResponse::SelectModes { modes: vec![mode] })
+        });
+        (e, id)
+    };
+    let ((mut a, i), (mut b, j)) = (run(0), run(1));
+    assert_eq!(zones(&a, i)["exile"], zones(&b, j)["exile"]);
+    let checkpoints = (
+        a.replay_checkpoint(i).unwrap(),
+        b.replay_checkpoint(j).unwrap(),
+    );
+    // The positions play out differently.
+    assert_eq!((cast(&mut a, i, BREAK), cast(&mut b, j, BREAK)), (1, 0));
+    assert_ne!(checkpoints.0, checkpoints.1);
 }
