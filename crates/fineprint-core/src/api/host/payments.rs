@@ -1698,6 +1698,16 @@ impl PayState for World {
         }
     }
     fn purpose(&self, _: PlayerId, id: ObjectId) -> SpendPurpose {
+        // CR 106.6, 602.2b. The source of the ability being activated stands for that ability
+        // in every zone.
+        if self
+            .play
+            .activating
+            .as_ref()
+            .is_some_and(|(source, _)| *source == id)
+        {
+            return SpendPurpose::new(["ability"]);
+        }
         // A spell being paid for is never on the battlefield: a permanent stands for its ability.
         if let Some(record) = self
             .zones

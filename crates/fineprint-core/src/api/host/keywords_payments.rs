@@ -193,7 +193,17 @@ impl World {
                 }
             }
         }
-        pay_cost_node(self, req.caster, req.object, item).is_ok()
+        // CR 602.2b. Preview the payment as real payment does, with the ability being activated.
+        let activating = match &req.kind {
+            CastKind::Ability { ability_id } => self
+                .activation(req.object, ability_id)
+                .map(|a| (req.object, a)),
+            CastKind::Spell { .. } => None,
+        };
+        let outer = std::mem::replace(&mut self.play.activating, activating);
+        let paid = pay_cost_node(self, req.caster, req.object, item).is_ok();
+        self.play.activating = outer;
+        paid
     }
 
     pub(super) fn paid_power(&self, id: ObjectId) -> Option<(&'static str, i64)> {

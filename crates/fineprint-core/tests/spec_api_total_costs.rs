@@ -574,3 +574,29 @@ fn req_cast_001_reductions_apply_to_waterbend_mana() {
         assert_eq!(g.life(), 21);
     }
 }
+
+/// REQ-CAST-001, CR 106.6, 602.2b, 701.67a: the waterbend mana of an ability is spent on an
+/// ability wherever its source is, also inside COMPOSITE.
+#[test]
+fn req_cast_001_graveyard_waterbend_ability_takes_ability_mana() {
+    let mut only_abilities = tap("t", "{C}");
+    only_abilities["effect"][0]["params"]["exceptNonartifactSpells"] = json!(true);
+    for cost in [waterbend("{1}"), composite(json!([waterbend("{1}")]))] {
+        let mut go = activated(json!([cost]), one());
+        go["functionsIn"] = json!(["GRAVEYARD"]);
+        let mut g = Game::new(&[
+            (
+                card("test.spell", "Sorcery", "{0}", json!([spell(one()), go])),
+                1,
+            ),
+            (
+                card("test.font", "Enchantment", "{0}", json!([only_abilities])),
+                1,
+            ),
+        ]);
+        g.act("cast test.font NORMAL");
+        g.act("cast test.spell NORMAL");
+        g.act("act test.spell go");
+        assert_eq!(g.life(), 22, "{cost}");
+    }
+}
