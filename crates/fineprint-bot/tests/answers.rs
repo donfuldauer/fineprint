@@ -613,3 +613,21 @@ fn teamwork_uses_validated_fallback() {
         assert_eq!(bot.answer(&q), None);
     }
 }
+
+/// REQ-NET-003, CR 702.94a: a yes or no question whose only option is No is never answered Yes.
+#[test]
+fn single_option_question_is_answered_no() {
+    let mut q = request(
+        P::ChooseOptionalTrigger {
+            description: "Reveal?".into(),
+        },
+        1,
+        1,
+    );
+    q.options = ChoiceOptions::Enumerated(vec![ChoiceOption::No]);
+    assert!(q.validate(&R::Yes).is_err());
+    let mut bot = RandomLegal::new(7);
+    for _ in 0..32 {
+        assert_eq!(bot.answer(&q), Some(R::No));
+    }
+}

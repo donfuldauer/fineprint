@@ -460,6 +460,8 @@ fn prune_departed(world: &mut World, viewer: PlayerId) {
     retained.extend(residences(world).into_keys());
     // So were the supplementary decks: only defined cards the fork may use are left.
     retained.extend(world.play.variants.decks.values().flatten());
+    // CR 400.2, 407.2. Ante cards are public and have no zone record.
+    retained.extend(world.play.ante.cards());
     // Public cards outside the game remain actionable after a fork.
     for player in world.zones.players() {
         // A sideboard is known to its owner, and to everyone only with open lists.
@@ -733,6 +735,12 @@ fn sampled_prefix(
                 .find(|candidate| *candidate == input)
                 .ok_or_else(invalid)?
                 .clone()
+        } else if r.reason.cr == "CR 702.94a"
+            && *input == ChoiceResponse::Yes
+            && r.validate(input).is_ok()
+        {
+            // A card that was revealed as it was drawn is public.
+            ChoiceResponse::Yes
         } else if r.hidden && r.chooser != viewer && !r.reveal_to.contains(&viewer) {
             r.default_on_timeout.clone()
         } else {
@@ -758,6 +766,9 @@ fn root_key(
     world.play.injections.encode_canonical(&mut bytes);
     if !world.play.variants.seen.is_empty() {
         world.play.variants.seen.encode_canonical(&mut bytes);
+    }
+    if world.play.reveal_offers {
+        bytes.extend_from_slice(b"reveal-offers");
     }
     world.replacements.encode_canonical(&mut bytes);
     for edit in &world.play.interventions {

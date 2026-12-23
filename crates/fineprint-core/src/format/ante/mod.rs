@@ -38,6 +38,9 @@ impl Ante {
     pub(crate) fn insert(&mut self, id: ObjectId, card: CardId, owner: PlayerId) {
         self.0.insert(id, (card, owner));
     }
+    pub(crate) fn cards(&self) -> impl Iterator<Item = CardId> + '_ {
+        self.0.values().map(|&(card, _)| card)
+    }
     pub(crate) fn encode(&self, out: &mut Vec<u8>) {
         if !self.0.is_empty() {
             out.extend_from_slice(b"ante");

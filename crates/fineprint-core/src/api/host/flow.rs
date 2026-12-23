@@ -48,6 +48,27 @@ impl Flow {
         self.life_lost = 0;
     }
 
+    /// REQ-CORE-006, REQ-NFR-006. When resolved effects end (CR 611.2a) and the delayed
+    /// triggers (CR 603.7) change how the match goes on. Written only when there are any.
+    pub(super) fn encode_pending(&self, out: &mut Vec<u8>) {
+        if !self.expiry.is_empty() {
+            out.extend_from_slice(b"effect-expiry");
+            (self.expiry.len() as u64).encode_canonical(out);
+            for (effect, (hook, ctx)) in &self.expiry {
+                effect.encode_canonical(out);
+                super::play::encode_expiry(hook, out);
+                // Only a condition reads the context the effect resolved in.
+                if matches!(hook, ExpiryHook::WhilePredicateHolds(_)) {
+                    ctx.encode_canonical(out);
+                }
+            }
+        }
+        if !self.delayed.is_empty() {
+            out.extend_from_slice(b"delayed-triggers");
+            self.delayed.encode_canonical(out);
+        }
+    }
+
     pub(super) fn end_resolution(&mut self) {
         self.resolving = false;
         self.life_lost = 0;

@@ -902,7 +902,14 @@ impl PendingChoiceRequest {
             (
                 ChoicePayload::ChooseOptionalTrigger { .. },
                 ChoiceResponse::Yes | ChoiceResponse::No,
-            ) => Ok(()),
+            ) => match &self.options {
+                ChoiceOptions::Enumerated(items)
+                    if *response == ChoiceResponse::Yes && items[..] == [ChoiceOption::No] =>
+                {
+                    Err("only NO is a legal answer".into())
+                }
+                _ => Ok(()),
+            },
             (
                 ChoicePayload::OrderCards {
                     cards,

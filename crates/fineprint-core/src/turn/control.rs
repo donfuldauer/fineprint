@@ -31,6 +31,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use fineprint_base::encode::CanonicalEncode;
 use fineprint_base::ids::{ObjectId, PlayerId};
 
 use crate::choice::{ChoiceContext, ChoiceError, Interrupt, PendingChoiceRequest};
@@ -274,7 +275,50 @@ fn select_skip<'a>(
     Ok(Some(matching[chosen].0))
 }
 
+impl CanonicalEncode for FollowUpId {
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        self.0.encode_canonical(out);
+    }
+}
+fineprint_base::impl_canonical_struct!(TurnSkip {
+    player,
+    follow_up,
+    created
+});
+
 impl TurnScheduler {
+    /// REQ-CORE-006, REQ-NFR-006. Appends the turns to come that effects added (CR 500.7) or
+    /// skip (CR 614.10) and the actions bound to skips. Writes nothing when there are none.
+    pub(crate) fn encode_pending(&self, out: &mut Vec<u8>) {
+        if !self.extra_turns.is_empty() {
+            out.extend_from_slice(b"extra-turns");
+            self.extra_turns.encode_canonical(out);
+        }
+        if !self.turn_skips.is_empty() {
+            out.extend_from_slice(b"turn-skips");
+            self.turn_skips.encode_canonical(out);
+        }
+        if !self.phase_skips.is_empty() {
+            out.extend_from_slice(b"phase-skips");
+            self.phase_skips.encode_canonical(out);
+        }
+        if !self.step_skips.is_empty() {
+            out.extend_from_slice(b"step-skips");
+            self.step_skips.encode_canonical(out);
+        }
+        if !self.follow_ups.is_empty() || !self.deferred.is_empty() || !self.effects.is_empty() {
+            out.extend_from_slice(b"skip-follow-ups");
+            self.follow_ups.encode_canonical(out);
+            self.deferred.encode_canonical(out);
+            (self.effects.len() as u64).encode_canonical(out);
+            for (id, (context, effect)) in &self.effects {
+                id.encode_canonical(out);
+                context.encode_canonical(out);
+                crate::layers::put_typed(out, effect);
+            }
+        }
+    }
+
     // CR 614.10b. Bind a follow-up to its generating skip, not to the
     // eventual active seat. The caller registers that skip immediately.
     pub(crate) fn bind_follow_up(

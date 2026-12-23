@@ -576,11 +576,13 @@ export function decision(
       confirm("Confirm order", () => ({ orderTriggers: { order: list() } }));
       break;
     }
-    case "CHOOSE_OPTIONAL_TRIGGER":
+    case "CHOOSE_OPTIONAL_TRIGGER": {
       note(q.payload.description);
-      action("Yes", "yes", "primary");
+      const menu = q.options?.enumerated;
+      if (!Array.isArray(menu) || menu.includes("yes")) action("Yes", "yes", "primary");
       action("No", "no");
       break;
+    }
     case "CHOOSE_REPLACEMENT_EFFECT":
       note(q.payload.event);
       q.payload.effects.forEach((text, index) =>
