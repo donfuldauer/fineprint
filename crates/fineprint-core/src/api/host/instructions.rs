@@ -579,15 +579,7 @@ impl World {
             effects::hook_expires(h, &event)
                 || matches!(h,ExpiryHook::BeginningOfStep{player,..} if Some(*player)==absent)
         };
-        self.play.hooks.grants.retain(|(_, h)| !expired(h));
-        self.play.hooks.shields.retain(|(id, h)| {
-            if expired(h) {
-                self.replacements.remove(*id);
-                false
-            } else {
-                true
-            }
-        });
+        self.expire_grants_and_shields(expired);
         let (at, due) = (self.play.cursor, &mut self.play.hooks.due);
         self.play.hooks.returns.retain(|(ret, h)| {
             if expired(h) {
@@ -598,6 +590,17 @@ impl World {
             }
         });
         Ok(())
+    }
+    pub(super) fn expire_grants_and_shields(&mut self, expired: impl Fn(&ExpiryHook) -> bool) {
+        self.play.hooks.grants.retain(|(_, h)| !expired(h));
+        self.play.hooks.shields.retain(|(id, h)| {
+            if expired(h) {
+                self.replacements.remove(*id);
+                false
+            } else {
+                true
+            }
+        });
     }
     // CR 610.3, 610.3c-d. The due returns of each event are one batch through
     // the ordinary proposal path, so replacements, printed counters and Aura

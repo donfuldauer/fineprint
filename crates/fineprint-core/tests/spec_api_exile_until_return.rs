@@ -300,3 +300,69 @@ fn req_nfr_006_pending_return_changes_the_checkpoint() {
     assert_eq!((cast(&mut a, i, BREAK), cast(&mut b, j, BREAK)), (1, 0));
     assert_ne!(checkpoints.0, checkpoints.1);
 }
+
+/// REQ-DSL-010, REQ-FMT-003 (CR 610.3, 800.4a, glossary "Leaves the Battlefield"): a permanent
+/// also leaves the battlefield when its owner leaves the game, which returns the cards it
+/// exiled. In the control the permanent is destroyed.
+#[test]
+fn req_fmt_003_departing_owner_ends_exile_until() {
+    use fineprint_base::ids::PlayerId;
+    let has = |v: &Value, name: &str| v.as_array().unwrap().iter().any(|o| o["cardDefId"] == name);
+    for concede in [false, true] {
+        let mut e = RulesEngine::new();
+        let cards = vec![
+            card(RELIC, "Enchantment", json!([])),
+            jail("Enchantment"),
+            breaker(),
+        ];
+        assert!(e.register_card_definitions(cards).rejected.is_empty());
+        let mut f = fineprint_core::format::preset("multiplayer").unwrap();
+        f.banlist_ref = None;
+        f.deck.max_copies = 60;
+        let decks = [BREAK, JAIL, RELIC].map(|n| deck(&[(n, 60)]));
+        let mut c = config_with(f, decks.to_vec());
+        c.starting_player = Some(PlayerId::new(3));
+        let id = start(&mut e, c, 7);
+        let mut casts = vec![(3, RELIC), (2, JAIL)];
+        if !concede {
+            casts.push((1, BREAK));
+        }
+        let mut casts = casts.into_iter().peekable();
+        for _ in 0..400 {
+            let q = pending(&e, id).unwrap();
+            let mut answer = scripted_answer(&q);
+            if let ChoicePayload::PriorityAction { actions, .. } = &q.payload
+                && zones(&e, id)["stack"] == json!([])
+            {
+                let Some(&(seat, _)) = casts.peek() else {
+                    break;
+                };
+                if q.chooser == PlayerId::new(seat)
+                    && let Some(a) = actions
+                        .iter()
+                        .find(|a| matches!(a, ChoiceResponse::InitiateCast { .. }))
+                {
+                    answer = a.clone();
+                    casts.next();
+                }
+            }
+            respond(&mut e, id, q.chooser, q.request_id, answer).unwrap();
+        }
+        assert_eq!(casts.next(), None);
+        if concede {
+            let z = zones(&e, id);
+            assert!(
+                has(&z["exile"], RELIC) && has(&z["battlefield"], JAIL),
+                "{z}"
+            );
+            e.concede(id, PlayerId::new(2)).unwrap();
+        }
+        let z = zones(&e, id);
+        assert!(!has(&z["battlefield"], JAIL), "{z}");
+        assert!(has(&z["battlefield"], RELIC), "concede {concede}: {z}");
+        let copy = e
+            .deserialize_state(&e.serialize_state(id).unwrap())
+            .unwrap();
+        assert_eq!(zones(&e, copy), z);
+    }
+}
