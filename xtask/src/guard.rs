@@ -792,7 +792,7 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
             kind == "CastPermission"
         }
         ("api/host/play.rs", "land_candidates") => kind == "PlayPermission",
-        ("api/host/play.rs", "cast_candidates") => {
+        ("api/host/play.rs", "cast_candidates" | "alternative_modes") => {
             matches!(kind, "AltCostGrant" | "CastPermission" | "PlayPermission")
         }
         ("api/host/payments.rs", "cost_nodes") => kind == "AltCostGrant",
