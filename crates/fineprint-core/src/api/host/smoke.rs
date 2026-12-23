@@ -4,10 +4,12 @@
 
 //! Resolve a single pre-paid spell in an isolated copy of a scenario. Both generated
 //! smoke tests and client tests share the same script, targets and resolver as live play.
+use super::resolve::Announce;
 use super::*;
 use crate::casting::{ActivateState, CastKind, CastRequest, Proposal};
 use crate::choice::{ChoiceSession, ChoiceTarget, Status};
 use crate::resolve::{EntryKind, ResolveOutcome, StackEntry};
+use crate::support::smoke::Wanted;
 
 pub(crate) struct SpellTrial {
     pub(crate) game: GameState,
@@ -77,7 +79,14 @@ impl SpellTrial {
             game_over: None,
         };
         world.trial_supplements(card)?;
-        world.prepare_trial(control, face_index)?;
+        // CR 601.2b, 107.3a. An effect does something with X = 1; a target may need X = 0.
+        let mut ready = world.clone();
+        match ready.prepare_trial(control, face_index, 1) {
+            Ok(()) => world = ready,
+            Err(error) => world
+                .prepare_trial(control, face_index, 0)
+                .map_err(|_| error)?,
+        }
         world.play.inline_subgames = true;
         // Each choice replay needs its own turn plan, just as in live resolution.
         let mut session = ChoiceSession::start(world, |world, choices| {
@@ -232,7 +241,9 @@ impl World {
         .map_err(|e| format!("trial target binding: {e:?}"))
     }
 
-    fn prepare_trial(&mut self, control: bool, face_index: u32) -> Result<(), String> {
+    /// Announces the trial's spell with X = `x`, if one of its costs has an X, and with targets
+    /// that are legal then.
+    fn prepare_trial(&mut self, control: bool, face_index: u32, x: u64) -> Result<(), String> {
         let [id] = self.zones.contents(ZoneId::Stack)[..] else {
             return Err("expected one spell".into());
         };
@@ -252,7 +263,11 @@ impl World {
         let script = self.script(&req);
         // A legal mode may need no target. Do not put an unrelated spell
         // on the stack just because another mode could respond to one.
-        if !self.can_announce(&req) {
+        let every: Vec<u32> = (0u32..)
+            .take(script.modes.as_ref().map_or(0, |set| set.modes.len()))
+            .collect();
+        let any_x = self.announced_x(&req, &every, Some(x));
+        if !matches!(self.announce_at(&req, any_x), Announce::Legal(_)) {
             let slots = script.slots.iter().chain(
                 script
                     .modes
@@ -272,23 +287,22 @@ impl World {
                 {
                     continue;
                 }
-                let kind = if matches!(
-                    f.predicate.as_deref(),
-                    Some(fineprint_dsl::expr::PredicateAST::IsCreature)
-                ) {
-                    "Creature"
-                } else {
-                    "Instant"
-                };
+                // CR 305.9. A land is never a spell.
+                let wanted = Wanted::of(&s.selector);
+                let own = wanted.as_ref().is_some_and(|w| w.controlled || w.owned);
+                let types = wanted
+                    .map(|w| w.types)
+                    .filter(|t| !t.is_empty() && !t.contains(&"Land"))
+                    .unwrap_or(vec!["Instant"]);
                 // Different slots can share candidates. Within one slot all
                 // targets must be distinct, so use the largest minimum.
-                let count = responses.entry(kind).or_insert(0u32);
+                let count = responses.entry((types, own)).or_insert(0u32);
                 *count = (*count).max(s.min);
             }
             if responses.values().copied().map(u64::from).sum::<u64>() > 64 {
                 return Err("trial stack budget exhausted".into());
             }
-            for (kind, count) in responses {
+            for ((types, own), count) in responses {
                 let opponent = self
                     .game
                     .turn_order()
@@ -297,19 +311,24 @@ impl World {
                     .find(|q| *q != p)
                     .ok_or("missing trial opponent")?;
                 let subject = self.defs.get(&o.card).ok_or("missing trial subject")?;
-                let target = crate::support::smoke::target(subject, kind)?;
+                let target = crate::support::smoke::target_of(subject, &types)?;
+                let caster = if own { p } else { opponent };
                 for _ in 0..count {
-                    self.trial_response_target(opponent, target.clone())?;
+                    self.trial_response_target(caster, target.clone())?;
                 }
             }
         }
         let face = self.face_at(id, face_index).ok_or("missing spell face")?;
-        if !self.spell_supported(p, id, face) {
+        if !matches!(
+            self.spell_announce_at(p, id, face, any_x),
+            Announce::Legal(_)
+        ) {
             return Err("unsupported spell or missing legal targets".into());
         }
         let facts = super::resolve::spell_facts(face);
 
-        let ctx = environment::context(p, id);
+        let mut ctx = environment::context(p, id);
+        let value = |x: Option<u64>| x.and_then(|x| i64::try_from(x).ok());
         let mut modes = Vec::new();
         if let Some(set) = &script.modes {
             // Prefer exercising a mode even when choosing none is legal.
@@ -318,19 +337,25 @@ impl World {
                 if modes.len() >= count {
                     break;
                 }
+                let index = u32::try_from(index).map_err(|e| e.to_string())?;
+                ctx.x = value(self.announced_x(&req, &[index], any_x));
                 if mode
                     .targets
                     .iter()
                     .flatten()
                     .all(|slot| self.spell_candidates(&ctx, slot).len() >= slot.min as usize)
                 {
-                    modes.push(u32::try_from(index).map_err(|e| e.to_string())?);
+                    modes.push(index);
                 }
             }
             if modes.len() < set.min as usize {
                 return Err("no legal modes".into());
             }
         }
+        // CR 107.3a. The cast this trial stands for announces X only if one of its costs has one.
+        // Its targets, its effect and the check on resolution (CR 608.2b) all use that X.
+        let x = self.announced_x(&req, &modes, any_x);
+        ctx.x = value(x);
         let mut script = script.select(&modes);
         let mut targets = Vec::new();
         for slot in &script.slots {
@@ -355,15 +380,14 @@ impl World {
             instructions: vec![],
             has_intervening_if: false,
         });
-        // CR 107.3a. The cast this trial stands for announces X only if one of
-        // its costs has one. Use 1, so that the effect does something.
-        if self.announced_spec(&req, &modes).x_range.is_some() {
+        if x.is_some() {
             let mut proposal = Proposal::default();
-            proposal.costs.x = Some(1);
+            proposal.costs.x = x;
             let history = self.base_history(&req, id, &proposal);
             self.memories
                 .get_mut_or_default(id)
                 .set_spell_history(history);
+            self.play.proposals.insert(id, proposal);
         }
         self.bind(id, script, &targets)
             .map_err(|e| format!("trial binding failed: {e:?}"))

@@ -61,8 +61,8 @@ mod types;
 mod tests;
 
 pub(crate) use generate::{
-    activation_prohibition, cast_prohibition, cast_timing_allows, describes_objects,
-    prohibits_ability, prohibits_from, scoped_permission,
+    activation_prohibition, cast_prohibition, cast_timing_allows, describes_objects, names_library,
+    prohibits_ability, prohibits_from, reaches, scoped_permission,
 };
 pub use generate::{explain, legal_actions, priority_actions, priority_payload};
 pub use registry::{SpecialActionKind, SpecialActionRegistry, SpecialTiming};

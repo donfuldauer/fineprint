@@ -430,7 +430,7 @@ impl World {
                 );
                 if value >= limit
                     || super::play::has_type(face, "Land")
-                    || !self.spell_supported(p, new, face)
+                    || !self.free_spell_supported(p, new, face)
                     || face.face_kind == fineprint_dsl::card::FaceKind::PrepareSpell
                 {
                     continue;

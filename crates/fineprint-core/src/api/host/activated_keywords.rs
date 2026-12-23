@@ -71,10 +71,22 @@ pub(crate) fn names_activated_keyword(id: &str) -> bool {
 
 /// The activated abilities `printed` states, itself or through a keyword.
 pub(super) fn activations(printed: &[AbilityAST]) -> Vec<ActivatedAbilityAST> {
+    marked_activations(printed)
+        .into_iter()
+        .map(|(a, _)| a)
+        .collect()
+}
+
+/// [`activations`], each with whether it is an "equip luminary" ability (CR 702.6e).
+pub(super) fn marked_activations(printed: &[AbilityAST]) -> Vec<(ActivatedAbilityAST, bool)> {
+    marked(printed, false)
+}
+
+fn marked(printed: &[AbilityAST], luminary: bool) -> Vec<(ActivatedAbilityAST, bool)> {
     let mut abilities = Vec::new();
     for ability in printed {
         match ability {
-            AbilityAST::Activated(a) => abilities.push(a.clone()),
+            AbilityAST::Activated(a) => abilities.push((a.clone(), luminary)),
             AbilityAST::Keyword(k) => abilities.extend(of_keyword(k)),
             _ => {}
         }
@@ -82,15 +94,21 @@ pub(super) fn activations(printed: &[AbilityAST]) -> Vec<ActivatedAbilityAST> {
     abilities
 }
 
-fn of_keyword(k: &KeywordInstanceAST) -> Vec<ActivatedAbilityAST> {
+fn of_keyword(k: &KeywordInstanceAST) -> Vec<(ActivatedAbilityAST, bool)> {
     if !ACTIVATED.contains(&k.keyword.as_str()) {
         return vec![];
     }
+    let luminary = k.keyword == "EQUIP"
+        && k.params
+            .as_ref()
+            .and_then(|p| p.get("luminary"))
+            .and_then(serde_json::Value::as_bool)
+            == Some(true);
     super::combat::ALL_KEYWORDS
         .expand(k)
         // CR 702.169a. The ability that SOLVED wraps can be a keyword itself. The expansion
         // depth is bounded by the parameters, which nest strictly.
-        .map(|e| activations(&e.abilities))
+        .map(|e| marked(&e.abilities, luminary))
         .unwrap_or_default()
 }
 

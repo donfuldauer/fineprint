@@ -427,7 +427,8 @@ impl World {
                     }) && (0..=1).any(|i| {
                         self.may_cast_face(&rules, p, Zone::Library, id, i)
                             && self.face_at(id, i).is_some_and(|f| {
-                                !super::play::has_type(f, "Land") && self.spell_supported(p, id, f)
+                                !super::play::has_type(f, "Land")
+                                    && self.free_spell_supported(p, id, f)
                             })
                     })
                 })
