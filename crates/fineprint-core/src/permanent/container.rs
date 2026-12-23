@@ -451,15 +451,27 @@ impl Permanents {
     ///
     /// [`PermanentError::UnknownObject`] if `id` is not held.
     pub fn remove_from_combat(&mut self, id: ObjectId) -> Result<(), PermanentError> {
-        // CR 506.4: it stops being an attacking, blocking, blocked or unblocked creature.
+        self.stop_fighting(id)?;
+        self.get_mut(id)?.combat.removed_from_combat = true;
+        // CR 506.4, CR 506.4c.
+        self.redirect_attackers_of(id);
+        Ok(())
+    }
+
+    /// Permanent `id` stops being an attacking, blocking, blocked or unblocked creature
+    /// (CR 506.4) but can still be attacked (CR 506.4d).
+    pub(crate) fn stop_fighting(&mut self, id: ObjectId) -> Result<(), PermanentError> {
         let combat = &mut self.get_mut(id)?.combat;
         combat.attack = AttackState::NotAttacking;
         combat.blocking.clear();
         combat.blocked = false;
-        combat.removed_from_combat = true;
-        // CR 506.4, CR 506.4c.
-        self.redirect_attackers_of(id);
         Ok(())
+    }
+
+    /// Permanent `id` stops being attacked (CR 506.4c) but can still be a blocking creature
+    /// (CR 506.4d).
+    pub(crate) fn stop_being_attacked(&mut self, id: ObjectId) {
+        self.redirect_attackers_of(id);
     }
 
     /// Resets permanent `id`'s combat state to the default (end of combat, CR 508.1k,

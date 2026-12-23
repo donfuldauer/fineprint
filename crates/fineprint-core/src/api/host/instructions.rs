@@ -206,6 +206,10 @@ impl World {
         if result.is_ok() && installed(self) != before {
             self.refresh_statics(&[])?;
         }
+        // CR 506.4. A later instruction can give the lost card type back.
+        if result.is_ok() {
+            self.leave_combat_by_type()?;
+        }
         result
     }
     fn dispatch(
@@ -727,6 +731,8 @@ impl World {
             }
         }
         self.expire_flow(Some(&event))?;
+        // CR 506.4. The damage of a step comes before the next state-based actions.
+        self.leave_combat_by_type()?;
         let absent = match event {
             TurnEvent::TurnBegins { player, .. } if self.has_lost(player) => Some(player),
             _ => None,
