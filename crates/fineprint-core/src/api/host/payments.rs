@@ -1103,10 +1103,7 @@ impl World {
             only_if_met,
             is_loyalty: a.is_loyalty == Some(true),
             loyalty_activated_this_turn: self.play.loyalty.contains(&id),
-            requires_tap_symbol: a
-                .cost
-                .iter()
-                .any(|c| matches!(c, CostAST::TapSource | CostAST::UntapSource)),
+            requires_tap_symbol: own_symbol(id, &a.cost).is_some(),
             is_creature: self
                 .combat_object(id)
                 .is_some_and(|v| v.characteristics.card_types.contains("Creature")),
@@ -1725,12 +1722,13 @@ impl PayState for World {
     }
 }
 
-/// The first `{T}` or `{Q}` item of an activation cost, with its source.
+/// The first `{T}` or `{Q}` item of an activation cost, also inside COMPOSITE, with its source.
 fn own_symbol(source: ObjectId, costs: &[CostAST]) -> Option<(ObjectId, CostAST)> {
-    costs
-        .iter()
-        .find(|c| matches!(c, CostAST::TapSource | CostAST::UntapSource))
-        .map(|c| (source, c.clone()))
+    costs.iter().find_map(|c| match c {
+        CostAST::TapSource | CostAST::UntapSource => Some((source, c.clone())),
+        CostAST::Composite { costs } => own_symbol(source, costs),
+        _ => None,
+    })
 }
 
 impl CostHost for World {

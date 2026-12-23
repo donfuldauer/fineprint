@@ -600,3 +600,40 @@ fn req_cast_001_graveyard_waterbend_ability_takes_ability_mana() {
         assert_eq!(g.life(), 22, "{cost}");
     }
 }
+
+fn an_artifact() -> Value {
+    json!({"zones":["BATTLEFIELD"],"pred":"HAS_CARD_TYPE","value":{"name":"Artifact"}})
+}
+fn sacrifice_an_artifact() -> Value {
+    json!({"cost":"SACRIFICE","selector":an_artifact(),"count":one()})
+}
+
+/// REQ-CAST-001, REQ-DSL-007, CR 601.2h, 107.5: a pick inside COMPOSITE leaves the source for its
+/// own {T} in the same COMPOSITE.
+#[test]
+fn req_cast_001_composite_pick_leaves_the_source_for_its_tap_symbol() {
+    let cost = composite(json!([sacrifice_an_artifact(), {"cost":"TAP_SOURCE"}]));
+    let probe = json!([activated(json!([cost]), one())]);
+    let mut g = Game::new(&[
+        (card("test.probe", "Artifact", "{0}", probe), 1),
+        (card("test.other", "Artifact", "{0}", json!([])), 1),
+    ]);
+    g.act("cast test.probe NORMAL");
+    g.act("cast test.other NORMAL");
+    g.act("act test.probe go");
+    assert_eq!(g.life(), 21);
+    assert_eq!(g.count("graveyards", "test.other"), 1);
+}
+
+/// REQ-CAST-001, CR 302.6, 602.5a: a {T} inside COMPOSITE is a tap symbol for a creature that
+/// came under its controller's control this turn.
+#[test]
+fn req_cast_001_composite_tap_symbol_needs_a_continuously_controlled_creature() {
+    for (ty, offered) in [("Creature", false), ("Artifact", true)] {
+        let cost = composite(json!([{"cost":"TAP_SOURCE"}]));
+        let probe = json!([activated(json!([cost]), one())]);
+        let mut g = Game::new(&[(card("test.probe", ty, "{0}", probe), 1)]);
+        g.act("cast test.probe NORMAL");
+        assert_eq!(g.offered("act test.probe go"), offered, "{ty}");
+    }
+}
