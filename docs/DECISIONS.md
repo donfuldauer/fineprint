@@ -14363,7 +14363,7 @@ asked for all four changes below (2026-12-09).
    schedule run everything. When such a run fails, job `main-status` opens a `ci:main-broken`
    issue, or comments on the open one. A passing run closes it. `work-issue` §1 step 0 works that
    issue before any plan issue. Gate PRs and platform-specific changes carry `ci:full`
-   (`work-issue` §5).
+   (`work-issue` §5). Amended by "#378 — main-status verdicts and runner shortages".
 4. **Caching.** Caches are restored on every run but saved only on runs that are not pull
    requests (`actions/cache/restore` and `actions/cache/save`). `CARGO_INCREMENTAL=0` and
    `CARGO_PROFILE_DEV_DEBUG=line-tables-only` shrink `target/` and link time.
@@ -15119,6 +15119,7 @@ failed jobs before anyone investigates. If the re-run is also cancelled with no 
 job does not block the merge (decided by the repository owner on PR #323, after the macOS job got
 no runner on three heads in a row): it is treated as passing provided every other check on the
 head is green, and the PR comment and RUN_LOG row say so. A job that ran any step still blocks.
+Amended by "#378 — main-status verdicts and runner shortages".
 
 **Rationale.** PR-activity subscriptions deliver CI failures, reviews and comments, but not CI
 turning green, and nothing delivers silence. Scheduled sessions repeatedly subscribed, ended their
@@ -17532,3 +17533,30 @@ module follows the [published Oathbreaker rules](https://oathbreakermtg.org/rule
 **Rationale:** CR 113.2c and 602.5c. Offered ids depend on which copies are present, so counting by them moves uses between copies.
 
 **Alternatives:** origin-based offered ids (changes the ids clients match against the view); effect ids for static grants (reissued on every board refresh).
+
+## #378 — main-status verdicts and runner shortages
+
+**Decision.**
+1. No engine change. Re-run the failed jobs of the latest `main` run once. The `ci:main-broken`
+   issue closes only when a run on `main` has every job green.
+2. `main-status` gives one of three verdicts. Broken: a job ended `failure`, except a `golden`
+   failure when none of `golden-corpus`, `golden-native` and `wasm` failed and at least one did
+   not succeed. Passed: every job ended `success`. Incomplete: anything else; print a notice and
+   leave the issue as it is. Unreadable job results fail the step without any write. `golden`
+   itself keeps failing closed.
+3. A `ci:main-broken` issue whose run shows only zero-step jobs, plus a `golden` failure caused
+   solely by them, is a runner shortage. Re-run once. It does not block other issues or merges.
+   `golden` is not a required check. A job that ran any step and failed, or was cancelled after
+   starting, still blocks, as does a `golden` failure with another cause.
+
+**Rationale.** In run 51305775955 the only jobs that did not succeed were three macOS jobs with
+zero steps (`c-demo`, `dotnet-demo`, `golden-native`) and `golden`, which failed in its first step
+because its macOS input never ran. Every job that got a runner passed, including
+`test (macos-latest)`. Run 51361783594 showed the same pattern, with no code failure in any
+completed job. Run 50309689781 had an abandoned macOS job, was evaluated as not failed and not
+cancelled, commented that CI passed and closed #376 although the run's conclusion was failure;
+run 51089819638 evaluated the same way.
+
+**Alternatives.** Dropping the macOS jobs, or letting `golden` pass without macOS: rejected, both
+lose platform verification. Only waiting: rejected. An automatic re-run from `main-status`:
+rejected, it cannot re-run a run that is still in progress and needs broader permissions.
