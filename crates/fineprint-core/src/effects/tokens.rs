@@ -103,6 +103,20 @@ pub trait TokenHost: EffectHost {
     ) -> Result<(), Interrupt> {
         Err(unsupported("tokens that enter attacking"))
     }
+    /// The listed tokens attack the player that `player`, a reference, names now, this turn if
+    /// able (CR 508.1d).
+    ///
+    /// # Errors
+    /// A host failure; hosts without combat refuse.
+    fn require_attack(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _ctx: &EvalContext,
+        _tokens: &[ObjectId],
+        _player: &Value,
+    ) -> Result<(), Interrupt> {
+        Err(unsupported("tokens that attack this turn if able"))
+    }
     /// A fresh card id whose characteristics are `spec` (CR 111.3), for one token.
     ///
     /// # Errors
@@ -236,6 +250,8 @@ struct Extras {
     except_defender: bool,
     /// The tokens enter attacking (CR 508.4).
     attacking: Option<Attack>,
+    /// The tokens attack the player this reference names this turn if able (CR 508.1d).
+    must_attack: Option<Value>,
     /// The tokens are tapped after they are created.
     tapped: bool,
     /// The counters the tokens get, kind to amount (amounts at least 1).
@@ -424,7 +440,7 @@ fn set_of(items: Vec<String>) -> BTreeSet<String> {
 
 /// The `CREATE_COPY_TOKEN.except` map (CR 707.9): copy exceptions plus the additional
 /// effects `tapped`, `attacking` and `counters` (CR 707.9e), `rememberAs` with
-/// `rememberAppend`, and `exceptDefendingPlayer`.
+/// `rememberAppend`, `attacksThisTurnIfAble` and `exceptDefendingPlayer`.
 fn exceptions_of(
     map: Option<&BTreeMap<String, Value>>,
 ) -> Result<(Vec<CopyException>, Extras), Interrupt> {
@@ -454,6 +470,17 @@ fn exceptions_of(
             "power" => CopyException::SetPower(ValueExpressionAST::Literal(int_of(WHAT, key, v)?)),
             "toughness" => {
                 CopyException::SetToughness(ValueExpressionAST::Literal(int_of(WHAT, key, v)?))
+            }
+            // CR 202.1b, 707.9b. "It has no mana cost."
+            "noManaCost" => {
+                if !bool_of(WHAT, key, v)? {
+                    continue;
+                }
+                CopyException::SetManaCost(None)
+            }
+            "attacksThisTurnIfAble" => {
+                extras.must_attack = Some(v.clone());
+                continue;
             }
             "tapped" => {
                 extras.tapped = bool_of(WHAT, key, v)?;
@@ -755,6 +782,11 @@ fn create_copy<H: TokenHost>(
     sources.sort_unstable();
     sources.dedup();
     let mut made = create_copies(host, choices, ctx, &sources, &exceptions, &extras)?;
+    if let Some(player) = &extras.must_attack
+        && !made.is_empty()
+    {
+        host.require_attack(choices, ctx, &made, player)?;
+    }
     if let Some(key) = extras.remember {
         if extras.append {
             let key = key.clone();

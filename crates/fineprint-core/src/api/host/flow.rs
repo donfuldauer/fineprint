@@ -515,6 +515,20 @@ impl ContinuousHost for World {
                     let Ok(found) = interp::resolve_reference(self, ctx, &reference) else {
                         continue;
                     };
+                    let players: Vec<u64> = found
+                        .items
+                        .iter()
+                        .filter_map(|r| match r {
+                            Referent::Player(p) => Some(p.get()),
+                            Referent::Object(_) => None,
+                        })
+                        .collect();
+                    if !players.is_empty() {
+                        effect
+                            .modification
+                            .params
+                            .insert(format!("boundPlayers:{key}"), players.into());
+                    }
                     let ids: Vec<u64> = found
                         .items
                         .iter()

@@ -129,6 +129,9 @@ pub(crate) struct Play {
     pub(super) used_turn: BTreeMap<(ObjectId, String), u32>,
     pub(super) used_game: BTreeMap<(ObjectId, String), u32>,
     pub(super) loyalty: BTreeSet<ObjectId>,
+    /// CR 702.142a. The creatures declared as attackers this turn, kept only in a match with a
+    /// card that asks for it.
+    pub(super) attacked: BTreeSet<ObjectId>,
     pub(crate) rules: RuleSet,
     pub(super) costs: CostStages,
     // Zones stores card-backed spells. This list orders both spells and cardless abilities.
@@ -224,6 +227,10 @@ impl Play {
         if !self.companions.is_empty() {
             out.extend_from_slice(b"companions");
             self.companions.encode_canonical(out);
+        }
+        if !self.attacked.is_empty() {
+            out.extend_from_slice(b"attacked-this-turn");
+            self.attacked.encode_canonical(out);
         }
         self.lands.encode_canonical(out);
         self.pools.encode_canonical(out);
@@ -325,9 +332,6 @@ pub(super) fn encode_expiry(expiry: &crate::effects::ExpiryHook, out: &mut Vec<u
     }
 }
 
-/// The keywords that stand for activated abilities the host offers.
-const ACTIVATED_KEYWORDS: [&str; 5] = ["EQUIP", "STATION", "CREW", "SADDLE", "NINJUTSU"];
-
 const BASIC_LAND_TYPES: [&str; 5] = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
 
 /// The land type of an intrinsic mana ability, by the identifier the layers give it.
@@ -352,6 +356,13 @@ impl World {
             .zones
             .object(id)
             .is_some_and(|o| self.events.markers().is_prepare_spell(o.card));
+        // CR 712.11a. A nonmodal card has its back face up here only while it enters transformed.
+        if self.play.back_faces.contains(&id)
+            && let Some(def) = self.zones.object(id).and_then(|o| self.defs.get(&o.card))
+            && def.layout == fineprint_dsl::card::LayoutBehavior::DfcNonmodal
+        {
+            return def.faces.get(1);
+        }
         self.face_at(
             id,
             u32::from(prepared || self.play.back_faces.contains(&id)),
@@ -395,22 +406,6 @@ impl World {
         self.play.error.take().map_or(Ok(()), Err)
     }
 
-    fn activations(printed: &[AbilityAST]) -> Vec<ActivatedAbilityAST> {
-        let mut abilities = Vec::new();
-        for ability in printed {
-            match ability {
-                AbilityAST::Activated(a) => abilities.push(a.clone()),
-                AbilityAST::Keyword(k) if ACTIVATED_KEYWORDS.contains(&k.keyword.as_str()) => {
-                    if let Ok(exp) = crate::keywords::KeywordRegistry::with_all().expand(k) {
-                        abilities.extend(exp.activated().into_iter().cloned());
-                    }
-                }
-                _ => {}
-            }
-        }
-        abilities
-    }
-
     /// Whether a continuous effect could change the activated abilities of this permanent
     /// (CR 613.1a, 613.1d, 613.1f). If not, they are those of its faces.
     fn abilities_modified(&self, id: ObjectId) -> bool {
@@ -426,11 +421,9 @@ impl World {
                 here && match &e.modification {
                     M::AddAbility(AbilityAST::Activated(_)) | M::RemoveAllAbilities => true,
                     M::AddAbility(AbilityAST::Keyword(k)) => {
-                        ACTIVATED_KEYWORDS.contains(&k.keyword.as_str())
+                        activated_keywords::names_activated_keyword(&k.keyword)
                     }
-                    M::RemoveKeyword(k) => {
-                        ACTIVATED_KEYWORDS.iter().any(|a| a.eq_ignore_ascii_case(k))
-                    }
+                    M::RemoveKeyword(k) => activated_keywords::names_activated_keyword(k),
                     M::CopyValues(_)
                     | M::CopyValuesWithProvenance { .. }
                     | M::ApplyCopyExceptions(_)
@@ -475,10 +468,10 @@ impl World {
             return self
                 .active_faces(id)
                 .into_iter()
-                .flat_map(|f| Self::activations(&f.abilities))
+                .flat_map(|f| activated_keywords::activations(&f.abilities))
                 .collect();
         };
-        let mut out = Self::activations(&abilities);
+        let mut out = activated_keywords::activations(&abilities);
         out.retain(|a| intrinsic_type(&a.base.ability_id).is_none());
         // Identifiers are local to a card: a grant can repeat a printed or a granted one. The
         // first keeps it.
@@ -642,10 +635,13 @@ impl World {
             }
             if !modified
                 && !has_type(face, "Land")
-                && !face
-                    .abilities
-                    .iter()
-                    .any(|a| matches!(a, AbilityAST::Activated(_)))
+                && !face.abilities.iter().any(|a| match a {
+                    AbilityAST::Activated(_) => true,
+                    AbilityAST::Keyword(k) => {
+                        activated_keywords::names_activated_keyword(&k.keyword)
+                    }
+                    _ => false,
+                })
             {
                 continue;
             }
@@ -854,6 +850,7 @@ impl World {
                             ..
                         } => {
                             self.finish_entry(&req, stack_object, &proposal)?;
+                            self.note_moved_source(stack_object, *object);
                         }
                         ActivateOutcome::RolledBack(_) => self.play.reversed = true,
                         other => return Err(failure(format!("activation: {other:?}"))),

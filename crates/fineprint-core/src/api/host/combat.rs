@@ -1282,6 +1282,14 @@ impl AttackHost for World {
     fn target_matches(&self, entry: &RuleEntry, _creature: ObjectId, target: AttackTarget) -> bool {
         match target {
             AttackTarget::Permanent(id) => self.combat_selects(entry, "attackTarget", id),
+            // CR 608.2h. A player named by a resolved effect was fixed then.
+            AttackTarget::Player(p)
+                if let Some(bound) = entry.modification.params.get("boundPlayers:attackTarget") =>
+            {
+                bound
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().any(|v| v.as_u64() == Some(p.get())))
+            }
             AttackTarget::Player(p) => entry
                 .modification
                 .params
@@ -1417,6 +1425,7 @@ impl AttackState for World {
 
     fn queue_attack_triggers(&mut self, declaration: &Declaration) {
         self.play.combat.declared |= !declaration.is_empty();
+        self.record_attacked(declaration);
         // CR 702.105a: the most life, or tied for it, among the players still in the game.
         let life = |p| crate::interp::InterpEnv::player_stat(self, p, &PlayerStat::Life);
         let players = crate::interp::InterpEnv::players(self);

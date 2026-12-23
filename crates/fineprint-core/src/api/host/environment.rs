@@ -66,6 +66,8 @@ impl World {
     }
 }
 
+use super::activated_keywords::ATTACKED_THIS_TURN;
+
 impl InterpEnv for World {
     fn opponents(&self, first: PlayerId, second: PlayerId) -> bool {
         !crate::format::paired::allied(&self.game, first, second)
@@ -117,6 +119,9 @@ impl InterpEnv for World {
             _ => None,
         } {
             view.designations.insert(day.into());
+        }
+        if self.play.attacked.contains(&id) {
+            view.designations.insert(ATTACKED_THIS_TURN.into());
         }
         Some(view)
     }

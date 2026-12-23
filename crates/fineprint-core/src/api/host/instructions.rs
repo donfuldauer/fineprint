@@ -3,6 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! Instruction dispatch, replacement processing and expiry of registered effects.
+use super::activated_keywords::SELF_VAR;
 use super::*;
 use crate::effects::{
     self, EffectHost, ExileReturn, ExpiryHook, PlayPermission, Prohibited, TurnEvent,
@@ -50,7 +51,7 @@ pub(super) struct Hooks {
 }
 
 // The internal binding of what `var` names for a MOVE once its object has changed zones.
-fn moved_key(var: &str) -> String {
+pub(super) fn moved_key(var: &str) -> String {
     format!("{var}@moved")
 }
 
@@ -521,7 +522,7 @@ impl World {
         .then_some(moved.new)
     }
 
-    fn move_action(
+    pub(super) fn move_action(
         &mut self,
         choices: &mut ChoiceContext<'_>,
         ctx: &EvalContext,
@@ -531,6 +532,7 @@ impl World {
             objects,
             to_zone,
             tapped,
+            transformed,
             ..
         } = i
         else {
@@ -541,6 +543,15 @@ impl World {
             && let Some(found) = local.bindings.remove(&moved_key(var))
         {
             local.bindings.insert(var.clone(), found);
+        }
+        if matches!(objects, ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
+            && let Some(found) = local.bindings.remove(&moved_key(SELF_VAR))
+            && let [interp::Referent::Object(id)] = found.as_slice()
+        {
+            local.source = Some(*id);
+        }
+        if *transformed == Some(true) {
+            return self.enter_transformed(choices, &local, i);
         }
         if *tapped != Some(true) || *to_zone != Zone::Battlefield {
             return self.zone_action(choices, &local, i);
@@ -655,7 +666,9 @@ impl World {
         if !self.attachment_rules_allow(id, host) {
             return false;
         }
-        if s.card_types.contains("Creature") || s.card_types.contains("Battle") {
+        if s.card_types.contains("Creature") && !self.can_reconfigure(id)
+            || s.card_types.contains("Battle")
+        {
             return false;
         }
         if s.subtypes.contains("Aura") {

@@ -226,10 +226,8 @@ fn for_each<H: FlowHost>(
     // CR 608.2h: determined only once.
     let elements: Vec<Referent> = match iterator {
         EventSubject::Object(ObjectSelectorAST::Ref(r))
-            if matches!(
-                bind,
-                Some("$lifePlayer" | "$villainPlayer" | "$myriadOpponent")
-            ) =>
+            if matches!(r, ReferenceAST::EachOpponent)
+                || matches!(bind, Some("$lifePlayer" | "$villainPlayer")) =>
         {
             // CR 702.116a: "for each opponent other than defending player".
             let defender = if bind == Some("$myriadOpponent") {

@@ -286,6 +286,15 @@ impl TokenHost for World {
     ) -> Result<(), Interrupt> {
         self.put_attacking(choices, tokens, player)
     }
+    fn require_attack(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &crate::interp::EvalContext,
+        tokens: &[ObjectId],
+        player: &serde_json::Value,
+    ) -> Result<(), Interrupt> {
+        self.attack_requirement(choices, ctx, tokens, player)
+    }
     fn vocabulary(&self) -> &RulesVocabulary {
         self.vocabulary
     }

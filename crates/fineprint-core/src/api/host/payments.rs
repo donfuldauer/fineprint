@@ -1093,7 +1093,8 @@ impl World {
                 self.zones
                     .object(id)
                     .is_some_and(|o| zs.contains(&super::environment::zone(o.zone.kind())))
-            });
+            })
+            && self.keyword_step_allows(id, &a.base.ability_id);
         ActivationFacts {
             controller: self.live_controller(id).unwrap_or(p),
             timing: a.timing,
@@ -1786,7 +1787,19 @@ impl CostHost for World {
                     CostAction::Discard { .. } | CostAction::Reveal => {
                         obj.owner == p && obj.zone == Zone::Hand
                     }
-                    CostAction::Exile { zone } => obj.zone == *zone && obj.owner == p,
+                    CostAction::Exile { zone } => {
+                        // CR 702.167a. A cost can choose among several zones.
+                        let listed = match selector {
+                            Some(ObjectSelectorAST::Filter(f)) => f.zones.as_deref(),
+                            _ => None,
+                        };
+                        (obj.zone == *zone || listed.is_some_and(|zs| zs.contains(&obj.zone)))
+                            && if obj.zone == Zone::Battlefield {
+                                self.live_controller(*id) == Some(p)
+                            } else {
+                                obj.owner == p
+                            }
+                    }
                     CostAction::RemoveCounters { kind, amount } => obj
                         .counters
                         .get(kind)

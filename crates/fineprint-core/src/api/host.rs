@@ -28,6 +28,8 @@ use fineprint_dsl::expr::ObjectSelectorAST;
 use fineprint_dsl::vocab::RulesVocabulary;
 
 mod action_native;
+mod activated_keywords;
+pub(crate) use activated_keywords::{names_activated_keyword, unsupported_keyword};
 mod carnival;
 mod casual;
 mod combat;
@@ -1192,6 +1194,7 @@ impl TurnHost for World {
         self.play.discarded.clear();
         self.play.died.clear();
         self.play.used_turn.clear();
+        self.play.attacked.clear();
         self.play.loyalty.clear();
         // CR 302.6, 500.1. Advance the shared turn clock once before
         // recording each member's control cutoff and expiring effects.

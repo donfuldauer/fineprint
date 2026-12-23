@@ -578,6 +578,9 @@ impl World {
                     }
                 }
             }
+            if event == EventKind::ZoneChange {
+                extra.extend(self.unearthed_replacement(source));
+            }
             for a in face.abilities.iter().chain(&extra) {
                 let AbilityAST::Replacement(a) = a else {
                     continue;
@@ -1155,6 +1158,7 @@ impl World {
                 .ok_or_else(|| failure("missing entry projection".into()))?;
             if self.play.back_faces.contains(&object) || self.play.play_back == Some(object) {
                 projected.play.back_faces.insert(entrant);
+                projected.show_back(entrant)?;
             }
             if plan.transformed {
                 projected

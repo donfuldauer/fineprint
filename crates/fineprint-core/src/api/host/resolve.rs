@@ -630,7 +630,7 @@ impl World {
                 Layer::L3,
                 LayerModification::SetText(crate::layers::overload::text(&base.rules_text)),
             ),
-            "IMPENDING" | "BESTOW" => {
+            "IMPENDING" | "BESTOW" | "RECONFIGURE" => {
                 let mut types = base.card_types;
                 types.remove("Creature");
                 let subtypes = if mode == "BESTOW" {
@@ -683,7 +683,7 @@ impl World {
         let mut expired = vec![];
         for (&id, (cast_mode, effect)) in &self.play.cost_layers {
             if self.zones.object(id).is_none()
-                || cast_mode == "BESTOW"
+                || matches!(cast_mode.as_str(), "BESTOW" | "RECONFIGURE")
                     && self
                         .permanents
                         .get(id)
@@ -1154,6 +1154,7 @@ impl ResolveState for World {
             super::triggers::bind_fields(&mut ctx, &t.bindings);
             self.follow_captured(&mut ctx, t);
         }
+        self.follow_source(&mut ctx, e, index);
         for t in &check.legal {
             let i = t.slot as usize;
             if i > 4096 {
