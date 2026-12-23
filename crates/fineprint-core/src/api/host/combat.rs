@@ -6,7 +6,7 @@
 //! The choice session replays from the turn boundary. Declarations use the same transactions
 //! as casting so a suspended cost payment cannot publish a partially declared attack.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
 use fineprint_dsl::ability::{EventKind, RuleKind, StaticEffect};
@@ -1131,6 +1131,13 @@ impl AttackState for World {
         let most = players.iter().copied().filter_map(life).max();
         let leading: BTreeSet<PlayerId> =
             players.into_iter().filter(|&p| life(p) == most).collect();
+        // CR 702.121a, 508.6: the opponents each player attacked with a creature.
+        let mut attacked: BTreeMap<PlayerId, BTreeSet<PlayerId>> = BTreeMap::new();
+        for (&id, &target) in declaration {
+            if let (Some(p), AttackTarget::Player(opponent)) = (self.live_controller(id), target) {
+                attacked.entry(p).or_default().insert(opponent);
+            }
+        }
         for (&id, &target) in declaration {
             self.publish(Domain::AttackDeclared {
                 attacker: id,
@@ -1139,7 +1146,16 @@ impl AttackState for World {
                     AttackTarget::Player(p) => crate::view::Holder::Player(p),
                 },
             });
-            let mut event = combat_event(EventKind::Attacks, id);
+            let opponents = self
+                .live_controller(id)
+                .and_then(|p| attacked.get(&p))
+                .map_or(0, BTreeSet::len);
+            let mut event = combat_event(EventKind::Attacks, id).with_field(
+                "opponentsAttacked",
+                EventField::Value(fineprint_dsl::ability::FilterValue::Int(
+                    i64::try_from(opponents).unwrap_or(i64::MAX),
+                )),
+            );
             if declaration.len() == 1 {
                 event.kinds.push(EventKind::AttacksAlone);
             }

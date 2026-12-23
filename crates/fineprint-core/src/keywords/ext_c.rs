@@ -37,7 +37,7 @@ use fineprint_dsl::effect::{
     TokenSource,
 };
 use fineprint_dsl::expr::{
-    Cmp, Direction, HistoryQuery, ObjectSelectorAST, OrderKey, Ordering, PlayerGroup,
+    Cmp, Direction, HistoryQuery, MathOp, ObjectSelectorAST, OrderKey, Ordering, PlayerGroup,
     PlayerSelectorAST, PredicateAST, ReferenceAST, SelectorFilter, ValueExpressionAST, Zone,
 };
 use fineprint_dsl::mana::ManaCostDSL;
@@ -117,8 +117,9 @@ const COST_PAID_PREFIX: &str = "costPaid.";
 const EXTORT_DECLINED_KEY: &str = "extort.declined";
 /// The resolution-memory key holding the total life lost by extort's LOSE_LIFE.
 const EXTORT_LOST_KEY: &str = "resolution.lifeLostThisWay";
-/// The memory key of the number of opponents attacked this combat (melee, CR 702.121a).
-const MELEE_KEY: &str = "melee.opponentsAttacked";
+/// The variable the melee trigger binds the number of opponents attacked to (CR 702.121a). The
+/// trigger's X is its value.
+const MELEE_VAR: &str = "$meleeOpponents";
 /// The memory key of the sacrificed permanent's mana value (emerge, CR 702.119a).
 const EMERGE_MV_KEY: &str = "emerge.sacrificedManaValue";
 /// The memory key of the total power of the creatures tapped to crew (CR 702.122a).
@@ -901,10 +902,11 @@ fn expand_myriad(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 // CR 702.121
 // CR 702.121a
 // CR 702.121b
-/// MELEE (CR 702.121): TRIGGERED k0 on `ATTACKS` (subject S). Effect: `CREATE_CONTINUOUS_EFFECT
-/// {[CHAR 7c MODIFY_PT power = toughness = {"MEMORY":"melee.opponentsAttacked"} on S],
-/// UNTIL_END_OF_TURN}` (+1/+1 for each opponent you attacked with a creature this combat). Each
-/// instance triggers separately (CR 702.121b).
+/// MELEE (CR 702.121): TRIGGERED k0 on `ATTACKS` (subject S), binding the event's
+/// `opponentsAttacked` to `$meleeOpponents`, which is this trigger's X. Effect:
+/// `CREATE_CONTINUOUS_EFFECT{[CHAR 7c MODIFY_PT power = toughness = X + 0 on S],
+/// UNTIL_END_OF_TURN}` (+1/+1 for each opponent you attacked with a creature this combat).
+/// Each instance triggers separately (CR 702.121b).
 const MELEE: KeywordMacro = KeywordMacro {
     id: "MELEE",
     name: "Melee",
@@ -918,8 +920,14 @@ const MELEE: KeywordMacro = KeywordMacro {
 /// CR 702.121a.
 fn expand_melee(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let mut pump = Modification::new("MODIFY_PT");
-    pump.power = Some(PtValue::Expr(memory(MELEE_KEY)));
-    pump.toughness = Some(PtValue::Expr(memory(MELEE_KEY)));
+    // X + 0: a power or toughness is encoded as a number or an object, never as the bare "X".
+    let bonus = ValueExpressionAST::Math {
+        op: MathOp::Add,
+        lhs: Box::new(ValueExpressionAST::X),
+        rhs: Box::new(ValueExpressionAST::Literal(0)),
+    };
+    pump.power = Some(PtValue::Expr(bonus.clone()));
+    pump.toughness = Some(PtValue::Expr(bonus));
     let effect = continuous(
         vec![char_effect(Layer::L7c, self_ref(), pump)],
         DurationAST::UntilEndOfTurn,
@@ -927,7 +935,14 @@ fn expand_melee(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     Ok(expansion(vec![AbilityAST::Triggered(triggered(
         a,
         0,
-        self_event(EventKind::Attacks, None, None),
+        self_event(
+            EventKind::Attacks,
+            None,
+            Some(BTreeMap::from([(
+                "opponentsAttacked".to_owned(),
+                MELEE_VAR.to_owned(),
+            )])),
+        ),
         vec![effect],
     ))]))
 }

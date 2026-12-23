@@ -25,7 +25,10 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
                 continue;
             }
             EventField::Player(p) => Referent::Player(*p),
-            EventField::Value(fineprint_dsl::ability::FilterValue::Int(n)) if k == "$entryX" => {
+            // CR 702.121a. Melee's own X, read after any X of its source.
+            EventField::Value(fineprint_dsl::ability::FilterValue::Int(n))
+                if k == "$entryX" || k == "$meleeOpponents" =>
+            {
                 ctx.x = Some(*n);
                 continue;
             }

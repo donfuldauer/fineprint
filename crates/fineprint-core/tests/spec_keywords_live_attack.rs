@@ -515,3 +515,39 @@ fn req_dsl_014_dethrone_ignores_attacks_on_planeswalkers() {
     g.settle();
     assert_eq!(power(&g), json!(2));
 }
+
+/// REQ-DSL-014, CR 702.121a: melee counts each opponent attacked with a creature this combat,
+/// once each, whichever creature attacked them.
+#[test]
+fn req_dsl_014_melee_counts_the_opponents_attacked() {
+    let mine = || {
+        vec![
+            subject(json!([keyword("MELEE")])),
+            card(OTHER, "Creature", json!([])),
+        ]
+    };
+    for (others, bonus) in [(vec![], 1), (vec![P2], 1), (vec![P3], 2), (vec![P3, P2], 2)] {
+        let mut g = Game::new(4, mine(), vec![]);
+        g.play(SUBJECT);
+        let mut targets = vec![ChoiceTarget::Player(P2)];
+        for p in others {
+            g.play(OTHER);
+            targets.push(ChoiceTarget::Player(p));
+        }
+        g.declare(&targets);
+        g.settle();
+        assert_eq!(power(&g), json!(2 + bonus));
+        g.main(P2);
+        assert_eq!(power(&g), json!(2), "until end of turn");
+    }
+}
+
+/// REQ-DSL-014, CR 702.121a: an attacked planeswalker is not an attacked opponent.
+#[test]
+fn req_dsl_014_melee_counts_players_only() {
+    let (mut g, luminary) = against_luminary(vec![subject(json!([keyword("MELEE")]))]);
+    g.play(SUBJECT);
+    g.declare(&[luminary]);
+    g.settle();
+    assert_eq!(power(&g), json!(2));
+}
