@@ -427,3 +427,156 @@ fn req_dsl_010_resolved_rules_remember_their_target() {
     g.begin("test.chosen", "NORMAL");
     assert_eq!(g.window().0, "{1}");
 }
+
+/// An enchantment with "players can't ...", as `extra` completes it.
+fn ban(extra: Value) -> CardDefinitionDSL {
+    let mut r = json!({"type":"RULE","kind":"PROHIBITION","players":{"players":"ALL_PLAYERS"}});
+    r.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    card("test.ban", "Enchantment", "{0}", json!([rule(r)]))
+}
+
+/// REQ-DSL-013; CR 101.2, 601.3, 602.5, 605.3a: a prohibition covers only the spells, sources,
+/// zones and abilities it describes.
+#[test]
+fn req_dsl_013_prohibitions_apply_only_to_what_they_describe() {
+    let free = activated("go", json!([{"cost":"PAY_LIFE","amount":{"LITERAL":1}}]));
+    // The offers with this prohibition: an artifact spell, a creature spell, the ability of an
+    // enchantment, the ability of a creature, a mana ability.
+    let offers = |extra: Value| {
+        let mut g = Game::new(vec![
+            ban(extra),
+            card("test.artifact", "Artifact", "{0}", json!([])),
+            card("test.creature", "Creature", "{0}", json!([])),
+            card("test.shrine", "Enchantment", "{0}", json!([free])),
+            card("test.beast", "Creature", "{0}", json!([free])),
+            def(LAND_GREEN),
+        ]);
+        g.play(ID_LAND_GREEN, "LAND");
+        g.play("test.shrine", "NORMAL");
+        g.play("test.beast", "NORMAL");
+        g.play("test.ban", "NORMAL");
+        let land = g.object(ID_LAND_GREEN);
+        [
+            g.casts("test.artifact"),
+            g.casts("test.creature"),
+            g.offered("test.shrine", "go").is_some(),
+            g.offered("test.beast", "go").is_some(),
+            g.actions()
+                .iter()
+                .any(|a| matches!(a, ChoiceResponse::Activate { object, .. } if *object == land)),
+        ]
+    };
+    for (extra, expected) in [
+        (json!({"action":"NONE"}), [true, true, true, true, true]),
+        (json!({"action":"CAST"}), [false, false, true, true, true]),
+        (
+            json!({"action":"CAST","objects":{"zones":["STACK"],"pred":"IS_CREATURE"}}),
+            [true, false, true, true, true],
+        ),
+        (
+            json!({"action":"CAST","exceptFrom":["HAND"]}),
+            [true, true, true, true, true],
+        ),
+        (
+            json!({"action":"CAST","exceptFrom":["GRAVEYARD"]}),
+            [false, false, true, true, true],
+        ),
+        (
+            json!({"action":"ACTIVATE"}),
+            [true, true, false, false, false],
+        ),
+        (
+            json!({"action":"ACTIVATE","exceptManaAbilities":true}),
+            [true, true, false, false, true],
+        ),
+        (
+            json!({"action":"ACTIVATE","objects":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}}),
+            [true, true, true, false, true],
+        ),
+    ] {
+        assert_eq!(offers(extra.clone()), expected, "{extra}");
+    }
+}
+
+/// REQ-CAST-001, REQ-DSL-013; CR 601.2e, 602.2b: what a prohibition leaves alone can also be
+/// carried through to resolution, not just proposed.
+#[test]
+fn req_cast_001_unaffected_actions_complete_under_a_prohibition() {
+    let free = activated("go", json!([{"cost":"PAY_LIFE","amount":{"LITERAL":1}}]));
+    for extra in [
+        json!({"action":"CAST","objects":{"zones":["STACK"],"pred":"IS_CREATURE"}}),
+        json!({"action":"CAST","exceptFrom":["HAND"]}),
+        json!({"action":"ACTIVATE","objects":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}}),
+    ] {
+        let mut g = Game::new(vec![
+            ban(extra.clone()),
+            card("test.probe", "Sorcery", "{0}", json!([spell()])),
+            card("test.shrine", "Enchantment", "{0}", json!([free])),
+        ]);
+        g.play("test.shrine", "NORMAL");
+        g.play("test.ban", "NORMAL");
+        g.play("test.probe", "NORMAL");
+        assert_eq!(g.life(), 21, "{extra}");
+        g.play("test.shrine", "go");
+        assert_eq!(g.life(), 21, "{extra}: one paid, one gained");
+    }
+}
+
+/// REQ-DSL-014; CR 702.61a, 702.61b: while a spell with split second is on the stack, nobody
+/// casts spells or activates abilities other than mana abilities; once it has left, or on a
+/// permanent, it does nothing.
+#[test]
+fn req_dsl_014_split_second_works_only_on_the_stack() {
+    for (kind, split) in [("Instant", true), ("Instant", false), ("Creature", true)] {
+        let mut abilities = vec![];
+        if kind == "Instant" {
+            abilities.push(spell());
+        }
+        if split {
+            abilities.push(keyword("SPLIT_SECOND", json!({})));
+        }
+        let free = activated("go", json!([{"cost":"PAY_LIFE","amount":{"LITERAL":1}}]));
+        let mut g = Game::new(vec![
+            card("test.quick", kind, "{0}", json!(abilities)),
+            card("test.reply", "Instant", "{0}", json!([spell()])),
+            card("test.shrine", "Enchantment", "{0}", json!([free])),
+            rock("test.rock", colorless()),
+        ]);
+        g.play("test.shrine", "NORMAL");
+        g.play("test.rock", "NORMAL");
+        g.begin("test.quick", "NORMAL");
+        let state = |g: &Game| {
+            [
+                g.casts("test.reply"),
+                g.offered("test.shrine", "go").is_some(),
+                g.offered("test.rock", "make").is_some(),
+            ]
+        };
+        assert_eq!(state(&g), [!split, !split, true], "{kind} {split}");
+        g.answer(ChoiceResponse::PassPriority);
+        assert_eq!(g.req().chooser, P2);
+        let casts = |a: &ChoiceResponse| matches!(a, ChoiceResponse::InitiateCast { .. });
+        assert_eq!(g.actions().iter().any(casts), !split, "the opponent");
+        g.settle();
+        assert_eq!(state(&g), [true; 3], "{kind} {split}: resolved");
+    }
+}
+
+/// REQ-DSL-014, REQ-DSL-010; CR 702.50a: the rule that epic creates names the epic spell as its
+/// own source; it prohibits its controller's later spells, not that object.
+#[test]
+fn req_dsl_014_epic_rule_prohibits_later_spells() {
+    let epic = json!({"kind":"SPELL","abilityId":"run","effect":[
+        {"op":"CREATE_CONTINUOUS_EFFECT","duration":{"kind":"PERMANENT"},"effects":[
+            {"type":"RULE","kind":"PROHIBITION","keyword":"EPIC","objects":{"ref":"SELF"},
+                "players":{"ref":"CONTROLLER"},"action":"CAST"}]}]});
+    let mut g = Game::new(vec![
+        card("test.epic", "Sorcery", "{0}", json!([epic])),
+        card("test.reply", "Instant", "{0}", json!([spell()])),
+    ]);
+    assert!(g.casts("test.reply"));
+    g.play("test.epic", "NORMAL");
+    assert!(!g.casts("test.reply"));
+}

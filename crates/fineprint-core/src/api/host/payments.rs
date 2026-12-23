@@ -1247,6 +1247,8 @@ impl PayState for World {
                     p,
                     Zone::Battlefield,
                     *source,
+                    true,
+                    |e| self.prohibition_covers(e, p, *source, None),
                 )
                 .is_none()
             })

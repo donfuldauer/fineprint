@@ -134,13 +134,8 @@ impl World {
                 let Some(n) = params.get("n").and_then(|v| v.as_i64()).filter(|n| *n > 0) else {
                     continue;
                 };
-                if crate::actions::cast_prohibition(
-                    &self.play.rules,
-                    p,
-                    fineprint_dsl::expr::Zone::Hand,
-                    id,
-                )
-                .is_some()
+                let hand = fineprint_dsl::expr::Zone::Hand;
+                if !(0..=1).any(|i| self.may_cast_face(&self.play.rules, p, hand, id, i))
                     || has_type(face, "Land")
                     || !(has_type(face, "Instant")
                         || keyword(face, "Flash")

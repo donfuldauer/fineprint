@@ -327,7 +327,7 @@ impl World {
             return Ok(());
         }
         let rules = self.live_rules()?;
-        if crate::actions::cast_prohibition(&rules, caster, zone, object).is_some() {
+        if !(0..=1).any(|face| self.may_cast_face(&rules, caster, zone, object, face)) {
             return Ok(());
         }
         self.play.rules = rules;
@@ -349,10 +349,15 @@ impl World {
         object: ObjectId,
     ) -> Result<(), Interrupt> {
         use crate::choice::*;
+        let Some(record) = self.zones.object(object) else {
+            return Ok(());
+        };
+        let zone = super::environment::zone(record.zone.kind());
         let options: Vec<_> = (0..=1)
             .filter_map(|face_index| {
                 let face = self.face_at(object, face_index)?;
                 if super::play::has_type(face, "Land")
+                    || !self.may_cast_face(&self.play.rules, caster, zone, object, face_index)
                     || !self.spell_supported(caster, object, face)
                 {
                     return None;

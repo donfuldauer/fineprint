@@ -766,6 +766,22 @@ impl World {
             .collect()
     }
 
+    /// CR 601.3. No rule in `rules` prohibits `p` from casting this face of `id` from `zone`.
+    pub(super) fn may_cast_face(
+        &self,
+        rules: &RuleSet,
+        p: PlayerId,
+        zone: Zone,
+        id: ObjectId,
+        face: u32,
+    ) -> bool {
+        self.face_at(id, face).is_some()
+            && crate::actions::cast_prohibition(rules, p, zone, id, |e| {
+                self.prohibition_covers(e, p, id, Some((face, "NORMAL")))
+            })
+            .is_none()
+    }
+
     // CR 734.1. Searching creates a private casting window, with the normal
     // proposal and nested payment transactions. Passing resumes selection.
     pub(super) fn during_search(
@@ -780,8 +796,7 @@ impl World {
                 .library(p)
                 .into_iter()
                 .filter(|&id| {
-                    crate::actions::cast_prohibition(&self.play.rules, p, Zone::Library, id)
-                        .is_none()
+                    self.may_cast_face(&self.play.rules, p, Zone::Library, id, 0)
                         && self.cost_rules(id, 0).iter().any(|r| {
                             r.kind == fineprint_dsl::ability::RuleKind::CastPermission
                                 && r.params.get("duringSearch").is_some_and(|v| v == true)
@@ -1085,6 +1100,24 @@ impl ActionHost for World {
             view.zone = super::environment::zone(record.zone.kind());
             self.covers(entry, &view)
         })
+    }
+    fn prohibition_covers(
+        &self,
+        entry: &RuleEntry,
+        player: PlayerId,
+        object: ObjectId,
+        spell: Option<(u32, &str)>,
+    ) -> bool {
+        use crate::interp::InterpEnv;
+        if !crate::actions::describes_objects(entry) {
+            return true;
+        }
+        match spell {
+            Some((face, mode)) => self.permission_covers(entry, player, object, face, Some(mode)),
+            None => InterpEnv::object(self, object)
+                .or_else(|| InterpEnv::lki(self, object))
+                .is_some_and(|view| self.covers(entry, &view)),
+        }
     }
     fn timing(&self, player: PlayerId) -> TimingContext {
         TimingContext {

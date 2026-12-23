@@ -29,8 +29,8 @@ use crate::events::{CounterTarget, DamageTarget, EventBatch, GameEvent, Step};
 use crate::interp::{EvalContext, resolve_players, select_filtered, select_objects};
 use crate::keywords::{KeywordFacts, KeywordRegistry};
 use crate::layers::{
-    EffectOrigin, Evaluated, PlayerAffected, PostLayerEnvironment, RuleEffect, RuleEntry, RuleSet,
-    build_rule_set, literal_of,
+    EffectOrigin, Evaluated, PlayerAffected, PostLayerEffects, PostLayerEnvironment, RuleEffect,
+    RuleEntry, RuleSet, build_rule_set, literal_of,
 };
 use crate::permanent::{AttackState as Attacking, AttackTarget};
 use crate::sba::SbaEnvironment;
@@ -199,6 +199,54 @@ impl World {
         rules
     }
 
+    /// CR 113.6b, 702.61a. What a spell prohibits while it is on the stack. Its other rules that
+    /// function there are about casting the spell itself and are read then (`cost_rules`).
+    fn register_stack_prohibitions(&self, effects: &mut PostLayerEffects) -> Result<(), Interrupt> {
+        let board = Board::of(self);
+        for entry in &self.play.stack {
+            if !matches!(entry.kind, crate::resolve::EntryKind::Spell(_)) {
+                continue;
+            }
+            let Some(spell) = board.live_value(entry.id) else {
+                continue;
+            };
+            for ability in &spell.characteristics.abilities {
+                for modification in
+                    self.functioning_rules(ability, entry.id, entry.controller, Zone::Stack)
+                {
+                    if modification.kind != RuleKind::Prohibition {
+                        continue;
+                    }
+                    let players = match modification.params.get("players") {
+                        None => {
+                            PlayerAffected::Fixed(self.game.turn_order().iter().copied().collect())
+                        }
+                        Some(raw) => match serde_json::from_value(raw.clone()) {
+                            Ok(selector) => PlayerAffected::Selector(selector),
+                            Err(_) => continue,
+                        },
+                    };
+                    let effect = RuleEffect {
+                        source: Some(entry.id),
+                        controller: entry.controller,
+                        timestamp: self
+                            .game
+                            .timestamps()
+                            .object_timestamp(entry.id)
+                            .unwrap_or_else(|| Timestamp::new(entry.id.get())),
+                        origin: EffectOrigin::Static { granted_at: None },
+                        players,
+                        modification,
+                    };
+                    effects
+                        .register_rule(EffectId::new(effects.len() as u64), effect)
+                        .map_err(|e| failure(format!("stack rule: {e:?}")))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Rebuild from the layer-evaluated board at every declaration and priority window.
     pub(super) fn live_rules(&self) -> Result<RuleSet, Interrupt> {
         let mut effects = self.live_player_effects()?;
@@ -339,6 +387,7 @@ impl World {
                 }
             }
         }
+        self.register_stack_prohibitions(&mut effects)?;
         Ok(build_rule_set(&effects, self))
     }
 
