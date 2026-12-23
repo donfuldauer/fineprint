@@ -482,3 +482,36 @@ fn req_dsl_014_extort_counts_only_life_actually_lost() {
     let life = extort(3, vec![card(LUMINARY, "Enchantment", shield)]);
     assert_eq!(life, [21, 20, 19]);
 }
+
+fn power(g: &Game) -> Value {
+    g.permanent(SUBJECT)["evaluatedCharacteristics"]["power"].clone()
+}
+
+/// REQ-DSL-014, CR 702.105a: dethrone puts one counter when the attacked player has the most
+/// life or is tied for it.
+#[test]
+fn req_dsl_014_dethrone_needs_the_player_with_the_most_life() {
+    for (seats, gains, counters) in [(2, 0, json!(1)), (2, 1, Value::Null), (3, 0, json!(1))] {
+        let gain = trigger(
+            "gain",
+            "ENTERS",
+            json!({"ref":"SELF"}),
+            json!([{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":gains}}]),
+        );
+        let abilities = json!([keyword("DETHRONE"), gain]);
+        let mut g = Game::new(seats, vec![subject(abilities)], vec![]);
+        g.play(SUBJECT);
+        g.attack(P2);
+        assert_eq!(g.permanent(SUBJECT)["counters"]["+1/+1"], counters);
+    }
+}
+
+/// REQ-DSL-014, CR 702.105a: attacking a planeswalker isn't attacking its controller.
+#[test]
+fn req_dsl_014_dethrone_ignores_attacks_on_planeswalkers() {
+    let (mut g, luminary) = against_luminary(vec![subject(json!([keyword("DETHRONE")]))]);
+    g.play(SUBJECT);
+    g.declare(&[luminary]);
+    g.settle();
+    assert_eq!(power(&g), json!(2));
+}

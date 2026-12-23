@@ -27,7 +27,7 @@ use crate::combat::{
 };
 use crate::effects::EffectHost;
 use crate::events::{CounterTarget, DamageTarget, EventBatch, GameEvent, Step};
-use crate::interp::{EvalContext, resolve_players, select_filtered, select_objects};
+use crate::interp::{EvalContext, PlayerStat, resolve_players, select_filtered, select_objects};
 use crate::keywords::{KeywordFacts, KeywordRegistry};
 use crate::layers::{
     EffectOrigin, Evaluated, PlayerAffected, PostLayerEnvironment, RuleEffect, RuleEntry, RuleSet,
@@ -1125,6 +1125,12 @@ impl AttackState for World {
 
     fn queue_attack_triggers(&mut self, declaration: &Declaration) {
         self.play.combat.declared |= !declaration.is_empty();
+        // CR 702.105a: the most life, or tied for it, among the players still in the game.
+        let life = |p| crate::interp::InterpEnv::player_stat(self, p, &PlayerStat::Life);
+        let players = crate::interp::InterpEnv::players(self);
+        let most = players.iter().copied().filter_map(life).max();
+        let leading: BTreeSet<PlayerId> =
+            players.into_iter().filter(|&p| life(p) == most).collect();
         for (&id, &target) in declaration {
             self.publish(Domain::AttackDeclared {
                 attacker: id,
@@ -1142,7 +1148,18 @@ impl AttackState for World {
             }
             let field = match target {
                 AttackTarget::Permanent(o) => EventField::Object(o),
-                AttackTarget::Player(p) => EventField::Player(p),
+                AttackTarget::Player(p) => {
+                    // Only an attacked player is a `defender`, not one whose permanent is.
+                    event = event
+                        .with_field("defender", EventField::Player(p))
+                        .with_field(
+                            "defenderHasMostLife",
+                            EventField::Value(fineprint_dsl::ability::FilterValue::Bool(
+                                leading.contains(&p),
+                            )),
+                        );
+                    EventField::Player(p)
+                }
             };
             self.play
                 .combat
