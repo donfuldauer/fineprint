@@ -311,6 +311,27 @@ fn each_players_upkeep_counts_members_only_for_that_player() {
         assert_eq!(lost, if n == 2 { 2 } else { 0 }, "{player}");
     }
 }
+/// The life (seat 1, seat 2) lost in a two-player game when turn 4 reaches its main phase, for
+/// an upkeep ability of seat 1 that makes "that player" lose 1 life. Upkeeps 2, 3 and 4 pass.
+fn upkeep_losses(whose: Value) -> (i64, i64) {
+    let c = clock(whose, "THAT_PLAYER");
+    let snaps = play_in(vec![c], &[(1, "test.clock", "NORMAL")], 4, false);
+    let lost = |i: usize| {
+        let life = |s: &Snap| s.state["players"][i]["life"].as_i64().unwrap();
+        life(&snaps[0]) - life(snaps.last().unwrap())
+    };
+    (lost(0), lost(1))
+}
+/// REQ-EVENT-002, REQ-DSL-003, CR 603.2b: "that player" is the player whose upkeep it is.
+#[test]
+fn each_players_upkeep_names_that_player_in_a_two_player_game() {
+    assert_eq!(upkeep_losses(json!({"players":"ALL_PLAYERS"})), (1, 2));
+}
+/// REQ-EVENT-002, REQ-DSL-003, CR 603.2b: only the opponent's upkeeps.
+#[test]
+fn each_opponents_upkeep_names_that_player_in_a_two_player_game() {
+    assert_eq!(upkeep_losses(json!({"ref":"EACH_OPPONENT"})), (0, 2));
+}
 fn echo() -> CardDefinitionDSL {
     card(
         "test.echo",

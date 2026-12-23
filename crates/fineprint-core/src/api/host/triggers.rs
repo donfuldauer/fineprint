@@ -1348,7 +1348,7 @@ impl World {
                 }
                 // CR 805.4d. Once for each such player if the ability refers to "that
                 // player", otherwise once for the step.
-                let bindings: Vec<_> = if team.len() > 1 && names_that_player(&r.ability) {
+                let bindings: Vec<_> = if names_that_player(&r.ability) {
                     players
                         .map(|&p| BTreeMap::from([(STEP_PLAYER.into(), EventField::Player(p))]))
                         .collect()
