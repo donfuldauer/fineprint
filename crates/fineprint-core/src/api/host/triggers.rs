@@ -917,6 +917,24 @@ impl World {
                 }
             }
             let mut events = events_from_batch_with_lki(batch, &self.lki);
+            // CR 607.2h, 702.154a. The linked ability triggers on the payment of its own cost.
+            if let Some((link, attacker)) = &self.play.combat.paying
+                && let Ok(link) = fineprint_dsl::ability::FilterValue::name(link.as_str())
+            {
+                for event in &mut events {
+                    if event
+                        .kinds
+                        .contains(&fineprint_dsl::ability::EventKind::Tapped)
+                    {
+                        event
+                            .fields
+                            .insert("paidCost".into(), EventField::Value(link.clone()));
+                        event
+                            .fields
+                            .insert("paidFor".into(), EventField::Object(*attacker));
+                    }
+                }
+            }
             for e in &mut events {
                 use fineprint_dsl::ability::{EventKind, FilterValue};
                 // CR 702.63a. Record the count immediately after this change,

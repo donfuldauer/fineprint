@@ -551,3 +551,132 @@ fn req_dsl_014_melee_counts_players_only() {
     g.settle();
     assert_eq!(power(&g), json!(2));
 }
+
+/// P1 attacks P2 with the first `attackers` creatures after playing `cards` in order. The
+/// returned game is at the first request after the declaration.
+fn enlist(cards: &[&str], attackers: usize) -> Game {
+    let mine = vec![
+        subject(json!([keyword("ENLIST")])),
+        card(OTHER, "Creature", json!([keyword("VIGILANCE")])),
+    ];
+    let mut g = Game::new(2, mine, vec![]);
+    for id in cards {
+        g.play(id);
+    }
+    g.declare(&vec![ChoiceTarget::Player(P2); attackers]);
+    g
+}
+
+fn tapped(g: &Game) -> usize {
+    let board = g.board();
+    board
+        .iter()
+        .filter(|c| c["status"]["tapped"] == true)
+        .count()
+}
+
+/// Answers the pending choice of a creature to enlist with the first `n` candidates and
+/// returns the number of candidates.
+fn choose_enlisted(g: &mut Game, n: usize) -> usize {
+    let r = g.request();
+    assert_eq!((r.min, r.max, r.reason.cr.as_str()), (0, 1, "CR 508.1g"));
+    let ChoicePayload::SelectObjectsFromZone { candidates } = r.payload else {
+        panic!("{r:?}")
+    };
+    g.answer(ChoiceResponse::SubmitObjectSelection {
+        objects: candidates[..n].to_vec(),
+    });
+    candidates.len()
+}
+
+/// REQ-DSL-014, REQ-TURN-002, CR 702.154a, 607.2h: tapping a creature for enlist adds its power
+/// until end of turn.
+#[test]
+fn req_dsl_014_enlist_adds_the_power_of_the_tapped_creature() {
+    let mut g = enlist(&[SUBJECT, OTHER], 1);
+    assert_eq!(choose_enlisted(&mut g, 1), 1);
+    g.settle();
+    assert_eq!((power(&g), tapped(&g)), (json!(4), 2));
+    g.after_combat();
+    assert_eq!(g.life(), [20, 16]);
+    g.main(P2);
+    assert_eq!(power(&g), json!(2));
+}
+
+/// REQ-TURN-002, CR 508.1g, 702.154b: the cost is optional.
+#[test]
+fn req_turn_002_enlist_cost_can_be_declined() {
+    let mut g = enlist(&[SUBJECT, OTHER], 1);
+    assert_eq!(choose_enlisted(&mut g, 0), 1);
+    g.settle();
+    assert_eq!((power(&g), tapped(&g)), (json!(2), 1));
+}
+
+/// REQ-TURN-002, CR 702.154a: with no creature to enlist the attack is legal and nothing is
+/// asked. A creature that was also declared can't be enlisted, even if it is untapped.
+#[test]
+fn req_turn_002_enlist_never_blocks_the_attack() {
+    for (cards, attackers) in [(&[SUBJECT][..], 1), (&[SUBJECT, OTHER][..], 2)] {
+        let g = enlist(cards, attackers);
+        let r = g.request();
+        assert!(
+            matches!(r.payload, ChoicePayload::PriorityAction { .. }),
+            "{r:?}"
+        );
+        assert_eq!(g.view()["turnInfo"]["step"], "DECLARE_ATTACKERS");
+        assert_eq!(power(&g), json!(2));
+    }
+}
+
+/// REQ-TURN-002, CR 702.154a: a permanent's enlist applies to its own attack only.
+#[test]
+fn req_turn_002_enlist_does_not_apply_to_other_attackers() {
+    let g = enlist(&[OTHER, SUBJECT], 1);
+    assert_eq!(
+        g.permanent(OTHER)["combatState"]["attacking"],
+        "PLAYER_2",
+        "the first creature attacks"
+    );
+    assert!(matches!(
+        g.request().payload,
+        ChoicePayload::PriorityAction { .. }
+    ));
+    assert_eq!(tapped(&g), 0);
+}
+
+/// REQ-DSL-014, CR 702.154a, 702.154d: two attackers with the same enlist ability each get only
+/// the power of the creature tapped for them.
+#[test]
+fn req_dsl_014_each_enlist_triggers_for_its_own_cost() {
+    let mut g = enlist(&[SUBJECT, SUBJECT, OTHER, OTHER], 2);
+    assert_eq!(choose_enlisted(&mut g, 1), 2);
+    assert_eq!(choose_enlisted(&mut g, 1), 1);
+    g.settle();
+    let powers: Vec<_> = g
+        .board()
+        .iter()
+        .filter(|c| c["cardDefId"] == SUBJECT)
+        .map(|c| c["evaluatedCharacteristics"]["power"].clone())
+        .collect();
+    assert_eq!(powers, [4, 4]);
+}
+
+/// REQ-TURN-002, CR 508.1g, 508.1h: any other optional attack cost is offered, and joins the
+/// total cost only if the player chooses it.
+#[test]
+fn req_turn_002_optional_attack_cost_is_paid_only_when_chosen() {
+    let toll = json!({"kind":"STATIC","abilityId":"toll","effects":[{"type":"RULE",
+        "kind":"ATTACK_COST","attackers":{"ref":"SELF"},"optional":true,
+        "cost":[{"cost":"PAY_LIFE","amount":{"LITERAL":3}}]}]});
+    for (answer, life) in [(ChoiceResponse::Yes, 17), (ChoiceResponse::No, 20)] {
+        let mut g = Game::new(2, vec![subject(json!([toll]))], vec![]);
+        g.play(SUBJECT);
+        g.declare(&[ChoiceTarget::Player(P2)]);
+        assert_eq!(g.request().reason.cr, "CR 508.1g");
+        g.answer(answer);
+        g.settle();
+        assert_eq!(g.life(), [life, 20]);
+        g.after_combat();
+        assert_eq!(g.life(), [life, 18]);
+    }
+}

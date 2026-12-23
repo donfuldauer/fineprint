@@ -1732,7 +1732,7 @@ Earlier encodings are incompatible. Regenerate definitions and their hashes,
 databases, fixtures and test vectors. Start new matches and generate fresh
 replays with matching engine and binding builds.
 
-## CR-083 — Tokens that enter attacking and life lost this way (#329)
+## CR-083 — Entering attackers, life lost this way, optional attack costs (#329)
 Requested by: #329   Kind: additive   Status: open
 
 Change: accept `attacking` in CREATE_TOKEN modifiers and CREATE_COPY_TOKEN
@@ -1750,9 +1750,15 @@ to the latest LOSE_LIFE of the current resolution, after replacements. It
 reads InterpEnv::life_lost_this_way(&self) -> i64 (default 0), which hosts
 set through EffectHost::record_life_lost(&mut self, amount: i64) (default
 no-op).
+An ATTACK_COST rule with the parameter `optional: true` is offered to the
+player while attackers are declared (reason `CR 508.1g`) and never gates an
+attack. Add AttackState::offer_optional_cost(&mut self, ctx: &mut
+ChoiceContext, entry: &RuleEntry, attacker: ObjectId, declaration:
+&Declaration) -> Result<Vec<CostAST>, Interrupt> (default: decline).
 
 Why: REQ-DSL-010 and REQ-DSL-014 require creatures put onto the battlefield
-attacking (CR 508.4) for the keywords that create them.
+attacking (CR 508.4), linked life totals (CR 702.101a) and optional costs to
+attack (CR 508.1g) for the keywords that use them.
 
-Consumers affected: token, effect and interpreter hosts. Existing definitions, answers and saves
+Consumers affected: token, effect, interpreter and attack hosts. Existing definitions, answers and saves
 keep their encodings.

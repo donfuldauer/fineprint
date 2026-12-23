@@ -9,12 +9,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
-use fineprint_dsl::ability::{EventKind, RuleKind, StaticEffect};
+use fineprint_dsl::ability::{CostAST, EventKind, RuleKind, StaticEffect};
 use fineprint_dsl::card::AbilityAST;
-use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, Zone};
+use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, ValueExpressionAST, Zone};
 
 use super::{Board, Domain, World, failure};
-use crate::casting::PayError;
+use crate::casting::{CostAction, CostHost, PayError};
 use crate::choice::{
     ChoiceContext, ChoiceError, ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceResponse,
     ChoiceTarget, ChoiceType, Interrupt, PendingChoiceRequest, TargetSlot, ValidatorContract,
@@ -52,6 +52,9 @@ pub(super) struct Combat {
     rules: RuleSet,
     triggers: Vec<TriggerEvent>,
     damage: Vec<CombatDamage>,
+    /// The link id of the optional attack cost being paid by tapping and its attacker, set only
+    /// during that payment: never encoded or hashed.
+    pub(super) paying: Option<(String, ObjectId)>,
 }
 
 fn keywords(card: &Evaluated) -> impl Iterator<Item = &fineprint_dsl::ability::KeywordInstanceAST> {
@@ -1105,6 +1108,107 @@ impl AttackState for World {
     fn tap_creature(&mut self, id: ObjectId) -> Result<(), PayError> {
         self.execute_one(GameEvent::Tap { object: id })
             .map_err(|e| PayError::Illegal(format!("tap: {e:?}")))
+    }
+
+    fn offer_optional_cost(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        entry: &RuleEntry,
+        attacker: ObjectId,
+        declaration: &Declaration,
+    ) -> Result<Vec<CostAST>, Interrupt> {
+        let items = entry.modification.cost.clone().unwrap_or_default();
+        let player = entry.controller;
+        let param = |key| {
+            let value = entry.modification.params.get(key);
+            value.and_then(serde_json::Value::as_str)
+        };
+        let reason = |cr: &str| ChoiceReason {
+            cr: cr.into(),
+            source: Some(attacker),
+        };
+        let [
+            CostAST::TapObjects {
+                selector,
+                count: ValueExpressionAST::Literal(1),
+            },
+        ] = items.as_slice()
+        else {
+            let request = PendingChoiceRequest {
+                request_id: choices.next_request_id(),
+                chooser: player,
+                choice_type: ChoiceType::ChooseOptionalTrigger,
+                reason: reason("CR 508.1g"),
+                min: 1,
+                max: 1,
+                hidden: false,
+                reveal_to: vec![],
+                default_on_timeout: ChoiceResponse::No,
+                options: ChoiceOptions::Validator(ValidatorContract {
+                    min: 1,
+                    max: 1,
+                    rule: ValidatorRule::Payload,
+                }),
+                payload: ChoicePayload::ChooseOptionalTrigger {
+                    description: "pay the optional cost to attack".into(),
+                },
+            };
+            let paid = choices.ask(request)? == ChoiceResponse::Yes;
+            return Ok(if paid { items } else { Vec::new() });
+        };
+        // Choosing the permanent to tap is choosing to pay, so it is tapped at once.
+        let mut candidates = self.eligible(player, attacker, &CostAction::Tap, Some(selector));
+        if param("keyword") == Some("ENLIST") {
+            // CR 702.154a: a creature not chosen to attack that has haste or has been under
+            // the player's control continuously since the turn began.
+            let ready: BTreeSet<ObjectId> = AttackHost::candidates(self)
+                .into_iter()
+                .filter(|c| c.has_haste || c.controlled_since_turn_began)
+                .map(|c| c.id)
+                .collect();
+            candidates.retain(|id| ready.contains(id) && !declaration.contains_key(id));
+        }
+        candidates.sort_unstable();
+        candidates.dedup();
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+        let request = PendingChoiceRequest {
+            request_id: choices.next_request_id(),
+            chooser: player,
+            choice_type: ChoiceType::SelectObjectsFromZone,
+            reason: reason("CR 508.1g"),
+            min: 0,
+            max: 1,
+            hidden: false,
+            reveal_to: vec![],
+            default_on_timeout: ChoiceResponse::SubmitObjectSelection { objects: vec![] },
+            options: ChoiceOptions::Validator(ValidatorContract {
+                min: 0,
+                max: 1,
+                rule: ValidatorRule::Subset {
+                    candidates: candidates.clone(),
+                },
+            }),
+            payload: ChoicePayload::SelectObjectsFromZone { candidates },
+        };
+        let ChoiceResponse::SubmitObjectSelection { objects } = choices.ask(request)? else {
+            return Err(failure("expected a creature to tap".into()));
+        };
+        if objects.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.play.combat.paying = param("linkId").map(|link| (link.to_owned(), attacker));
+        let paid = self.apply_with_replacements(
+            player,
+            attacker,
+            &CostAction::Tap,
+            &objects,
+            Some(choices),
+        );
+        self.play.combat.paying = None;
+        paid?.map_err(|e| failure(format!("optional attack cost: {e:?}")))?;
+        Ok(Vec::new())
     }
 
     fn set_attacking(&mut self, id: ObjectId, target: AttackTarget) {
