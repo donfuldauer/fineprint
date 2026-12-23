@@ -13,7 +13,14 @@
 //! - `rulesBaseline`, `dslVersion`, `prngAlgorithm`: the engine's values, checked on read;
 //! - `seed`, `format`, `decks`, `startingPlayer`: the match configuration;
 //! - `cards`: the RFC 8785 canonical JSON of every card definition the decks name, ascending
-//!   `cardDefId` (re-loaded with the strict loader, so every `definitionHash` is re-verified);
+//!   `cardDefId` (re-loaded with the strict loader, so every `definitionHash` is re-verified),
+//!   together with the tokens they create and every definition listed in `lateCards`;
+//! - `edits`: the accepted sandbox commands in order, each with the number of external answers
+//!   accepted before it; omitted when empty;
+//! - `lateCards`: the definitions that sandbox spawns added after the match opened, as
+//!   `[editIndex, [cardDefId, ...]]` entries. `editIndex` is the 0-based position in `edits`;
+//!   both lists are strictly ascending. The match opens without these definitions, and each entry
+//!   is added just before its edit is replayed. Omitted when empty (CR-088);
 //! - `answers`: every external answer the match accepted, in order (passes included: a replay never
 //!   depends on yield settings);
 //! - `shortcuts`: optional proposals indexed by external answer count. Replaying
@@ -89,6 +96,9 @@ pub(super) struct SessionWire {
     pub(super) sandboxed: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) edits: Vec<(usize, String)>,
+    /// CR-088. Per edit index, the ids of the definitions that edit added to the match.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) late_cards: Vec<(usize, Vec<String>)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) departures: Vec<(usize, usize, TerminalWire)>,
     pub(super) answers: Vec<AnswerWire>,

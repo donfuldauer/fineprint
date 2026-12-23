@@ -17532,3 +17532,16 @@ module follows the [published Oathbreaker rules](https://oathbreakermtg.org/rule
 **Rationale:** CR 113.2c and 602.5c. Offered ids depend on which copies are present, so counting by them moves uses between copies.
 
 **Alternatives:** origin-based offered ids (changes the ids clients match against the view); effect ids for static grants (reissued on every board refresh).
+
+## #379 — Late card definitions in the session save
+
+**Decision.** This amends "#79 FP-077 — Session envelope format".
+1. The session save has an optional member `lateCards`: `[[editIndex, [cardDefId, ...]], ...]`. `editIndex` is the 0-based position in `edits`, which only ever grows (a rewind is itself an edit). The ids are all the definitions that edit added, ascending, tokens included. Every spawn that added definitions gets an entry, not only one of a dungeon. The member is omitted when empty; `cards` stays the union of all definitions and `formatVersion` stays 2 (CR-088).
+2. A restore opens the match with `cards` minus the late ones and runs the configuration check on that set. It adds each entry's definitions just before replaying its edit, from the save itself: neither the engine's registration nor a new token closure is used. The final state comparison stays.
+3. A save is refused with `CorruptState` unless the edit indexes are strictly ascending and in range, each id list is non-empty and strictly ascending, every id is in `cards` and in one entry only, and the indexed edit is a card spawn whose card is in its entry.
+4. A save without the member restores as before, and a save without late cards keeps its bytes. An old save that contains a late dungeon was never restorable and stays refused. An older engine refuses a save that carries the member.
+5. Live behaviour does not change: a rewind removes no definition, and a late dungeon does not join the outside-the-game pools. The names an agenda accepts, and its default, are the same after a restore as in the live match.
+
+**Rationale.** Restoring opened the match with every saved definition, so a dungeon first added by a later edit got opening card ids it never had, and the replayed state differed. Only the save can say when a definition arrived.
+
+**Alternatives.** Raise `formatVersion` (rejected: breaks old saves). Infer the moment from the edits (rejected: ambiguous, since a spawn does not show whether its card, or a token, was already known). Leave dungeons no deck names out of the opening (rejected: changes live matches).

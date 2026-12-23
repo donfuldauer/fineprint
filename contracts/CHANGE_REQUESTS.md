@@ -1829,3 +1829,24 @@ in one of these parts play out differently (CR 310.9, 500.7, 603.7, 611.2a,
 Consumers affected: trusted replay verification. A `matchHashesV1` stream
 recorded while one of these parts was nonempty no longer matches; record it
 again. Client hashes and other streams are unchanged.
+
+## CR-088 — Session save (REQ-API-002): optional `lateCards` member
+Requested by: #379   Kind: additive   Status: open
+
+Change: the session envelope (`SessionWire`) gains `lateCards`, after `edits`:
+an array of two-element arrays `[editIndex, [cardDefId, ...]]`. `editIndex` is
+the 0-based position in `edits` of a card spawn that added definitions to the
+match; the ids are all the definitions it added, tokens included. Indexes and
+ids are strictly ascending. The member is omitted when empty. `cards` stays the
+union of all definitions and `formatVersion` stays 2. On restore the match
+opens without the late definitions, and each entry is added just before its
+edit is replayed. A malformed list is refused with `CorruptState`.
+
+Why: a restore opened the match with every saved definition, so a dungeon first
+added by a sandbox spawn got opening card ids it never had, and the save was
+refused as a different game state.
+
+Consumers affected: older engines refuse saves that carry the member (unknown
+field). Saves without late cards keep identical bytes, and older saves restore
+as before. Forks and restores record and read the member through the same
+envelope.
