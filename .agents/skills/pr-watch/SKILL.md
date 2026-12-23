@@ -109,7 +109,8 @@ You are **done** when all applicable conditions hold on the current `headRefOid`
      (there is no separate `coverage` job). On a pull request, `test (windows-latest)`,
      `test (macos-latest)` and `differential (ubuntu-latest)` can succeed with their steps skipped
      (`.github/workflows/ci.yml` job `changes`; DECISIONS.md "CI — PR tiers"); pushes to `main`
-     run them, and a failure there opens a `ci:main-broken` issue that is worked first.
+     run them, and a failure there opens a `ci:main-broken` issue that is worked first, a runner
+     shortage excepted (`work-issue` §1 step 0).
    - Every other entry in `statusCheckRollup` (excluding path-gated `SKIPPED` runs and any
      non-required `cr` check documented in `docs/RUN_LOG.md` as failing solely due to an upstream
      network outage rather than a citation or vocabulary defect) passes for its entry type:

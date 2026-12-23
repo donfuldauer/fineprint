@@ -23,7 +23,14 @@ REST (`gh api repos/donfuldauer/fineprint/...`) and the session's `ccr` routes f
      macOS and differential checks unless their inputs change, DECISIONS.md "CI — PR tiers"),
      work it before any plan issue: investigate the failed run, fix on an `issue/` branch whose
      PR carries the `ci:full` label (and says `Refs #<n>`; the next green run on `main` closes
-     the issue), then continue below.
+     the issue), then continue below. This step opens on a failed run, not an incomplete one
+     (`main-status` leaves the issue alone then).
+     **Runner shortage:** if the issue's run shows only zero-step jobs (no runner was assigned),
+     plus a `golden` failure caused solely by them, workflow `rerun-main` re-runs the failed jobs
+     by itself, 30 minutes after the run ends. Re-run them once by hand only when it did not, and
+     never while its job is still waiting. A shortage does not block other issues or merges. The
+     issue still closes only when a run on `main` has every
+     job green.
    - **Finish unblocking first.** A merge starts this session (§8), sometimes before the
      merging session reaches §7 step 3, and a session can end before finishing it. So run §7
      step 3's sweep, with its exceptions, before choosing.
@@ -267,6 +274,9 @@ P7 failure policy. Three failed attempts plus one tier-up attempt → mark the i
      every attempt ended `cancelled` with no steps run (`GET actions/runs/<id>/jobs`: `steps`
      empty), treat it as passing for §7, say so once on the PR, and record it in the RUN_LOG row.
      A job that ran any step and failed, or was cancelled after starting, still blocks.
+     The same applies to a zero-step job whose result is `abandoned`. A `golden` failure caused
+     solely by zero-step jobs is treated like them for merging (`golden` is not a required
+     check); a `golden` failure with any other cause blocks.
    - **Gemini / Antigravity:** run the `pr-watch` skill (`.agents/skills/pr-watch/SKILL.md`), which
      schedules non-blocking check-ins (`/schedule` or a single async background check-in), handles
      CI failures and, on a gate review PR, CodeRabbit findings, and drives the PR to completion.
