@@ -46,6 +46,14 @@ fn symbols(nodes: &[CostAST]) -> impl Iterator<Item = ManaSymbol> + '_ {
         .copied()
 }
 
+/// The most mana a symbol of a cost reduction can take off.
+pub(super) fn amount(symbol: ManaSymbol) -> u64 {
+    match symbol {
+        ManaSymbol::Generic(n) | ManaSymbol::GenericHybrid(n, _) => u64::from(n),
+        _ => 1,
+    }
+}
+
 pub(super) fn labels(nodes: &[CostAST], reduction: bool) -> Vec<Vec<String>> {
     symbols(nodes)
         .map(|s| options(s, reduction))
@@ -356,11 +364,9 @@ impl World {
                 .reductions
                 .iter()
                 .flat_map(|r| symbols(r.modification.cost.as_deref().unwrap_or_default()))
-                .map(|s| match s {
-                    ManaSymbol::Generic(n) | ManaSymbol::GenericHybrid(n, _) => u64::from(n),
-                    _ => 1,
-                })
-                .fold(0u64, u64::saturating_add);
+                .map(amount)
+                .fold(0u64, u64::saturating_add)
+                .saturating_add(self.announced_discount(req, &spec, &all));
             spec.x_range = Some((
                 0,
                 mana.saturating_add(discounts)

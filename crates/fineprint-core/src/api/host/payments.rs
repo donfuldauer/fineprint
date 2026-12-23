@@ -182,6 +182,53 @@ impl World {
         }
         Ok(())
     }
+    /// CR 601.2b, 601.2f. The most mana that the creature tapped for harmonize and the permanents
+    /// sacrificed for emerge or offering, which are chosen with or after X, can take off.
+    pub(super) fn announced_discount(
+        &self,
+        req: &CastRequest,
+        spec: &CostSpec,
+        all: &CostChoice,
+    ) -> u64 {
+        let tapped = spec
+            .harmonize_candidates
+            .iter()
+            .filter_map(|&id| u64::try_from(self.object(id)?.power?).ok())
+            .max()
+            .unwrap_or(0);
+        let sacrificed = |alternative| {
+            let costs = CostChoice {
+                alternative,
+                ..all.clone()
+            };
+            self.sacrifices_for(req, &costs)
+                .into_iter()
+                .map(|(selector, emerge)| {
+                    self.eligible(
+                        req.caster,
+                        req.object,
+                        &CostAction::Sacrifice,
+                        Some(&selector),
+                    )
+                    .into_iter()
+                    .filter_map(|id| self.sacrifice_pick(id, selector.clone(), emerge).reduction)
+                    .map(|mana| {
+                        mana.symbols()
+                            .iter()
+                            .map(|&s| super::symbols::amount(s))
+                            .fold(0, u64::saturating_add)
+                    })
+                    .max()
+                    .unwrap_or(0)
+                })
+                .fold(0, u64::saturating_add)
+        };
+        (0..spec.alternative_costs.len().max(1))
+            .map(|i| sacrificed(Some(i as u32)))
+            .max()
+            .unwrap_or(0)
+            .saturating_add(tapped)
+    }
     fn apply_sacrifice_reduction(stages: &mut CostStages, player: PlayerId, pick: &Sacrifice) {
         if let Some(mana) = pick.reduction.clone() {
             let modification = RuleModification::new(RuleKind::CostReduction);
