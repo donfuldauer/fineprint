@@ -735,6 +735,12 @@ fn sampled_prefix(
                 .find(|candidate| *candidate == input)
                 .ok_or_else(invalid)?
                 .clone()
+        } else if r.reason.cr == "CR 702.94a"
+            && *input == ChoiceResponse::Yes
+            && r.validate(input).is_ok()
+        {
+            // A card that was revealed as it was drawn is public.
+            ChoiceResponse::Yes
         } else if r.hidden && r.chooser != viewer && !r.reveal_to.contains(&viewer) {
             r.default_on_timeout.clone()
         } else {
@@ -760,6 +766,9 @@ fn root_key(
     world.play.injections.encode_canonical(&mut bytes);
     if !world.play.variants.seen.is_empty() {
         world.play.variants.seen.encode_canonical(&mut bytes);
+    }
+    if world.play.reveal_offers {
+        bytes.extend_from_slice(b"reveal-offers");
     }
     world.replacements.encode_canonical(&mut bytes);
     for edit in &world.play.interventions {

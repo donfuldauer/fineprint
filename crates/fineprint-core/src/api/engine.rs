@@ -434,6 +434,7 @@ pub(super) fn child_world(parent: &World, seed: u64) -> Result<World, ApiError> 
         starting_player: None,
         cards: Arc::clone(&parent.catalog),
     })?;
+    child.play.reveal_offers = parent.play.reveal_offers;
     // Pair the two unshuffled physical lists before any child-zone changes.
     for &player in parent.game.turn_order() {
         let zone = crate::zones::ZoneId::Library(player);
@@ -595,6 +596,18 @@ impl Session {
             game_over: None,
         };
         world.play.command = command;
+        // CR 702.94a. A public fact about the whole match, not about any one card.
+        world.play.reveal_offers = origin
+            .decks
+            .iter()
+            .flat_map(|deck| {
+                let listed = deck.main.iter().chain(&deck.sideboard);
+                listed
+                    .map(|entry| &entry.card_def_id)
+                    .chain(&deck.command_zone)
+            })
+            .filter_map(|id| origin.cards.get(id))
+            .any(|def| def.faces.iter().any(World::offers_reveal));
         for (&owner, deck) in players.iter().zip(&origin.decks) {
             world.register_companions(owner, deck).map_err(internal)?;
             // CR 701.48a. Retain one private slot per copy, without advancing

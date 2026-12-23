@@ -49,6 +49,9 @@ pub(crate) struct Play {
     /// How much of the log and of `domain` precedes the last child that returned in this
     /// chunk. Only used to report the events after it: never encoded or hashed.
     pub(in crate::api) resumed: Option<crate::api::domain::Reported>,
+    /// Whether a card of the submitted decks offers the reveal of CR 702.94a. Fixed for the
+    /// match, its subgames and its forks, so asking about a draw tells nothing about the card.
+    pub(in crate::api) reveal_offers: bool,
     pub(crate) parent_cards: BTreeMap<CardId, CardId>,
     pub(in crate::api) variants: super::variants::Supplements,
     pub(super) agenda_reveals: BTreeMap<PlayerId, Vec<String>>,

@@ -6,8 +6,7 @@
 
 use super::*;
 use crate::choice::{
-    ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceType, PendingChoiceRequest,
-    ValidatorContract, ValidatorRule,
+    ChoiceOption, ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceType, PendingChoiceRequest,
 };
 use crate::events::{HistoryQuery, HistoryScope, HistoryStat};
 use crate::interp::InterpEnv;
@@ -80,7 +79,13 @@ impl World {
             .collect();
         let mut seen = std::collections::BTreeSet::new();
         for &(player, id) in &draws {
-            if !seen.insert(player) || !self.may_reveal_draw(id) {
+            if !seen.insert(player) {
+                continue;
+            }
+            // Every player is asked about every first draw once a card of the match offers the
+            // reveal: whether the question comes up must not depend on the hidden card.
+            let may = self.may_reveal_draw(id);
+            if !may && !self.play.reveal_offers {
                 continue;
             }
             let here = draws.iter().filter(|(p, _)| *p == player).count() as i64;
@@ -107,13 +112,17 @@ impl World {
                 hidden: true,
                 reveal_to: vec![],
                 default_on_timeout: ChoiceResponse::No,
-                options: ChoiceOptions::Validator(ValidatorContract {
-                    min: 1,
-                    max: 1,
-                    rule: ValidatorRule::Payload,
+                options: ChoiceOptions::Enumerated(if may {
+                    vec![ChoiceOption::Yes, ChoiceOption::No]
+                } else {
+                    vec![ChoiceOption::No]
                 }),
                 payload: ChoicePayload::ChooseOptionalTrigger {
-                    description: format!("Reveal the drawn card {name}"),
+                    description: if may {
+                        format!("Reveal the drawn card {name}")
+                    } else {
+                        format!("The drawn card {name} can't be revealed")
+                    },
                 },
             };
             let answer = choices.ask(request.clone())?;
@@ -127,6 +136,14 @@ impl World {
 
     // Whether a static ability of the card in hand offers the reveal of CR 702.94a.
     fn may_reveal_draw(&self, id: ObjectId) -> bool {
+        self.zones
+            .object(id)
+            .is_some_and(|o| o.zone.kind() == ZoneKind::Hand)
+            && self.face(id).is_some_and(Self::offers_reveal)
+    }
+
+    /// Whether a face has a static ability that offers the reveal of CR 702.94a.
+    pub(in crate::api) fn offers_reveal(face: &fineprint_dsl::card::CardFaceDSL) -> bool {
         use fineprint_dsl::ability::{AbilityAST, StaticEffect};
         let offers = |ability: &AbilityAST| {
             matches!(ability, AbilityAST::Static(s) if s
@@ -140,17 +157,12 @@ impl World {
                         && rule.params.get("firstDrawThisTurn").and_then(|v| v.as_bool())
                             == Some(true))))
         };
-        self.zones
-            .object(id)
-            .is_some_and(|o| o.zone.kind() == ZoneKind::Hand)
-            && self.face(id).is_some_and(|face| {
-                face.abilities.iter().any(|ability| match ability {
-                    AbilityAST::Keyword(k) => super::combat::ALL_KEYWORDS
-                        .expand(k)
-                        .is_ok_and(|e| e.abilities.iter().any(offers)),
-                    other => offers(other),
-                })
-            })
+        face.abilities.iter().any(|ability| match ability {
+            AbilityAST::Keyword(k) => super::combat::ALL_KEYWORDS
+                .expand(k)
+                .is_ok_and(|e| e.abilities.iter().any(offers)),
+            other => offers(other),
+        })
     }
 
     pub(super) fn keep_mana(rules: &RuleSet, player: PlayerId) -> bool {
