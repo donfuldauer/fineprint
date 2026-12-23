@@ -120,13 +120,14 @@ impl CopyState for World {
             .copy_proposal(id)
             .and_then(|a| a.costs.x)
             .and_then(|x| i64::try_from(x).ok());
+        let spell = matches!(entry.kind, EntryKind::Spell(_));
         self.copy_slots(id)
             .iter()
             .map(|s| TargetSlotSpec {
                 min: s.min.into(),
                 max: s.max.into(),
                 candidates: self
-                    .script_candidates(&ctx, s, &entry.instructions)
+                    .script_candidates(&ctx, s, &entry.instructions, spell)
                     .into_iter()
                     .filter(|t| *t != ChoiceTarget::Object(id))
                     .collect(),
@@ -420,8 +421,13 @@ impl World {
         ctx: &EvalContext,
         slot: &TargetSlotAST,
         script: &[Instruction],
+        spell: bool,
     ) -> Vec<ChoiceTarget> {
-        let mut out = self.candidates(ctx, slot);
+        let mut out = if spell {
+            self.spell_candidates(ctx, slot)
+        } else {
+            self.candidates(ctx, slot)
+        };
         if super::carnival::augment(script) {
             out.retain(|t| matches!(t,ChoiceTarget::Object(id) if self.can_augment(*id)));
         }
@@ -685,7 +691,8 @@ impl World {
             let entering = match instance.event() {
                 GameEvent::ZoneChange {
                     object, request, ..
-                } if request.to == ZoneKind::Battlefield => self
+                    // CR 708.3. A card entering face down is no Aura as it enters.
+                } if request.to == ZoneKind::Battlefield && !request.face_down => self
                     .zones
                     .object(*object)
                     .filter(|o| o.zone != ZoneId::Stack)

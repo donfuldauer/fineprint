@@ -228,14 +228,6 @@ impl World {
     pub(super) fn candidates(&self, ctx: &EvalContext, slot: &TargetSlotAST) -> Vec<ChoiceTarget> {
         let mut out = self.raw_candidates(ctx, slot);
         out.retain(|&target| self.influence(ctx.controller, self.target_controller(target)));
-        if let Some(id) = ctx.source
-            && self.permanents.get(id).is_none()
-            && let Some(face) = self.face(id)
-            && face.subtypes.iter().any(|s| s == "Aura")
-        {
-            let legal = self.enchant_candidates(ctx, face);
-            out.retain(|v| legal.contains(v));
-        }
         // CR 608.2b: use the same interpreted targeting rules at resolution
         // and during trigger placement as during spell announcement.
         if !out.is_empty()
@@ -262,6 +254,24 @@ impl World {
         out.dedup();
         out
     }
+    // CR 702.5a, 303.4a. Enchant restricts what an Aura spell can target.
+    // Abilities of the same card have only their own target requirements.
+    pub(super) fn spell_candidates(
+        &self,
+        ctx: &EvalContext,
+        slot: &TargetSlotAST,
+    ) -> Vec<ChoiceTarget> {
+        let mut out = self.candidates(ctx, slot);
+        if let Some(id) = ctx.source
+            && self.permanents.get(id).is_none()
+            && let Some(face) = self.face(id)
+            && face.subtypes.iter().any(|s| s == "Aura")
+        {
+            let legal = self.enchant_candidates(ctx, face);
+            out.retain(|v| legal.contains(v));
+        }
+        out
+    }
     pub(super) fn can_announce(&self, req: &CastRequest) -> bool {
         let script = self.script(req);
         if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="MUTATE")
@@ -274,8 +284,9 @@ impl World {
             return script.supported();
         }
         let ctx = context(req.caster, req.object);
+        let spell = matches!(req.kind, CastKind::Spell { .. });
         let fill = |slot: &TargetSlotAST, effect: &[Instruction]| {
-            slot.min as usize <= self.script_candidates(&ctx, slot, effect).len()
+            slot.min as usize <= self.script_candidates(&ctx, slot, effect, spell).len()
         };
         script.supported()
             && script.slots.iter().all(|s| fill(s, &script.effect))
@@ -327,7 +338,7 @@ impl World {
                 && slot.min == 1
                 && slot.max == 1
                 && script.modes.is_none()
-                && !self.candidates(&context(p, object), slot).is_empty();
+                && !self.spell_candidates(&context(p, object), slot).is_empty();
         }
         self.can_announce(&CastRequest {
             caster: p,
@@ -889,13 +900,14 @@ impl CastState for World {
         let mut ctx = context(req.caster, req.object);
         ctx.x = costs.x.and_then(|n| i64::try_from(n).ok());
         let script = self.script(req).select(modes);
+        let spell = matches!(req.kind, CastKind::Spell { .. });
         script
             .slots
             .iter()
             .map(|s| TargetSlotSpec {
                 min: s.min.into(),
                 max: s.max.into(),
-                candidates: self.script_candidates(&ctx, s, &script.effect),
+                candidates: self.script_candidates(&ctx, s, &script.effect, spell),
             })
             .collect()
     }
@@ -1028,11 +1040,12 @@ impl ResolveState for World {
             .get(&e.id)
             .and_then(|p| p.costs.x)
             .and_then(|n| i64::try_from(n).ok());
+        let spell = matches!(e.kind, EntryKind::Spell(_));
         self.play.slots.get(&e.id).is_some_and(|v| {
             v.iter().any(|s| {
                 s.slot == t.slot
                     && self
-                        .script_candidates(&ctx, s, &e.instructions)
+                        .script_candidates(&ctx, s, &e.instructions, spell)
                         .contains(&t.target)
             })
         })
@@ -1139,6 +1152,7 @@ impl ResolveState for World {
             .and_then(|h| h.x_value);
         if let EntryKind::Triggered(t) = &e.kind {
             super::triggers::bind_fields(&mut ctx, &t.bindings);
+            self.follow_captured(&mut ctx, t);
         }
         for t in &check.legal {
             let i = t.slot as usize;
@@ -1328,6 +1342,9 @@ impl ResolveState for World {
         self.play.equip_luminaries.remove(&id);
         self.pop_entry(id);
     }
+    fn spell_resolved(&mut self, id: ObjectId) {
+        self.play.hooks.resolved_spell = Some(id);
+    }
     fn finish_spell(
         &mut self,
         choices: &mut ChoiceContext<'_>,
@@ -1388,6 +1405,7 @@ impl ResolveState for World {
         if let Some(effect) = temporary {
             self.replacements.remove(effect);
         }
+        self.play.hooks.resolved_spell = None;
         result?;
         self.pop_entry(id);
         if let Some(entry) = entry

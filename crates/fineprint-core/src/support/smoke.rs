@@ -402,7 +402,14 @@ fn check_face(d: &CardDefinitionDSL, face_index: u32) -> Result<(), String> {
         .object_of_card(card)
         .and_then(|o| trial.zones.object(o))
         .map(|o| o.zone.kind());
-    if zone != Some(expected) {
+    // CR 608.2m, 725.1b. An instant or sorcery can move itself, or be exiled by its own
+    // effect, before the last step of its resolution would put it into the graveyard.
+    let arrived = if expected == ZoneKind::Graveyard {
+        zone.is_some_and(|z| z != ZoneKind::Stack)
+    } else {
+        zone == Some(expected)
+    };
+    if !arrived {
         return Err("unexpected spell destination".into());
     }
 

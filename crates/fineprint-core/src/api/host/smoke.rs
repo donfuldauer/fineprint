@@ -322,7 +322,7 @@ impl World {
                     .targets
                     .iter()
                     .flatten()
-                    .all(|slot| self.candidates(&ctx, slot).len() >= slot.min as usize)
+                    .all(|slot| self.spell_candidates(&ctx, slot).len() >= slot.min as usize)
                 {
                     modes.push(u32::try_from(index).map_err(|e| e.to_string())?);
                 }
@@ -334,7 +334,7 @@ impl World {
         let mut script = script.select(&modes);
         let mut targets = Vec::new();
         for slot in &script.slots {
-            let mut candidates = self.candidates(&ctx, slot);
+            let mut candidates = self.spell_candidates(&ctx, slot);
             candidates.sort_by_key(|t| matches!(t,ChoiceTarget::Player(q) if *q==p));
             candidates.truncate(slot.min.max(1).min(slot.max) as usize);
             if candidates.len() < slot.min as usize {

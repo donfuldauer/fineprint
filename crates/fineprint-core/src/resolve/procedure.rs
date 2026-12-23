@@ -73,6 +73,11 @@ pub trait ResolveState: Transactional {
     /// through the replacement bus; the resolver reports the route it chose.
     fn move_spell(&mut self, id: ObjectId, to: SpellDestination);
 
+    /// Notes that the instant or sorcery spell `id` followed all its instructions, before
+    /// [`ResolveState::finish_spell`] moves it as the final part of its resolution
+    /// (CR 608.2n). Not called for a spell that does not resolve (CR 608.2b).
+    fn spell_resolved(&mut self, _id: ObjectId) {}
+
     /// CR 608.2n. Successful nonpermanent resolution may require a choice
     /// between replacement effects on the final zone change.
     fn finish_spell(
@@ -332,6 +337,7 @@ fn resolve_instant_or_ability<S: ResolveState>(
         EntryKind::Spell(facts) => {
             let route = spell_route(facts, true);
             if let Some(to) = destination(route) {
+                state.spell_resolved(id);
                 state.finish_spell(ctx, id, to)?;
             }
             route

@@ -161,6 +161,15 @@ impl TriggerScan {
 fn echo(pred: &PredicateAST) -> bool {
     matches!(pred, PredicateAST::Compare {lhs,..} if matches!(lhs.as_ref(),fineprint_dsl::expr::ValueExpressionAST::Memory(key) if key=="history.cameUnderControlSinceLastUpkeep"))
 }
+// CR 603.7c. The matcher of a delayed trigger can name the objects it captured.
+fn matcher_context(w: &World, r: &TriggerRegistration) -> EvalContext {
+    let mut ctx = context(r.controller, r.source);
+    let delayed = &w.play.hooks.flow.delayed;
+    if let Some(captured) = delayed.captured(r.source, &r.ability.base.ability_id) {
+        bind_fields(&mut ctx, captured);
+    }
+    ctx
+}
 struct Views<'a> {
     before: &'a World,
     after: &'a World,
@@ -233,7 +242,15 @@ impl TriggerEnv for Views<'_> {
         // default to the stack retain their implicit zone.
         let zones = [ZoneId::Stack, ZoneId::Exile, ZoneId::Command]
             .into_iter()
-            .chain(w.zones.players().into_iter().map(ZoneId::Graveyard));
+            .chain(w.zones.players().into_iter().map(ZoneId::Graveyard))
+            // CR 103.5. Opening hands are drawn before the game begins.
+            .chain(
+                w.zones
+                    .players()
+                    .into_iter()
+                    .filter(|_| w.turn_number() > 0)
+                    .map(ZoneId::Hand),
+            );
         for zone in zones {
             for source in w.zones.contents(zone) {
                 let Some(o) = w.zones.object(source) else {
@@ -296,8 +313,7 @@ impl TriggerEnv for Views<'_> {
         {
             filter.zones = Some(vec![o.zone]);
         }
-        interp::select_objects(w, &context(r.controller, r.source), &sel)
-            .is_ok_and(|s| s.items.contains(&id))
+        interp::select_objects(w, &matcher_context(w, r), &sel).is_ok_and(|s| s.items.contains(&id))
     }
     fn player_matches(
         &self,
@@ -308,7 +324,7 @@ impl TriggerEnv for Views<'_> {
     ) -> bool {
         interp::resolve_players(
             self.at(v),
-            &context(r.controller, r.source),
+            &matcher_context(self.at(v), r),
             &PlayerSelectorAST::Players(*g),
         )
         .is_ok_and(|s| s.items.contains(&p))
@@ -320,8 +336,8 @@ impl TriggerEnv for Views<'_> {
         pred: &PredicateAST,
         field: Option<&EventField>,
     ) -> bool {
-        let ctx = context(r.controller, r.source);
         let w = self.at(v);
+        let ctx = matcher_context(w, r);
         let id = match field {
             Some(EventField::Player(p)) => {
                 return interp::eval_predicate_player(w, &ctx, pred, *p) == Ok(true);
@@ -978,6 +994,25 @@ impl World {
             }
             for e in &mut events {
                 use fineprint_dsl::ability::{EventKind, FilterValue};
+                // CR 702.55a. Only the last step of its resolution, not being countered.
+                if e.kinds.contains(&EventKind::ZoneChange)
+                    && e.subject_pre.is_some()
+                    && e.subject_pre == self.play.hooks.resolved_spell
+                {
+                    e.fields.insert(
+                        "resolving".into(),
+                        EventField::Value(FilterValue::Bool(true)),
+                    );
+                }
+                // CR 702.94a. "When you reveal this card this way."
+                if e.kinds.contains(&EventKind::Drawn)
+                    && let Some(id) = e.subject_post
+                    && self.play.hooks.revealed_on_draw.remove(&id)
+                {
+                    self.show_action_object(id)?;
+                    e.fields
+                        .insert("miracle".into(), EventField::Value(FilterValue::Bool(true)));
+                }
                 // CR 702.63a. Record the count immediately after this change,
                 // even when other events in the same execution touch it again.
                 let put = e.kinds.contains(&EventKind::CountersPut);

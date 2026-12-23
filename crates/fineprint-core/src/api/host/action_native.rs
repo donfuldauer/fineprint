@@ -313,20 +313,54 @@ impl World {
             }
             // CR 701.30a–d. Reveal both, decide in APNAP order, then reposition.
             "native.action.clash" if call.params.keys().all(|k| k == "opponent") => {
-                let opponents = if let Some(raw) = call.params.get("opponent") {
+                let mut opponents = crate::interp::InterpEnv::players(self);
+                opponents.retain(|&p| crate::interp::InterpEnv::opponents(self, p, controller));
+                if let Some(raw) = call.params.get("opponent") {
                     let sel: PlayerSelectorAST =
                         serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
-                    interp::resolve_players(self, &ctx, &sel)
+                    let named = interp::resolve_players(self, &ctx, &sel)
                         .map_err(|_| invalid())?
-                        .items
-                } else {
-                    self.game.turn_order().to_vec()
+                        .items;
+                    opponents.retain(|p| named.contains(p));
+                }
+                // CR 701.30b. The clashing player chooses the opponent.
+                use crate::choice::{
+                    ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceType, PendingChoiceRequest,
+                    ValidatorContract, ValidatorRule,
                 };
-                let Some(other) = opponents
-                    .into_iter()
-                    .find(|&p| crate::interp::InterpEnv::opponents(self, p, controller))
-                else {
-                    return Ok(out);
+                let other = match opponents.as_slice() {
+                    [] => return Ok(out),
+                    &[only] => only,
+                    &[first, ..] => {
+                        let request = PendingChoiceRequest {
+                            request_id: choices.next_request_id(),
+                            chooser: controller,
+                            choice_type: ChoiceType::ChoosePlayer,
+                            reason: ChoiceReason {
+                                cr: "CR 701.30b".into(),
+                                source: ctx.source,
+                            },
+                            min: 1,
+                            max: 1,
+                            hidden: false,
+                            reveal_to: vec![],
+                            default_on_timeout: ChoiceResponse::SubmitPlayer { player: first },
+                            options: ChoiceOptions::Validator(ValidatorContract {
+                                min: 1,
+                                max: 1,
+                                rule: ValidatorRule::Payload,
+                            }),
+                            payload: ChoicePayload::ChoosePlayer { players: opponents },
+                        };
+                        let answer = choices.ask(request.clone())?;
+                        request
+                            .validate(&answer)
+                            .map_err(|e| Interrupt::Error(ChoiceError::Procedure(e)))?;
+                        let ChoiceResponse::SubmitPlayer { player } = answer else {
+                            return Err(invalid());
+                        };
+                        player
+                    }
                 };
                 let mut players = self.game.turn_order().to_vec();
                 if let Some(i) = players

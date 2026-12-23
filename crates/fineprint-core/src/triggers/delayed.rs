@@ -175,6 +175,17 @@ impl DelayedTriggers {
             .map(|_| n)
     }
 
+    /// The bindings captured by the delayed trigger a `(source, ability id)` pair names, for
+    /// matching its trigger event (CR 603.7c).
+    pub(crate) fn captured(
+        &self,
+        source: ObjectId,
+        ability_id: &str,
+    ) -> Option<&BTreeMap<String, EventField>> {
+        let id = self.lookup(source, ability_id)?;
+        self.entries.get(&id).map(|d| &d.captured)
+    }
+
     /// The pending triggers of the delayed abilities among `waiting` (REQ-EVENT-002, CR 603.4,
     /// CR 603.7, CR 603.7b), in input order.
     ///

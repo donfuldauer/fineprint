@@ -31,7 +31,7 @@
 use std::collections::BTreeMap;
 
 use fineprint_dsl::ability::{
-    Affected, CharacteristicEffect, CostAST, EventKind, EventMatcher, EventSubject,
+    Affected, CharacteristicEffect, CostAST, EventKind, EventMatcher, EventSubject, FilterValue,
     KeywordInstanceAST, Layer, Modification, PtValue, RuleKind, RuleModification, StaticEffect,
     Trigger,
 };
@@ -1953,7 +1953,8 @@ fn expand_airbend(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordError>
 /// EARTHBEND (CR 701.66a): `n`, `objects` (required, the target land): a permanent
 /// CREATE_CONTINUOUS_EFFECT (layer 4 `ADD_TYPES` Creature, layer 6 `ADD_KEYWORD` HASTE, layer
 /// 7b `SET_BASE_PT` 0/0), PUT_COUNTERS +1/+1 N, then two one-shot CREATE_DELAYED_TRIGGERs
-/// (DIES, EXILED) that return it to the battlefield tapped under your control.
+/// (DIES, EXILED from the battlefield) that return it to the battlefield tapped under your
+/// control.
 const EARTHBEND: ActionMacro = ActionMacro {
     id: "EARTHBEND",
     name: "Earthbend",
@@ -1984,11 +1985,11 @@ fn expand_earthbend(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordErro
     base.power = Some(PtValue::Int(0));
     base.toughness = Some(PtValue::Int(0));
     let land = || ObjectSelectorAST::Ref(bound(EARTHBEND_VAR));
-    let back = |kind| Instruction::CreateDelayedTrigger {
+    let back = |kind, filters| Instruction::CreateDelayedTrigger {
         trigger: Trigger::Event(EventMatcher {
             kind,
             subject: Some(EventSubject::Object(land())),
-            filters: None,
+            filters,
             bind: None,
             batch: None,
         }),
@@ -2018,8 +2019,15 @@ fn expand_earthbend(a: &KeywordArgs<'_>) -> Result<Vec<Instruction>, KeywordErro
             DurationAST::Permanent,
         ),
         put_counters(objects.clone(), PLUS_ONE, literal(n)),
-        back(EventKind::Dies),
-        back(EventKind::Exiled),
+        back(EventKind::Dies, None),
+        // CR 603.10a. The captured land is the permanent, so the trigger looks back.
+        back(
+            EventKind::Exiled,
+            Some(BTreeMap::from([(
+                "from".to_owned(),
+                FilterValue::Zone(Zone::Battlefield),
+            )])),
+        ),
     ])
 }
 
