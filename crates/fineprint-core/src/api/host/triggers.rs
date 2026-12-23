@@ -396,6 +396,15 @@ impl World {
         }
     }
 
+    /// The triggered abilities that can trigger now.
+    pub(super) fn trigger_registrations(&self) -> Vec<TriggerRegistration> {
+        Views {
+            before: self,
+            after: self,
+        }
+        .registrations(StateView::PostEvent)
+    }
+
     pub(super) fn trigger_condition(&self, e: &StackEntry) -> bool {
         let EntryKind::Triggered(t) = &e.kind else {
             return true;

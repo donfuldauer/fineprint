@@ -5,8 +5,10 @@
 use super::*;
 use crate::choice::ChoiceTarget;
 use crate::events::{HistoryQuery, HistoryScope, HistoryStat};
+use crate::interp::{EvalContext, eval_value};
 use crate::loops::LoopComponents;
 use crate::triggers::{EventField, PendingTrigger};
+use fineprint_dsl::expr::{PredicateAST, ValueExpressionAST};
 
 impl World {
     pub(super) fn position_order(&self) -> Vec<ZoneId> {
@@ -150,6 +152,10 @@ impl World {
         let data = self.limit_position(&ordered);
         if !data.is_empty() {
             out.insert("limits".into(), data);
+        }
+        let data = self.condition_position(&ordered);
+        if !data.is_empty() {
+            out.insert("conditions".into(), data);
         }
         let trigger = |p: &PendingTrigger, bytes: &mut Vec<u8>| {
             p.source.as_ref().map(rank).encode_canonical(bytes);
@@ -302,6 +308,103 @@ impl World {
         }
         data
     }
+
+    /// SRS 12.1 item 1. A number an object remembers can end a chain through an intervening "if"
+    /// (CR 603.4), so the chain is not a mandatory loop (CR 104.4b). Each comparison that reads
+    /// one is kept as its distance from the threshold, never the number itself: beyond
+    /// [`MEMORY_WINDOW`] the distance stops changing, so a total that grows forever cannot hide a
+    /// repeated position. A remembered number that no condition reads is omitted.
+    fn condition_position(&self, ordered: &[ObjectId]) -> Vec<u8> {
+        let ranks: BTreeMap<ObjectId, u64> = ordered
+            .iter()
+            .zip(1..)
+            .filter(|(id, _)| {
+                self.memories
+                    .get(**id)
+                    .is_some_and(|m| m.choices().next().is_some())
+            })
+            .map(|(&id, rank)| (id, rank))
+            .collect();
+        let mut data = Vec::new();
+        if ranks.is_empty() {
+            return data;
+        }
+        for reg in self.trigger_registrations() {
+            let Some(rank) = ranks.get(&reg.source) else {
+                continue;
+            };
+            let Some(condition) = &reg.ability.intervening_if else {
+                continue;
+            };
+            let mut ctx = EvalContext::new(reg.controller);
+            ctx.source = Some(reg.source);
+            let mut distances = Vec::new();
+            self.memory_distances(&ctx, condition, &mut distances);
+            if !distances.is_empty() {
+                rank.encode_canonical(&mut data);
+                reg.ability.base.ability_id.encode_canonical(&mut data);
+                distances.encode_canonical(&mut data);
+            }
+        }
+        data
+    }
+
+    /// The bounded distance of every comparison in `condition` that reads a remembered number.
+    /// One that needs the event's bindings has no value between events and is left out.
+    fn memory_distances(&self, ctx: &EvalContext, condition: &PredicateAST, out: &mut Vec<i64>) {
+        match condition {
+            PredicateAST::And(parts) | PredicateAST::Or(parts) => {
+                for part in parts {
+                    self.memory_distances(ctx, part, out);
+                }
+            }
+            PredicateAST::Not(part) => self.memory_distances(ctx, part, out),
+            PredicateAST::Compare { lhs, rhs, .. } => {
+                let (reads, far) = match (reads_memory(lhs), reads_memory(rhs)) {
+                    (false, false) => return,
+                    (true, false) => ((lhs, rhs), false),
+                    (false, true) => ((rhs, lhs), false),
+                    (true, true) => ((lhs, rhs), true),
+                };
+                let value = |v| eval_value(self, ctx, v);
+                if let (Ok(a), Ok(b)) = (value(reads.0), value(reads.1)) {
+                    // Counting up from zero reaches a literal threshold however far it is.
+                    let below = MEMORY_WINDOW
+                        .saturating_add(literals(lhs))
+                        .saturating_add(literals(rhs));
+                    let above = if far { below } else { MEMORY_WINDOW };
+                    out.push(a.saturating_sub(b).clamp(-below, above));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// How far past the threshold of a condition a remembered number still tells two positions
+/// apart. A counter that runs down to its threshold from within the window ends its chain; one
+/// that keeps moving away repeats its position after this many steps.
+const MEMORY_WINDOW: i64 = 32;
+
+/// Whether `value` reads a number the source remembers. Costs paid for a spell never change and
+/// the damage flag of the turn is already in the `turn` component.
+fn reads_memory(value: &ValueExpressionAST) -> bool {
+    match value {
+        ValueExpressionAST::Memory(key) => {
+            !key.starts_with("costPaid.") && !key.starts_with("history.")
+        }
+        ValueExpressionAST::Math { lhs, rhs, .. } => reads_memory(lhs) || reads_memory(rhs),
+        _ => false,
+    }
+}
+
+/// The sum of the sizes of the literals in `value`.
+fn literals(value: &ValueExpressionAST) -> i64 {
+    match value {
+        ValueExpressionAST::Literal(n) => n.saturating_abs(),
+        ValueExpressionAST::Math { lhs, rhs, .. } => literals(lhs).saturating_add(literals(rhs)),
+        _ => 0,
+    }
 }
 
 #[cfg(test)]
@@ -417,6 +520,42 @@ mod tests {
         let game = serde_json::json!([{"perGame":2}]);
         assert_ne!(position(game.clone(), 0, 0), position(game.clone(), 0, 1));
         assert_eq!(position(game.clone(), 0, 2), position(game, 2, 3));
+    }
+
+    /// REQ-LOOP-001 item 1, CR 603.4, 104.4b: a remembered number counts only as far as an
+    /// intervening "if" reads it, and stops counting far beyond the threshold.
+    #[test]
+    fn req_loop_001_remembered_numbers_are_bounded_by_the_condition() {
+        use crate::memory::ChoiceValue;
+        let position = |condition: serde_json::Value, n: i64| {
+            let (mut w, land) = super::super::host_tests::world(2, 0);
+            let card = w.zones.object(land).unwrap().card;
+            let mut ability = serde_json::json!({"kind":"TRIGGERED","abilityId":"chain",
+                "trigger":{"mode":"EVENT","event":{"kind":"LIFE_LOST"}},
+                "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]});
+            if !condition.is_null() {
+                ability["interveningIf"] = condition;
+            }
+            Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0].abilities =
+                vec![serde_json::from_value(ability).unwrap()];
+            let memory = w.memories.get_mut_or_default(land);
+            memory.set_choice("n", ChoiceValue::Number(n));
+            w.loop_position()
+        };
+        let below = |limit: i64| {
+            serde_json::json!({"pred":"COMPARE","cmp":"LT",
+                "lhs":{"MEMORY":"n"},"rhs":{"LITERAL":limit}})
+        };
+        let none = serde_json::Value::Null;
+        assert!(!position(none.clone(), 1).contains_key("conditions"));
+        assert_eq!(position(none.clone(), 1), position(none, 2));
+        // A threshold far away is still counted up to, one step at a time.
+        assert_ne!(position(below(1000), 0), position(below(1000), 1));
+        assert_ne!(position(below(6), 5), position(below(6), 6));
+        // Counting down to it is seen from within the window; beyond it nothing changes.
+        assert_ne!(position(below(6), 7), position(below(6), 8));
+        assert_eq!(position(below(6), 100), position(below(6), 101));
+        assert_eq!(position(below(6), -100), position(below(6), -101));
     }
 
     #[test]
