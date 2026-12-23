@@ -5,6 +5,9 @@
 //! Procedure-specific live rule queries (REQ-DSL-013, CR-052).
 
 use super::*;
+use crate::choice::{
+    ChoiceOption, ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceType, PendingChoiceRequest,
+};
 use crate::events::{HistoryQuery, HistoryScope, HistoryStat};
 use crate::interp::InterpEnv;
 use crate::keywords::PaymentMethod;
@@ -52,6 +55,113 @@ impl World {
                         .and_then(|v| v.as_u64())
                         .is_some_and(|limit| drawn as u64 >= limit)
             })
+        })
+    }
+
+    // CR 702.94a. The first card a player draws in a turn may be revealed as it is drawn.
+    // The linked trigger reads the mark, so this comes before the draw is observed. The
+    // reveal itself follows the move of the card into the hand.
+    pub(super) fn reveal_first_draws(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        report: &crate::replacement::BusReport,
+    ) -> Result<(), Interrupt> {
+        let draws: Vec<_> = report
+            .executed
+            .iter()
+            .flat_map(|batch| &batch.events)
+            .filter_map(|event| match (event.instance.event(), &event.outcome) {
+                (GameEvent::Draw { player }, crate::events::Outcome::ZoneChange(moved)) => {
+                    Some((*player, moved.new))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut seen = std::collections::BTreeSet::new();
+        for &(player, id) in &draws {
+            if !seen.insert(player) {
+                continue;
+            }
+            // Every player is asked about every first draw once a card of the match offers the
+            // reveal: whether the question comes up must not depend on the hidden card.
+            let may = self.may_reveal_draw(id);
+            if !may && !self.play.reveal_offers {
+                continue;
+            }
+            let here = draws.iter().filter(|(p, _)| *p == player).count() as i64;
+            let total = self.events.history().query(&HistoryQuery {
+                stat: HistoryStat::CardsDrawn,
+                player: Some(player),
+                scope: HistoryScope::Turn(self.game.turn().turn_number()),
+            });
+            if total != here {
+                continue;
+            }
+            let name = self.face(id).map(|f| f.name.clone()).unwrap_or_default();
+            let request = PendingChoiceRequest {
+                request_id: choices.next_request_id(),
+                chooser: player,
+                choice_type: ChoiceType::ChooseOptionalTrigger,
+                reason: ChoiceReason {
+                    cr: "CR 702.94a".into(),
+                    source: Some(id),
+                },
+                min: 1,
+                max: 1,
+                // The question itself names a card in a hidden zone.
+                hidden: true,
+                reveal_to: vec![],
+                default_on_timeout: ChoiceResponse::No,
+                options: ChoiceOptions::Enumerated(if may {
+                    vec![ChoiceOption::Yes, ChoiceOption::No]
+                } else {
+                    vec![ChoiceOption::No]
+                }),
+                payload: ChoicePayload::ChooseOptionalTrigger {
+                    description: if may {
+                        format!("Reveal the drawn card {name}")
+                    } else {
+                        format!("The drawn card {name} can't be revealed")
+                    },
+                },
+            };
+            let answer = choices.ask(request.clone())?;
+            request.validate(&answer).map_err(failure)?;
+            if answer == ChoiceResponse::Yes {
+                self.play.hooks.revealed_on_draw.insert(id);
+            }
+        }
+        Ok(())
+    }
+
+    // Whether a static ability of the card in hand offers the reveal of CR 702.94a.
+    fn may_reveal_draw(&self, id: ObjectId) -> bool {
+        self.zones
+            .object(id)
+            .is_some_and(|o| o.zone.kind() == ZoneKind::Hand)
+            && self.face(id).is_some_and(Self::offers_reveal)
+    }
+
+    /// Whether a face has a static ability that offers the reveal of CR 702.94a.
+    pub(in crate::api) fn offers_reveal(face: &fineprint_dsl::card::CardFaceDSL) -> bool {
+        use fineprint_dsl::ability::{AbilityAST, StaticEffect};
+        let offers = |ability: &AbilityAST| {
+            matches!(ability, AbilityAST::Static(s) if s
+                .base
+                .functions_in
+                .as_ref()
+                .is_some_and(|zones| zones.contains(&fineprint_dsl::expr::Zone::Hand))
+                && s.effects.iter().any(|effect| matches!(effect, StaticEffect::Rule(rule)
+                    if rule.kind == RuleKind::DrawRule
+                        && rule.params.get("reveal").and_then(|v| v.as_str()) == Some("MAY")
+                        && rule.params.get("firstDrawThisTurn").and_then(|v| v.as_bool())
+                            == Some(true))))
+        };
+        face.abilities.iter().any(|ability| match ability {
+            AbilityAST::Keyword(k) => super::combat::ALL_KEYWORDS
+                .expand(k)
+                .is_ok_and(|e| e.abilities.iter().any(offers)),
+            other => offers(other),
         })
     }
 

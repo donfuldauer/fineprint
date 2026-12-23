@@ -157,6 +157,8 @@ pub struct Permanent {
     pub(super) status: Status,
     pub(super) designations: BTreeMap<String, DesignationValue>,
     pub(super) controlled_since: u64,
+    // The turn it entered the battlefield. A control change does not reset it (CR 400.7).
+    pub(super) entered: u64,
     pub(super) attached_to: Option<AttachTarget>,
     pub(super) combat: CombatState,
 }
@@ -184,6 +186,7 @@ impl Permanent {
             status: Status::default(),
             designations: BTreeMap::new(),
             controlled_since: turn,
+            entered: turn,
             attached_to: None,
             combat: CombatState::default(),
         }
@@ -226,6 +229,21 @@ impl Permanent {
         self.controlled_since
     }
 
+    /// The turn number on which the permanent entered the battlefield, whoever controls it now.
+    #[must_use]
+    pub fn entered_turn(&self) -> u64 {
+        self.entered
+    }
+
+    /// Encodes the entry turn only when it differs from the controlled-since turn, behind an
+    /// impossible flag byte, so other permanents keep their original canonical bytes.
+    pub(crate) fn encode_entered(&self, out: &mut Vec<u8>) {
+        if self.entered != self.controlled_since {
+            out.push(u8::MAX);
+            self.entered.encode_canonical(out);
+        }
+    }
+
     /// CR 302.6 input: whether the permanent has been under its controller's control
     /// continuously since the start of turn `controller_turn`, the controller's most recent
     /// turn. True exactly when `controlled_since_turn() < controller_turn` (strict). Haste is
@@ -251,18 +269,28 @@ impl Permanent {
 
 impl CanonicalEncode for Permanent {
     /// The id, controller, status, designations, controlled-since turn (8 bytes little-endian),
-    /// attachment (`Option`) and combat state, in that order.
+    /// the entry turn if different, attachment (`Option`) and combat state, in that order. A
+    /// pending component departure is marked by an escaped length that
+    /// [`put_len`](fineprint_base::encode::put_len) never writes, so records without one keep
+    /// their bytes.
     fn encode_canonical(&self, out: &mut Vec<u8>) {
         self.id.encode_canonical(out);
         self.controller.encode_canonical(out);
         self.status.encode_canonical(out);
         self.designations.encode_canonical(out);
         self.controlled_since.encode_canonical(out);
+        // The next byte is otherwise the attachment's `Option` tag.
+        self.encode_entered(out);
         self.attached_to.encode_canonical(out);
         self.combat.encode_canonical(out);
-        if self.transformed || !self.components.is_empty() {
+        if self.transformed || !self.components.is_empty() || !self.command_returns.is_empty() {
             self.transformed.encode_canonical(out);
             self.melded.encode_canonical(out);
+            if !self.command_returns.is_empty() {
+                out.extend_from_slice(&u32::MAX.to_le_bytes());
+                out.extend_from_slice(&(u64::MAX - 1).to_le_bytes());
+                self.command_returns.encode_canonical(out);
+            }
             if !self.hidden_parts.is_empty() {
                 out.extend_from_slice(&u32::MAX.to_le_bytes());
                 out.extend_from_slice(&u64::MAX.to_le_bytes());

@@ -43,7 +43,8 @@ The published [heist](https://api.scryfall.com/cards/yotj/9) and
 [incorporate](https://api.scryfall.com/cards/ymkm/17) data establish the library
 and mana associations. This profile uses the following conventions.
 HEIST samples up to three nonland cards from an opponent's library. The controller
-privately chooses one to exile and may cast it for as long as it remains there.
+privately chooses one to exile face down. Only the controller may look at that card,
+and may cast it as a normal face-up spell for as long as it remains there.
 INCORPORATE adds mana symbols and an accompanying base modifier perpetually.
 
 ## Version 1 wire parameters

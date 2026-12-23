@@ -24,6 +24,8 @@ fn face(name: &str, types: &[&str], subtypes: &[&str], text: Option<&str>) -> No
         toughness: None,
         loyalty: None,
         defense: None,
+        hand_modifier: None,
+        life_modifier: None,
         colors: None,
         color_indicator: None,
         computed_colors: ColorBitmask::NONE,

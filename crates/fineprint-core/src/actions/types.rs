@@ -11,7 +11,7 @@ use fineprint_dsl::expr::Zone;
 
 use crate::choice::ChoiceResponse;
 use crate::events::{Phase, Step};
-use crate::layers::RuleSet;
+use crate::layers::{RuleEntry, RuleSet};
 
 /// The timing facts the host supplies for the player being asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -192,6 +192,33 @@ pub struct SpecialCandidate {
 pub trait ActionHost {
     /// The rule set of pass B (the rule effects in force).
     fn rule_set(&self) -> &RuleSet;
+    /// Whether the optional `"objects"` selector of a cast or play permission admits playing
+    /// `object` with this face: as a spell cast in `cast_mode`, or as a land when that is `None`
+    /// (CR 601.3b). A host without characteristics cannot judge a selector and admits only
+    /// entries that have none (R12).
+    fn permission_covers(
+        &self,
+        entry: &RuleEntry,
+        _player: PlayerId,
+        _object: ObjectId,
+        _face_index: u32,
+        _cast_mode: Option<&str>,
+    ) -> bool {
+        !entry.modification.params.contains_key("objects")
+    }
+    /// Whether the `PROHIBITION` entry describes what `player` proposes: casting `object` with
+    /// this face in this cast mode, or, when `spell` is `None`, activating an ability of `object`
+    /// (CR 101.2, 601.3, 602.5). A host without characteristics cannot judge an `"objects"`
+    /// selector and admits only entries that have none to judge (R12).
+    fn prohibition_covers(
+        &self,
+        entry: &RuleEntry,
+        _player: PlayerId,
+        _object: ObjectId,
+        _spell: Option<(u32, &str)>,
+    ) -> bool {
+        !super::generate::describes_objects(entry)
+    }
     /// The timing facts for `player`.
     fn timing(&self, player: PlayerId) -> TimingContext;
     /// The number of lands `player` played this turn (CR 305.2a).

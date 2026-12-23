@@ -14,6 +14,37 @@ use crate::zones::ZoneKind;
 
 pub(super) type Marker = (usize, Event);
 
+/// The committed batches and the markers of one world that earlier calls reported.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Reported {
+    pub(super) batches: usize,
+    pub(super) markers: usize,
+}
+
+impl Reported {
+    pub(super) fn of(world: &World) -> Self {
+        Self {
+            batches: world.events.log().len(),
+            markers: world.play.domain.len(),
+        }
+    }
+
+    /// Skips what the call that began a child of `world` already reported.
+    pub(super) fn skip_resumed(&mut self, world: &World) {
+        if let Some(r) = world.play.resumed {
+            self.batches = self.batches.max(r.batches);
+            self.markers = self.markers.max(r.markers);
+        }
+    }
+
+    /// The events `world` has executed since.
+    pub(super) fn events(self, world: &World) -> impl Iterator<Item = ExecutedEvent> + '_ {
+        let from = u64::try_from(self.batches).unwrap_or(u64::MAX);
+        let batches = world.events.log().batches_since(from);
+        batches.iter().flat_map(|b| b.events.iter().cloned())
+    }
+}
+
 impl World {
     pub(super) fn publish(&mut self, event: Event) {
         self.play.domain.push((self.events.log().len(), event));

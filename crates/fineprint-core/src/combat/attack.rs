@@ -44,7 +44,9 @@
 //! - `ATTACK_COST`: "the selected creatures can't attack [the selected targets] unless their
 //!   controller pays the cost": the cost list once per matching declared attacker. `"per"` is
 //!   `"EACH_ATTACKER"`, the only value; any other value or none is read as `"EACH_ATTACKER"`.
-//!   An entry without a cost list has no effect.
+//!   An entry without a cost list has no effect. With `"optional": true` the cost is offered to
+//!   the player instead (CR 508.1g) and never gates an attack; see
+//!   [`AttackState::offer_optional_cost`].
 //! - `ATTACK_AS_THOUGH`: `"ignore": "DEFENDER"` removes the CR 702.3b bar from the selected
 //!   creatures; any other value does nothing.
 //!
@@ -106,6 +108,8 @@ const MAX_ATTACKERS: &str = "maxAttackers";
 const NOT_ALONE: &str = "notAlone";
 /// The `"ignore"` param of `ATTACK_AS_THOUGH`.
 const IGNORE: &str = "ignore";
+/// The `"optional"` param of `ATTACK_COST` (CR 508.1g).
+const OPTIONAL: &str = "optional";
 /// The only recognised `"ignore"` value.
 const IGNORE_DEFENDER: &str = "DEFENDER";
 
@@ -219,6 +223,24 @@ pub trait AttackState: PayState + AttackHost {
     /// A host failure; the whole declaration is then reversed.
     fn tap_creature(&mut self, id: ObjectId) -> Result<(), PayError>;
 
+    /// Offers the optional cost of `entry` for the declared attacker `attacker` (CR 508.1g):
+    /// asks the player and returns the cost items they chose to pay that are still to be paid
+    /// with the total cost (CR 508.1h). A host may pay an item itself while choosing for it.
+    /// The default declines.
+    ///
+    /// # Errors
+    /// [`Interrupt::Pending`] when the player must decide, or a host failure; the whole
+    /// declaration is then reversed.
+    fn offer_optional_cost(
+        &mut self,
+        _ctx: &mut ChoiceContext<'_>,
+        _entry: &RuleEntry,
+        _attacker: ObjectId,
+        _declaration: &Declaration,
+    ) -> Result<Vec<CostAST>, Interrupt> {
+        Ok(Vec::new())
+    }
+
     /// Makes the creature an attacking creature attacking `target` (CR 508.1k).
     fn set_attacking(&mut self, id: ObjectId, target: AttackTarget);
 
@@ -309,6 +331,8 @@ struct Model<'h> {
     requirements: Vec<&'h RuleEntry>,
     /// The applicable attack costs with a cost list, in application order.
     costs: Vec<&'h RuleEntry>,
+    /// The optional ones (CR 508.1g), which gate nothing.
+    optional_costs: Vec<&'h RuleEntry>,
 }
 
 /// Merges duplicate listings of one id conservatively (order-independent, R3).
@@ -398,10 +422,10 @@ impl<'h> Model<'h> {
         let requirements = rules
             .applying(RuleKind::AttackRequirement, attacker)
             .collect();
-        let costs = rules
+        let (optional_costs, costs) = rules
             .applying(RuleKind::AttackCost, attacker)
             .filter(|e| e.modification.cost.as_ref().is_some_and(|c| !c.is_empty()))
-            .collect();
+            .partition(|e| e.modification.params.get(OPTIONAL) == Some(&Value::Bool(true)));
         Model {
             host,
             candidates,
@@ -410,6 +434,7 @@ impl<'h> Model<'h> {
             restrictions,
             requirements,
             costs,
+            optional_costs,
         }
     }
 
@@ -765,7 +790,8 @@ pub fn check_declaration(
 
 /// The attack cost items of `declaration` (REQ-TURN-002; CR 508.1h): for each applicable
 /// `ATTACK_COST` entry in application order, its cost list once per declared attacker it
-/// selects whose declared target it selects, ascending attacker id.
+/// selects whose declared target it selects, ascending attacker id. Optional costs (CR 508.1g)
+/// are not included.
 #[must_use]
 pub fn attack_costs(host: &dyn AttackHost, declaration: &Declaration) -> Vec<CostAST> {
     let model = Model::new(host);
@@ -777,6 +803,24 @@ pub fn attack_costs(host: &dyn AttackHost, declaration: &Declaration) -> Vec<Cos
         for (&c, &t) in declaration {
             if selects_attacker(host, e, c) && selects_target(host, e, c, t) {
                 out.extend(items.iter().cloned());
+            }
+        }
+    }
+    out
+}
+
+/// The optional attack costs of `declaration` (CR 508.1g): each entry with a declared attacker it
+/// selects whose declared target it selects, in application order, then ascending attacker id.
+fn optional_attack_costs(
+    host: &dyn AttackHost,
+    declaration: &Declaration,
+) -> Vec<(RuleEntry, ObjectId)> {
+    let model = Model::new(host);
+    let mut out = Vec::new();
+    for e in &model.optional_costs {
+        for (&c, &t) in declaration {
+            if selects_attacker(host, e, c) && selects_target(host, e, c, t) {
+                out.push(((*e).clone(), c));
             }
         }
     }
@@ -836,7 +880,8 @@ pub(super) fn undo<S: PayState>(
 /// 734.1).
 ///
 /// Takes a checkpoint (innermost) on `txn`, checks the declaration (CR 508.1a-d), taps every
-/// declared creature without vigilance (CR 508.1f, 702.20b), pays the total attack cost
+/// declared creature without vigilance (CR 508.1f, 702.20b), offers the optional costs
+/// ([`AttackState::offer_optional_cost`], CR 508.1g), pays the total attack cost
 /// (CR 508.1h-j) through [`pay_total_cost`] with the lowest-id attacker as its `stack_object`,
 /// then makes each declared creature the attacking player still controls an attacking creature
 /// (CR 508.1k) and queues the attack triggers (CR 508.1m). No partial effect survives an outcome
@@ -883,8 +928,23 @@ pub fn declare_attackers<S: AttackState>(
         }
         tapped.push(c);
     }
-    // CR 508.1g-j: total cost, locked in, mana abilities, then payment; no partial payment.
-    let items = attack_costs(txn.state(), declaration);
+    // CR 508.1g: the player chooses which optional costs to pay.
+    let mut chosen = Vec::new();
+    for (entry, attacker) in optional_attack_costs(txn.state(), declaration) {
+        match txn
+            .state_mut()
+            .offer_optional_cost(ctx, &entry, attacker, declaration)
+        {
+            Ok(items) => chosen.extend(items),
+            Err(interrupt) => {
+                undo(txn, checkpoint)?;
+                return Err(interrupt);
+            }
+        }
+    }
+    // CR 508.1h-j: total cost, locked in, mana abilities, then payment; no partial payment.
+    let mut items = attack_costs(txn.state(), declaration);
+    items.extend(chosen);
     if items.is_empty() {
         txn.commit(checkpoint).map_err(|e| txn_error(&e))?;
     } else {

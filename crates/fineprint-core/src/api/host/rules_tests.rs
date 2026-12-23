@@ -421,6 +421,39 @@ fn req_core_005_grant_digest_includes_expiry() {
     assert_eq!(w.state_hash(), before);
 }
 
+/// REQ-CORE-006, REQ-NFR-006. CR 610.3, 615.3. Scheduled and due returns of exiled cards
+/// and the ends of shields are part of the digest; a state without any keeps its bytes.
+#[test]
+fn req_core_006_digest_includes_returns_and_shields() {
+    use crate::effects::{ExileReturn, ExpiryHook};
+    use crate::txn::Transactional;
+    let (mut w, source) = world(1, 0);
+    let ret = ExileReturn {
+        object: source,
+        owner: P1,
+        return_to: ZoneKind::Battlefield,
+        source: Some(source),
+        face_down: false,
+    };
+    let effect = fineprint_base::ids::EffectId::new(9);
+    let mut seen = std::collections::BTreeSet::from([w.state_hash()]);
+    for hook in [
+        ExpiryHook::EndOfTurnCleanup,
+        ExpiryHook::SourceLeavesBattlefield(source),
+    ] {
+        w.play.hooks.returns = vec![(ret, hook.clone())];
+        assert!(seen.insert(w.state_hash()), "return: {hook:?}");
+        w.play.hooks.returns.clear();
+        w.play.hooks.shields = vec![(effect, hook.clone())];
+        assert!(seen.insert(w.state_hash()), "shield: {hook:?}");
+        w.play.hooks.shields.clear();
+    }
+    w.play.hooks.due = vec![(0, ret)];
+    assert!(seen.insert(w.state_hash()), "due");
+    w.play.hooks.due.clear();
+    assert!(!seen.insert(w.state_hash()));
+}
+
 /// REQ-CAST-001, REQ-TURN-002. CR 302.6, 305.6, 702.10c. Both intrinsic
 /// and printed tap abilities use the current type, not the printed type.
 #[test]

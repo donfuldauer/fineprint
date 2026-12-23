@@ -59,6 +59,21 @@ fn req_api_005_recorded_game_replays_to_identical_final_hash() {
     }
 }
 
+/// REQ-API-005, REQ-API-002 (CR 103.5): a replay whose format asks for an absurd starting hand
+/// is refused before a single card is drawn.
+#[test]
+fn req_api_005_absurd_starting_hand_is_refused_up_front() {
+    let mut log = play_short(11, 0).log;
+    log.header.format.starting_hand_size = u32::MAX;
+    log.header.format_hash = fineprint_core::replay::format_hash(&log.header.format).unwrap();
+    let log = ReplayLog::decode(&log.encode().unwrap()).unwrap();
+    let (_, r) = load(&log, None);
+    assert!(
+        matches!(r, Err(ReplayError::Api(ApiError::InvalidFormat))),
+        "{r:?}"
+    );
+}
+
 /// REQ-API-005: two recordings of the same inputs encode to identical bytes; different seeds
 /// give different final hashes.
 #[test]

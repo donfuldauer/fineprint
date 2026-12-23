@@ -11,6 +11,10 @@ use fineprint_dsl::ability::{EventKind, FilterValue};
 #[derive(Default, Clone, Debug)]
 pub(crate) struct Supplements {
     pub(in crate::api) decks: BTreeMap<PlayerId, Vec<CardId>>,
+    /// Deck cards every player saw go face down to the bottom. These decks are never
+    /// reshuffled, so their identity and position stay public. Derived from the history:
+    /// not part of the state hash.
+    pub(in crate::api) seen: std::collections::BTreeSet<CardId>,
     pub(super) plane: Option<ObjectId>,
     pub(super) controller: Option<PlayerId>,
     pub(super) rolls: u32,
@@ -84,6 +88,7 @@ impl World {
         };
         if let Some(deck) = self.play.variants.decks.get_mut(&o.owner) {
             deck.insert(0, o.card);
+            self.play.variants.seen.insert(o.card);
         }
         self.zones
             .fold_component(id)
@@ -108,7 +113,7 @@ impl World {
             .is_some_and(|f| super::play::has_type(f, "Phenomenon"))
     }
     // CR 901.11, 704.6f. Pass both views for the look-back matcher.
-    pub(super) fn travel(&mut self, initial: bool) -> Result<(), Interrupt> {
+    pub(in crate::api) fn travel(&mut self, initial: bool) -> Result<(), Interrupt> {
         let Some(p) = self.play.variants.controller else {
             return Ok(());
         };

@@ -94,6 +94,7 @@ impl World {
         };
         self.apply_with_replacements(p, source, &CostAction::Tap, &objects, Some(c))?
             .map_err(|e| failure(format!("teamwork: {e:?}")))?;
+        self.play.hooks.tapped_for_cost.extend(objects);
         Ok(())
     }
     pub(super) fn control_history(&mut self, id: ObjectId, p: PlayerId) {
@@ -291,6 +292,7 @@ impl World {
                     }
                     Ok(())
                 })?;
+                self.place_entry_lore(c)?;
             }
             return Ok(true);
         }
@@ -566,7 +568,14 @@ mod tests {
             .with_object(None, Some(id))])
                 .expect("detect");
             assert!(w.play.waiting.is_empty(), "{key}");
-            w.cost_entry(id, P1, &h, BTreeMap::new()).expect("entry");
+            w.cost_entry(
+                &mut ChoiceContext::auto_default(),
+                id,
+                P1,
+                &h,
+                BTreeMap::new(),
+            )
+            .expect("entry");
             w.phase_triggers(fineprint_dsl::ability::StepId::End);
             assert_eq!(w.play.waiting.len(), 1, "{key}");
             w.play.waiting.clear();

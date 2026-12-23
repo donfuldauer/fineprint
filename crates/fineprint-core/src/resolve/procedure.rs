@@ -73,6 +73,11 @@ pub trait ResolveState: Transactional {
     /// through the replacement bus; the resolver reports the route it chose.
     fn move_spell(&mut self, id: ObjectId, to: SpellDestination);
 
+    /// Notes that the instant or sorcery spell `id` followed all its instructions, before
+    /// [`ResolveState::finish_spell`] moves it as the final part of its resolution
+    /// (CR 608.2n). Not called for a spell that does not resolve (CR 608.2b).
+    fn spell_resolved(&mut self, _id: ObjectId) {}
+
     /// CR 608.2n. Successful nonpermanent resolution may require a choice
     /// between replacement effects on the final zone change.
     fn finish_spell(
@@ -88,6 +93,20 @@ pub trait ResolveState: Transactional {
     /// Puts the permanent spell `id` onto the battlefield under its controller's control
     /// (CR 608.3a, 608.3c, 608.3f). Returns false if it could not be put there (CR 608.3e).
     fn enter_battlefield(&mut self, id: ObjectId, mode: EntryMode) -> bool;
+
+    /// CR 614.12, 616.1. As [`ResolveState::enter_battlefield`], for a host whose entry
+    /// replacements may require a choice.
+    ///
+    /// # Errors
+    /// [`Interrupt::Pending`] when a player must decide, or [`Interrupt::Error`].
+    fn enter_with_choices(
+        &mut self,
+        _ctx: &mut ChoiceContext<'_>,
+        id: ObjectId,
+        mode: EntryMode,
+    ) -> Result<bool, Interrupt> {
+        Ok(self.enter_battlefield(id, mode))
+    }
 
     /// Merges the mutating creature spell `spell` with the permanent `target` (CR 608.3d,
     /// 702.140c); the host asks the over-or-under choice through `ctx`.
@@ -318,6 +337,7 @@ fn resolve_instant_or_ability<S: ResolveState>(
         EntryKind::Spell(facts) => {
             let route = spell_route(facts, true);
             if let Some(to) = destination(route) {
+                state.spell_resolved(id);
                 state.finish_spell(ctx, id, to)?;
             }
             route
@@ -391,7 +411,7 @@ fn resolve_permanent<S: ResolveState>(
         attach_to,
         as_token: facts.is_copy,
     };
-    let route = if state.enter_battlefield(id, mode) {
+    let route = if state.enter_with_choices(ctx, id, mode)? {
         FinalRoute::Battlefield {
             token: facts.is_copy,
             attached_to: attach_to,

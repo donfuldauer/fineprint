@@ -1585,6 +1585,23 @@ also_as, source, granted_by and expiry. Expiry uses u8 tags 0 cleanup,
 of next turn (player, after_turn), 4 predicate (canonical DSL JSON bytes
 as a byte vector), 5 source leaves (object), 6 control ends (player,
 object), 7 never. Inside combat records immediately after defender, encode single_defender only when present as literal bytes `SINGLE-DEFENDER` and canonical PlayerId. Grant-free transactional bytes without single_defender remain unchanged.
+After the grants, only for nonempty permissions to cast exiled cards,
+append literal bytes `exile-permissions` and the canonical map from
+object to player, turn (u64) and kind (string).
+Then, each only when nonempty and in this order, append literal bytes, a
+canonical u64 count and the records in insertion order: `exile-returns`
+(scheduled returns: object, owner, zone kind tag, source, face_down and
+expiry), `exile-due` (returns whose event happened: event log position as
+u64, then the same record without expiry) and `shield-expiry` (effect id
+and expiry). Expiry uses the tags above.
+In a permanent record, only while a component departure has cards bound
+for the command zone, write after `melded` the escaped length u32::MAX,
+u64::MAX - 1 (never emitted for a real length) and the canonical set of
+those card ids; the component block is then present. When a permanent
+entered on another turn than its controlled-since turn, write u8 255 and
+the entry turn (u64) immediately after the controlled-since turn, before
+the attachment's Option tag. Other records and
+transactional bytes remain unchanged.
 
 Why: REQ-NFR-006, REQ-CORE-006 and REQ-API-005 require deterministic
 playback to detect divergences outside GameState, including a changed
@@ -1720,3 +1737,95 @@ sessions and replay logs use version 2. Standalone state uses version 3.
 Earlier encodings are incompatible. Regenerate definitions and their hashes,
 databases, fixtures and test vectors. Start new matches and generate fresh
 replays with matching engine and binding builds.
+
+## CR-083 — Entering attackers, life lost this way, optional attack costs (#329)
+Requested by: #329   Kind: additive   Status: open
+
+Change: accept `attacking` in CREATE_TOKEN modifiers and CREATE_COPY_TOKEN
+except: `true` (the controller chooses what each token attacks), `false`, or
+a `$variable` bound to one player (that player or a luminary they control).
+Add TokenHost::enter_attacking(&mut self, choices: &mut ChoiceContext,
+tokens: &[ObjectId], player: Option<PlayerId>) -> Result<(), Interrupt>,
+defaulting to an unsupported-operation error. The choice uses the existing
+CHOOSE_TARGETS payload with one slot and the reason `CR 508.4`.
+CREATE_COPY_TOKEN except also accepts the booleans `exceptDefendingPlayer`
+(no token when the bound player is the source's defending player) and
+`rememberAppend` (`rememberAs` keeps the objects already remembered).
+The value `{"MEMORY":"resolution.lifeLostThisWay"}` is the total life lost
+to the latest LOSE_LIFE of the current resolution, after replacements. It
+reads InterpEnv::life_lost_this_way(&self) -> i64 (default 0), which hosts
+set through EffectHost::record_life_lost(&mut self, amount: i64) (default
+no-op).
+An ATTACK_COST rule with the parameter `optional: true` is offered to the
+player while attackers are declared (reason `CR 508.1g`) and never gates an
+attack. Add AttackState::offer_optional_cost(&mut self, ctx: &mut
+ChoiceContext, entry: &RuleEntry, attacker: ObjectId, declaration:
+&Declaration) -> Result<Vec<CostAST>, Interrupt> (default: decline).
+
+Why: REQ-DSL-010 and REQ-DSL-014 require creatures put onto the battlefield
+attacking (CR 508.4), linked life totals (CR 702.101a) and optional costs to
+attack (CR 508.1g) for the keywords that use them.
+
+Trigger events gain fields for filters and bindings: ATTACKS `defender` and
+`defenderHasMostLife` (only when a player is attacked) and `opponentsAttacked`;
+TAPPED `paidCost` and `paidFor` (only when an optional attack cost is paid).
+
+Consumers affected: token, effect, interpreter and attack hosts. Existing
+definitions, answers and saves keep their encodings.
+
+## CR-084 — PayState: mana abilities that use up their source (#329)
+Requested by: #329   Kind: additive   Status: open
+
+Change: add PayState::mana_ability_uses_up_source(&self, player: PlayerId,
+source: ObjectId, ability_id: &str) -> bool, defaulting to false.
+preview_auto_tap_on uses no entry of the same source after an activation for
+which it is true. A host that overrides it lists such an entry, in
+PayState::mana_sources, after the entries of the source it can follow.
+preview_auto_tap, ManaSource and the wire encodings are unchanged.
+
+Why: REQ-CAST-001 and REQ-API-002. A source with a `{T}` ability and a
+sacrifice ability without `{T}` can pay with both, in that order (CR 118.3,
+605.3a). `uses_tap` alone states either that the two conflict or that two
+sacrifices of one permanent do not.
+
+Consumers affected: none need to change; hosts whose mana abilities can
+sacrifice their source should override it.
+
+## CR-085 — Pending effects in the trusted match checkpoint
+Requested by: engine fixes   Kind: additive   Status: open
+
+Change: extend the V1 transactional digest of CR-075. Each part below is
+written only when it is nonempty, as literal bytes followed by its canonical
+encoding, so the bytes of a state without any of them are unchanged. Counts
+are canonical u64. DSL values use their canonical JSON bytes, tagged as in
+the layer encoding.
+
+At the end of the play encoding, after `shield-expiry`, in this order:
+- `effect-expiry`: count, then per resolved effect in id order its effect id
+  and expiry (the CR-075 tags) and, for tag 4 (predicate) only, the
+  evaluation context: source, controller, x, that player, targets, chosen
+  values, bindings and linked objects.
+- `delayed-triggers`: the map from registration number to source, controller,
+  ability (DSL value), captured fields, one-shot flag and limit counters
+  (turn, this turn, this game).
+
+After the play encoding, in this order:
+- `replacements`: the replacement registry (effects by id with matcher,
+  action and remaining shield).
+- `battle-protectors`: the map from battle to protector.
+- `extra-turns`: the players, in the order the turns were added.
+- `turn-skips`, `phase-skips`, `step-skips`: the pending skips, oldest first
+  (player, follow-up and creation number, then the phase or step).
+- `skip-follow-ups`: the due follow-ups, the deferred follow-ups, a count and
+  per follow-up its id, evaluation context and instructions (DSL value).
+
+Tags: a referent is 0 object or 1 player; a chosen value 0 object, 1 player
+or 2 number; an event field 0 object, 1 player, 2 value or 3 objects.
+
+Why: REQ-NFR-006, REQ-CORE-006 and REQ-API-005. Two states that differ only
+in one of these parts play out differently (CR 310.9, 500.7, 603.7, 611.2a,
+614.10, 615.7), but had equal checkpoints.
+
+Consumers affected: trusted replay verification. A `matchHashesV1` stream
+recorded while one of these parts was nonempty no longer matches; record it
+again. Client hashes and other streams are unchanged.

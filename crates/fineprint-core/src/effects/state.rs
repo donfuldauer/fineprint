@@ -122,6 +122,10 @@ pub trait StateHost: TokenHost {
     fn double_faced(&self, object: ObjectId) -> Option<DoubleFaced>;
     /// CR 701.27g / 701.28f: true when the instruction's ability is an activated or triggered ability of `object` itself (ctx.source == Some(object)) and `object` has transformed or converted since that ability was put on the stack (since the delayed trigger was created, for a delayed trigger of the permanent). The host owns the stack record; this unit only applies the rule.
     fn flip_blocked_by_once_rule(&self, object: ObjectId, ctx: &EvalContext) -> bool;
+    /// Whether an effect says that `object` can't transform (CR 101.2, CR 701.28g). The default is no.
+    fn flip_prohibited(&self, _object: ObjectId) -> bool {
+        false
+    }
     /// Turns `object` to its other face (each DFC component for a merged permanent, CR 731.2i), gives it a new timestamp (CR 613.7g), and records the Transformed (`convert == false`) or Converted (`true`) event for triggers. Not a new object (CR 701.27c).
     ///
     /// # Errors
@@ -198,6 +202,22 @@ pub trait StateHost: TokenHost {
         cost: &[CostAST],
         generic_tapped: u32,
     ) -> Result<bool, Interrupt>;
+    /// Like [`StateHost::pay_cost_reduced`], with the permanents `tappers` each covering one
+    /// generic mana (CR 701.67a). A host whose payment can activate mana abilities must not let
+    /// one tap or use up a permanent of `tappers`, which is still to be tapped for this cost.
+    ///
+    /// # Errors
+    /// Those of [`StateHost::pay_cost_reduced`].
+    fn pay_cost_tapping(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        payer: PlayerId,
+        cost: &[CostAST],
+        tappers: &[ObjectId],
+    ) -> Result<bool, Interrupt> {
+        let tapped = u32::try_from(tappers.len()).unwrap_or(u32::MAX);
+        self.pay_cost_reduced(choices, payer, cost, tapped)
+    }
     /// Offers casting `card` (in exile) without paying its mana cost for `player`, only if the resulting spell's mana value is at most `max_mana_value` (CR 701.57a); Ok(true) iff cast.
     ///
     /// # Errors
@@ -497,6 +517,10 @@ fn flip<H: StateHost>(
         if host.flip_blocked_by_once_rule(id, ctx) {
             continue;
         }
+        // CR 701.28g: a permanent that can't transform can't convert either.
+        if host.flip_prohibited(id) {
+            continue;
+        }
         // CR 701.27c, CR 613.7g: the same object, with a new timestamp (the host's part).
         host.flip_face(id, convert).map_err(host_err)?;
     }
@@ -628,9 +652,10 @@ fn attach<H: StateHost>(
     Ok(())
 }
 
-/// GAIN_CONTROL (CR 613.1b, CR 611.2a, CR 611.2c, CR 302.6, CR 506.4): the new controller is
-/// the first player of `player`, else the ability's controller; the selected permanents it does
-/// not control already form the affected set, fixed now, and change control in one call.
+/// GAIN_CONTROL (CR 613.1b, CR 611.2a, CR 611.2c, CR 613.7b): the new controller is the first
+/// player of `player`, else the ability's controller; the selected permanents form the affected
+/// set, fixed now, and change control in one call. A permanent that player already controls is
+/// affected too, since this effect can outlast the one that gives control now.
 fn gain_control<H: StateHost>(
     host: &mut H,
     ctx: &EvalContext,
@@ -649,11 +674,9 @@ fn gain_control<H: StateHost>(
     if host.duration_already_ended(duration, ctx.source) {
         return Ok(());
     }
-    // CR 611.2c: the affected set is determined now. A permanent the player already controls
-    // is left out (no restart of its continuous-control tracking, CR 302.6).
+    // CR 611.2c: the affected set is determined now.
     let changes: Vec<(ObjectId, PlayerId)> = permanents_of(host, ctx, objects)?
         .into_iter()
-        .filter(|id| host.object(*id).is_some_and(|v| v.controller != Some(new)))
         .map(|id| (id, new))
         .collect();
     if changes.is_empty() {
@@ -1189,8 +1212,7 @@ fn waterbend<H: StateHost>(
             },
         )?
     };
-    let tapped = u32::try_from(chosen.len()).unwrap_or(u32::MAX);
-    if !host.pay_cost_reduced(choices, payer, cost, tapped)? {
+    if !host.pay_cost_tapping(choices, payer, cost, &chosen)? {
         return Ok(());
     }
     // CR 701.26a: only untapped permanents can be tapped.

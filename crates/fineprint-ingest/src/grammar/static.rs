@@ -24,7 +24,14 @@ fn spells(pair: Pair<'_, Rule>, controller: bool) -> Option<Value> {
     }
     let mut conditions = Vec::new();
     if let Some(kind) = pair.into_inner().next() {
-        conditions.push(selection::permanent(kind.as_str())?);
+        // A permanent spell is defined by its card type: nothing on the stack is a permanent.
+        conditions.push(if kind.as_str() == "permanent" {
+            let types = ["artifact", "battle", "creature", "enchantment", "luminary"]
+                .map(selection::permanent);
+            json!({"op":"OR","conditions":types})
+        } else {
+            selection::permanent(kind.as_str())?
+        });
     }
     if controller {
         conditions.push(selection::controlled("CONTROLLER"));
@@ -60,7 +67,12 @@ fn modification(pair: Pair<'_, Rule>, id: &str) -> Option<Value> {
             } else {
                 "COST_REDUCTION"
             };
-            json!({"type":"RULE","kind":kind,"objects":spells(first,ours)?,"genericAmount":{"LITERAL":amount}})
+            let own = first.as_str() == "~";
+            let mut rule = json!({"type":"RULE","kind":kind,"objects":spells(first,ours)?,"genericAmount":{"LITERAL":amount}});
+            if !ours && !own {
+                rule["players"] = json!({"players":"ALL_PLAYERS"});
+            }
+            rule
         }
         Rule::bonus => {
             let power = parts.next()?.as_str().parse::<i32>().ok()?;

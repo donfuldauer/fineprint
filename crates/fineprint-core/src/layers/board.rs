@@ -25,17 +25,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_base::ids::{EffectId, ObjectId, Timestamp};
 use fineprint_dsl::ability::Layer;
-use fineprint_dsl::card::{ColorBitmask, TextTokenStream, ValueExpressionAST};
+use fineprint_dsl::card::{AbilityAST, ColorBitmask, TextTokenStream, ValueExpressionAST};
 use fineprint_dsl::expr::ObjectSelectorAST;
 
 use super::error::LayerError;
 use super::lockin::LockRecord;
 use super::ordering::{Keyed, OrderStep, Scratch, run_layer};
 use super::pipeline::{
-    Evaluated, LayerEnvironment, MatchContext, ObjectBase, Step, keyword_counter_keyword,
-    layer_7_start_values, pt_counter_delta, write_layer_7_start,
+    Evaluated, LayerEnvironment, MatchContext, ObjectBase, Step, apply_effect,
+    keyword_counter_keyword, layer_7_start_values, literal_of, pt_counter_delta,
+    write_layer_7_start,
 };
 use super::registry::{ContinuousEffects, ManaValueProvenance};
+use super::statics::{CdaPart, cda_parts};
 use crate::objects::Characteristics;
 
 /// A read-only snapshot of every object of the evaluation's universe as evaluated so far
@@ -227,7 +229,12 @@ pub(super) fn run_board(
             (id, slot)
         })
         .collect();
+    let mut cdas: OffBoardCdas = BTreeMap::new();
     for &layer in layers {
+        if layer == Layer::L4 {
+            cdas = off_board_cdas(&slots);
+        }
+        apply_off_board_cdas(layer, &mut cdas, &mut slots);
         // CR 613.3, 702.73, 702.114. Characteristic defining abilities
         // apply to copies and cards in every zone, before non-CDA steps.
         if matches!(layer, Layer::L4 | Layer::L5) {
@@ -256,7 +263,7 @@ pub(super) fn run_board(
             }
         }
         if layer == Layer::L7a {
-            start_layer_7_all(&mut slots, env);
+            start_layer_7_all(&mut slots, env, &cdas);
         }
         let listed = layer_effects(effects, layer);
         // CR 613.7c: counters are local to their bearer, but can change the existence or
@@ -286,11 +293,94 @@ pub(super) fn run_board(
         .collect()
 }
 
+/// A characteristic-defining STATIC ability of an object outside the battlefield.
+struct OffBoardCda {
+    ability: AbilityAST,
+    parts: Vec<(Layer, CdaPart)>,
+    /// CR 613.6: it began to apply in an earlier layer.
+    started: bool,
+}
+
+type OffBoardCdas = BTreeMap<ObjectId, Vec<OffBoardCda>>;
+
+/// CR 604.3, 113.6a: the characteristic-defining abilities no registered effect stands for,
+/// as the objects have them after layer 3. Those of permanents are registered effects.
+fn off_board_cdas(slots: &Slots<'_>) -> OffBoardCdas {
+    let mut out = OffBoardCdas::new();
+    for (&id, slot) in slots.iter().filter(|(_, slot)| !slot.on_battlefield) {
+        let c = &slot.scratch.state.characteristics;
+        let found: Vec<_> = c
+            .abilities
+            .iter()
+            .filter_map(|a| {
+                let parts = cda_parts(a, &c.rules_text);
+                (!parts.is_empty()).then(|| OffBoardCda {
+                    ability: a.clone(),
+                    parts,
+                    started: false,
+                })
+            })
+            .collect();
+        if !found.is_empty() {
+            out.insert(id, found);
+        }
+    }
+    out
+}
+
+/// CR 613.3: applies the type and color parts of `layer` before every other step of the layer.
+fn apply_off_board_cdas(layer: Layer, cdas: &mut OffBoardCdas, slots: &mut Slots<'_>) {
+    for (id, list) in cdas {
+        let Some(slot) = slots.get_mut(id) else {
+            continue;
+        };
+        for cda in list {
+            if !cda.started && !cda.exists(&slot.scratch.state) {
+                continue;
+            }
+            for (at, part) in &cda.parts {
+                if *at == layer
+                    && let CdaPart::Fixed(m) = part
+                {
+                    apply_effect(&mut slot.scratch.state, &mut slot.scratch.pt, m);
+                    cda.started = true;
+                }
+            }
+        }
+    }
+}
+
+impl OffBoardCda {
+    fn exists(&self, state: &Evaluated) -> bool {
+        state.characteristics.abilities.contains(&self.ability)
+    }
+
+    /// CR 613.4a: the power and toughness it defines for object `id`.
+    fn pt(
+        &self,
+        state: &Evaluated,
+        env: &dyn LayerEnvironment,
+        id: ObjectId,
+        view: &EvaluatedView<'_>,
+    ) -> Option<(i64, i64)> {
+        if !self.started && !self.exists(state) {
+            return None;
+        }
+        let value = |e: &ValueExpressionAST| {
+            literal_of(e).unwrap_or_else(|| env.eval_value_with_view(e, id, view).unwrap_or(0))
+        };
+        self.parts.iter().rev().find_map(|(_, part)| match part {
+            CdaPart::Pt(p, t) => Some((value(p), value(t))),
+            CdaPart::Fixed(_) => None,
+        })
+    }
+}
+
 /// The start of layer 7 for every object (CR 613.4a, 613.5, 604.3): every object after layers
 /// 1-6 is frozen into the view before any CDA power or toughness is evaluated, so the order of
 /// objects never matters. The states are moved into the view and back, never copied
 /// (REQ-LAYER-005).
-fn start_layer_7_all(slots: &mut Slots<'_>, env: &dyn LayerEnvironment) {
+fn start_layer_7_all(slots: &mut Slots<'_>, env: &dyn LayerEnvironment, cdas: &OffBoardCdas) {
     let states: BTreeMap<ObjectId, Evaluated> = slots
         .iter_mut()
         .map(|(&id, slot)| {
@@ -305,7 +395,13 @@ fn start_layer_7_all(slots: &mut Slots<'_>, env: &dyn LayerEnvironment) {
         .iter()
         .zip(&states)
         .map(|((&id, slot), (_, state))| {
-            layer_7_start_values(state, env, id, slot.on_battlefield, &view)
+            let printed = layer_7_start_values(state, env, id, slot.on_battlefield, &view)?;
+            let defined = cdas.get(&id).and_then(|list| {
+                list.iter()
+                    .rev()
+                    .find_map(|cda| cda.pt(state, env, id, &view))
+            });
+            Some(defined.unwrap_or(printed))
         })
         .collect();
     for ((slot, (_, mut state)), pt) in slots.values_mut().zip(states).zip(starts) {

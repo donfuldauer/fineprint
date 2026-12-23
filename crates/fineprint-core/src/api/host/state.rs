@@ -8,7 +8,7 @@ use crate::effects::{DoubleFaced, EffectHost, KeywordAction, StateHost};
 use crate::interp::{EvalContext, InterpEnv};
 use crate::state::DesignationValue;
 use crate::triggers::TriggerEvent;
-use fineprint_dsl::ability::{CostAST, EventKind};
+use fineprint_dsl::ability::{CostAST, EventKind, RuleKind};
 use fineprint_dsl::card::LayoutBehavior;
 use fineprint_dsl::effect::DurationAST;
 use fineprint_dsl::mana::{ManaCostDSL, ManaSymbol};
@@ -93,6 +93,12 @@ impl World {
         }
         // CR 702.26a: a single event, with one pre-event board for lookback.
         let before = self.clone();
+        let changed: Vec<_> = leaving
+            .iter()
+            .chain(&indirect)
+            .chain(&returning)
+            .copied()
+            .collect();
         let mut events = Vec::new();
         for id in leaving.union(&indirect).copied() {
             self.apply_phase_out(id, indirect.contains(&id), before.live_controller(id))?;
@@ -109,6 +115,7 @@ impl World {
             events
                 .push(TriggerEvent::new(vec![EventKind::PhasedIn]).with_object(Some(id), Some(id)));
         }
+        self.refresh_statics(&changed)?;
         self.observe(&before, &events)
     }
 
@@ -251,6 +258,14 @@ impl StateHost for World {
                     .is_some_and(|n| *n != self.play.flips.get(&id).copied().unwrap_or(0))
             })
     }
+    fn flip_prohibited(&self, id: ObjectId) -> bool {
+        self.live_rules().is_ok_and(|rules| {
+            rules.entries(RuleKind::Prohibition).iter().any(|e| {
+                e.modification.params.get("action").and_then(|v| v.as_str()) == Some("TRANSFORM")
+                    && self.combat_selects(e, "objects", id)
+            })
+        })
+    }
     fn flip_face(&mut self, id: ObjectId, convert: bool) -> Result<(), ChoiceError> {
         let p = self.permanents.get_mut(id).map_err(err)?;
         p.transformed = !p.transformed;
@@ -258,6 +273,7 @@ impl StateHost for World {
             .stamp_object(id, crate::layers::StampReason::TransformedOrConverted)
             .map_err(err)?;
         *self.play.flips.entry(id).or_default() += 1;
+        self.refresh_statics(&[id]).map_err(err)?;
         self.changed(
             if convert {
                 EventKind::Converted
@@ -332,6 +348,7 @@ impl StateHost for World {
     fn phase_out(&mut self, id: ObjectId, indirect: bool) -> Result<(), ChoiceError> {
         let before = self.clone();
         self.apply_phase_out(id, indirect, before.live_controller(id))?;
+        self.refresh_statics(&[id]).map_err(err)?;
         self.observe(
             &before,
             &[TriggerEvent::new(vec![EventKind::PhasedOut]).with_object(Some(id), Some(id))],
@@ -344,9 +361,15 @@ impl StateHost for World {
         duration: &DurationAST,
         source: Option<ObjectId>,
     ) -> Result<(), ChoiceError> {
+        let held = |w: &World, id| w.permanents.get(id).map(|p| p.controller());
+        let before: Vec<_> = changes.iter().map(|&(id, _)| held(self, id)).collect();
         self.change_controllers(changes, duration, source)?;
+        // An effect that gives a player what they already control is no control change.
         let events = changes
             .iter()
+            .zip(before)
+            .filter(|&(&(id, _), old)| held(self, id) != old)
+            .map(|(change, _)| change)
             .map(|&(id, p)| {
                 TriggerEvent::new(vec![EventKind::ControlChanged])
                     .with_object(Some(id), Some(id))
@@ -452,6 +475,8 @@ impl StateHost for World {
             self.expire_face_down().map_err(err)?;
         }
         self.pop_entry(spell);
+        // CR 702.140e: the merged permanent has the abilities of every component.
+        self.refresh_statics(&[spell, onto]).map_err(err)?;
         Ok(onto)
     }
     fn note_keyword_action(&mut self, action: KeywordAction) -> Result<(), ChoiceError> {
@@ -526,6 +551,20 @@ impl StateHost for World {
             &items,
             self.play.hooks.current.as_ref().and_then(|ctx| ctx.source),
         )
+    }
+    fn pay_cost_tapping(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        payer: PlayerId,
+        cost: &[CostAST],
+        tappers: &[ObjectId],
+    ) -> Result<bool, Interrupt> {
+        let tapped = u32::try_from(tappers.len()).unwrap_or(u32::MAX);
+        let reserved = tappers.iter().copied().collect();
+        let outer = std::mem::replace(&mut self.play.hooks.reserved, reserved);
+        let paid = self.pay_cost_reduced(c, payer, cost, tapped);
+        self.play.hooks.reserved = outer;
+        paid
     }
     fn cast_free(
         &mut self,
@@ -766,6 +805,40 @@ mod transition_tests {
         };
         assert_eq!(state.play.waiting.len(), 1);
         assert_eq!(state.play.waiting[0].0.source, Some(target));
+    }
+
+    #[test]
+    // REQ-LAYER-001, CR 702.140e, 611.3b. A merged component brings its static abilities.
+    fn req_layer_001_merge_installs_the_component_static() {
+        for on_top in [false, true] {
+            let (mut w, target) = world(1, 0);
+            w.game
+                .stamp_object(target, crate::layers::StampReason::EntersZone)
+                .unwrap();
+            let card = w.library(P1)[0];
+            let spell = w
+                .move_card(card, ZoneKind::Stack, Some(P1), ZoneChangeCause::Other)
+                .unwrap();
+            let card = w.zones.object(spell).unwrap().card;
+            Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0].abilities = vec![
+                serde_json::from_value(json!({
+                    "kind":"STATIC","abilityId":"anthem","effects":[{"type":"CHAR","layer":"7c",
+                        "affected":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"},
+                        "modification":{"op":"MODIFY_PT","power":1,"toughness":1}}]
+                }))
+                .unwrap(),
+            ];
+            let from = |w: &World| {
+                w.game
+                    .effects()
+                    .iter()
+                    .filter(|(_, e)| e.source == Some(target))
+                    .count()
+            };
+            assert_eq!(from(&w), 0);
+            w.merge(spell, target, on_top).unwrap();
+            assert_eq!(from(&w), 1);
+        }
     }
 
     #[test]

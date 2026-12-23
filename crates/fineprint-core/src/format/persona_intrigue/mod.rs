@@ -28,6 +28,29 @@ pub(crate) fn supplementary(def: &CardDefinitionDSL) -> bool {
     )
 }
 
+/// The Memory keys of secretly chosen names, in the order of the choices.
+pub(crate) const SECRET_NAME_KEYS: [&str; 2] = ["chosenName", "chosenName2"];
+
+/// How many names are chosen secretly as `def` enters the command zone face down
+/// (CR 702.106a, 702.106f). Zero for a card that enters face up.
+pub(crate) fn secret_names(def: &CardDefinitionDSL) -> usize {
+    let has = |id: &str| {
+        def.faces.first().is_some_and(|f| {
+            f.abilities.iter().any(|a| {
+                matches!(a, fineprint_dsl::card::AbilityAST::Keyword(k)
+                    if k.keyword.eq_ignore_ascii_case(id))
+            })
+        })
+    };
+    if def.layout != LayoutBehavior::Intrigue {
+        0
+    } else if has("DOUBLE_AGENDA") {
+        2
+    } else {
+        usize::from(has("HIDDEN_AGENDA"))
+    }
+}
+
 // CR 902.3, 905.4. A bad hand modifier must not cause an unbounded opening deal.
 pub(crate) fn valid(d: &DeckSubmission, f: &FormatConfig, c: &dyn CardCatalog) -> bool {
     let mut personas = 0u64;

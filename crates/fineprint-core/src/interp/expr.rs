@@ -96,6 +96,33 @@ fn color_bit(word: &str) -> Option<u8> {
     }
 }
 
+/// The key under which spell history records mana of the colour that `word` names (a letter or a
+/// name, ASCII case-insensitive, like `HAS_COLOR`). Any other word is only lowercased.
+pub(crate) fn mana_color_key(word: &str) -> String {
+    match color_bit(word) {
+        Some(1) => "white".to_owned(),
+        Some(2) => "blue".to_owned(),
+        Some(4) => "black".to_owned(),
+        Some(8) => "red".to_owned(),
+        Some(16) => "green".to_owned(),
+        _ => word.to_ascii_lowercase(),
+    }
+}
+
+/// CR 700.5: whether a mana symbol's text form is of the colour that `word` names (a letter or
+/// a name, ASCII case-insensitive, like `HAS_COLOR`).
+pub(crate) fn symbol_has_color(symbol: &str, word: &str) -> bool {
+    let letter = match color_bit(word) {
+        Some(1) => 'W',
+        Some(2) => 'U',
+        Some(4) => 'B',
+        Some(8) => 'R',
+        Some(16) => 'G',
+        _ => return false,
+    };
+    symbol.contains(letter)
+}
+
 fn eval_pred(
     env: &dyn InterpEnv,
     ctx: &EvalContext,
@@ -352,6 +379,10 @@ pub fn eval_value(
                         player: Some(player),
                     }) > 0
             })))
+        }
+        // CR 702.101a: "the total life lost this way".
+        ValueExpressionAST::Memory(key) if key == "resolution.lifeLostThisWay" => {
+            Ok(env.life_lost_this_way())
         }
         ValueExpressionAST::Memory(key) if key.starts_with("costPaid.") => Ok(ctx
             .source

@@ -306,6 +306,22 @@ pub trait CostHost {
         res: CostResource,
         delta: i64,
     ) -> Result<(), PayError>;
+
+    /// [`CostHost::adjust_resource`] where the payer can be asked for replacement choices
+    /// (CR 118.11, 616.1).
+    ///
+    /// # Errors
+    /// A pending decision or a host failure; the inner result is that of `adjust_resource`.
+    fn adjust_resource_with_choices(
+        &mut self,
+        _ctx: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        source: ObjectId,
+        res: CostResource,
+        delta: i64,
+    ) -> Result<Result<(), PayError>, Interrupt> {
+        Ok(self.adjust_resource(player, source, res, delta))
+    }
 }
 
 /// Host seam of the whole activation: every seam of the three procedures plus the activation's
@@ -430,7 +446,8 @@ fn timing_allows(timing: ActivationTiming, ctx: &TimingContext) -> bool {
         // CR 602.5d, 307.5: own turn, main phase, empty stack.
         ActivationTiming::Sorcery => ctx.sorcery_timing(),
         ActivationTiming::YourTurn => ctx.is_own_turn(),
-        ActivationTiming::OpponentTurn => !ctx.is_own_turn(),
+        // CR 800.4j: with no active player it is nobody's turn, so not an opponent's either.
+        ActivationTiming::OpponentTurn => ctx.active_player.is_some() && !ctx.is_own_turn(),
         ActivationTiming::CombatOnly => ctx.in_combat(),
     }
 }
@@ -770,7 +787,22 @@ impl<S: PayState + CostHost> PayState for LoyaltyMerge<S> {
         item: &CostAST,
     ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
         if has_loyalty(item) {
-            return Ok(self.pay_cost_item(player, stack_object, item));
+            let saved = self.clone();
+            let paid = match self.pay_net(ctx, player)? {
+                Ok(()) => match self.merge_loyalty(player, item) {
+                    Ok(Some(rest)) => {
+                        self.inner
+                            .pay_cost_item_with_choices(ctx, player, stack_object, &rest)?
+                    }
+                    Ok(None) => Ok(ManaActivation::default()),
+                    Err(error) => Err(error),
+                },
+                Err(error) => Err(error),
+            };
+            if paid.is_err() {
+                *self = saved;
+            }
+            return Ok(paid);
         }
         self.inner
             .pay_cost_item_with_choices(ctx, player, stack_object, item)
@@ -814,6 +846,29 @@ impl<S: PayState + CostHost> PayState for LoyaltyMerge<S> {
 }
 
 impl<S: PayState + CostHost> LoyaltyMerge<S> {
+    /// CR 606.4, 606.5, 118.11: pays the combined change once, open to replacements.
+    fn pay_net(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        player: PlayerId,
+    ) -> Result<Result<(), PayError>, Interrupt> {
+        let net = match self.net {
+            _ if self.paid => return Ok(Ok(())),
+            Some(net) if net > 0 => net,
+            // `pay_merged` pays a removal and refuses an unknown amount.
+            _ => return Ok(Ok(())),
+        };
+        let result = self.inner.adjust_resource_with_choices(
+            ctx,
+            player,
+            self.source,
+            CostResource::Loyalty,
+            net,
+        )?;
+        self.paid = result.is_ok();
+        Ok(result.map_err(|_| PayError::Unpayable))
+    }
+
     /// CR 606.5: pays an item containing LOYALTY: the combined change once, then the rest.
     fn pay_merged(
         &mut self,
@@ -821,15 +876,25 @@ impl<S: PayState + CostHost> LoyaltyMerge<S> {
         stack_object: ObjectId,
         item: &CostAST,
     ) -> Result<ManaActivation, PayError> {
+        match self.merge_loyalty(player, item)? {
+            Some(rest) => self.inner.pay_cost_item(player, stack_object, &rest),
+            None => Ok(ManaActivation::default()),
+        }
+    }
+
+    /// CR 606.5: pays the combined loyalty change unless it is paid, and returns what is left of
+    /// `item`.
+    fn merge_loyalty(
+        &mut self,
+        player: PlayerId,
+        item: &CostAST,
+    ) -> Result<Option<CostAST>, PayError> {
         if !self.paid {
             let net = self.net.ok_or(PayError::Unpayable)?;
             pay_loyalty(&mut self.inner, player, self.source, net)?;
             self.paid = true;
         }
-        match strip_loyalty(item) {
-            Some(rest) => self.inner.pay_cost_item(player, stack_object, &rest),
-            None => Ok(ManaActivation::default()),
-        }
+        Ok(strip_loyalty(item))
     }
 }
 
@@ -1072,17 +1137,16 @@ enum Part {
     Node(CostAST),
 }
 
-/// CR 601.2h, 606.5: pays the parts of a COMPOSITE. Every LOYALTY part (also inside nested
-/// COMPOSITE parts) is combined into one net change, paid at the position of the first part
-/// containing one; then group 1 in list order, then group 2 in list order. Each part sees the
-/// effect of the earlier ones.
-fn pay_composite<S: CostHost + PayState>(
-    state: &mut S,
+/// CR 601.2h, 606.5: the parts of a COMPOSITE in payment order. Every LOYALTY part (also inside
+/// nested COMPOSITE parts) is combined into one net change, paid at the position of the first part
+/// containing one; then group 1 in list order, then group 2 in list order.
+fn composite_parts<S: CostHost>(
+    state: &S,
     player: PlayerId,
     source: ObjectId,
     costs: &[CostAST],
-) -> Result<ManaActivation, PayError> {
-    let net = loyalty_net(state, player, source, costs).ok_or(PayError::Unpayable)?;
+) -> Option<Vec<Part>> {
+    let net = loyalty_net(state, player, source, costs)?;
     let first_loyalty = costs.iter().position(has_loyalty);
     let mut first: Vec<Part> = Vec::new();
     let mut late: Vec<Part> = Vec::new();
@@ -1098,17 +1162,68 @@ fn pay_composite<S: CostHost + PayState>(
             }
         }
     }
+    first.append(&mut late);
+    Some(first)
+}
+
+/// CR 601.2h, 606.5: pays the [`composite_parts`]. Each part sees the effect of the earlier ones.
+fn pay_composite<S: CostHost + PayState>(
+    state: &mut S,
+    player: PlayerId,
+    source: ObjectId,
+    costs: &[CostAST],
+) -> Result<ManaActivation, PayError> {
+    let parts = composite_parts(state, player, source, costs).ok_or(PayError::Unpayable)?;
     let mut done = ManaActivation::default();
-    for part in first.iter().chain(late.iter()) {
+    for part in parts {
         match part {
-            Part::LoyaltyNet(d) => pay_loyalty(state, player, source, *d)?,
+            Part::LoyaltyNet(d) => pay_loyalty(state, player, source, d)?,
             Part::Node(node) => {
-                let paid = pay_node(state, player, source, node)?;
+                let paid = pay_node(state, player, source, &node)?;
                 done.library_touching |= paid.library_touching;
             }
         }
     }
     Ok(done)
+}
+
+/// [`pay_composite`] where the payer is asked and replacements apply to every part, as they do to
+/// the same item at top level (CR 118.11, 601.2h). All or nothing: unchanged on a payment error.
+pub(crate) fn pay_composite_with_choices<S: CostHost + PayState>(
+    state: &mut S,
+    ctx: &mut ChoiceContext<'_>,
+    player: PlayerId,
+    stack_object: ObjectId,
+    source: ObjectId,
+    costs: &[CostAST],
+) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+    let Some(parts) = composite_parts(state, player, source, costs) else {
+        return Ok(Err(PayError::Unpayable));
+    };
+    let saved = state.clone();
+    let mut done = ManaActivation::default();
+    for part in parts {
+        let paid = match part {
+            // CR 606.4: counters put are open to replacement; a removal is not.
+            Part::LoyaltyNet(d) if d > 0 => state
+                .adjust_resource_with_choices(ctx, player, source, CostResource::Loyalty, d)?
+                .map(|()| ManaActivation::default()),
+            Part::LoyaltyNet(d) => {
+                pay_loyalty(state, player, source, d).map(|()| ManaActivation::default())
+            }
+            Part::Node(node) => {
+                state.pay_cost_item_with_choices(ctx, player, stack_object, &node)?
+            }
+        };
+        match paid {
+            Ok(paid) => done.library_touching |= paid.library_touching,
+            Err(error) => {
+                *state = saved;
+                return Ok(Err(error));
+            }
+        }
+    }
+    Ok(Ok(done))
 }
 
 /// CR 606.4, 606.6: adds `d` loyalty counters to the source (a negative `d` removes them, which

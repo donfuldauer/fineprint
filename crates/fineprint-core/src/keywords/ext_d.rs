@@ -936,7 +936,8 @@ fn expand_companion(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// cost `[cost..., EXILE_FROM_ZONE{zone: GRAVEYARD, selector: SELF, count: 1}]`. Effect:
 /// 1. `FOR_EACH{iterator: {"ref":"EACH_OPPONENT"}, bind: "$encoreOpponent", body:
 ///    [CREATE_COPY_TOKEN{of: {"ref":"SOURCE_LKI"}, except: {"attacksThisTurnIfAble":
-///    {"ref":"BOUND","var":"$encoreOpponent"}, "rememberAs": "encore.tokens"}}]}`;
+///    {"ref":"BOUND","var":"$encoreOpponent"}, "rememberAs": "encore.tokens", "rememberAppend":
+///    true}}]}`;
 /// 2. `CREATE_CONTINUOUS_EFFECT{[CHAR 6 ADD_KEYWORD HASTE on REMEMBERED "encore.tokens"],
 ///    PERMANENT}`;
 /// 3. a one-shot delayed trigger at the beginning of the next `END` step capturing them as
@@ -972,6 +973,7 @@ fn expand_encore(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             json(a, COST, &reference(bound(opponent)))?,
         ),
         ("rememberAs".to_owned(), text(ENCORE_TOKENS_KEY)),
+        ("rememberAppend".to_owned(), Value::Bool(true)),
     ]);
     // "For each opponent, create a token that's a copy of this card that attacks that opponent
     // this turn if able."
@@ -1683,6 +1685,8 @@ fn expand_enlist(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
                 count: literal(1),
             }]),
             vec![
+                // Only this creature's own attack may pay it.
+                ("attackers", json(a, OBJECTS, &self_ref())?),
                 ("optional", Value::Bool(true)),
                 ("linkId", Value::String(link.clone())),
             ],
@@ -1693,7 +1697,11 @@ fn expand_enlist(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
     let trigger = event(
         EventKind::Tapped,
         on_battlefield(PredicateAST::And(vec![PredicateAST::IsCreature, yours()])),
-        Some(BTreeMap::from([("paidCost".to_owned(), link_value)])),
+        Some(BTreeMap::from([
+            ("paidCost".to_owned(), link_value),
+            // Another creature's enlist cost may have the same link id.
+            ("paidFor".to_owned(), FilterValue::Predicate(same_as_self())),
+        ])),
         Some(BTreeMap::from([(OBJECT.to_owned(), ENLIST_VAR.to_owned())])),
     );
     let mut pump = Modification::new("MODIFY_PT");

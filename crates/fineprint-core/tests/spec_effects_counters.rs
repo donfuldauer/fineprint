@@ -1066,6 +1066,32 @@ fn req_sub_002_cr_729_1_rad_cant_lose_life() {
     assert_eq!(r.after.life(P2), STARTING_LIFE);
 }
 
+/// REQ-SUB-002 (CR 729.1, CR 701.17c, CR 614.6): a nonland card milled into another public zone
+/// counts, one that went to a hidden zone does not.
+#[test]
+fn req_sub_002_cr_701_17c_rad_counts_cards_milled_to_any_public_zone() {
+    use fineprint_core::replacement::Modification;
+    for (zone, counted) in [(ZoneKind::Exile, 2), (ZoneKind::Hand, 0)] {
+        let library = [
+            Card::Sorcery,
+            Card::Creature(1, 1),
+            Card::Land,
+            Card::Sorcery,
+        ];
+        let (mut h, _) = rad_board(3, &library);
+        h.register(fx(
+            1,
+            m(BusEventKind::ZoneChange),
+            Action::Modify(Modification::SetDestination(zone)),
+        ));
+        let r = run_defaults(h, Family::Rad(P1), &ctx(P1), &Instruction::Populate);
+        assert!(r.out.is_ok(), "{:?}", r.out);
+        assert!(graveyard_cards(&r.after, P1).is_empty());
+        assert_eq!(r.after.life(P1), STARTING_LIFE - counted, "{zone:?}");
+        assert_eq!(r.after.pcounter(P1, "rad"), 3 - counted, "{zone:?}");
+    }
+}
+
 // =============================================================================================
 // T10 (counter half) determinism and replay
 // =============================================================================================

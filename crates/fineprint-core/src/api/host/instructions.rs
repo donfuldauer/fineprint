@@ -3,6 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! Instruction dispatch, replacement processing and expiry of registered effects.
+use super::activated_keywords::SELF_VAR;
 use super::*;
 use crate::effects::{
     self, EffectHost, ExileReturn, ExpiryHook, PlayPermission, Prohibited, TurnEvent,
@@ -13,20 +14,91 @@ use crate::replacement::{BusReport, process_batch};
 use fineprint_base::ids::EffectId;
 use fineprint_dsl::ability::{CostAST, StepId};
 use fineprint_dsl::effect::{DurationAST, Instruction, TapAction};
+use fineprint_dsl::expr::{ReferenceAST, Zone};
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Hooks {
     pub(super) storm: BTreeMap<ObjectId, super::stack::StormSnapshot>,
     pub(super) active_storm: Option<ObjectId>,
+    pub(super) encoded: super::spell_keywords::Encoded,
+    // The spells that resolved, by controller and name, among the names of cards with
+    // paradigm (CR 702.192a).
+    pub(super) resolved_names: std::collections::BTreeSet<(PlayerId, String)>,
     pub(super) assembling_entry: bool,
     pub(super) revealed_draws: std::collections::BTreeSet<ObjectId>,
+    // The replacement abilities whose "instead" body is being carried out (CR 614.5). Empty
+    // between two decisions, so it is never encoded or hashed.
+    pub(super) replacing: Vec<(ObjectId, String)>,
+    // The spell whose final move into a graveyard ends its resolution (CR 608.2n), and the
+    // cards revealed as they were drawn (CR 702.94a). Both mark the event that is observed
+    // next, so neither outlives one emitted batch.
+    pub(super) resolved_spell: Option<ObjectId>,
+    pub(super) revealed_on_draw: std::collections::BTreeSet<ObjectId>,
     pub(super) current: Option<EvalContext>,
     pub(super) flow: super::flow::Flow,
+    // Lore counters of entered Sagas, waiting for the caller that holds the choices.
+    pub(super) entry_lore: Vec<GameEvent>,
+    // Permanents already chosen to be tapped for the waterbend cost being paid (CR 701.67a).
+    pub(super) reserved: std::collections::BTreeSet<ObjectId>,
+    // Creatures tapped for harmonize or teamwork as part of the total cost being paid. Mana
+    // abilities come first (CR 601.2g), so they cannot use these up. Set only while the total
+    // cost of a spell is paid: never encoded or hashed.
+    pub(super) tapped_for_cost: std::collections::BTreeSet<ObjectId>,
     pub(super) token_id: Option<String>,
     pub(super) token_copies: BTreeMap<CardId, (Option<crate::layers::CopiableValues>, bool)>,
-    shields: Vec<(EffectId, ExpiryHook)>,
-    returns: Vec<(ExileReturn, ExpiryHook)>,
+    pub(super) shields: Vec<(EffectId, ExpiryHook)>,
+    pub(super) returns: Vec<(ExileReturn, ExpiryHook)>,
+    // Returns whose "until" event happened, with the event log position after
+    // that event. Those of one event move together (CR 610.3d).
+    pub(super) due: Vec<(usize, ExileReturn)>,
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
+}
+
+// The internal binding of what `var` names for a MOVE once its object has changed zones.
+pub(super) fn moved_key(var: &str) -> String {
+    format!("{var}@moved")
+}
+
+impl Hooks {
+    // REQ-CORE-006, REQ-NFR-006. Scheduled returns (CR 610.3) and the ends of
+    // shields change how the match goes on. Written only when there are any.
+    pub(super) fn encode_pending(&self, out: &mut Vec<u8>) {
+        let exiled = |ret: &ExileReturn, out: &mut Vec<u8>| {
+            ret.object.encode_canonical(out);
+            ret.owner.encode_canonical(out);
+            fineprint_base::encode::put_variant(out, ret.return_to.tag());
+            ret.source.encode_canonical(out);
+            ret.face_down.encode_canonical(out);
+        };
+        if !self.returns.is_empty() {
+            out.extend_from_slice(b"exile-returns");
+            (self.returns.len() as u64).encode_canonical(out);
+            for (ret, expiry) in &self.returns {
+                exiled(ret, out);
+                super::play::encode_expiry(expiry, out);
+            }
+        }
+        if !self.due.is_empty() {
+            out.extend_from_slice(b"exile-due");
+            (self.due.len() as u64).encode_canonical(out);
+            for (at, ret) in &self.due {
+                (*at as u64).encode_canonical(out);
+                exiled(ret, out);
+            }
+        }
+        if !self.shields.is_empty() {
+            out.extend_from_slice(b"shield-expiry");
+            (self.shields.len() as u64).encode_canonical(out);
+            for (effect, expiry) in &self.shields {
+                effect.encode_canonical(out);
+                super::play::encode_expiry(expiry, out);
+            }
+        }
+        if !self.resolved_names.is_empty() {
+            out.extend_from_slice(b"resolved-names");
+            self.resolved_names.encode_canonical(out);
+        }
+    }
 }
 
 pub(super) fn supported(i: &Instruction) -> bool {
@@ -131,8 +203,31 @@ impl World {
         let mut local = ctx.clone();
         self.install_links(&mut local);
         let old = self.play.hooks.current.replace(local.clone());
+        let installed = |w: &World| {
+            let effects = w.game.effects();
+            (effects.len(), effects.iter().last().map(|(id, _)| id))
+        };
+        let before = installed(self);
         let result = self.dispatch(choices, &local, i);
         self.play.hooks.current = old;
+        // The outermost instruction writes last, with the whole unfinished state.
+        if matches!(result, Err(Interrupt::Pending(_)))
+            && let Some(cell) = &self.play.unfinished
+        {
+            *cell.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some((self.memories.clone(), self.lki.clone()));
+        }
+        // CR 611.3a, 613.5. A later instruction of the same resolution reads static counts
+        // that include the effects this one started or ended.
+        if result.is_ok() && installed(self) != before {
+            self.refresh_statics(&[])?;
+        }
+        // CR 702.145c, 702.145d. Immediately, before the next instruction.
+        if result.is_ok() {
+            self.apply_daybound()?;
+            // CR 506.4. A later instruction can give the lost card type back.
+            self.leave_combat_by_type()?;
+        }
         result
     }
     fn dispatch(
@@ -197,7 +292,7 @@ impl World {
             | PutOnTopOrBottom { .. }
             | ExileUntil { .. }
             | PlayPermissionGrant { .. } => {
-                self.zone_action(choices, ctx, i)?;
+                self.move_action(choices, ctx, i)?;
                 if let Reveal {
                     objects,
                     choice: None,
@@ -369,7 +464,142 @@ impl World {
             | Proliferate { .. } => effects::execute_counter_instruction(self, choices, ctx, i)?,
         }
         self.expire_flow(None)?;
+        self.return_exiled(choices)?;
         self.check_action()
+    }
+    // CR 400.7e. A delayed trigger on a zone change of a captured object can find the new
+    // object in a public zone. Only a MOVE reads it: other instructions still refer to the
+    // object as it last existed.
+    pub(super) fn follow_captured(
+        &self,
+        ctx: &mut EvalContext,
+        t: &crate::triggers::PendingTrigger,
+    ) {
+        use crate::triggers::{LookBackKind, look_back_kind};
+        use fineprint_dsl::ability::{EventSubject, Trigger};
+        if t.origin != crate::triggers::TriggerOrigin::Delayed {
+            return;
+        }
+        let Some(Trigger::Event(matcher)) = t.snapshot.as_ref().map(|a| &a.trigger) else {
+            return;
+        };
+        let Some(EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::Bound { var }))) =
+            &matcher.subject
+        else {
+            return;
+        };
+        if !matches!(
+            look_back_kind(matcher),
+            Some(
+                LookBackKind::LeavesBattlefield
+                    | LookBackKind::LeavesGraveyard
+                    | LookBackKind::Sacrificed
+                    | LookBackKind::Countered
+            )
+        ) {
+            return;
+        }
+        let Some(captured) = ctx.bindings.get(var) else {
+            return;
+        };
+        let found = captured
+            .iter()
+            .map(|item| match item {
+                interp::Referent::Object(id) if self.zones.object(*id).is_none() => {
+                    interp::Referent::Object(self.public_successor(*id).unwrap_or(*id))
+                }
+                other => *other,
+            })
+            .collect();
+        ctx.bindings.insert(moved_key(var), found);
+    }
+
+    // The object `old` became in the public zone it moved to, unless that has moved again.
+    pub(super) fn public_successor(&self, old: ObjectId) -> Option<ObjectId> {
+        let batches = self.events.log().batches();
+        let moved = batches
+            .iter()
+            .rev()
+            .flat_map(|b| &b.events)
+            .find_map(|e| match e.outcome {
+                crate::events::Outcome::ZoneChange(m) if m.old == old && m.new != old => Some(m),
+                _ => None,
+            })?;
+        (!matches!(moved.to.kind(), ZoneKind::Library | ZoneKind::Hand)
+            && self.zones.object(moved.new).is_some())
+        .then_some(moved.new)
+    }
+
+    pub(super) fn move_action(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        i: &Instruction,
+    ) -> Result<(), Interrupt> {
+        let Instruction::Move {
+            objects,
+            to_zone,
+            tapped,
+            transformed,
+            ..
+        } = i
+        else {
+            return self.zone_action(choices, ctx, i);
+        };
+        let mut local = ctx.clone();
+        if let ObjectSelectorAST::Ref(ReferenceAST::Bound { var }) = objects
+            && let Some(found) = local.bindings.remove(&moved_key(var))
+        {
+            local.bindings.insert(var.clone(), found);
+        }
+        if matches!(objects, ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
+            && let Some(found) = local.bindings.remove(&moved_key(SELF_VAR))
+            && let [interp::Referent::Object(id)] = found.as_slice()
+        {
+            local.source = Some(*id);
+        }
+        if *transformed == Some(true) {
+            return self.enter_transformed(choices, &local, i);
+        }
+        if *tapped != Some(true) || *to_zone != Zone::Battlefield {
+            return self.zone_action(choices, &local, i);
+        }
+        let mut step = i.clone();
+        if let Instruction::Move { tapped, .. } = &mut step {
+            *tapped = None;
+        }
+        // CR 603.2e, 614.12. The permanents enter tapped. They do not become tapped, so the
+        // status is set before the entry is observed, without a Tap event.
+        let before = self.clone();
+        let mark = self.events.log().len();
+        self.assemble_entry(&before, |w| {
+            w.zone_action(choices, &local, &step)?;
+            let entered: Vec<_> = w
+                .events
+                .log()
+                .batches()
+                .iter()
+                .skip(mark)
+                .flat_map(|b| &b.events)
+                .filter_map(|e| match e.outcome {
+                    crate::events::Outcome::ZoneChange(m)
+                        if m.to == ZoneId::Battlefield && m.from != m.to =>
+                    {
+                        Some(m.new)
+                    }
+                    _ => None,
+                })
+                .collect();
+            for id in entered {
+                if w.permanents.get(id).is_some() {
+                    w.permanents
+                        .set_tapped(id, true)
+                        .map_err(|e| failure(format!("{e:?}")))?;
+                }
+            }
+            Ok(())
+        })?;
+        self.place_entry_lore(choices)
     }
     // CR 701.3a-b. The executor maintains both sides of the attachment,
     // reattachment timestamps and detach records when either object leaves.
@@ -444,7 +674,9 @@ impl World {
         if !self.attachment_rules_allow(id, host) {
             return false;
         }
-        if s.card_types.contains("Creature") || s.card_types.contains("Battle") {
+        if s.card_types.contains("Creature") && !self.can_reconfigure(id)
+            || s.card_types.contains("Battle")
+        {
             return false;
         }
         if s.subtypes.contains("Aura") {
@@ -529,6 +761,8 @@ impl World {
             }
         }
         self.expire_flow(Some(&event))?;
+        // CR 506.4. The damage of a step comes before the next state-based actions.
+        self.leave_combat_by_type()?;
         let absent = match event {
             TurnEvent::TurnBegins { player, .. } if self.has_lost(player) => Some(player),
             _ => None,
@@ -537,6 +771,19 @@ impl World {
             effects::hook_expires(h, &event)
                 || matches!(h,ExpiryHook::BeginningOfStep{player,..} if Some(*player)==absent)
         };
+        self.expire_grants_and_shields(expired);
+        let (at, due) = (self.play.cursor, &mut self.play.hooks.due);
+        self.play.hooks.returns.retain(|(ret, h)| {
+            if expired(h) {
+                due.push((at, *ret));
+                false
+            } else {
+                true
+            }
+        });
+        Ok(())
+    }
+    pub(super) fn expire_grants_and_shields(&mut self, expired: impl Fn(&ExpiryHook) -> bool) {
         self.play.hooks.grants.retain(|(_, h)| !expired(h));
         self.play.hooks.shields.retain(|(id, h)| {
             if expired(h) {
@@ -546,22 +793,87 @@ impl World {
                 true
             }
         });
-        let mut returns = Vec::new();
-        self.play.hooks.returns.retain(|(ret, h)| {
-            if expired(h) {
-                returns.push(*ret);
-                false
-            } else {
-                true
+    }
+    // CR 610.3, 610.3c-d. The due returns of each event are one batch through
+    // the ordinary proposal path, so replacements, printed counters and Aura
+    // hosts apply (CR 614.12, 303.4f). No effect is resolving them: scope
+    // checks must not use the instruction that ended the duration.
+    pub(super) fn return_exiled(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        // An unfinished entry is observed first; its caller comes back here.
+        if self.play.hooks.assembling_entry {
+            return Ok(());
+        }
+        while let Some(&(at, _)) = self.play.hooks.due.first() {
+            if self.game_over.is_some() {
+                break;
             }
-        });
-        for ret in returns {
+            let mut events = Vec::new();
+            let zones = &self.zones;
+            self.play.hooks.due.retain(|(event, ret)| {
+                if *event != at {
+                    return true;
+                }
+                if zones
+                    .object(ret.object)
+                    .is_some_and(|o| o.zone == ZoneId::Exile)
+                {
+                    events.push(GameEvent::ZoneChange {
+                        object: ret.object,
+                        request: MoveRequest::new(ret.return_to),
+                        cause: ZoneChangeCause::Other,
+                    });
+                }
+                false
+            });
+            if events.is_empty() {
+                continue;
+            }
+            let outer = self.play.hooks.current.take();
+            let result = self.emit(choices, EventBatch::from_events(events));
+            self.play.hooks.current = outer;
+            result?;
+        }
+        Ok(())
+    }
+    // Turn boundaries and departures carry no choice context. A return that
+    // needs a decision waits for the next step that can ask for one.
+    pub(super) fn return_exiled_unprompted(&mut self) -> Result<(), Interrupt> {
+        if self.play.hooks.due.is_empty() {
+            return Ok(());
+        }
+        let mut next = self.clone();
+        match next.return_exiled(&mut ChoiceContext::interactive()) {
+            Ok(()) => *self = next,
+            Err(Interrupt::Pending(_)) => (),
+            Err(e) => return Err(e),
+        }
+        Ok(())
+    }
+    // CR 701.43a. The exertions of a player end with that player's untap step, also when nothing
+    // untapped in it (docs/DECISIONS.md "#46 FP-045 — Untap call without a choice").
+    fn end_exertions(&mut self) -> Result<(), Interrupt> {
+        let Some(active) = self.active_player() else {
+            return Ok(());
+        };
+        for player in crate::format::paired::members(&self.game, active) {
+            self.clear_exertions(player)?;
+        }
+        Ok(())
+    }
+    pub(super) fn clear_exertions(&mut self, player: PlayerId) -> Result<(), Interrupt> {
+        let key = format!("exertedBy:{}", player.get());
+        for id in self.permanents.ids() {
             if self
-                .zones
-                .object(ret.object)
-                .is_some_and(|o| o.zone == ZoneId::Exile)
+                .permanents
+                .get(id)
+                .is_some_and(|p| p.designation(&key).is_some())
             {
-                self.move_card(ret.object, ret.return_to, None, ZoneChangeCause::Other)?;
+                self.permanents
+                    .clear_designation(id, &key)
+                    .map_err(|e| failure(format!("{e:?}")))?;
             }
         }
         Ok(())
@@ -588,8 +900,10 @@ impl World {
             },
             ExpiryPoint::EndPhase(Phase::Combat) => {
                 self.finish_combat();
-                return self.fire_hooks(TurnEvent::CombatPhaseEnds);
+                self.fire_hooks(TurnEvent::CombatPhaseEnds)?;
+                return self.return_exiled_unprompted();
             }
+            ExpiryPoint::EndStep(Step::Untap) => return self.end_exertions(),
             _ => return Ok(()),
         };
         if let Some(active_player) = self.active_player() {
@@ -597,12 +911,16 @@ impl World {
                 step,
                 active_player,
             })?;
+            self.return_exiled_unprompted()?;
             self.phase_triggers(step);
         }
         Ok(())
     }
 }
 impl EffectHost for World {
+    fn record_life_lost(&mut self, amount: i64) {
+        self.play.hooks.flow.life_lost = amount;
+    }
     fn zones(&self) -> &Zones {
         &self.zones
     }
@@ -630,6 +948,20 @@ impl EffectHost for World {
         registry.declined_returns = refused;
         let cost_effects = self.cost_replacements(&mut registry, &batch)?;
         let protection = self.protection_effects(&batch, &mut registry)?;
+        let destroys = batch.events().iter().any(|e| {
+            matches!(
+                e.event(),
+                GameEvent::ZoneChange {
+                    cause: ZoneChangeCause::Destroy,
+                    ..
+                }
+            )
+        });
+        let destruction = if destroys {
+            self.destruction_effects(&mut registry)?
+        } else {
+            vec![]
+        };
         let report = self
             .with_context(|ctx| process_batch(ctx, &mut registry, &batch, false, choices))
             .map_err(|e| match e {
@@ -679,7 +1011,16 @@ impl EffectHost for World {
         for id in protection {
             registry.remove(id);
         }
+        for (id, healed) in destruction {
+            registry.remove(id);
+            if report.applications.contains(&id) {
+                for object in healed {
+                    self.events.markers_mut().heal(object);
+                }
+            }
+        }
         self.replacements = registry;
+        self.reveal_first_draws(choices, &report)?;
         for (card, target) in attachments {
             if let Some(attachment) = self.zones.object_of_card(card)
                 && self.permanents.get(attachment).is_some()
@@ -704,6 +1045,7 @@ impl EffectHost for World {
                 Ok(())
             })?;
         }
+        self.place_entry_lore(choices)?;
         // A countered or moved spell no longer owns targets or a proposal.
         let left: Vec<_> = self
             .play
@@ -718,6 +1060,7 @@ impl EffectHost for World {
         for id in left {
             self.pop_entry(id);
         }
+        self.return_exiled(choices)?;
         Ok(report)
     }
     fn registry_mut(&mut self) -> &mut ReplacementRegistry {

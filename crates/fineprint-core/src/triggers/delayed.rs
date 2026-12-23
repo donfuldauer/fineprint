@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use fineprint_base::encode::CanonicalEncode;
 use fineprint_base::ids::{ObjectId, PlayerId};
 use fineprint_dsl::ability::{ActivationLimit, TriggeredAbilityAST};
 
@@ -98,6 +99,31 @@ pub struct DelayedTriggers {
     next: u64,
 }
 
+fineprint_base::impl_canonical_struct!(LimitCounts {
+    turn,
+    this_turn,
+    this_game
+});
+
+impl CanonicalEncode for Delayed {
+    /// The fields in declaration order; the ability as a DSL value.
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        self.source.encode_canonical(out);
+        self.controller.encode_canonical(out);
+        crate::layers::put_typed(out, &self.ability);
+        self.captured.encode_canonical(out);
+        self.one_shot.encode_canonical(out);
+        self.counts.encode_canonical(out);
+    }
+}
+
+impl CanonicalEncode for DelayedTriggers {
+    /// The registrations by id (REQ-NFR-006).
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        self.entries.encode_canonical(out);
+    }
+}
+
 impl DelayedTriggers {
     /// No delayed trigger.
     #[must_use]
@@ -173,6 +199,17 @@ impl DelayedTriggers {
             .get(&n)
             .filter(|d| d.source == source)
             .map(|_| n)
+    }
+
+    /// The bindings captured by the delayed trigger a `(source, ability id)` pair names, for
+    /// matching its trigger event (CR 603.7c).
+    pub(crate) fn captured(
+        &self,
+        source: ObjectId,
+        ability_id: &str,
+    ) -> Option<&BTreeMap<String, EventField>> {
+        let id = self.lookup(source, ability_id)?;
+        self.entries.get(&id).map(|d| &d.captured)
     }
 
     /// The pending triggers of the delayed abilities among `waiting` (REQ-EVENT-002, CR 603.4,

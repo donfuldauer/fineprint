@@ -230,7 +230,7 @@ impl RandomLegal {
                 R::OrderTriggers { order }
             }
             P::ChooseOptionalTrigger { .. } => {
-                if rng.next_u64() & 1 == 0 {
+                if rng.next_u64() & 1 == 0 && q.validate(&R::Yes).is_ok() {
                     R::Yes
                 } else {
                     R::No

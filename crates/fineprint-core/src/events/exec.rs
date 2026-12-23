@@ -17,6 +17,7 @@ use super::types::{
     CounterTarget, DamageTarget, EventBatch, EventInstance, ExecutedBatch, ExecutedEvent,
     GameEvent, Outcome, Phase, Step, UnattachRecord,
 };
+use crate::layers::{CounterHolder, StampReason};
 use crate::memory::{CharacteristicsProvider, LkiStore, MemoryTable, capture_lki_on_move};
 use crate::objects::Characteristics;
 use crate::permanent::{AttachTarget, Permanents};
@@ -755,6 +756,7 @@ impl EventContext<'_> {
                 damage_keywords(&c)
             });
         let turn = self.turn();
+        let mut outcome = Outcome::Applied;
         match target {
             DamageTarget::Player(p) => {
                 // CR 120.3a-b: toxic is additive and combat-only. Infect replaces life loss.
@@ -764,12 +766,17 @@ impl EventContext<'_> {
                     0
                 };
                 let poison = if facts.infect {
+                    outcome = Outcome::DamageWithoutLifeLoss;
                     amount.checked_add(toxic).ok_or(EventError::Overflow)?
                 } else {
-                    self.life_change(p, -amount)?;
+                    if self.life_change(p, -amount)?.is_none() {
+                        outcome = Outcome::DamageWithoutLifeLoss;
+                    }
                     toxic
                 };
-                self.add_counters(CounterTarget::Player(p), "poison", poison)?;
+                if !self.events.damage_counters_deferred() {
+                    self.add_counters(CounterTarget::Player(p), "poison", poison)?;
+                }
                 let history = self.events.history_mut();
                 history.add(turn, HistoryStat::DamageDealtToPlayer, p, amount);
             }
@@ -786,7 +793,9 @@ impl EventContext<'_> {
                 {
                     // CR 120.3d: a single result even if both keywords apply.
                     if facts.infect || facts.wither {
-                        self.add_counters(CounterTarget::Object(o), "-1/-1", amount)?;
+                        if !self.events.damage_counters_deferred() {
+                            self.add_counters(CounterTarget::Object(o), "-1/-1", amount)?;
+                        }
                     } else {
                         let marked = self
                             .events
@@ -804,7 +813,7 @@ impl EventContext<'_> {
                 .history_mut()
                 .add(turn, HistoryStat::DamageDealtBy, controller, amount);
         }
-        Ok(Some(Outcome::Applied))
+        Ok(Some(outcome))
     }
 
     /// Adds `delta` to `player`'s life total with checked arithmetic (CR 119.3); a total
@@ -886,6 +895,8 @@ impl EventContext<'_> {
         }
         let held = self.held_counters(target, kind)?;
         let total = held.checked_add(amount).ok_or(EventError::Overflow)?;
+        // CR 613.7c: every counter of the kind there takes the new counter's timestamp.
+        self.game.stamp_counters(counter_holder(target), kind)?;
         self.set_counters(target, kind, total);
         Ok(Some(Outcome::Applied))
     }
@@ -909,6 +920,9 @@ impl EventContext<'_> {
             return Ok(None);
         }
         self.set_counters(target, kind, held - removed);
+        if removed == held {
+            self.game.clear_counter_stamp(counter_holder(target), kind);
+        }
         Ok(Some(Outcome::CountersRemoved { removed }))
     }
 
@@ -1019,8 +1033,8 @@ impl EventContext<'_> {
             // CR 701.3d: it ceases to be attached to its previous host.
             unattached.push(UnattachRecord { attachment, host });
         }
-        // CR 701.3c
-        let timestamp = self.game.issue_timestamp()?;
+        // CR 701.3c, 613.7e: the object's own timestamp, which its static abilities use.
+        let timestamp = self.game.stamp_object(attachment, StampReason::Attached)?;
         Ok(Some(Outcome::Attached { timestamp }))
     }
 
@@ -1160,6 +1174,14 @@ impl EventContext<'_> {
         self.zones.move_object(self.ids, object, request)?;
         self.permanents.set_face_down(object, face_down)?;
         Ok(Some(Outcome::Applied))
+    }
+}
+
+/// The ledger key of what the counters are on (CR 613.7c).
+fn counter_holder(target: CounterTarget) -> CounterHolder {
+    match target {
+        CounterTarget::Player(p) => CounterHolder::Player(p),
+        CounterTarget::Object(o) => CounterHolder::Object(o),
     }
 }
 

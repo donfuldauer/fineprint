@@ -31,6 +31,9 @@ pub(super) struct Flow {
     control_effects: BTreeMap<EffectId, ObjectId>,
     steps: u64,
     resolving: bool,
+    // Life lost to the latest LOSE_LIFE of this resolution. Each resolution starts at 0, so
+    // it never outlives one and is not part of the state hash.
+    pub(super) life_lost: i64,
     unlocked: BTreeMap<EffectId, (PlayerSelectorAST, EvalContext)>,
     expiry: BTreeMap<EffectId, (ExpiryHook, EvalContext)>,
     links: BTreeMap<ObjectId, BTreeMap<String, LinkId>>,
@@ -42,10 +45,33 @@ impl Flow {
     pub(super) fn begin_resolution(&mut self) {
         self.steps = 0;
         self.resolving = true;
+        self.life_lost = 0;
+    }
+
+    /// REQ-CORE-006, REQ-NFR-006. When resolved effects end (CR 611.2a) and the delayed
+    /// triggers (CR 603.7) change how the match goes on. Written only when there are any.
+    pub(super) fn encode_pending(&self, out: &mut Vec<u8>) {
+        if !self.expiry.is_empty() {
+            out.extend_from_slice(b"effect-expiry");
+            (self.expiry.len() as u64).encode_canonical(out);
+            for (effect, (hook, ctx)) in &self.expiry {
+                effect.encode_canonical(out);
+                super::play::encode_expiry(hook, out);
+                // Only a condition reads the context the effect resolved in.
+                if matches!(hook, ExpiryHook::WhilePredicateHolds(_)) {
+                    ctx.encode_canonical(out);
+                }
+            }
+        }
+        if !self.delayed.is_empty() {
+            out.extend_from_slice(b"delayed-triggers");
+            self.delayed.encode_canonical(out);
+        }
     }
 
     pub(super) fn end_resolution(&mut self) {
         self.resolving = false;
+        self.life_lost = 0;
     }
 }
 
@@ -267,6 +293,7 @@ impl World {
             }
         }
         if !events.is_empty() {
+            self.check_ascend()?;
             self.detect_events(&events)?;
         }
         Ok(())
@@ -323,7 +350,8 @@ impl World {
                 .expiry
                 .insert(id, (hook.clone(), ctx.clone()));
         }
-        Ok(())
+        // CR 611.3a, 613.5. Counts of "creatures you control" change at once.
+        self.refresh_statics(&[]).map_err(err)
     }
 }
 
@@ -469,15 +497,66 @@ impl ContinuousHost for World {
     ) -> Result<(), ChoiceError> {
         let ctx = self.flow_context()?;
         for (key, value) in effect.modification.params.clone() {
-            if let Ok(ObjectSelectorAST::Ref(ReferenceAST::Target { slot })) =
-                serde_json::from_value(value)
-                && let Some(Some(Referent::Object(id))) = ctx.targets.get(slot as usize)
-            {
-                effect
-                    .modification
-                    .params
-                    .insert(format!("bound:{key}"), id.get().into());
-            }
+            let Ok(ObjectSelectorAST::Ref(reference)) = serde_json::from_value(value) else {
+                continue;
+            };
+            // CR 611.2. What the resolving effect refers to is known only now.
+            let bound = match &reference {
+                ReferenceAST::Target { slot } => match ctx.targets.get(*slot as usize) {
+                    Some(Some(Referent::Object(id))) => id.get().into(),
+                    _ => continue,
+                },
+                ReferenceAST::Bound { .. }
+                | ReferenceAST::Remembered { .. }
+                | ReferenceAST::Linked { .. }
+                | ReferenceAST::Chosen { .. }
+                | ReferenceAST::Enchanted
+                | ReferenceAST::Equipped
+                | ReferenceAST::AttachedTo => {
+                    let Ok(found) = interp::resolve_reference(self, ctx, &reference) else {
+                        continue;
+                    };
+                    let players: Vec<u64> = found
+                        .items
+                        .iter()
+                        .filter_map(|r| match r {
+                            Referent::Player(p) => Some(p.get()),
+                            Referent::Object(_) => None,
+                        })
+                        .collect();
+                    if !players.is_empty() {
+                        effect
+                            .modification
+                            .params
+                            .insert(format!("boundPlayers:{key}"), players.into());
+                    }
+                    let ids: Vec<u64> = found
+                        .items
+                        .iter()
+                        .filter_map(|r| match r {
+                            Referent::Object(id) => Some(id.get()),
+                            Referent::Player(_) => None,
+                        })
+                        .collect();
+                    // CR 608.2h. A source attached to nothing names nothing, now or later.
+                    let unattached = found.items.is_empty()
+                        && matches!(
+                            reference,
+                            ReferenceAST::Enchanted
+                                | ReferenceAST::Equipped
+                                | ReferenceAST::AttachedTo
+                        );
+                    if ids.is_empty() && !unattached {
+                        continue;
+                    }
+                    ids.into()
+                }
+                _ => continue,
+            };
+            effect
+                .modification
+                .params
+                .insert(format!("bound:{key}"), bound);
         }
         self.play
             .hooks
@@ -510,18 +589,37 @@ impl ContinuousHost for World {
             &Board::of(self).static_inputs(),
             ctx,
             &Default::default(),
+            None,
             &frozen,
         )
         .map_err(ChoiceError::Procedure)
     }
     fn rule_effect_players(
         &self,
-        _: &EvalContext,
-        _: &RuleModification,
+        ctx: &EvalContext,
+        rule: &RuleModification,
     ) -> Result<PlayerAffected, ChoiceError> {
-        Ok(PlayerAffected::Fixed(
-            self.game.turn_order().iter().copied().collect(),
-        ))
+        let Some(raw) = rule.params.get("players") else {
+            return Ok(self.unnamed_rule_players(rule.kind, ctx.controller));
+        };
+        // R12: a malformed selector names nobody.
+        let Ok(selector) = serde_json::from_value::<PlayerSelectorAST>(raw.clone()) else {
+            return Ok(PlayerAffected::Fixed(Default::default()));
+        };
+        Ok(match selector {
+            // CR 611.2c. A group stays open.
+            PlayerSelectorAST::Players(_) | PlayerSelectorAST::Ref(ReferenceAST::EachOpponent) => {
+                PlayerAffected::Selector(selector)
+            }
+            // CR 608.2h. Who any other reference names is known only now.
+            PlayerSelectorAST::Ref(_) => PlayerAffected::Fixed(
+                interp::resolve_players(self, ctx, &selector)
+                    .map_err(err)?
+                    .items
+                    .into_iter()
+                    .collect(),
+            ),
+        })
     }
     fn new_timestamp(&mut self) -> Timestamp {
         self.game.stamp_resolved_effect().unwrap_or_else(|e| {

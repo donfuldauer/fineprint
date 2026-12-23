@@ -265,8 +265,8 @@ documentation is the specification.
   plain fork with salt 0.
 - **Plain fork.** `determinize_for == None` returns `parent.clone()` exactly; the PRNG is not
   reseeded.
-- **Determinized fork for P.** Objects P cannot identify (`Knowledge::can_identify`) are unknown
-  slots. Per owner, the list source is the exact deck list (P's own, or any owner's when
+- **Determinized fork for P.** Objects P cannot identify (`Knowledge::can_identify`) and
+  face-down components of merged permanents P does not control or know are unknown slots. Per owner, the list source is the exact deck list (P's own, or any owner's when
   `deck_lists_open`) or the host `UnknownCardPrior`; minus P's identified cards it gives the
   constrained multiset. The PRNG is reseeded with `Pcg64Dxsm::fork(fork_salt)`; identities are
   drawn by rejection sampling (sequential draws without replacement, owner then object id
@@ -283,7 +283,11 @@ documentation is the specification.
   optional salt and an `UnknownCardPrior`. In bindings use
   `forkMatch(session, {determinizeFor: 1, forkSalt: 42, unknownCardPrior: {lists: {PLAYER_2: {example: 60}}}})`.
   Supply registered definition ids. Search saves depend on the originating engine's immutable
-  root store. A search inside a cast or resolution replays the unfinished action against
+  root store. Hidden cards of planar, scheme, venue and device decks are resampled too (an
+  opponent's from the prior's supplementary entries; without enough of them they stay
+  undefined). A face-down card in the command zone is drawn only from list entries with a
+  secretly chosen name, and such cards never enter a hand or library; its names are redrawn from
+  the registered card names. A sideboard is kept for its owner, or for all with open lists. A search inside a cast or resolution replays the unfinished action against
   the sampled cards. If the sample cannot reproduce that decision, the fork fails without
   changing the original. See `docs/DECISIONS.md` for resumable decisions and portability.
 

@@ -127,6 +127,7 @@ fn evaluate_class(
     out: &mut BTreeMap<ChoiceResponse, Legality>,
 ) {
     let ctx = Ctx {
+        host,
         rules: host.rule_set(),
         timing: host.timing(player),
         player,
@@ -199,6 +200,7 @@ fn evaluate_class(
 
 /// The facts shared by every check of one ask.
 struct Ctx<'a> {
+    host: &'a dyn ActionHost,
     rules: &'a RuleSet,
     timing: TimingContext,
     player: PlayerId,
@@ -322,6 +324,10 @@ fn check_land(ctx: &Ctx<'_>, played: i64, c: &LandCandidate) -> Legality {
         ACTION_PLAY_LAND,
         c.zone,
         c.object,
+        |e| {
+            ctx.host
+                .permission_covers(e, ctx.player, c.object, c.face_index, None)
+        },
     ) {
         basis.push(Allowance::Effect { id });
     } else if let Some(label) = &c.own_permission {
@@ -389,24 +395,73 @@ pub(crate) fn scoped_permission(
     action: &str,
     zone: Zone,
     object: ObjectId,
+    covers: impl Fn(&RuleEntry) -> bool,
 ) -> Option<EffectId> {
     rules
         .applying(kind, player)
-        .find(|e| e.action() == Some(action) && zone_matches(e, zone) && object_matches(e, object))
+        .find(|e| {
+            e.action() == Some(action)
+                && zone_matches(e, zone)
+                && object_matches(e, object)
+                && covers(e)
+        })
         .map(|e| e.id)
 }
 
-/// CR 601.3. Casting during resolution still obeys prohibitions.
+/// Whether a `PROHIBITION` entry has an `"objects"` selector for the spells or sources it
+/// prohibits. In a keyword's rule that lists the affected `"players"` (split second, epic),
+/// `SELF` is the object with the keyword, not what those players cast or activate.
+pub(crate) fn describes_objects(entry: &RuleEntry) -> bool {
+    let params = &entry.modification.params;
+    let keyword = params.contains_key("keyword") && params.contains_key("players");
+    params
+        .get("objects")
+        .is_some_and(|v| !(keyword && *v == serde_json::json!({"ref": "SELF"})))
+}
+
+/// Whether the entry's optional `"exceptFrom"` zones leave casting from `zone` prohibited
+/// (CR 702.127a; R12: any malformed value prohibits nothing).
+pub(crate) fn prohibits_from(entry: &RuleEntry, zone: Zone) -> bool {
+    match entry.modification.params.get("exceptFrom") {
+        None => true,
+        Some(v) => v.as_array().is_some_and(|zones| {
+            zones.iter().all(|z| {
+                z.as_str()
+                    .and_then(Zone::from_wire)
+                    .is_some_and(|z| z != zone)
+            })
+        }),
+    }
+}
+
+/// Whether the entry's optional `"exceptManaAbilities"` leaves an ability prohibited that is or
+/// is not a mana ability (CR 702.61b; R12: any malformed value prohibits nothing).
+pub(crate) fn prohibits_ability(entry: &RuleEntry, is_mana_ability: bool) -> bool {
+    match entry.modification.params.get("exceptManaAbilities") {
+        None => true,
+        Some(v) => v
+            .as_bool()
+            .is_some_and(|except| !(except && is_mana_ability)),
+    }
+}
+
+/// CR 601.3. Casting during resolution still obeys prohibitions. `covers` judges the entry's
+/// `"objects"` selector ([`ActionHost::prohibition_covers`]).
 pub(crate) fn cast_prohibition(
     rules: &RuleSet,
     player: PlayerId,
     zone: Zone,
     object: ObjectId,
+    covers: impl Fn(&RuleEntry) -> bool,
 ) -> Option<EffectId> {
     rules
         .applying(RuleKind::Prohibition, player)
         .find(|e| {
-            e.action() == Some(ACTION_CAST) && zone_matches(e, zone) && object_matches(e, object)
+            e.action() == Some(ACTION_CAST)
+                && zone_matches(e, zone)
+                && object_matches(e, object)
+                && prohibits_from(e, zone)
+                && covers(e)
         })
         .map(|e| e.id)
 }
@@ -420,6 +475,7 @@ pub(crate) fn cast_timing_allows(
     object: ObjectId,
 ) -> bool {
     let ctx = Ctx {
+        host,
         rules: host.rule_set(),
         timing: host.timing(player),
         player,
@@ -440,14 +496,32 @@ pub(crate) fn cast_timing_allows(
 fn check_cast(ctx: &Ctx<'_>, c: &CastCandidate) -> Legality {
     let mut reasons = Vec::new();
     let mut basis = Vec::new();
-    let permission =
-        |kind| scoped_permission(ctx.rules, ctx.player, kind, ACTION_CAST, c.zone, c.object);
+    // CR 601.3b: a grant for spells with certain qualities needs those of the proposed face.
+    let covers = |e: &RuleEntry| {
+        let mode = Some(c.cast_mode.as_str());
+        ctx.host
+            .permission_covers(e, ctx.player, c.object, c.face_index, mode)
+    };
+    let permission = |kind| {
+        scoped_permission(
+            ctx.rules,
+            ctx.player,
+            kind,
+            ACTION_CAST,
+            c.zone,
+            c.object,
+            covers,
+        )
+    };
     // CR 305.9: an object that is a land can be played only as a land, never cast.
     if c.is_land {
         reasons.push(Reason::IsLand);
     }
     // CR 601.3, 101.2: no rule or effect may prohibit casting it; "can't" wins.
-    if let Some(by) = cast_prohibition(ctx.rules, ctx.player, c.zone, c.object) {
+    let spell = Some((c.face_index, c.cast_mode.as_str()));
+    if let Some(by) = cast_prohibition(ctx.rules, ctx.player, c.zone, c.object, |e| {
+        ctx.host.prohibition_covers(e, ctx.player, c.object, spell)
+    }) {
         reasons.push(Reason::Prohibited { by });
     }
     // CR 601.3: a rule or effect must allow casting it from its zone (by default the hand).
@@ -526,6 +600,8 @@ pub(crate) fn activation_prohibition(
     player: PlayerId,
     zone: Zone,
     object: ObjectId,
+    is_mana_ability: bool,
+    covers: impl Fn(&RuleEntry) -> bool,
 ) -> Option<EffectId> {
     rules
         .applying(RuleKind::Prohibition, player)
@@ -533,6 +609,8 @@ pub(crate) fn activation_prohibition(
             e.action() == Some(ACTION_ACTIVATE)
                 && zone_matches(e, zone)
                 && object_matches(e, object)
+                && prohibits_ability(e, is_mana_ability)
+                && covers(e)
         })
         .map(|e| e.id)
 }
@@ -542,7 +620,14 @@ fn check_activate(ctx: &Ctx<'_>, c: &AbilityCandidate) -> Legality {
     let mut reasons = Vec::new();
     let t = &ctx.timing;
     // CR 602.5, 101.2: a prohibited ability can't begin to be activated.
-    if let Some(by) = activation_prohibition(ctx.rules, ctx.player, c.zone, c.object) {
+    if let Some(by) = activation_prohibition(
+        ctx.rules,
+        ctx.player,
+        c.zone,
+        c.object,
+        c.is_mana_ability,
+        |e| ctx.host.prohibition_covers(e, ctx.player, c.object, None),
+    ) {
         reasons.push(Reason::Prohibited { by });
     }
     // CR 602.5a: {T} / {Q} abilities of a creature not continuously controlled since the start

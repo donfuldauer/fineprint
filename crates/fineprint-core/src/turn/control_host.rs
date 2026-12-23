@@ -37,6 +37,7 @@ impl EndTurnHost for World {
     // CR 725.1a, CR 725.2a. New triggers from exile or SBAs must survive.
     fn cease_pending_triggers(&mut self) -> Result<(), Interrupt> {
         self.play.waiting.clear();
+        self.play.inherent.clear();
         Ok(())
     }
     // CR 725.1b, CR 725.2b. Spells change zones simultaneously,

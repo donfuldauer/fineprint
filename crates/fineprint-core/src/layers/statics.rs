@@ -18,8 +18,8 @@ use crate::interp::{
     EvalContext, InterpEnv, ObjectView, PlayerStat, Referent, eval_predicate_object, eval_value,
 };
 use crate::layers::{
-    Affected, ContinuousEffect, EffectOrigin, LayerModification, compile_text_effect,
-    resolve_selector_words,
+    Affected, ContinuousEffect, EffectOrigin, Evaluated, LayerModification, compile_text_effect,
+    evaluate_listed, resolve_selector_words,
 };
 use crate::layers::{MatchContext, evaluate};
 use crate::permanent::Permanents;
@@ -28,7 +28,7 @@ use crate::state::{GameEnvironment, GameState, ObjectWorld};
 use crate::zones::{ZoneKind, Zones};
 use fineprint_base::ids::{ObjectId, PlayerId};
 use fineprint_dsl::{card::AbilityAST, expr::ObjectSelectorAST};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Inputs shared by scenario, match and view boards. Candidate characteristics
 /// always come from the evolving layer pass, never a recursive board evaluation.
@@ -187,36 +187,65 @@ pub(crate) fn matches(
             let mut eval = EvalContext::new(ctx.effect_controller);
             eval.source = ctx.source;
             // Only total predicates with all word references resolved are registered.
-            eval_predicate_object(&StaticEnv(board), &eval, p, &subject) == Ok(true)
+            let env = StaticEnv {
+                board,
+                values: None,
+            };
+            eval_predicate_object(&env, &eval, p, &subject) == Ok(true)
         }
     }
 }
 
-// The only zone enumeration admitted by selector() for COUNT is the graveyard.
-// Battlefield selector matching needs only SELF identity and the controller.
+/// The layer results a P/T `COUNT` reads (CR 604.7, 613.5).
+pub(crate) type CountValues = BTreeMap<ObjectId, Evaluated>;
+
+/// Evaluates the objects a `COUNT` can enumerate under the board's current effects.
+/// `supported` admits nothing decided in layer 7, so the P/T operands of the
+/// counting effects themselves never change what a predicate reads here.
+pub(crate) fn count_values(board: &Board<'_>) -> CountValues {
+    let ids: Vec<_> = board
+        .zones
+        .all_object_ids()
+        .into_iter()
+        .filter(|&id| {
+            board.zones.object(id).is_some_and(|o| {
+                matches!(o.zone.kind(), ZoneKind::Battlefield | ZoneKind::Graveyard)
+            })
+        })
+        .collect();
+    let env = GameEnvironment::new(board.game, board.world);
+    evaluate_listed(board.game.effects(), &env, &ids)
+}
+
+// COUNT enumerates only the battlefield or the graveyards, as admitted by selector().
+// Selector matching during a layer pass needs only SELF identity and the controller,
+// so it carries no `values` and can never start a nested evaluation.
 // No accepted expression can read another statistic, a history query or LKI.
-struct StaticEnv<'a>(&'a Board<'a>);
+struct StaticEnv<'a> {
+    board: &'a Board<'a>,
+    values: Option<&'a CountValues>,
+}
 
 impl InterpEnv for StaticEnv<'_> {
     fn opponents(&self, first: PlayerId, second: PlayerId) -> bool {
-        !crate::format::paired::allied(self.0.game, first, second)
+        !crate::format::paired::allied(self.board.game, first, second)
     }
     fn players(&self) -> Vec<PlayerId> {
-        self.0.game.turn_order().to_vec()
+        self.board.game.turn_order().to_vec()
     }
     fn active_player(&self) -> Option<PlayerId> {
-        self.0.game.turn().active_player()
+        self.board.game.turn().active_player()
     }
     fn turn_number(&self) -> u64 {
-        self.0.game.turn().turn_number()
+        self.board.game.turn().turn_number()
     }
     fn objects_in(&self, zone: Zone) -> Vec<ObjectId> {
-        self.0
+        self.board
             .world
             .objects()
             .into_iter()
             .filter(|&id| {
-                self.0.zones.object(id).is_some_and(|o| {
+                self.board.zones.object(id).is_some_and(|o| {
                     matches!(
                         (zone, o.zone.kind()),
                         (Zone::Graveyard, ZoneKind::Graveyard)
@@ -227,18 +256,24 @@ impl InterpEnv for StaticEnv<'_> {
             .collect()
     }
     fn object(&self, id: ObjectId) -> Option<ObjectView> {
-        let record = self.0.zones.object(id)?;
+        let record = self.board.zones.object(id)?;
         let zone = match record.zone.kind() {
             ZoneKind::Graveyard => Zone::Graveyard,
-            ZoneKind::Battlefield if !self.0.permanents.get(id)?.status().phased_out => {
+            ZoneKind::Battlefield if !self.board.permanents.get(id)?.status().phased_out => {
                 Zone::Battlefield
             }
             _ => return None,
         };
-        let base = self.0.world.base(id)?;
-        let mut result = ObjectView::new(id, zone, record.owner, base.characteristics);
-        result.controller = base.controller;
-        result.counters = self.0.world.counters(id);
+        let (characteristics, controller) = match self.values.and_then(|v| v.get(&id)) {
+            Some(value) => (value.characteristics.clone(), value.controller),
+            None => {
+                let base = self.board.world.base(id)?;
+                (base.characteristics, base.controller)
+            }
+        };
+        let mut result = ObjectView::new(id, zone, record.owner, characteristics);
+        result.controller = controller;
+        result.counters = self.board.world.counters(id);
         Some(result)
     }
     // CR 604.7: a static ability never reads LKI.
@@ -246,7 +281,7 @@ impl InterpEnv for StaticEnv<'_> {
         None
     }
     fn history(&self) -> &crate::events::History {
-        self.0.history
+        self.board.history
     }
     fn player_stat(&self, _: PlayerId, _: &PlayerStat) -> Option<i64> {
         None
@@ -280,27 +315,37 @@ impl InterpEnv for StaticEnv<'_> {
     }
 }
 
-fn pt(
-    board: &Board<'_>,
-    ctx: &EvalContext,
-    text: &TextTokenStream,
+/// The supported P/T operands: a number, or a count over the battlefield or the graveyards.
+fn pt_expression(
     v: Option<&PtValue>,
-) -> Result<i64, String> {
-    let expr = match v {
-        Some(PtValue::Int(n)) => return Ok(*n),
-        Some(PtValue::Expr(ValueExpressionAST::Literal(n))) => return Ok(*n),
+    text: &TextTokenStream,
+) -> Result<ValueExpressionAST, String> {
+    Ok(match v {
+        Some(PtValue::Int(n)) => ValueExpressionAST::Literal(*n),
+        Some(PtValue::Expr(ValueExpressionAST::Literal(n))) => ValueExpressionAST::Literal(*n),
         Some(PtValue::Expr(ValueExpressionAST::Count(s))) => {
-            let zone = if matches!(s.as_ref(),ObjectSelectorAST::Filter(f) if f.zones.as_deref()==Some(&[Zone::Battlefield]))
+            let zone = if matches!(s.as_ref(),ObjectSelectorAST::Filter(f) if f.zones.as_deref()==Some(&[Zone::Graveyard]))
             {
-                Zone::Battlefield
-            } else {
                 Zone::Graveyard
+            } else {
+                Zone::Battlefield
             };
             ValueExpressionAST::Count(Box::new(selector(s, zone, text)?))
         }
         _ => return Err(unsupported("STATIC P/T value")),
-    };
-    eval_value(&StaticEnv(board), ctx, &expr).map_err(|e| unsupported(format!("STATIC P/T: {e}")))
+    })
+}
+
+fn pt(
+    board: &Board<'_>,
+    ctx: &EvalContext,
+    text: &TextTokenStream,
+    values: Option<&CountValues>,
+    v: Option<&PtValue>,
+) -> Result<i64, String> {
+    let expr = pt_expression(v, text)?;
+    eval_value(&StaticEnv { board, values }, ctx, &expr)
+        .map_err(|e| unsupported(format!("STATIC P/T: {e}")))
 }
 
 fn words(m: &Modification, key: &str) -> Result<Option<BTreeSet<String>>, String> {
@@ -357,10 +402,11 @@ pub(crate) fn compile_parts(
     board: &Board<'_>,
     ctx: &EvalContext,
     text: &TextTokenStream,
+    values: Option<&CountValues>,
     part: &CharacteristicEffect,
 ) -> Result<Vec<LayerModification>, String> {
     if part.modification.op != "ADD_ABILITIES" {
-        return compile(board, ctx, text, part).map(|one| vec![one]);
+        return compile(board, ctx, text, values, part).map(|one| vec![one]);
     }
     let params = &part.modification.params;
     let items = params
@@ -378,60 +424,11 @@ pub(crate) fn compile_parts(
         .collect()
 }
 
-// CR 613.1c-f, 613.4: the registry also checks that each op belongs to its declared layer.
-pub(crate) fn compile(
-    board: &Board<'_>,
-    ctx: &EvalContext,
-    text: &TextTokenStream,
-    part: &CharacteristicEffect,
-) -> Result<LayerModification, String> {
-    let m = &part.modification;
+// CR 613.1d-e: type and color changes that read nothing but their own parameters.
+fn types_or_colors(m: &Modification) -> Result<LayerModification, String> {
     let only = |allowed: &[&str]| m.params.keys().all(|k| allowed.contains(&k.as_str()));
     let invalid = || unsupported(format!("STATIC modification {}", m.op));
     match m.op.as_str() {
-        "REMOVE_BRACKETED_TEXT" if m.params.is_empty() => {
-            cleaved_text(text).map(LayerModification::SetText)
-        }
-        Modification::REPLACE_TEXT_WORD => {
-            compile_text_effect(part).map_err(|e| unsupported(format!("STATIC: {e}")))
-        }
-        "ADD_KEYWORD" if only(&["keyword", "params"]) => {
-            use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
-            let keyword = m
-                .params
-                .get("keyword")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-                .ok_or_else(invalid)?;
-            let mut k =
-                KeywordInstanceAST::new(AbilityBase::new(format!("grant.{keyword}")), keyword);
-            k.params = m
-                .params
-                .get("params")
-                .map(|v| serde_json::from_value(v.clone()))
-                .transpose()
-                .map_err(|_| invalid())?;
-            Ok(LayerModification::AddAbility(
-                fineprint_dsl::card::AbilityAST::Keyword(k),
-            ))
-        }
-        "ADD_ABILITY" if only(&["ability"]) => Ok(LayerModification::AddAbility(
-            serde_json::from_value(m.params.get("ability").ok_or_else(invalid)?.clone())
-                .map_err(|_| invalid())?,
-        )),
-        "REMOVE_ALL_ABILITIES" if m.params.is_empty() => Ok(LayerModification::RemoveAllAbilities),
-        "SET_BASE_PT" | "MODIFY_PT" if m.params.is_empty() => {
-            let power = pt(board, ctx, text, m.power.as_ref())?;
-            let toughness = pt(board, ctx, text, m.toughness.as_ref())?;
-            Ok(if m.op == "SET_BASE_PT" {
-                LayerModification::SetPt {
-                    power: Some(power),
-                    toughness: Some(toughness),
-                }
-            } else {
-                LayerModification::ModifyPt { power, toughness }
-            })
-        }
         "ADD_TYPES" | "SET_TYPES"
             if !m.params.is_empty() && only(&["supertypes", "cardTypes", "subtypes"]) =>
         {
@@ -473,6 +470,132 @@ pub(crate) fn compile(
     }
 }
 
+/// One effect of a characteristic-defining ability of a card outside the battlefield.
+pub(super) enum CdaPart {
+    /// CR 613.1d-e, 613.3.
+    Fixed(Box<LayerModification>),
+    /// CR 613.4a: power and toughness.
+    Pt(ValueExpressionAST, ValueExpressionAST),
+}
+
+/// CR 604.3, 113.6a: the effects of `ability` that define characteristics of the object it is
+/// on, with their layers. `install` registers those of permanents; for every other object the
+/// board pass applies them itself, as it has no installed effect. Anything `install` would
+/// refuse gives nothing.
+pub(super) fn cda_parts(ability: &AbilityAST, text: &TextTokenStream) -> Vec<(Layer, CdaPart)> {
+    let AbilityAST::Static(a) = ability else {
+        return Vec::new();
+    };
+    // CR 604.3a (5), 113.6b.
+    if a.base.condition.is_some() || a.base.functions_in.is_some() {
+        return Vec::new();
+    }
+    let cdas = || {
+        a.effects.iter().filter_map(|e| match e {
+            StaticEffect::Char(c) if c.is_cda == Some(true) => Some(c),
+            _ => None,
+        })
+    };
+    let on_self = |c: &CharacteristicEffect| {
+        matches!(
+            c.affected,
+            DslAffected::Selector(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
+        )
+    };
+    cdas()
+        .filter(|c| match &c.affected {
+            DslAffected::SameAsLayer(l) => cdas().any(|o| o.layer == *l && on_self(o)),
+            DslAffected::Selector(_) => on_self(c),
+        })
+        .filter_map(|c| {
+            let m = &c.modification;
+            let part = match (c.layer, m.op.as_str()) {
+                (Layer::L4, "ADD_TYPES" | "SET_TYPES") | (Layer::L5, "SET_COLORS") => {
+                    CdaPart::Fixed(Box::new(types_or_colors(m).ok()?))
+                }
+                (Layer::L7a, "SET_BASE_PT") if m.params.is_empty() => CdaPart::Pt(
+                    pt_expression(m.power.as_ref(), text).ok()?,
+                    pt_expression(m.toughness.as_ref(), text).ok()?,
+                ),
+                _ => return None,
+            };
+            Some((c.layer, part))
+        })
+        .collect()
+}
+
+/// Whether a card outside the battlefield defines its power or toughness by reading other
+/// objects ([`cda_parts`]), so that its evaluation needs the whole board.
+pub(super) fn cda_reads_board(abilities: &[AbilityAST]) -> bool {
+    let reads = |v: &Option<PtValue>| matches!(v, Some(PtValue::Expr(e)) if !matches!(e, ValueExpressionAST::Literal(_)));
+    abilities.iter().any(|a| {
+        matches!(a, AbilityAST::Static(a) if a.effects.iter().any(|e| {
+            matches!(e, StaticEffect::Char(c) if c.is_cda == Some(true)
+                && (reads(&c.modification.power) || reads(&c.modification.toughness)))
+        }))
+    })
+}
+
+// CR 613.1c-f, 613.4: the registry also checks that each op belongs to its declared layer.
+pub(crate) fn compile(
+    board: &Board<'_>,
+    ctx: &EvalContext,
+    text: &TextTokenStream,
+    values: Option<&CountValues>,
+    part: &CharacteristicEffect,
+) -> Result<LayerModification, String> {
+    let m = &part.modification;
+    let only = |allowed: &[&str]| m.params.keys().all(|k| allowed.contains(&k.as_str()));
+    let invalid = || unsupported(format!("STATIC modification {}", m.op));
+    match m.op.as_str() {
+        "REMOVE_BRACKETED_TEXT" if m.params.is_empty() => {
+            cleaved_text(text).map(LayerModification::SetText)
+        }
+        Modification::REPLACE_TEXT_WORD => {
+            compile_text_effect(part).map_err(|e| unsupported(format!("STATIC: {e}")))
+        }
+        "ADD_KEYWORD" if only(&["keyword", "params"]) => {
+            use fineprint_dsl::ability::{AbilityBase, KeywordInstanceAST};
+            let keyword = m
+                .params
+                .get("keyword")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .ok_or_else(invalid)?;
+            let mut k =
+                KeywordInstanceAST::new(AbilityBase::new(format!("grant.{keyword}")), keyword);
+            k.params = m
+                .params
+                .get("params")
+                .map(|v| serde_json::from_value(v.clone()))
+                .transpose()
+                .map_err(|_| invalid())?;
+            Ok(LayerModification::AddAbility(
+                fineprint_dsl::card::AbilityAST::Keyword(k),
+            ))
+        }
+        "ADD_ABILITY" if only(&["ability"]) => Ok(LayerModification::AddAbility(
+            serde_json::from_value(m.params.get("ability").ok_or_else(invalid)?.clone())
+                .map_err(|_| invalid())?,
+        )),
+        "REMOVE_ALL_ABILITIES" if m.params.is_empty() => Ok(LayerModification::RemoveAllAbilities),
+        "SET_BASE_PT" | "MODIFY_PT" if m.params.is_empty() => {
+            let power = pt(board, ctx, text, values, m.power.as_ref())?;
+            let toughness = pt(board, ctx, text, values, m.toughness.as_ref())?;
+            Ok(if m.op == "SET_BASE_PT" {
+                LayerModification::SetPt {
+                    power: Some(power),
+                    toughness: Some(toughness),
+                }
+            } else {
+                LayerModification::ModifyPt { power, toughness }
+            })
+        }
+        "ADD_TYPES" | "SET_TYPES" | "SET_COLORS" => types_or_colors(m),
+        _ => Err(invalid()),
+    }
+}
+
 // CR 613.1f, 611.3a. Bind the characteristic change to a live zone selector
 // so new graveyard objects and control changes are reflected at evaluation.
 fn graveyard_selector(part: &StaticEffect) -> Option<Affected> {
@@ -501,6 +624,97 @@ fn graveyard_selector(part: &StaticEffect) -> Option<Affected> {
 // CR 611.3, 613.6, 613.7a: install each ability as a group with its source's final stamp.
 // Rebuild after SBA batches so departed sources, text changes and counts never go stale.
 pub(crate) fn rebuild(board: &Board<'_>, strict: bool) -> Result<GameState, String> {
+    let game = install(board, strict, None)?;
+    if !game
+        .effect_generators()
+        .values()
+        .any(|link| counts_objects(&link.ability))
+    {
+        return Ok(game);
+    }
+    // CR 613.1, 613.4: a count applied in layer 7 reads its objects after layers 1-6 with every
+    // static ability installed. Both installs start from `board.game`, so the ids are the same.
+    let values = count_values(&Board {
+        game: &game,
+        ..*board
+    });
+    install(board, strict, Some(&values))
+}
+
+/// Whether a static ability has a P/T operand that counts objects.
+fn counts_objects(ability: &AbilityAST) -> bool {
+    let AbilityAST::Static(a) = ability else {
+        return false;
+    };
+    a.effects.iter().any(|e| {
+        let StaticEffect::Char(c) = e else {
+            return false;
+        };
+        [&c.modification.power, &c.modification.toughness]
+            .into_iter()
+            .any(|v| matches!(v, Some(PtValue::Expr(ValueExpressionAST::Count(_)))))
+    })
+}
+
+/// CR 611.3a, 613.5: a static count is never locked in. Recompiles when a control, type or
+/// counter change without a zone change left an installed count out of date; `None` if every
+/// installed effect is still correct (the state, its ids included, then stays as it is).
+pub(crate) fn recount(board: &Board<'_>) -> Result<Option<GameState>, String> {
+    if !board
+        .game
+        .effect_generators()
+        .values()
+        .any(|link| counts_objects(&link.ability))
+    {
+        return Ok(None);
+    }
+    reinstall(board)
+}
+
+/// CR 611.3a, 611.3b: brings the static effects up to date after `changed` permanents got
+/// another face, controller, set of components or phased status with no zone change. Recompiles
+/// only if one of them has or had a static effect, or a count may have changed. `None` as in
+/// [`recount`].
+pub(crate) fn refresh(
+    board: &Board<'_>,
+    changed: &[ObjectId],
+) -> Result<Option<GameState>, String> {
+    let had = board.game.effects().iter().any(|(_, e)| {
+        matches!(e.origin, EffectOrigin::Static { granted_at: None })
+            && e.source.is_some_and(|s| changed.contains(&s))
+    });
+    let has = |id: &ObjectId| {
+        board.world.base(*id).is_some_and(|b| {
+            let mut abilities = b.characteristics.abilities.iter();
+            abilities.any(|a| matches!(a, AbilityAST::Static(_)))
+        })
+    };
+    if had || changed.iter().any(has) {
+        reinstall(board)
+    } else {
+        recount(board)
+    }
+}
+
+/// [`rebuild`], or `None` if that installs exactly the effects installed now.
+fn reinstall(board: &Board<'_>) -> Result<Option<GameState>, String> {
+    let installed = |game: &GameState| -> Vec<ContinuousEffect> {
+        game.effects()
+            .iter()
+            .filter(|(_, e)| matches!(e.origin, EffectOrigin::Static { granted_at: None }))
+            .map(|(_, e)| e.clone())
+            .collect()
+    };
+    let game = rebuild(board, false)?;
+    Ok((installed(&game) != installed(board.game)).then_some(game))
+}
+
+/// Installs every static ability, reading counted objects from `values` (their base if absent).
+fn install(
+    board: &Board<'_>,
+    strict: bool,
+    values: Option<&CountValues>,
+) -> Result<GameState, String> {
     let mut game = board.game.clone();
     for (id, effect) in board.game.effects().iter() {
         if matches!(effect.origin, EffectOrigin::Static { granted_at: None }) {
@@ -631,7 +845,7 @@ pub(crate) fn rebuild(board: &Board<'_>, strict: bool) -> Result<GameState, Stri
                             Affected::Selector(resolved)
                         }
                     };
-                    for modification in compile_parts(board, &ctx, &text, c)? {
+                    for modification in compile_parts(board, &ctx, &text, values, c)? {
                         parts.push((
                             ContinuousEffect {
                                 source: Some(source),

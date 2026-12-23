@@ -1012,6 +1012,8 @@ fn face(name: &str, subtypes: &[&str], text: Option<&str>) -> NormalizedFace {
         toughness: None,
         loyalty: None,
         defense: None,
+        hand_modifier: None,
+        life_modifier: None,
         colors: None,
         color_indicator: None,
         computed_colors: ColorBitmask::NONE,

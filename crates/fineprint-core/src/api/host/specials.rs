@@ -9,11 +9,11 @@ use crate::actions::{ActionHost, FaceDownOrigin};
 use crate::casting::{self, CostBasis, LockedCost, ManaPart, PayOutcome, PayState};
 use crate::choice::*;
 use crate::effects::StateHost;
-use crate::mana::{SpendPurpose, preview_auto_tap};
+use crate::mana::{SpendPurpose, preview_auto_tap_with};
 use crate::state::DesignationValue;
 use crate::txn::Transactions;
 use fineprint_dsl::ability::{AbilityAST, CostAST};
-use fineprint_dsl::mana::{ManaCostDSL, ManaSymbol, Variable};
+use fineprint_dsl::mana::ManaCostDSL;
 
 pub(super) struct Route {
     route_kind: String,
@@ -134,13 +134,8 @@ impl World {
                 let Some(n) = params.get("n").and_then(|v| v.as_i64()).filter(|n| *n > 0) else {
                     continue;
                 };
-                if crate::actions::cast_prohibition(
-                    &self.play.rules,
-                    p,
-                    fineprint_dsl::expr::Zone::Hand,
-                    id,
-                )
-                .is_some()
+                let hand = fineprint_dsl::expr::Zone::Hand;
+                if !(0..=1).any(|i| self.may_cast_face(&self.play.rules, p, hand, id, i))
                     || has_type(face, "Land")
                     || !(has_type(face, "Instant")
                         || keyword(face, "Flash")
@@ -203,9 +198,10 @@ impl World {
                     {
                         return false;
                     }
-                    !preview_auto_tap(
+                    !preview_auto_tap_with(
                         scratch.mana_pool(p),
                         &scratch.mana_sources(p),
+                        |s| scratch.mana_ability_uses_up_source(p, s.source, &s.ability_id),
                         m,
                         &SpendPurpose::new(["special"]),
                         1,
@@ -266,7 +262,8 @@ impl World {
         }
         let route = routes.remove(index);
         let slots = super::symbols::labels(&route.costs, false);
-        let x_range=route.costs.iter().any(|c|matches!(c,CostAST::PayMana{mana} if mana.symbols().contains(&ManaSymbol::Variable(Variable::X)))).then(||(0,self.available_pool(p,None).len() as u64));
+        let x_range =
+            super::symbols::has_x(&route.costs).then(|| (0, self.x_capacity(p, &route.costs)));
         let (answers, x) = super::symbols::ask_mana(ctx, p, id, slots, x_range, "CR 107.3d")?;
         let cost = route
             .lock(x, &answers)

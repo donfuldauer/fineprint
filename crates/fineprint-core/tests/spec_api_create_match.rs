@@ -173,6 +173,21 @@ fn invalid_format_is_refused() {
     }
 }
 
+/// REQ-API-002, REQ-ARCH-000 (CR 103.5): the format self-check passes any hand size, but a
+/// match draws one card at a time, so a hand no library can fill is refused up front.
+#[test]
+fn starting_hand_larger_than_any_library_is_refused() {
+    let limit = u32::try_from(fineprint_core::api::MAX_LIBRARY_CARDS).unwrap();
+    for size in [limit + 1, u32::MAX] {
+        let mut f = tiny_format(TimeoutPolicy::AutoPass);
+        f.starting_hand_size = size;
+        f.check().unwrap();
+        let decks = vec![deck(&SEAT0_DECK), deck(&SEAT1_DECK)];
+        let r = new_engine().create_match(config_with(f, decks), 1);
+        assert!(matches!(r, Err(ApiError::InvalidFormat)), "{r:?}");
+    }
+}
+
 /// REQ-API-002: a deck that violates the format (too small, too many copies, a sideboard over
 /// the limit) gives `InvalidDeck` carrying the failed validation result, for either seat.
 #[test]

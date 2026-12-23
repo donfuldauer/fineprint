@@ -51,7 +51,7 @@ impl World {
 }
 
 impl World {
-    fn interp_env(&self) -> StateInterpEnv<'_, Board<'_>> {
+    pub(super) fn interp_env(&self) -> StateInterpEnv<'_, Board<'_>> {
         StateInterpEnv {
             game: &self.game,
             world: Board::of(self),
@@ -65,6 +65,8 @@ impl World {
         }
     }
 }
+
+use super::activated_keywords::ATTACKED_THIS_TURN;
 
 impl InterpEnv for World {
     fn opponents(&self, first: PlayerId, second: PlayerId) -> bool {
@@ -107,8 +109,21 @@ impl InterpEnv for World {
         ids
     }
     fn object(&self, id: ObjectId) -> Option<ObjectView> {
-        self.interp_env()
-            .object_with(id, |board| board.live_value(id))
+        let mut view = self
+            .interp_env()
+            .object_with(id, |board| board.live_value(id))?;
+        // CR 732.1. The game's own designation, which a condition reads through any object.
+        if let Some(day) = match self.play.day_night {
+            Some(crate::designations::DayNight::Day) => Some("dayNight.DAY"),
+            Some(crate::designations::DayNight::Night) => Some("dayNight.NIGHT"),
+            _ => None,
+        } {
+            view.designations.insert(day.into());
+        }
+        if self.play.attacked.contains(&id) {
+            view.designations.insert(ATTACKED_THIS_TURN.into());
+        }
+        Some(view)
     }
     fn lki(&self, id: ObjectId) -> Option<ObjectView> {
         self.interp_env().lki(id)
@@ -129,7 +144,7 @@ impl InterpEnv for World {
             return info
                 .symbols
                 .iter()
-                .filter(|s| colors.iter().any(|c| s.contains(c)))
+                .filter(|s| colors.iter().any(|c| crate::interp::symbol_has_color(s, c)))
                 .count() as i64;
         }
         self.interp_env().devotion(p, colors)
@@ -156,6 +171,7 @@ impl InterpEnv for World {
         self.interp_env().creatures_died_this_turn()
     }
     fn mana_spent_to_cast(&self, id: ObjectId, color: Option<&str>) -> i64 {
+        let key = color.map(crate::interp::mana_color_key);
         // CR 603.4. The spell can leave the stack before increment resolves.
         self.lki
             .get(id)
@@ -165,11 +181,14 @@ impl InterpEnv for World {
                 |h| {
                     h.mana_spent
                         .iter()
-                        .filter(|((c, _), _)| color.is_none_or(|t| t == c))
+                        .filter(|((c, _), _)| key.as_ref().is_none_or(|t| t == c))
                         .map(|(_, n)| n)
                         .sum()
                 },
             )
+    }
+    fn life_lost_this_way(&self) -> i64 {
+        self.play.hooks.flow.life_lost
     }
     fn text_token_value(&self, id: ObjectId, key: &str) -> Option<String> {
         self.interp_env().text_token_value(id, key)
@@ -223,6 +242,41 @@ mod tests {
             state.finish_combat();
             assert!(resolved(&state).is_empty());
         }
+    }
+
+    /// REQ-DSL-003, CR 107.4a: spell history is read by colour whichever form the definition
+    /// uses, from the live spell and from its last known information.
+    #[test]
+    fn req_dsl_003_mana_spent_accepts_every_colour_word() {
+        let (mut w, id) = world(1, 0);
+        let mut history = crate::memory::SpellHistory::default();
+        for (kind, n) in [("red", 2), ("colorless", 1)] {
+            history.mana_spent.insert((kind.into(), "land".into()), n);
+        }
+        w.memories.get_mut_or_default(id).set_spell_history(history);
+        let mut departed = w.clone();
+        departed
+            .execute_one(GameEvent::ZoneChange {
+                object: id,
+                request: MoveRequest::new(ZoneKind::Graveyard),
+                cause: ZoneChangeCause::Other,
+            })
+            .unwrap();
+        for state in [&w, &departed] {
+            for (word, n) in [
+                ("red", 2),
+                ("Red", 2),
+                ("R", 2),
+                ("r", 2),
+                ("green", 0),
+                ("G", 0),
+                ("colorless", 1),
+            ] {
+                assert_eq!(state.mana_spent_to_cast(id, Some(word)), n, "{word}");
+            }
+            assert_eq!(state.mana_spent_to_cast(id, None), 3);
+        }
+        assert_eq!(w.interp_env().mana_spent_to_cast(id, Some("R")), 2);
     }
 
     /// CR 508.5 supplies the previous defender recorded in the hash.

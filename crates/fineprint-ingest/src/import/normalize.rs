@@ -107,6 +107,10 @@ pub struct NormalizedFace {
     pub loyalty: Option<String>,
     /// The source defense string.
     pub defense: Option<String>,
+    /// The source hand modifier string (such as `"+1"`; persona cards, CR 313.6).
+    pub hand_modifier: Option<String>,
+    /// The source life modifier string (such as `"-3"`; persona cards, CR 313.7).
+    pub life_modifier: Option<String>,
     /// The source `colors`, converted to a mask (`None` when absent).
     pub colors: Option<ColorBitmask>,
     /// The source `color_indicator`, converted to a mask (`None` when absent).
@@ -174,10 +178,11 @@ fn str_list(v: &[String]) -> Value {
 
 impl NormalizedFace {
     /// The face as JSON (camelCase members; `manaCost` printed with
-    /// `ManaCostDSL::print_optional`, or null for no cost).
+    /// `ManaCostDSL::print_optional`, or null for no cost). `handModifier` and `lifeModifier`
+    /// are written only when the source has them, so every other record keeps its bytes.
     #[must_use]
     pub fn to_json_value(&self) -> Value {
-        json!({
+        let mut value = json!({
             "name": self.name,
             "manaCost": self.mana_cost.as_ref().map_or(Value::Null, |c| {
                 Value::String(ManaCostDSL::print_optional(Some(c)))
@@ -194,7 +199,16 @@ impl NormalizedFace {
             "colors": opt_mask(self.colors),
             "colorIndicator": opt_mask(self.color_indicator),
             "computedColors": self.computed_colors.bits(),
-        })
+        });
+        for (member, modifier) in [
+            ("handModifier", &self.hand_modifier),
+            ("lifeModifier", &self.life_modifier),
+        ] {
+            if let Some(modifier) = modifier {
+                value[member] = Value::String(modifier.clone());
+            }
+        }
+        value
     }
 }
 
@@ -361,6 +375,8 @@ struct RawFace {
     toughness: Option<String>,
     loyalty: Option<String>,
     defense: Option<String>,
+    hand_modifier: Option<String>,
+    life_modifier: Option<String>,
     colors: Option<ColorBitmask>,
     color_indicator: Option<ColorBitmask>,
 }
@@ -375,6 +391,8 @@ struct Names {
     toughness: &'static str,
     loyalty: &'static str,
     defense: &'static str,
+    hand_modifier: &'static str,
+    life_modifier: &'static str,
     colors: &'static str,
     color_indicator: &'static str,
 }
@@ -388,6 +406,8 @@ const TOP: Names = Names {
     toughness: "toughness",
     loyalty: "loyalty",
     defense: "defense",
+    hand_modifier: "hand_modifier",
+    life_modifier: "life_modifier",
     colors: "colors",
     color_indicator: "color_indicator",
 };
@@ -401,6 +421,8 @@ const FACE: Names = Names {
     toughness: "card_faces.toughness",
     loyalty: "card_faces.loyalty",
     defense: "card_faces.defense",
+    hand_modifier: "card_faces.hand_modifier",
+    life_modifier: "card_faces.life_modifier",
     colors: "card_faces.colors",
     color_indicator: "card_faces.color_indicator",
 };
@@ -423,6 +445,8 @@ fn raw_face(o: &Obj, n: &Names) -> Result<RawFace, RejectReason> {
         toughness: get_str(o, "toughness", n.toughness)?,
         loyalty: get_str(o, "loyalty", n.loyalty)?,
         defense: get_str(o, "defense", n.defense)?,
+        hand_modifier: get_str(o, "hand_modifier", n.hand_modifier)?,
+        life_modifier: get_str(o, "life_modifier", n.life_modifier)?,
         colors: get_colors(o, "colors", n.colors)?,
         color_indicator: get_colors(o, "color_indicator", n.color_indicator)?,
     })
@@ -653,6 +677,8 @@ pub fn normalize_card(v: &Value) -> Result<NormalizedCardRecord, RejectReason> {
             toughness: f.toughness,
             loyalty: f.loyalty,
             defense: f.defense,
+            hand_modifier: f.hand_modifier,
+            life_modifier: f.life_modifier,
             colors: f.colors,
             color_indicator: f.color_indicator,
             computed_colors,

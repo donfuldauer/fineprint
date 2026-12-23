@@ -108,11 +108,14 @@ fn options(q: &PendingChoiceRequest) -> Vec<ChoiceResponse> {
         ),
         ChoicePayload::MulliganDecision { .. } => menu.push(ChoiceResponse::TakeMulligan),
         ChoicePayload::ChooseOptionalTrigger { .. } => {
-            menu.push(if menu[0] == ChoiceResponse::Yes {
+            let other = if menu[0] == ChoiceResponse::Yes {
                 ChoiceResponse::No
             } else {
                 ChoiceResponse::Yes
-            })
+            };
+            if q.validate(&other).is_ok() {
+                menu.push(other)
+            }
         }
         _ => {}
     }

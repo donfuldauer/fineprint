@@ -5,7 +5,7 @@
 //! Resolve a single pre-paid spell in an isolated copy of a scenario. Both generated
 //! smoke tests and client tests share the same script, targets and resolver as live play.
 use super::*;
-use crate::casting::{CastKind, CastRequest};
+use crate::casting::{ActivateState, CastKind, CastRequest, Proposal};
 use crate::choice::{ChoiceSession, ChoiceTarget, Status};
 use crate::resolve::{EntryKind, ResolveOutcome, StackEntry};
 
@@ -322,7 +322,7 @@ impl World {
                     .targets
                     .iter()
                     .flatten()
-                    .all(|slot| self.candidates(&ctx, slot).len() >= slot.min as usize)
+                    .all(|slot| self.spell_candidates(&ctx, slot).len() >= slot.min as usize)
                 {
                     modes.push(u32::try_from(index).map_err(|e| e.to_string())?);
                 }
@@ -334,7 +334,7 @@ impl World {
         let mut script = script.select(&modes);
         let mut targets = Vec::new();
         for slot in &script.slots {
-            let mut candidates = self.candidates(&ctx, slot);
+            let mut candidates = self.spell_candidates(&ctx, slot);
             candidates.sort_by_key(|t| matches!(t,ChoiceTarget::Player(q) if *q==p));
             candidates.truncate(slot.min.max(1).min(slot.max) as usize);
             if candidates.len() < slot.min as usize {
@@ -355,6 +355,16 @@ impl World {
             instructions: vec![],
             has_intervening_if: false,
         });
+        // CR 107.3a. The cast this trial stands for announces X only if one of
+        // its costs has one. Use 1, so that the effect does something.
+        if self.announced_spec(&req, &modes).x_range.is_some() {
+            let mut proposal = Proposal::default();
+            proposal.costs.x = Some(1);
+            let history = self.base_history(&req, id, &proposal);
+            self.memories
+                .get_mut_or_default(id)
+                .set_spell_history(history);
+        }
         self.bind(id, script, &targets)
             .map_err(|e| format!("trial binding failed: {e:?}"))
     }

@@ -700,7 +700,12 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host.rs", "skip_draw_step") => kind == "Skip",
         ("api/host/rules.rs", "keep_mana") => kind == "ManaRule",
         ("api/host/rules.rs", "life_prohibited") => kind == "LifeRule",
-        ("api/host/rules.rs", "draw_prohibited") => kind == "DrawRule",
+        ("api/host/rules.rs", "draw_prohibited" | "offers_reveal") => kind == "DrawRule",
+        ("api/host/state.rs", "flip_prohibited") => kind == "Prohibition",
+        // The default players of a rule, by its kind; it reads no effect.
+        ("api/host/combat.rs", "unnamed_rule_players") => true,
+        // Produces the requirement of an encore token (CR 702.141a).
+        ("api/host/activated_keywords.rs", "attack_requirement") => kind == "AttackRequirement",
         ("api/host/rules.rs", "loss_immunity") => kind == "WinLoseRule",
         ("api/host/rules.rs", "graveyard_abilities_lost")
         | ("layers/post/rules.rs", "removes_graveyard_abilities") => kind == "ZoneRule",
@@ -774,16 +779,20 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
                 | "PaymentMethod"
                 | "CostReduction"
         ),
+        ("api/host/combat.rs", "register_stack_prohibitions") => kind == "Prohibition",
         ("api/host/instructions.rs", "attachment_rules_allow") => kind == "SbaRule",
-        // Both helpers construct CostStages before the cost is locked.
-        ("api/host/payments.rs", "spell_stages" | "apply_sacrifice_reduction") => {
+        // All helpers construct CostStages before the cost is locked.
+        ("api/host/payments.rs", "spell_stages") => {
+            matches!(kind, "CostIncrease" | "CostReduction")
+        }
+        ("api/host/payments.rs", "apply_sacrifice_reduction" | "apply_harmonize_reduction") => {
             kind == "CostReduction"
         }
         ("api/host/trigger_keywords.rs", "cascade") | ("api/host/play.rs", "during_search") => {
             kind == "CastPermission"
         }
         ("api/host/play.rs", "land_candidates") => kind == "PlayPermission",
-        ("api/host/play.rs", "cast_candidates") => {
+        ("api/host/play.rs", "cast_candidates" | "alternative_modes") => {
             matches!(kind, "AltCostGrant" | "CastPermission" | "PlayPermission")
         }
         ("api/host/payments.rs", "cost_nodes") => kind == "AltCostGrant",

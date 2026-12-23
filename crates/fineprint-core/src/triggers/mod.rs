@@ -8,7 +8,7 @@
 //!
 //! **Events.** [`events_from_batch`] normalises an executed batch (read from the executed-event
 //! log) into [`TriggerEvent`]s: one or more per executed event that a trigger can match (damage
-//! to a player is also its life loss), carrying every [`EventKind`] it is an instance of, the
+//! to a player is also the life loss it caused), carrying every [`EventKind`] it is an instance of, the
 //! subject object's pre-event and post-event ids, the subject player and named fields for
 //! `filters` and `bind`. [`events_from_batch_with_lki`] also reads the batch's last known
 //! information (a sacrifice's controller).
@@ -83,4 +83,4 @@ pub use state::StateTriggers;
 #[cfg(doc)]
 use fineprint_dsl::ability::{EventKind, EventMatcher};
 
-pub(crate) use detect::detect_in_scope;
+pub(crate) use detect::{carry_limits, detect_in_scope, limited_counts};

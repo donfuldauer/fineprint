@@ -15,7 +15,7 @@ use super::{
     PlayerAction, RulesEngine, procedure,
 };
 use crate::actions::{self, Allowance, Legality, Reason};
-use crate::api::host::Board;
+use crate::api::host::{Board, World};
 use crate::layers::{
     CounterHolder, LayerModification, OrderItem, OrderStep, RuleEntry, RuleSet, evaluate_with_order,
 };
@@ -58,7 +58,7 @@ pub struct LayerContribution {
 pub struct RuleModifier {
     /// The rule identifier used by the legality query.
     pub id: EffectId,
-    /// The visible source.
+    /// The source, visible or departed from a public zone.
     pub source: ObjectId,
     /// The rule's timestamp.
     pub timestamp: Timestamp,
@@ -161,36 +161,51 @@ pub(crate) fn contributions(
 
 // Index only identities present in the projection. In particular a known
 // opponent hand *slot* still cannot be probed by trying internal object ids.
-struct Visible<'a>(BTreeMap<&'a str, &'a ObjectEntryView>);
+struct Visible<'a> {
+    objects: BTreeMap<&'a str, &'a ObjectEntryView>,
+    world: &'a World,
+}
 
 impl<'a> Visible<'a> {
-    fn new(view: &'a RedactedGameStateView) -> Self {
+    fn new(view: &'a RedactedGameStateView, world: &'a World) -> Self {
         let z = &view.zones;
         let hands = z.hands.values().flatten().filter_map(|h| match h {
             HandEntryView::Visible(e) => Some(e.as_ref()),
             HandEntryView::Hidden(_) => None,
         });
-        Self(
-            z.battlefield
-                .iter()
-                .chain(&z.stack)
-                .chain(&z.exile)
-                .chain(&z.command)
-                .chain(z.graveyards.values().flatten())
-                .chain(hands)
-                .filter(|e| e.card_def_id.is_some())
-                .map(|e| (e.object_id.as_str(), e))
-                .collect(),
-        )
+        let objects = z
+            .battlefield
+            .iter()
+            .chain(&z.stack)
+            .chain(&z.exile)
+            .chain(&z.command)
+            .chain(z.graveyards.values().flatten())
+            .chain(hands)
+            .filter(|e| e.card_def_id.is_some())
+            .map(|e| (e.object_id.as_str(), e))
+            .collect();
+        Self { objects, world }
     }
     fn contains(&self, id: ObjectId) -> bool {
-        self.0.contains_key(object_wire(id).as_str())
+        self.objects.contains_key(object_wire(id).as_str())
+    }
+    /// Whether the viewer can identify the source of an effect: a visible object, or one that
+    /// has left a public zone face up, such as a resolved spell (CR 608.2h). An object that
+    /// still exists unseen, or that was hidden or face down when it left, stays withheld.
+    fn identifies(&self, source: ObjectId) -> bool {
+        self.contains(source)
+            || (self.world.zones.object(source).is_none()
+                && self
+                    .world
+                    .lki
+                    .get(source)
+                    .is_some_and(|r| r.zone().kind().is_public() && !r.face_down()))
     }
     fn rules<'b>(&'b self, rules: &'b RuleSet) -> impl Iterator<Item = &'b RuleEntry> {
         RuleKind::ALL
             .iter()
             .flat_map(|k| rules.entries(*k))
-            .filter(|r| r.source.is_some_and(|s| self.contains(s)))
+            .filter(|r| r.source.is_some_and(|s| self.identifies(s)))
     }
     fn modifiers(
         &self,
@@ -241,14 +256,14 @@ impl RulesEngine {
         viewer: Viewer,
     ) -> Result<Option<EvaluatedObjectBreakdown>, ApiError> {
         let view = self.get_player_view(session, viewer)?;
-        let visible = Visible::new(&view);
-        let Some(&object) = visible.0.get(object_wire(id).as_str()) else {
+        let world = &self.session(session)?.live;
+        let visible = Visible::new(&view, world);
+        let Some(&object) = visible.objects.get(object_wire(id).as_str()) else {
             return Ok(None);
         };
-        let world = &self.session(session)?.live;
         let board = Board::of(world);
         let env = GameEnvironment::new(&world.game, &board);
-        let layers = contributions(&env, id, |id| visible.contains(id))
+        let layers = contributions(&env, id, |id| visible.identifies(id))
             .map_err(|_| ApiError::Internal("layer evaluation failed".into()))?;
         let rules = visible.modifiers(&world.play.rules, id, object);
         Ok(Some(EvaluatedObjectBreakdown {
@@ -307,7 +322,7 @@ impl RulesEngine {
             });
         } else if pending.choice_type == ChoiceType::PriorityAction {
             let view = self.get_player_view(session, Viewer::Player(player))?;
-            let visible = Visible::new(&view);
+            let visible = Visible::new(&view, &s.live);
             let identified = |id| visible.rules(&s.live.play.rules).any(|r| r.id == id);
             let target = match response {
                 ChoiceResponse::PlayLand { object, .. }
@@ -377,7 +392,7 @@ impl RulesEngine {
         // The rules stack includes abilities without a card in the stack zone.
         let stack = world.stack_top().unwrap_or(ObjectId::new(0));
         let view = self.get_player_view(session, Viewer::Player(player))?;
-        let visible = Visible::new(&view);
+        let visible = Visible::new(&view, world);
         let mut plans =
             mana::preview_auto_tap_on(world, player, (stack, cost), mana::MAX_SOLUTIONS);
         plans.retain(|plan| plan.activations.iter().all(|a| visible.contains(a.source)));
@@ -530,6 +545,49 @@ mod tests {
             e.preview_auto_tap(s, p, &ManaComponent::default()),
             Err(ApiError::GameOver)
         );
+    }
+
+    /// REQ-API-002, REQ-CORE-004. CR 608.2h, 708.5. A departed source is identified only if
+    /// it was public and face up; one that still exists unseen is not.
+    #[test]
+    fn req_core_004_departed_source_stays_hidden_unless_public() {
+        use crate::choice::ChoiceContext;
+        use crate::effects::EffectHost;
+        use crate::events::{EventBatch, GameEvent, ZoneChangeCause};
+        use crate::zones::{MoveRequest, ZoneKind};
+        let (mut e, s) = started(TimeoutPolicy::AutoPass, 1);
+        let identified = |e: &RulesEngine, id| {
+            let view = e.get_player_view(s, Viewer::Player(P2)).unwrap();
+            Visible::new(&view, &e.session(s).unwrap().live).identifies(id)
+        };
+        // Returns the object the card became.
+        let go = |e: &mut RulesEngine, object, to, face_down| {
+            let w = &mut e.session_mut(s).unwrap().live;
+            let card = w.zones.object(object).unwrap().card;
+            let batch = EventBatch::from_events(vec![GameEvent::ZoneChange {
+                object,
+                request: MoveRequest {
+                    face_down,
+                    ..MoveRequest::new(to)
+                },
+                cause: ZoneChangeCause::Other,
+            }]);
+            w.emit(&mut ChoiceContext::interactive(), batch).unwrap();
+            w.zones.object_of_card(card).unwrap()
+        };
+        let zones = &e.session(s).unwrap().live.zones;
+        let hand = zones.contents(ZoneId::Hand(P1));
+        let sources = [
+            hand[0],
+            go(&mut e, hand[1], ZoneKind::Exile, false),
+            go(&mut e, hand[2], ZoneKind::Exile, true),
+        ];
+        assert_eq!(sources.map(|id| identified(&e, id)), [false, true, false]);
+        for id in sources {
+            assert_ne!(go(&mut e, id, ZoneKind::Library, false), id);
+        }
+        assert_eq!(sources.map(|id| identified(&e, id)), [false, true, false]);
+        assert!(!identified(&e, ObjectId::new(u64::MAX)));
     }
 
     /// REQ-API-002, REQ-CAST-001. CR 734.1, CR-035. The private

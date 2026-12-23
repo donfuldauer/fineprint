@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use fineprint_base::encode::{CanonicalEncode, put_variant};
 use fineprint_base::ids::{ObjectId, PlayerId};
 use fineprint_dsl::ability::{EventKind, FilterValue};
 use fineprint_dsl::expr::Zone;
@@ -27,6 +28,30 @@ pub enum EventField {
     Player(PlayerId),
     /// A plain value compared with a filter value of the same variant.
     Value(FilterValue),
+}
+
+impl CanonicalEncode for EventField {
+    /// `Object` 0, `Player` 1, `Value` 2 or `Objects` 3, then the value.
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        match self {
+            EventField::Object(id) => {
+                put_variant(out, 0);
+                id.encode_canonical(out);
+            }
+            EventField::Player(id) => {
+                put_variant(out, 1);
+                id.encode_canonical(out);
+            }
+            EventField::Value(value) => {
+                put_variant(out, 2);
+                crate::layers::put_typed(out, value);
+            }
+            EventField::Objects(ids) => {
+                put_variant(out, 3);
+                ids.encode_canonical(out);
+            }
+        }
+    }
 }
 
 /// One occurrence of an event, normalised for matching (REQ-EVENT-002). One executed event is
@@ -295,11 +320,12 @@ fn own_trigger_events(executed: &ExecutedEvent, lki: &LkiStore, out: &mut Vec<Tr
                     .with_field("recipient", recipient.clone()),
             );
             // CR 120.3a, CR 120.4b/c: damage dealt to a player is then processed into that
-            // much life loss, a second event. CR 120.8: 0 damage is no damage. Infect
-            // (CR 120.3b) is not modelled: the executed event carries no infect flag and the
-            // executor always applies life loss.
+            // much life loss, a second event. CR 120.8: 0 damage is no damage. CR 120.3b,
+            // CR 603.2g: the executor reports damage that caused no life loss.
             match target {
-                DamageTarget::Player(p) if *amount > 0 => {
+                DamageTarget::Player(p)
+                    if *amount > 0 && executed.outcome != Outcome::DamageWithoutLifeLoss =>
+                {
                     TriggerEvent::new(vec![EventKind::LifeLost])
                         .with_player(*p)
                         .with_int("amount", *amount)
@@ -392,7 +418,7 @@ pub fn events_from_batch(batch: &ExecutedBatch) -> Vec<TriggerEvent> {
 /// of their own (turn, phase and step beginnings, becoming a copy, turning face down, zero
 /// life change) and same-zone repositions that keep their id (CR 400.7) produce none; damage
 /// dealt to a player produces the damage occurrence followed by its life-loss occurrence
-/// (CR 120.3a).
+/// (CR 120.3a), unless the executor reports [`Outcome::DamageWithoutLifeLoss`] (CR 120.3b).
 ///
 /// After an event's own occurrences come its lost attachment links
 /// ([`ExecutedEvent::unattached`]): one `UNATTACHED` occurrence per record, in record order,
@@ -404,9 +430,6 @@ pub fn events_from_batch(batch: &ExecutedBatch) -> Vec<TriggerEvent> {
 /// itself and ignores its records, so no link is reported twice. `lki` is
 /// the store the batch captured into: a sacrifice's subject player is the sacrificed object's
 /// last known controller (CR 701.21a); without a record it is `None`.
-///
-/// **Limit.** Infect (CR 120.3b) is not modelled: an executed damage event carries no infect
-/// flag, so damage to a player always also yields `LIFE_LOST`.
 #[must_use]
 pub fn events_from_batch_with_lki(batch: &ExecutedBatch, lki: &LkiStore) -> Vec<TriggerEvent> {
     let mut out = Vec::new();

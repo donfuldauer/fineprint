@@ -27,7 +27,10 @@ use fineprint_dsl::card::CardDefinitionDSL;
 use fineprint_dsl::expr::ObjectSelectorAST;
 use fineprint_dsl::vocab::RulesVocabulary;
 
+mod ability_copies;
 mod action_native;
+mod activated_keywords;
+pub(crate) use activated_keywords::{names_activated_keyword, unsupported_keyword};
 mod carnival;
 mod casual;
 mod combat;
@@ -61,8 +64,10 @@ mod rules;
 mod rules_tests;
 mod sagas;
 mod sandbox;
+mod sba_facts;
 pub(crate) mod smoke;
 mod specials;
+mod spell_keywords;
 mod stack;
 mod state;
 mod symbols;
@@ -80,8 +85,8 @@ use crate::layers::{
     ObjectBase,
 };
 use crate::layouts::{LayoutQuery, LayoutStatus, base_characteristics};
-use crate::memory::{LkiStore, MemoryTable};
-use crate::permanent::{AttachTarget, Permanents};
+use crate::memory::{LkiRecord, LkiStore, MemoryTable};
+use crate::permanent::{AttachTarget, Permanent, Permanents};
 use crate::replacement::{BusInterrupt, ReplacementRegistry};
 use crate::sba::{LOST_THE_GAME, SbaEnvironment, SbaOutcome, SbaRegistry, StoredSbaEnvironment};
 use crate::state::{GameEnvironment, GameState, ObjectWorld};
@@ -160,6 +165,15 @@ pub(super) struct Board<'a> {
     defs: &'a BTreeMap<CardId, CardDefinitionDSL>,
     back_faces: &'a std::collections::BTreeSet<ObjectId>,
     vocab: Option<&'static RulesVocabulary>,
+    /// One object that left its zone, read as it last existed there (CR 608.2h).
+    departed: Option<Departed<'a>>,
+}
+
+/// The last known information of one object, with the permanent state to read it in.
+#[derive(Clone, Copy)]
+struct Departed<'a> {
+    record: &'a LkiRecord,
+    permanent: Option<&'a Permanent>,
 }
 
 impl<'a> Board<'a> {
@@ -174,6 +188,7 @@ impl<'a> Board<'a> {
             defs: &w.defs,
             back_faces: &w.play.back_faces,
             vocab: RulesVocabulary::bundled().ok(),
+            departed: None,
         }
     }
 }
@@ -214,9 +229,13 @@ impl ObjectWorld for Board<'_> {
     }
 
     fn base(&self, id: ObjectId) -> Option<ObjectBase> {
-        let record = self.zones.object(id)?;
-        let def = self.defs.get(&record.card)?;
-        let permanent = self.permanents.get(id);
+        let departed = self.departed.filter(|d| d.record.object() == id);
+        let (card, zone, permanent) = match (self.zones.object(id), departed) {
+            (Some(o), _) => (o.card, o.zone, self.permanents.get(id)),
+            (None, Some(d)) => (d.record.card(), d.record.zone(), d.permanent),
+            (None, None) => return None,
+        };
+        let def = self.defs.get(&card)?;
         let status = LayoutStatus {
             face_up: if permanent.is_some_and(|p| p.transformed) {
                 crate::layouts::FaceUp::Back
@@ -226,13 +245,13 @@ impl ObjectWorld for Board<'_> {
             flipped: permanent.is_some_and(|p| p.status().flipped),
             ..LayoutStatus::default()
         };
-        let kind = record.zone.kind();
+        let kind = zone.kind();
         let query = modal_query(
             def,
             LayoutQuery::new(kind).with_status(status),
             self.back_faces.contains(&id),
         );
-        let characteristics = if self.events.markers().is_prepare_spell(record.card) {
+        let characteristics = if self.events.markers().is_prepare_spell(card) {
             crate::layouts::prepare_spell_characteristics(def, self.vocab?).ok()?
         } else if def.layout == fineprint_dsl::card::LayoutBehavior::Venue {
             // CR 718.1. A single printed face, including the face-up junkyard.
@@ -243,7 +262,9 @@ impl ObjectWorld for Board<'_> {
             // CR 707.8a. Layer one must see the selected token face, even
             // while computing the other face of a transforming copy.
             crate::objects::Characteristics::from_face(def.faces.get(1)?, self.vocab?).ok()?
-        } else if def.layout == fineprint_dsl::card::LayoutBehavior::Room {
+        } else if def.layout == fineprint_dsl::card::LayoutBehavior::Room
+            && permanent.is_none_or(|p| p.components.is_empty())
+        {
             crate::api::room_base(
                 def,
                 kind,
@@ -276,8 +297,11 @@ impl ObjectWorld for Board<'_> {
                 .planar
                 .filter(|&(plane, _)| plane == id)
                 .map(|(_, p)| p)
-                .or(Some(record.owner)),
-            None => record.rules_controller(),
+                .or_else(|| self.zones.object(id).map(|o| o.owner)),
+            None => match self.zones.object(id) {
+                Some(o) => o.rules_controller(),
+                None => departed.and_then(|d| d.record.controller()),
+            },
         };
         Some(ObjectBase {
             characteristics,
@@ -292,6 +316,10 @@ impl ObjectWorld for Board<'_> {
 
     fn attached_here(&self, id: ObjectId) -> Vec<ObjectId> {
         self.permanents.attachments_of(AttachTarget::Permanent(id))
+    }
+
+    fn owner(&self, id: ObjectId) -> Option<PlayerId> {
+        self.zones.object(id).map(|o| o.owner)
     }
 
     fn matches(&self, selector: &ObjectSelectorAST, ctx: &MatchContext<'_>) -> bool {
@@ -352,6 +380,7 @@ impl World {
             }
             _ => None,
         };
+        let spell = matches!(top.kind, crate::resolve::EntryKind::Spell(_)).then_some(top.id);
         let entrant = match &top.kind {
             crate::resolve::EntryKind::Spell(facts)
                 if facts.permanent.is_some()
@@ -360,6 +389,10 @@ impl World {
                 self.zones.object(top.id).map(|r| (top.id, r.card))
             }
             _ => None,
+        };
+        let named = match spell {
+            Some(id) => self.begin_paradigm_name(id, controller),
+            None => vec![],
         };
         if let Some((id, _)) = entrant {
             self.play.entry = self.plan_entry(choices, id, controller)?;
@@ -372,7 +405,7 @@ impl World {
         }
         let outcome = if let Some((_, card)) = entrant {
             let before = self.clone();
-            self.assemble_entry(&before, |w| {
+            let outcome = self.assemble_entry(&before, |w| {
                 let outcome = crate::resolve::resolve_top(w, choices)?;
                 let plan = std::mem::take(&mut w.play.entry);
                 if let Some(id) = w.zones.object_of_card(card)
@@ -381,12 +414,15 @@ impl World {
                     w.complete_entry(choices, id, plan)?;
                 }
                 Ok(outcome)
-            })?
+            })?;
+            self.place_entry_lore(choices)?;
+            outcome
         } else {
             crate::resolve::resolve_top(self, choices)?
         };
         match outcome {
             crate::resolve::ResolveOutcome::Resolved { object, .. } => {
+                self.play.hooks.resolved_names.extend(named);
                 self.publish(Domain::StackResolved { controller, object })
             }
             crate::resolve::ResolveOutcome::DidNotResolve { reason, .. } => {
@@ -433,6 +469,8 @@ impl World {
         let env = GameEnvironment::new(&snap.game, &board);
         let life_rule = |p, delta| snap.life_prohibited(p, delta);
         let provider = LayeredProvider::new(snap.game.effects(), &env).with_life_rule(&life_rule);
+        // CR 120.4c. `apply_damage_results` puts these counters through the live replacements.
+        self.events.defer_damage_counters();
         let mut ctx = EventContext {
             game: &mut self.game,
             zones: &mut self.zones,
@@ -455,7 +493,10 @@ impl World {
         let batch = EventBatch::from_events(events);
         self.with_context(|ctx| ctx.execute_batch(&batch).map(|_| ()))
             .map_err(|e| failure(format!("event: {e}")))?;
-        self.observe_batches(&before)
+        self.observe_batches(&before)?;
+        // No choices can be asked here, so the entry lore of a Saga is put directly.
+        let lore = std::mem::take(&mut self.play.hooks.entry_lore);
+        self.execute(lore)
     }
 
     /// Executes one event.
@@ -468,7 +509,10 @@ impl World {
         let before = self.clone();
         self.with_context(|ctx| ctx.execute(EventInstance::new(event)).map(|_| ()))
             .map_err(|e| failure(format!("event: {e}")))?;
-        self.observe_batches(&before)
+        self.observe_batches(&before)?;
+        // No choices can be asked here, so the entry lore of a Saga is put directly.
+        let lore = std::mem::take(&mut self.play.hooks.entry_lore);
+        self.execute(lore)
     }
 
     /// Whether `player` has lost the game (the `LOST_THE_GAME` designation).
@@ -587,6 +631,19 @@ impl Transactional for World {
         self.permanents.encode_records(&mut out);
         self.events.encode_canonical(&mut out);
         self.play.encode(&self.permanents, &mut out);
+        // CR 615.7. A shield keeps its remaining amount only in the registry.
+        if !self.replacements.is_empty() {
+            out.extend_from_slice(b"replacements");
+            self.replacements.encode_canonical(&mut out);
+        }
+        // CR 310.9. The protector of a battle decides who can attack it.
+        if !self.sba_env.battle_protectors.is_empty() {
+            out.extend_from_slice(b"battle-protectors");
+            self.sba_env.battle_protectors.encode_canonical(&mut out);
+        }
+        if let Some(scheduler) = &self.scheduler {
+            scheduler.encode_pending(&mut out);
+        }
         sha256(&out)
     }
 
@@ -608,7 +665,11 @@ impl Transactional for World {
                 < *uses
                 && let Some(perm) = before.permanents.get(*id)
                 && restored
-                    .activate_mana_ability(perm.controller(), *id, name)
+                    .activate_mana_ability(
+                        perm.controller(),
+                        *id,
+                        &restored.ability_with_uses(*id, name).0,
+                    )
                     .is_err()
             {
                 restored.play.error = Some(failure(
@@ -875,10 +936,18 @@ impl HeartbeatHost for World {
                 self.play.involved.insert(player, step);
             }
         }
+        self.return_exiled(choices)?;
+        self.apply_daybound()?;
         let returned =
             self.carnival_sba(choices)? | self.variant_sba()? | self.command_returns(choices)?;
         self.refresh_dungeons();
         self.refresh_chapters();
+        self.refresh_attachments();
+        self.refresh_battles();
+        self.refresh_counts()?;
+        // CR 506.4. Before the checks and before anyone gets priority.
+        self.leave_combat_by_type()?;
+        self.refresh_worlds();
         let snap = self.clone();
         let board = Board::of(&snap);
         let env = GameEnvironment::new(&snap.game, &board);
@@ -937,11 +1006,26 @@ impl HeartbeatHost for World {
                 defs: &defs,
                 back_faces: &snap.play.back_faces,
                 vocab: RulesVocabulary::bundled().ok(),
+                departed: None,
             };
             let env = GameEnvironment::new(ctx.game, &after);
             view(ctx.game.effects(), &env, &view_env);
         };
         self.replacements.command_choices = self.command_choices();
+        // CR 704.5g, 704.5h. Only marked damage makes a state-based action destroy.
+        let destruction = if self
+            .permanents
+            .ids()
+            .into_iter()
+            .any(|id| self.events.markers().damage(id) > 0)
+        {
+            let mut registry = std::mem::take(&mut self.replacements);
+            let added = self.destruction_effects(&mut registry);
+            self.replacements = registry;
+            added?
+        } else {
+            vec![]
+        };
         let out = {
             let mut ctx = EventContext {
                 game: &mut self.game,
@@ -967,6 +1051,14 @@ impl HeartbeatHost for World {
             )
         };
         self.replacements.command_choices.clear();
+        // An applied effect used itself up; the others last for this pass only.
+        for (id, healed) in destruction {
+            if self.replacements.remove(id).is_none() && out.is_ok() {
+                for object in healed {
+                    self.events.markers_mut().heal(object);
+                }
+            }
+        }
         let mut out = out;
         if let Ok(result) = &mut out {
             result.performed |= returned;
@@ -1005,7 +1097,9 @@ impl HeartbeatHost for World {
         self.sba_env.illegal_aura_targets = old_aura;
         self.sba_env.illegal_equipment_targets = old_equip;
         if out.is_ok()
-            && let Err(e) = self.observe_batches(&snap)
+            && let Err(e) = self
+                .observe_batches(&snap)
+                .and_then(|()| self.place_entry_lore(choices))
         {
             self.play.error = Some(e);
         }
@@ -1032,6 +1126,9 @@ impl HeartbeatHost for World {
                 }
             }
             self.check_game_over();
+        }
+        if out.is_ok() && self.play.error.is_none() {
+            self.return_exiled(choices)?;
         }
         out
     }
@@ -1064,7 +1161,8 @@ impl HeartbeatHost for World {
         action: &ChoiceResponse,
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
-        self.perform(player, action, choices)
+        self.perform(player, action, choices)?;
+        self.return_exiled(choices)
     }
     fn try_take_action(
         &mut self,
@@ -1108,16 +1206,20 @@ impl TurnHost for World {
         self.play.discarded.clear();
         self.play.died.clear();
         self.play.used_turn.clear();
+        self.play.attacked.clear();
         self.play.loyalty.clear();
         // CR 302.6, 500.1. Advance the shared turn clock once before
         // recording each member's control cutoff and expiring effects.
         self.execute_one(GameEvent::TurnBegins { player: active })?;
-        for active in crate::format::paired::members(&self.game, active) {
-            self.play.control.begin_turn(active);
+        let team: Vec<_> = crate::format::paired::members(&self.game, active).collect();
+        // CR 805.8, 724.1. The members take one turn, so one effect controls them all.
+        self.play.control.begin_team_turn(&team);
+        for active in team {
             self.fire_hooks(crate::effects::TurnEvent::TurnBegins {
                 player: active,
                 turn: self.game.turn().turn_number(),
             })?;
+            self.return_exiled_unprompted()?;
             self.play
                 .turns
                 .insert(active, self.game.turn().turn_number());
@@ -1181,13 +1283,17 @@ impl TurnHost for World {
 
     fn check_day_night(&mut self, previous_active: Option<PlayerId>) -> Result<(), Interrupt> {
         if let Some(player) = previous_active {
-            let n = self
+            // CR 502.2a. One count per member of the previous active team, also of a member
+            // who has lost since. A player without an entry cast nothing.
+            let counts: Vec<_> = self
                 .play
                 .previous_casts
-                .get(&player)
-                .copied()
-                .unwrap_or_default();
-            crate::designations::apply_untap_day_night_check(self, &[n]);
+                .iter()
+                .filter(|&(&p, _)| crate::format::paired::allied(&self.game, player, p))
+                .map(|(_, &n)| n)
+                .collect();
+            crate::designations::apply_untap_day_night_check(self, &counts);
+            self.apply_daybound()?;
         }
         self.check_action()
     }
@@ -1220,37 +1326,34 @@ impl TurnHost for World {
         &mut self,
         active: PlayerId,
         permanents: &[ObjectId],
-        _choices: &mut ChoiceContext<'_>,
+        choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
-        let key = format!("exertedBy:{}", active.get());
-        for id in self.permanents.ids() {
-            if self
-                .permanents
-                .get(id)
-                .is_some_and(|p| p.designation(&key).is_some())
-            {
-                self.permanents
-                    .clear_designation(id, &key)
-                    .map_err(|e| failure(format!("{e:?}")))?;
-            }
-        }
+        self.return_exiled(choices)?;
+        self.clear_exertions(active)?;
         let events = permanents
             .iter()
             .map(|&object| GameEvent::Untap { object })
-            .collect();
-        self.execute(events)
+            .collect::<Vec<_>>();
+        if events.is_empty() {
+            return Ok(());
+        }
+        // CR 502.3, 122.1d. Replacements apply to this untapping as to any other.
+        crate::effects::EffectHost::emit(self, choices, EventBatch::from_events(events)).map(|_| ())
     }
 
     fn skip_draw_step(&self, active: PlayerId) -> Result<bool, Interrupt> {
-        Ok(self
-            .live_rules()?
-            .applying(fineprint_dsl::ability::RuleKind::Skip, active)
-            .any(|e| {
-                e.modification
-                    .params
-                    .get("step")
-                    .is_some_and(|v| v == "DRAW")
-            }))
+        let rules = self.live_rules()?;
+        // CR 805.8. The team skips the step if any member does.
+        Ok(crate::format::paired::members(&self.game, active).any(|p| {
+            rules
+                .applying(fineprint_dsl::ability::RuleKind::Skip, p)
+                .any(|e| {
+                    e.modification
+                        .params
+                        .get("step")
+                        .is_some_and(|v| v == "DRAW")
+                })
+        }))
     }
 
     fn first_turn_draw_rule(&self) -> FirstTurnDrawRule {
@@ -1296,8 +1399,11 @@ impl TurnHost for World {
         &mut self,
         _player: PlayerId,
         cards: &[ObjectId],
-        _choices: &mut ChoiceContext<'_>,
+        choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
+        if cards.is_empty() {
+            return Ok(());
+        }
         let events = cards
             .iter()
             .map(|&object| GameEvent::ZoneChange {
@@ -1306,7 +1412,8 @@ impl TurnHost for World {
                 cause: ZoneChangeCause::Discard,
             })
             .collect();
-        self.execute(events)
+        // CR 514.1, 614.6, 702.35a. Replacements apply to this discard as to any other.
+        crate::effects::EffectHost::emit(self, choices, EventBatch::from_events(events)).map(|_| ())
     }
 
     /// Clears damage and expires effects that end in cleanup.
@@ -1319,7 +1426,7 @@ impl TurnHost for World {
         }
         self.events.markers_mut().clear_all_damage();
         self.fire_hooks(crate::effects::TurnEvent::CleanupStep)?;
-        Ok(())
+        self.return_exiled_unprompted()
     }
 
     fn sagas_with_chapter_abilities(&self, player: PlayerId) -> Vec<ObjectId> {
@@ -1332,14 +1439,11 @@ impl TurnHost for World {
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
         use crate::effects::EffectHost;
-        let events = sagas
-            .iter()
-            .copied()
-            .filter_map(|id| self.entry_lore(id))
-            .collect::<Vec<_>>();
-        if events.len() != sagas.len() {
+        // CR 715.3c. Unlike the entry counter, this applies with read ahead too.
+        if !sagas.iter().all(|&id| self.is_saga(id)) {
             return Err(unsupported("lore counters on non-Saga"));
         }
+        let events: Vec<_> = sagas.iter().copied().map(sagas::lore).collect();
         if !events.is_empty() {
             self.emit(choices, EventBatch::from_events(events))?;
         }
@@ -1363,6 +1467,7 @@ impl TurnHost for World {
             .turn()
             .active_player()
             .ok_or_else(|| failure("missing active player".into()))?;
+        self.return_exiled(choices)?;
         self.combat_step(step, active, choices)
     }
 
@@ -1419,6 +1524,7 @@ pub(super) fn advance(w: &mut World, choices: &mut ChoiceContext<'_>) -> Result<
         w.scheduler = Some(TurnScheduler::new(report.starting_player));
         return Ok(());
     };
+    scheduler.set_teams(crate::format::paired::teams(&w.game));
     let registry = TurnBasedRegistry::standard();
     if let Some(choice) = w.play.suspended.take() {
         let mut turn_state = std::mem::take(&mut w.turn_state);
@@ -1457,6 +1563,7 @@ pub(super) fn advance(w: &mut World, choices: &mut ChoiceContext<'_>) -> Result<
             player,
             turn: w.game.turn().turn_number().saturating_add(1),
         })?;
+        w.return_exiled(choices)?;
     }
     let Some(planned) = planned else {
         w.scheduler = Some(scheduler);
@@ -1490,6 +1597,11 @@ pub(super) fn read_tap(tap: &Tap) -> Option<World> {
     tap.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
+/// Empties the tap.
+pub(super) fn take_tap(tap: &Tap) -> Option<World> {
+    tap.lock().unwrap_or_else(PoisonError::into_inner).take()
+}
+
 /// Writes the tap.
 pub(super) fn write_tap(tap: &Tap, world: Option<World>) {
     *tap.lock().unwrap_or_else(PoisonError::into_inner) = world;
@@ -1517,6 +1629,7 @@ pub(super) fn procedure(tap: Tap) -> Procedure {
         // with a replay, a rejected submission or a fork of the session.
         w.play.child_checkpoint =
             crate::format::subgames::enabled(&w.format).then(|| Arc::new(Mutex::new(None)));
+        w.play.unfinished = Some(Default::default());
         let result = advance(w, choices);
         let checkpoint = w.play.child_checkpoint.take();
         w.apply_nested_losses(choices.next_request_id().get())?;

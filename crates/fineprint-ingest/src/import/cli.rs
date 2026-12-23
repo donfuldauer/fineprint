@@ -339,7 +339,7 @@ fn resolve_dest(dest: &Path) -> PathBuf {
 /// comparison cannot tell apart. A missing file, or an unreadable one, is not the same file.
 /// A symbolic link as the report is never checked: the atomic rename replaces the link itself
 /// and cannot reach the records file (REQ-ING-001, REQ-NFR-004).
-fn report_aliases_records(records: &Path, report: &Path) -> bool {
+pub(crate) fn report_aliases_records(records: &Path, report: &Path) -> bool {
     if std::fs::symlink_metadata(report).is_ok_and(|m| m.file_type().is_symlink()) {
         return false;
     }

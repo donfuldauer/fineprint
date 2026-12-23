@@ -579,6 +579,26 @@ fn set_controller_removes_from_combat() {
     assert_eq!(c, expected);
 }
 
+#[test]
+fn control_change_keeps_the_entry_turn() {
+    // REQ-ZONE-001 item 3, REQ-CORE-006; CR 400.7, CR 302.6
+    let mut c = Permanents::new();
+    c.enter(o(1), p(1), 1).unwrap();
+    let mut same = c.clone();
+    same.set_controller(o(1), p(2), 1).unwrap();
+    let same_len = bytes(&same).len();
+    assert_eq!(same_len, bytes(&c).len());
+    c.set_controller(o(1), p(2), 4).unwrap();
+    assert_eq!(perm(&c, 1).entered_turn(), 1);
+    assert_eq!(perm(&c, 1).controlled_since_turn(), 4);
+    // The entry turn is encoded only when it differs: two such states never collide.
+    assert_eq!(bytes(&c).len(), same_len + 9);
+    let mut later = Permanents::new();
+    later.enter(o(1), p(1), 2).unwrap();
+    later.set_controller(o(1), p(2), 4).unwrap();
+    assert_ne!(bytes(&c), bytes(&later));
+}
+
 // ---- attachments ----
 
 #[test]

@@ -256,6 +256,33 @@ impl<'a> Binder<'a> {
         found
     }
 
+    // The keyword that a source list entry such as "Swampwalk", "Basic landcycling" or
+    // "Goblin offering" is a variant of (CR 702.14a, 702.29e, 702.48a). Every word of the
+    // quality must be in the vocabulary, so that unknown names stay unknown.
+    fn variant(&self, lower: &str) -> Option<&'static str> {
+        let known = |word: &str| {
+            let word = word.strip_prefix("non").unwrap_or(word);
+            self.vocab
+                .card_types
+                .iter()
+                .chain(&self.vocab.supertypes)
+                .chain(self.vocab.subtype_groups.iter().flat_map(|g| &g.subtypes))
+                .any(|v| v.eq_ignore_ascii_case(word))
+        };
+        [
+            ("walk", "LANDWALK"),
+            ("cycling", "CYCLING"),
+            (" offering", "OFFERING"),
+        ]
+        .into_iter()
+        .find_map(|(suffix, id)| {
+            let quality = lower.strip_suffix(suffix)?;
+            let named = id == "CYCLING" && quality == "type"
+                || !quality.is_empty() && quality.split(' ').all(known);
+            (named && self.kinds.contains_key(id)).then_some(id)
+        })
+    }
+
     /// Bind one normalized fragment. The caller supplies a definition-unique ability id.
     #[must_use]
     pub fn bind(&self, text: &str, ability_id: &str) -> Binding {
@@ -328,7 +355,12 @@ impl<'a> Binder<'a> {
         let mut source = BTreeSet::new();
         for name in keywords {
             let key = name.trim().to_ascii_lowercase();
-            let id = self.names.get(&key).copied().unwrap_or(name);
+            let id = self
+                .names
+                .get(&key)
+                .copied()
+                .or_else(|| self.variant(&key))
+                .unwrap_or(name);
             if matches!(self.kinds.get(id), None | Some(Kind::Missing)) {
                 report.unsupported.insert(id.to_owned());
             }

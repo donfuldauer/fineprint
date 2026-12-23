@@ -1,0 +1,404 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Keywords that stand for activated abilities: which ones the host offers, and the rules of
+//! those abilities that their DSL expansion does not state (REQ-DSL-014, REQ-ACT-001).
+use super::environment::context;
+use super::instructions::moved_key;
+use super::*;
+use crate::choice::{ChoiceContext, Interrupt};
+use crate::events::Step;
+use crate::interp::{EvalContext, InterpEnv, Referent};
+use crate::memory::ChoiceValue;
+use crate::resolve::{EntryKind, StackEntry};
+use fineprint_dsl::ability::{
+    AbilityAST, ActivatedAbilityAST, EventSubject, KeywordInstanceAST, RuleKind, RuleModification,
+    StaticEffect, Trigger,
+};
+use fineprint_dsl::card::LayoutBehavior;
+use fineprint_dsl::effect::{DurationAST, Instruction};
+use fineprint_dsl::expr::{ObjectSelectorAST, ReferenceAST, Zone};
+use std::sync::LazyLock;
+
+/// The designation of a creature that was declared as an attacker this turn (CR 702.142a).
+pub(super) const ATTACKED_THIS_TURN: &str = "attackedThisTurn";
+
+/// Entry memory: the source of the ability that its own cost or effect moved (CR 400.7j).
+const MOVED_SOURCE: &str = "source.moved";
+
+/// The binding under which the source of a leaves-the-battlefield trigger is followed.
+pub(super) const SELF_VAR: &str = "SELF";
+
+/// The keywords whose expansion has activated abilities, ascending. SOLVED has one only when
+/// the ability it wraps is activated (CR 702.169a).
+const ACTIVATED: [&str; 25] = [
+    "AURA_SWAP",
+    "BOAST",
+    "CRAFT",
+    "CREW",
+    "CYCLING",
+    "EMBALM",
+    "ENCORE",
+    "EQUIP",
+    "ETERNALIZE",
+    "EXHAUST",
+    "FORECAST",
+    "FORTIFY",
+    "LEVEL_UP",
+    "NINJUTSU",
+    "OUTLAST",
+    "POWER_UP",
+    "RECONFIGURE",
+    "REINFORCE",
+    "SADDLE",
+    "SCAVENGE",
+    "SOLVED",
+    "STATION",
+    "TRANSFIGURE",
+    "TRANSMUTE",
+    "UNEARTH",
+];
+
+/// Whether the keyword `id` can stand for an activated ability.
+pub(crate) fn names_activated_keyword(id: &str) -> bool {
+    ACTIVATED.iter().any(|k| k.eq_ignore_ascii_case(id))
+}
+
+/// The activated abilities `printed` states, itself or through a keyword.
+pub(super) fn activations(printed: &[AbilityAST]) -> Vec<ActivatedAbilityAST> {
+    let mut abilities = Vec::new();
+    for ability in printed {
+        match ability {
+            AbilityAST::Activated(a) => abilities.push(a.clone()),
+            AbilityAST::Keyword(k) => abilities.extend(of_keyword(k)),
+            _ => {}
+        }
+    }
+    abilities
+}
+
+fn of_keyword(k: &KeywordInstanceAST) -> Vec<ActivatedAbilityAST> {
+    if !ACTIVATED.contains(&k.keyword.as_str()) {
+        return vec![];
+    }
+    super::combat::ALL_KEYWORDS
+        .expand(k)
+        // CR 702.169a. The ability that SOLVED wraps can be a keyword itself. The expansion
+        // depth is bounded by the parameters, which nest strictly.
+        .map(|e| activations(&e.abilities))
+        .unwrap_or_default()
+}
+
+/// Why the host cannot play a card with `keyword`, itself or inside another keyword. Such a card
+/// is reported as unsupported instead of being offered without the ability.
+pub(crate) fn unsupported_keyword(keyword: &KeywordInstanceAST) -> Option<String> {
+    let why = match keyword.keyword.as_str() {
+        // CR 701.12a, 702.65a. The two Auras change places at once or not at all.
+        "AURA_SWAP" => "an exchange of an attached Aura with a card in hand",
+        // The macro cannot carry the effect of the ability.
+        "POWER_UP" => "the effect of a power-up ability",
+        _ => {
+            return super::combat::ALL_KEYWORDS
+                .expand(keyword)
+                .ok()?
+                .abilities
+                .iter()
+                .find_map(|a| match a {
+                    AbilityAST::Keyword(k) => unsupported_keyword(k),
+                    _ => None,
+                });
+        }
+    };
+    Some(format!("{} is unsupported: {why}", keyword.keyword))
+}
+
+/// Whether `i` moves the source of its ability.
+fn moves_source(i: &Instruction) -> bool {
+    matches!(
+        i,
+        Instruction::Move {
+            objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
+            ..
+        }
+    )
+}
+
+/// CR 702.84a. The replacement of an unearthed permanent. It belongs to the resolved ability, so
+/// it applies whatever abilities the permanent has.
+static UNEARTHED: LazyLock<Vec<AbilityAST>> = LazyLock::new(|| {
+    serde_json::from_value(serde_json::json!({
+        "kind": "KEYWORD", "abilityId": "unearthed", "keyword": "UNEARTH",
+        "params": {"cost": {"cost": "PAY_MANA", "mana": "{0}"}}
+    }))
+    .ok()
+    .and_then(|k| super::combat::ALL_KEYWORDS.expand(&k).ok())
+    .map(|e| {
+        e.abilities
+            .into_iter()
+            .filter(|a| matches!(a, AbilityAST::Replacement(_)))
+            .collect()
+    })
+    .unwrap_or_default()
+});
+
+impl World {
+    /// CR 702.57b. A forecast ability can be activated only during an upkeep step; its timing
+    /// already limits it to the turn of the card's owner. `true` for every other ability.
+    pub(super) fn keyword_step_allows(&self, id: ObjectId, ability_id: &str) -> bool {
+        let forecast = |abilities: &[AbilityAST]| {
+            abilities.iter().any(|a| {
+                matches!(a, AbilityAST::Keyword(k) if k.keyword == "FORECAST"
+                    && ability_id.strip_suffix(".k0") == Some(k.base.ability_id.as_str()))
+            })
+        };
+        self.events.step() == Some(Step::Upkeep)
+            || !match self.modified_abilities(id, None) {
+                Some(abilities) => forecast(&abilities),
+                None => self.face(id).is_some_and(|f| forecast(&f.abilities)),
+            }
+    }
+
+    /// CR 702.142a. Remembers the creatures declared as attackers, when a card in the match
+    /// asks for them.
+    pub(super) fn record_attacked(&mut self, declaration: &crate::combat::Declaration) {
+        let asks = |a: &AbilityAST| match a {
+            AbilityAST::Keyword(k) if k.keyword == "BOAST" => true,
+            // Another ability can grant or state the condition.
+            a => serde_json::to_string(a)
+                .is_ok_and(|s| s.contains(ATTACKED_THIS_TURN) || s.contains("\"BOAST\"")),
+        };
+        if !declaration.is_empty()
+            && self
+                .defs
+                .values()
+                .any(|d| d.faces.iter().any(|f| f.abilities.iter().any(asks)))
+        {
+            self.play.attacked.extend(declaration.keys().copied());
+        }
+    }
+
+    /// CR 508.1d, 702.141a. Each token attacks the named player this turn if able.
+    pub(super) fn attack_requirement(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        tokens: &[ObjectId],
+        player: &serde_json::Value,
+    ) -> Result<(), Interrupt> {
+        let var = "$mustAttack";
+        let mut rule = RuleModification::new(RuleKind::AttackRequirement);
+        rule.params.insert(
+            "attackers".into(),
+            serde_json::json!({"ref": "BOUND", "var": var}),
+        );
+        rule.params.insert("attackTarget".into(), player.clone());
+        let step = Instruction::CreateContinuousEffect {
+            effects: vec![StaticEffect::Rule(rule)],
+            duration: DurationAST::UntilEndOfTurn,
+            lock_affected_set: None,
+        };
+        // One requirement for each creature.
+        for &token in tokens {
+            let mut local = ctx.clone();
+            local
+                .bindings
+                .insert(var.into(), vec![Referent::Object(token)]);
+            self.instruction(choices, &local, &step)?;
+        }
+        Ok(())
+    }
+
+    /// CR 702.84a. The "exile it instead" replacement of `source`, if it was unearthed.
+    pub(super) fn unearthed_replacement(&self, source: ObjectId) -> Vec<AbilityAST> {
+        let Some(permanent) = self.permanents.get(source) else {
+            return vec![];
+        };
+        if self.memories.get(source).is_none() {
+            return vec![];
+        }
+        let Some(view) = InterpEnv::object(self, source) else {
+            return vec![];
+        };
+        let ctx = context(permanent.controller(), source);
+        UNEARTHED
+            .iter()
+            .filter(|a| {
+                a.base().condition.as_ref().is_some_and(|c| {
+                    crate::interp::eval_predicate_object(self, &ctx, c, &view) == Ok(true)
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// CR 400.7j. Notes that paying the cost of the ability `entry` moved its source.
+    pub(super) fn note_moved_source(&mut self, entry: ObjectId, source: ObjectId) {
+        let returns = self
+            .play
+            .stack
+            .iter()
+            .any(|e| e.id == entry && e.instructions.iter().any(moves_source));
+        if returns && self.zones.object(source).is_none() {
+            self.memories
+                .get_mut_or_default(entry)
+                .set_choice(MOVED_SOURCE, ChoiceValue::Number(1));
+        }
+    }
+
+    /// CR 400.7e, 400.7j. Before instruction `index` of `e`, finds the object that the source
+    /// became: for an activated ability, when its own cost or effect moved it; for a
+    /// leaves-the-battlefield trigger, only for an instruction that moves the source, since the
+    /// others refer to it as it last existed.
+    pub(super) fn follow_source(&mut self, ctx: &mut EvalContext, e: &StackEntry, index: usize) {
+        use crate::triggers::{LookBackKind, look_back_kind};
+        let Some(source) = e.source else {
+            return;
+        };
+        let present = self.zones.object(source).is_some();
+        match &e.kind {
+            EntryKind::Activated if present => {
+                if moves_source(&e.instructions[index]) && index + 1 < e.instructions.len() {
+                    self.memories
+                        .get_mut_or_default(e.id)
+                        .set_choice(MOVED_SOURCE, ChoiceValue::Number(1));
+                }
+            }
+            EntryKind::Activated => {
+                let ours = self
+                    .memories
+                    .get(e.id)
+                    .is_some_and(|m| m.choice(MOVED_SOURCE).is_some());
+                if let Some(new) = self.public_successor(source).filter(|_| ours) {
+                    ctx.source = Some(new);
+                }
+            }
+            EntryKind::Triggered(t) if !present => {
+                let left = matches!(
+                    t.snapshot.as_ref().map(|a| &a.trigger),
+                    Some(Trigger::Event(m))
+                        if matches!(
+                            m.subject,
+                            Some(EventSubject::Object(ObjectSelectorAST::Ref(ReferenceAST::SelfRef)))
+                        ) && matches!(
+                            look_back_kind(m),
+                            Some(LookBackKind::LeavesBattlefield | LookBackKind::Sacrificed)
+                        )
+                );
+                if let Some(new) = self.public_successor(source).filter(|_| left) {
+                    ctx.bindings
+                        .insert(moved_key(SELF_VAR), vec![Referent::Object(new)]);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// CR 712.11a. Puts double-faced cards onto the battlefield with the back face up; any other
+    /// card stays where it is.
+    pub(super) fn enter_transformed(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        i: &Instruction,
+    ) -> Result<(), Interrupt> {
+        let Instruction::Move {
+            objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
+            to_zone: Zone::Battlefield,
+            ..
+        } = i
+        else {
+            return Err(unsupported("MOVE transformed"));
+        };
+        let Some(card) = ctx
+            .source
+            .and_then(|id| self.zones.object(id))
+            .map(|o| o.card)
+        else {
+            return Ok(());
+        };
+        let Some(old) = self.zones.object_of_card(card) else {
+            return Ok(());
+        };
+        let turns = self.defs.get(&card).is_some_and(|d| {
+            d.layout == LayoutBehavior::DfcNonmodal
+                && d.faces.get(1).is_some_and(|f| {
+                    !super::play::has_type(f, "Instant") && !super::play::has_type(f, "Sorcery")
+                })
+        });
+        if !turns {
+            return Ok(());
+        }
+        let mut step = i.clone();
+        if let Instruction::Move { transformed, .. } = &mut step {
+            *transformed = None;
+        }
+        let before = self.clone();
+        // CR 614.12. The entry reads the face that will be up.
+        self.play.back_faces.insert(old);
+        let entered = self.assemble_entry(&before, |w| {
+            let moved = w.move_action(choices, ctx, &step);
+            w.play.back_faces.remove(&old);
+            moved?;
+            if let Some(new) = w.zones.object_of_card(card) {
+                w.play.back_faces.remove(&new);
+                if w.permanents.get(new).is_some() {
+                    w.show_back(new)?;
+                }
+            }
+            Ok(())
+        });
+        self.play.back_faces.remove(&old);
+        entered?;
+        self.place_entry_lore(choices)
+    }
+
+    /// Turns the back face of a nonmodal double-faced permanent up without an event.
+    pub(super) fn show_back(&mut self, id: ObjectId) -> Result<(), Interrupt> {
+        let nonmodal = self
+            .zones
+            .object(id)
+            .and_then(|o| self.defs.get(&o.card))
+            .is_some_and(|d| d.layout == LayoutBehavior::DfcNonmodal);
+        if nonmodal {
+            self.permanents
+                .get_mut(id)
+                .map_err(|e| failure(format!("{e:?}")))?
+                .transformed = true;
+        }
+        Ok(())
+    }
+
+    /// CR 702.151b. An Equipment with reconfigure is not a creature while it is attached to one.
+    pub(super) fn sync_reconfigured(&mut self) -> Result<(), Interrupt> {
+        let attached: Vec<_> = self
+            .permanents
+            .ids()
+            .into_iter()
+            .filter(|&id| {
+                !self.play.cost_layers.contains_key(&id)
+                    && matches!(
+                        self.permanents.attached_to(id),
+                        Some(AttachTarget::Permanent(_))
+                    )
+                    && self.can_reconfigure(id)
+            })
+            .collect();
+        for id in attached {
+            let controller = self
+                .live_controller(id)
+                .ok_or_else(|| failure("missing controller".into()))?;
+            self.cost_layer(id, controller, "RECONFIGURE")?;
+        }
+        Ok(())
+    }
+
+    /// CR 301.5c. Only an Equipment with reconfigure can equip a creature while it is one.
+    pub(super) fn can_reconfigure(&self, id: ObjectId) -> bool {
+        InterpEnv::object(self, id).is_some_and(|o| {
+            o.keywords
+                .iter()
+                .any(|k| k.eq_ignore_ascii_case("RECONFIGURE"))
+        })
+    }
+}

@@ -193,7 +193,15 @@ impl World {
                 }
             }
         }
-        pay_cost_node(self, req.caster, req.object, item).is_ok()
+        // CR 602.2b. Preview the payment as real payment does, with the ability being activated.
+        let activating = match &req.kind {
+            CastKind::Ability { ability_id } => self.activation_with_key(req.object, ability_id),
+            CastKind::Spell { .. } => None,
+        };
+        let outer = std::mem::replace(&mut self.play.activating, activating);
+        let paid = pay_cost_node(self, req.caster, req.object, item).is_ok();
+        self.play.activating = outer;
+        paid
     }
 
     pub(super) fn paid_power(&self, id: ObjectId) -> Option<(&'static str, i64)> {
@@ -414,15 +422,14 @@ impl World {
                 .iter()
                 .copied()
                 .filter(|&id| {
-                    crate::actions::cast_prohibition(&rules, p, Zone::Library, id).is_none()
-                        && self.object(id).is_some_and(|o| {
-                            o.zone == Zone::Library && !o.characteristics.names.is_disjoint(&names)
-                        })
-                        && (0..=1).any(|i| {
-                            self.face_at(id, i).is_some_and(|f| {
+                    self.object(id).is_some_and(|o| {
+                        o.zone == Zone::Library && !o.characteristics.names.is_disjoint(&names)
+                    }) && (0..=1).any(|i| {
+                        self.may_cast_face(&rules, p, Zone::Library, id, i)
+                            && self.face_at(id, i).is_some_and(|f| {
                                 !super::play::has_type(f, "Land") && self.spell_supported(p, id, f)
                             })
-                        })
+                    })
                 })
                 .collect();
             let pick = effects::choose_objects(

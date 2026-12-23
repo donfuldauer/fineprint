@@ -310,9 +310,22 @@ pub struct EventState {
     phase: Option<Phase>,
     step: Option<Step>,
     empty_library_draws: Arc<BTreeSet<PlayerId>>,
+    /// The caller puts the counters that result from damage itself (CR 120.4c). Set before
+    /// every live execution, so it is not game state and is never encoded.
+    damage_counters_deferred: bool,
 }
 
 impl EventState {
+    /// Leaves the counters of CR 120.3b, 120.3d and 120.3g to the caller, which proposes them
+    /// to the replacement effects that modify the results of damage (CR 120.4c).
+    pub(crate) fn defer_damage_counters(&mut self) {
+        self.damage_counters_deferred = true;
+    }
+
+    pub(crate) fn damage_counters_deferred(&self) -> bool {
+        self.damage_counters_deferred
+    }
+
     /// An empty event state: no markers, no log, no history, no phase or step.
     #[must_use]
     pub fn new() -> EventState {

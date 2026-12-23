@@ -193,12 +193,21 @@ impl World {
         object: ObjectId,
         to: ZoneKind,
     ) -> Result<ObjectId, Interrupt> {
+        self.digital_request(out, c, object, MoveRequest::new(to))
+    }
+    fn digital_request(
+        &mut self,
+        out: &mut NativeOutput,
+        c: &mut ChoiceContext<'_>,
+        object: ObjectId,
+        request: MoveRequest,
+    ) -> Result<ObjectId, Interrupt> {
         let card = self.zones.object(object).ok_or_else(invalid)?.card;
         out.bus.push(self.emit(
             c,
             EventBatch::from_events(vec![GameEvent::ZoneChange {
                 object,
-                request: MoveRequest::new(to),
+                request,
                 cause: ZoneChangeCause::Other,
             }]),
         )?);
@@ -435,12 +444,25 @@ impl World {
                         })
                         .collect::<Result<_, Interrupt>>()?;
                     let i = pick(c, ctx, "Heist", labels)?;
-                    let object = self.digital_move(out, c, cards[i], ZoneKind::Exile)?;
-                    if self
+                    // The choice is private, so the card stays face down. CR 406.3: its
+                    // chooser may keep looking at it.
+                    let request = MoveRequest {
+                        face_down: true,
+                        ..MoveRequest::new(ZoneKind::Exile)
+                    };
+                    let object = self.digital_request(out, c, cards[i], request)?;
+                    if let Some(exiled) = self
                         .zones
                         .object(object)
-                        .is_some_and(|o| o.zone == ZoneId::Exile)
+                        .copied()
+                        .filter(|o| o.zone == ZoneId::Exile)
                     {
+                        if exiled.face_down {
+                            self.play
+                                .knowledge
+                                .grant_look(&self.zones, object, p)
+                                .map_err(|_| invalid())?;
+                        }
                         self.grant_play_permission(
                             PlayPermission {
                                 object,

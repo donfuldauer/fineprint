@@ -8,8 +8,9 @@ use crate::{
     tokenize::AbilityKind,
 };
 use fineprint_dsl::card::{
-    CardFaceDSL, DSL_VERSION, Legality, TextTokenStream, ValueExpressionAST,
+    CardFaceDSL, DSL_VERSION, LayoutBehavior, Legality, TextTokenStream, ValueExpressionAST,
 };
+use std::collections::BTreeSet;
 
 pub(super) struct Parsed {
     pub definition: CardDefinitionDSL,
@@ -17,8 +18,51 @@ pub(super) struct Parsed {
     pub unknown_keyword: bool,
 }
 
+/// Card definition ids of the batch's meld records by name, for `meldPartner` (SRS §4.2).
+pub(super) type MeldIds<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;
+
+pub(super) fn meld_ids(records: &[NormalizedCardRecord]) -> MeldIds<'_> {
+    let mut ids = MeldIds::new();
+    for r in records.iter().filter(|r| r.layout == "meld") {
+        ids.entry(&r.name).or_default().insert(&r.card_def_id);
+    }
+    ids
+}
+
+/// The `card_def_id` of the other card of the meld pair (CR 701.42b, 713.1). The melded result
+/// is no half of a pair, so its own record has no partner.
+fn meld_partner(
+    record: &NormalizedCardRecord,
+    ids: &MeldIds<'_>,
+) -> Result<Option<String>, String> {
+    let named = |component: &str| {
+        record
+            .all_parts
+            .iter()
+            .filter(|p| p.component.as_deref() == Some(component))
+            .filter_map(|p| p.name.as_deref())
+            .collect::<BTreeSet<_>>()
+    };
+    if record.layout != "meld" || named("meld_result").contains(record.name.as_str()) {
+        return Ok(None);
+    }
+    let mut parts = named("meld_part");
+    parts.remove(record.name.as_str());
+    let mut parts = parts.into_iter();
+    let (Some(name), None) = (parts.next(), parts.next()) else {
+        return Err("meld partner: expected one other meld part".into());
+    };
+    let mut found = ids.get(name).into_iter().flatten();
+    match (found.next(), found.next()) {
+        (Some(id), None) => Ok(Some((*id).to_owned())),
+        (None, _) => Err(format!("meld partner not in the import: {name}")),
+        _ => Err(format!("ambiguous meld partner: {name}")),
+    }
+}
+
 pub(super) fn candidate(
     record: &NormalizedCardRecord,
+    meld_ids: &MeldIds<'_>,
     grammar: &Grammar<'_>,
 ) -> Result<Parsed, String> {
     let mapping = match map_layout(record) {
@@ -69,6 +113,17 @@ pub(super) fn candidate(
             }
             abilities.extend_from_slice(&output.ast);
         }
+        // CR 313.6, 313.7: every persona has both modifiers, so a missing one is lost data.
+        if mapping.behavior == LayoutBehavior::Persona {
+            for (field, label) in [
+                (&face.hand_modifier, "hand modifier"),
+                (&face.life_modifier, "life modifier"),
+            ] {
+                if field.is_none() {
+                    gaps.push(format!("face {i}: missing {label}"));
+                }
+            }
+        }
         let mut number = |field: &Option<String>, label: &str| {
             field.as_ref().and_then(|v| {
                 v.parse::<i64>()
@@ -88,12 +143,16 @@ pub(super) fn candidate(
             toughness: number(&face.toughness, "toughness").map(ValueExpressionAST::Literal),
             loyalty: number(&face.loyalty, "loyalty"),
             defense: number(&face.defense, "defense"),
-            hand_modifier: None,
-            life_modifier: None,
+            hand_modifier: number(&face.hand_modifier, "hand modifier"),
+            life_modifier: number(&face.life_modifier, "life modifier"),
             text: TextTokenStream::new(tokens).map_err(|e| e.to_string())?,
             abilities,
         });
     }
+    let meld_partner = meld_partner(record, meld_ids).unwrap_or_else(|gap| {
+        gaps.push(gap);
+        None
+    });
     if !parsed.fully_parsed() && gaps.is_empty() {
         gaps.push("incomplete parse".into());
     }
@@ -114,7 +173,7 @@ pub(super) fn candidate(
         known_gaps: (!gaps.is_empty()).then_some(gaps),
         layout: mapping.behavior,
         faces,
-        meld_partner: mapping.meld_partners.into_iter().next(),
+        meld_partner,
         color_identity: record.color_identity,
         leader_eligibility: None,
         legalities: record

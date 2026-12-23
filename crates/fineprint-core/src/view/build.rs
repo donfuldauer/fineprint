@@ -89,7 +89,9 @@ impl ObjectWorld for Board<'_> {
             .is_some_and(|e| e.markers().is_prepare_spell(record.card))
         {
             crate::layouts::prepare_spell_characteristics(def, self.vocab?).ok()?
-        } else if def.layout == fineprint_dsl::card::LayoutBehavior::Room {
+        } else if def.layout == fineprint_dsl::card::LayoutBehavior::Room
+            && permanent.is_none_or(|p| p.components.is_empty())
+        {
             crate::api::room_base(
                 def,
                 kind,
@@ -132,6 +134,10 @@ impl ObjectWorld for Board<'_> {
         self.src
             .permanents
             .attachments_of(AttachTarget::Permanent(id))
+    }
+
+    fn owner(&self, id: ObjectId) -> Option<PlayerId> {
+        self.src.zones.object(id).map(|o| o.owner)
     }
 
     fn matches(&self, selector: &ObjectSelectorAST, ctx: &MatchContext<'_>) -> bool {
@@ -499,8 +505,26 @@ impl<'a> Builder<'a> {
         creature && !haste && !continuous
     }
 
-    /// The entry of object `id`; identity facts only when `identified`.
-    fn entry(&self, id: ObjectId, identified: bool, audience: Audience) -> Option<ObjectEntryView> {
+    /// The card that identifies `id`. CR 731.2a, 731.2e: that is the topmost component of a
+    /// merged permanent. A face-down component below it stays hidden (CR 708.5).
+    fn shown_card(&self, id: ObjectId) -> Option<CardId> {
+        let record = self.src.zones.object(id)?;
+        let top = self
+            .src
+            .permanents
+            .get(id)
+            .filter(|_| record.zone == ZoneId::Battlefield)
+            .and_then(|p| p.components.first());
+        Some(top.copied().unwrap_or(record.card))
+    }
+
+    /// The entry of object `id`; identity facts, which are those of `card`, only when known.
+    fn entry(
+        &self,
+        id: ObjectId,
+        card: Option<CardId>,
+        audience: Audience,
+    ) -> Option<ObjectEntryView> {
         let src = self.src;
         let record = *src.zones.object(id)?;
         let permanent = src.permanents.get(id);
@@ -574,15 +598,15 @@ impl<'a> Builder<'a> {
             attached_to: permanent.and_then(|p| p.attached_to()).map(attach_wire),
             attachments,
         };
-        if identified {
+        if let Some(card) = card {
             // R11: the support status is the loaded definition's, never set or upgraded here.
-            let def = self.def_of(record.card);
+            let def = self.def_of(card);
             let activatable = match audience {
                 Audience::Omniscient => Some(controller),
                 Audience::Player(p) if p == controller => Some(controller),
                 Audience::Player(_) | Audience::Spectator => None,
             };
-            entry.card_id = Some(card_wire(record.card));
+            entry.card_id = Some(card_wire(card));
             entry.card_def_id = def.map(|d| d.card_def_id.clone());
             entry.definition_hash = def.map(|d| format!("sha256:{}", d.definition_hash));
             entry.support_status = def.map(|d| d.support_status.as_str().to_owned());
@@ -597,7 +621,7 @@ impl<'a> Builder<'a> {
     fn entries(&self, objects: &[ObjectView], audience: Audience) -> Vec<ObjectEntryView> {
         objects
             .iter()
-            .filter_map(|o| self.entry(o.id, o.card.is_some(), audience))
+            .filter_map(|o| self.entry(o.id, o.card, audience))
             .collect()
     }
 
@@ -607,7 +631,7 @@ impl<'a> Builder<'a> {
             .zones
             .contents(zone)
             .into_iter()
-            .filter_map(|id| self.entry(id, true, Audience::Omniscient))
+            .filter_map(|id| self.entry(id, self.shown_card(id), Audience::Omniscient))
             .collect()
     }
 

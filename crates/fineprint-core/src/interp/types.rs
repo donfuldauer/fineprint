@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use fineprint_base::encode::{CanonicalEncode, put_variant};
 use fineprint_base::ids::{ObjectId, PlayerId, Timestamp};
 use fineprint_dsl::expr::{ReferenceAST, Zone};
 
@@ -23,6 +24,22 @@ pub enum Referent {
     Player(PlayerId),
 }
 
+impl CanonicalEncode for Referent {
+    /// `Object` 0 or `Player` 1, then the id.
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        match self {
+            Referent::Object(id) => {
+                put_variant(out, 0);
+                id.encode_canonical(out);
+            }
+            Referent::Player(id) => {
+                put_variant(out, 1);
+                id.encode_canonical(out);
+            }
+        }
+    }
+}
+
 /// A value chosen earlier and read back by `CHOSEN(key)` (REQ-DSL-003).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChosenValue {
@@ -32,6 +49,26 @@ pub enum ChosenValue {
     Player(PlayerId),
     /// A chosen number (not a referent: `CHOSEN` of a number is unresolved).
     Number(i64),
+}
+
+impl CanonicalEncode for ChosenValue {
+    /// `Object` 0, `Player` 1 or `Number` 2, then the value.
+    fn encode_canonical(&self, out: &mut Vec<u8>) {
+        match self {
+            ChosenValue::Object(id) => {
+                put_variant(out, 0);
+                id.encode_canonical(out);
+            }
+            ChosenValue::Player(id) => {
+                put_variant(out, 1);
+                id.encode_canonical(out);
+            }
+            ChosenValue::Number(n) => {
+                put_variant(out, 2);
+                n.encode_canonical(out);
+            }
+        }
+    }
 }
 
 /// One object as the interpreter reads it (REQ-DSL-003): every field is already
@@ -199,6 +236,11 @@ pub trait InterpEnv {
     /// id of a permanent that the spell became; the result is then the payment carried in that
     /// permanent's spell history (CR 400.7d).
     fn mana_spent_to_cast(&self, spell: ObjectId, color: Option<&str>) -> i64;
+    /// The total life lost to the latest LOSE_LIFE instruction of the current resolution, after
+    /// replacements ("life lost this way", CR 702.101a). Hosts that don't track it say 0.
+    fn life_lost_this_way(&self) -> i64 {
+        0
+    }
     /// The current value of a rewritable word token of `source` (SRS §14.5).
     fn text_token_value(&self, source: ObjectId, token_id: &str) -> Option<String>;
 }
@@ -225,6 +267,17 @@ pub struct EvalContext {
     /// Linked objects by link id.
     pub linked: BTreeMap<String, Vec<Referent>>,
 }
+
+fineprint_base::impl_canonical_struct!(EvalContext {
+    source,
+    controller,
+    x,
+    that_player,
+    targets,
+    chosen,
+    bindings,
+    linked
+});
 
 impl EvalContext {
     /// A context for an ability controlled by `controller` (REQ-DSL-003): source, X and

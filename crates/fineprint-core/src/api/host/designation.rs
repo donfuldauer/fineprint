@@ -236,6 +236,60 @@ impl World {
     }
 }
 
+impl World {
+    /// CR 702.145b-g. What daybound and nightbound do as soon as it can happen, outside
+    /// state-based actions: it becomes day or night while it is neither, and each permanent
+    /// whose face belongs to the other designation transforms.
+    pub(super) fn apply_daybound(&mut self) -> Result<(), Interrupt> {
+        use crate::effects::StateHost;
+        const KEYWORD: &str = "DAYBOUND_AND_NIGHTBOUND";
+        let printed = |d: &fineprint_dsl::card::CardDefinitionDSL| {
+            d.faces.iter().any(|f| super::play::keyword(f, KEYWORD))
+        };
+        if self.play.hooks.assembling_entry || !self.defs.values().any(printed) {
+            return Ok(());
+        }
+        // (permanent, whether its back face is up)
+        let bound: Vec<(ObjectId, bool)> = self
+            .permanents
+            .ids()
+            .into_iter()
+            .filter_map(|id| {
+                let p = self.permanents.get(id)?;
+                (!p.status().face_down
+                    && self
+                        .combat_object(id)?
+                        .characteristics
+                        .abilities
+                        .iter()
+                        .any(|a| matches!(a, AbilityAST::Keyword(k) if k.keyword == KEYWORD)))
+                .then_some((id, p.transformed))
+            })
+            .collect();
+        if bound.is_empty() {
+            return Ok(());
+        }
+        let daybound = bound.iter().any(|&(_, back)| !back);
+        let nightbound = bound.iter().any(|&(_, back)| back);
+        let to = daybound_nightbound_check(self.day_night(), daybound, nightbound, daybound);
+        if to != self.day_night() {
+            set_day_night_to(self, to)?;
+        }
+        for (id, back) in bound {
+            // CR 702.145c, 702.145f, 701.27d.
+            let turns = back == (to == DayNight::Day);
+            if turns
+                && self
+                    .double_faced(id)
+                    .is_some_and(|d| !d.other_face_is_instant_or_sorcery)
+            {
+                self.flip_face(id, false).map_err(Interrupt::Error)?;
+            }
+        }
+        self.check_action()
+    }
+}
+
 impl DesignationHost for World {
     fn day_night(&self) -> DayNight {
         self.play.day_night.unwrap_or(DayNight::Neither)
@@ -316,7 +370,8 @@ impl DesignationHost for World {
             .filter(|&id| {
                 self.permanents
                     .get(id)
-                    .is_some_and(|s| s.controller() == p && !s.status().phased_out)
+                    .is_some_and(|s| !s.status().phased_out)
+                    && self.live_controller(id) == Some(p)
             })
             .count()
             .try_into()
@@ -513,12 +568,19 @@ impl World {
         self.expire_pairs();
         let mut combat: BTreeMap<PlayerId, Vec<PlayerId>> = BTreeMap::new();
         for e in events {
+            // CR 702.179d, 805.4a. Each member of the active team has its own ability, and
+            // a teammate is no opponent.
             if e.kinds.contains(&EventKind::LifeLost)
                 && let Some(active) = self.active_player()
-                && e.subject_player.is_some_and(|p| p != active)
-                && let Some(t) = speed_trigger(self, active)
+                && let Some(loser) = e.subject_player
             {
-                self.play.inherent.push(t);
+                for p in crate::format::paired::members(&self.game, active) {
+                    if crate::casting::CastState::are_opponents(self, p, loser)
+                        && let Some(t) = speed_trigger(self, p)
+                    {
+                        self.play.inherent.push(t);
+                    }
+                }
             }
             if e.kinds.contains(&EventKind::DamageDealt)
                 && e.fields.get("combat") == Some(&EventField::Value(FilterValue::Bool(true)))
@@ -568,7 +630,8 @@ impl World {
                     resolve_initiative_combat_damage(self, *taker);
                 }
             }
-            RadCounters => return Err(failure("unexpected rad registration".into())),
+            // CR 603.4. The number of counters is read, and checked, on resolution.
+            RadCounters => crate::effects::resolve_rad_counters(self, choices, p)?,
         }
         self.check_action()
     }

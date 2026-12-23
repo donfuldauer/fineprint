@@ -1557,7 +1557,7 @@ fn expand_split_second(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// CR 702.50b); k1: `[CREATE_DELAYED_TRIGGER{trigger: PHASE_STEP UPKEEP whose CONTROLLER, effect:
 /// [COPY_SPELL_OR_ABILITY{objects: {"ref":"BOUND","var":"$epicSpell"}, newTargets: true}],
 /// captures: {"$epicSpell": S}, oneShot: false}]` (each of your upkeeps; "except for its epic
-/// ability" is seam gap 10). Independent (CR 113.2c).
+/// ability" is done by the match host). Independent (CR 113.2c).
 const EPIC: KeywordMacro = KeywordMacro {
     id: "EPIC",
     name: "Epic",
@@ -1738,7 +1738,8 @@ fn expand_soulshift(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 // CR 702.55b
 /// HAUNT (CR 702.55): k0 TRIGGERED on `DIES` of S (a permanent); k1 TRIGGERED on `ZONE_CHANGE`
 /// of S with filters `{"from":"STACK","to":"GRAVEYARD","resolving":true}` (an instant or sorcery
-/// spell). Both target slot 0 (min 1, max 1) `{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}`;
+/// spell), with `functionsIn: ["GRAVEYARD"]`, where the card is once it has triggered. Both
+/// target slot 0 (min 1, max 1) `{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}`;
 /// effect `[MOVE{objects: S, toZone: EXILE}, REMEMBER{key: "haunt.haunted", into: LINKED,
 /// objects: TARGET 0}]` (the card haunts the target, CR 702.55b). Triggers from exile that
 /// refer to the haunted creature (CR 702.55c) are seam gap 11. Independent (CR 113.2c).
@@ -1771,12 +1772,16 @@ fn expand_haunt(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         t.targets = one_target(in_zone(Zone::Battlefield, PredicateAST::IsCreature));
         AbilityAST::Triggered(t)
     };
+    let mut spell = haunt(
+        1,
+        self_event(EventKind::ZoneChange, Some(resolving_to_graveyard())),
+    );
+    if let AbilityAST::Triggered(t) = &mut spell {
+        t.base.functions_in = Some(vec![Zone::Graveyard]);
+    }
     Ok(expansion(vec![
         haunt(0, self_event(EventKind::Dies, None)),
-        haunt(
-            1,
-            self_event(EventKind::ZoneChange, Some(resolving_to_graveyard())),
-        ),
+        spell,
     ]))
 }
 

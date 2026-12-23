@@ -366,3 +366,34 @@ fn token_index_native_counts_and_bad_keys() {
     b.definitions.insert("wrong".into(), moved);
     assert!(encode(&b, &Printings::new()).is_err());
 }
+
+// REQ-ING-014, REQ-ING-013. The atomic rename replaces a symbolic link itself, so a report
+// linked to the database cannot overwrite it and is not a path conflict.
+#[cfg(unix)]
+#[test]
+fn symlinked_report_is_replaced() {
+    let dir = std::env::temp_dir().join(format!("fpdb-report-link-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join(SCRYFALL_DIR)).unwrap();
+    let src = dir.join(SCRYFALL_DIR).join(ORACLE_CARDS_FILE);
+    std::fs::write(src, json!([raw(ID, "")]).to_string()).unwrap();
+    let (out, report) = (dir.join("sample.fpdb"), dir.join("report.json"));
+    std::fs::write(&out, "old").unwrap();
+    std::os::unix::fs::symlink(&out, &report).unwrap();
+    let args: Vec<OsString> = vec![
+        "--cache".into(),
+        dir.clone().into(),
+        "--out".into(),
+        out.clone().into(),
+        "--report".into(),
+        report.clone().into(),
+    ];
+    let mut stderr = Vec::new();
+    let code = run_build(&args, &mut vec![], &mut stderr);
+    assert_eq!(code, 0, "{}", String::from_utf8_lossy(&stderr));
+    assert!(CompiledDatabase::decode(&std::fs::read(&out).unwrap()).is_ok());
+    assert!(!report.symlink_metadata().unwrap().is_symlink());
+    let summary: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
+    assert_eq!(summary["smokeTestsPassed"], 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}

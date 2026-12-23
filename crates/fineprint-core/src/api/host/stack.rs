@@ -8,7 +8,7 @@ use crate::casting::*;
 use crate::choice::ChoiceTarget;
 use crate::resolve::{EntryKind, TargetRecord};
 
-// CR 113.7a, 608.2h, 707.10. Only resolving Storm may use this source.
+// CR 113.7a, 608.2h, 707.10. Only a resolving storm or epic trigger may use this source.
 // Ordinary effects cannot target a spell that has already left the stack.
 #[derive(Debug, Clone)]
 pub(super) struct StormSnapshot {
@@ -34,7 +34,7 @@ impl World {
     }
 
     pub(super) fn departing_storm(&self, id: ObjectId) -> Option<StormSnapshot> {
-        if !self.has_storm_trigger(id) {
+        if !self.has_storm_trigger(id) && !self.copied_later(id) {
             return None;
         }
         let record = self.zones.object(id)?;
@@ -120,13 +120,14 @@ impl CopyState for World {
             .copy_proposal(id)
             .and_then(|a| a.costs.x)
             .and_then(|x| i64::try_from(x).ok());
+        let spell = matches!(entry.kind, EntryKind::Spell(_));
         self.copy_slots(id)
             .iter()
             .map(|s| TargetSlotSpec {
                 min: s.min.into(),
                 max: s.max.into(),
                 candidates: self
-                    .script_candidates(&ctx, s, &entry.instructions)
+                    .script_candidates(&ctx, s, &entry.instructions, spell)
                     .into_iter()
                     .filter(|t| *t != ChoiceTarget::Object(id))
                     .collect(),
@@ -327,7 +328,7 @@ impl World {
             return Ok(());
         }
         let rules = self.live_rules()?;
-        if crate::actions::cast_prohibition(&rules, caster, zone, object).is_some() {
+        if !(0..=1).any(|face| self.may_cast_face(&rules, caster, zone, object, face)) {
             return Ok(());
         }
         self.play.rules = rules;
@@ -349,10 +350,15 @@ impl World {
         object: ObjectId,
     ) -> Result<(), Interrupt> {
         use crate::choice::*;
+        let Some(record) = self.zones.object(object) else {
+            return Ok(());
+        };
+        let zone = super::environment::zone(record.zone.kind());
         let options: Vec<_> = (0..=1)
             .filter_map(|face_index| {
                 let face = self.face_at(object, face_index)?;
                 if super::play::has_type(face, "Land")
+                    || !self.may_cast_face(&self.play.rules, caster, zone, object, face_index)
                     || !self.spell_supported(caster, object, face)
                 {
                     return None;
@@ -415,8 +421,13 @@ impl World {
         ctx: &EvalContext,
         slot: &TargetSlotAST,
         script: &[Instruction],
+        spell: bool,
     ) -> Vec<ChoiceTarget> {
-        let mut out = self.candidates(ctx, slot);
+        let mut out = if spell {
+            self.spell_candidates(ctx, slot)
+        } else {
+            self.candidates(ctx, slot)
+        };
         if super::carnival::augment(script) {
             out.retain(|t| matches!(t,ChoiceTarget::Object(id) if self.can_augment(*id)));
         }
@@ -452,6 +463,8 @@ impl World {
             && self.play.stack.iter().any(|entry| entry.id == *target)
         {
             vec![*target]
+        } else if let Some(spell) = self.epic_original(ctx, objects) {
+            vec![spell]
         } else {
             interp::select_objects(self, ctx, objects)
                 .map_err(|e| failure(e.to_string()))?
@@ -460,7 +473,10 @@ impl World {
         for id in ids {
             match i {
                 Instruction::CopySpellOrAbility { new_targets, .. } => {
-                    copy_spell_or_ability(
+                    let epic = self.epic_original(ctx, objects);
+                    let previous = self.play.hooks.active_storm;
+                    self.play.hooks.active_storm = epic.or(previous);
+                    let result = copy_spell_or_ability(
                         self,
                         choices,
                         &CopyRequest {
@@ -472,7 +488,13 @@ impl World {
                                 NewTargets::Keep
                             },
                         },
-                    )?;
+                    );
+                    self.play.hooks.active_storm = previous;
+                    if let CopyOutcome::Copied { copy, .. } = result?
+                        && epic.is_some()
+                    {
+                        self.remove_epic(copy)?;
+                    }
                     self.check_action()?;
                 }
                 Instruction::ChangeTargets { choice, .. } => {
@@ -557,10 +579,15 @@ impl World {
                 .as_bool()
                 .ok_or_else(|| failure("expected withoutPaying boolean".into()))?,
         };
-        for original in interp::select_objects(self, &ctx, &selector)
-            .map_err(|e| failure(e.to_string()))?
-            .items
-        {
+        let originals = match self.encoded_card(call) {
+            Some(card) => vec![card],
+            None => {
+                interp::select_objects(self, &ctx, &selector)
+                    .map_err(|e| failure(e.to_string()))?
+                    .items
+            }
+        };
+        for original in originals {
             let Some(o) = self.zones.object(original) else {
                 continue;
             };
@@ -680,7 +707,8 @@ impl World {
             let entering = match instance.event() {
                 GameEvent::ZoneChange {
                     object, request, ..
-                } if request.to == ZoneKind::Battlefield => self
+                    // CR 708.3. A card entering face down is no Aura as it enters.
+                } if request.to == ZoneKind::Battlefield && !request.face_down => self
                     .zones
                     .object(*object)
                     .filter(|o| o.zone != ZoneId::Stack)

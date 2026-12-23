@@ -140,7 +140,8 @@ pub fn ensure_counter_rules<H: EffectHost>(
 /// Resolves the rad-counter trigger for `player`, whose precombat main phase begins
 /// (REQ-SUB-002; CR 729.1, CR 729.1a, CR 122.1i): the player mills as many cards as they have
 /// rad counters (as many as possible, CR 701.17b), then for each nonland card milled this way
-/// loses 1 life and removes one rad counter. A player without rad counters does nothing.
+/// loses 1 life and removes one rad counter. A milled card counts in whatever public zone it
+/// moved to (CR 701.17c). A player without rad counters does nothing.
 ///
 /// The mill is one batch of `ZoneChange` events with cause `Mill`; the life loss and the
 /// counter removal are one later batch. A "can't lose life" player (CR 119.8, CR 101.2) loses
@@ -182,7 +183,8 @@ pub fn resolve_rad_counters<H: TokenHost>(
         })
         .collect();
     let report = host.emit(choices, EventBatch::from_events(events))?;
-    // CR 729.1: for each nonland card milled this way (it ended in a graveyard).
+    // CR 729.1, CR 701.17c: for each nonland card milled this way, in the public zone it moved
+    // to (a replacement can change that zone).
     let milled: BTreeSet<ObjectId> = milled.into_iter().collect();
     let mut k: i64 = 0;
     for batch in &report.executed {
@@ -190,7 +192,7 @@ pub fn resolve_rad_counters<H: TokenHost>(
             let Outcome::ZoneChange(moved) = ev.outcome else {
                 continue;
             };
-            if !milled.contains(&moved.old) || !matches!(moved.to, ZoneId::Graveyard(_)) {
+            if !milled.contains(&moved.old) || !moved.to.kind().is_public() {
                 continue;
             }
             let land = host
@@ -553,6 +555,10 @@ fn proliferate<H: TokenHost>(
     // CR 608.2h: the counters are read once, when the effect is applied.
     let mut object_held: BTreeMap<ObjectId, BTreeMap<String, i64>> = BTreeMap::new();
     for id in host.zones().contents(ZoneId::Battlefield) {
+        // CR 702.26b: a phased-out permanent keeps its zone record but has no view.
+        if host.object(id).is_none() {
+            continue;
+        }
         let counters: BTreeMap<String, i64> = host
             .object_counters(id)
             .into_iter()

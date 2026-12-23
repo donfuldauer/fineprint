@@ -14,10 +14,31 @@ fn reject(message: impl std::fmt::Debug) -> SandboxError {
 }
 
 impl World {
+    /// Whether two suspended worlds remember the same choices, links and last known
+    /// information (CR 607.2, 608.2h), including those of an unfinished resolution.
+    /// `state_hash` covers none of it.
+    pub(in crate::api) fn remembers_like(&self, other: &World) -> bool {
+        let unfinished = |w: &World| {
+            let cell = w.play.unfinished.as_ref()?;
+            cell.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        };
+        self.memories == other.memories
+            && self.lki == other.lki
+            && unfinished(self) == unfinished(other)
+    }
+
     pub(super) fn restore_edit(&mut self, index: u64) {
         if let Some(snapshot) = self.play.checkpoints.remove(&index) {
             let later = std::mem::take(&mut self.play.checkpoints);
+            let unfinished = self.play.unfinished.take();
+            let child_checkpoint = self.play.child_checkpoint.take();
+            let returned_children = std::mem::take(&mut self.play.returned_children);
             *self = snapshot.as_ref().clone();
+            // CR 730.1a, 730.5. These belong to the run, not to the snapshot: a later child game
+            // starts from the checkpoint and resumes with the children still to be returned.
+            self.play.unfinished = unfinished;
+            self.play.child_checkpoint = child_checkpoint;
+            self.play.returned_children = returned_children;
             self.play.checkpoints = later;
             // These are owned by the surrounding procedure until it suspends.
             self.scheduler = None;
@@ -278,6 +299,8 @@ impl World {
             return Err(failure("wrong destination owner".into()));
         }
         let card = before.card;
+        // CR 613.1b. A live control change does not touch the zone record.
+        let controller = self.live_controller(*object).unwrap_or(before.controller);
         let controlled = |z| matches!(z, ZoneKind::Battlefield | ZoneKind::Stack);
         let event = GameEvent::ZoneChange {
             object: *object,
@@ -286,13 +309,14 @@ impl World {
                 position: *position,
                 face_down: before.zone == *to && before.face_down,
                 controller: (controlled(before.zone.kind()) && controlled(to.kind()))
-                    .then_some(before.controller),
+                    .then_some(controller),
             },
             cause: ZoneChangeCause::Other,
         };
         self.play.suppress_triggers = *bypass_triggers;
         let result = if *bypass_replacements {
             self.execute_one(event)
+                .and_then(|()| self.return_exiled(choices))
         } else {
             self.emit(choices, EventBatch::from_events(vec![event]))
                 .map(|_| ())
@@ -382,6 +406,9 @@ impl World {
                         &Board::of(self).static_inputs(),
                         &ctx,
                         &Default::default(),
+                        Some(&crate::layers::statics::count_values(
+                            &Board::of(self).static_inputs(),
+                        )),
                         &c,
                     )
                     .map_err(reject)?;
@@ -718,6 +745,28 @@ mod tests {
         .unwrap();
         w.end_of_turn_cleanup().unwrap();
         assert_eq!(w.permanents.get(id).unwrap().controller(), P2);
+    }
+
+    // REQ-API-003. CR 613.1b. An edit keeps the current controller, not the stored one.
+    #[test]
+    fn req_api_003_sandbox_move_to_stack_keeps_live_controller() {
+        let (mut w, id) = world(3, 0);
+        let card = w.zones.object(id).unwrap().card;
+        w.play.hooks.current = Some(super::super::environment::context(P1, id));
+        w.change_controllers(&[(id, P2)], &DurationAST::UntilEndOfTurn, Some(id))
+            .unwrap();
+        w.apply(&SandboxCommand::MoveObject {
+            object: id,
+            to: ZoneId::Stack,
+            position: Position::Top,
+            bypass_replacements: true,
+            bypass_triggers: true,
+        })
+        .unwrap();
+        let spell = w.zones.object_of_card(card).unwrap();
+        let record = w.zones.object(spell).unwrap();
+        assert_eq!(record.zone, ZoneId::Stack);
+        assert_eq!(record.controller, P2);
     }
 
     // REQ-API-003, REQ-EVENT-001. CR 614.12. Reject before installing the rule.

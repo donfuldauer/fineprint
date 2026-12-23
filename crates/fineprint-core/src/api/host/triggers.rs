@@ -13,6 +13,23 @@ use crate::triggers::*;
 use fineprint_dsl::ability::{AbilityAST, StepId, Trigger, TriggeredAbilityAST};
 use fineprint_dsl::expr::{PlayerGroup, PlayerSelectorAST, PredicateAST};
 
+/// The binding of the player `THAT_PLAYER` names in a beginning-of-step ability.
+const STEP_PLAYER: &str = "$stepPlayer";
+
+/// Whether the body or intervening "if" of a beginning-of-step ability refers to "that player".
+fn names_that_player(ability: &TriggeredAbilityAST) -> bool {
+    fn refers(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Object(m) => {
+                m.get("ref").is_some_and(|r| r == "THAT_PLAYER") || m.values().any(refers)
+            }
+            serde_json::Value::Array(a) => a.iter().any(refers),
+            _ => false,
+        }
+    }
+    serde_json::to_value(ability).is_ok_and(|v| refers(&v))
+}
+
 pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, EventField>) {
     for (k, v) in fields {
         let item = match v {
@@ -24,14 +41,36 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
                 );
                 continue;
             }
-            EventField::Player(p) => Referent::Player(*p),
-            EventField::Value(fineprint_dsl::ability::FilterValue::Int(n)) if k == "$entryX" => {
+            EventField::Player(p) => {
+                if k == STEP_PLAYER {
+                    ctx.that_player = Some(*p);
+                }
+                Referent::Player(*p)
+            }
+            // CR 702.121a. Melee's own X, read after any X of its source.
+            EventField::Value(fineprint_dsl::ability::FilterValue::Int(n))
+                if k == "$entryX" || k == "$meleeOpponents" =>
+            {
                 ctx.x = Some(*n);
                 continue;
             }
             EventField::Value(_) => continue,
         };
         ctx.bindings.insert(k.clone(), vec![item]);
+    }
+    // CR 603.7c. A delayed trigger that captured several objects stores the later ones
+    // under `name#1`, `name#2` and so on. The variable names all of them.
+    for name in fields.keys() {
+        let mut later = (1u64..).map_while(|k| match fields.get(&format!("{name}#{k}")) {
+            Some(EventField::Object(o)) => Some(Referent::Object(*o)),
+            _ => None,
+        });
+        if let Some(first) = later.next()
+            && let Some(all) = ctx.bindings.get_mut(name)
+        {
+            all.push(first);
+            all.extend(later);
+        }
     }
 }
 
@@ -44,7 +83,7 @@ enum CastKeyword {
 }
 
 #[derive(Default)]
-struct TriggerScan {
+pub(super) struct TriggerScan {
     cast_keywords: BTreeMap<String, CastKeyword>,
     rules: Option<Result<crate::layers::RuleSet, Interrupt>>,
     suppressed: BTreeMap<PlayerId, bool>,
@@ -66,7 +105,7 @@ impl TriggerScan {
         })
     }
 
-    fn combat_triggers(
+    pub(super) fn combat_triggers(
         &mut self,
         world: &World,
         id: ObjectId,
@@ -144,6 +183,15 @@ impl TriggerScan {
 fn echo(pred: &PredicateAST) -> bool {
     matches!(pred, PredicateAST::Compare {lhs,..} if matches!(lhs.as_ref(),fineprint_dsl::expr::ValueExpressionAST::Memory(key) if key=="history.cameUnderControlSinceLastUpkeep"))
 }
+// CR 603.7c. The matcher of a delayed trigger can name the objects it captured.
+fn matcher_context(w: &World, r: &TriggerRegistration) -> EvalContext {
+    let mut ctx = context(r.controller, r.source);
+    let delayed = &w.play.hooks.flow.delayed;
+    if let Some(captured) = delayed.captured(r.source, &r.ability.base.ability_id) {
+        bind_fields(&mut ctx, captured);
+    }
+    ctx
+}
 struct Views<'a> {
     before: &'a World,
     after: &'a World,
@@ -158,6 +206,9 @@ impl Views<'_> {
 }
 
 impl TriggerEnv for Views<'_> {
+    fn limit_key(&self, v: StateView, r: &TriggerRegistration) -> String {
+        self.at(v).limit_key(r.source, &r.ability.base.ability_id)
+    }
     fn registrations(&self, v: StateView) -> Vec<TriggerRegistration> {
         let w = self.at(v);
         let mut regs = w.play.injected.clone();
@@ -216,7 +267,15 @@ impl TriggerEnv for Views<'_> {
         // default to the stack retain their implicit zone.
         let zones = [ZoneId::Stack, ZoneId::Exile, ZoneId::Command]
             .into_iter()
-            .chain(w.zones.players().into_iter().map(ZoneId::Graveyard));
+            .chain(w.zones.players().into_iter().map(ZoneId::Graveyard))
+            // CR 103.5. Opening hands are drawn before the game begins.
+            .chain(
+                w.zones
+                    .players()
+                    .into_iter()
+                    .filter(|_| w.turn_number() > 0)
+                    .map(ZoneId::Hand),
+            );
         for zone in zones {
             for source in w.zones.contents(zone) {
                 let Some(o) = w.zones.object(source) else {
@@ -279,8 +338,7 @@ impl TriggerEnv for Views<'_> {
         {
             filter.zones = Some(vec![o.zone]);
         }
-        interp::select_objects(w, &context(r.controller, r.source), &sel)
-            .is_ok_and(|s| s.items.contains(&id))
+        interp::select_objects(w, &matcher_context(w, r), &sel).is_ok_and(|s| s.items.contains(&id))
     }
     fn player_matches(
         &self,
@@ -291,7 +349,7 @@ impl TriggerEnv for Views<'_> {
     ) -> bool {
         interp::resolve_players(
             self.at(v),
-            &context(r.controller, r.source),
+            &matcher_context(self.at(v), r),
             &PlayerSelectorAST::Players(*g),
         )
         .is_ok_and(|s| s.items.contains(&p))
@@ -303,8 +361,8 @@ impl TriggerEnv for Views<'_> {
         pred: &PredicateAST,
         field: Option<&EventField>,
     ) -> bool {
-        let ctx = context(r.controller, r.source);
         let w = self.at(v);
+        let ctx = matcher_context(w, r);
         let id = match field {
             Some(EventField::Player(p)) => {
                 return interp::eval_predicate_player(w, &ctx, pred, *p) == Ok(true);
@@ -396,6 +454,15 @@ impl World {
         }
     }
 
+    /// The triggered abilities that can trigger now.
+    pub(super) fn trigger_registrations(&self) -> Vec<TriggerRegistration> {
+        Views {
+            before: self,
+            after: self,
+        }
+        .registrations(StateView::PostEvent)
+    }
+
     pub(super) fn trigger_condition(&self, e: &StackEntry) -> bool {
         let EntryKind::Triggered(t) = &e.kind else {
             return true;
@@ -422,7 +489,7 @@ impl World {
             .condition_holds(StateView::PostEvent, &reg, pred, &t.bindings)
         })
     }
-    fn triggered(&self, id: ObjectId, name: &str) -> Option<TriggeredAbilityAST> {
+    pub(super) fn triggered(&self, id: ObjectId, name: &str) -> Option<TriggeredAbilityAST> {
         self.trigger_with_origin(id, name).map(|(a, _)| a)
     }
     fn trigger_with_origin(
@@ -534,6 +601,16 @@ impl World {
         before: &World,
         events: &[TriggerEvent],
     ) -> Result<(), Interrupt> {
+        self.observe_counted(before, &mut before.memories.clone(), events)
+    }
+    // CR 603.2c, 400.7. `counted` holds the uses of limited triggers, also of
+    // sources that have left, over every batch observed against one `before`.
+    fn observe_counted(
+        &mut self,
+        before: &World,
+        counted: &mut crate::memory::MemoryTable,
+        events: &[TriggerEvent],
+    ) -> Result<(), Interrupt> {
         for event in events {
             if event
                 .kinds
@@ -544,13 +621,14 @@ impl World {
             }
         }
         let mut memory = self.memories.clone();
+        crate::triggers::carry_limits(counted, &memory);
         self.designation_events(before, events);
         let waiting = detect_in_scope(
             &Views {
                 before,
                 after: self,
             },
-            &before.memories,
+            counted,
             &mut memory,
             self.turn_number(),
             events,
@@ -644,6 +722,36 @@ impl World {
         Ok(value)
     }
 
+    /// CR 611.3a, 613.5. Bring the P/T counts of static abilities up to date after a change
+    /// that moved no object, such as the start or end of a control or type effect.
+    pub(super) fn refresh_counts(&mut self) -> Result<(), Interrupt> {
+        let game = crate::layers::statics::recount(&Board::of(self).static_inputs())
+            .map_err(|e| unsupported(&e))?;
+        if let Some(game) = game {
+            self.game = game;
+        }
+        Ok(())
+    }
+
+    /// CR 611.3a, 611.3b, 702.26b. Install or remove the static effects of permanents that
+    /// changed face, door, phased status, components or controller without a zone change.
+    /// Call it before trigger detection, which reads the resulting objects.
+    pub(super) fn refresh_statics(&mut self, changed: &[ObjectId]) -> Result<(), Interrupt> {
+        // CR 611.3c. An entrant without a timestamp belongs to an entry batch that is not
+        // observed yet; `observe_batches` stamps it and compiles its static abilities.
+        let stamps = self.game.timestamps();
+        let unstamped = |id| stamps.object_timestamp(id).is_none();
+        if self.permanents.ids().into_iter().any(unstamped) {
+            return Ok(());
+        }
+        let game = crate::layers::statics::refresh(&Board::of(self).static_inputs(), changed)
+            .map_err(|e| unsupported(&e))?;
+        if let Some(game) = game {
+            self.game = game;
+        }
+        self.check_ascend()
+    }
+
     pub(super) fn observe_batches(&mut self, before: &World) -> Result<(), Interrupt> {
         if self.play.hooks.assembling_entry {
             return Ok(());
@@ -653,8 +761,10 @@ impl World {
         self.expire_flow(None)?;
         self.expire_face_down()?;
         self.expire_cost_layers();
+        self.sync_reconfigured()?;
         let mut transfers = Vec::new();
         let mut refresh = false;
+        let mut attached = Vec::new();
         let mut digital_entries = Vec::new();
         for batch in self.events.log().batches().iter().skip(self.play.cursor) {
             for event in &batch.events {
@@ -777,6 +887,13 @@ impl World {
                         refresh = true;
                         Some(object)
                     }
+                    // CR 613.7a, 613.7e. Its static abilities take the new timestamp.
+                    crate::events::Outcome::Attached { .. } => {
+                        if let GameEvent::Attach { attachment, .. } = *event.instance.event() {
+                            attached.push(attachment);
+                        }
+                        None
+                    }
                     _ => None,
                 };
                 if let Some(id) = entered
@@ -798,9 +915,15 @@ impl World {
         if refresh {
             self.game = crate::layers::statics::rebuild(&Board::of(self).static_inputs(), false)
                 .map_err(|e| unsupported(&e))?;
+        } else if !attached.is_empty() {
+            self.refresh_statics(&attached)?;
+        } else {
+            self.refresh_counts()?;
         }
+        self.check_ascend()?;
         let mut counters = BTreeMap::new();
         let mut entries = Vec::new();
+        let mut counted = before.memories.clone();
         for i in self.play.cursor..self.events.log().len() {
             let batch = &self.events.log().batches()[i];
             let mut left = vec![];
@@ -887,8 +1010,46 @@ impl World {
                 }
             }
             let mut events = events_from_batch_with_lki(batch, &self.lki);
+            let mut placed = Vec::new();
+            // CR 607.2h, 702.154a. The linked ability triggers on the payment of its own cost.
+            if let Some((link, attacker)) = &self.play.combat.paying
+                && let Ok(link) = fineprint_dsl::ability::FilterValue::name(link.as_str())
+            {
+                for event in &mut events {
+                    if event
+                        .kinds
+                        .contains(&fineprint_dsl::ability::EventKind::Tapped)
+                    {
+                        event
+                            .fields
+                            .insert("paidCost".into(), EventField::Value(link.clone()));
+                        event
+                            .fields
+                            .insert("paidFor".into(), EventField::Object(*attacker));
+                    }
+                }
+            }
             for e in &mut events {
                 use fineprint_dsl::ability::{EventKind, FilterValue};
+                // CR 702.55a. Only the last step of its resolution, not being countered.
+                if e.kinds.contains(&EventKind::ZoneChange)
+                    && e.subject_pre.is_some()
+                    && e.subject_pre == self.play.hooks.resolved_spell
+                {
+                    e.fields.insert(
+                        "resolving".into(),
+                        EventField::Value(FilterValue::Bool(true)),
+                    );
+                }
+                // CR 702.94a. "When you reveal this card this way."
+                if e.kinds.contains(&EventKind::Drawn)
+                    && let Some(id) = e.subject_post
+                    && self.play.hooks.revealed_on_draw.remove(&id)
+                {
+                    self.show_action_object(id)?;
+                    e.fields
+                        .insert("miracle".into(), EventField::Value(FilterValue::Bool(true)));
+                }
                 // CR 702.63a. Record the count immediately after this change,
                 // even when other events in the same execution touch it again.
                 let put = e.kinds.contains(&EventKind::CountersPut);
@@ -903,6 +1064,7 @@ impl World {
                         .entry((id, kind.clone()))
                         .or_insert_with(|| before.events.markers().counter(id, kind));
                     if put {
+                        placed.push((id, kind.clone()));
                         let after = count.saturating_add(*amount);
                         if kind == "lore" {
                             crossings.push((id, *count, after));
@@ -923,8 +1085,12 @@ impl World {
                     self.play.died.push(o);
                 }
             }
+            // CR 122.1c, 122.1d, 122.1h. These counters work however they were put on.
+            for (id, kind) in placed {
+                crate::effects::ensure_counter_rules(self, id, &kind)?;
+            }
             if !self.play.suppress_triggers {
-                self.observe(before, &events)?;
+                self.observe_counted(before, &mut counted, &events)?;
                 for (id, old, new) in crossings {
                     self.crossed(id, old, new);
                 }
@@ -934,9 +1100,9 @@ impl World {
                 self.fire_hooks(crate::effects::TurnEvent::LeftBattlefield(id))?;
             }
         }
-        if !entries.is_empty() {
-            self.execute(entries)?;
-        }
+        self.play.hooks.entry_lore.append(&mut entries);
+        // CR 704.5k. Permanents that come in one after the other do not tie.
+        self.refresh_worlds();
         Ok(())
     }
 
@@ -1020,17 +1186,23 @@ impl World {
     // CR 608.3g. Create the delayed ability during permanent resolution.
     pub(super) fn cost_entry(
         &mut self,
+        choices: &mut ChoiceContext<'_>,
         id: ObjectId,
         controller: PlayerId,
         history: &crate::memory::SpellHistory,
         counters: BTreeMap<String, i64>,
     ) -> Result<(), Interrupt> {
+        // CR 122.6, 614.16. Counters given on entry are open to counter replacements.
         for (kind, amount) in counters {
-            self.execute_one(GameEvent::AddCounters {
-                target: crate::events::CounterTarget::Object(id),
-                kind,
-                amount,
-            })?;
+            crate::effects::EffectHost::emit(
+                self,
+                choices,
+                EventBatch::from_events(vec![GameEvent::AddCounters {
+                    target: crate::events::CounterTarget::Object(id),
+                    kind,
+                    amount,
+                }]),
+            )?;
         }
         let Some(f) = self.face(id) else {
             return Ok(());
@@ -1042,6 +1214,10 @@ impl World {
                 continue;
             }
             if k.keyword == "IMPENDING" && self.events.markers().counter(id, "time") > 0 {
+                // CR 400.7d, 702.176a. The end step ability asks how this spell was cast.
+                self.memories
+                    .get_mut_or_default(id)
+                    .set_spell_history(history.clone());
                 self.cost_layer(id, controller, "IMPENDING")?;
             }
             if !matches!(k.keyword.as_str(), "DASH" | "BLITZ" | "WARP") {
@@ -1125,8 +1301,35 @@ impl World {
             ));
         }
     }
+    // CR 122.1i, 729.1, 805.4d. Once for each active player with rad counters. The
+    // ability exists only while there are counters, so it stays unregistered.
+    fn rad_triggers(&mut self, active: PlayerId) {
+        use crate::triggers::{SourcelessAbility, SourcelessKind};
+        for p in crate::format::paired::members(&self.game, active) {
+            if self.game.player(p).is_none_or(|s| s.counter("rad") <= 0) {
+                continue;
+            }
+            self.play
+                .sourceless
+                .register(p, SourcelessKind::RadCounters);
+            let trigger = self
+                .play
+                .sourceless
+                .fire(p, p, SourcelessAbility::RadCounters);
+            self.play
+                .sourceless
+                .unregister(p, SourcelessKind::RadCounters);
+            self.play.inherent.extend(trigger);
+        }
+    }
     pub(super) fn phase_triggers(&mut self, at: StepId) {
-        if let Some(p) = self.active_player() {
+        // CR 805.4. The step belongs to every member of the active team.
+        let team: Vec<PlayerId> = self
+            .active_player()
+            .into_iter()
+            .flat_map(|p| crate::format::paired::members(&self.game, p))
+            .collect();
+        for &p in &team {
             let trigger = match at {
                 StepId::End => crate::designations::monarch_end_step_trigger(self, p),
                 StepId::Upkeep => crate::designations::initiative_upkeep_trigger(self, p),
@@ -1134,53 +1337,17 @@ impl World {
             };
             self.play.inherent.extend(trigger);
         }
+        if at == StepId::PrecombatMain
+            && let Some(&p) = team.first()
+        {
+            self.rad_triggers(p);
+        }
         if at == StepId::End {
             self.end_cost_triggers();
-            let impending = self
-                .play
-                .cost_layers
-                .iter()
-                .filter(|(_, (kind, _))| kind == "IMPENDING")
-                .map(|(&id, _)| id)
-                .collect::<Vec<_>>();
-            for source in impending {
-                if let Some(perm) = self.permanents.get(source)
-                    && !perm.status().phased_out
-                    && self.active_player() == Some(perm.controller())
-                    && let Some(f) = self.face(source)
-                {
-                    let controller = perm.controller();
-                    let mut queue = vec![];
-                    for a in &f.abilities {
-                        if let AbilityAST::Keyword(k) = a
-                            && k.keyword == "IMPENDING"
-                            && let Ok(e) = crate::keywords::KeywordRegistry::with_costs().expand(k)
-                        {
-                            for t in e.triggered() {
-                                let mut a = t.clone();
-                                a.intervening_if = None;
-                                let w = WaitingTrigger {
-                                    controller,
-                                    source,
-                                    ability_id: a.base.ability_id.clone(),
-                                    look_back: None,
-                                    event_indices: vec![],
-                                    bindings: BTreeMap::new(),
-                                };
-                                queue.push((
-                                    PendingTrigger::from_waiting(w, &a, TriggerOrigin::Event),
-                                    a,
-                                ));
-                            }
-                        }
-                    }
-                    self.play.waiting.extend(queue);
-                }
-            }
         }
-        let Some(active) = self.active_player() else {
+        if team.is_empty() {
             return;
-        };
+        }
         let view = Views {
             before: self,
             after: self,
@@ -1189,20 +1356,36 @@ impl World {
         for r in view.registrations(StateView::PostEvent) {
             if let Trigger::PhaseStep { step, whose } = &r.ability.trigger
                 && *step == at
-                && interp::resolve_players(self, &context(r.controller, r.source), whose)
-                    .is_ok_and(|s| s.items.contains(&active))
-                && r.ability.intervening_if.as_ref().is_none_or(|pred| {
-                    view.condition_holds(StateView::PostEvent, &r, pred, &BTreeMap::new())
-                })
+                && let Ok(whose) =
+                    interp::resolve_players(self, &context(r.controller, r.source), whose)
             {
-                waiting.push(WaitingTrigger {
-                    source: r.source,
-                    controller: r.controller,
-                    ability_id: r.ability.base.ability_id.clone(),
-                    look_back: None,
-                    event_indices: vec![],
-                    bindings: BTreeMap::new(),
-                });
+                let mut players = team.iter().filter(|&p| whose.items.contains(p)).peekable();
+                if players.peek().is_none() {
+                    continue;
+                }
+                // CR 805.4d. Once for each such player if the ability refers to "that
+                // player", otherwise once for the step.
+                let bindings: Vec<_> = if names_that_player(&r.ability) {
+                    players
+                        .map(|&p| BTreeMap::from([(STEP_PLAYER.into(), EventField::Player(p))]))
+                        .collect()
+                } else {
+                    vec![BTreeMap::new()]
+                };
+                for bindings in bindings {
+                    if r.ability.intervening_if.as_ref().is_none_or(|pred| {
+                        view.condition_holds(StateView::PostEvent, &r, pred, &bindings)
+                    }) {
+                        waiting.push(WaitingTrigger {
+                            source: r.source,
+                            controller: r.controller,
+                            ability_id: r.ability.base.ability_id.clone(),
+                            look_back: None,
+                            event_indices: vec![],
+                            bindings,
+                        });
+                    }
+                }
             }
         }
         if !self.play.hooks.flow.delayed.is_empty() {
@@ -1221,12 +1404,10 @@ impl World {
                 }
             }
             for id in self.permanents.ids() {
-                if self
-                    .permanents
-                    .get(id)
-                    .is_some_and(|o| o.controller() == active)
+                if let Some(p) = self.permanents.get(id).map(|o| o.controller())
+                    && team.contains(&p)
                 {
-                    self.play.upkeep_control.insert(id, active);
+                    self.play.upkeep_control.insert(id, p);
                 }
             }
         }
@@ -1243,11 +1424,7 @@ impl World {
             if slots.is_empty() {
                 return;
             }
-            let script = Script {
-                slots: slots.to_vec(),
-                effect: effect.to_vec(),
-                modes: None,
-            };
+            let script = Script::new(slots.to_vec(), None, effect.to_vec());
             for (index, total) in script.divisions(self, &ctx) {
                 slots[index].max = slots[index]
                     .max
@@ -1274,6 +1451,7 @@ impl World {
         }
         if self.play.cursor != self.events.log().len() {
             self.observe_batches(&self.clone())?;
+            self.place_entry_lore(choices)?;
         }
         let mut states = std::mem::take(&mut self.play.state_triggers);
         let mut memory = self.memories.clone();
@@ -1316,11 +1494,11 @@ impl World {
                 return Err(failure("missing waiting trigger".into()));
             };
             let id = self.ids.issue().map_err(|e| failure(e.to_string()))?;
-            let script = Script {
-                slots: t.targets.clone(),
-                modes: t.modes.clone(),
-                effect: a.map(|a| a.effect.clone()).unwrap_or_default(),
-            }
+            let script = Script::new(
+                t.targets.clone(),
+                t.modes.clone(),
+                a.map(|a| a.effect.clone()).unwrap_or_default(),
+            )
             .select(&s.modes);
             if let Some(source) = t.source {
                 self.play.flip_snapshot.insert(
@@ -1618,7 +1796,14 @@ mod registration_tests {
         let mut history = crate::memory::SpellHistory::default();
         crate::keywords::record_spell_history(&mut history, Some("IMPENDING"), &[]);
         let counters = w.cost_entry_counters(id, P1, &history).unwrap();
-        w.cost_entry(id, P1, &history, counters).unwrap();
+        w.cost_entry(
+            &mut ChoiceContext::auto_default(),
+            id,
+            P1,
+            &history,
+            counters,
+        )
+        .unwrap();
         w.permanents.set_phased_out(id, true).unwrap();
         w.phase_triggers(StepId::End);
         assert!(w.play.waiting.is_empty());

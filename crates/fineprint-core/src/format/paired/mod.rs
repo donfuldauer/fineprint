@@ -98,6 +98,19 @@ pub(crate) fn members(game: &GameState, p: PlayerId) -> impl Iterator<Item = Pla
     };
     std::iter::once(p).chain(partner(game, p)).chain(others)
 }
+/// The teams of several players that share their turns, in turn order (CR 805.4).
+pub(crate) fn teams(game: &GameState) -> Vec<Vec<PlayerId>> {
+    let mut teams: Vec<Vec<PlayerId>> = Vec::new();
+    for &p in game.turn_order() {
+        if teams.iter().any(|t| t.contains(&p)) {
+            continue;
+        }
+        let order = game.turn_order().iter().copied();
+        teams.push(order.filter(|&q| allied(game, p, q)).collect());
+    }
+    teams.retain(|t| t.len() > 1);
+    teams
+}
 
 #[cfg(test)]
 mod tests {

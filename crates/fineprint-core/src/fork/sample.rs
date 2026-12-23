@@ -12,6 +12,7 @@ use fineprint_base::ids::{CardId, ObjectId, PlayerId};
 use fineprint_base::prng::Pcg64Dxsm;
 
 use super::{FORK_SAMPLE_ATTEMPTS, ForkComponents, ForkContext, ForkError};
+use crate::format::persona_intrigue;
 use crate::zones::{MoveRequest, Position, ZoneId, ZoneKind};
 
 /// Per owner, `cardDefId` to a count.
@@ -19,7 +20,8 @@ type Counts = BTreeMap<PlayerId, BTreeMap<String, u64>>;
 
 /// What the viewer can and cannot identify in the parent.
 pub(super) struct Hidden {
-    /// Per owner, the unknown slots (object and card) in ascending object id.
+    /// Per owner, the unknown slots (object and card) in ascending object id, then in
+    /// component order for a merged permanent.
     pub(super) slots: BTreeMap<PlayerId, Vec<(ObjectId, CardId)>>,
     /// The cards of every unknown slot.
     pub(super) slot_cards: BTreeSet<CardId>,
@@ -68,7 +70,16 @@ pub(super) fn determinize(
     // 2. Pools, every owner before any sampling.
     let mut pools = Vec::with_capacity(hidden.slots.len());
     for (&owner, slots) in &hidden.slots {
-        pools.push((slots, pool_for(owner, slots.len(), viewer, &hidden, ctx)?));
+        let (agendas, deck): (Vec<_>, Vec<_>) = slots
+            .iter()
+            .copied()
+            .partition(|&(id, _)| is_agenda_slot(parent, id));
+        for (slots, agenda) in [(deck, false), (agendas, true)] {
+            if !slots.is_empty() {
+                let pool = pool_for(owner, slots.len(), viewer, &hidden, ctx, agenda)?;
+                pools.push((slots, pool));
+            }
+        }
     }
     let library_plans = plan_libraries(parent, &subjects, &players)?;
     // 4. Reseed.
@@ -121,51 +132,66 @@ fn classify(
         let Some(record) = parent.zones.object(id).copied() else {
             continue;
         };
-        let known = partner.is_some_and(|p| record.zone == ZoneId::Hand(p))
-            || parent
-                .knowledge
-                .live_object_view(record, subjects, &parent.permanents)
-                .card
-                .is_some();
-        let token = markers.is_token(record.card);
-        if known {
-            if token {
-                continue;
-            }
-            if let Some(def) = parent.defs.get(&record.card) {
-                let n = hidden
-                    .identified
+        for card in super::physical_cards(&record, &parent.permanents) {
+            let known = partner.is_some_and(|p| record.zone == ZoneId::Hand(p))
+                || super::identifies_card(
+                    &parent.knowledge,
+                    &parent.permanents,
+                    record,
+                    card,
+                    subjects,
+                );
+            let token = markers.is_token(card);
+            if known {
+                if token {
+                    continue;
+                }
+                if let Some(def) = parent.defs.get(&card) {
+                    let n = hidden
+                        .identified
+                        .entry(record.owner)
+                        .or_default()
+                        .entry(def.card_def_id.clone())
+                        .or_default();
+                    *n = n.saturating_add(1);
+                }
+            } else {
+                if token {
+                    return Err(ForkError::Internal(format!(
+                        "object {} is an unidentified token and has no deck list entry",
+                        id.get()
+                    )));
+                }
+                hidden
+                    .slots
                     .entry(record.owner)
                     .or_default()
-                    .entry(def.card_def_id.clone())
-                    .or_default();
-                *n = n.saturating_add(1);
+                    .push((id, card));
+                hidden.slot_cards.insert(card);
             }
-        } else {
-            if token {
-                return Err(ForkError::Internal(format!(
-                    "object {} is an unidentified token and has no deck list entry",
-                    id.get()
-                )));
-            }
-            hidden
-                .slots
-                .entry(record.owner)
-                .or_default()
-                .push((id, record.card));
-            hidden.slot_cards.insert(record.card);
         }
     }
     Ok(hidden)
 }
 
-/// Step 2: the constrained multiset `M_O` of `owner`, who has `needed` unknown slots.
+/// CR 702.106a, 905.4a: a face-down object in the command zone is a card that names cards
+/// secretly. It never belongs to the deck the other unknown slots are drawn from.
+fn is_agenda_slot(parent: &ForkComponents, id: ObjectId) -> bool {
+    parent
+        .zones
+        .object(id)
+        .is_some_and(|o| o.zone == ZoneId::Command && o.face_down)
+}
+
+/// Step 2: the constrained multiset of `owner`, who has `needed` unknown slots of one kind:
+/// `agenda` slots, or slots of the deck.
 fn pool_for(
     owner: PlayerId,
     needed: usize,
     viewer: PlayerId,
     hidden: &Hidden,
     ctx: &ForkContext,
+    agenda: bool,
 ) -> Result<BTreeMap<String, u64>, ForkError> {
     let exact = owner == viewer || ctx.deck_lists_open;
     let list = if exact {
@@ -192,6 +218,15 @@ fn pool_for(
     }
     let pool: BTreeMap<String, u64> = list
         .iter()
+        .filter(|(d, _)| {
+            ctx.catalog.get(*d).is_some_and(|def| {
+                if agenda {
+                    persona_intrigue::secret_names(def) > 0
+                } else {
+                    !persona_intrigue::supplementary(def)
+                }
+            })
+        })
         .map(|(d, &n)| {
             let left = u64::from(n).saturating_sub(known.get(d).copied().unwrap_or(0));
             (d.clone(), left)
@@ -222,7 +257,7 @@ fn drop_resampled_lki(child: &mut ForkComponents, hidden: &Hidden) {
 
 /// One candidate draw: `needed` `cardDefId`s sampled sequentially without replacement from
 /// `pool` (the module documentation of [`super`], step 5).
-pub(super) fn draw_candidate(
+pub(crate) fn draw_candidate(
     prng: &mut Pcg64Dxsm,
     pool: &BTreeMap<String, u64>,
     needed: usize,
