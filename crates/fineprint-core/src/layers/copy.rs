@@ -351,6 +351,23 @@ fn keep_own(c: &mut Characteristics, own: &Characteristics, field: CopiedCharact
     }
 }
 
+impl ManaValueProvenance {
+    /// That of the back face of a nonmodal double-faced spell or permanent: the front face's
+    /// cost, X counting 0 (CR 202.3b, 202.3e).
+    pub(crate) fn nonmodal_back_face(front_mana_cost: Option<&ManaCostDSL>) -> ManaValueProvenance {
+        // CR 202.3b: calculated as though it had the front face's mana cost.
+        let mana_value = mana_value(
+            &ManaValueSubject::NonmodalBackFace { front_mana_cost },
+            ManaValueContext::OffStack,
+        );
+        ManaValueProvenance {
+            source: ValueSource::Fixed { mana_value },
+            zero_when_copied: true,
+            colors_pinned: false,
+        }
+    }
+}
+
 impl CopiableValues {
     /// Copiable values whose mana value is the characteristics' own ([`ValueSource::Plain`]).
     #[must_use]
@@ -370,19 +387,10 @@ impl CopiableValues {
         characteristics: Characteristics,
         front_mana_cost: Option<ManaCostDSL>,
     ) -> CopiableValues {
-        // CR 202.3b: calculated as though it had the front face's mana cost.
-        let mv = mana_value(
-            &ManaValueSubject::NonmodalBackFace {
-                front_mana_cost: front_mana_cost.as_ref(),
-            },
-            ManaValueContext::OffStack,
-        );
-        CopiableValues {
+        CopiableValues::with_provenance(
             characteristics,
-            source: ValueSource::Fixed { mana_value: mv },
-            zero_when_copied: true,
-            colors_pinned: false,
-        }
+            ManaValueProvenance::nonmodal_back_face(front_mana_cost.as_ref()),
+        )
     }
 
     /// A melded permanent: the combined back face's characteristics and the sum of the front

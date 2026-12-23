@@ -30,6 +30,10 @@ const MOVED_SOURCE: &str = "source.moved";
 /// The binding under which the source of a leaves-the-battlefield trigger is followed.
 pub(super) const SELF_VAR: &str = "SELF";
 
+/// The binding of what the source of a triggered ability became when an earlier instruction of
+/// that ability moved it (CR 400.7j). CAST_FROM of SELF reads it.
+pub(super) const MOVED_BY_ABILITY: &str = "SELF@movedByAbility";
+
 /// The keywords whose expansion has activated abilities, ascending. SOLVED has one only when
 /// the ability it wraps is activated (CR 702.169a).
 const ACTIVATED: [&str; 25] = [
@@ -122,6 +126,22 @@ fn moves_source(i: &Instruction) -> bool {
             ..
         }
     )
+}
+
+/// Whether `i` moves or casts the source of its ability, itself or in the body of an option or
+/// condition.
+fn follows_source(i: &Instruction) -> bool {
+    let any = |body: &[Instruction]| body.iter().any(follows_source);
+    match i {
+        Instruction::CastFrom { objects, .. } => {
+            matches!(objects, ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
+        }
+        Instruction::May { body, .. } | Instruction::Unless { body, .. } => any(body),
+        Instruction::If {
+            then, otherwise, ..
+        } => any(then) || otherwise.as_deref().is_some_and(any),
+        _ => moves_source(i),
+    }
 }
 
 /// CR 702.84a. The replacement of an unearthed permanent. It belongs to the resolved ability, so
@@ -247,9 +267,10 @@ impl World {
     }
 
     /// CR 400.7e, 400.7j. Before instruction `index` of `e`, finds the object that the source
-    /// became: for an activated ability, when its own cost or effect moved it; for a
-    /// leaves-the-battlefield trigger, only for an instruction that moves the source, since the
-    /// others refer to it as it last existed.
+    /// became: for an activated ability, when its own cost or effect moved it; for a triggered
+    /// ability, only for an instruction that moves or casts the source, since the others refer
+    /// to it as it last existed, and only when an earlier instruction of the ability moved it or
+    /// (to move it) when leaving the battlefield is what it triggered on.
     pub(super) fn follow_source(&mut self, ctx: &mut EvalContext, e: &StackEntry, index: usize) {
         use crate::triggers::{LookBackKind, look_back_kind};
         let Some(source) = e.source else {
@@ -273,7 +294,7 @@ impl World {
                     ctx.source = Some(new);
                 }
             }
-            EntryKind::Triggered(t) if !present => {
+            EntryKind::Triggered(t) => {
                 let left = matches!(
                     t.snapshot.as_ref().map(|a| &a.trigger),
                     Some(Trigger::Event(m))
@@ -285,9 +306,40 @@ impl World {
                             Some(LookBackKind::LeavesBattlefield | LookBackKind::Sacrificed)
                         )
                 );
-                if let Some(new) = self.public_successor(source).filter(|_| left) {
+                // The object whose move is the ability's own, once it made one.
+                let ours = self
+                    .memories
+                    .get(e.id)
+                    .and_then(|m| match m.choice(MOVED_SOURCE) {
+                        Some(ChoiceValue::Number(n)) => u64::try_from(*n).ok(),
+                        _ => None,
+                    })
+                    .map(ObjectId::new);
+                let found = match ours {
+                    Some(old) => self.public_successor(old),
+                    None if present => Some(source),
+                    None => self.public_successor(source).filter(|_| left),
+                };
+                let Some(found) = found else {
+                    return;
+                };
+                if found != source {
                     ctx.bindings
-                        .insert(moved_key(SELF_VAR), vec![Referent::Object(new)]);
+                        .insert(moved_key(SELF_VAR), vec![Referent::Object(found)]);
+                    if ours.is_some() {
+                        ctx.bindings
+                            .insert(MOVED_BY_ABILITY.into(), vec![Referent::Object(found)]);
+                    }
+                }
+                // Noted only for a later instruction that looks for it, so the state of other
+                // abilities keeps its encoding.
+                if moves_source(&e.instructions[index])
+                    && e.instructions[index + 1..].iter().any(follows_source)
+                    && let Ok(id) = i64::try_from(found.get())
+                {
+                    self.memories
+                        .get_mut_or_default(e.id)
+                        .set_choice(MOVED_SOURCE, ChoiceValue::Number(id));
                 }
             }
             _ => {}

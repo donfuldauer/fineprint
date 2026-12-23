@@ -280,7 +280,11 @@ fn catalogue() -> Vec<Case> {
         case(
             "CAST_FROM",
             vec![("objects", obj())],
-            vec![("withoutPaying", json!(true)), ("altCost", costs())],
+            vec![
+                ("withoutPaying", json!(true)),
+                ("altCost", costs()),
+                ("transformed", json!(true)),
+            ],
         ),
         case(
             "TAP_OR_UNTAP",
@@ -546,7 +550,7 @@ fn req_dsl_010_false_flags_distinct_from_absent() {
             assert_ne!(absent, with_true, "{} {k}", c.op);
         }
     }
-    assert_eq!(seen, 10);
+    assert_eq!(seen, 11);
 }
 
 /// REQ-DSL-010 (rule A6): `op` must be one of the 72 names exactly.
@@ -1262,6 +1266,36 @@ fn req_dsl_010_empty_lists_rejected() {
     reject::<Instruction>(r#"{"op":"WATERBEND","cost":[{"cost":"TAP_SOURCE"},{"cost":"NOPE"}]}"#);
 }
 
+/// REQ-DSL-010; CR 712.8, 712.8a: `CAST_FROM.transformed` is an optional boolean. An absent flag
+/// keeps the earlier canonical bytes and decodes as absent, never as `false`.
+#[test]
+fn req_dsl_010_cast_from_transformed() {
+    let flag = |i: &Instruction| match i {
+        Instruction::CastFrom { transformed, .. } => *transformed,
+        other => panic!("{other:?}"),
+    };
+    let plain = r#"{"objects":{"ref":"SELF"},"op":"CAST_FROM","withoutPaying":true}"#;
+    let decoded: Instruction = serde_json::from_str(plain).expect("decode");
+    assert_eq!(flag(&decoded), None);
+    assert_eq!(
+        to_canonical_vec(&decoded).expect("encode"),
+        plain.as_bytes()
+    );
+    for set in [true, false] {
+        let doc = format!(
+            r#"{{"objects":{{"ref":"SELF"}},"op":"CAST_FROM","transformed":{set},"withoutPaying":true}}"#
+        );
+        let decoded: Instruction = serde_json::from_str(&doc).expect("decode");
+        assert_eq!(flag(&decoded), Some(set));
+        assert_eq!(to_canonical_vec(&decoded).expect("encode"), doc.as_bytes());
+    }
+    for bad in ["null", "1", "\"true\"", "[]", "{}"] {
+        reject::<Instruction>(&format!(
+            r#"{{"objects":{{"ref":"SELF"}},"op":"CAST_FROM","transformed":{bad}}}"#
+        ));
+    }
+}
+
 /// REQ-DSL-010: hand-built empty lists and invalid strings fail to serialise.
 #[test]
 fn req_dsl_010_hand_built_invalid_not_written() {
@@ -1277,6 +1311,7 @@ fn req_dsl_010_hand_built_invalid_not_written() {
             objects: self_sel(),
             without_paying: None,
             alt_cost: Some(vec![]),
+            transformed: None,
         },
         Instruction::Unless {
             payer: ctrl(),
