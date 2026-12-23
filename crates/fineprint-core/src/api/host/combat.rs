@@ -1171,6 +1171,14 @@ impl AttackHost for World {
     fn target_matches(&self, entry: &RuleEntry, _creature: ObjectId, target: AttackTarget) -> bool {
         match target {
             AttackTarget::Permanent(id) => self.combat_selects(entry, "attackTarget", id),
+            // CR 608.2h. A player named by a resolved effect was fixed then.
+            AttackTarget::Player(p)
+                if let Some(bound) = entry.modification.params.get("boundPlayers:attackTarget") =>
+            {
+                bound
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().any(|v| v.as_u64() == Some(p.get())))
+            }
             AttackTarget::Player(p) => entry
                 .modification
                 .params

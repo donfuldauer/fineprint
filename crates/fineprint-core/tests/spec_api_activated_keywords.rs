@@ -376,6 +376,52 @@ fn token(t: &Table) -> Value {
     all[0].clone()
 }
 
+/// REQ-ACT-001, CR 702.141a. Encore makes one token for each opponent. Each has haste, attacks
+/// its own opponent if able, and is sacrificed at the beginning of the next end step.
+#[test]
+fn req_act_001_encore_token_per_opponent() {
+    let mut t = seats(creature("{4}", cost_only("ENCORE")), "graveyards", &[], 3);
+    use_it(&mut t);
+    assert_eq!(t.count("exile", SUBJECT), 1);
+    let ids: Vec<_> = tokens(&t).iter().map(|o| o["objectId"].clone()).collect();
+    assert_eq!(ids.len(), 2, "{ids:?}");
+    for _ in 0..40 {
+        if matches!(t.request().payload, ChoicePayload::DeclareAttackers { .. }) {
+            break;
+        }
+        t.step();
+    }
+    let q = t.request();
+    let ChoicePayload::DeclareAttackers { attackers, .. } = &q.payload else {
+        panic!("no attack: {q:?}")
+    };
+    let mine: Vec<_> = attackers
+        .iter()
+        .filter(|a| ids.contains(&json!(format!("OBJ_{}", a.0.get()))))
+        .collect();
+    assert_eq!(mine.len(), 2, "haste: {attackers:?}");
+    let declare = |x: usize, y: usize| R::SubmitAttackers {
+        attacks: vec![(mine[0].0, mine[0].1[x]), (mine[1].0, mine[1].1[y])],
+    };
+    // Tokens were made for the opponents in turn order.
+    let refused = |t: &mut Table, a: R| {
+        let q = t.request();
+        support::respond(&mut t.engine, t.session, q.chooser, q.request_id, a).is_err()
+            || t.request().request_id == q.request_id
+            || matches!(t.request().payload, ChoicePayload::DeclareAttackers { .. })
+    };
+    assert!(refused(&mut t, R::SubmitAttackers { attacks: vec![] }));
+    assert!(refused(&mut t, declare(0, 0)));
+    assert!(refused(&mut t, declare(1, 0)));
+    t.answer(declare(0, 1));
+    assert!(!matches!(
+        t.request().payload,
+        ChoicePayload::DeclareAttackers { .. }
+    ));
+    t.advance_to(2, "MAIN");
+    assert!(tokens(&t).is_empty(), "sacrificed");
+}
+
 /// A sorcery with one target creature; the match below offers it the subject first.
 fn aimed(id: &str, effect: Value) -> CardDefinitionDSL {
     let targets = json!([{"slot": 0, "min": 1, "max": 1, "selector": creatures()}]);

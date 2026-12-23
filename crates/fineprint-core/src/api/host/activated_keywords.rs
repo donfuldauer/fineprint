@@ -6,12 +6,15 @@
 //! those abilities that their DSL expansion does not state (REQ-DSL-014, REQ-ACT-001).
 use super::instructions::moved_key;
 use super::*;
+use crate::choice::{ChoiceContext, Interrupt};
 use crate::events::Step;
 use crate::interp::{EvalContext, Referent};
 use crate::resolve::{EntryKind, StackEntry};
 use fineprint_dsl::ability::{
-    AbilityAST, ActivatedAbilityAST, EventSubject, KeywordInstanceAST, Trigger,
+    AbilityAST, ActivatedAbilityAST, EventSubject, KeywordInstanceAST, RuleKind, RuleModification,
+    StaticEffect, Trigger,
 };
+use fineprint_dsl::effect::{DurationAST, Instruction};
 use fineprint_dsl::expr::{ObjectSelectorAST, ReferenceAST};
 
 /// The binding under which the source of a leaves-the-battlefield trigger is followed.
@@ -19,11 +22,12 @@ pub(super) const SELF_VAR: &str = "SELF";
 
 /// The keywords whose expansion has activated abilities, ascending. SOLVED has one only when
 /// the ability it wraps is activated (CR 702.169a).
-const ACTIVATED: [&str; 20] = [
+const ACTIVATED: [&str; 21] = [
     "AURA_SWAP",
     "CREW",
     "CYCLING",
     "EMBALM",
+    "ENCORE",
     "EQUIP",
     "ETERNALIZE",
     "EXHAUST",
@@ -106,6 +110,37 @@ impl World {
                         && ability_id.strip_suffix(".k0") == Some(k.base.ability_id.as_str()))
                 })
             })
+    }
+
+    /// CR 508.1d, 702.141a. Each token attacks the named player this turn if able.
+    pub(super) fn attack_requirement(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        ctx: &EvalContext,
+        tokens: &[ObjectId],
+        player: &serde_json::Value,
+    ) -> Result<(), Interrupt> {
+        let var = "$mustAttack";
+        let mut rule = RuleModification::new(RuleKind::AttackRequirement);
+        rule.params.insert(
+            "attackers".into(),
+            serde_json::json!({"ref": "BOUND", "var": var}),
+        );
+        rule.params.insert("attackTarget".into(), player.clone());
+        let step = Instruction::CreateContinuousEffect {
+            effects: vec![StaticEffect::Rule(rule)],
+            duration: DurationAST::UntilEndOfTurn,
+            lock_affected_set: None,
+        };
+        // One requirement for each creature.
+        for &token in tokens {
+            let mut local = ctx.clone();
+            local
+                .bindings
+                .insert(var.into(), vec![Referent::Object(token)]);
+            self.instruction(choices, &local, &step)?;
+        }
+        Ok(())
     }
 
     /// CR 400.7e. Finds the object that the source of a leaves-the-battlefield trigger became, for
