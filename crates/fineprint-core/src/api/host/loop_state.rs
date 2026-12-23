@@ -4,10 +4,14 @@
 //! REQ-LOOP-001. Addresses are ranks in zone order, never allocation offsets.
 use super::*;
 use crate::choice::ChoiceTarget;
+use crate::effects::{ExileReturn, ExpiryHook};
 use crate::events::{HistoryQuery, HistoryScope, HistoryStat};
 use crate::interp::{EvalContext, eval_value};
 use crate::loops::LoopComponents;
+use crate::replacement::{Action, BusEventKind, Modification};
 use crate::triggers::{EventField, PendingTrigger};
+use fineprint_dsl::ability::{Trigger, TriggeredAbilityAST};
+use fineprint_dsl::effect::Instruction;
 use fineprint_dsl::expr::{PredicateAST, ValueExpressionAST};
 
 impl World {
@@ -149,9 +153,24 @@ impl World {
             }
         }
         out.insert("zones".into(), data);
+        // CR 704.5x, 704.5y. Choosing a protector is progress even if nothing else changes.
+        let mut data = Vec::new();
+        for (id, rank) in &ranks {
+            if let Some(player) = self.sba_env.battle_protector(*id) {
+                rank.encode_canonical(&mut data);
+                player.encode_canonical(&mut data);
+            }
+        }
+        if !data.is_empty() {
+            out.insert("protectors".into(), data);
+        }
         let data = self.limit_position(&ordered);
         if !data.is_empty() {
             out.insert("limits".into(), data);
+        }
+        let data = self.pending_position(&ranks);
+        if !data.is_empty() {
+            out.insert("pending".into(), data);
         }
         let data = self.condition_position(&ordered);
         if !data.is_empty() {
@@ -309,8 +328,133 @@ impl World {
         data
     }
 
+    /// SRS 12.1 item 1. A chain that uses up shields (CR 615.7, 701.19a) or waits for scheduled
+    /// returns from exile (CR 610.3) ends by itself, so it is not a mandatory loop (CR 104.4b).
+    /// Objects are ranks, and an entry about an object that no longer exists is omitted. Equal
+    /// shields count only up to [`MEMORY_WINDOW`] and equal effects without a use limit once, so
+    /// a chain that keeps adding them cannot hide a repeated position.
+    fn pending_position(&self, ranks: &BTreeMap<ObjectId, u64>) -> Vec<u8> {
+        let rank = |id: ObjectId| ranks.get(&id).copied().unwrap_or(0);
+        let ends = |hook: &ExpiryHook, out: &mut Vec<u8>| {
+            let ranked = |id: ObjectId| ObjectId::new(rank(id));
+            let hook = match hook {
+                ExpiryHook::SourceLeavesBattlefield(id) => {
+                    ExpiryHook::SourceLeavesBattlefield(ranked(*id))
+                }
+                ExpiryHook::PlayerStopsControlling { object, player } => {
+                    ExpiryHook::PlayerStopsControlling {
+                        object: ranked(*object),
+                        player: *player,
+                    }
+                }
+                other => other.clone(),
+            };
+            super::play::encode_expiry(&hook, out);
+        };
+        let exiled = |ret: &ExileReturn, out: &mut Vec<u8>| {
+            rank(ret.object).encode_canonical(out);
+            ret.owner.encode_canonical(out);
+            out.push(ret.return_to.tag());
+            ret.source.map(rank).encode_canonical(out);
+            ret.face_down.encode_canonical(out);
+        };
+        let waits = |ret: &ExileReturn| {
+            self.zones
+                .object(ret.object)
+                .is_some_and(|o| o.zone == ZoneId::Exile)
+        };
+        let hooks = &self.play.hooks;
+        let mut data = Vec::new();
+        for (ret, hook) in hooks.returns.iter().filter(|(ret, _)| waits(ret)) {
+            data.push(0);
+            exiled(ret, &mut data);
+            ends(hook, &mut data);
+        }
+        // Only the order of the events counts, never their growing position in the log.
+        let mut last = None;
+        for (at, ret) in hooks.due.iter().filter(|(_, ret)| waits(ret)) {
+            data.push(1);
+            (last.replace(*at) == Some(*at)).encode_canonical(&mut data);
+            exiled(ret, &mut data);
+        }
+        let mut shields: BTreeMap<Vec<u8>, (u64, u64)> = BTreeMap::new();
+        for id in self.replacements.ids() {
+            let Some(effect) = self.replacements.get(id) else {
+                continue;
+            };
+            let matcher = &effect.matcher;
+            if matcher.affected_object.is_some_and(|o| rank(o) == 0) {
+                continue;
+            }
+            let mut key = Vec::new();
+            effect.source.map(rank).encode_canonical(&mut key);
+            // The default description holds the ever-growing effect id.
+            if effect.description != format!("effect {}", id.get()) {
+                effect.description.encode_canonical(&mut key);
+            }
+            effect.tier.encode_canonical(&mut key);
+            let mut ranked = matcher.clone();
+            let place = |o: &mut ObjectId| *o = ObjectId::new(rank(*o));
+            ranked.affected_object.iter_mut().for_each(place);
+            ranked
+                .requires_counter
+                .iter_mut()
+                .for_each(|(o, _)| place(o));
+            ranked.encode_canonical(&mut key);
+            effect.contained.encode_canonical(&mut key);
+            let children = match &effect.action {
+                Action::Modify(change) => {
+                    key.push(0);
+                    match change {
+                        Modification::EntersAsCopyOf(id) => {
+                            Modification::EntersAsCopyOf(ObjectId::new(rank(*id)))
+                        }
+                        other => *other,
+                    }
+                    .encode_canonical(&mut key);
+                    &[][..]
+                }
+                Action::Skip => {
+                    key.push(1);
+                    &[][..]
+                }
+                Action::Instead(events) => {
+                    key.push(2);
+                    events
+                }
+                Action::Prevent { then } => {
+                    key.push(3);
+                    then
+                }
+            };
+            // The events name objects by id; their kinds tell the effects of one source apart.
+            children
+                .iter()
+                .map(BusEventKind::of)
+                .collect::<Vec<_>>()
+                .encode_canonical(&mut key);
+            effect.shield.encode_canonical(&mut key);
+            for (_, hook) in hooks.shields.iter().filter(|(shield, _)| *shield == id) {
+                ends(hook, &mut key);
+            }
+            let limit = if effect.shield.is_some() {
+                MEMORY_WINDOW.unsigned_abs()
+            } else {
+                1
+            };
+            let (count, cap) = shields.entry(key).or_insert((0, limit));
+            *count = (*count + 1).min(*cap);
+        }
+        for (key, (count, _)) in shields {
+            data.push(2);
+            key.encode_canonical(&mut data);
+            count.encode_canonical(&mut data);
+        }
+        data
+    }
+
     /// SRS 12.1 item 1. A number an object remembers can end a chain through an intervening "if"
-    /// (CR 603.4), so the chain is not a mandatory loop (CR 104.4b). Each comparison that reads
+    /// (CR 603.4) or a condition inside the effect of a triggered ability (CR 608.2c), so the chain is not a mandatory loop (CR 104.4b). Each comparison that reads
     /// one is kept as its distance from the threshold, never the number itself: beyond
     /// [`MEMORY_WINDOW`] the distance stops changing, so a total that grows forever cannot hide a
     /// repeated position. A remembered number that no condition reads is omitted.
@@ -333,13 +477,12 @@ impl World {
             let Some(rank) = ranks.get(&reg.source) else {
                 continue;
             };
-            let Some(condition) = &reg.ability.intervening_if else {
-                continue;
-            };
             let mut ctx = EvalContext::new(reg.controller);
             ctx.source = Some(reg.source);
             let mut distances = Vec::new();
-            self.memory_distances(&ctx, condition, &mut distances);
+            for condition in trigger_conditions(&reg.ability) {
+                self.memory_distances(&ctx, condition, &mut distances);
+            }
             if !distances.is_empty() {
                 rank.encode_canonical(&mut data);
                 reg.ability.base.ability_id.encode_canonical(&mut data);
@@ -385,6 +528,68 @@ impl World {
 /// apart. A counter that runs down to its threshold from within the window ends its chain; one
 /// that keeps moving away repeats its position after this many steps.
 const MEMORY_WINDOW: i64 = 32;
+
+/// Every condition of `ability` that decides what it does: its gate, its intervening "if" and
+/// those of its instructions.
+fn trigger_conditions(ability: &TriggeredAbilityAST) -> Vec<&PredicateAST> {
+    let mut out: Vec<_> = ability
+        .base
+        .condition
+        .iter()
+        .chain(&ability.intervening_if)
+        .collect();
+    effect_conditions(&ability.effect, &mut out);
+    for mode in ability.modes.iter().flat_map(|m| &m.modes) {
+        effect_conditions(&mode.effect, &mut out);
+    }
+    out
+}
+
+/// Every condition of `effect` and its nested bodies, in instruction order.
+fn effect_conditions<'a>(effect: &'a [Instruction], out: &mut Vec<&'a PredicateAST>) {
+    for instruction in effect {
+        match instruction {
+            Instruction::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                out.push(cond);
+                effect_conditions(then, out);
+                effect_conditions(otherwise.as_deref().unwrap_or_default(), out);
+            }
+            Instruction::RepeatWhile { cond, body, .. } => {
+                out.push(cond);
+                effect_conditions(body, out);
+            }
+            Instruction::ForEach { body, .. }
+            | Instruction::Repeat { body, .. }
+            | Instruction::May { body, .. }
+            | Instruction::Unless { body, .. } => effect_conditions(body, out),
+            Instruction::ChooseMode { modes, .. } => {
+                for mode in modes {
+                    effect_conditions(&mode.effect, out);
+                }
+            }
+            Instruction::CreateDelayedTrigger {
+                trigger, effect, ..
+            } => {
+                if let Trigger::State(condition) = trigger {
+                    out.push(condition);
+                }
+                effect_conditions(effect, out);
+            }
+            Instruction::ReflexiveTrigger {
+                if_action_taken,
+                effect,
+            } => {
+                effect_conditions(if_action_taken, out);
+                effect_conditions(effect, out);
+            }
+            _ => {}
+        }
+    }
+}
 
 /// Whether `value` reads a number the source remembers. Costs paid for a spell never change and
 /// the damage flag of the turn is already in the `turn` component.

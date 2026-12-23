@@ -561,11 +561,83 @@ impl World {
     fn defense(&self, target: AttackTarget) -> Option<PlayerId> {
         match target {
             AttackTarget::Player(p) => Some(p),
-            AttackTarget::Permanent(id) => self
-                .sba_env
-                .battle_protector(id)
-                .or_else(|| self.combat_object(id)?.controller),
+            AttackTarget::Permanent(id) => {
+                let card = self.combat_object(id);
+                // CR 310.9g. A permanent that stopped being a battle keeps its protector.
+                self.sba_env
+                    .battle_protector(id)
+                    .filter(|_| {
+                        card.as_ref()
+                            .is_none_or(|c| c.characteristics.card_types.contains("Battle"))
+                    })
+                    .or(card?.controller)
+            }
         }
+    }
+
+    /// CR 506.4, 506.4c-e. Removes from combat what no longer has the card types its place in
+    /// combat needs. Call it whenever continuous effects may have changed: a permanent that
+    /// regains the type later does not return to combat.
+    pub(super) fn leave_combat_by_type(&mut self) -> Result<(), Interrupt> {
+        let mut fighting = BTreeSet::new();
+        // Each attacked permanent, with the player its attackers were declared against.
+        let mut attacked = BTreeMap::new();
+        for id in self.permanents.ids() {
+            let Some(p) = self.permanents.get(id) else {
+                continue;
+            };
+            let combat = p.combat();
+            if combat.attack != Attacking::NotAttacking || !combat.blocking.is_empty() {
+                fighting.insert(id);
+            }
+            if let Attacking::Attacking(Some(AttackTarget::Permanent(target))) = combat.attack
+                && self.permanents.get(target).is_some()
+            {
+                attacked.insert(target, self.permanents.defending_player(id));
+            }
+        }
+        let ids: Vec<ObjectId> = attacked
+            .keys()
+            .copied()
+            .chain(fighting.iter().copied())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut cards = self.evaluated_permanents(&ids);
+        for id in ids {
+            let Some(card) = cards.remove(&id).or_else(|| self.combat_object(id)) else {
+                continue;
+            };
+            let types = &card.characteristics.card_types;
+            let battle = types.contains("Battle");
+            let fights = fighting.contains(&id);
+            // CR 506.4e. An attacked battle that is now only a luminary stays attacked if its
+            // protector, the recorded defender, controls it.
+            let still_attacked = attacked.get(&id).is_some_and(|&defender| {
+                battle
+                    || (types.contains("Luminary")
+                        && (defender.is_none() || defender == card.controller))
+            });
+            let fight_ends = fights && (battle || !types.contains("Creature"));
+            let attack_ends = attacked.contains_key(&id) && !still_attacked;
+            let result = if fight_ends && still_attacked && !battle {
+                // CR 506.4d. It is still a luminary that is being attacked.
+                self.permanents.stop_fighting(id)
+            } else if attack_ends && fights && !fight_ends {
+                // CR 506.4d. It is still a blocking creature.
+                self.permanents.stop_being_attacked(id);
+                Ok(())
+            } else if fight_ends || attack_ends {
+                self.permanents.remove_from_combat(id)
+            } else {
+                Ok(())
+            };
+            result.map_err(|e| failure(format!("leaving combat: {e:?}")))?;
+        }
+        Ok(())
     }
 
     pub(super) fn combat_defender(&self, attacker: ObjectId) -> Option<PlayerId> {
@@ -2053,6 +2125,59 @@ mod tests {
         later.set_blocked(a, true);
         assert!(!later.is_blocked(c));
         assert_eq!(later.attacking_band(a), BTreeSet::from([a]));
+    }
+
+    // CR 506.4d, 506.4e. REQ-TURN-002. A permanent with two places in combat, or attacked as
+    // both a luminary and a battle, leaves only the place whose card type it lost.
+    #[test]
+    fn req_turn_002_losing_one_of_two_card_types() {
+        let set = |w: &mut World, id: ObjectId, types: &[&str]| {
+            let card = w.zones.object(id).expect("object").card;
+            let face = &mut Arc::make_mut(&mut w.defs)
+                .get_mut(&card)
+                .expect("card")
+                .faces[0];
+            face.card_types = types.iter().map(|t| (*t).to_owned()).collect();
+        };
+        // What `a` attacks and `b` blocks after `b`, attacked by and blocking `a` at once,
+        // changes from `before` to `after`.
+        let run = |protector: Option<PlayerId>, before: &[&str], after: &[&str]| {
+            let (mut w, a, b) = board(&[], &[]);
+            set(&mut w, b, before);
+            if let Some(p) = protector {
+                w.sba_env.set_battle_protector(b, p);
+            }
+            w.set_attacking(a, AttackTarget::Permanent(b));
+            if before.contains(&"Creature") {
+                w.permanents.set_blocking(b, &[a]).expect("block");
+            }
+            w.leave_combat_by_type().expect("unchanged");
+            let attack = |w: &World| w.permanents.get(a).expect("attacker").combat().attack;
+            assert_eq!(
+                attack(&w),
+                Attacking::Attacking(Some(AttackTarget::Permanent(b)))
+            );
+            set(&mut w, b, after);
+            w.leave_combat_by_type().expect("changed");
+            let blocks = !w
+                .permanents
+                .get(b)
+                .expect("blocker")
+                .combat()
+                .blocking
+                .is_empty();
+            (attack(&w) != Attacking::Attacking(None), blocks)
+        };
+        let both = ["Creature", "Luminary"];
+        assert_eq!(run(None, &both, &["Luminary"]), (true, false));
+        assert_eq!(run(None, &both, &["Creature"]), (false, true));
+        assert_eq!(run(None, &both, &["Artifact"]), (false, false));
+        assert_eq!(run(None, &both, &["Battle", "Creature"]), (false, false));
+        let both = ["Battle", "Luminary"];
+        assert_eq!(run(Some(P1), &both, &["Battle"]), (true, false));
+        assert_eq!(run(Some(P1), &both, &["Luminary"]), (false, false));
+        assert_eq!(run(Some(P2), &both, &["Luminary"]), (true, false));
+        assert_eq!(run(Some(P2), &both, &["Artifact"]), (false, false));
     }
 
     // CR 510.2. Combat damage is simultaneous.

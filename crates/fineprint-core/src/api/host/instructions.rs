@@ -206,6 +206,10 @@ impl World {
         if result.is_ok() && installed(self) != before {
             self.refresh_statics(&[])?;
         }
+        // CR 506.4. A later instruction can give the lost card type back.
+        if result.is_ok() {
+            self.leave_combat_by_type()?;
+        }
         result
     }
     fn dispatch(
@@ -727,6 +731,8 @@ impl World {
             }
         }
         self.expire_flow(Some(&event))?;
+        // CR 506.4. The damage of a step comes before the next state-based actions.
+        self.leave_combat_by_type()?;
         let absent = match event {
             TurnEvent::TurnBegins { player, .. } if self.has_lost(player) => Some(player),
             _ => None,
@@ -816,6 +822,32 @@ impl World {
         }
         Ok(())
     }
+    // CR 701.43a. The exertions of a player end with that player's untap step, also when nothing
+    // untapped in it (docs/DECISIONS.md "#46 FP-045 — Untap call without a choice").
+    fn end_exertions(&mut self) -> Result<(), Interrupt> {
+        let Some(active) = self.active_player() else {
+            return Ok(());
+        };
+        for player in crate::format::paired::members(&self.game, active) {
+            self.clear_exertions(player)?;
+        }
+        Ok(())
+    }
+    pub(super) fn clear_exertions(&mut self, player: PlayerId) -> Result<(), Interrupt> {
+        let key = format!("exertedBy:{}", player.get());
+        for id in self.permanents.ids() {
+            if self
+                .permanents
+                .get(id)
+                .is_some_and(|p| p.designation(&key).is_some())
+            {
+                self.permanents
+                    .clear_designation(id, &key)
+                    .map_err(|e| failure(format!("{e:?}")))?;
+            }
+        }
+        Ok(())
+    }
     pub(super) fn expire(&mut self, at: ExpiryPoint) -> Result<(), Interrupt> {
         if self.game_over.is_some() {
             return Ok(());
@@ -841,6 +873,7 @@ impl World {
                 self.fire_hooks(TurnEvent::CombatPhaseEnds)?;
                 return self.return_exiled_unprompted();
             }
+            ExpiryPoint::EndStep(Step::Untap) => return self.end_exertions(),
             _ => return Ok(()),
         };
         if let Some(active_player) = self.active_player() {

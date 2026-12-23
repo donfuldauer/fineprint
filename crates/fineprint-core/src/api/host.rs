@@ -910,6 +910,8 @@ impl HeartbeatHost for World {
         self.refresh_dungeons();
         self.refresh_chapters();
         self.refresh_counts()?;
+        // CR 506.4. Before the checks and before anyone gets priority.
+        self.leave_combat_by_type()?;
         let snap = self.clone();
         let board = Board::of(&snap);
         let env = GameEnvironment::new(&snap.game, &board);
@@ -1262,18 +1264,7 @@ impl TurnHost for World {
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
         self.return_exiled(choices)?;
-        let key = format!("exertedBy:{}", active.get());
-        for id in self.permanents.ids() {
-            if self
-                .permanents
-                .get(id)
-                .is_some_and(|p| p.designation(&key).is_some())
-            {
-                self.permanents
-                    .clear_designation(id, &key)
-                    .map_err(|e| failure(format!("{e:?}")))?;
-            }
-        }
+        self.clear_exertions(active)?;
         let events = permanents
             .iter()
             .map(|&object| GameEvent::Untap { object })
