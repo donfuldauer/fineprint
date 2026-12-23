@@ -110,6 +110,20 @@ impl TriggerEvent {
         self
     }
 
+    /// The player this occurrence affects, by which a `batchBy: "PLAYER"` matcher groups a
+    /// batch (REQ-EVENT-002, CR 603.2c, CR 700.1): the subject player (whose card was milled or
+    /// discarded, CR 701.9a; who sacrificed, CR 701.21a), otherwise the player in the field
+    /// `recipient` (who was dealt the damage, CR 120.3a). `None` for an occurrence that affects
+    /// no player, such as damage dealt to a permanent.
+    #[must_use]
+    pub fn affected_player(&self) -> Option<PlayerId> {
+        self.subject_player
+            .or_else(|| match self.fields.get("recipient") {
+                Some(EventField::Player(p)) => Some(*p),
+                _ => None,
+            })
+    }
+
     /// This occurrence with the subject object `object` in both views.
     fn with_same_object(self, object: ObjectId) -> TriggerEvent {
         self.with_object(Some(object), Some(object))

@@ -14,10 +14,12 @@ use std::collections::BTreeMap;
 
 use fineprint_core::memory::MemoryTable;
 use fineprint_core::triggers::{
-    EventField, LookBackKind, StateView, TriggerEvent, TriggerRegistration, WaitingTriggers,
-    detect, detect_with_pre_event_memory, look_back_kind,
+    EventField, LookBackKind, StateView, TriggerEvent, TriggerRegistration, WaitingTrigger,
+    WaitingTriggers, detect, detect_with_pre_event_memory, look_back_kind,
 };
-use fineprint_dsl::ability::{EventBatch as DslBatch, EventKind, StepId, Trigger};
+use fineprint_dsl::ability::{
+    EventBatch as DslBatch, EventKind, EventMatcher, StepId, Trigger, TriggeredAbilityAST,
+};
 use fineprint_dsl::expr::{PlayerGroup, PlayerSelectorAST, PredicateAST, Zone};
 use support::*;
 
@@ -755,6 +757,387 @@ fn spec_triggers_detect_each_mixed_views_two_triggers() {
 }
 
 // =============================================================================================
+// J2b. batchBy PLAYER: one trigger per affected player (CR 603.2c, 700.1)
+// =============================================================================================
+
+/// `mm` as a ONE_OR_MORE matcher with `batchBy: "PLAYER"`, built through its wire form.
+fn by_player(mm: EventMatcher) -> EventMatcher {
+    let mut v = serde_json::to_value(&mm).expect("serialises");
+    v["batch"] = serde_json::json!("ONE_OR_MORE");
+    v["batchBy"] = serde_json::json!("PLAYER");
+    serde_json::from_value(v).expect("batchBy PLAYER with ONE_OR_MORE decodes")
+}
+
+/// The control: `mm` as a ONE_OR_MORE matcher without `batchBy`.
+fn per_batch(mm: EventMatcher) -> EventMatcher {
+    batch(mm, Some(DslBatch::OneOrMore))
+}
+
+/// A one-ability environment (source 1, player 1) that knows the ability in both views.
+fn one_env(a: TriggeredAbilityAST) -> FakeEnv {
+    FakeEnv::new().with_both(reg(1, P1, a))
+}
+
+/// The event indices of every trigger, in output order.
+fn indices(out: &[WaitingTrigger]) -> Vec<Vec<usize>> {
+    out.iter().map(|t| t.event_indices.clone()).collect()
+}
+
+/// The bindings a `bind` member can name (`$` then letters, digits or `_`, SRS 14.4.1); the
+/// engine may keep its own notes under names no card can write.
+fn captured(t: &WaitingTrigger) -> BTreeMap<String, EventField> {
+    let legal = |k: &str| {
+        k.strip_prefix('$')
+            .is_some_and(|n| n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+    };
+    let mut b = t.bindings.clone();
+    b.retain(|k, _| legal(k));
+    b
+}
+
+/// A DAMAGE_DEALT event about object `recipient`'s source with the given recipient field.
+fn damage_to(source: u64, recipient: EventField) -> TriggerEvent {
+    ev_obj(&[K::DamageDealt], Some(source), Some(source)).with_field("recipient", recipient)
+}
+
+// REQ-EVENT-002, CR 603.2c, 700.1, 701.17b, 701.9a, 701.21a: MILLED, DISCARDED and SACRIFICED
+// with batchBy PLAYER trigger once per affected player, several events of one player counting
+// once and events of players interleaved; without batchBy, once for the batch.
+#[test]
+fn spec_triggers_detect_batch_by_player_one_per_player() {
+    for kind in [K::Milled, K::Discarded, K::Sacrificed] {
+        let e = |n: u64, p| ev_obj(&[kind], Some(n), Some(n + 50)).with_player(p);
+        let events = vec![e(1, P3), e(2, P3), e(3, P1), e(4, P2), e(5, P1)];
+        let out = run(&one_env(ability("a1", by_player(m(kind)))), &events);
+        assert_eq!(
+            indices(&out),
+            vec![vec![0, 1], vec![2, 4], vec![3]],
+            "{kind:?}"
+        );
+        assert!(out.iter().all(|t| t.controller == P1 && t.source == oid(1)));
+
+        let out = run(&one_env(ability("a1", per_batch(m(kind)))), &events);
+        assert_eq!(indices(&out), vec![vec![0, 1, 2, 3, 4]], "{kind:?}");
+
+        // One player only: one trigger either way.
+        let single = [e(1, P2), e(2, P2)];
+        for mm in [by_player(m(kind)), per_batch(m(kind))] {
+            assert_eq!(
+                indices(&run(&one_env(ability("a1", mm)), &single)),
+                vec![vec![0, 1]]
+            );
+        }
+        // The same player in two batches: two triggers.
+        let env = one_env(ability("a1", by_player(m(kind))));
+        let mut mem = MemoryTable::new();
+        for _ in 0..2 {
+            assert_eq!(run_in(&env, &mut mem, 1, &single).len(), 1);
+        }
+    }
+}
+
+// REQ-EVENT-002, CR 603.2c, 120.3a: DAMAGE_DEALT with batchBy PLAYER triggers once per player who
+// was dealt damage (the `recipient`), however many sources; damage to a permanent belongs to no
+// player and never triggers it. Without batchBy the whole batch is one trigger.
+#[test]
+fn spec_triggers_detect_batch_by_player_damage_recipient() {
+    let (p, o) = (EventField::Player, |n| EventField::Object(oid(n)));
+    let events = vec![
+        damage_to(1, o(30)),
+        damage_to(1, p(P2)),
+        damage_to(2, p(P3)),
+        damage_to(3, p(P2)),
+        damage_to(3, o(31)),
+        damage_to(2, p(P1)),
+    ];
+    let mm = || bind(m(K::DamageDealt), "recipient", "$P");
+    let out = run(&one_env(ability("a1", by_player(mm()))), &events);
+    assert_eq!(indices(&out), vec![vec![1, 3], vec![2], vec![5]]);
+    let hit: Vec<_> = out.iter().map(|t| t.bindings["$P"].clone()).collect();
+    assert_eq!(hit, vec![p(P2), p(P3), p(P1)]);
+    let out = run(&one_env(ability("a1", per_batch(mm()))), &events);
+    assert_eq!(indices(&out), vec![vec![0, 1, 2, 3, 4, 5]]);
+
+    // Permanents only: nothing with batchBy, one trigger without.
+    let objects = [damage_to(1, o(30)), damage_to(2, o(31))];
+    assert!(run(&one_env(ability("a1", by_player(mm()))), &objects).is_empty());
+    assert_eq!(
+        run(&one_env(ability("a1", per_batch(mm()))), &objects).len(),
+        1
+    );
+
+    // A subject filter on the source: only its damage counts for each group.
+    let env = one_env(ability("a1", by_player(subj_obj(mm())))).accept(PostEvent, &[3, 2]);
+    assert_eq!(
+        indices(&run(&env, &events)),
+        vec![vec![2], vec![3], vec![5]]
+    );
+}
+
+// REQ-EVENT-002, CR 603.2c: the affected player is the event's subject player when it has one, a
+// player `recipient` only otherwise; an event with neither belongs to no group.
+#[test]
+fn spec_triggers_detect_batch_by_player_affected_player() {
+    let mm = by_player(m(K::ZoneChange));
+    let e = |n: u64| ev_obj(&[K::ZoneChange], Some(n), Some(n + 50));
+    let to = |p| EventField::Player(p);
+    let events = vec![
+        e(1),
+        e(2).with_player(P1).with_field("recipient", to(P2)),
+        e(3).with_field("recipient", to(P1)),
+        e(4).with_field("player", to(P3)),
+        e(5).with_player(P2),
+        e(6).with_field("recipient", vint(1)),
+    ];
+    let out = run(&one_env(ability("a1", mm)), &events);
+    assert_eq!(indices(&out), vec![vec![1, 2], vec![4]]);
+    assert!(
+        run(
+            &one_env(ability("a1", by_player(m(K::ZoneChange)))),
+            &[e(1), e(2)]
+        )
+        .is_empty()
+    );
+}
+
+// REQ-EVENT-002, CR 603.2c: every binding, a single value or a list, comes from the events of
+// that player's group only.
+#[test]
+fn spec_triggers_detect_batch_by_player_bindings_of_the_group() {
+    let mm = || {
+        bind(
+            bind(
+                bind(bind(m(K::Discarded), "object", "$X"), "player", "$P"),
+                "amount",
+                "$N",
+            ),
+            "by",
+            "$L",
+        )
+    };
+    let e = |n: u64, p, amount| {
+        ev_obj(&[K::Discarded], Some(n), Some(n + 50))
+            .with_player(p)
+            .with_field("amount", vint(amount))
+            .with_field("by", EventField::Object(oid(n + 20)))
+    };
+    let events = vec![e(1, P2, 7), e(2, P1, 8), e(3, P2, 9), e(4, P1, 6)];
+    let grouped = run(&one_env(ability("a1", by_player(mm()))), &events);
+    assert_eq!(indices(&grouped), vec![vec![0, 2], vec![1, 3]]);
+    // Exactly what the ungrouped matcher binds from that player's events alone.
+    for (t, own) in grouped.iter().zip([[0, 2], [1, 3]]) {
+        let alone = own.map(|i| events[i].clone());
+        let control = run(&one_env(ability("a1", per_batch(mm()))), &alone);
+        assert_eq!(control.len(), 1);
+        assert_eq!(captured(t), captured(&control[0]));
+    }
+    assert_eq!(grouped[0].bindings["$P"], EventField::Player(P2));
+    assert_eq!(grouped[1].bindings["$P"], EventField::Player(P1));
+    assert_eq!(grouped[0].bindings["$N"], vint(7));
+    assert_eq!(grouped[1].bindings["$N"], vint(8));
+    assert_eq!(
+        grouped[0].bindings["$L"],
+        EventField::Objects(vec![oid(21), oid(23)])
+    );
+    assert_eq!(
+        grouped[1].bindings["$L"],
+        EventField::Objects(vec![oid(22), oid(24)])
+    );
+}
+
+// REQ-EVENT-002, CR 603.2c: the intervening if is asked per group with that group's bindings: a
+// group that fails it does not trigger, spends no limit, and does not stop the other groups.
+#[test]
+fn spec_triggers_detect_batch_by_player_intervening_if() {
+    let e = |n: u64, p| ev_obj(&[K::Milled], Some(n), Some(n)).with_player(p);
+    let events = vec![e(5, P1), e(6, P2), e(7, P3), e(8, P2)];
+    let mm = || by_player(bind(m(K::Milled), "object", "$X"));
+    let mut env = one_env(with_if(ability("a1", mm()), "bound"));
+    env.cond_objects.extend([oid(6), oid(7)]);
+    assert_eq!(indices(&run(&env, &events)), vec![vec![1, 3], vec![2]]);
+
+    let a = with_limit(with_if(ability("a1", mm()), "bound"), Some(1), None);
+    let mut env = one_env(a);
+    env.cond_objects.extend([oid(6), oid(7)]);
+    let mut mem = MemoryTable::new();
+    assert_eq!(
+        indices(&run_in(&env, &mut mem, 1, &events)),
+        vec![vec![1, 3]]
+    );
+    assert!(run_in(&env, &mut mem, 1, &events).is_empty());
+}
+
+// REQ-EVENT-002, CR 603.2c: each group counts once against a limit, in batch order: perTurn 1
+// triggers for the first player of the batch only.
+#[test]
+fn spec_triggers_detect_batch_by_player_limits() {
+    let e = |n: u64, p| ev_obj(&[K::Milled], Some(n), Some(n)).with_player(p);
+    let events = vec![e(1, P3), e(2, P3), e(3, P1), e(4, P2)];
+    let env = |turn, game| {
+        one_env(with_limit(
+            ability("a1", by_player(m(K::Milled))),
+            turn,
+            game,
+        ))
+    };
+    let one = env(Some(1), None);
+    let mut mem = MemoryTable::new();
+    assert_eq!(
+        indices(&run_in(&one, &mut mem, 1, &events)),
+        vec![vec![0, 1]]
+    );
+    assert!(run_in(&one, &mut mem, 1, &events).is_empty());
+    assert_eq!(
+        indices(&run_in(&one, &mut mem, 2, &events)),
+        vec![vec![0, 1]]
+    );
+
+    let two = env(Some(2), None);
+    assert_eq!(indices(&run(&two, &events)), vec![vec![0, 1], vec![2]]);
+
+    let game = env(None, Some(1));
+    let mut mem = MemoryTable::new();
+    assert_eq!(run_in(&game, &mut mem, 1, &events).len(), 1);
+    assert!(run_in(&game, &mut mem, 2, &events).is_empty());
+}
+
+// REQ-EVENT-002, CR 603.2c: each group takes its view from its own first event: the
+// player whose card everyone could see looks back, the other does not.
+#[test]
+fn spec_triggers_detect_batch_by_player_view_of_the_group() {
+    let mm = by_player(bind(
+        subj_obj(filt(m(K::ZoneChange), "to", zone(Zone::Hand))),
+        "object",
+        "$X",
+    ));
+    let env = FakeEnv::new()
+        .accept(PreEvent, &[10, 20])
+        .accept(PostEvent, &[11, 21])
+        .visible(&[10])
+        .with_both(reg(1, P1, ability("a1", mm)));
+    let [a, b] = <[TriggerEvent; 2]>::try_from(two_hand_moves()).expect("two");
+    let out = run(&env, &[a.with_player(P1), b.with_player(P2)]);
+    assert_eq!(indices(&out), vec![vec![0], vec![1]]);
+    assert_eq!(out[0].look_back, Some(LookBackKind::ToHandOrLibrary));
+    assert_eq!(out[1].look_back, None);
+    assert_eq!(out[0].bindings["$X"], EventField::Object(oid(10)));
+    assert_eq!(out[1].bindings["$X"], EventField::Object(oid(21)));
+}
+
+// REQ-EVENT-002, CR 603.2c: "one or more cards are put into graveyards" (no batchBy) sees one
+// event in the batch of an each-player mill, next to a grouped ability that sees one per player.
+#[test]
+fn spec_triggers_detect_put_into_graveyard_once_per_batch() {
+    let e = |n: u64, p| {
+        ev_obj(
+            &[K::ZoneChange, K::PutIntoGraveyard, K::Milled],
+            Some(n),
+            Some(n + 50),
+        )
+        .with_player(p)
+        .with_field("from", vzone(Zone::Library))
+        .with_field("to", vzone(Zone::Graveyard))
+    };
+    let env = FakeEnv::new()
+        .with_both(reg(1, P1, ability("a", per_batch(m(K::PutIntoGraveyard)))))
+        .with_both(reg(2, P2, ability("b", by_player(m(K::Milled)))));
+    let out = run(&env, &[e(1, P2), e(2, P3), e(3, P1)]);
+    assert_eq!(
+        summary(&out),
+        vec![
+            (1, s("a"), vec![0, 1, 2]),
+            (2, s("b"), vec![0]),
+            (2, s("b"), vec![1]),
+            (2, s("b"), vec![2]),
+        ]
+    );
+}
+
+// REQ-EVENT-002, REQ-CORE-001, CR 603.2c: property: over random batches, a grouped matcher gives,
+// for each player, exactly the trigger the ungrouped matcher gives over that player's events
+// alone, and nothing for the events that affect no player.
+#[test]
+fn spec_triggers_detect_property_batch_by_player_partitions_the_batch() {
+    let mut rng = Lcg::new(0x0381_0001);
+    let mut several = 0;
+    for _ in 0..1500 {
+        let mut sc = gen_scenario(&mut rng);
+        // One kind on every event, so that batches with several matching players are common.
+        let Trigger::Event(first) = &sc.regs[0].ability.trigger else {
+            panic!("an event trigger")
+        };
+        for e in &mut sc.events {
+            e.kinds.push(first.kind);
+            if rng.coin() {
+                *e = e
+                    .clone()
+                    .with_field("recipient", EventField::Player(rng.pick(&PLAYERS)));
+            }
+        }
+        let with = |env: &FakeEnv, f: fn(EventMatcher) -> EventMatcher| {
+            let mut out = FakeEnv::new();
+            out.objects = env.objects.clone();
+            out.players = env.players.clone();
+            out.conds = env.conds.clone();
+            out.visible = env.visible.clone();
+            let change = |r: &TriggerRegistration| {
+                let mut r = r.clone();
+                r.ability.limit = None;
+                let Trigger::Event(mm) = r.ability.trigger else {
+                    panic!("an event trigger")
+                };
+                // Back to the plain matcher first: `gen_scenario` groups some already.
+                let mut v = serde_json::to_value(&mm).expect("serialises");
+                v.as_object_mut().expect("an object").remove("batchBy");
+                let plain = serde_json::from_value(v).expect("decodes");
+                r.ability.trigger = Trigger::Event(f(plain));
+                r
+            };
+            out.pre = env.pre.iter().map(change).collect();
+            out.post = env.post.iter().map(change).collect();
+            out
+        };
+        let grouped = run(&with(&sc.env, by_player), &sc.events);
+        let control = with(&sc.env, per_batch);
+        let mut want = Vec::new();
+        for p in PLAYERS {
+            let own: Vec<usize> = (0..sc.events.len())
+                .filter(|i| {
+                    let e = &sc.events[*i];
+                    let hit = match e.fields.get("recipient") {
+                        Some(EventField::Player(r)) => Some(*r),
+                        _ => None,
+                    };
+                    e.subject_player.or(hit) == Some(p)
+                })
+                .collect();
+            let events: Vec<_> = own.iter().map(|i| sc.events[*i].clone()).collect();
+            for mut t in run(&control, &events) {
+                t.event_indices = t.event_indices.iter().map(|i| own[*i]).collect();
+                want.push(t);
+            }
+        }
+        let key = |t: &WaitingTrigger| (t.event_indices[0], t.source.get(), t.ability_id.clone());
+        want.sort_by_key(key);
+        let plain = |ts: &[WaitingTrigger]| -> Vec<WaitingTrigger> {
+            ts.iter()
+                .map(|t| WaitingTrigger {
+                    bindings: captured(t),
+                    ..t.clone()
+                })
+                .collect()
+        };
+        assert_eq!(plain(&grouped), plain(&want), "{:?}", sc.events);
+        several += usize::from(
+            grouped
+                .windows(2)
+                .any(|w| w[0].source == w[1].source && w[0].ability_id == w[1].ability_id),
+        );
+    }
+    assert!(several > 60, "{several} batches with several groups");
+}
+
+// =============================================================================================
 // J3. limits read from the pre-event memory (CR 603.2h)
 // =============================================================================================
 
@@ -1250,6 +1633,9 @@ fn gen_scenario(rng: &mut Lcg) -> Scenario {
             mm,
             rng.pick(&[None, Some(DslBatch::Each), Some(DslBatch::OneOrMore)]),
         );
+        if mm.batch == Some(DslBatch::OneOrMore) && rng.coin() {
+            mm = by_player(mm);
+        }
         let mut a = ability(&format!("a{i}"), mm);
         if rng.below(3) == 0 {
             a = with_if(a, "c");

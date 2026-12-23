@@ -20,7 +20,9 @@
 //!
 //! **Detection.** [`detect`] reads the game through the [`TriggerEnv`] abstraction (the
 //! integration unit implements it on the real state), matches every event-triggered ability's
-//! [`EventMatcher`] (kind, subject, filters, `EACH`/`ONE_OR_MORE` batching, bindings), checks
+//! [`EventMatcher`] (kind, subject, filters, `EACH`/`ONE_OR_MORE` batching, bindings; a
+//! `ONE_OR_MORE` matcher with `batchBy: "PLAYER"` triggers once per
+//! [affected player](TriggerEvent::affected_player), bound as [`BATCH_PLAYER`]), checks
 //! the intervening "if" clause at trigger time (CR 603.4) and enforces `limit.perTurn` /
 //! `limit.perGame` with counters in the source's Memory ([`detect_with_pre_event_memory`]
 //! reads them from the Memory as it was before the batch, so a departing source's used limit
@@ -68,7 +70,8 @@ mod tests;
 
 pub use delayed::{DelayedTriggerId, DelayedTriggers, reflexive_triggers};
 pub use detect::{
-    TriggerEnv, TriggerRegistration, WaitingTrigger, detect, detect_with_pre_event_memory,
+    BATCH_PLAYER, TriggerEnv, TriggerRegistration, WaitingTrigger, detect,
+    detect_with_pre_event_memory,
 };
 pub use event::{EventField, TriggerEvent, events_from_batch, events_from_batch_with_lki};
 pub use lookback::{LookBackKind, StateView, look_back_kind};

@@ -1251,6 +1251,140 @@ fn req_dsl_006_event_matcher_batch_and_strictness() {
     }
 }
 
+/// The wire values of `batchBy` that are never valid, whatever `batch` is.
+fn bad_batch_by() -> Vec<Value> {
+    vec![
+        json!("player"),
+        json!("Player"),
+        json!("PLAYERS"),
+        json!("PLAYER "),
+        json!("OBJECT"),
+        json!("EACH"),
+        json!("ONE_OR_MORE"),
+        json!(""),
+        json!(null),
+        json!(0),
+        json!(1),
+        json!(true),
+        json!(["PLAYER"]),
+        json!({"PLAYER": null}),
+        json!({"ref": "THAT_PLAYER"}),
+    ]
+}
+
+/// REQ-DSL-006 (CR 603.2c, CR 700.1): `batchBy: "PLAYER"` with `batch: "ONE_OR_MORE"` decodes on
+/// every event kind and round-trips; it is part of the matcher's value and of its bytes.
+#[test]
+fn req_dsl_006_event_matcher_batch_by_player_round_trips() {
+    for k in EVENT_KINDS {
+        let m = json!({"kind":k,"batch":"ONE_OR_MORE","batchBy":"PLAYER"});
+        let grouped: EventMatcher = accept_v(&m);
+        accept_v::<AbilityAST>(&event_trig(m.clone()));
+        let plain: EventMatcher = accept_v(&without(&m, "batchBy"));
+        assert_ne!(grouped, plain, "{k}");
+        assert_ne!(
+            to_canonical_vec(&grouped).unwrap(),
+            to_canonical_vec(&plain).unwrap(),
+            "{k}"
+        );
+    }
+    // With every other member, and with the members in another order.
+    let full = json!({"kind":"DAMAGE_DEALT","subject":{"ref":"SELF"},
+        "filters":{"combat":true,"recipient":{"pred":"IS_PLAYER"}},
+        "bind":{"recipient":"$P"},"batch":"ONE_OR_MORE","batchBy":"PLAYER"});
+    accept_v::<EventMatcher>(&full);
+    accept_v::<AbilityAST>(&event_trig(full));
+    let a: EventMatcher = accept(r#"{"batchBy":"PLAYER","kind":"MILLED","batch":"ONE_OR_MORE"}"#);
+    let b: EventMatcher = accept(r#"{"batch":"ONE_OR_MORE","batchBy":"PLAYER","kind":"MILLED"}"#);
+    assert_eq!(a, b);
+}
+
+/// REQ-DSL-006: `batchBy` is valid only with `batch: "ONE_OR_MORE"`, whatever the member order.
+#[test]
+fn req_dsl_006_event_matcher_batch_by_needs_one_or_more() {
+    for m in [
+        json!({"kind":"MILLED","batchBy":"PLAYER"}),
+        json!({"kind":"MILLED","batch":"EACH","batchBy":"PLAYER"}),
+        json!({"kind":"MILLED","batch":null,"batchBy":"PLAYER"}),
+        json!({"kind":"MILLED","batch":"PLAYER","batchBy":"PLAYER"}),
+    ] {
+        reject_v::<EventMatcher>(&m);
+        reject_v::<AbilityAST>(&event_trig(m));
+    }
+    for text in [
+        r#"{"batchBy":"PLAYER","kind":"MILLED"}"#,
+        r#"{"batchBy":"PLAYER","batch":"EACH","kind":"MILLED"}"#,
+        r#"{"batch":"EACH","kind":"MILLED","batchBy":"PLAYER"}"#,
+        r#"{"kind":"MILLED","batch":"ONE_OR_MORE","batchBy":"PLAYER","batchBy":"PLAYER"}"#,
+    ] {
+        reject::<EventMatcher>(text);
+    }
+}
+
+/// REQ-DSL-006: any other `batchBy` value (another word, wrong case, null, not a string) is
+/// rejected with every `batch`, and so is a misspelt member name.
+#[test]
+fn req_dsl_006_event_matcher_batch_by_closed_set() {
+    for v in bad_batch_by() {
+        for batch in [Some("ONE_OR_MORE"), Some("EACH"), None] {
+            let mut m = json!({"kind":"DISCARDED","batchBy":v});
+            if let Some(b) = batch {
+                m = with(&m, "batch", json!(b));
+            }
+            reject_v::<EventMatcher>(&m);
+            reject_v::<AbilityAST>(&event_trig(m));
+        }
+    }
+    for k in ["batchby", "BatchBy", "batch_by", "batchBY", "batchedBy"] {
+        reject_v::<EventMatcher>(&json!({"kind":"DISCARDED","batch":"ONE_OR_MORE", k: "PLAYER"}));
+    }
+}
+
+/// REQ-DSL-006, REQ-CORE-006: a matcher without `batchBy` serialises without it, so its
+/// canonical bytes are exactly what they were before the member existed.
+#[test]
+fn req_dsl_006_event_matcher_batch_by_absent_is_not_serialised() {
+    for (m, bytes) in [
+        (json!({"kind":"MILLED"}), r#"{"kind":"MILLED"}"#),
+        (
+            json!({"kind":"MILLED","batch":"EACH"}),
+            r#"{"batch":"EACH","kind":"MILLED"}"#,
+        ),
+        (
+            json!({"kind":"MILLED","batch":"ONE_OR_MORE"}),
+            r#"{"batch":"ONE_OR_MORE","kind":"MILLED"}"#,
+        ),
+    ] {
+        let e: EventMatcher = accept_v(&m);
+        assert_eq!(
+            String::from_utf8(to_canonical_vec(&e).unwrap()).unwrap(),
+            bytes
+        );
+        assert!(!serde_json::to_string(&e).unwrap().contains("batchBy"));
+    }
+    let e: EventMatcher =
+        accept_v(&json!({"kind":"MILLED","batch":"ONE_OR_MORE","batchBy":"PLAYER"}));
+    assert_eq!(
+        String::from_utf8(to_canonical_vec(&e).unwrap()).unwrap(),
+        r#"{"batch":"ONE_OR_MORE","batchBy":"PLAYER","kind":"MILLED"}"#
+    );
+}
+
+/// REQ-DSL-006: a matcher whose `batch` was changed in memory so that `batchBy` is no longer
+/// valid is refused by the serializer too; nothing invalid reaches the wire.
+#[test]
+fn req_dsl_006_event_matcher_batch_by_invalid_value_does_not_serialise() {
+    let good: EventMatcher =
+        accept_v(&json!({"kind":"MILLED","batch":"ONE_OR_MORE","batchBy":"PLAYER"}));
+    for batch in [None, Some(EventBatch::Each)] {
+        let mut m = good.clone();
+        m.batch = batch;
+        assert!(serde_json::to_string(&m).is_err());
+        assert!(serde_json::to_value(&m).is_err());
+        assert!(to_canonical_vec(&m).is_err());
+    }
+}
+
 // ---------------------------------------------------------------- 9. SPELL, KEYWORD, targets, modes
 
 fn slot(n: u64, min: u64, max: u64) -> Value {

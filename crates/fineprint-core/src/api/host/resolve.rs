@@ -1168,6 +1168,10 @@ impl ResolveState for World {
             .get(&e.id)
             .and_then(|p| p.costs.x)
             .and_then(|n| i64::try_from(n).ok());
+        // CR 608.2b. The slots of a trigger can name what its event bound, as at placement.
+        if let EntryKind::Triggered(t) = &e.kind {
+            super::triggers::bind_fields(&mut ctx, &t.bindings);
+        }
         let spell = matches!(e.kind, EntryKind::Spell(_));
         self.play.slots.get(&e.id).is_some_and(|v| {
             v.iter().any(|s| {

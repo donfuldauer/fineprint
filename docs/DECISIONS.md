@@ -13125,7 +13125,8 @@ replacement (sorted ascending afterwards); a `random` DIVISION gives each recipi
 the rest recipient by recipient with `random_below(rest + 1)`, the last taking the remainder.
 Instructions with several choosers (DISCARD, SACRIFICE, PUT_ON_TOP_OR_BOTTOM, SEARCH_LIBRARY) ask
 every question before emitting any event; DISCARD and SEARCH then emit one batch per player in
-APNAP order, ignoring a chosen card that left its zone meanwhile (CR 101.3).
+APNAP order (superseded by "#381 — Each player mills, discards or searches in one simultaneous
+event": one batch for all players), ignoring a chosen card that left its zone meanwhile (CR 101.3).
 **Rationale.** The brief requires `ChoiceSpec`-driven requests, `random` from the host PRNG only,
 and asking before emitting so a suspended run re-runs identically. The ORDER choice of
 PUT_ON_TOP_OR_BOTTOM is `hidden` (CR 401.4: the owner doesn't reveal the order).
@@ -17689,3 +17690,43 @@ instead.
 **Rationale.** Restoring opened the match with every saved definition, so a dungeon first added by a later edit got opening card ids it never had, and the replayed state differed. Only the save can say when a definition arrived.
 
 **Alternatives.** Raise `formatVersion` (rejected: breaks old saves). Infer the moment from the edits (rejected: ambiguous, since a spawn does not show whether its card, or a token, was already known). Leave dungeons no deck names out of the opening (rejected: changes live matches).
+
+## #381 — Each player mills, discards or searches in one simultaneous event
+
+**Decision:** MILL, DISCARD and SEARCH_LIBRARY over several players emit one batch. All choices come first, in APNAP order. The events are listed by player in APNAP order, each player's own order unchanged (mill: top card first). Question order and random-number use do not change. DRAW and an explicit FOR_EACH over players stay sequential. This supersedes the sentence of "#59 FP-057 - Choice specs: defaults, kinds and random picks" that DISCARD and SEARCH emit one batch per player.
+
+**Rationale:** CR 101.4, 608.2e, 608.2f, 701.23i. CR 121.2 and 121.2c keep draws sequential. SACRIFICE already behaves this way.
+
+**Alternatives:** one batch per player (the previous behaviour): "one or more" abilities trigger too often, and a later player's cards see the state the earlier player left.
+
+**Consequences:** every replacement question of the instruction now comes before any card moves, and the ordering questions (CR 404.3, 401.4) follow all of them. `MAX_BUS_EVENTS` (4096), unchanged, now covers the cards of all players of one instruction. The event log encodes its batches, so state hashes after such an instruction differ from earlier versions.
+
+## #381 — Simultaneous arrivals are ordered in APNAP order
+
+**Decision:** when one batch puts cards into several graveyards or libraries, their owners are asked to arrange them in APNAP order, as for the stack. A player's top block still comes before the bottom block. This also applies to sacrifices and state-based actions with several owners, which asked by ascending player id. `graveyard_order_groups` still lists ascending owners.
+
+**Rationale:** CR 101.4. It also keeps the question order of a multi-player mill as it was with one batch per player.
+
+**Alternatives:** ascending player ids (wrong when another player is active).
+
+## #381 — Events that a replacement overtakes in the same batch
+
+**Decision:** the live host proposes every event of a batch before it executes any. If what happens instead of one event moves the object of another zone change of the batch, that zone change is ignored, together with its planned entry.
+
+**Rationale:** CR 101.3, 400.7. The object no longer exists, and the event layer would otherwise fail on the unknown id. With one batch for all players this can now cross players.
+
+**Alternatives:** moving the new object the card became (it is a different object); choosing another card (the choice is already made).
+
+## #381 — One-or-more triggers per player (batchBy)
+
+**Decision:** an event matcher may have `batchBy: "PLAYER"`, only with `batch: "ONE_OR_MORE"` (CR-087). It triggers once per affected player: whose cards were milled or discarded, who sacrificed, or who was dealt the damage. Without it the ability triggers once per batch.
+
+- The affected player is the subject player of the event, otherwise the player in its `recipient` field. An event with neither, such as damage to a permanent, does not trigger the ability.
+- Groups trigger in batch order, so a per-turn or per-game limit is used up in APNAP order.
+- `bind` values come from the group only. THAT_PLAYER is the group's player in the intervening "if", target choice, target check on resolution and effect. It travels as the reserved binding `$batch.player`; a DSL variable cannot contain a `.`, so neither `bind` nor a delayed trigger's captures can replace it.
+- The host's target check on resolution, and the target choice for a copy of a triggered ability, now read the trigger's bindings, as placement does. Before, a slot naming THAT_PLAYER or a bound variable had no legal target there.
+- For a one-shot delayed trigger the groups are the occurrences its controller chooses between; with a duration it triggers once per group (CR 603.7b).
+
+**Rationale:** "Whenever one or more cards are put into graveyards" sees one event; "whenever a player discards one or more cards" sees one per player. CR 603.2c, 700.1. `dslVersion` stays "2.0" because the member is additive and omitted when absent.
+
+**Alternatives:** always grouping by player; guessing from the filters; deferring it.
