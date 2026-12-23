@@ -942,7 +942,10 @@ impl World {
             proposal,
         } = casting::announce_with_entwine(txn.state_mut(), ctx, req, self.entwine_cost(req))?
         else {
-            return Err(failure("illegal proposal".into()));
+            // CR 601.2, 734.1. The cast is illegal: it is reversed, not refused.
+            txn.state_mut().check_action()?;
+            self.play.reversed = true;
+            return Ok(());
         };
         txn.state_mut().check_action()?;
         if matches!(&req.kind,CastKind::Spell{cast_mode,..} if cast_mode=="SNEAK") {
@@ -957,7 +960,9 @@ impl World {
             )
             .is_err()
         {
-            return Err(failure("invalid keyword cost choice".into()));
+            // CR 601.2b, 734.1. The answers do not announce this kind of cast.
+            self.play.reversed = true;
+            return Ok(());
         }
         // CR 702.48a, 608.2g. Require offering only if it supplied timing.
         if !during_resolution
@@ -975,7 +980,8 @@ impl World {
                 .iter()
                 .any(|payment| payment.keyword == "OFFERING")
         {
-            return Err(failure("instant timing requires offering".into()));
+            self.play.reversed = true;
+            return Ok(());
         }
         if additional.iter().any(|payment| payment.keyword == "GIFT") {
             use crate::choice::*;
