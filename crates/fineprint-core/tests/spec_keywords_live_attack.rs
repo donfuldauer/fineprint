@@ -1,0 +1,365 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+//! Keyword abilities resolved in live games through the public API (REQ-DSL-014, REQ-API-001):
+//! creatures put onto the battlefield attacking (CR 508.4) and the results of attack and cast
+//! triggers. Synthetic cards only.
+#[path = "spec_api_support.rs"]
+mod support;
+
+use fineprint_base::ids::PlayerId;
+use fineprint_core::api::{IRulesEngine, MatchSessionId, RulesEngine};
+use fineprint_core::choice::{ChoicePayload, ChoiceResponse, ChoiceTarget, PendingChoiceRequest};
+use fineprint_core::format::preset;
+use fineprint_core::view::Viewer;
+use fineprint_dsl::card::CardDefinitionDSL;
+use fineprint_dsl::mana::ManaCostDSL;
+use serde_json::{Value, json};
+use support::*;
+
+const P1: PlayerId = PlayerId::new(1);
+const P2: PlayerId = PlayerId::new(2);
+const P3: PlayerId = PlayerId::new(3);
+const SUBJECT: &str = "test.subject";
+const OTHER: &str = "test.other";
+const LUMINARY: &str = "test.luminary";
+
+/// A free 2/2 creature with haste, or a free card of another type, with `abilities`.
+fn card(id: &str, ty: &str, abilities: Value) -> CardDefinitionDSL {
+    let mut c = def(GREEN_2_2);
+    c.card_def_id = id.into();
+    let f = &mut c.faces[0];
+    f.name = id.into();
+    f.card_types = vec![ty.into()];
+    f.subtypes = vec![];
+    f.mana_cost = Some(ManaCostDSL::parse("{0}").unwrap());
+    f.abilities = serde_json::from_value(abilities).unwrap();
+    if ty == "Creature" {
+        f.abilities.push(
+            serde_json::from_value(json!({"kind":"KEYWORD","abilityId":"h","keyword":"HASTE"}))
+                .unwrap(),
+        );
+    } else {
+        f.power = None;
+        f.toughness = None;
+    }
+    if ty == "Luminary" {
+        f.loyalty = Some(5);
+    }
+    c.seal().unwrap()
+}
+
+fn subject(abilities: Value) -> CardDefinitionDSL {
+    card(SUBJECT, "Creature", abilities)
+}
+
+fn keyword(k: &str) -> Value {
+    json!({"kind":"KEYWORD","abilityId":k,"keyword":k})
+}
+
+fn mobilize(n: u32) -> Value {
+    json!({"kind":"KEYWORD","abilityId":"mobilize","keyword":"MOBILIZE","params":{"n":n}})
+}
+
+/// A triggered ability on `kind` of the objects `of`.
+fn trigger(id: &str, kind: &str, of: Value, effect: Value) -> Value {
+    json!({"kind":"TRIGGERED","abilityId":id,"effect":effect,
+        "trigger":{"mode":"EVENT","event":{"kind":kind,"subject":of}}})
+}
+
+struct Game {
+    e: RulesEngine,
+    s: MatchSessionId,
+}
+
+impl Game {
+    /// `seats` players at 20 life. P1 starts, with `mine` in hand; P2 has `theirs`.
+    fn new(seats: usize, mine: Vec<CardDefinitionDSL>, theirs: Vec<CardDefinitionDSL>) -> Self {
+        let mut f = preset(if seats == 2 {
+            "core-duel"
+        } else {
+            "multiplayer"
+        })
+        .unwrap();
+        f.banlist_ref = None;
+        f.starting_life = 20;
+        f.starting_hand_size = 7;
+        f.deck.max_copies = 60;
+        f.deck.min_main = 8;
+        f.deck.max_main = None;
+        let list = |cards: &[CardDefinitionDSL]| {
+            let n = u32::try_from(9 / cards.len().max(1)).unwrap();
+            if cards.is_empty() {
+                deck(&[(ID_LAND_GREEN, 12)])
+            } else {
+                let ids: Vec<_> = cards.iter().map(|c| (c.card_def_id.as_str(), n)).collect();
+                deck(&ids)
+            }
+        };
+        let mut decks = vec![list(&[]); seats];
+        decks[0] = list(&mine);
+        decks[1] = list(&theirs);
+        let mut e = RulesEngine::new();
+        let mut defs = library();
+        defs.extend(mine);
+        defs.extend(theirs);
+        let r = e.register_card_definitions(defs);
+        assert!(r.rejected.is_empty(), "{r:?}");
+        let mut config = config_with(f, decks);
+        config.starting_player = Some(P1);
+        let s = start(&mut e, config, 7);
+        let mut g = Game { e, s };
+        g.main(P1);
+        g
+    }
+    fn view(&self) -> Value {
+        json!(self.e.get_player_view(self.s, Viewer::Player(P1)).unwrap())
+    }
+    fn request(&self) -> PendingChoiceRequest {
+        pending(&self.e, self.s).expect("a decision is pending")
+    }
+    fn answer(&mut self, a: ChoiceResponse) {
+        let r = self.request();
+        if let Err(e) = respond(&mut self.e, self.s, r.chooser, r.request_id, a.clone()) {
+            panic!("{e:?} for {a:?} to {r:#?}");
+        }
+    }
+    /// Accepts optional effects and payments, and otherwise gives the default answer.
+    fn auto(&mut self) {
+        let r = self.request();
+        let a = if r.validate(&ChoiceResponse::Yes).is_ok() {
+            ChoiceResponse::Yes
+        } else if let ChoicePayload::PayManaAndCosts {
+            auto_pay,
+            mana_abilities,
+            ..
+        } = &r.payload
+        {
+            ChoiceResponse::PayCosts {
+                auto_pay: *auto_pay,
+                methods: vec![],
+                mana_abilities: if *auto_pay {
+                    vec![]
+                } else {
+                    mana_abilities.iter().take(1).cloned().collect()
+                },
+            }
+        } else {
+            scripted_answer(&r)
+        };
+        self.answer(a);
+    }
+    fn until(&mut self, goal: impl Fn(&PendingChoiceRequest, &Value) -> bool) {
+        for _ in 0..300 {
+            if goal(&self.request(), &self.view()) {
+                return;
+            }
+            self.auto();
+        }
+        panic!("goal not reached: {:#?}", self.request());
+    }
+    /// The next priority of `p` in its own precombat main phase.
+    fn main(&mut self, p: PlayerId) {
+        let active = json!(format!("PLAYER_{}", p.get()));
+        self.until(|r, v| {
+            r.chooser == p
+                && matches!(r.payload, ChoicePayload::PriorityAction { .. })
+                && v["turnInfo"]["phase"] == "PRECOMBAT_MAIN"
+                && v["turnInfo"]["activePlayerId"] == active
+        });
+    }
+    /// The next priority with an empty stack.
+    fn settle(&mut self) {
+        self.until(|r, v| {
+            matches!(r.payload, ChoicePayload::PriorityAction { .. })
+                && v["zones"]["stack"] == json!([])
+        });
+    }
+    /// The player with priority plays their first card `id` in hand.
+    fn play(&mut self, id: &str) {
+        let r = self.request();
+        let v = json!(
+            self.e
+                .get_player_view(self.s, Viewer::Player(r.chooser))
+                .unwrap()
+        );
+        let hand = v["zones"]["hands"][format!("PLAYER_{}", r.chooser.get())]
+            .as_array()
+            .unwrap()
+            .clone();
+        let ChoicePayload::PriorityAction { actions, .. } = &r.payload else {
+            panic!("{r:?}")
+        };
+        let action = actions
+            .iter()
+            .find(|a| match a {
+                ChoiceResponse::InitiateCast { object, .. }
+                | ChoiceResponse::PlayLand { object, .. } => hand.iter().any(|c| {
+                    c["cardDefId"] == id && c["objectId"] == format!("OBJ_{}", object.get())
+                }),
+                _ => false,
+            })
+            .unwrap_or_else(|| panic!("{id} not playable: {actions:?} {hand:?}"))
+            .clone();
+        self.answer(action);
+        self.settle();
+    }
+    /// Moves to the declaration of attackers and attacks with the nth creature per target.
+    fn declare(&mut self, targets: &[ChoiceTarget]) {
+        self.until(|r, _| matches!(r.payload, ChoicePayload::DeclareAttackers { .. }));
+        let ChoicePayload::DeclareAttackers { attackers, .. } = self.request().payload else {
+            unreachable!()
+        };
+        self.answer(ChoiceResponse::SubmitAttackers {
+            attacks: attackers
+                .iter()
+                .zip(targets)
+                .map(|((id, _), t)| (*id, *t))
+                .collect(),
+        });
+    }
+    fn attack(&mut self, p: PlayerId) {
+        self.declare(&[ChoiceTarget::Player(p)]);
+        self.settle();
+        assert_eq!(self.view()["turnInfo"]["step"], "DECLARE_ATTACKERS");
+    }
+    fn after_combat(&mut self) {
+        self.until(|r, v| {
+            v["turnInfo"]["phase"] == "POSTCOMBAT_MAIN"
+                && matches!(r.payload, ChoicePayload::PriorityAction { .. })
+        });
+    }
+    fn board(&self) -> Vec<Value> {
+        self.view()["zones"]["battlefield"]
+            .as_array()
+            .unwrap()
+            .clone()
+    }
+    fn tokens(&self) -> Vec<Value> {
+        self.board()
+            .into_iter()
+            .filter(|c| {
+                let id = c["cardDefId"].as_str().unwrap();
+                ![SUBJECT, OTHER, LUMINARY, ID_LAND_GREEN].contains(&id)
+            })
+            .collect()
+    }
+    /// What each token attacks, sorted.
+    fn token_attacks(&self) -> Vec<Value> {
+        let mut out: Vec<_> = self
+            .tokens()
+            .iter()
+            .map(|t| t["combatState"]["attacking"].clone())
+            .collect();
+        out.sort_by_key(ToString::to_string);
+        out
+    }
+    fn life(&self) -> Vec<i64> {
+        self.view()["players"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["life"].as_i64().unwrap())
+            .collect()
+    }
+    /// The first permanent of the card `id`.
+    fn permanent(&self, id: &str) -> Value {
+        self.board()
+            .into_iter()
+            .find(|c| c["cardDefId"] == id)
+            .unwrap_or_else(|| panic!("no {id}: {:#?}", self.board()))
+    }
+}
+
+/// P2 controls a luminary and P1 has priority in their next main phase.
+fn against_luminary(mine: Vec<CardDefinitionDSL>) -> (Game, ChoiceTarget) {
+    let mut g = Game::new(2, mine, vec![card(LUMINARY, "Luminary", json!([]))]);
+    g.main(P2);
+    g.play(LUMINARY);
+    g.main(P1);
+    let id = g.permanent(LUMINARY)["objectId"].as_str().unwrap()[4..]
+        .parse()
+        .unwrap();
+    (
+        g,
+        ChoiceTarget::Object(fineprint_base::ids::ObjectId::new(id)),
+    )
+}
+
+/// REQ-DSL-014, CR 702.181a, 508.4, 508.4d: mobilize's tokens enter tapped, attacking and
+/// unblocked, deal combat damage, and are sacrificed at the beginning of the next end step.
+#[test]
+fn req_dsl_014_mobilize_tokens_enter_tapped_and_attacking() {
+    let mut g = Game::new(2, vec![subject(json!([mobilize(2)]))], vec![]);
+    g.play(SUBJECT);
+    g.attack(P2);
+    assert_eq!(g.token_attacks(), ["PLAYER_2", "PLAYER_2"]);
+    for t in g.tokens() {
+        assert_eq!(t["status"]["tapped"], true, "{t:#}");
+        assert_eq!(t["combatState"]["blocked"], false);
+    }
+    g.after_combat();
+    assert_eq!(g.life(), [20, 16], "2 from the attacker, 1 from each token");
+    assert_eq!(g.tokens().len(), 2);
+    g.main(P2);
+    assert!(g.tokens().is_empty(), "{:#?}", g.tokens());
+}
+
+/// REQ-DSL-014, CR 508.4: a creature put onto the battlefield attacking never attacked, so an
+/// ability that triggers on attacking creatures triggers for the declared one only.
+#[test]
+fn req_dsl_014_creatures_entering_attacking_do_not_trigger_attacks() {
+    let watch = trigger(
+        "watch",
+        "ATTACKS",
+        json!({"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}),
+        json!([{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]),
+    );
+    let mut g = Game::new(2, vec![subject(json!([mobilize(3), watch]))], vec![]);
+    g.play(SUBJECT);
+    g.attack(P2);
+    assert_eq!(g.tokens().len(), 3);
+    assert_eq!(g.life(), [21, 20]);
+}
+
+/// REQ-DSL-014, CR 508.4: the controller chooses separately for each token which player or
+/// planeswalker it attacks.
+#[test]
+fn req_dsl_014_controller_chooses_what_each_entering_attacker_attacks() {
+    let (mut g, luminary) = against_luminary(vec![subject(json!([mobilize(2)]))]);
+    g.play(SUBJECT);
+    g.declare(&[ChoiceTarget::Player(P2)]);
+    for target in [luminary, ChoiceTarget::Player(P2)] {
+        g.until(|r, _| matches!(r.payload, ChoicePayload::ChooseTargets { .. }));
+        let r = g.request();
+        assert_eq!((r.chooser, r.reason.cr.as_str()), (P1, "CR 508.4"));
+        let ChoicePayload::ChooseTargets { slots, .. } = &r.payload else {
+            unreachable!()
+        };
+        assert_eq!(slots[0].legal, [ChoiceTarget::Player(P2), luminary]);
+        g.answer(ChoiceResponse::SelectTargets {
+            targets: vec![vec![target]],
+        });
+    }
+    g.settle();
+    let object = g.permanent(LUMINARY)["objectId"].clone();
+    assert_eq!(g.token_attacks(), [object, json!("PLAYER_2")]);
+    g.after_combat();
+    assert_eq!(g.life(), [20, 17]);
+}
+
+/// REQ-DSL-010, CR 508.4: outside a combat phase the token enters without attacking.
+#[test]
+fn req_dsl_010_token_made_outside_combat_is_not_attacking() {
+    let make = trigger(
+        "make",
+        "ENTERS",
+        json!({"ref":"SELF"}),
+        json!([{"op":"CREATE_TOKEN","inline":{"cardTypes":["Creature"],"power":1,"toughness":1},
+            "count":{"LITERAL":1},"modifiers":{"tapped":true,"attacking":true}}]),
+    );
+    let mut g = Game::new(2, vec![subject(json!([make]))], vec![]);
+    g.play(SUBJECT);
+    assert_eq!(g.token_attacks(), [Value::Null]);
+}

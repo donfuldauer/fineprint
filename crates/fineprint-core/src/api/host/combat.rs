@@ -17,7 +17,8 @@ use super::{Board, Domain, World, failure};
 use crate::casting::PayError;
 use crate::choice::{
     ChoiceContext, ChoiceError, ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceResponse,
-    ChoiceTarget, ChoiceType, Interrupt, PendingChoiceRequest, ValidatorContract, ValidatorRule,
+    ChoiceTarget, ChoiceType, Interrupt, PendingChoiceRequest, TargetSlot, ValidatorContract,
+    ValidatorRule,
 };
 use crate::combat::{
     self, AttackCandidate, AttackHost, AttackOutcome, AttackState, Attacked, BlockCandidate,
@@ -639,6 +640,107 @@ impl World {
             }
             .into()),
         }
+    }
+
+    /// CR 508.4: `entrants` enter attacking, each attacking what its controller chooses: with
+    /// `player`, that player or a planeswalker they control. They aren't declared, so attack
+    /// restrictions, requirements, costs and triggers don't apply (CR 508.4c). Without a legal
+    /// choice an entrant isn't attacking (CR 506.3a-c, 506.3f, 508.4a). It enters unblocked
+    /// (CR 508.4d).
+    pub(super) fn put_attacking(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        entrants: &[ObjectId],
+        player: Option<PlayerId>,
+    ) -> Result<(), Interrupt> {
+        if self.events.phase() != Some(crate::events::Phase::Combat) {
+            return Ok(());
+        }
+        for &id in entrants {
+            let Some(card) = self.combat_object(id) else {
+                continue;
+            };
+            let types = &card.characteristics.card_types;
+            let Some(chooser) = card.controller.filter(|&p| {
+                types.contains("Creature")
+                    && !types.contains("Battle")
+                    && crate::format::paired::members(&self.game, self.attacking_player())
+                        .any(|q| p == q)
+            }) else {
+                continue;
+            };
+            let defenders = AttackHost::defending_players(self);
+            let mut legal: Vec<ChoiceTarget> = match player {
+                Some(p) => vec![p],
+                None => defenders.iter().copied().collect(),
+            }
+            .into_iter()
+            .filter(|&p| !self.has_lost(p))
+            .map(ChoiceTarget::Player)
+            .collect();
+            let mut permanents = AttackHost::luminaries(self);
+            if player.is_none() {
+                permanents.extend(self.battles());
+            }
+            permanents.sort_unstable();
+            legal.extend(
+                permanents
+                    .into_iter()
+                    .filter(|(_, p)| defenders.contains(p) && player.is_none_or(|q| q == *p))
+                    .map(|(o, _)| ChoiceTarget::Object(o)),
+            );
+            let Some(&first) = legal.first() else {
+                continue;
+            };
+            let target = if legal.len() == 1 {
+                first
+            } else {
+                let request = PendingChoiceRequest {
+                    request_id: choices.next_request_id(),
+                    chooser,
+                    choice_type: ChoiceType::ChooseTargets,
+                    reason: ChoiceReason {
+                        cr: "CR 508.4".into(),
+                        source: Some(id),
+                    },
+                    min: 1,
+                    max: 1,
+                    hidden: false,
+                    reveal_to: vec![],
+                    default_on_timeout: ChoiceResponse::SelectTargets {
+                        targets: vec![vec![first]],
+                    },
+                    options: ChoiceOptions::Validator(ValidatorContract {
+                        min: 1,
+                        max: 1,
+                        rule: ValidatorRule::Payload,
+                    }),
+                    payload: ChoicePayload::ChooseTargets {
+                        slots: vec![TargetSlot {
+                            min: 1,
+                            max: 1,
+                            legal,
+                            current: vec![],
+                        }],
+                        may_keep_illegal: false,
+                    },
+                };
+                let answer = choices.ask(request.clone())?;
+                request.validate(&answer).map_err(failure)?;
+                let ChoiceResponse::SelectTargets { targets } = answer else {
+                    return Err(failure("expected what the creature attacks".into()));
+                };
+                targets[0][0]
+            };
+            self.set_attacking(
+                id,
+                match target {
+                    ChoiceTarget::Player(p) => AttackTarget::Player(p),
+                    ChoiceTarget::Object(o) => AttackTarget::Permanent(o),
+                },
+            );
+        }
+        Ok(())
     }
 
     // CR 702.22c-k. The same "bands with other" quality selector is

@@ -33,6 +33,20 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
         };
         ctx.bindings.insert(k.clone(), vec![item]);
     }
+    // CR 603.7c. A delayed trigger that captured several objects stores the later ones
+    // under `name#1`, `name#2` and so on. The variable names all of them.
+    for name in fields.keys() {
+        let mut later = (1u64..).map_while(|k| match fields.get(&format!("{name}#{k}")) {
+            Some(EventField::Object(o)) => Some(Referent::Object(*o)),
+            _ => None,
+        });
+        if let Some(first) = later.next()
+            && let Some(all) = ctx.bindings.get_mut(name)
+        {
+            all.push(first);
+            all.extend(later);
+        }
+    }
 }
 
 // CR 603.2: discover printed and keyword-generated abilities together.

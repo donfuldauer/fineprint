@@ -27,7 +27,7 @@ use super::{
 };
 use crate::choice::{ChoiceContext, ChoiceError, Interrupt};
 use crate::events::{CounterTarget, GameEvent, Outcome};
-use crate::interp::{EvalContext, ObjectView};
+use crate::interp::{EvalContext, ObjectView, Referent};
 use crate::layers::CopyException;
 use crate::zones::ZoneId;
 
@@ -87,6 +87,22 @@ pub trait TokenHost: EffectHost {
     fn player_counters(&self, player: PlayerId) -> BTreeMap<String, i64>;
     /// The token definition `id` (for `CREATE_TOKEN.tokenDef`), if the host knows it.
     fn token_definition(&self, id: &str) -> Option<TokenSpec>;
+    /// The listed tokens enter attacking (CR 508.4): each attacks `player` or a planeswalker they
+    /// control, or with `None` whatever its controller chooses among what may be attacked. They
+    /// were never declared as attackers, so nothing triggers on their attack. A token that can't
+    /// be attacking stays on the battlefield without attacking (CR 506.3a, 506.3b, 508.4a).
+    ///
+    /// # Errors
+    /// [`Interrupt::Pending`] when a controller must decide, or a host failure; hosts without
+    /// combat refuse.
+    fn enter_attacking(
+        &mut self,
+        _choices: &mut ChoiceContext<'_>,
+        _tokens: &[ObjectId],
+        _player: Option<PlayerId>,
+    ) -> Result<(), Interrupt> {
+        Err(unsupported("tokens that enter attacking"))
+    }
     /// A fresh card id whose characteristics are `spec` (CR 111.3), for one token.
     ///
     /// # Errors
@@ -201,10 +217,21 @@ pub fn execute_token_instruction<H: TokenHost>(
 // Untrusted map parsing (R12)
 // ---------------------------------------------------------------------------------------------
 
-/// The extra effects a creation applies to its tokens: `tapped` and `counters`.
+/// What tokens that enter attacking attack (CR 508.4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Attack {
+    /// Whatever their controller chooses.
+    Any,
+    /// The player bound to this variable, or a planeswalker they control.
+    Bound(String),
+}
+
+/// The extra effects a creation applies to its tokens: `tapped`, `attacking` and `counters`.
 #[derive(Clone, Debug, Default)]
 struct Extras {
     remember: Option<String>,
+    /// The tokens enter attacking (CR 508.4).
+    attacking: Option<Attack>,
     /// The tokens are tapped after they are created.
     tapped: bool,
     /// The counters the tokens get, kind to amount (amounts at least 1).
@@ -222,6 +249,15 @@ fn memory_key(what: &str, key: &str, v: &Value) -> Result<String, Interrupt> {
         return Err(bad(what, key, "a nonempty string"));
     }
     Ok(value)
+}
+
+/// The `attacking` value: a boolean, or the `$variable` bound to the attacked player.
+fn attack_of(what: &str, key: &str, v: &Value) -> Result<Option<Attack>, Interrupt> {
+    match v {
+        Value::Bool(attacking) => Ok(attacking.then_some(Attack::Any)),
+        Value::String(var) if var.starts_with('$') => Ok(Some(Attack::Bound(var.clone()))),
+        _ => Err(bad(what, key, "a boolean or a `$variable`")),
+    }
 }
 
 /// A string value.
@@ -360,7 +396,8 @@ fn inline_spec(map: &BTreeMap<String, Value>) -> Result<TokenSpec, Interrupt> {
     })
 }
 
-/// The `CREATE_TOKEN.modifiers` map: `tapped` (bool) and `counters` (kind to integer).
+/// The `CREATE_TOKEN.modifiers` map: `rememberAs`, `tapped` (bool), `attacking` (bool or
+/// variable) and `counters` (kind to integer).
 fn modifiers_of(map: Option<&BTreeMap<String, Value>>) -> Result<Extras, Interrupt> {
     const WHAT: &str = "CREATE_TOKEN modifiers";
     let mut extras = Extras::default();
@@ -368,6 +405,7 @@ fn modifiers_of(map: Option<&BTreeMap<String, Value>>) -> Result<Extras, Interru
         match key.as_str() {
             "rememberAs" => extras.remember = Some(memory_key(WHAT, key, v)?),
             "tapped" => extras.tapped = bool_of(WHAT, key, v)?,
+            "attacking" => extras.attacking = attack_of(WHAT, key, v)?,
             "counters" => extras.counters = counters_of(WHAT, key, v)?,
             other => return Err(unsupported(&format!("{WHAT} key `{other}`"))),
         }
@@ -380,8 +418,8 @@ fn set_of(items: Vec<String>) -> BTreeSet<String> {
     items.into_iter().collect()
 }
 
-/// The `CREATE_COPY_TOKEN.except` map (CR 707.9): copy exceptions plus the two additional
-/// effects `tapped` and `counters` (CR 707.9e).
+/// The `CREATE_COPY_TOKEN.except` map (CR 707.9): copy exceptions plus the additional
+/// effects `tapped`, `attacking` and `counters` (CR 707.9e).
 fn exceptions_of(
     map: Option<&BTreeMap<String, Value>>,
 ) -> Result<(Vec<CopyException>, Extras), Interrupt> {
@@ -414,6 +452,10 @@ fn exceptions_of(
             }
             "tapped" => {
                 extras.tapped = bool_of(WHAT, key, v)?;
+                continue;
+            }
+            "attacking" => {
+                extras.attacking = attack_of(WHAT, key, v)?;
                 continue;
             }
             "counters" => {
@@ -467,15 +509,25 @@ fn has_type(view: &ObjectView, t: &str) -> bool {
     view.characteristics.card_types.contains(t)
 }
 
-/// Creates one token per card in one batch (CR 701.7a, CR 111.2: `owner` owns them and they
+/// The one player bound to `var`.
+fn bound_player(ctx: &EvalContext, var: &str) -> Result<PlayerId, Interrupt> {
+    match ctx.bindings.get(var).map(Vec::as_slice) {
+        Some([Referent::Player(p)]) => Ok(*p),
+        _ => Err(failure(format!("`{var}` is not bound to one player"))),
+    }
+}
+
+/// Creates one token per card in one batch (CR 701.7a, CR 111.2: the controller of the
+/// instruction owns them and they
 /// enter under `controller`, `None` meaning the owner) and returns the created objects in event
 /// order; a token a replacement stopped is not created (CR 111.5). Then the `counters` extras
-/// (one batch, token order, kinds ascending) and the `tapped` extra (one batch) follow, and the
-/// counter-backed effects of every kind a token received are registered.
+/// (one batch, token order, kinds ascending) and the `tapped` extra (one batch) follow, the
+/// `attacking` extra is applied, and the counter-backed effects of every kind a token received
+/// are registered.
 fn create_cards<H: TokenHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
-    owner: PlayerId,
+    ctx: &EvalContext,
     controller: Option<PlayerId>,
     cards: Vec<CardId>,
     extras: &Extras,
@@ -483,7 +535,7 @@ fn create_cards<H: TokenHost>(
     let events = cards
         .into_iter()
         .map(|card| GameEvent::CreateToken {
-            owner,
+            owner: ctx.controller,
             card,
             controller,
         })
@@ -528,6 +580,13 @@ fn create_cards<H: TokenHost>(
             .collect();
         emit_events(host, choices, taps)?;
     }
+    if let Some(attack) = &extras.attacking {
+        let player = match attack {
+            Attack::Any => None,
+            Attack::Bound(var) => Some(bound_player(ctx, var)?),
+        };
+        host.enter_attacking(choices, &present, player)?;
+    }
     for o in &present {
         if host.zones().object(*o).is_none() {
             continue;
@@ -546,7 +605,7 @@ fn create_cards<H: TokenHost>(
 fn create_from_spec<H: TokenHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
-    owner: PlayerId,
+    ctx: &EvalContext,
     controller: Option<PlayerId>,
     spec: &TokenSpec,
     count: usize,
@@ -559,7 +618,7 @@ fn create_from_spec<H: TokenHost>(
     for _ in 0..count {
         cards.push(host.register_token_card(spec).map_err(Interrupt::Error)?);
     }
-    create_cards(host, choices, owner, controller, cards, extras)
+    create_cards(host, choices, ctx, controller, cards, extras)
 }
 
 /// CREATE_TOKEN (CR 701.7a, CR 111.2, CR 111.3, CR 111.4, CR 608.2h): `count` tokens of an
@@ -588,7 +647,7 @@ fn create_token<H: TokenHost>(
         Some(sel) => first_player(host, ctx, sel)?,
         None => None,
     };
-    let made = create_from_spec(host, choices, ctx.controller, under, &spec, n, &extras)?;
+    let made = create_from_spec(host, choices, ctx, under, &spec, n, &extras)?;
     if let Some(key) = extras.remember {
         host.remember_tokens(ctx.source, &key, made)
             .map_err(Interrupt::Error)?;
@@ -615,15 +674,7 @@ fn create_predefined<H: TokenHost>(
 ) -> Result<(), Interrupt> {
     let spec = predefined(host, kind)?;
     let n = token_count(host, ctx, count)?;
-    create_from_spec(
-        host,
-        choices,
-        ctx.controller,
-        None,
-        &spec,
-        n,
-        &Extras::default(),
-    )?;
+    create_from_spec(host, choices, ctx, None, &spec, n, &Extras::default())?;
     Ok(())
 }
 
@@ -659,7 +710,7 @@ fn create_copies<H: TokenHost>(
     if cards.is_empty() {
         return Ok(Vec::new());
     }
-    create_cards(host, choices, ctx.controller, None, cards, extras)
+    create_cards(host, choices, ctx, None, cards, extras)
 }
 
 /// CREATE_COPY_TOKEN (CR 707.2, CR 707.9, CR 707.9e, CR 111.5, CR 111.12, CR 701.7a): one token
@@ -768,18 +819,10 @@ fn amass<H: TokenHost>(
             },
             back: None,
         };
-        armies = create_from_spec(
-            host,
-            choices,
-            ctx.controller,
-            None,
-            &spec,
-            1,
-            &Extras::default(),
-        )?
-        .into_iter()
-        .filter(|o| host.zones().object(*o).map(|r| r.zone) == Some(ZoneId::Battlefield))
-        .collect();
+        armies = create_from_spec(host, choices, ctx, None, &spec, 1, &Extras::default())?
+            .into_iter()
+            .filter(|o| host.zones().object(*o).map(|r| r.zone) == Some(ZoneId::Battlefield))
+            .collect();
     }
     // CR 701.47b: the player amassed even if some or all of the actions were impossible.
     if armies.is_empty() {
@@ -838,6 +881,6 @@ fn incubate<H: TokenHost>(
     if n > 0 {
         extras.counters.insert("+1/+1".to_owned(), n);
     }
-    create_from_spec(host, choices, ctx.controller, None, &spec, 1, &extras)?;
+    create_from_spec(host, choices, ctx, None, &spec, 1, &extras)?;
     Ok(())
 }

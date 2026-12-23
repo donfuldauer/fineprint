@@ -1731,3 +1731,20 @@ sessions and replay logs use version 2. Standalone state uses version 3.
 Earlier encodings are incompatible. Regenerate definitions and their hashes,
 databases, fixtures and test vectors. Start new matches and generate fresh
 replays with matching engine and binding builds.
+
+## CR-083 — Tokens that enter attacking and life lost this way (#329)
+Requested by: #329   Kind: additive   Status: open
+
+Change: accept `attacking` in CREATE_TOKEN modifiers and CREATE_COPY_TOKEN
+except: `true` (the controller chooses what each token attacks), `false`, or
+a `$variable` bound to one player (that player or a luminary they control).
+Add TokenHost::enter_attacking(&mut self, choices: &mut ChoiceContext,
+tokens: &[ObjectId], player: Option<PlayerId>) -> Result<(), Interrupt>,
+defaulting to an unsupported-operation error. The choice uses the existing
+CHOOSE_TARGETS payload with one slot and the reason `CR 508.4`.
+
+Why: REQ-DSL-010 and REQ-DSL-014 require creatures put onto the battlefield
+attacking (CR 508.4) for the keywords that create them.
+
+Consumers affected: token hosts. Existing definitions, answers and saves
+keep their encodings.
