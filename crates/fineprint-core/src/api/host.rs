@@ -1165,8 +1165,10 @@ impl TurnHost for World {
         // CR 302.6, 500.1. Advance the shared turn clock once before
         // recording each member's control cutoff and expiring effects.
         self.execute_one(GameEvent::TurnBegins { player: active })?;
-        for active in crate::format::paired::members(&self.game, active) {
-            self.play.control.begin_turn(active);
+        let team: Vec<_> = crate::format::paired::members(&self.game, active).collect();
+        // CR 805.8, 724.1. The members take one turn, so one effect controls them all.
+        self.play.control.begin_team_turn(&team);
+        for active in team {
             self.fire_hooks(crate::effects::TurnEvent::TurnBegins {
                 player: active,
                 turn: self.game.turn().turn_number(),
@@ -1235,13 +1237,16 @@ impl TurnHost for World {
 
     fn check_day_night(&mut self, previous_active: Option<PlayerId>) -> Result<(), Interrupt> {
         if let Some(player) = previous_active {
-            let n = self
+            // CR 502.2a. One count per member of the previous active team, also of a member
+            // who has lost since. A player without an entry cast nothing.
+            let counts: Vec<_> = self
                 .play
                 .previous_casts
-                .get(&player)
-                .copied()
-                .unwrap_or_default();
-            crate::designations::apply_untap_day_night_check(self, &[n]);
+                .iter()
+                .filter(|&(&p, _)| crate::format::paired::allied(&self.game, player, p))
+                .map(|(_, &n)| n)
+                .collect();
+            crate::designations::apply_untap_day_night_check(self, &counts);
         }
         self.check_action()
     }
@@ -1290,15 +1295,18 @@ impl TurnHost for World {
     }
 
     fn skip_draw_step(&self, active: PlayerId) -> Result<bool, Interrupt> {
-        Ok(self
-            .live_rules()?
-            .applying(fineprint_dsl::ability::RuleKind::Skip, active)
-            .any(|e| {
-                e.modification
-                    .params
-                    .get("step")
-                    .is_some_and(|v| v == "DRAW")
-            }))
+        let rules = self.live_rules()?;
+        // CR 805.8. The team skips the step if any member does.
+        Ok(crate::format::paired::members(&self.game, active).any(|p| {
+            rules
+                .applying(fineprint_dsl::ability::RuleKind::Skip, p)
+                .any(|e| {
+                    e.modification
+                        .params
+                        .get("step")
+                        .is_some_and(|v| v == "DRAW")
+                })
+        }))
     }
 
     fn first_turn_draw_rule(&self) -> FirstTurnDrawRule {
@@ -1472,6 +1480,7 @@ pub(super) fn advance(w: &mut World, choices: &mut ChoiceContext<'_>) -> Result<
         w.scheduler = Some(TurnScheduler::new(report.starting_player));
         return Ok(());
     };
+    scheduler.set_teams(crate::format::paired::teams(&w.game));
     let registry = TurnBasedRegistry::standard();
     if let Some(choice) = w.play.suspended.take() {
         let mut turn_state = std::mem::take(&mut w.turn_state);

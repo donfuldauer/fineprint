@@ -180,6 +180,8 @@ struct TurnSkip {
 pub struct TurnScheduler {
     /// The player who takes the first normal turn.
     starting_player: PlayerId,
+    /// The teams that share their turns (CR 805.8); empty without that option.
+    teams: Vec<Vec<PlayerId>>,
     interrupted: bool,
     /// The player of the last NORMAL turn decided (taken, skipped or dropped).
     last_normal: Option<PlayerId>,
@@ -255,15 +257,15 @@ pub enum SkipWindow {
     Step(Step),
 }
 
-// CR 614.1b, CR 616.1. The affected player chooses among competing
-// one-use skips. Effect identity is stable across replay and reordering.
+// CR 614.1b, CR 616.1. The affected player chooses among the competing
+// one-use skips in `candidates`. Effect identity is stable across replay and reordering.
 fn select_skip<'a>(
     choices: &mut ChoiceContext<'_>,
     player: PlayerId,
     event: GameEvent,
     candidates: impl Iterator<Item = (usize, &'a TurnSkip)>,
 ) -> Result<Option<usize>, Interrupt> {
-    let matching: Vec<_> = candidates.filter(|(_, s)| s.player == player).collect();
+    let matching: Vec<_> = candidates.collect();
     if matching.len() < 2 {
         return Ok(matching.first().map(|(i, _)| *i));
     }
@@ -365,6 +367,7 @@ impl TurnScheduler {
     pub fn new(starting_player: PlayerId) -> TurnScheduler {
         TurnScheduler {
             starting_player,
+            teams: Vec::new(),
             interrupted: false,
             last_normal: None,
             extra_turns: Vec::new(),
@@ -385,6 +388,17 @@ impl TurnScheduler {
             main_seen: false,
             plan_serial: 0,
         }
+    }
+
+    /// Sets the teams that share their turns. CR 805.8: a skip or an addition that names one
+    /// member applies to the turn of the team.
+    pub(crate) fn set_teams(&mut self, teams: Vec<Vec<PlayerId>>) {
+        self.teams = teams;
+    }
+
+    /// Whether `a` and `b` are the same player or share their turns.
+    fn shares_turns(&self, a: PlayerId, b: PlayerId) -> bool {
+        a == b || self.teams.iter().any(|t| t.contains(&a) && t.contains(&b))
     }
 
     /// The active player of the turn last returned by [`TurnScheduler::next_turn`].
@@ -440,12 +454,12 @@ impl TurnScheduler {
         self.next_skip = self.next_skip.saturating_add(1);
     }
 
-    /// The number of pending turn skips of `player`.
+    /// The number of pending turn skips of `player` or their team.
     #[must_use]
     pub fn pending_turn_skips(&self, player: PlayerId) -> usize {
         self.turn_skips
             .iter()
-            .filter(|s| s.player == player)
+            .filter(|s| self.shares_turns(s.player, player))
             .count()
     }
 
@@ -461,21 +475,21 @@ impl TurnScheduler {
         self.register_skip(player, SkipWindow::Step(step), None);
     }
 
-    /// The number of pending skips of `player`'s `phase`.
+    /// The number of pending skips of the `phase` of `player` or their team.
     #[must_use]
     pub fn pending_phase_skips(&self, player: PlayerId, phase: Phase) -> usize {
         self.phase_skips
             .iter()
-            .filter(|(p, ph)| p.player == player && *ph == phase)
+            .filter(|(s, ph)| self.shares_turns(s.player, player) && *ph == phase)
             .count()
     }
 
-    /// The number of pending skips of `player`'s `step`.
+    /// The number of pending skips of the `step` of `player` or their team.
     #[must_use]
     pub fn pending_step_skips(&self, player: PlayerId, step: Step) -> usize {
         self.step_skips
             .iter()
-            .filter(|(p, s)| p.player == player && *s == step)
+            .filter(|(p, s)| self.shares_turns(p.player, player) && *s == step)
             .count()
     }
 
@@ -592,7 +606,10 @@ impl TurnScheduler {
                 choices,
                 player,
                 GameEvent::TurnBegins { player },
-                self.turn_skips.iter().enumerate(),
+                self.turn_skips
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| self.shares_turns(s.player, player)),
             )? {
                 let skip = self.turn_skips.remove(i);
                 skipped.push(SkippedTurn { player, extra });
@@ -684,7 +701,7 @@ impl TurnScheduler {
                 self.phase_skips
                     .iter()
                     .enumerate()
-                    .filter(|(_, (_, ph))| *ph == phase)
+                    .filter(|(_, (s, ph))| *ph == phase && self.shares_turns(s.player, player))
                     .map(|(i, (s, _))| (i, s)),
             )?
             .map(|i| self.phase_skips.remove(i).0),
@@ -695,7 +712,7 @@ impl TurnScheduler {
                 self.step_skips
                     .iter()
                     .enumerate()
-                    .filter(|(_, (_, st))| *st == step)
+                    .filter(|(_, (s, st))| *st == step && self.shares_turns(s.player, player))
                     .map(|(i, (s, _))| (i, s)),
             )?
             .map(|i| self.step_skips.remove(i).0),
@@ -869,11 +886,14 @@ impl TurnScheduler {
 
     /// Whether a "you get" effect of `you_get` may add to the current turn (CR 500.10a: "If an
     /// effect that says "you get" an additional step or phase would add a step or phase to a
-    /// turn other than its controller's, no steps or phases are added.").
+    /// turn other than its controller's, no steps or phases are added."). A shared team turn is
+    /// the turn of each member (CR 805.8).
     fn you_get_allows(&self, you_get: Option<PlayerId>) -> bool {
         match you_get {
             None => true,
-            Some(controller) => self.active == Some(controller),
+            Some(controller) => self
+                .active
+                .is_some_and(|active| self.shares_turns(active, controller)),
         }
     }
 
@@ -1299,10 +1319,12 @@ pub fn end_the_combat_phase<H: EndTurnHost + ?Sized>(
 /// only (R3).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlayerControl {
-    /// Pending effects: controlled player -> controller (the last created, CR 724.1a).
-    pending: BTreeMap<PlayerId, PlayerId>,
-    /// The effect of the current turn: (controlled, controller).
-    active: Option<(PlayerId, PlayerId)>,
+    /// Pending effects (controlled, controller) in creation order, at most one for each
+    /// controlled player (the last created, CR 724.1a).
+    pending: Vec<(PlayerId, PlayerId)>,
+    /// The effect of the current turn: (controlled players, controller). Several players are
+    /// controlled only in a shared team turn (CR 805.8).
+    active: Option<(BTreeSet<PlayerId>, PlayerId)>,
 }
 
 /// A request routed to the player who decides it (CR 724.5).
@@ -1369,7 +1391,8 @@ impl PlayerControl {
     /// overwrite each other. The last one to be created is the one that works." A self-control
     /// effect (CR 724.9) overwrites too.
     pub fn add_control_effect(&mut self, controlled: PlayerId, controller: PlayerId) {
-        self.pending.insert(controlled, controller);
+        self.pending.retain(|&(p, _)| p != controlled);
+        self.pending.push((controlled, controller));
     }
 
     /// A turn of `active` actually begins. CR 724.1: "the effect doesn't end until the
@@ -1377,11 +1400,25 @@ impl PlayerControl {
     /// `active` becomes this turn's (a self-control effect means no control, CR 724.9). Other
     /// pending effects wait; a skipped turn never calls this (CR 724.1b).
     pub fn begin_turn(&mut self, active: PlayerId) {
+        self.begin_team_turn(&[active]);
+    }
+
+    /// As [`PlayerControl::begin_turn`] for the one turn all of `members` share. CR 805.8: an
+    /// effect that controls a member controls the team, so the last pending effect on any of
+    /// them works (CR 724.1a). A controller who is a member keeps their own decisions.
+    pub fn begin_team_turn(&mut self, members: &[PlayerId]) {
         self.active = None;
-        if let Some(controller) = self.pending.remove(&active)
-            && controller != active
+        let last = self
+            .pending
+            .iter()
+            .rfind(|(p, _)| members.contains(p))
+            .copied();
+        self.pending.retain(|(p, _)| !members.contains(p));
+        if let Some((affected, controller)) = last
+            && controller != affected
         {
-            self.active = Some((active, controller));
+            let controlled = members.iter().copied().filter(|&p| p != controller);
+            self.active = Some((controlled.collect(), controller));
         }
     }
 
@@ -1389,12 +1426,12 @@ impl PlayerControl {
     /// or players end; effects controlling `player` are removed too.
     pub fn player_left(&mut self, player: PlayerId) {
         self.pending
-            .retain(|&controlled, &mut controller| controlled != player && controller != player);
-        if self
-            .active
-            .is_some_and(|(controlled, controller)| controlled == player || controller == player)
-        {
-            self.active = None;
+            .retain(|&(controlled, controller)| controlled != player && controller != player);
+        if let Some((controlled, controller)) = &mut self.active {
+            controlled.remove(&player);
+            if *controller == player || controlled.is_empty() {
+                self.active = None;
+            }
         }
     }
 
@@ -1402,8 +1439,8 @@ impl PlayerControl {
     /// controlled, otherwise `player` (CR 724.5, CR 724.8, CR 724.9).
     #[must_use]
     pub fn controller_of(&self, player: PlayerId) -> PlayerId {
-        match self.active {
-            Some((controlled, controller)) if controlled == player => controller,
+        match &self.active {
+            Some((controlled, controller)) if controlled.contains(&player) => *controller,
             _ => player,
         }
     }
@@ -1417,7 +1454,10 @@ impl PlayerControl {
     /// The controller of the pending effect on `player`, if any.
     #[must_use]
     pub fn pending_controller(&self, player: PlayerId) -> Option<PlayerId> {
-        self.pending.get(&player).copied()
+        self.pending
+            .iter()
+            .find(|(p, _)| *p == player)
+            .map(|&(_, controller)| controller)
     }
 
     /// Routes `request` to its decider (CR 724.5: "a player makes all choices and decisions the
@@ -1479,15 +1519,15 @@ impl PlayerControl {
         controlled
     }
 
-    /// The players whose in-game information `viewer` may see: `viewer`, plus the player
+    /// The players whose in-game information `viewer` may see: `viewer`, plus the players
     /// `viewer` controls this turn (CR 724.4).
     #[must_use]
     pub fn viewing_players(&self, viewer: PlayerId) -> BTreeSet<PlayerId> {
         let mut players = BTreeSet::from([viewer]);
-        if let Some((controlled, controller)) = self.active
-            && controller == viewer
+        if let Some((controlled, controller)) = &self.active
+            && *controller == viewer
         {
-            players.insert(controlled);
+            players.extend(controlled);
         }
         players
     }
