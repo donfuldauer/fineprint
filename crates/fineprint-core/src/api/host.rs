@@ -61,6 +61,7 @@ mod rules;
 mod rules_tests;
 mod sagas;
 mod sandbox;
+mod sba_facts;
 pub(crate) mod smoke;
 mod specials;
 mod stack;
@@ -311,6 +312,10 @@ impl ObjectWorld for Board<'_> {
 
     fn attached_here(&self, id: ObjectId) -> Vec<ObjectId> {
         self.permanents.attachments_of(AttachTarget::Permanent(id))
+    }
+
+    fn owner(&self, id: ObjectId) -> Option<PlayerId> {
+        self.zones.object(id).map(|o| o.owner)
     }
 
     fn matches(&self, selector: &ObjectSelectorAST, ctx: &MatchContext<'_>) -> bool {
@@ -923,9 +928,12 @@ impl HeartbeatHost for World {
             self.carnival_sba(choices)? | self.variant_sba()? | self.command_returns(choices)?;
         self.refresh_dungeons();
         self.refresh_chapters();
+        self.refresh_attachments();
+        self.refresh_battles();
         self.refresh_counts()?;
         // CR 506.4. Before the checks and before anyone gets priority.
         self.leave_combat_by_type()?;
+        self.refresh_worlds();
         let snap = self.clone();
         let board = Board::of(&snap);
         let env = GameEnvironment::new(&snap.game, &board);

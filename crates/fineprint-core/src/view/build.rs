@@ -136,6 +136,10 @@ impl ObjectWorld for Board<'_> {
             .attachments_of(AttachTarget::Permanent(id))
     }
 
+    fn owner(&self, id: ObjectId) -> Option<PlayerId> {
+        self.src.zones.object(id).map(|o| o.owner)
+    }
+
     fn matches(&self, selector: &ObjectSelectorAST, ctx: &MatchContext<'_>) -> bool {
         let empty = crate::events::History::default();
         let board = crate::layers::statics::Board {
