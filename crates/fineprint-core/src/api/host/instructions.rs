@@ -21,6 +21,9 @@ pub(super) struct Hooks {
     pub(super) active_storm: Option<ObjectId>,
     pub(super) assembling_entry: bool,
     pub(super) revealed_draws: std::collections::BTreeSet<ObjectId>,
+    // The replacement abilities whose "instead" body is being carried out (CR 614.5). Empty
+    // between two decisions, so it is never encoded or hashed.
+    pub(super) replacing: Vec<(ObjectId, String)>,
     // The spell whose final move into a graveyard ends its resolution (CR 608.2n), and the
     // cards revealed as they were drawn (CR 702.94a). Both mark the event that is observed
     // next, so neither outlives one emitted batch.
@@ -493,7 +496,7 @@ impl World {
     }
 
     // The object `old` became in the public zone it moved to, unless that has moved again.
-    fn public_successor(&self, old: ObjectId) -> Option<ObjectId> {
+    pub(super) fn public_successor(&self, old: ObjectId) -> Option<ObjectId> {
         let batches = self.events.log().batches();
         let moved = batches
             .iter()

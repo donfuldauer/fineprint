@@ -69,3 +69,103 @@ fn req_dsl_014_absorb_prevents_n_from_each_damage_event() {
     assert!(survives(twice.clone(), json!([hit(3)])));
     assert!(!survives(twice, json!([hit(4)])));
 }
+
+fn draw(n: i64) -> CardDefinitionDSL {
+    sorcery(
+        "test.draw",
+        Value::Null,
+        json!([{"op": "DRAW", "player": {"ref": "CONTROLLER"}, "count": {"LITERAL": n}}]),
+        &[],
+    )
+}
+
+fn gain(id: &str, extra: &[Value]) -> CardDefinitionDSL {
+    sorcery(
+        id,
+        Value::Null,
+        json!([{"op": "GAIN_LIFE", "player": {"ref": "CONTROLLER"}, "amount": {"LITERAL": 1}}]),
+        extra,
+    )
+}
+
+fn filler() -> CardDefinitionDSL {
+    card("test.filler", "Creature", &[], "{9}", json!([]))
+}
+
+/// One spell with DREDGE 3 in the graveyard, `library` cards in the library, then `test.draw`
+/// for `n` cards.
+fn dredge(library: u32, n: i64, accept: bool) -> Table {
+    let mut t = Table::new(
+        &[
+            (gain("test.k", &[kw("DREDGE", json!({"n": 3}))]), 1),
+            (draw(n), 1),
+            (filler(), 12),
+        ],
+        2,
+        library,
+    );
+    // The shuffled library may hold a spell of the test: find a deal that has both in hand.
+    for seed in 8.. {
+        if t.count("hands", "test.k") == 1 && t.count("hands", "test.draw") == 1 {
+            break;
+        }
+        t = Table::seeded(
+            &[
+                (gain("test.k", &[kw("DREDGE", json!({"n": 3}))]), 1),
+                (draw(n), 1),
+                (filler(), 12),
+            ],
+            2,
+            library,
+            seed,
+        );
+    }
+    t.act("test.k", None);
+    assert_eq!(t.count("graveyards", "test.k"), 1);
+    t.asked.clear();
+    t.accept = accept;
+    t.act("test.draw", None);
+    t
+}
+
+/// Who was asked to apply or choose a replacement.
+fn offered(t: &Table) -> Vec<fineprint_base::ids::PlayerId> {
+    t.asked
+        .iter()
+        .filter(|(_, cr, _)| cr == "CR 616.1")
+        .map(|(p, ..)| *p)
+        .collect()
+}
+
+// REQ-DSL-014, REQ-EVENT-001. CR 702.52a, 614.11a.
+#[test]
+fn req_dsl_014_dredge_may_replace_a_draw() {
+    let t = dredge(6, 1, true);
+    assert_eq!(offered(&t), [P1]);
+    assert_eq!(t.count("graveyards", "test.filler"), 3);
+    assert_eq!(t.count("hands", "test.k"), 1);
+    // CR 702.52a. The player may draw instead.
+    let t = dredge(6, 1, false);
+    assert_eq!(offered(&t), [P1]);
+    assert_eq!(t.count("graveyards", "test.filler"), 0);
+    assert_eq!(t.count("hands", "test.k"), 0);
+    // CR 121.6b. The card left the graveyard, so the second draw is a normal one.
+    let before = 14 - 6 - 2;
+    let t = dredge(6, 2, true);
+    assert_eq!(offered(&t), [P1]);
+    assert_eq!(t.count("graveyards", "test.filler"), 3);
+    assert_eq!(t.count("hands", "test.k"), 1);
+    assert_eq!(t.count("hands", "test.filler"), before + 1);
+}
+
+// REQ-DSL-014, REQ-EVENT-001. CR 702.52a, 702.52b.
+#[test]
+fn req_dsl_014_dredge_needs_enough_library_cards() {
+    let t = dredge(3, 1, true);
+    assert_eq!(t.count("graveyards", "test.filler"), 3);
+    assert_eq!(t.count("hands", "test.k"), 1);
+    let t = dredge(2, 1, true);
+    assert_eq!(offered(&t), []);
+    assert_eq!(t.count("graveyards", "test.filler"), 0);
+    assert_eq!(t.count("hands", "test.k"), 0);
+}
