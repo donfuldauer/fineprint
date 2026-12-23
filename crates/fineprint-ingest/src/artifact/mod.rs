@@ -10,7 +10,8 @@
 use crate::{
     grammar::Grammar,
     import::{
-        DEFAULT_CACHE, MAX_INPUT_BYTES, ORACLE_CARDS_FILE, SCRYFALL_DIR, bulk, cli::import_cache,
+        DEFAULT_CACHE, MAX_INPUT_BYTES, ORACLE_CARDS_FILE, SCRYFALL_DIR, bulk,
+        cli::{import_cache, report_aliases_records},
         read_capped,
     },
     status::{self, Build, Overrides},
@@ -209,9 +210,7 @@ fn run(args: &[OsString]) -> Result<String, String> {
     };
     write_atomic(&output, &bytes).map_err(|_| "cannot write database")?;
     if let Some(report) = report {
-        if report.exists()
-            && same_file::is_same_file(&output, &report).map_err(|_| "cannot check report path")?
-        {
+        if report_aliases_records(&output, &report) {
             return Err("database and report paths conflict".into());
         }
         write_atomic(&report, &report_bytes).map_err(|_| "cannot write report")?;

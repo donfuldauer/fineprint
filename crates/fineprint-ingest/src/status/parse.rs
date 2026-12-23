@@ -8,7 +8,7 @@ use crate::{
     tokenize::AbilityKind,
 };
 use fineprint_dsl::card::{
-    CardFaceDSL, DSL_VERSION, Legality, TextTokenStream, ValueExpressionAST,
+    CardFaceDSL, DSL_VERSION, LayoutBehavior, Legality, TextTokenStream, ValueExpressionAST,
 };
 use std::collections::BTreeSet;
 
@@ -113,6 +113,17 @@ pub(super) fn candidate(
             }
             abilities.extend_from_slice(&output.ast);
         }
+        // CR 313.6, 313.7: every persona has both modifiers, so a missing one is lost data.
+        if mapping.behavior == LayoutBehavior::Persona {
+            for (field, label) in [
+                (&face.hand_modifier, "hand modifier"),
+                (&face.life_modifier, "life modifier"),
+            ] {
+                if field.is_none() {
+                    gaps.push(format!("face {i}: missing {label}"));
+                }
+            }
+        }
         let mut number = |field: &Option<String>, label: &str| {
             field.as_ref().and_then(|v| {
                 v.parse::<i64>()
@@ -132,8 +143,8 @@ pub(super) fn candidate(
             toughness: number(&face.toughness, "toughness").map(ValueExpressionAST::Literal),
             loyalty: number(&face.loyalty, "loyalty"),
             defense: number(&face.defense, "defense"),
-            hand_modifier: None,
-            life_modifier: None,
+            hand_modifier: number(&face.hand_modifier, "hand modifier"),
+            life_modifier: number(&face.life_modifier, "life modifier"),
             text: TextTokenStream::new(tokens).map_err(|e| e.to_string())?,
             abilities,
         });
