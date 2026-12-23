@@ -469,15 +469,41 @@ impl ContinuousHost for World {
     ) -> Result<(), ChoiceError> {
         let ctx = self.flow_context()?;
         for (key, value) in effect.modification.params.clone() {
-            if let Ok(ObjectSelectorAST::Ref(ReferenceAST::Target { slot })) =
-                serde_json::from_value(value)
-                && let Some(Some(Referent::Object(id))) = ctx.targets.get(slot as usize)
-            {
-                effect
-                    .modification
-                    .params
-                    .insert(format!("bound:{key}"), id.get().into());
-            }
+            let Ok(ObjectSelectorAST::Ref(reference)) = serde_json::from_value(value) else {
+                continue;
+            };
+            // CR 611.2. What the resolving effect refers to is known only now.
+            let bound = match &reference {
+                ReferenceAST::Target { slot } => match ctx.targets.get(*slot as usize) {
+                    Some(Some(Referent::Object(id))) => id.get().into(),
+                    _ => continue,
+                },
+                ReferenceAST::Bound { .. }
+                | ReferenceAST::Remembered { .. }
+                | ReferenceAST::Linked { .. }
+                | ReferenceAST::Chosen { .. } => {
+                    let Ok(found) = interp::resolve_reference(self, ctx, &reference) else {
+                        continue;
+                    };
+                    let ids: Vec<u64> = found
+                        .items
+                        .iter()
+                        .filter_map(|r| match r {
+                            Referent::Object(id) => Some(id.get()),
+                            Referent::Player(_) => None,
+                        })
+                        .collect();
+                    if ids.is_empty() {
+                        continue;
+                    }
+                    ids.into()
+                }
+                _ => continue,
+            };
+            effect
+                .modification
+                .params
+                .insert(format!("bound:{key}"), bound);
         }
         self.play
             .hooks

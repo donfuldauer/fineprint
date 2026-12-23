@@ -342,14 +342,19 @@ impl World {
         Ok(build_rule_set(&effects, self))
     }
 
+    /// The objects that a resolved effect's `key` reference named when the effect began, if it
+    /// was captured then (`register_rule_effect`).
+    pub(super) fn names_bound(entry: &RuleEntry, key: &str, id: ObjectId) -> Option<bool> {
+        let bound = entry.modification.params.get(&format!("bound:{key}"))?;
+        Some(match bound {
+            serde_json::Value::Array(ids) => ids.iter().any(|v| v.as_u64() == Some(id.get())),
+            one => one.as_u64()? == id.get(),
+        })
+    }
+
     pub(super) fn combat_selects(&self, entry: &RuleEntry, key: &str, id: ObjectId) -> bool {
-        if let Some(bound) = entry
-            .modification
-            .params
-            .get(&format!("bound:{key}"))
-            .and_then(serde_json::Value::as_u64)
-        {
-            return bound == id.get();
+        if let Some(named) = Self::names_bound(entry, key, id) {
+            return named;
         }
         let Some(raw) = entry.modification.params.get(key) else {
             return false;

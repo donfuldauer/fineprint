@@ -395,3 +395,35 @@ fn req_cast_001_waterbend_cost_of_an_ability_takes_ability_mana() {
         assert_eq!(g.life(), before + 1);
     }
 }
+
+/// REQ-DSL-010, REQ-DSL-013; CR 601.3b, 611.2, 601.2f: a resolved permission and a resolved cost
+/// change about the target keep meaning that card, also once it is on the stack.
+#[test]
+fn req_dsl_010_resolved_rules_remember_their_target() {
+    let target = json!({"ref":"TARGET","slot":0});
+    let grant = json!({"kind":"SPELL","abilityId":"run",
+        "targets":[{"slot":0,"min":0,"max":1,"selector":{"zones":["GRAVEYARD"]}}],
+        "effect":[{"op":"CREATE_CONTINUOUS_EFFECT","duration":{"kind":"UNTIL_END_OF_TURN"},
+            "effects":[
+                {"type":"RULE","kind":"CAST_PERMISSION","action":"CAST","zone":"GRAVEYARD",
+                    "objects":target},
+                {"type":"RULE","kind":"COST_INCREASE","cost":pay("{1}"),"objects":target}]}]});
+    let mut g = Game::new(vec![
+        card("test.chosen", "Sorcery", "{0}", json!([spell()])),
+        card("test.grant", "Sorcery", "{0}", json!([grant])),
+        rock("test.rock", colorless()),
+    ]);
+    g.play("test.chosen", "NORMAL");
+    g.begin("test.grant", "NORMAL");
+    if let ChoicePayload::ChooseTargets { slots, .. } = &g.req().payload {
+        g.answer(ChoiceResponse::SelectTargets {
+            targets: vec![vec![slots[0].legal[0]]],
+        });
+    }
+    g.settle();
+    assert!(!g.casts("test.chosen"), "it costs {{1}} more");
+    g.play("test.rock", "NORMAL");
+    assert!(!g.casts("test.grant"), "only the target");
+    g.begin("test.chosen", "NORMAL");
+    assert_eq!(g.window().0, "{1}");
+}

@@ -649,6 +649,10 @@ impl World {
         let Some(raw) = entry.modification.params.get("objects") else {
             return true;
         };
+        // The targets and variables of a resolved effect exist only while it resolves.
+        if let Some(named) = Self::names_bound(entry, "objects", subject.id) {
+            return named;
+        }
         let mut ctx = EvalContext::new(entry.controller);
         ctx.source = entry.source;
         match serde_json::from_value(raw.clone()) {
@@ -694,7 +698,9 @@ impl World {
         }
         for list in &mut lists {
             list.retain_mut(|entry| {
+                // A bound card keeps the change once it is on the stack as a new object.
                 if entry.modification.params.contains_key("objects")
+                    && Self::names_bound(entry, "objects", req.object) != Some(true)
                     && !subject.as_ref().is_some_and(|s| self.covers(entry, s))
                 {
                     return false;
