@@ -20,7 +20,8 @@ use crate::resolve::StackEntry;
 use crate::triggers::PendingTrigger;
 use crate::txn::Transactions;
 use fineprint_dsl::ability::{
-    AbilityAST, ActivatedAbilityAST, CostAST, RuleKind, TargetSlotAST, TriggeredAbilityAST,
+    AbilityAST, ActivatedAbilityAST, CostAST, RuleKind, RuleModification, StaticEffect,
+    TargetSlotAST, TriggeredAbilityAST,
 };
 use fineprint_dsl::card::CardFaceDSL;
 use fineprint_dsl::expr::Zone;
@@ -333,6 +334,9 @@ pub(super) fn encode_expiry(expiry: &crate::effects::ExpiryHook, out: &mut Vec<u
     }
 }
 
+/// The cast mode of a `CAST_FROM` that casts a card "transformed" or "converted" (CR 712.8a).
+pub(super) const TRANSFORMED: &str = "TRANSFORMED";
+
 const BASIC_LAND_TYPES: [&str; 5] = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
 
 /// The land type of an intrinsic mana ability, by the identifier the layers give it.
@@ -401,6 +405,68 @@ impl World {
             return None;
         }
         def.faces.get(index as usize)
+    }
+
+    /// CR 712.6b, 712.8a. The back face of a card whose own layout is a nonmodal double-faced one.
+    pub(super) fn nonmodal_back(&self, id: ObjectId) -> Option<&CardFaceDSL> {
+        self.own_definition(id)
+            .filter(|d| d.layout == fineprint_dsl::card::LayoutBehavior::DfcNonmodal)?
+            .faces
+            .get(1)
+    }
+
+    fn own_definition(&self, id: ObjectId) -> Option<&CardDefinitionDSL> {
+        let card = self
+            .zones
+            .object(id)
+            .map(|o| o.card)
+            .or_else(|| self.lki.get(id).map(|r| r.card()))?;
+        self.defs.get(&card)
+    }
+
+    /// CR 712.8a, 712.8d. Whether casting `id` in `mode` is casting it "transformed" or
+    /// "converted": the mark of a `CAST_FROM`, or an alternative cost of the front face that
+    /// says so with its `castMode`.
+    pub(super) fn casts_transformed(&self, id: ObjectId, mode: &str) -> bool {
+        if mode == TRANSFORMED {
+            return true;
+        }
+        let marks = |rule: &RuleModification| {
+            rule.kind == RuleKind::AltCostGrant
+                && rule.params.get("keyword").is_some_and(|k| k == mode)
+                && rule
+                    .params
+                    .get("castMode")
+                    .is_some_and(|m| m == TRANSFORMED || m == "CONVERTED")
+        };
+        mode != "NORMAL"
+            && self
+                .own_definition(id)
+                .and_then(|d| d.faces.first())
+                .is_some_and(|f| {
+                    f.abilities.iter().any(|a| match a {
+                        AbilityAST::Keyword(k) if k.keyword.eq_ignore_ascii_case(mode) => {
+                            super::combat::ALL_KEYWORDS
+                                .expand(k)
+                                .is_ok_and(|e| e.rules().into_iter().any(marks))
+                        }
+                        AbilityAST::Static(a) => a
+                            .effects
+                            .iter()
+                            .any(|e| matches!(e, StaticEffect::Rule(r) if marks(r))),
+                        _ => false,
+                    })
+                })
+    }
+
+    /// The face a cast of `id` with this face index and mode puts on the stack. Only a cast
+    /// marked transformed selects the back of a nonmodal card, and it selects nothing else
+    /// (CR 712.8, 712.8a, 712.8c).
+    pub(super) fn spell_face(&self, id: ObjectId, index: u32, mode: &str) -> Option<&CardFaceDSL> {
+        if self.casts_transformed(id, mode) {
+            return self.nonmodal_back(id).filter(|_| index == 1);
+        }
+        self.face_at(id, index)
     }
 
     pub(super) fn check_action(&mut self) -> Result<(), Interrupt> {
@@ -959,7 +1025,10 @@ impl World {
                         || self
                             .alternative_modes(&registry, id, None)
                             .into_iter()
-                            .any(|mode| self.permission_covers(e, p, id, 0, Some(mode)))
+                            .any(|mode| {
+                                let face = u32::from(self.casts_transformed(id, mode));
+                                self.permission_covers(e, p, id, face, Some(mode))
+                            })
                 })
                 .map(|_| (id, zone))
             })
@@ -975,9 +1044,21 @@ impl World {
         id: ObjectId,
         face: u32,
     ) -> bool {
-        self.face_at(id, face).is_some()
+        self.may_cast_as(rules, p, zone, id, (face, "NORMAL"))
+    }
+
+    /// CR 601.3, 712.8c. As [`World::may_cast_face`], for a face index and a cast mode.
+    pub(super) fn may_cast_as(
+        &self,
+        rules: &RuleSet,
+        p: PlayerId,
+        zone: Zone,
+        id: ObjectId,
+        (face, mode): (u32, &str),
+    ) -> bool {
+        self.spell_face(id, face, mode).is_some()
             && crate::actions::cast_prohibition(rules, p, zone, id, |e| {
-                self.prohibition_covers(e, p, id, Some((face, "NORMAL")))
+                self.prohibition_covers(e, p, id, Some((face, mode)))
             })
             .is_none()
     }
@@ -1534,7 +1615,8 @@ impl ActionHost for World {
                 if face_index != 0 && own_permission.as_deref() == Some("ADVENTURE") {
                     return None;
                 }
-                let f = self.face_at(object, face_index)?;
+                // CR 712.8c. A transformed cast is judged by the back face alone.
+                let f = self.spell_face(object, face_index, mode)?;
                 if f.abilities.iter().any(
                     |a| matches!(a,AbilityAST::Activated(a) if super::carnival::augment(&a.effect)),
                 ) {
@@ -1933,7 +2015,7 @@ impl World {
             "AIRBEND" => ManaCostDSL::parse("{2}").ok(),
             "WARPED" => self.face_at(object, face_index)?.mana_cost.clone(),
             name if crate::keywords::cost_kind(name).is_some() => self.special_cost(object, mode),
-            _ => self.face_at(object, face_index)?.mana_cost.clone(),
+            _ => self.spell_face(object, face_index, mode)?.mana_cost.clone(),
         }
     }
     pub(super) fn pregame(&self, p: PlayerId) -> Vec<ObjectId> {

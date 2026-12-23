@@ -414,6 +414,7 @@ impl TokenHost for World {
         }
         let fixed = back.is_none().then_some(values);
         let card = self.issue_token(definition(LayoutBehavior::Token, front, back)?)?;
+        self.note_double_faced_copy(card);
         self.play
             .hooks
             .token_copies
@@ -471,6 +472,18 @@ impl World {
         // marks its battlefield incarnation as a token.
         definition(LayoutBehavior::Normal, copy_face(&values), None)
             .map_err(|e| failure(e.to_string()))
+    }
+
+    /// CR 202.3b, 707.8a, 707.10g. Records that `card` is a copy, if it has both faces of a
+    /// nonmodal double-faced object.
+    pub(super) fn note_double_faced_copy(&mut self, card: CardId) {
+        if self
+            .defs
+            .get(&card)
+            .is_some_and(|d| d.layout == LayoutBehavior::DfcNonmodal)
+        {
+            self.events.markers_mut().mark_double_faced_copy(card);
+        }
     }
 
     fn issue_token(&mut self, def: CardDefinitionDSL) -> Result<CardId, ChoiceError> {

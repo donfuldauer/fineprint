@@ -54,6 +54,7 @@ pub struct ObjectMarkers {
     tokens: Arc<BTreeSet<CardId>>,
     status: Arc<BTreeMap<CardId, CopyStatus>>,
     copies: Arc<BTreeMap<ObjectId, ObjectId>>,
+    double_faced_copies: Arc<BTreeSet<CardId>>,
 }
 
 impl ObjectMarkers {
@@ -110,6 +111,22 @@ impl ObjectMarkers {
             Some(CopyStatus::Prepared { exile, source }) if *exile == id => Some(*source),
             _ => None,
         }
+    }
+
+    /// CR 707.8a, 707.10g: `card` stands for a copy, a spell or a token, that has both faces of a
+    /// nonmodal double-faced object. It stays one when the spell becomes a token (CR 608.3f).
+    pub(crate) fn mark_double_faced_copy(&mut self, card: CardId) {
+        self.layer_change.mark(crate::layers::Invalidation::Status);
+        Arc::make_mut(&mut self.double_faced_copies).insert(card);
+    }
+
+    pub(crate) fn is_double_faced_copy(&self, card: CardId) -> bool {
+        self.double_faced_copies.contains(&card)
+    }
+
+    /// CR 202.3b: whether `card` stands for a copy whose back face has mana value 0.
+    pub(crate) fn is_copy(&self, card: CardId) -> bool {
+        self.is_double_faced_copy(card) || self.is_spell_copy(card) || self.is_card_copy(card)
     }
 
     pub(crate) fn retire_copy(&mut self, card: CardId) {
@@ -227,6 +244,7 @@ impl CanonicalEncode for ObjectMarkers {
     /// The counters map (count, then per object id ascending its kind-to-amount map), the
     /// damage map (count, then id and amount), the token card set (count, then ids ascending)
     /// and the copy map (count, then object id and copied id), in that order (REQ-NFR-006).
+    /// The cards of double-faced copies follow under their own name, only if there are any.
     fn encode_canonical(&self, out: &mut Vec<u8>) {
         self.counters.encode_canonical(out);
         self.damage.encode_canonical(out);
@@ -240,6 +258,10 @@ impl CanonicalEncode for ObjectMarkers {
         self.copies.encode_canonical(out);
         if !self.status.is_empty() {
             self.status.encode_canonical(out);
+        }
+        if !self.double_faced_copies.is_empty() {
+            out.extend_from_slice(b"double-faced-copies");
+            self.double_faced_copies.encode_canonical(out);
         }
     }
 }

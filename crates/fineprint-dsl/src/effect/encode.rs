@@ -482,10 +482,12 @@ impl Instruction {
                 objects,
                 without_paying,
                 alt_cost,
+                transformed,
             } => {
                 m.serialize_entry("objects", objects)?;
                 put_opt(m, "withoutPaying", without_paying.as_ref())?;
-                put_opt(m, "altCost", alt_cost.as_ref())
+                put_opt(m, "altCost", alt_cost.as_ref())?;
+                put_opt(m, "transformed", transformed.as_ref())
             }
             I::TapOrUntap { objects, action } => {
                 m.serialize_entry("objects", objects)?;

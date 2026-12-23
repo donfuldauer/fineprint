@@ -155,6 +155,20 @@ impl World {
             }
         }
         out.insert("zones".into(), data);
+        // CR 202.3b. Whether a double-faced token is a copy decides its mana value.
+        let copies: Vec<u64> = ordered
+            .iter()
+            .filter(|&&id| {
+                let card = self.zones.object(id).map(|o| o.card);
+                card.is_some_and(|c| markers.is_double_faced_copy(c))
+            })
+            .map(rank)
+            .collect();
+        if !copies.is_empty() {
+            let mut data = Vec::new();
+            copies.encode_canonical(&mut data);
+            out.insert("double-faced-copies".into(), data);
+        }
         // CR 704.5x, 704.5y. Choosing a protector is progress even if nothing else changes.
         let mut data = Vec::new();
         for (id, rank) in &ranks {
