@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-//! Targets of an Aura's own abilities (REQ-SUB-001).
+//! Targets of an Aura's own abilities, and Aura cards entering face down (REQ-SUB-001).
 
 #[path = "spec_api_hand_support.rs"]
 mod hand;
@@ -90,4 +90,50 @@ fn departed_aura_trigger_targets_a_player() {
     }
     assert_eq!(t.count("graveyards", "test.aura"), 1);
     assert_eq!(t.life(1) + t.life(2), 37);
+}
+
+/// REQ-SUB-001, CR 708.3, 701.40a, 701.58a. A manifested or cloaked Aura card enters as a
+/// face-down creature: it needs no host, and no question tells what it is.
+#[test]
+fn face_down_aura_card_enters_without_a_host() {
+    for op in ["MANIFEST", "CLOAK"] {
+        for creatures in 0..=2 {
+            let hide = sorcery(
+                "test.hide",
+                Value::Null,
+                json!([{"op": op, "objects": {"zones": ["HAND"], "op": "AND", "conditions": [
+                    {"pred": "HAS_CARD_TYPE", "value": {"name": "Enchantment"}},
+                    {"pred": "OWNED_BY", "player": {"ref": "CONTROLLER"}}]}}]),
+                &[],
+            );
+            let aura = card(
+                "test.aura",
+                "Enchantment",
+                &["Aura"],
+                "{0}",
+                json!([enchant()]),
+            );
+            let bear = card("test.bear", "Creature", &[], "{0}", json!([]));
+            let mut deck = vec![(aura, 1), (hide, 1)];
+            if creatures > 0 {
+                deck.push((bear, creatures));
+            }
+            let mut t = Table::new(&deck, 2, 0);
+            for _ in 0..creatures {
+                t.act("test.bear", None);
+            }
+            t.asked.clear();
+            t.act("test.hide", None);
+            let view = t.view();
+            let hidden: Vec<_> = view["zones"]["battlefield"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|o| o["designations"]["faceDownProfile"] == op)
+                .collect();
+            assert_eq!(hidden.len(), 1, "{op} with {creatures} creatures");
+            assert_eq!(hidden[0]["attachedTo"], Value::Null);
+            assert!(t.asked.is_empty(), "{:?}", t.asked);
+        }
+    }
 }

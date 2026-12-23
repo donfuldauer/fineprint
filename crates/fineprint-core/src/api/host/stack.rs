@@ -686,7 +686,8 @@ impl World {
             let entering = match instance.event() {
                 GameEvent::ZoneChange {
                     object, request, ..
-                } if request.to == ZoneKind::Battlefield => self
+                    // CR 708.3. A card entering face down is no Aura as it enters.
+                } if request.to == ZoneKind::Battlefield && !request.face_down => self
                     .zones
                     .object(*object)
                     .filter(|o| o.zone != ZoneId::Stack)
