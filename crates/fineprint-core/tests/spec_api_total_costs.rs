@@ -637,3 +637,100 @@ fn req_cast_001_composite_tap_symbol_needs_a_continuously_controlled_creature() 
         assert_eq!(g.offered("act test.probe go"), offered, "{ty}");
     }
 }
+
+/// Doubles the counters put on permanents.
+fn doubler() -> CardDefinitionDSL {
+    let double = json!({"kind":"REPLACEMENT","abilityId":"d","functionsIn":["BATTLEFIELD"],
+        "match":{"event":"COUNTERS_PUT","affected":{"pred":"IS_CARD_OR_TOKEN"},"filters":{}},
+        "replaceWith":[{"op":"MODIFY_EVENT","set":{"multiply":2}}]});
+    card("test.doubler", "Enchantment", "{0}", json!([double]))
+}
+
+/// REQ-DSL-007, REQ-EVENT-001, CR 118.11, 614.1: a cost inside COMPOSITE is replaced as it is at
+/// top level, also next to a loyalty cost.
+#[test]
+fn req_dsl_007_composite_costs_are_replaced() {
+    let charge = json!({"cost":"PUT_COUNTERS","on":{"ref":"SELF"},"kind":"charge","amount":one()});
+    let plus = json!({"cost":"LOYALTY","delta":one()});
+    for (cost, loyalty) in [
+        (charge.clone(), false),
+        (composite(json!([{"cost":"TAP_SOURCE"}, charge])), false),
+        (composite(json!([composite(json!([charge]))])), false),
+        (composite(json!([plus, charge])), true),
+    ] {
+        let mut go = activated(json!([cost]), one());
+        go["isLoyalty"] = json!(loyalty);
+        let mut probe = card(
+            "test.probe",
+            if loyalty { "Luminary" } else { "Artifact" },
+            "{0}",
+            json!([go]),
+        );
+        probe.faces[0].loyalty = loyalty.then_some(3);
+        let mut g = Game::new(&[(probe.seal().unwrap(), 1), (doubler(), 1)]);
+        g.act("cast test.probe NORMAL");
+        g.act("cast test.doubler NORMAL");
+        g.act("act test.probe go");
+        assert_eq!(g.life(), 21, "{cost}");
+        let counters = &g.permanent("test.probe")["counters"];
+        assert_eq!(counters["charge"], 2, "{cost}");
+        if loyalty {
+            assert_eq!(counters["loyalty"], 5);
+        }
+    }
+}
+
+/// REQ-DSL-007, CR 601.2h: the player chooses what a cost inside COMPOSITE sacrifices.
+#[test]
+fn req_dsl_007_composite_costs_ask_the_player() {
+    let cost = composite(json!([sacrifice_an_artifact()]));
+    let probe = json!([activated(json!([cost]), one())]);
+    let mut g = Game::new(&[
+        (card("test.probe", "Enchantment", "{0}", probe), 1),
+        (card("test.first", "Artifact", "{0}", json!([])), 1),
+        (card("test.second", "Artifact", "{0}", json!([])), 1),
+    ]);
+    for id in ["probe", "first", "second"] {
+        g.act(&format!("cast test.{id} NORMAL"));
+    }
+    let r = g.begin("act test.probe go");
+    let ChoicePayload::SelectObjectsFromZone { candidates } = &r.payload else {
+        panic!("no choice: {r:?}")
+    };
+    assert_eq!(candidates.len(), 2);
+    g.answer(R::SubmitObjectSelection {
+        objects: vec![candidates[1]],
+    });
+    g.settle();
+    assert_eq!(g.count("battlefield", "test.first"), 1);
+    assert_eq!(g.count("graveyards", "test.second"), 1);
+    assert_eq!(g.life(), 21);
+}
+
+/// REQ-DSL-007, REQ-EVENT-001, CR 107.6, 118.11, 122.1d: a stun counter replaces the untapping of
+/// a {Q} cost, and the cost is still paid.
+#[test]
+fn req_dsl_007_untap_symbol_removes_a_stun_counter() {
+    let untap = json!({"cost":"UNTAP_SOURCE"});
+    let me = json!({"cost":"SACRIFICE","selector":{"ref":"SELF"},"count":one()});
+    for (cost, stays) in [
+        (json!([untap]), true),
+        (json!([composite(json!([untap]))]), true),
+        // The {Q} is paid, so the source is free for the next cost.
+        (json!([untap, me]), false),
+    ] {
+        let stun = json!({"kind":"ACTIVATED","abilityId":"stun","cost":[{"cost":"TAP_SOURCE"}],
+            "effect":[{"op":"PUT_COUNTERS","objects":{"ref":"SELF"},"kind":"stun","count":one()}]});
+        let abilities = json!([stun, activated(cost.clone(), one())]);
+        let mut g = Game::new(&[(card("test.probe", "Artifact", "{0}", abilities), 1)]);
+        g.act("cast test.probe NORMAL");
+        g.act("act test.probe stun");
+        g.act("act test.probe go");
+        assert_eq!(g.life(), 21, "{cost}");
+        if stays {
+            let o = g.permanent("test.probe");
+            assert_eq!(o["counters"]["stun"].as_i64().unwrap_or(0), 0, "{o}");
+            assert_eq!(o["status"]["tapped"], true, "{o}");
+        }
+    }
+}

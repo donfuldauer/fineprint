@@ -68,6 +68,9 @@ pub(crate) struct Play {
     /// The source of the activation being paid and its own `{T}` or `{Q}` item, set only while
     /// costs are paid or previewed: never encoded or hashed.
     pub(super) source_symbol: Option<(ObjectId, CostAST)>,
+    /// While one cost item is paid with choices: the actions it performs, which are proposed to
+    /// the replacement effects afterwards (CR 118.11). Never encoded or hashed.
+    pub(super) cost_actions: Option<Vec<(casting::CostAction, Vec<ObjectId>)>>,
     /// The ability being activated, as it was announced: paying its costs can remove it from its
     /// source. Set only during the activation: never encoded or hashed.
     pub(super) activating: Option<(ObjectId, ActivatedAbilityAST)>,

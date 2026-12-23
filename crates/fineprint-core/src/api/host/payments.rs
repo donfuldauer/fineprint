@@ -1482,7 +1482,10 @@ impl PayState for World {
             }
             CostAST::ReturnToHand { selector } => (CostAction::ReturnToHand, selector, &one),
             CostAST::Reveal { selector } => (CostAction::Reveal, selector, &one),
-            _ => return Ok(self.pay_cost_item(p, id, item)),
+            CostAST::Composite { costs } => {
+                return pay_composite_with_choices(self, ctx, p, id, source, costs);
+            }
+            _ => return self.pay_item_with_replacements(ctx, p, id, source, item),
         };
         let Some(n) = self
             .amount(p, source, count)
@@ -1855,6 +1858,10 @@ impl CostHost for World {
         action: &CostAction,
         objects: &[ObjectId],
     ) -> Result<ManaActivation, PayError> {
+        if let Some(actions) = &mut self.play.cost_actions {
+            actions.push((action.clone(), objects.to_vec()));
+            return Ok(ManaActivation::default());
+        }
         self.apply_with_replacements(p, source, action, objects, None)
             .map_err(|_| PayError::Unpayable)?
     }
@@ -1933,6 +1940,41 @@ impl World {
                     _ => false,
                 })
             })
+    }
+    /// Pays a cost item that asks its payer nothing, with replacements applied to what it does to
+    /// objects (CR 118.11). Such an item performs at most one action, as its last step, so the
+    /// action can wait until the item has checked and paid the rest.
+    fn pay_item_with_replacements(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        id: ObjectId,
+        source: ObjectId,
+        item: &CostAST,
+    ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
+        let outer = self.play.cost_actions.replace(vec![]);
+        let paid = self.pay_cost_item(p, id, item);
+        let actions = std::mem::replace(&mut self.play.cost_actions, outer);
+        let mut done = match paid {
+            Ok(done) => done,
+            Err(error) => return Ok(Err(error)),
+        };
+        for (action, objects) in actions.unwrap_or_default() {
+            match self.apply_with_replacements(p, source, &action, &objects, Some(&mut *ctx))? {
+                Ok(paid) => done.library_touching |= paid.library_touching,
+                Err(error) => return Ok(Err(error)),
+            }
+        }
+        // The symbol is paid even if the permanent did not become tapped or untapped.
+        if self
+            .play
+            .source_symbol
+            .as_ref()
+            .is_some_and(|(object, symbol)| *object == source && symbol == item)
+        {
+            self.play.source_symbol = None;
+        }
+        Ok(Ok(done))
     }
     fn spell_purpose(&self, id: ObjectId, face_index: u32, face_down: bool) -> SpendPurpose {
         let mut purpose = SpendPurpose::new(["spell"]);

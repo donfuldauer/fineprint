@@ -121,6 +121,7 @@ mod announce_tests;
 mod copies_tests;
 
 pub use crate::mana::PaymentMethodOffer;
+pub(crate) use activate::pay_composite_with_choices;
 pub(crate) use announce::announce_with_entwine;
 pub use announce::{
     AnnounceOutcome, CastKind, CastRequest, CastState, CastStep, CostChoice, CostSpec, ModeSpec,
