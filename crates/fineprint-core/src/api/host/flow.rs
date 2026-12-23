@@ -487,7 +487,10 @@ impl ContinuousHost for World {
                 ReferenceAST::Bound { .. }
                 | ReferenceAST::Remembered { .. }
                 | ReferenceAST::Linked { .. }
-                | ReferenceAST::Chosen { .. } => {
+                | ReferenceAST::Chosen { .. }
+                | ReferenceAST::Enchanted
+                | ReferenceAST::Equipped
+                | ReferenceAST::AttachedTo => {
                     let Ok(found) = interp::resolve_reference(self, ctx, &reference) else {
                         continue;
                     };
@@ -499,7 +502,15 @@ impl ContinuousHost for World {
                             Referent::Player(_) => None,
                         })
                         .collect();
-                    if ids.is_empty() {
+                    // CR 608.2h. A source attached to nothing names nothing, now or later.
+                    let unattached = found.items.is_empty()
+                        && matches!(
+                            reference,
+                            ReferenceAST::Enchanted
+                                | ReferenceAST::Equipped
+                                | ReferenceAST::AttachedTo
+                        );
+                    if ids.is_empty() && !unattached {
                         continue;
                     }
                     ids.into()
