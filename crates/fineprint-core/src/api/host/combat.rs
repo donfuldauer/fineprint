@@ -1644,13 +1644,16 @@ impl World {
         let board = Board::of(before);
         let env = crate::state::GameEnvironment::new(&before.game, &board);
         let provider = crate::layers::CachedProvider::new(before.game.effects(), &env);
-        for event in self
+        // CR 702.15b, 702.15e. The life gain of each source in each batch, by index in `results`.
+        let mut gains = BTreeMap::new();
+        for (batch, event) in self
             .events
             .log()
             .batches()
             .iter()
+            .enumerate()
             .skip(before.events.log().len())
-            .flat_map(|b| &b.events)
+            .flat_map(|(i, b)| b.events.iter().map(move |e| (i, e)))
         {
             let GameEvent::Damage {
                 source,
@@ -1777,10 +1780,17 @@ impl World {
                 && let Some(player) = source_controller
                 && !before.life_prohibited(player, amount)
             {
-                results.push(GameEvent::LifeChange {
-                    player,
-                    delta: amount,
-                });
+                let gain = *gains
+                    .entry((batch, source, player))
+                    .or_insert(results.len());
+                if let Some(GameEvent::LifeChange { delta, .. }) = results.get_mut(gain) {
+                    *delta = delta.saturating_add(amount);
+                } else {
+                    results.push(GameEvent::LifeChange {
+                        player,
+                        delta: amount,
+                    });
+                }
             }
         }
         if !counters.is_empty() {
