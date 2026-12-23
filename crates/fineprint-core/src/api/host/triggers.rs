@@ -42,7 +42,7 @@ pub(super) fn bind_fields(ctx: &mut EvalContext, fields: &BTreeMap<String, Event
                 continue;
             }
             EventField::Player(p) => {
-                if k == STEP_PLAYER {
+                if k == STEP_PLAYER || k == BATCH_PLAYER {
                     ctx.that_player = Some(*p);
                 }
                 Referent::Player(*p)

@@ -1596,3 +1596,179 @@ fn req_api_002_scoped_zone_grants() {
     w.take_action(P1, &play, &mut c).unwrap();
     assert_eq!(w.lands_played_this_turn(P1), 1);
 }
+
+fn run_for_all(w: &mut World, source: ObjectId, op: serde_json::Value) {
+    let i: Instruction = serde_json::from_value(op).expect("instruction");
+    let ctx = environment::context(P1, source);
+    w.instruction(&mut ChoiceContext::auto_default(), &ctx, &i)
+        .expect("runs");
+}
+
+fn mill_each(count: u32) -> serde_json::Value {
+    json!({"op":"MILL","player":{"players":"ALL_PLAYERS"},"count":{"LITERAL":count}})
+}
+
+/// REQ-EVENT-002, REQ-EVENT-001. CR 603.2c, 603.4, 608.2b. A `batchBy` ability triggers once per
+/// player who milled. THAT_PLAYER is the player of its group in the intervening "if", in the
+/// target choice and its check on resolution, and in the effect.
+#[test]
+fn req_event_002_batch_by_player_that_player() {
+    for lone in [false, true] {
+        let (mut w, source) = world(5, 0);
+        own_turn(&mut w);
+        let foe = w
+            .move_card(
+                w.library(P2)[0],
+                ZoneKind::Battlefield,
+                Some(P2),
+                ZoneChangeCause::Other,
+            )
+            .expect("enters");
+        if lone {
+            w.permanents.set_phased_out(foe, true).expect("phases out");
+        }
+        let theirs = json!({"zones":["BATTLEFIELD"],"pred":"CONTROLLED_BY",
+            "player":{"ref":"THAT_PLAYER"}});
+        face_mut(&mut w, source).abilities.push(
+            serde_json::from_value(json!({
+                "kind":"TRIGGERED","abilityId":"each",
+                "trigger":{"mode":"EVENT","event":{"kind":"MILLED",
+                    "batch":"ONE_OR_MORE","batchBy":"PLAYER"}},
+                "interveningIf":{"pred":"CONTROLS","player":{"ref":"THAT_PLAYER"},
+                    "selector":{"zones":["BATTLEFIELD"]}},
+                "targets":[{"slot":0,"min":1,"max":1,"selector":theirs}],
+                "effect":[
+                    {"op":"LOSE_LIFE","player":{"ref":"THAT_PLAYER"},"amount":{"LITERAL":3}},
+                    {"op":"TAP_OR_UNTAP","objects":{"ref":"TARGET","slot":0},"action":"TAP"}
+                ]
+            }))
+            .expect("trigger"),
+        );
+        let mark = w.events.log().len();
+        run_for_all(&mut w, source, mill_each(2));
+        assert_eq!(w.events.log().len(), mark + 1);
+        let players: Vec<_> = w
+            .play
+            .waiting
+            .iter()
+            .map(|(t, _)| t.bindings[crate::triggers::BATCH_PLAYER].clone())
+            .collect();
+        let mut expected = vec![crate::triggers::EventField::Player(P1)];
+        if !lone {
+            expected.push(crate::triggers::EventField::Player(P2));
+        }
+        assert_eq!(players, expected);
+        let c = &mut ChoiceContext::auto_default();
+        w.place_triggers(&[P1, P2], c).expect("place");
+        while !w.stack_is_empty() {
+            w.resolve_top(c).expect("resolve");
+        }
+        assert_eq!(w.player_stat(P1, &PlayerStat::Life), Some(17));
+        assert_eq!(
+            w.player_stat(P2, &PlayerStat::Life),
+            Some(if lone { 20 } else { 17 })
+        );
+        assert_eq!(w.permanents.get(foe).unwrap().status().tapped, !lone);
+    }
+}
+
+/// REQ-EVENT-001. CR 101.3, 614.6. What happens instead of one player's mill can move the card
+/// another player would mill in the same batch; that move is then ignored.
+#[test]
+fn req_event_001_instead_moves_a_card_of_the_same_batch() {
+    // Controlled by P1 it replaces the first event, by P2 the last one.
+    for (owner, other) in [(P1, P2), (P2, P1)] {
+        let (mut w, source) = world(3, 0);
+        own_turn(&mut w);
+        let fineprint_dsl::ability::AbilityAST::Replacement(rule) = serde_json::from_value(json!({
+            "kind":"REPLACEMENT","abilityId":"swap",
+            "match":{"event":"ZONE_CHANGE",
+                "affected":{"zones":["LIBRARY"],"pred":"OWNED_BY","player":{"ref":"CONTROLLER"}},
+                "filters":{"to":"GRAVEYARD"}},
+            "replaceWith":[{"op":"INSTEAD","instructions":[
+                {"op":"MILL","player":{"ref":"EACH_OPPONENT"},"count":{"LITERAL":1}}
+            ]}]
+        }))
+        .expect("replacement") else {
+            unreachable!()
+        };
+        w.play.injected_replacements.push((source, owner, rule));
+        run_for_all(&mut w, source, mill_each(1));
+        assert_eq!(w.library(owner).len(), 3);
+        assert_eq!(w.library(other).len(), 2);
+        assert_eq!(w.zones.len(ZoneId::Graveyard(owner)), 0);
+        assert_eq!(w.zones.len(ZoneId::Graveyard(other)), 1);
+    }
+}
+
+/// REQ-EVENT-001, REQ-EVENT-002. CR 702.35a. Two players discard a card with madness in one
+/// batch: each card is exiled and its owner's ability triggers.
+#[test]
+fn req_event_001_madness_for_two_players_at_once() {
+    let (mut w, source) = world(3, 1);
+    own_turn(&mut w);
+    w.move_card(
+        w.library(P2)[0],
+        ZoneKind::Hand,
+        None,
+        ZoneChangeCause::Other,
+    )
+    .expect("hand");
+    for p in [P1, P2] {
+        let id = GameStartHost::hand(&w, p)[0];
+        face_mut(&mut w, id).abilities.push(
+            serde_json::from_value(json!({
+                "kind":"KEYWORD","abilityId":"later","keyword":"MADNESS",
+                "params":{"cost":[{"cost":"PAY_MANA","mana":"{1}"}]}
+            }))
+            .expect("keyword"),
+        );
+    }
+    run_for_all(
+        &mut w,
+        source,
+        json!({"op":"DISCARD","player":{"players":"ALL_PLAYERS"},"count":{"LITERAL":1}}),
+    );
+    assert_eq!(w.zones.contents(ZoneId::Exile).len(), 2);
+    let controllers: Vec<_> = w.play.waiting.iter().map(|(t, _)| t.controller).collect();
+    assert_eq!(controllers, [P1, P2]);
+}
+
+/// REQ-EVENT-001, REQ-DSL-010. CR 701.23i, 303.4f. Each player puts a found card onto the
+/// battlefield in one batch, under their own control. An Aura among them is attached to a
+/// permanent that is already there, not to one entering at the same time.
+#[test]
+fn req_event_001_search_onto_battlefield_at_once() {
+    let (mut w, host) = world(1, 0);
+    own_turn(&mut w);
+    face_mut(&mut w, host).card_types = vec!["Land".into()];
+    let land = w.library(P1)[0];
+    face_mut(&mut w, land).card_types = vec!["Land".into()];
+    let aura = w.library(P2)[0];
+    let face = face_mut(&mut w, aura);
+    face.card_types = vec!["Enchantment".into()];
+    face.subtypes = vec!["Aura".into()];
+    face.abilities.push(
+        serde_json::from_value(json!({
+            "kind":"KEYWORD","abilityId":"attach","keyword":"ENCHANT",
+            "params":{"object":{"pred":"IS_LAND","zones":["BATTLEFIELD"]}}
+        }))
+        .expect("keyword"),
+    );
+    let cards = [land, aura].map(|id| w.zones.object(id).expect("card").card);
+    let mark = w.events.log().len();
+    run_for_all(
+        &mut w,
+        host,
+        json!({"op":"SEARCH_LIBRARY","player":{"players":"ALL_PLAYERS"},
+            "selector":{"zones":["LIBRARY"]},"count":{"LITERAL":1},"toZone":"BATTLEFIELD"}),
+    );
+    assert_eq!(w.events.log().batches()[mark].events.len(), 2);
+    let [land, aura] = cards.map(|card| w.zones.object_of_card(card).expect("entered"));
+    assert_eq!(w.permanents.get(land).expect("land").controller(), P1);
+    assert_eq!(w.permanents.get(aura).expect("Aura").controller(), P2);
+    assert_eq!(
+        w.permanents.attached_to(aura),
+        Some(crate::permanent::AttachTarget::Permanent(host))
+    );
+}
