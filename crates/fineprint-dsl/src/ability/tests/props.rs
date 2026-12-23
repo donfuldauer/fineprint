@@ -270,6 +270,7 @@ fn gen_subject(rng: &mut Pcg64Dxsm) -> EventSubject {
 
 /// An event matcher.
 fn gen_matcher(rng: &mut Pcg64Dxsm) -> EventMatcher {
+    let batch = [None, Some(EventBatch::Each), Some(EventBatch::OneOrMore)][pick(rng, 3)];
     EventMatcher {
         kind: EventKind::ALL[pick(rng, EventKind::ALL.len())],
         subject: (pick(rng, 2) == 0).then(|| gen_subject(rng)),
@@ -284,7 +285,9 @@ fn gen_matcher(rng: &mut Pcg64Dxsm) -> EventMatcher {
                 })
                 .collect()
         }),
-        batch: [None, Some(EventBatch::Each), Some(EventBatch::OneOrMore)][pick(rng, 3)],
+        batch,
+        batch_by: (batch == Some(EventBatch::OneOrMore) && pick(rng, 2) == 0)
+            .then_some(BatchBy::Player),
     }
 }
 

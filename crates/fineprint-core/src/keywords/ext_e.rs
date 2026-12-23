@@ -409,6 +409,7 @@ fn self_event(kind: EventKind) -> Trigger {
         filters: None,
         bind: None,
         batch: None,
+        batch_by: None,
     })
 }
 

@@ -457,13 +457,16 @@ fn choose_block<E: From<crate::choice::Interrupt>>(
 
 // CR 404.3, 401.4, 405.3. The bus rolls back the whole batch on any
 // interruption, including a later owner's still-pending choice.
+// CR 101.4. The players choose in APNAP order in each of the three parts.
 pub(crate) fn order_arrivals<E: From<EventError> + From<crate::choice::Interrupt>>(
     ctx: &mut super::EventContext<'_>,
     events: &[ExecutedEvent],
     apnap: &[PlayerId],
     choices: &mut crate::choice::ChoiceContext<'_>,
 ) -> Result<(), E> {
-    let groups = groups_of(ctx.zones, ctx.events.markers(), events);
+    let rank = |p: PlayerId| apnap.iter().position(|&id| id == p).unwrap_or(apnap.len());
+    let mut groups = groups_of(ctx.zones, ctx.events.markers(), events);
+    groups.sort_by_key(|g| rank(g.owner));
     if !groups.is_empty() {
         let renamed = events
             .iter()
@@ -483,7 +486,10 @@ pub(crate) fn order_arrivals<E: From<EventError> + From<crate::choice::Interrupt
         }
     }
     let arrivals = Arrivals::collect(ctx.zones, ctx.events.markers(), events);
-    for ((player, destination), entries) in arrivals.libraries {
+    // Stable: one player's top block still comes before the bottom block.
+    let mut libraries: Vec<_> = arrivals.libraries.into_iter().collect();
+    libraries.sort_by_key(|((p, _), _)| rank(*p));
+    for ((player, destination), entries) in libraries {
         if entries.len() < 2 {
             continue;
         }
@@ -501,7 +507,7 @@ pub(crate) fn order_arrivals<E: From<EventError> + From<crate::choice::Interrupt
     if !arrivals.stack.is_empty() {
         let current = ctx.zones.contents(ZoneId::Stack);
         let mut groups: Vec<_> = arrivals.stack.into_iter().collect();
-        groups.sort_by_key(|(p, _)| apnap.iter().position(|id| id == p).unwrap_or(apnap.len()));
+        groups.sort_by_key(|(p, _)| rank(*p));
         let mut blocks = Vec::new();
         for (player, entries) in groups {
             blocks.push(choose_block::<E>(

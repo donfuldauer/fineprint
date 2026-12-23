@@ -51,7 +51,7 @@ mod tests;
 pub use self::common::{ModeAST, ModeSetAST, TargetSlotAST};
 pub use self::cost::{ActivationLimit, ActivationTiming, CostAST};
 pub use self::event::{
-    EventBatch, EventKind, EventMatcher, EventSubject, FilterValue, StepId, Trigger,
+    BatchBy, EventBatch, EventKind, EventMatcher, EventSubject, FilterValue, StepId, Trigger,
 };
 pub use self::replacement::{ReplacementMatch, ReplacementOp, Shield, ShieldUses, TierHint};
 pub use self::statics::{
