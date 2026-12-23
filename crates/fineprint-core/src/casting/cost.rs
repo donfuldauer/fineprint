@@ -170,7 +170,7 @@ impl ManaComponent {
     }
 
     /// Adds `other` component-wise, saturating.
-    fn add(&mut self, other: &ManaComponent) {
+    pub(crate) fn add(&mut self, other: &ManaComponent) {
         self.generic = self.generic.saturating_add(other.generic);
         self.white = self.white.saturating_add(other.white);
         self.blue = self.blue.saturating_add(other.blue);

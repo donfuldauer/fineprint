@@ -15,7 +15,8 @@
 //! checkpoint has to come from the caller; see `docs/DECISIONS.md`, "#54 FP-052").
 //!
 //! 1. **Step 7, mana-ability window** (CR 601.2g, 605.3a, 117.1d; contract CR-015): if the
-//!    locked mana part is payable and not `{0}`, the player is asked `PAY_MANA_AND_COSTS` one or
+//!    locked mana part is payable and not `{0}`, or it is `{0}` but a waterbend item asks for mana
+//!    (CR 701.67a) and a mana ability is available, the player is asked `PAY_MANA_AND_COSTS` one or
 //!    more times: each request lists the mana abilities that can be activated now, the
 //!    payment-method offers and whether an auto-pay plan exists, all computed on a state in which
 //!    the activations of the earlier answers of this window have been applied. An answer in which
@@ -111,6 +112,7 @@ use crate::choice::{
     ChoiceResponse, ChoiceType, ChoiceValue, Interrupt, PendingChoiceRequest, ValidatorContract,
     ValidatorRule,
 };
+use crate::keywords::waterbend_portion;
 use crate::mana::{
     ManaPool, ManaRider, ManaSource, ManaUnit, PaymentMethodOffer, SpendPurpose, output_max,
     plan_payment, spend,
@@ -519,9 +521,18 @@ fn pay_in_place<S: PayState>(
             s.purpose(player, stack_object)
         }
     };
-    if !mana.is_zero()
+    // CR 701.67a: waterbend items are mana payments too, although they stay cost nodes.
+    let waterbend = waterbend_mana(locked.other());
+    let mut whole = mana;
+    whole.add(&waterbend);
+    let asks = if mana.is_zero() {
+        !waterbend.is_zero() && !txn.state().available_mana_abilities(player).is_empty()
+    } else {
+        true
+    };
+    if asks
         && !(special
-            && plan_payment(txn.state().mana_pool(player), &mana, &purpose(txn.state())).is_some())
+            && plan_payment(txn.state().mana_pool(player), &whole, &purpose(txn.state())).is_some())
     {
         let mut scratch = txn.state().clone();
         let mut listed = Vec::new();
@@ -542,7 +553,14 @@ fn pay_in_place<S: PayState>(
                 Vec::new()
             };
             let purpose = purpose(&scratch);
-            let auto_pay = plan_payment(scratch.mana_pool(player), &mana, &purpose).is_some();
+            let auto_pay = mana_is_payable(
+                &scratch,
+                player,
+                stack_object,
+                &mana,
+                locked.other(),
+                &purpose,
+            );
             let request = pay_request(
                 ctx,
                 player,
@@ -686,6 +704,44 @@ fn pay_in_place<S: PayState>(
         spent,
         riders_fired,
     })
+}
+
+/// The mana of every waterbend item, also inside COMPOSITE items (CR 701.67a). It is paid with the
+/// cost node, not with the locked mana part, because only it may be paid by tapping (CR 701.67b).
+pub(crate) fn waterbend_mana(items: &[CostAST]) -> ManaComponent {
+    let mut total = ManaComponent::default();
+    for item in items {
+        if let CostAST::Composite { costs } = item {
+            total.add(&waterbend_mana(costs));
+        } else if let Some(mana) = waterbend_portion(item) {
+            total.add(&mana);
+        }
+    }
+    total
+}
+
+/// Whether the pool as it is now pays `mana` and, with the permanents that can be tapped for
+/// them, the waterbend items (CR 601.2g, 701.67a).
+fn mana_is_payable<S: PayState>(
+    state: &S,
+    player: PlayerId,
+    stack_object: ObjectId,
+    mana: &ManaComponent,
+    items: &[CostAST],
+    purpose: &SpendPurpose,
+) -> bool {
+    let Some(plan) = plan_payment(state.mana_pool(player), mana, purpose) else {
+        return false;
+    };
+    if waterbend_mana(items).is_zero() {
+        return true;
+    }
+    let mut scratch = state.clone();
+    spend(scratch.mana_pool_mut(player), &plan);
+    items
+        .iter()
+        .filter(|item| !waterbend_mana(std::slice::from_ref(*item)).is_zero())
+        .all(|item| scratch.pay_cost_item(player, stack_object, item).is_ok())
 }
 
 /// Whether `id` is the innermost open transaction of `txn` (probed on a copy, so `txn` is not
@@ -1158,7 +1214,7 @@ pub(crate) fn optional_payment<S: PayState>(
     let purpose = SpendPurpose::new(["ability"]);
     let mut selected = vec![];
     for round in 1..=MAX_WINDOW_REQUESTS {
-        let auto = plan_payment(state.mana_pool(p), mana, &purpose).is_some();
+        let auto = mana_is_payable(state, p, source, mana, cost.other(), &purpose);
         let abilities = if round == MAX_WINDOW_REQUESTS {
             vec![]
         } else {

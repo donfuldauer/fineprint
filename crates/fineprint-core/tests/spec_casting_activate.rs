@@ -278,6 +278,19 @@ fn req_cast_001_check_timing_sorcery() {
     }
 }
 
+/// REQ-CAST-001, REQ-DSL-013, CR 800.4j: with no active player it is nobody's turn, so neither
+/// `YOUR_TURN` nor `OPPONENT_TURN` allows the activation.
+#[test]
+fn req_cast_001_check_timing_without_active_player() {
+    for t in [ActivationTiming::YourTurn, ActivationTiming::OpponentTurn] {
+        let f = facts_with(|f| {
+            f.timing = Some(t);
+            f.timing_context.active_player = None;
+        });
+        assert_eq!(check(&f), Some(ActivationRefusal::Timing(t)));
+    }
+}
+
 /// REQ-CAST-001: the other four timings in and out of their windows, including `None` ==
 /// `INSTANT` (CR 117.1a, 602.5d, 307.5).
 #[test]

@@ -55,6 +55,9 @@ pub(crate) struct Play {
     pub(super) last_players: BTreeMap<PlayerId, super::environment::LastPlayerInfo>,
     pub(super) departed: BTreeSet<PlayerId>,
     pub(super) sneak: BTreeMap<ObjectId, Option<crate::permanent::AttackTarget>>,
+    /// The source of the activation being paid and its own `{T}` or `{Q}` item, set only while
+    /// costs are paid or previewed: never encoded or hashed.
+    pub(super) source_symbol: Option<(ObjectId, CostAST)>,
     pub(super) announced_sacrifices: BTreeMap<ObjectId, Vec<super::payments::Sacrifice>>,
     pub(super) read_ahead: BTreeSet<ObjectId>,
     pub(super) entry_x: BTreeMap<ObjectId, i64>,
@@ -674,7 +677,10 @@ impl World {
                             ability_id: ability_id.clone(),
                         },
                     };
-                    match casting::activate(self, choices, &req)? {
+                    self.play.source_symbol = self.source_symbol(&req);
+                    let outcome = casting::activate(self, choices, &req);
+                    self.play.source_symbol = None;
+                    match outcome? {
                         ActivateOutcome::Activated {
                             stack_object,
                             proposal,

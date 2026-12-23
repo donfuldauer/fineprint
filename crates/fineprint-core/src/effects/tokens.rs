@@ -685,8 +685,8 @@ fn create_copy<H: TokenHost>(
     Ok(())
 }
 
-/// The battlefield objects controlled by `controller` whose evaluated view satisfies `keep`,
-/// ascending.
+/// The battlefield objects controlled by `controller` (after layer 2, CR 613.1b) whose evaluated
+/// view satisfies `keep`, ascending.
 fn battlefield_where<H: EffectHost>(
     host: &H,
     controller: PlayerId,
@@ -697,10 +697,8 @@ fn battlefield_where<H: EffectHost>(
         .contents(ZoneId::Battlefield)
         .into_iter()
         .filter(|id| {
-            host.zones()
-                .object(*id)
-                .is_some_and(|r| r.controller == controller)
-                && host.object(*id).is_some_and(|v| keep(&v))
+            host.object(*id)
+                .is_some_and(|v| v.controller == Some(controller) && keep(&v))
         })
         .collect();
     out.sort_unstable();

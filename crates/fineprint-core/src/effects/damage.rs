@@ -687,14 +687,16 @@ fn sacrifice<H: EffectHost>(
     let matching = objects_of(host, ctx, selector)?;
     let mut chosen = Vec::new();
     for p in players_of(host, ctx, player)? {
-        // CR 701.21a: only a permanent the player controls.
+        // CR 701.21a: only a permanent the player controls. The controller is the one after
+        // layer 2 (CR 613.1b): a control-changing effect does not touch the zone record.
         let candidates: Vec<ObjectId> = matching
             .iter()
             .copied()
             .filter(|id| {
                 host.zones()
                     .object(*id)
-                    .is_some_and(|r| r.zone == ZoneId::Battlefield && r.controller == p)
+                    .is_some_and(|r| r.zone == ZoneId::Battlefield)
+                    && host.object(*id).is_some_and(|v| v.controller == Some(p))
                     && !host.prohibited(&Prohibited::Sacrifice(*id))
             })
             .collect();

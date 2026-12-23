@@ -648,6 +648,27 @@ impl World {
         })
     }
 
+    /// The own `{T}` or `{Q}` of the ability `req` activates (CR 107.5, 107.6).
+    pub(super) fn source_symbol(&self, req: &CastRequest) -> Option<(ObjectId, CostAST)> {
+        let CastKind::Ability { ability_id } = &req.kind else {
+            return None;
+        };
+        own_symbol(req.object, &self.activation(req.object, ability_id)?.cost)
+    }
+    /// Whether `id` still has to be tapped or untapped for the activation being paid.
+    fn source_symbol_due(&self, id: ObjectId) -> bool {
+        self.play
+            .source_symbol
+            .as_ref()
+            .is_some_and(|(source, node)| {
+                *source == id
+                    && self
+                        .permanents
+                        .get(id)
+                        .is_some_and(|p| p.status().tapped == (*node == CostAST::UntapSource))
+            })
+    }
+
     fn can_pay_total(&self, req: &CastRequest, proposal: &Proposal, total: &LockedCost) -> bool {
         let ManaPart::Payable(cost) = total.mana() else {
             return false;
@@ -688,6 +709,16 @@ impl World {
         // or improvise assignment would consume the only colored source.
         substitutions.sort_by_key(|(_, id)| sources.iter().any(|s| s.source == *id));
         substitutions.truncate(crate::mana::MAX_SOURCES);
+        // CR 701.67a, 701.67b. The sources must also make the waterbend mana, except the
+        // generic part paid by tapping artifacts and creatures.
+        let waterbend = waterbend_mana(total.other());
+        let max_taps = if waterbend.is_zero() {
+            0
+        } else {
+            waterbend
+                .generic
+                .min(self.waterbend_tappers(player).len() as u64)
+        };
         let mut pending = vec![(0, *cost, Vec::<(Method, ObjectId)>::new())];
         for _ in 0..4096 {
             let Some((start, remaining, selected)) = pending.pop() else {
@@ -699,15 +730,22 @@ impl World {
                 .cloned()
                 .collect();
             let limit = if other { crate::mana::MAX_SOLUTIONS } else { 1 };
-            let plans =
-                crate::mana::preview_auto_tap(pool, &available, &remaining, &purpose, limit);
-            if !other && !plans.is_empty() {
+            let mut plans = (0..=max_taps)
+                .flat_map(|taps| {
+                    let mut portion = waterbend;
+                    portion.generic -= taps;
+                    portion.add(&remaining);
+                    crate::mana::preview_auto_tap(pool, &available, &portion, &purpose, limit)
+                })
+                .peekable();
+            if !other && plans.peek().is_some() {
                 return true;
             }
             for plan in plans {
                 // Pay mana first on one scratch board. A tapped artifact can
                 // subsequently be sacrificed, but never tapped a second time.
                 let mut scratch = self.clone();
+                scratch.play.source_symbol = self.source_symbol(req);
                 let mut request = req.clone();
                 if spell
                     && total.other().iter().any(|item| {
@@ -1409,6 +1447,14 @@ impl PayState for World {
     }
 }
 
+/// The first `{T}` or `{Q}` item of an activation cost, with its source.
+fn own_symbol(source: ObjectId, costs: &[CostAST]) -> Option<(ObjectId, CostAST)> {
+    costs
+        .iter()
+        .find(|c| matches!(c, CostAST::TapSource | CostAST::UntapSource))
+        .map(|c| (source, c.clone()))
+}
+
 impl CostHost for World {
     fn amount(&self, p: PlayerId, source: ObjectId, e: &ValueExpressionAST) -> Option<i64> {
         eval_value(self, &context(p, source), e).ok()
@@ -1428,6 +1474,21 @@ impl CostHost for World {
         };
         ids.into_iter()
             .filter(|id| {
+                // CR 601.2h. Costs are paid in any order, so a pick never uses up the source
+                // while its own {T} or {Q} is still to pay.
+                let uses_up = matches!(
+                    action,
+                    CostAction::Tap
+                        | CostAction::Untap
+                        | CostAction::Sacrifice
+                        | CostAction::ReturnToHand
+                        | CostAction::Exile {
+                            zone: Zone::Battlefield
+                        }
+                );
+                if selector.is_some() && uses_up && self.source_symbol_due(*id) {
+                    return false;
+                }
                 let Some(obj) = self.object(*id) else {
                     return false;
                 };
@@ -1462,6 +1523,7 @@ impl CostHost for World {
             .filter(|id| {
                 self.object(*id).is_some_and(|o| {
                     o.controller == Some(p)
+                        && !self.source_symbol_due(*id)
                         && !o.tapped
                         && o.characteristics
                             .card_types
@@ -1477,7 +1539,9 @@ impl CostHost for World {
             .into_iter()
             .filter(|id| {
                 self.object(*id).is_some_and(|o| {
-                    o.controller == Some(p) && o.characteristics.subtypes.contains("Food")
+                    o.controller == Some(p)
+                        && !self.source_symbol_due(*id)
+                        && o.characteristics.subtypes.contains("Food")
                 })
             })
             .collect()
@@ -1663,11 +1727,14 @@ impl World {
         let snow = self
             .face(id)
             .is_some_and(|f| f.supertypes.iter().any(|s| s == "Snow"));
+        // The caller drops this state on an error.
+        let paying = std::mem::replace(&mut self.play.source_symbol, own_symbol(id, &costs));
         for item in &costs {
             if let Err(error) = self.pay_cost_item_with_choices(ctx, p, id, item)? {
                 return Ok(Err(error));
             }
         }
+        self.play.source_symbol = paying;
         if let Some(life) = reveal {
             let players = self.players();
             let mut n = 0;
