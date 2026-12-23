@@ -4,9 +4,11 @@
 //! REQ-LOOP-001. Addresses are ranks in zone order, never allocation offsets.
 use super::*;
 use crate::choice::ChoiceTarget;
+use crate::effects::{ExileReturn, ExpiryHook};
 use crate::events::{HistoryQuery, HistoryScope, HistoryStat};
 use crate::interp::{EvalContext, eval_value};
 use crate::loops::LoopComponents;
+use crate::replacement::{Action, BusEventKind, Modification};
 use crate::triggers::{EventField, PendingTrigger};
 use fineprint_dsl::ability::{Trigger, TriggeredAbilityAST};
 use fineprint_dsl::effect::Instruction;
@@ -154,6 +156,10 @@ impl World {
         let data = self.limit_position(&ordered);
         if !data.is_empty() {
             out.insert("limits".into(), data);
+        }
+        let data = self.pending_position(&ranks);
+        if !data.is_empty() {
+            out.insert("pending".into(), data);
         }
         let data = self.condition_position(&ordered);
         if !data.is_empty() {
@@ -307,6 +313,131 @@ impl World {
                 );
                 put(1, rank, name, used);
             }
+        }
+        data
+    }
+
+    /// SRS 12.1 item 1. A chain that uses up shields (CR 615.7, 701.19a) or waits for scheduled
+    /// returns from exile (CR 610.3) ends by itself, so it is not a mandatory loop (CR 104.4b).
+    /// Objects are ranks, and an entry about an object that no longer exists is omitted. Equal
+    /// shields count only up to [`MEMORY_WINDOW`] and equal effects without a use limit once, so
+    /// a chain that keeps adding them cannot hide a repeated position.
+    fn pending_position(&self, ranks: &BTreeMap<ObjectId, u64>) -> Vec<u8> {
+        let rank = |id: ObjectId| ranks.get(&id).copied().unwrap_or(0);
+        let ends = |hook: &ExpiryHook, out: &mut Vec<u8>| {
+            let ranked = |id: ObjectId| ObjectId::new(rank(id));
+            let hook = match hook {
+                ExpiryHook::SourceLeavesBattlefield(id) => {
+                    ExpiryHook::SourceLeavesBattlefield(ranked(*id))
+                }
+                ExpiryHook::PlayerStopsControlling { object, player } => {
+                    ExpiryHook::PlayerStopsControlling {
+                        object: ranked(*object),
+                        player: *player,
+                    }
+                }
+                other => other.clone(),
+            };
+            super::play::encode_expiry(&hook, out);
+        };
+        let exiled = |ret: &ExileReturn, out: &mut Vec<u8>| {
+            rank(ret.object).encode_canonical(out);
+            ret.owner.encode_canonical(out);
+            out.push(ret.return_to.tag());
+            ret.source.map(rank).encode_canonical(out);
+            ret.face_down.encode_canonical(out);
+        };
+        let waits = |ret: &ExileReturn| {
+            self.zones
+                .object(ret.object)
+                .is_some_and(|o| o.zone == ZoneId::Exile)
+        };
+        let hooks = &self.play.hooks;
+        let mut data = Vec::new();
+        for (ret, hook) in hooks.returns.iter().filter(|(ret, _)| waits(ret)) {
+            data.push(0);
+            exiled(ret, &mut data);
+            ends(hook, &mut data);
+        }
+        // Only the order of the events counts, never their growing position in the log.
+        let mut last = None;
+        for (at, ret) in hooks.due.iter().filter(|(_, ret)| waits(ret)) {
+            data.push(1);
+            (last.replace(*at) == Some(*at)).encode_canonical(&mut data);
+            exiled(ret, &mut data);
+        }
+        let mut shields: BTreeMap<Vec<u8>, (u64, u64)> = BTreeMap::new();
+        for id in self.replacements.ids() {
+            let Some(effect) = self.replacements.get(id) else {
+                continue;
+            };
+            let matcher = &effect.matcher;
+            if matcher.affected_object.is_some_and(|o| rank(o) == 0) {
+                continue;
+            }
+            let mut key = Vec::new();
+            effect.source.map(rank).encode_canonical(&mut key);
+            // The default description holds the ever-growing effect id.
+            if effect.description != format!("effect {}", id.get()) {
+                effect.description.encode_canonical(&mut key);
+            }
+            effect.tier.encode_canonical(&mut key);
+            let mut ranked = matcher.clone();
+            let place = |o: &mut ObjectId| *o = ObjectId::new(rank(*o));
+            ranked.affected_object.iter_mut().for_each(place);
+            ranked
+                .requires_counter
+                .iter_mut()
+                .for_each(|(o, _)| place(o));
+            ranked.encode_canonical(&mut key);
+            effect.contained.encode_canonical(&mut key);
+            let children = match &effect.action {
+                Action::Modify(change) => {
+                    key.push(0);
+                    match change {
+                        Modification::EntersAsCopyOf(id) => {
+                            Modification::EntersAsCopyOf(ObjectId::new(rank(*id)))
+                        }
+                        other => *other,
+                    }
+                    .encode_canonical(&mut key);
+                    &[][..]
+                }
+                Action::Skip => {
+                    key.push(1);
+                    &[][..]
+                }
+                Action::Instead(events) => {
+                    key.push(2);
+                    events
+                }
+                Action::Prevent { then } => {
+                    key.push(3);
+                    then
+                }
+            };
+            // The events name objects by id; their kinds tell the effects of one source apart.
+            children
+                .iter()
+                .map(BusEventKind::of)
+                .collect::<Vec<_>>()
+                .encode_canonical(&mut key);
+            effect.shield.encode_canonical(&mut key);
+            for (_, hook) in hooks.shields.iter().filter(|(shield, _)| *shield == id) {
+                ends(hook, &mut key);
+            }
+            let limit = if effect.shield.is_some() {
+                MEMORY_WINDOW.unsigned_abs()
+            } else {
+                1
+            };
+            let (count, cap) = shields.entry(key).or_insert((0, limit));
+            *count = (*count + 1).min(*cap);
+        }
+        for (key, (count, _)) in shields {
+            data.push(2);
+            key.encode_canonical(&mut data);
+            count.encode_canonical(&mut data);
         }
         data
     }
