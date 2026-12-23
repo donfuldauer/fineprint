@@ -251,6 +251,26 @@ impl World {
         Ok(())
     }
 
+    /// The players a rule without `players` applies to: a permission is its controller's, any
+    /// other rule everyone's.
+    pub(super) fn unnamed_rule_players(
+        &self,
+        kind: RuleKind,
+        controller: PlayerId,
+    ) -> PlayerAffected {
+        PlayerAffected::Fixed(match kind {
+            RuleKind::CastPermission
+            | RuleKind::PlayPermission
+            | RuleKind::TimingPermission
+            | RuleKind::AdditionalLandPlay
+            | RuleKind::MaxHandSize
+            | RuleKind::AltCostGrant
+            | RuleKind::PaymentMethod
+            | RuleKind::CostReduction => BTreeSet::from([controller]),
+            _ => self.game.turn_order().iter().copied().collect(),
+        })
+    }
+
     /// Rebuild from the layer-evaluated board at every declaration and priority window.
     pub(super) fn live_rules(&self) -> Result<RuleSet, Interrupt> {
         let mut effects = self.live_player_effects()?;
@@ -357,20 +377,8 @@ impl World {
                             continue;
                         };
                         PlayerAffected::Selector(selector)
-                    } else if matches!(
-                        modification.kind,
-                        RuleKind::CastPermission
-                            | RuleKind::PlayPermission
-                            | RuleKind::TimingPermission
-                            | RuleKind::AdditionalLandPlay
-                            | RuleKind::MaxHandSize
-                            | RuleKind::AltCostGrant
-                            | RuleKind::PaymentMethod
-                            | RuleKind::CostReduction
-                    ) {
-                        PlayerAffected::Fixed(BTreeSet::from([controller]))
                     } else {
-                        PlayerAffected::Fixed(self.game.turn_order().iter().copied().collect())
+                        self.unnamed_rule_players(modification.kind, controller)
                     };
                     let effect = RuleEffect {
                         source: Some(id),
