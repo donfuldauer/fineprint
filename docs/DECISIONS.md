@@ -17210,3 +17210,91 @@ an extra zone change and could fire unrelated triggers. Graveyard and
 exile use the distinct state-based choice under CR 903.9a. The community
 module follows the [published Oathbreaker rules](https://oathbreakermtg.org/rules/),
 906.10 and 906.12, including a single replacement decision for the leader.
+
+## Bug sweep — "You may X. If you do, Y" needs a possible X
+
+**Decision.** Ingest wraps the MAY in an IF that tests whether X can be chosen when X removes counters from the source. Group actions ("each"/"all") as X stay residue.
+
+**Rationale.** CR 118.3, 118.12, 608.2d: an impossible option cannot be chosen, and the clause checks the choice, not the event. The DSL has no feasibility predicate for groups.
+
+**Alternatives.** A MAY/IF_YOU_DO node with an engine feasibility check (contract change, R2); testing the resulting event (wrong when X is replaced).
+
+## Bug sweep — a permanent records its entry turn separately
+
+**Decision.** `Permanent` keeps the turn it entered beside its controlled-since turn, and encodes it only when the two differ.
+
+**Rationale.** ENTERED_THIS_TURN must survive control changes (CR 400.7) while existing canonical bytes stay stable. ENLIST's approximation keeps its documented limit.
+
+**Alternatives.** Scanning the event log (misses scenario and sandbox placements); always encoding the field (changes every golden hash).
+
+## Bug sweep — determinized fork: cards that are not zone objects
+
+**Decision.** Amends "#85 FP-083 — Scope of the sampled pools". Components of a merged permanent are classified one by one; face-down ones the viewer cannot identify are unknown slots of the owner. Hidden planar, scheme, venue and device cards are redrawn per owner and pile with the forked PRNG, after library positions, from the exact list (own deck or open lists) or from the prior's supplementary entries. Cards publicly put on the bottom keep identity and position. If the prior does not cover a pile, its hidden cards have no definition and the fork still succeeds. Sideboard-pool cards keep definitions for their owner, for all with open lists, or when known.
+
+**Rationale.** SRS 13.4: hidden identities and order are sampled and known information is preserved. Everything leaving these decks is public, so the list and history determine the remainder.
+
+**Alternatives.** Keeping true definitions or order (a leak); failing with PoolTooSmall when the prior has no supplementary entries (breaks hosts whose forks succeed today).
+
+## Bug sweep — spent ability limits in the loop position
+
+**Decision.** The loop position has a `limits` component, present only when non-empty. For each limited triggered or activated ability with spent uses it holds the object's rank, the ability id, and the per-turn and per-game counts, each capped at its limit. A count that no limit reads is omitted.
+
+**Rationale.** SRS 12.1 item 1 covers rules-relevant state. A chain that a limit will end is not a mandatory loop (CR 104.4b). Capping keeps the projection non-monotonic, as "#77 FP-075 — History ledger in the loop hash" requires.
+
+**Alternatives.** Encoding all object memory or raw counts (totals that keep growing would hide real loops).
+
+## Bug sweep — waterbend costs open the mana-ability window
+
+**Decision.** Amends "#54 FP-052 — payment procedure judgement calls", points 1 and 2. `PAY_MANA_AND_COSTS` is also asked when the locked mana part is `{0}` but a WATERBEND item needs mana and a mana ability is available. `auto_pay` then means the pool pays the mana part and the pool plus tappable permanents pay the waterbend items.
+
+**Rationale.** CR 601.2g, 701.67a: a waterbend cost is a mana payment. With no mana ability available there is nothing to activate, so there is no ask.
+
+**Alternatives.** Always asking (an empty question); folding waterbend into the locked mana part (loses the CR 701.67b limit).
+
+## Bug sweep — a cost pick never uses up the source's own {T}
+
+**Decision.** While the source's top-level TAP_SOURCE or UNTAP_SOURCE item is unpaid, the live host does not list the source for picks that tap, untap or move permanents. Items keep their listed order.
+
+**Rationale.** CR 601.2h allows any order, so a payable activation must not be lost to the lowest-id pick.
+
+**Alternatives.** Paying {T} first: changes the pinned `costs_paid` order and the pinned "sacrifice, then {T}" result.
+
+## Bug sweep — rule-entry `objects` selectors and `genericAmount`
+
+**Decision.** For cost effects and for cast, play and timing permissions, the optional `objects` selector is judged by the host. A spell is judged as the proposed spell (chosen face, cast mode, face-down profile) with zone STACK; permissions may also match the card in its current zone. An activated ability is judged by its source. Omitted `zones` means BATTLEFIELD; a malformed selector admits nothing. A `genericAmount` without `cost` becomes `{n}` of generic mana, evaluated for the effect's controller and source; an amount of 0 or less has no effect. The default `ActionHost::permission_covers` admits only entries without `objects`. The card-branch guard's `allows_rule` list for `spell_stages` gains the `CostIncrease` rule kind beside `CostReduction`.
+
+**Rationale.** CR 601.2f and 601.3b need the qualities of the proposed spell, and only the host has characteristics (#49 host/generator split).
+
+**Alternatives.** Evaluating selectors in the generator (needs the layer view); binding object ids when the rule set is built (face and cast mode are not known then).
+
+## Bug sweep — counters that result from damage are their own proposal
+
+**Decision.** In a live game the counters of CR 120.3b, 120.3d and 120.3g are proposed as counter events after the damage event and pass through the live replacements. A counter replacement whose subject is players uses the same scoping as a draw replacement. The standalone event executor still places them itself.
+
+**Rationale.** CR 120.4c. Loyalty, defense and lifelink results already work this way.
+
+**Alternatives.** A flag on the damage event (contract change); correcting the amount after execution (the log would show a wrong amount).
+
+## Bug sweep — the discard to hand size uses the normal proposal path
+
+**Decision.** The cleanup discard goes through the same proposal path as every other discard, so replacements apply, and a player who discards two or more cards is asked for their graveyard order.
+
+**Rationale.** CR 514.1, 614.6 and 702.35a; CR 404.3 also covers cards that a rule puts into a graveyard together.
+
+**Alternatives.** Special-casing madness (misses every other replacement).
+
+## Bug sweep — "exile until" returns wait for a choice context
+
+**Decision.** Returns due from one event are one batch through the normal proposal path. A turn boundary or a departure returns a card at once only if no decision is needed; otherwise the card stays in exile until the next step that can ask.
+
+**Rationale.** CR 610.3 and 610.3d require an immediate, simultaneous return; CR 303.4f and 614.12a require choices during entry.
+
+**Alternatives.** A choice context on the `TurnHost` boundary methods (contract change); answering with defaults (takes the choice from the player).
+
+## Bug sweep — conceding a paused match
+
+**Decision.** In a match paused on the step budget, a concession removes the seat and the match stays paused until one player is left.
+
+**Rationale.** CR 104.3a allows conceding at any time, and the halted run cannot be resumed.
+
+**Alternatives.** Clearing the pause and starting a new turn (skips the rest of the interrupted turn).
