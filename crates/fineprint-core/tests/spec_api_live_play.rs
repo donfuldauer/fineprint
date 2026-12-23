@@ -38,6 +38,12 @@ fn plain(id: &str, ty: &str) -> CardDefinitionDSL {
     card(id, ty, &[], "{0}", json!([]))
 }
 
+fn mana(id: &str, cost: Value, output: &str) -> Value {
+    json!({"kind":"ACTIVATED","abilityId":id,"isManaAbility":true,"cost":cost,
+        "effect":[{"op":"NATIVE_EFFECT","id":"native.mana.add","version":1,
+            "params":{"mana":output}}]})
+}
+
 struct Game {
     e: RulesEngine,
     s: MatchSessionId,
@@ -139,7 +145,6 @@ impl Game {
             .collect()
     }
 
-    #[allow(dead_code)]
     fn offered(&self, label: &str) -> bool {
         self.offers().iter().any(|o| o.0 == label)
     }
@@ -154,7 +159,7 @@ impl Game {
     }
 
     /// Answers until P1 has priority with an empty stack: yes to options, the first legal
-    /// target, automatic payment and `alternative` where an alternative cost is offered.
+    /// target, every mana ability until the pool pays and `alternative` where an alternative cost is offered.
     fn settle(&mut self, alternative: Option<u32>) {
         for _ in 0..40 {
             let r = self.request();
@@ -184,11 +189,19 @@ impl Game {
                             .collect(),
                     };
                 }
-                ChoicePayload::PayManaAndCosts { .. } => {
+                ChoicePayload::PayManaAndCosts {
+                    auto_pay,
+                    mana_abilities,
+                    ..
+                } => {
                     a = R::PayCosts {
-                        auto_pay: true,
+                        auto_pay: *auto_pay,
                         methods: vec![],
-                        mana_abilities: vec![],
+                        mana_abilities: if *auto_pay {
+                            vec![]
+                        } else {
+                            mana_abilities.clone()
+                        },
                     };
                 }
                 ChoicePayload::ChooseCostsAndX {
@@ -281,4 +294,57 @@ fn req_cast_001_legal_madness_cast_resolves() {
     let g = madness(true, Some(0));
     assert_eq!(g.count("graveyards", "test.bear"), 1);
     assert_eq!(g.count("graveyards", "test.mad"), 1);
+}
+
+/// REQ-CAST-001, REQ-FMT-002. CR 702.37c, 903.8: a leader with morph may be cast face down from
+/// the command zone, like a morph card from the hand. A cost restricted to another zone is not
+/// offered there.
+#[test]
+fn req_cast_001_leader_alternative_costs_from_command_zone() {
+    let morph = json!({"kind":"KEYWORD","abilityId":"morph","keyword":"MORPH",
+        "params":{"cost":{"cost":"PAY_MANA","mana":"{0}"}}});
+    let flashback = json!({"kind":"KEYWORD","abilityId":"fb","keyword":"FLASHBACK",
+        "params":{"cost":[{"cost":"PAY_MANA","mana":"{0}"}]}});
+    let mut leader = card(
+        "test.lead",
+        "Creature",
+        &[],
+        "{3}",
+        json!([morph.clone(), flashback]),
+    );
+    leader.faces[0].supertypes = vec!["Legendary".into()];
+    let leader = leader.seal().unwrap();
+    let hand = card("test.hand", "Creature", &[], "{3}", json!([morph]));
+    let land = card(
+        "test.big",
+        "Land",
+        &[],
+        "",
+        json!([mana("supply", json!([{"cost":"TAP_SOURCE"}]), "{C}{C}{C}")]),
+    );
+    let mut format = fineprint_core::format::preset("leader").unwrap();
+    format.banlist_ref = None;
+    format.deck.max_copies = 100;
+    let mut d = deck(&[("test.lead", 1), ("test.big", 50), ("test.hand", 49)]);
+    d.command_zone = vec!["test.lead".into()];
+    let mut g = Game::with(config_with(format, vec![d; 2]), vec![leader, hand, land]);
+    assert!(!g.offered("cast test.lead MORPH"), "not payable yet");
+    g.act("land test.big");
+    for label in [
+        "cast test.hand MORPH",
+        "cast test.lead NORMAL",
+        "cast test.lead MORPH",
+    ] {
+        assert!(g.offered(label), "{label}: {:?}", g.offers());
+    }
+    assert!(!g.offered("cast test.lead FLASHBACK"));
+    g.act("cast test.lead MORPH");
+    let view = g.view();
+    let down = view["zones"]["battlefield"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["status"]["faceDown"] == true)
+        .count();
+    assert_eq!(down, 1);
 }

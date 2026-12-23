@@ -1230,21 +1230,27 @@ impl ActionHost for World {
             }
         }
         // CR 601.2b, 702.180a. An alternative with a zone restriction grants
-        // permission only from that zone.
-        for object in self.zones.contents(ZoneId::Hand(p)) {
+        // permission only from that zone. The others apply wherever the card
+        // may be cast, the command zone included (CR 118.9, 702.37c, 903.8).
+        for (object, zone, _, permission) in origins.clone() {
+            let from = if zone == Zone::Hand {
+                "HAND"
+            } else {
+                "COMMAND"
+            };
             for rule in self.cost_rules(object, 0) {
                 if rule.kind == fineprint_dsl::ability::RuleKind::AltCostGrant
-                    && rule.params.get("from").is_none_or(|v| {
-                        v.as_array()
-                            .is_some_and(|zs| zs.iter().any(|z| z == "HAND"))
-                    })
+                    && rule
+                        .params
+                        .get("from")
+                        .is_none_or(|v| v.as_array().is_some_and(|zs| zs.iter().any(|z| z == from)))
                     && let Some(keyword_id) = rule.params.get("keyword").and_then(|v| v.as_str())
                     && (keyword_id == "MORPH"
                         || crate::keywords::cost_kind(keyword_id)
                             == Some(crate::keywords::CostKind::Alternative))
                     && let Some(mode) = registry.get(keyword_id).map(|m| m.id)
                 {
-                    origins.push((object, Zone::Hand, mode, None));
+                    origins.push((object, zone, mode, permission.clone()));
                 }
             }
         }
