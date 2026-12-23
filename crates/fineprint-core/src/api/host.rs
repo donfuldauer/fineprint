@@ -80,8 +80,8 @@ use crate::layers::{
     ObjectBase,
 };
 use crate::layouts::{LayoutQuery, LayoutStatus, base_characteristics};
-use crate::memory::{LkiStore, MemoryTable};
-use crate::permanent::{AttachTarget, Permanents};
+use crate::memory::{LkiRecord, LkiStore, MemoryTable};
+use crate::permanent::{AttachTarget, Permanent, Permanents};
 use crate::replacement::{BusInterrupt, ReplacementRegistry};
 use crate::sba::{LOST_THE_GAME, SbaEnvironment, SbaOutcome, SbaRegistry, StoredSbaEnvironment};
 use crate::state::{GameEnvironment, GameState, ObjectWorld};
@@ -160,6 +160,15 @@ pub(super) struct Board<'a> {
     defs: &'a BTreeMap<CardId, CardDefinitionDSL>,
     back_faces: &'a std::collections::BTreeSet<ObjectId>,
     vocab: Option<&'static RulesVocabulary>,
+    /// One object that left its zone, read as it last existed there (CR 608.2h).
+    departed: Option<Departed<'a>>,
+}
+
+/// The last known information of one object, with the permanent state to read it in.
+#[derive(Clone, Copy)]
+struct Departed<'a> {
+    record: &'a LkiRecord,
+    permanent: Option<&'a Permanent>,
 }
 
 impl<'a> Board<'a> {
@@ -174,6 +183,7 @@ impl<'a> Board<'a> {
             defs: &w.defs,
             back_faces: &w.play.back_faces,
             vocab: RulesVocabulary::bundled().ok(),
+            departed: None,
         }
     }
 }
@@ -214,9 +224,13 @@ impl ObjectWorld for Board<'_> {
     }
 
     fn base(&self, id: ObjectId) -> Option<ObjectBase> {
-        let record = self.zones.object(id)?;
-        let def = self.defs.get(&record.card)?;
-        let permanent = self.permanents.get(id);
+        let departed = self.departed.filter(|d| d.record.object() == id);
+        let (card, zone, permanent) = match (self.zones.object(id), departed) {
+            (Some(o), _) => (o.card, o.zone, self.permanents.get(id)),
+            (None, Some(d)) => (d.record.card(), d.record.zone(), d.permanent),
+            (None, None) => return None,
+        };
+        let def = self.defs.get(&card)?;
         let status = LayoutStatus {
             face_up: if permanent.is_some_and(|p| p.transformed) {
                 crate::layouts::FaceUp::Back
@@ -226,13 +240,13 @@ impl ObjectWorld for Board<'_> {
             flipped: permanent.is_some_and(|p| p.status().flipped),
             ..LayoutStatus::default()
         };
-        let kind = record.zone.kind();
+        let kind = zone.kind();
         let query = modal_query(
             def,
             LayoutQuery::new(kind).with_status(status),
             self.back_faces.contains(&id),
         );
-        let characteristics = if self.events.markers().is_prepare_spell(record.card) {
+        let characteristics = if self.events.markers().is_prepare_spell(card) {
             crate::layouts::prepare_spell_characteristics(def, self.vocab?).ok()?
         } else if def.layout == fineprint_dsl::card::LayoutBehavior::Venue {
             // CR 718.1. A single printed face, including the face-up junkyard.
@@ -278,8 +292,11 @@ impl ObjectWorld for Board<'_> {
                 .planar
                 .filter(|&(plane, _)| plane == id)
                 .map(|(_, p)| p)
-                .or(Some(record.owner)),
-            None => record.rules_controller(),
+                .or_else(|| self.zones.object(id).map(|o| o.owner)),
+            None => match self.zones.object(id) {
+                Some(o) => o.rules_controller(),
+                None => departed.and_then(|d| d.record.controller()),
+            },
         };
         Some(ObjectBase {
             characteristics,
@@ -951,6 +968,7 @@ impl HeartbeatHost for World {
                 defs: &defs,
                 back_faces: &snap.play.back_faces,
                 vocab: RulesVocabulary::bundled().ok(),
+                departed: None,
             };
             let env = GameEnvironment::new(ctx.game, &after);
             view(ctx.game.effects(), &env, &view_env);

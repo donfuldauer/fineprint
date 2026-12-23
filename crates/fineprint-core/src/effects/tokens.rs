@@ -22,12 +22,12 @@ use serde_json::Value;
 
 use super::counters::{emit_events, ensure_counter_rules};
 use super::{
-    EffectHost, MAX_REPEATED_EVENTS, ObjectChoice, choose_objects, failure, first_player,
-    objects_of, unsupported, value_of, wrong_family,
+    EffectHost, MAX_REPEATED_EVENTS, ObjectChoice, choose_objects, env, failure, first_player,
+    interp_err, unsupported, value_of, wrong_family,
 };
 use crate::choice::{ChoiceContext, ChoiceError, Interrupt};
 use crate::events::{CounterTarget, GameEvent, Outcome};
-use crate::interp::{EvalContext, ObjectView};
+use crate::interp::{EvalContext, ObjectView, select_objects};
 use crate::layers::CopyException;
 use crate::zones::ZoneId;
 
@@ -93,8 +93,8 @@ pub trait TokenHost: EffectHost {
     /// A host failure.
     fn register_token_card(&mut self, spec: &TokenSpec) -> Result<CardId, ChoiceError>;
     /// A fresh card id carrying the copiable values of `source` with `exceptions` applied
-    /// (CR 707.2, CR 707.9), for one token; `Ok(None)` when `source` cannot be copied
-    /// (CR 111.12).
+    /// (CR 707.2, CR 707.9), for one token. A `source` that left its zone gives its last known
+    /// copiable values (CR 608.2h); `Ok(None)` when `source` cannot be copied (CR 111.12).
     ///
     /// # Errors
     /// A host failure.
@@ -640,8 +640,9 @@ fn create_copies<H: TokenHost>(
 ) -> Result<Vec<ObjectId>, Interrupt> {
     let mut cards = Vec::new();
     for src in sources {
-        // CR 111.12: a copy of a nonexistent object is not created.
-        let Some(view) = host.object(*src) else {
+        // CR 111.12: a copy of a nonexistent object is not created, but an object that left its
+        // zone is copied from its last known information (CR 608.2h).
+        let Some(view) = host.object(*src).or_else(|| host.lki(*src)) else {
             continue;
         };
         // CR 111.5: no token copy of an instant or sorcery.
@@ -664,7 +665,8 @@ fn create_copies<H: TokenHost>(
 
 /// CREATE_COPY_TOKEN (CR 707.2, CR 707.9, CR 707.9e, CR 111.5, CR 111.12, CR 701.7a): one token
 /// that is a copy of each object `of` names now (distinct, ascending id), with the copy
-/// exceptions of `except`.
+/// exceptions of `except`. An object `of` references that has left its zone is copied from its
+/// last known information (CR 608.2h, CR 113.7a); a filter finds only present objects.
 fn create_copy<H: TokenHost>(
     host: &mut H,
     choices: &mut ChoiceContext<'_>,
@@ -675,8 +677,11 @@ fn create_copy<H: TokenHost>(
     let (exceptions, extras) = exceptions_of(except)?;
     // One token per object, in ascending object order (docs/DECISIONS.md, "#60 FP-058 -
     // Copy tokens in ascending object order").
-    let mut sources = objects_of(host, ctx, of)?;
+    let mut sources = select_objects(env(host), ctx, of)
+        .map_err(interp_err)?
+        .items;
     sources.sort_unstable();
+    sources.dedup();
     let made = create_copies(host, choices, ctx, &sources, &exceptions, &extras)?;
     if let Some(key) = extras.remember {
         host.remember_tokens(ctx.source, &key, made)
