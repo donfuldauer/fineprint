@@ -1732,6 +1732,26 @@ impl CostHost for World {
         })
         .map_err(|_| PayError::Unpayable)
     }
+    fn adjust_resource_with_choices(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        p: PlayerId,
+        source: ObjectId,
+        res: CostResource,
+        delta: i64,
+    ) -> Result<Result<(), PayError>, Interrupt> {
+        if res != CostResource::Loyalty || delta <= 0 {
+            return Ok(self.adjust_resource(p, source, res, delta));
+        }
+        // CR 606.4, 118.11. Counters put as a cost go through replacements like any others.
+        let put = GameEvent::AddCounters {
+            target: CounterTarget::Object(source),
+            kind: "loyalty".into(),
+            amount: delta,
+        };
+        crate::effects::EffectHost::emit(self, ctx, EventBatch::from_events(vec![put]))?;
+        Ok(Ok(()))
+    }
 }
 
 impl World {

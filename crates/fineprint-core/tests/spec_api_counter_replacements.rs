@@ -207,3 +207,43 @@ fn req_sub_002_entry_lore_counter_is_replaced_without_a_cast() {
         }
     }
 }
+
+/// A permanent with one activated ability that gains 1 life for `cost`.
+fn activated(ty: &str, loyalty: bool, cost: Value) -> CardDefinitionDSL {
+    let mut c = card(
+        BODY,
+        ty,
+        json!([{"kind":"ACTIVATED","abilityId":"up","isLoyalty":loyalty,"cost":[cost],"effect":gain()}]),
+    );
+    if loyalty {
+        c.faces[0].loyalty = Some(3);
+    }
+    c.seal().expect("seal")
+}
+
+/// REQ-CAST-001, REQ-SUB-002. CR 606.4, 118.11, 614.1: loyalty counters put on as a cost go
+/// through counter replacements, as other counters put as a cost do; removed ones do not.
+#[test]
+fn req_sub_002_loyalty_put_as_a_cost_is_replaced() {
+    let loyalty = |n: i64| json!({"cost":"LOYALTY","delta":{"LITERAL":n}});
+    let charge =
+        json!({"cost":"PUT_COUNTERS","on":{"ref":"SELF"},"kind":"charge","amount":{"LITERAL":1}});
+    let mixed = json!({"cost":"COMPOSITE","costs":[loyalty(1), {"cost":"TAP_SOURCE"}]});
+    // The doubled permanent enters with six loyalty counters.
+    for (is_loyalty, cost, kind, plain, doubled) in [
+        (true, loyalty(1), "loyalty", 4, 8),
+        (true, mixed, "loyalty", 4, 8),
+        (true, loyalty(-2), "loyalty", 1, 4),
+        (false, charge, "charge", 1, 2),
+    ] {
+        let ty = if is_loyalty { "Luminary" } else { "Artifact" };
+        let cards = || vec![doubler(), activated(ty, is_loyalty, cost.clone())];
+        let script = [(DOUBLER, "CAST"), (BODY, "CAST"), (BODY, "ACTIVATE")];
+        let v = drive(cards(), &script[1..], false);
+        assert_eq!(counters(&v, BODY, kind), plain, "{cost}");
+        assert_eq!(v["players"][0]["life"], 21, "{cost}");
+        let v = drive(cards(), &script, false);
+        assert_eq!(counters(&v, BODY, kind), doubled, "{cost}");
+        assert_eq!(v["players"][0]["life"], 21, "{cost}");
+    }
+}
