@@ -63,7 +63,8 @@ pub const SUPPORTED_SEATS: usize = 2;
 /// Maximum seats per session to bound untrusted setup and solver inputs.
 pub const MAX_SEATS: usize = 32;
 
-/// The most cards one main deck may put into a library (a guard against untrusted counts).
+/// The most cards one main deck may put into a library, and the largest starting hand size
+/// (a guard against untrusted counts).
 pub const MAX_LIBRARY_CARDS: u64 = 1_000;
 
 /// The most procedure runs one call makes before it reports an internal error (a guard against
@@ -1209,6 +1210,10 @@ fn check_config(
     ban_lists: &[BanList],
 ) -> Result<(), ApiError> {
     format.check().map_err(|_| ApiError::InvalidFormat)?;
+    // R12. Each card of a starting hand is one executed draw, whatever the deck holds.
+    if u64::from(format.starting_hand_size) > MAX_LIBRARY_CARDS {
+        return Err(ApiError::InvalidFormat);
+    }
     let seats = u32::try_from(decks.len()).unwrap_or(u32::MAX);
     if (crate::format::paired::enabled(format) && seats != 4)
         || !(SUPPORTED_SEATS..=MAX_SEATS).contains(&decks.len())
