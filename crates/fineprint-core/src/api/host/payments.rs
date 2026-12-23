@@ -1189,6 +1189,7 @@ impl PayState for World {
     fn available_mana_abilities(&self, p: PlayerId) -> Vec<(ObjectId, String)> {
         self.mana_abilities(p)
             .into_iter()
+            .filter(|(source, name)| !self.uses_up_reserved(*source, name))
             .filter(|(source, _)| {
                 crate::actions::activation_prohibition(
                     &self.play.rules,
@@ -1612,6 +1613,9 @@ impl CostHost for World {
                 if selector.is_some() && uses_up && self.source_symbol_due(*id) {
                     return false;
                 }
+                if uses_up && self.play.hooks.reserved.contains(id) {
+                    return false;
+                }
                 let Some(obj) = self.object(*id) else {
                     return false;
                 };
@@ -1664,6 +1668,7 @@ impl CostHost for World {
                 self.object(*id).is_some_and(|o| {
                     o.controller == Some(p)
                         && !self.source_symbol_due(*id)
+                        && !self.play.hooks.reserved.contains(id)
                         && o.characteristics.subtypes.contains("Food")
                 })
             })
@@ -1755,6 +1760,27 @@ impl CostHost for World {
 }
 
 impl World {
+    /// Whether this mana ability taps or uses up its source while that is chosen to be tapped
+    /// for the waterbend cost being paid (CR 701.67a, 701.26a). Intrinsic abilities tap.
+    fn uses_up_reserved(&self, id: ObjectId, name: &str) -> bool {
+        use fineprint_dsl::expr::ReferenceAST;
+        let own = |s: &ObjectSelectorAST| *s == ObjectSelectorAST::Ref(ReferenceAST::SelfRef);
+        self.play.hooks.reserved.contains(&id)
+            && self.activation(id, name).is_none_or(|a| {
+                a.cost.iter().any(|c| match c {
+                    CostAST::TapSource | CostAST::UntapSource => true,
+                    CostAST::TapObjects { selector, .. }
+                    | CostAST::Sacrifice { selector, .. }
+                    | CostAST::ReturnToHand { selector }
+                    | CostAST::ExileFromZone {
+                        zone: Zone::Battlefield,
+                        selector,
+                        ..
+                    } => own(selector),
+                    _ => false,
+                })
+            })
+    }
     fn spell_purpose(&self, id: ObjectId, face_index: u32, face_down: bool) -> SpendPurpose {
         let mut purpose = SpendPurpose::new(["spell"]);
         if face_down {

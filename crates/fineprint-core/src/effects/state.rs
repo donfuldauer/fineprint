@@ -198,6 +198,22 @@ pub trait StateHost: TokenHost {
         cost: &[CostAST],
         generic_tapped: u32,
     ) -> Result<bool, Interrupt>;
+    /// Like [`StateHost::pay_cost_reduced`], with the permanents `tappers` each covering one
+    /// generic mana (CR 701.67a). A host whose payment can activate mana abilities must not let
+    /// one tap or use up a permanent of `tappers`, which is still to be tapped for this cost.
+    ///
+    /// # Errors
+    /// Those of [`StateHost::pay_cost_reduced`].
+    fn pay_cost_tapping(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+        payer: PlayerId,
+        cost: &[CostAST],
+        tappers: &[ObjectId],
+    ) -> Result<bool, Interrupt> {
+        let tapped = u32::try_from(tappers.len()).unwrap_or(u32::MAX);
+        self.pay_cost_reduced(choices, payer, cost, tapped)
+    }
     /// Offers casting `card` (in exile) without paying its mana cost for `player`, only if the resulting spell's mana value is at most `max_mana_value` (CR 701.57a); Ok(true) iff cast.
     ///
     /// # Errors
@@ -1189,8 +1205,7 @@ fn waterbend<H: StateHost>(
             },
         )?
     };
-    let tapped = u32::try_from(chosen.len()).unwrap_or(u32::MAX);
-    if !host.pay_cost_reduced(choices, payer, cost, tapped)? {
+    if !host.pay_cost_tapping(choices, payer, cost, &chosen)? {
         return Ok(());
     }
     // CR 701.26a: only untapped permanents can be tapped.
