@@ -171,6 +171,9 @@ impl InterpEnv for World {
                 },
             )
     }
+    fn life_lost_this_way(&self) -> i64 {
+        self.play.hooks.flow.life_lost
+    }
     fn text_token_value(&self, id: ObjectId, key: &str) -> Option<String> {
         self.interp_env().text_token_value(id, key)
     }

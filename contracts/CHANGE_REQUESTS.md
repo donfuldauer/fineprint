@@ -1745,9 +1745,14 @@ CHOOSE_TARGETS payload with one slot and the reason `CR 508.4`.
 CREATE_COPY_TOKEN except also accepts the booleans `exceptDefendingPlayer`
 (no token when the bound player is the source's defending player) and
 `rememberAppend` (`rememberAs` keeps the objects already remembered).
+The value `{"MEMORY":"resolution.lifeLostThisWay"}` is the total life lost
+to the latest LOSE_LIFE of the current resolution, after replacements. It
+reads InterpEnv::life_lost_this_way(&self) -> i64 (default 0), which hosts
+set through EffectHost::record_life_lost(&mut self, amount: i64) (default
+no-op).
 
 Why: REQ-DSL-010 and REQ-DSL-014 require creatures put onto the battlefield
 attacking (CR 508.4) for the keywords that create them.
 
-Consumers affected: token hosts. Existing definitions, answers and saves
+Consumers affected: token, effect and interpreter hosts. Existing definitions, answers and saves
 keep their encodings.

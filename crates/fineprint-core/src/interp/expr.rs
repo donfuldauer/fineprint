@@ -367,6 +367,10 @@ pub fn eval_value(
                     }) > 0
             })))
         }
+        // CR 702.101a: "the total life lost this way".
+        ValueExpressionAST::Memory(key) if key == "resolution.lifeLostThisWay" => {
+            Ok(env.life_lost_this_way())
+        }
         ValueExpressionAST::Memory(key) if key.starts_with("costPaid.") => Ok(ctx
             .source
             .and_then(|id| env.memory(id))

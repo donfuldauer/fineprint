@@ -176,6 +176,9 @@ pub enum Prohibited {
 /// [`EffectHost::emit`] is the only way an instruction changes the game, apart from the
 /// bookkeeping calls below (knowledge, registry, permissions, scheduled returns).
 pub trait EffectHost: InterpEnv {
+    /// Notes how much life the running LOSE_LIFE instruction made players lose, for
+    /// [`InterpEnv::life_lost_this_way`].
+    fn record_life_lost(&mut self, _amount: i64) {}
     /// The zones (omniscient; never shown to a client, R12).
     fn zones(&self) -> &Zones;
     /// The knowledge state (omniscient).

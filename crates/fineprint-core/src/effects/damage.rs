@@ -477,6 +477,9 @@ fn change_life<H: EffectHost>(
     sign: i64,
 ) -> Result<(), Interrupt> {
     let amount = value_of(host, ctx, amount)?;
+    if sign < 0 {
+        host.record_life_lost(0);
+    }
     // CR 119.9, CR 119.10: 0 life is no event.
     if amount <= 0 {
         return Ok(());
@@ -487,7 +490,20 @@ fn change_life<H: EffectHost>(
         .filter(|p| !life_change_forbidden(host, *p, delta))
         .map(|p| GameEvent::LifeChange { player: p, delta })
         .collect();
-    emit_events(host, choices, events)?;
+    let report = emit_events(host, choices, events)?;
+    if sign < 0 {
+        // CR 702.101a: "life lost this way" is what was lost after replacements.
+        let lost = report
+            .iter()
+            .flat_map(|r| &r.executed)
+            .flat_map(|b| &b.events)
+            .filter_map(|e| match e.instance.event() {
+                GameEvent::LifeChange { delta, .. } if *delta < 0 => Some(delta.saturating_neg()),
+                _ => None,
+            })
+            .fold(0, i64::saturating_add);
+        host.record_life_lost(lost);
+    }
     Ok(())
 }
 

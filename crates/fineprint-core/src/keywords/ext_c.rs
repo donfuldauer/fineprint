@@ -116,7 +116,7 @@ const COST_PAID_PREFIX: &str = "costPaid.";
 /// The resolution-memory flag extort sets when its payment is declined (CR 702.101a).
 const EXTORT_DECLINED_KEY: &str = "extort.declined";
 /// The resolution-memory key holding the total life lost by extort's LOSE_LIFE.
-const EXTORT_LOST_KEY: &str = "extort.lifeLost";
+const EXTORT_LOST_KEY: &str = "resolution.lifeLostThisWay";
 /// The memory key of the number of opponents attacked this combat (melee, CR 702.121a).
 const MELEE_KEY: &str = "melee.opponentsAttacked";
 /// The memory key of the sacrificed permanent's mana value (emerge, CR 702.119a).
@@ -575,7 +575,7 @@ const fn create_tokens(token: TokenSource, count: ValueExpressionAST) -> Instruc
 /// ("whenever you cast a spell"). Effect ("you may pay {W/B}. If you do, ..."), with `D` =
 /// `{"MEMORY":"extort.declined"}`: `REMEMBER{"extort.declined", 0}`, `UNLESS{payer: CONTROLLER,
 /// cost: [PAY_MANA {W/B}], body: [REMEMBER{"extort.declined", 1}]}`, `IF{COMPARE EQ D 0, then:
-/// [LOSE_LIFE{EACH_OPPONENT, 1}, GAIN_LIFE{CONTROLLER, {"MEMORY":"extort.lifeLost"}}]}`. Each
+/// [LOSE_LIFE{EACH_OPPONENT, 1}, GAIN_LIFE{CONTROLLER, {"MEMORY":"resolution.lifeLostThisWay"}}]}`. Each
 /// instance triggers separately (CR 702.101b).
 const EXTORT: KeywordMacro = KeywordMacro {
     id: "EXTORT",

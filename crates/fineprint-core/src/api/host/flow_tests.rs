@@ -297,3 +297,31 @@ fn req_loop_001_replayed_may_counts_each_instruction_once() {
         }
     }
 }
+
+/// REQ-DSL-010, CR 702.101a, 614.1: "life lost this way" counts what was lost after
+/// replacements, and each LOSE_LIFE starts a new count.
+#[test]
+fn req_dsl_010_life_lost_this_way_is_measured_after_replacements() {
+    use crate::replacement::{
+        Action, AmountOp, BusEventKind, EventMatcher, Modification, ReplacementEffect,
+    };
+    let (mut w, id) = world(3, 0);
+    w.replacements
+        .add(ReplacementEffect::new(
+            fineprint_base::ids::EffectId::new(555),
+            EventMatcher::new(BusEventKind::LifeChange),
+            Action::Modify(Modification::Amount(AmountOp::Mul(2))),
+        ))
+        .expect("replacement");
+    let ctx = environment::context(P1, id);
+    let lost = ValueExpressionAST::Memory("resolution.lifeLostThisWay".to_owned());
+    with_choices(w, |w, c| {
+        for (amount, total) in [(3, 6), (1, 2), (0, 0)] {
+            let lose = serde_json::from_value(json!({"op":"LOSE_LIFE",
+                "player":{"ref":"EACH_OPPONENT"},"amount":{"LITERAL":amount}}))
+            .expect("lose");
+            w.instruction(c, &ctx, &lose).expect("lose");
+            assert_eq!(crate::interp::eval_value(w, &ctx, &lost), Ok(total));
+        }
+    });
+}

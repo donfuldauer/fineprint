@@ -31,6 +31,9 @@ pub(super) struct Flow {
     control_effects: BTreeMap<EffectId, ObjectId>,
     steps: u64,
     resolving: bool,
+    // Life lost to the latest LOSE_LIFE of this resolution. Each resolution starts at 0, so
+    // it never outlives one and is not part of the state hash.
+    pub(super) life_lost: i64,
     unlocked: BTreeMap<EffectId, (PlayerSelectorAST, EvalContext)>,
     expiry: BTreeMap<EffectId, (ExpiryHook, EvalContext)>,
     links: BTreeMap<ObjectId, BTreeMap<String, LinkId>>,
@@ -42,10 +45,12 @@ impl Flow {
     pub(super) fn begin_resolution(&mut self) {
         self.steps = 0;
         self.resolving = true;
+        self.life_lost = 0;
     }
 
     pub(super) fn end_resolution(&mut self) {
         self.resolving = false;
+        self.life_lost = 0;
     }
 }
 

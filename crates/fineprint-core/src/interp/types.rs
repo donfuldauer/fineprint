@@ -199,6 +199,11 @@ pub trait InterpEnv {
     /// id of a permanent that the spell became; the result is then the payment carried in that
     /// permanent's spell history (CR 400.7d).
     fn mana_spent_to_cast(&self, spell: ObjectId, color: Option<&str>) -> i64;
+    /// The total life lost to the latest LOSE_LIFE instruction of the current resolution, after
+    /// replacements ("life lost this way", CR 702.101a). Hosts that don't track it say 0.
+    fn life_lost_this_way(&self) -> i64 {
+        0
+    }
     /// The current value of a rewritable word token of `source` (SRS §14.5).
     fn text_token_value(&self, source: ObjectId, token_id: &str) -> Option<String>;
 }

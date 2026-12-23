@@ -89,7 +89,7 @@ impl Game {
         f.deck.min_main = 8;
         f.deck.max_main = None;
         let list = |cards: &[CardDefinitionDSL]| {
-            let n = u32::try_from(9 / cards.len().max(1)).unwrap();
+            let n = u32::try_from(16 / cards.len().max(1)).unwrap();
             if cards.is_empty() {
                 deck(&[(ID_LAND_GREEN, 12)])
             } else {
@@ -438,4 +438,47 @@ fn req_dsl_010_copy_token_excepts_the_defending_player() {
     g.play(SUBJECT);
     g.attack(P2);
     assert_eq!(g.token_attacks(), ["PLAYER_3"]);
+}
+
+/// Pays for extort in a game of `seats` where P2 controls `theirs`, and returns the life totals.
+fn extort(seats: usize, theirs: Vec<CardDefinitionDSL>) -> Vec<i64> {
+    let mut land: Value = serde_json::from_str(LAND_GREEN).unwrap();
+    land["cardDefId"] = json!(OTHER);
+    let land = land.to_string().replace("{G}", "{W}");
+    let mut land: CardDefinitionDSL = serde_json::from_str(&land).unwrap();
+    land.faces[0].name = OTHER.into();
+    let mine = vec![subject(json!([keyword("EXTORT")])), land.seal().unwrap()];
+    let id = theirs.first().map(|c| c.card_def_id.clone());
+    let mut g = Game::new(seats, mine, theirs);
+    if let Some(id) = id {
+        g.main(P2);
+        g.play(&id);
+        g.main(P1);
+    }
+    g.play(OTHER);
+    g.play(SUBJECT);
+    assert_eq!(
+        g.life(),
+        vec![20; seats],
+        "the first one doesn't see itself cast"
+    );
+    g.play(SUBJECT);
+    g.life()
+}
+
+/// REQ-DSL-014, CR 702.101a: each opponent loses 1 life and the controller gains the total
+/// life lost this way.
+#[test]
+fn req_dsl_014_extort_gains_the_total_life_lost() {
+    assert_eq!(extort(2, vec![]), [21, 19]);
+    assert_eq!(extort(4, vec![]), [23, 19, 19, 19]);
+}
+
+/// REQ-DSL-014, CR 702.101a, 119.8: a player who can't lose life adds nothing to the gain.
+#[test]
+fn req_dsl_014_extort_counts_only_life_actually_lost() {
+    let shield = json!([{"kind":"STATIC","abilityId":"shield","effects":[{
+        "type":"RULE","kind":"LIFE_RULE","action":"CANT_LOSE_LIFE","players":{"ref":"CONTROLLER"}}]}]);
+    let life = extort(3, vec![card(LUMINARY, "Enchantment", shield)]);
+    assert_eq!(life, [21, 20, 19]);
 }
