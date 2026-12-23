@@ -1742,6 +1742,9 @@ Add TokenHost::enter_attacking(&mut self, choices: &mut ChoiceContext,
 tokens: &[ObjectId], player: Option<PlayerId>) -> Result<(), Interrupt>,
 defaulting to an unsupported-operation error. The choice uses the existing
 CHOOSE_TARGETS payload with one slot and the reason `CR 508.4`.
+CREATE_COPY_TOKEN except also accepts the booleans `exceptDefendingPlayer`
+(no token when the bound player is the source's defending player) and
+`rememberAppend` (`rememberAs` keeps the objects already remembered).
 
 Why: REQ-DSL-010 and REQ-DSL-014 require creatures put onto the battlefield
 attacking (CR 508.4) for the keywords that create them.

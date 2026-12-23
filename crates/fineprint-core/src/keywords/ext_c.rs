@@ -808,10 +808,11 @@ fn expand_ingest(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
 /// MYRIAD (CR 702.116): TRIGGERED k0 on `ATTACKS` (subject S). Effect: `FOR_EACH{iterator:
 /// {"ref":"EACH_OPPONENT"}, bind: "$myriadOpponent", body: [MAY{CONTROLLER, [CREATE_COPY_TOKEN{
 /// of: S, except: {"tapped": true, "attacking": "$myriadOpponent", "exceptDefendingPlayer":
-/// true}}]}]}`, then `IF{COMPARE GE COUNT({"zones":["BATTLEFIELD"],"pred":"SAME_AS","ref":
+/// true, "rememberAs": "myriad.tokens", "rememberAppend": true}}]}]}`, then `IF{COMPARE GE COUNT({"zones":["BATTLEFIELD"],"pred":"SAME_AS","ref":
 /// "REMEMBERED","key":"myriad.tokens"}) 1, then: [CREATE_DELAYED_TRIGGER{PHASE_STEP
 /// END_OF_COMBAT of any player, effect: [MOVE{{"ref":"BOUND","var":"$myriadTokens"}, EXILE}],
-/// captures: {"$myriadTokens": {"ref":"REMEMBERED","key":"myriad.tokens"}}, oneShot: true}]}`.
+/// captures: {"$myriadTokens": {"ref":"REMEMBERED","key":"myriad.tokens"}}, oneShot: true}]}`,
+/// then a REMEMBER of nothing under the key, so that a later resolution starts afresh.
 /// Each instance triggers separately (CR 702.116b).
 const MYRIAD: KeywordMacro = KeywordMacro {
     id: "MYRIAD",
@@ -831,6 +832,11 @@ fn expand_myriad(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
             ("tapped".to_owned(), Value::Bool(true)),
             ("attacking".to_owned(), Value::String(MYRIAD_VAR.to_owned())),
             ("exceptDefendingPlayer".to_owned(), Value::Bool(true)),
+            (
+                "rememberAs".to_owned(),
+                Value::String(MYRIAD_TOKENS_KEY.to_owned()),
+            ),
+            ("rememberAppend".to_owned(), Value::Bool(true)),
         ])),
     };
     let per_opponent = Instruction::ForEach {
@@ -873,11 +879,22 @@ fn expand_myriad(a: &KeywordArgs<'_>) -> Result<Expansion, KeywordError> {
         then: vec![exile_later],
         otherwise: None,
     };
+    let this = || PredicateAST::SameAs {
+        reference: ReferenceAST::SelfRef,
+    };
+    let forget = Instruction::Remember {
+        key: MYRIAD_TOKENS_KEY.to_owned(),
+        into: MemoryStore::Memory,
+        source: RememberSource::Objects(filter_in(
+            vec![Zone::Battlefield],
+            PredicateAST::And(vec![this(), PredicateAST::Not(Box::new(this()))]),
+        )),
+    };
     Ok(expansion(vec![AbilityAST::Triggered(triggered(
         a,
         0,
         self_event(EventKind::Attacks, None, None),
-        vec![per_opponent, if_any],
+        vec![per_opponent, if_any, forget],
     ))]))
 }
 

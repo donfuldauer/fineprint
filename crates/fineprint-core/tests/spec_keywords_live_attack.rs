@@ -363,3 +363,79 @@ fn req_dsl_010_token_made_outside_combat_is_not_attacking() {
     g.play(SUBJECT);
     assert_eq!(g.token_attacks(), [Value::Null]);
 }
+
+/// Attacks P2 in a game of `seats` and answers `yes` in turn to each question about a token.
+fn myriad(seats: usize, abilities: Value, yes: &[bool]) -> Game {
+    let mut g = Game::new(seats, vec![subject(abilities)], vec![]);
+    g.play(SUBJECT);
+    g.declare(&[ChoiceTarget::Player(P2)]);
+    for &y in yes {
+        g.until(|r, _| r.validate(&ChoiceResponse::Yes).is_ok());
+        g.answer(if y {
+            ChoiceResponse::Yes
+        } else {
+            ChoiceResponse::No
+        });
+    }
+    g.until(|r, v| {
+        assert!(r.validate(&ChoiceResponse::Yes).is_err(), "asked again");
+        matches!(r.payload, ChoicePayload::PriorityAction { .. })
+            && v["zones"]["stack"] == json!([])
+    });
+    g
+}
+
+/// REQ-DSL-014, CR 702.116a: one optional tapped copy attacks each opponent other than the
+/// defending player, and all of them are exiled at end of combat.
+#[test]
+fn req_dsl_014_myriad_copies_attack_each_other_opponent() {
+    let mut g = myriad(4, json!([keyword("MYRIAD")]), &[true, true]);
+    assert_eq!(g.token_attacks(), ["PLAYER_3", "PLAYER_4"]);
+    assert!(g.tokens().iter().all(|t| t["status"]["tapped"] == true));
+    g.after_combat();
+    assert_eq!(g.life(), [20, 18, 18, 18]);
+    assert!(g.tokens().is_empty(), "{:#?}", g.tokens());
+    let exiled = g.view()["zones"]["exile"].to_string();
+    assert!(
+        !exiled.contains("inline."),
+        "tokens cease to exist: {exiled}"
+    );
+}
+
+/// REQ-DSL-014, CR 702.116a: the controller may decline each token separately. With no other
+/// opponent nothing is asked and nothing is created.
+#[test]
+fn req_dsl_014_myriad_is_optional_for_each_opponent() {
+    let g = myriad(4, json!([keyword("MYRIAD")]), &[false, true]);
+    assert_eq!(g.token_attacks(), ["PLAYER_4"]);
+    let g = myriad(2, json!([keyword("MYRIAD")]), &[]);
+    assert!(g.tokens().is_empty());
+}
+
+/// REQ-DSL-014, CR 702.116b: each instance creates its own tokens, and all are exiled.
+#[test]
+fn req_dsl_014_each_myriad_instance_exiles_its_tokens() {
+    let second = json!({"kind":"KEYWORD","abilityId":"second","keyword":"MYRIAD"});
+    let mut g = myriad(3, json!([keyword("MYRIAD"), second]), &[true, true]);
+    assert_eq!(g.token_attacks(), ["PLAYER_3", "PLAYER_3"]);
+    g.after_combat();
+    assert!(g.tokens().is_empty(), "{:#?}", g.tokens());
+}
+
+/// REQ-DSL-010, CR 508.5: `exceptDefendingPlayer` creates no token for the player the source
+/// attacks, in any loop over players.
+#[test]
+fn req_dsl_010_copy_token_excepts_the_defending_player() {
+    let copies = trigger(
+        "copies",
+        "ATTACKS",
+        json!({"ref":"SELF"}),
+        json!([{"op":"FOR_EACH","iterator":{"ref":"EACH_OPPONENT"},"bind":"$lifePlayer","body":[
+            {"op":"CREATE_COPY_TOKEN","of":{"ref":"SELF"},"except":
+                {"attacking":"$lifePlayer","exceptDefendingPlayer":true}}]}]),
+    );
+    let mut g = Game::new(3, vec![subject(json!([copies]))], vec![]);
+    g.play(SUBJECT);
+    g.attack(P2);
+    assert_eq!(g.token_attacks(), ["PLAYER_3"]);
+}

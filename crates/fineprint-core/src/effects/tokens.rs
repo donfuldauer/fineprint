@@ -16,7 +16,7 @@ use fineprint_base::ids::{CardId, ObjectId, PlayerId};
 use fineprint_dsl::canonical::MAX_SAFE_INTEGER;
 use fineprint_dsl::card::ColorBitmask;
 use fineprint_dsl::effect::{Instruction, TokenSource};
-use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, ValueExpressionAST};
+use fineprint_dsl::expr::{ObjectSelectorAST, PlayerSelectorAST, ReferenceAST, ValueExpressionAST};
 use fineprint_dsl::vocab::{COLOR_WORDS, PredefinedToken, RulesVocabulary, TokenFace};
 use serde_json::Value;
 
@@ -230,6 +230,10 @@ enum Attack {
 #[derive(Clone, Debug, Default)]
 struct Extras {
     remember: Option<String>,
+    /// The tokens join those already remembered under the key instead of replacing them.
+    append: bool,
+    /// No token is created if the player it would attack is the defending player.
+    except_defender: bool,
     /// The tokens enter attacking (CR 508.4).
     attacking: Option<Attack>,
     /// The tokens are tapped after they are created.
@@ -419,7 +423,8 @@ fn set_of(items: Vec<String>) -> BTreeSet<String> {
 }
 
 /// The `CREATE_COPY_TOKEN.except` map (CR 707.9): copy exceptions plus the additional
-/// effects `tapped`, `attacking` and `counters` (CR 707.9e).
+/// effects `tapped`, `attacking` and `counters` (CR 707.9e), `rememberAs` with
+/// `rememberAppend`, and `exceptDefendingPlayer`.
 fn exceptions_of(
     map: Option<&BTreeMap<String, Value>>,
 ) -> Result<(Vec<CopyException>, Extras), Interrupt> {
@@ -456,6 +461,14 @@ fn exceptions_of(
             }
             "attacking" => {
                 extras.attacking = attack_of(WHAT, key, v)?;
+                continue;
+            }
+            "rememberAppend" => {
+                extras.append = bool_of(WHAT, key, v)?;
+                continue;
+            }
+            "exceptDefendingPlayer" => {
+                extras.except_defender = bool_of(WHAT, key, v)?;
                 continue;
             }
             "counters" => {
@@ -724,12 +737,27 @@ fn create_copy<H: TokenHost>(
     except: Option<&BTreeMap<String, Value>>,
 ) -> Result<(), Interrupt> {
     let (exceptions, extras) = exceptions_of(except)?;
+    // CR 702.116a, 508.5: "for each opponent other than defending player".
+    if extras.except_defender
+        && let Some(Attack::Bound(var)) = &extras.attacking
+        && let Some(source) = ctx.source
+        && host.defending_player(source) == Some(bound_player(ctx, var)?)
+    {
+        return Ok(());
+    }
     // One token per object, in ascending object order (docs/DECISIONS.md, "#60 FP-058 -
     // Copy tokens in ascending object order").
     let mut sources = objects_of(host, ctx, of)?;
     sources.sort_unstable();
-    let made = create_copies(host, choices, ctx, &sources, &exceptions, &extras)?;
+    let mut made = create_copies(host, choices, ctx, &sources, &exceptions, &extras)?;
     if let Some(key) = extras.remember {
+        if extras.append {
+            let key = key.clone();
+            let earlier = ObjectSelectorAST::Ref(ReferenceAST::Remembered { key });
+            made.extend(objects_of(host, ctx, &earlier)?);
+            made.sort_unstable();
+            made.dedup();
+        }
         host.remember_tokens(ctx.source, &key, made)
             .map_err(Interrupt::Error)?;
     }
