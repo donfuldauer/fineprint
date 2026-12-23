@@ -439,7 +439,8 @@ impl World {
                     .filter(|&id| {
                         self.permanents
                             .get(id)
-                            .is_some_and(|p| p.controller() == controller)
+                            // CR 702.26b.
+                            .is_some_and(|p| p.controller() == controller && !p.status().phased_out)
                     })
                     .chain(
                         self.zones
