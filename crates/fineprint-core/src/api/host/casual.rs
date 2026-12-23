@@ -8,6 +8,7 @@ use crate::choice::{
     ChoiceOptions, ChoicePayload, ChoiceReason, ChoiceType, MAX_CARD_NAME_BYTES,
     PendingChoiceRequest, ValidatorContract, ValidatorRule,
 };
+use crate::format::persona_intrigue::SECRET_NAME_KEYS;
 use crate::layers::StampReason;
 use crate::memory::ChoiceValue;
 use crate::zones::OutsidePool;
@@ -50,17 +51,7 @@ impl World {
                     else {
                         continue;
                     };
-                    let face = d
-                        .faces
-                        .first()
-                        .ok_or_else(|| failure("missing command face".into()))?;
-                    let names = if d.layout != LayoutBehavior::Intrigue {
-                        0
-                    } else if play::keyword(face, "DOUBLE_AGENDA") {
-                        2
-                    } else {
-                        usize::from(play::keyword(face, "HIDDEN_AGENDA"))
-                    };
+                    let names = crate::format::persona_intrigue::secret_names(d);
                     let id = self
                         .zones
                         .enter_from_outside(
@@ -120,16 +111,9 @@ impl World {
         Ok(())
     }
 
-    // CR 702.106a-d. Keep the choice with the command object, never in a public log.
-    fn choose_agenda(
-        &mut self,
-        c: &mut ChoiceContext<'_>,
-        id: ObjectId,
-        p: PlayerId,
-        count: usize,
-    ) -> Result<(), Interrupt> {
-        let mut legal: std::collections::BTreeSet<_> = self
-            .catalog
+    /// The names CR 702.106a offers, the same for every player.
+    pub(in crate::api) fn agenda_names(&self) -> std::collections::BTreeSet<String> {
+        self.catalog
             .values()
             .filter(|d| !matches!(d.layout, LayoutBehavior::Token | LayoutBehavior::DfcToken))
             .flat_map(|d| d.faces.iter())
@@ -139,8 +123,19 @@ impl World {
                     && n.len() <= MAX_CARD_NAME_BYTES as usize
                     && !n.chars().any(char::is_control)
             })
-            .collect();
-        for i in 0..count {
+            .collect()
+    }
+
+    // CR 702.106a-d. Keep the choice with the command object, never in a public log.
+    fn choose_agenda(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        id: ObjectId,
+        p: PlayerId,
+        count: usize,
+    ) -> Result<(), Interrupt> {
+        let mut legal = self.agenda_names();
+        for key in SECRET_NAME_KEYS.into_iter().take(count) {
             let default = legal
                 .first()
                 .cloned()
@@ -173,10 +168,9 @@ impl World {
             if !legal.remove(&name) {
                 return Err(failure("expected a distinct registered name".into()));
             }
-            self.memories.get_mut_or_default(id).set_choice(
-                if i == 0 { "chosenName" } else { "chosenName2" },
-                ChoiceValue::CardName(name),
-            );
+            self.memories
+                .get_mut_or_default(id)
+                .set_choice(key, ChoiceValue::CardName(name));
         }
         Ok(())
     }

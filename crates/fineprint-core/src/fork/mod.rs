@@ -44,7 +44,11 @@
 //!    P identifies anywhere (read from `defs` of IDENTIFIED cards only; an identified card
 //!    without a definition counts for nothing). For an exact list a negative count is
 //!    [`ForkError::DeckListMismatch`]; for a prior it is clamped at 0. `|M_O| < k_O` is
-//!    [`ForkError::PoolTooSmall`]. Every owner is checked before any sampling.
+//!    [`ForkError::PoolTooSmall`]. Every owner is checked before any sampling. An unknown
+//!    face-down object in the command zone is a card with a secretly chosen name (CR 702.106a),
+//!    never a deck card: those slots draw from the owner's list entries with such an ability,
+//!    and every other slot from the entries outside the persona and intrigue layouts. An owner's
+//!    deck slots are sampled first.
 //! 3. **Audit (S8).** Every component that could still carry the true identity of an unknown
 //!    slot is checked (see "Component audit" below). Every last-known-information record whose
 //!    card is an unknown slot is DROPPED from the fork's store with [`LkiStore::retain`]
@@ -108,8 +112,10 @@
 //! - `permanents`: status, designations, control, attachments, combat and the [`CardId`]s of
 //!   merged components; no identity. Unchanged (a hidden component is an unknown slot, so its
 //!   definition is resampled in `defs`).
-//! - `memories`: choices are announced values and spell history uses generic rule identifiers
-//!   (never card names, REQ-DSL-013); no definition is stored. Unchanged.
+//! - `memories`: spell history uses generic rule identifiers (never card names, REQ-DSL-013)
+//!   and no definition is stored. Choices are announced values, except the names chosen
+//!   secretly for a face-down object in the command zone (CR 702.106a). Unchanged here: the
+//!   facade, which holds the name catalog, replaces those names for every unknown slot.
 //! - `lki`: records hold evaluated characteristics, so a record of an unknown slot's card
 //!   would reveal its true identity. Such a record is removed ([`LkiStore::retain`]): the fork
 //!   has no last-known information for it, which is information P could not see anyway
