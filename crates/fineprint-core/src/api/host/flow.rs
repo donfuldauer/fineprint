@@ -550,9 +550,16 @@ impl ContinuousHost for World {
     }
     fn rule_effect_players(
         &self,
-        _: &EvalContext,
-        _: &RuleModification,
+        ctx: &EvalContext,
+        rule: &RuleModification,
     ) -> Result<PlayerAffected, ChoiceError> {
+        // As for a static ability's rule, `players` names whom it affects.
+        if let Some(raw) = rule.params.get("players")
+            && let Ok(selector) = serde_json::from_value(raw.clone())
+        {
+            let players = interp::resolve_players(self, ctx, &selector).map_err(err)?;
+            return Ok(PlayerAffected::Fixed(players.items.into_iter().collect()));
+        }
         Ok(PlayerAffected::Fixed(
             self.game.turn_order().iter().copied().collect(),
         ))

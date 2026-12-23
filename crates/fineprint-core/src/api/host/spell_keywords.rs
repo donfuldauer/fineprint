@@ -6,11 +6,15 @@
 use super::*;
 use crate::effects::{EffectHost, FlowHost, Remembered};
 use crate::resolve::{EntryKind, StackEntry};
+use crate::triggers::EventField;
 use fineprint_dsl::ability::{AbilityAST, Layer, StaticEffect, TriggeredAbilityAST};
 use fineprint_dsl::effect::{Instruction, MemoryStore};
+use fineprint_dsl::expr::ReferenceAST;
 
 /// The parameter of the native cast-a-copy effect that names the encoded card (CR 702.99a).
 const ENCODED: &str = "encoded";
+/// The capture of the spell that an epic ability copies (CR 702.50a).
+const EPIC_SPELL: &str = "$epicSpell";
 /// A card encoded on a permanent, by the exiled card (CR 702.99b): the permanent, and the
 /// effect that gives it the card's ability. Both follow from the linked memory of the card and
 /// from the registered effects, which are part of the state hash.
@@ -249,5 +253,73 @@ impl World {
                 .face(id)
                 .is_some_and(|f| has_keyword(&f.abilities, "CIPHER")))
         .then_some(id)
+    }
+
+    /// Whether a delayed trigger will copy the spell `id` (CR 702.50a), which must then stay
+    /// known after it leaves the stack (CR 608.2h, 707.10).
+    pub(super) fn copied_later(&self, id: ObjectId) -> bool {
+        let delayed = &self.play.hooks.flow.delayed;
+        !delayed.is_empty()
+            && delayed.registrations().iter().any(|r| {
+                r.source == id
+                    && delayed
+                        .captured(id, &r.ability.base.ability_id)
+                        .is_some_and(|c| c.get(EPIC_SPELL) == Some(&EventField::Object(id)))
+            })
+    }
+
+    /// CR 702.50a. The spell that a resolving epic trigger copies.
+    pub(super) fn epic_original(
+        &self,
+        ctx: &crate::interp::EvalContext,
+        objects: &ObjectSelectorAST,
+    ) -> Option<ObjectId> {
+        let ObjectSelectorAST::Ref(ReferenceAST::Bound { var }) = objects else {
+            return None;
+        };
+        match ctx.bindings.get(var)?.as_slice() {
+            [crate::interp::Referent::Object(id)]
+                if var == EPIC_SPELL && self.play.hooks.storm.contains_key(id) =>
+            {
+                Some(*id)
+            }
+            _ => None,
+        }
+    }
+
+    /// CR 702.50a. The copy has everything but the epic ability.
+    pub(super) fn remove_epic(&mut self, copy: ObjectId) -> Result<(), Interrupt> {
+        let Some(card) = self.zones.object(copy).map(|o| o.card) else {
+            return Ok(());
+        };
+        let Some(mut def) = self.defs.get(&card).cloned() else {
+            return Ok(());
+        };
+        let mut epic = Vec::new();
+        for face in &mut def.faces {
+            face.abilities.retain(|a| {
+                let AbilityAST::Keyword(k) = a else {
+                    return true;
+                };
+                if k.keyword != "EPIC" {
+                    return true;
+                }
+                if let Ok(expansion) = super::combat::ALL_KEYWORDS.expand(k) {
+                    epic.extend(expansion.abilities.into_iter().filter_map(|a| match a {
+                        AbilityAST::Spell(s) => Some(s.effect),
+                        _ => None,
+                    }));
+                }
+                false
+            });
+        }
+        let def = def.seal().map_err(|e| failure(e.to_string()))?;
+        Arc::make_mut(&mut self.defs).insert(card, def);
+        if let Some(entry) = self.play.stack.iter_mut().find(|e| e.id == copy) {
+            entry
+                .instructions
+                .retain(|i| !epic.iter().flatten().any(|part| part == i));
+        }
+        Ok(())
     }
 }

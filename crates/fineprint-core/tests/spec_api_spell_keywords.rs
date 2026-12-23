@@ -305,3 +305,50 @@ fn cipher_ends_when_the_creature_leaves() {
     let bear = t.objects("graveyards", "test.bear")[0].to_string();
     assert!(!bear.contains("kw.k1.granted"), "{bear}");
 }
+
+/// REQ-DSL-014 (CR 702.50a, 702.50b): after an epic spell resolves its controller casts no
+/// spells, and each of that player's upkeeps puts one copy on the stack. The copies have no
+/// epic ability, so their number does not grow.
+#[test]
+fn epic_copies_the_spell_each_upkeep() {
+    let mut t = Table::new(&[(spell("EPIC"), 14)], 2, 7);
+    t.act("test.spell", None);
+    assert_eq!(t.life(1), 21);
+    for (turn, life) in [(1, 21), (3, 22), (5, 23), (7, 24)] {
+        t.advance_to(turn, "MAIN");
+        assert_eq!(t.life(1), life, "turn {turn}");
+        let offered = format!("{:?}", t.request().payload);
+        assert!(!offered.contains("InitiateCast"), "turn {turn}: {offered}");
+    }
+    assert_eq!(t.life(2), 20);
+    t.advance_to(8, "MAIN");
+    assert_eq!(t.life(1), 24, "only its controller's upkeeps");
+    let offered = format!("{:?}", t.request().payload);
+    assert!(
+        offered.contains("InitiateCast"),
+        "player 2 may cast: {offered}"
+    );
+}
+
+/// REQ-DSL-014 (CR 702.50a, 707.10c): the copy may have new targets, and is made although the
+/// original target is gone.
+#[test]
+fn epic_copies_choose_new_targets() {
+    let spell = sorcery(
+        "test.spell",
+        json!([{"slot": 0, "selector": {"zones": ["BATTLEFIELD"], "pred": "IS_CREATURE"}, "min": 1, "max": 1}]),
+        json!([{"op": "DESTROY", "objects": {"ref": "TARGET", "slot": 0}}]),
+        &[keyword("EPIC", Value::Null)],
+    );
+    let mut t = Table::new(&[(spell, 7), (creature("test.bear", json!([])), 7)], 2, 7);
+    let bears = t.count("hands", "test.bear");
+    assert!(bears >= 2 && t.count("hands", "test.spell") >= 1, "seed");
+    for _ in 0..bears {
+        t.act("test.bear", None);
+    }
+    t.act("test.spell", None);
+    assert_eq!(t.count("graveyards", "test.bear"), 1);
+    t.asked.clear();
+    t.advance_to(3, "MAIN");
+    assert_eq!(t.count("graveyards", "test.bear"), 2, "{:?}", t.asked);
+}

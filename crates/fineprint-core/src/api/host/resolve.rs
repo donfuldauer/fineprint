@@ -51,7 +51,7 @@ pub(super) struct Script {
 /// 702.99a, 702.113a, 702.131a, 702.192a). One with a condition belongs to a spell whose
 /// keyword cost is paid; otherwise the spell is cast as if it did not have it (CR 702.113b).
 fn keyword_spell_abilities(k: &KeywordInstanceAST, cast_mode: &str) -> Vec<SpellAbilityAST> {
-    if !["ASCEND", "AWAKEN", "CIPHER"].contains(&k.keyword.as_str()) {
+    if !["ASCEND", "AWAKEN", "CIPHER", "EPIC"].contains(&k.keyword.as_str()) {
         return vec![];
     }
     let Ok(expansion) = super::combat::ALL_KEYWORDS.expand(k) else {
@@ -908,6 +908,7 @@ impl World {
         self.play.stack.retain(|e| e.id != id);
         if let Some(source) = storm_source
             && !self.has_storm_trigger(source)
+            && !self.copied_later(source)
         {
             self.play.hooks.storm.remove(&source);
         }

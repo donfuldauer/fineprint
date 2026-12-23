@@ -8,7 +8,7 @@ use crate::casting::*;
 use crate::choice::ChoiceTarget;
 use crate::resolve::{EntryKind, TargetRecord};
 
-// CR 113.7a, 608.2h, 707.10. Only resolving Storm may use this source.
+// CR 113.7a, 608.2h, 707.10. Only a resolving storm or epic trigger may use this source.
 // Ordinary effects cannot target a spell that has already left the stack.
 #[derive(Debug, Clone)]
 pub(super) struct StormSnapshot {
@@ -34,7 +34,7 @@ impl World {
     }
 
     pub(super) fn departing_storm(&self, id: ObjectId) -> Option<StormSnapshot> {
-        if !self.has_storm_trigger(id) {
+        if !self.has_storm_trigger(id) && !self.copied_later(id) {
             return None;
         }
         let record = self.zones.object(id)?;
@@ -463,6 +463,8 @@ impl World {
             && self.play.stack.iter().any(|entry| entry.id == *target)
         {
             vec![*target]
+        } else if let Some(spell) = self.epic_original(ctx, objects) {
+            vec![spell]
         } else {
             interp::select_objects(self, ctx, objects)
                 .map_err(|e| failure(e.to_string()))?
@@ -471,7 +473,10 @@ impl World {
         for id in ids {
             match i {
                 Instruction::CopySpellOrAbility { new_targets, .. } => {
-                    copy_spell_or_ability(
+                    let epic = self.epic_original(ctx, objects);
+                    let previous = self.play.hooks.active_storm;
+                    self.play.hooks.active_storm = epic.or(previous);
+                    let result = copy_spell_or_ability(
                         self,
                         choices,
                         &CopyRequest {
@@ -483,7 +488,13 @@ impl World {
                                 NewTargets::Keep
                             },
                         },
-                    )?;
+                    );
+                    self.play.hooks.active_storm = previous;
+                    if let CopyOutcome::Copied { copy, .. } = result?
+                        && epic.is_some()
+                    {
+                        self.remove_epic(copy)?;
+                    }
                     self.check_action()?;
                 }
                 Instruction::ChangeTargets { choice, .. } => {
