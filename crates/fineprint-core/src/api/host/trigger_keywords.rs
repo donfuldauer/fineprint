@@ -566,7 +566,14 @@ mod tests {
             .with_object(None, Some(id))])
                 .expect("detect");
             assert!(w.play.waiting.is_empty(), "{key}");
-            w.cost_entry(id, P1, &h, BTreeMap::new()).expect("entry");
+            w.cost_entry(
+                &mut ChoiceContext::auto_default(),
+                id,
+                P1,
+                &h,
+                BTreeMap::new(),
+            )
+            .expect("entry");
             w.phase_triggers(fineprint_dsl::ability::StepId::End);
             assert_eq!(w.play.waiting.len(), 1, "{key}");
             w.play.waiting.clear();

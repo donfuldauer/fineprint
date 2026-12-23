@@ -89,6 +89,20 @@ pub trait ResolveState: Transactional {
     /// (CR 608.3a, 608.3c, 608.3f). Returns false if it could not be put there (CR 608.3e).
     fn enter_battlefield(&mut self, id: ObjectId, mode: EntryMode) -> bool;
 
+    /// CR 614.12, 616.1. As [`ResolveState::enter_battlefield`], for a host whose entry
+    /// replacements may require a choice.
+    ///
+    /// # Errors
+    /// [`Interrupt::Pending`] when a player must decide, or [`Interrupt::Error`].
+    fn enter_with_choices(
+        &mut self,
+        _ctx: &mut ChoiceContext<'_>,
+        id: ObjectId,
+        mode: EntryMode,
+    ) -> Result<bool, Interrupt> {
+        Ok(self.enter_battlefield(id, mode))
+    }
+
     /// Merges the mutating creature spell `spell` with the permanent `target` (CR 608.3d,
     /// 702.140c); the host asks the over-or-under choice through `ctx`.
     ///
@@ -391,7 +405,7 @@ fn resolve_permanent<S: ResolveState>(
         attach_to,
         as_token: facts.is_copy,
     };
-    let route = if state.enter_battlefield(id, mode) {
+    let route = if state.enter_with_choices(ctx, id, mode)? {
         FinalRoute::Battlefield {
             token: facts.is_copy,
             attached_to: attach_to,

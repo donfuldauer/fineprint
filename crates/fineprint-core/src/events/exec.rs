@@ -769,7 +769,9 @@ impl EventContext<'_> {
                     self.life_change(p, -amount)?;
                     toxic
                 };
-                self.add_counters(CounterTarget::Player(p), "poison", poison)?;
+                if !self.events.damage_counters_deferred() {
+                    self.add_counters(CounterTarget::Player(p), "poison", poison)?;
+                }
                 let history = self.events.history_mut();
                 history.add(turn, HistoryStat::DamageDealtToPlayer, p, amount);
             }
@@ -786,7 +788,9 @@ impl EventContext<'_> {
                 {
                     // CR 120.3d: a single result even if both keywords apply.
                     if facts.infect || facts.wither {
-                        self.add_counters(CounterTarget::Object(o), "-1/-1", amount)?;
+                        if !self.events.damage_counters_deferred() {
+                            self.add_counters(CounterTarget::Object(o), "-1/-1", amount)?;
+                        }
                     } else {
                         let marked = self
                             .events

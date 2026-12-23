@@ -1313,7 +1313,7 @@ impl World {
         Ok(())
     }
 
-    /// CR 120.3c, 120.3f and 120.3h. Resolve the results of the damage actually dealt
+    /// CR 120.3b-d and 120.3f-h. Resolve the results of the damage actually dealt
     /// (after prevention and redirection), once for the whole newly executed batch.
     /// The shared event executor clamps counter removal to the number held (CR 609.3).
     pub(super) fn apply_damage_results(
@@ -1321,7 +1321,13 @@ impl World {
         before: &World,
         choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
+        use crate::memory::CharacteristicsProvider;
         let mut results = Vec::new();
+        let mut counters = Vec::new();
+        // The view the executor used to decide between marked damage, life loss and counters.
+        let board = Board::of(before);
+        let env = crate::state::GameEnvironment::new(&before.game, &board);
+        let provider = crate::layers::CachedProvider::new(before.game.effects(), &env);
         for event in self
             .events
             .log()
@@ -1357,6 +1363,53 @@ impl World {
                             .or_default();
                         *dealt = dealt.saturating_add(amount);
                     }
+                }
+            }
+            // CR 120.3b, 120.3d, 120.3g, 608.2h, 702.80b, 702.90d. Wither and infect on one
+            // source are a single result.
+            if amount > 0 {
+                let dealt = source
+                    .and_then(|id| {
+                        provider
+                            .characteristics(id)
+                            .or_else(|| self.lki.get(id).map(|r| r.characteristics().clone()))
+                    })
+                    .map_or_else(KeywordFacts::default, |c| {
+                        crate::events::damage_keywords(&c)
+                    });
+                let (target, kind, count) = match target {
+                    DamageTarget::Player(p) => {
+                        let toxic = if combat {
+                            i64::try_from(dealt.toxic)
+                                .map_err(|_| failure("toxic overflow".into()))?
+                        } else {
+                            0
+                        };
+                        let poison = if dealt.infect {
+                            amount
+                                .checked_add(toxic)
+                                .ok_or_else(|| failure("poison overflow".into()))?
+                        } else {
+                            toxic
+                        };
+                        (CounterTarget::Player(p), "poison", poison)
+                    }
+                    DamageTarget::Object(o) => {
+                        let withered = (dealt.infect || dealt.wither)
+                            && self.permanents.get(o).is_some()
+                            && provider
+                                .characteristics(o)
+                                .is_none_or(|c| c.card_types.contains("Creature"));
+                        let count = if withered { amount } else { 0 };
+                        (CounterTarget::Object(o), "-1/-1", count)
+                    }
+                };
+                if count > 0 {
+                    counters.push(GameEvent::AddCounters {
+                        target,
+                        kind: kind.to_owned(),
+                        amount: count,
+                    });
                 }
             }
             let key = source
@@ -1413,6 +1466,16 @@ impl World {
                     delta: amount,
                 });
             }
+        }
+        if !counters.is_empty() {
+            // CR 120.4c. No counter event enters a zone or returns a leader.
+            let batch = self.apply_live_replacements(
+                choices,
+                EventBatch::from_events(counters),
+                &mut Vec::new(),
+                &mut std::collections::BTreeMap::new(),
+            )?;
+            results.splice(0..0, batch.events().iter().map(|e| e.event().clone()));
         }
         if !results.is_empty() {
             // Leave the event cursor untouched. The caller observes both the original
