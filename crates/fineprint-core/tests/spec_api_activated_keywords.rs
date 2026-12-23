@@ -600,6 +600,41 @@ fn req_act_001_craft() {
     assert_eq!(offers(&t), ["k.back"]);
 }
 
+/// REQ-ACT-001, CR 702.151a, 702.151b, 301.5c. The Equipment stops being a creature while it is
+/// attached, and is one again when it is unattached.
+#[test]
+fn req_act_001_reconfigure() {
+    let mut d = card(
+        SUBJECT,
+        "Creature",
+        &["Equipment"],
+        "{0}",
+        cost_only("RECONFIGURE"),
+    );
+    d.faces[0].card_types = vec!["Artifact".into(), "Creature".into()];
+    let mut t = Table::new(&[(d.seal().unwrap(), 1), (bear(), 1)], 2, 0);
+    t.act("t.bear", None);
+    t.act(SUBJECT, None);
+    let kinds = |t: &Table| {
+        t.objects("battlefield", SUBJECT)[0]["evaluatedCharacteristics"]["cardTypes"].to_string()
+    };
+    assert!(
+        kinds(&t).contains("CREATURE"),
+        "{}",
+        t.objects("battlefield", SUBJECT)[0]
+    );
+    assert_eq!(offers(&t), ["k.k0"], "it is not attached");
+    t.act(SUBJECT, Some("k.k0"));
+    let bear = t.objects("battlefield", "t.bear")[0]["objectId"].clone();
+    assert_eq!(t.objects("battlefield", SUBJECT)[0]["attachedTo"], bear);
+    assert!(!kinds(&t).contains("CREATURE"), "{}", kinds(&t));
+    assert!(offers(&t).contains(&"k.k1".to_owned()));
+    t.act(SUBJECT, Some("k.k1"));
+    assert!(t.objects("battlefield", SUBJECT)[0]["attachedTo"].is_null());
+    assert!(kinds(&t).contains("CREATURE"));
+    assert_eq!(offers(&t), ["k.k0"]);
+}
+
 /// REQ-DSL-014: a keyword that the host cannot play makes the card unsupported, itself or inside
 /// another keyword.
 #[test]

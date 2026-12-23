@@ -653,7 +653,9 @@ impl World {
         if !self.attachment_rules_allow(id, host) {
             return false;
         }
-        if s.card_types.contains("Creature") || s.card_types.contains("Battle") {
+        if s.card_types.contains("Creature") && !self.can_reconfigure(id)
+            || s.card_types.contains("Battle")
+        {
             return false;
         }
         if s.subtypes.contains("Aura") {

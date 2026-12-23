@@ -736,6 +736,7 @@ impl World {
         self.expire_flow(None)?;
         self.expire_face_down()?;
         self.expire_cost_layers();
+        self.sync_reconfigured()?;
         let mut transfers = Vec::new();
         let mut refresh = false;
         let mut digital_entries = Vec::new();

@@ -291,6 +291,22 @@ fn req_dsl_014_completeness_every_macro_expands_a_minimal_instance() {
     );
 }
 
+/// REQ-DSL-014, REQ-ACT-001: the live host lists every macro that states an activated ability,
+/// so it offers the ability or refuses the card, and never accepts the card without it.
+#[test]
+fn req_dsl_014_completeness_activated_keywords_reach_the_host() {
+    let reg = KeywordRegistry::with_all();
+    for m in reg.iter() {
+        let e = reg.expand(&minimal_instance(m)).expect("expands");
+        assert_eq!(
+            crate::api::names_activated_keyword(m.id),
+            !e.activated().is_empty(),
+            "{}",
+            m.id
+        );
+    }
+}
+
 /// REQ-DSL-014, REQ-DOC-001: deferred keywords carry a reason and a milestone, cite CR rules
 /// under their own heading, and expand to UNKNOWN_KEYWORD (the UNSUPPORTED binding, SRS 14.7).
 #[test]

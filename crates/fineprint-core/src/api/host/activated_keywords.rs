@@ -32,7 +32,7 @@ pub(super) const SELF_VAR: &str = "SELF";
 
 /// The keywords whose expansion has activated abilities, ascending. SOLVED has one only when
 /// the ability it wraps is activated (CR 702.169a).
-const ACTIVATED: [&str; 24] = [
+const ACTIVATED: [&str; 25] = [
     "AURA_SWAP",
     "BOAST",
     "CRAFT",
@@ -49,6 +49,7 @@ const ACTIVATED: [&str; 24] = [
     "NINJUTSU",
     "OUTLAST",
     "POWER_UP",
+    "RECONFIGURE",
     "REINFORCE",
     "SADDLE",
     "SCAVENGE",
@@ -362,5 +363,38 @@ impl World {
                 .transformed = true;
         }
         Ok(())
+    }
+
+    /// CR 702.151b. An Equipment with reconfigure is not a creature while it is attached to one.
+    pub(super) fn sync_reconfigured(&mut self) -> Result<(), Interrupt> {
+        let attached: Vec<_> = self
+            .permanents
+            .ids()
+            .into_iter()
+            .filter(|&id| {
+                !self.play.cost_layers.contains_key(&id)
+                    && matches!(
+                        self.permanents.attached_to(id),
+                        Some(AttachTarget::Permanent(_))
+                    )
+                    && self.can_reconfigure(id)
+            })
+            .collect();
+        for id in attached {
+            let controller = self
+                .live_controller(id)
+                .ok_or_else(|| failure("missing controller".into()))?;
+            self.cost_layer(id, controller, "RECONFIGURE")?;
+        }
+        Ok(())
+    }
+
+    /// CR 301.5c. Only an Equipment with reconfigure can equip a creature while it is one.
+    pub(super) fn can_reconfigure(&self, id: ObjectId) -> bool {
+        InterpEnv::object(self, id).is_some_and(|o| {
+            o.keywords
+                .iter()
+                .any(|k| k.eq_ignore_ascii_case("RECONFIGURE"))
+        })
     }
 }

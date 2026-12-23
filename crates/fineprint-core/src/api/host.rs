@@ -29,7 +29,7 @@ use fineprint_dsl::vocab::RulesVocabulary;
 
 mod action_native;
 mod activated_keywords;
-pub(crate) use activated_keywords::unsupported_keyword;
+pub(crate) use activated_keywords::{names_activated_keyword, unsupported_keyword};
 mod carnival;
 mod casual;
 mod combat;
