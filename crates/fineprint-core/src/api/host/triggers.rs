@@ -551,6 +551,16 @@ impl World {
         before: &World,
         events: &[TriggerEvent],
     ) -> Result<(), Interrupt> {
+        self.observe_counted(before, &mut before.memories.clone(), events)
+    }
+    // CR 603.2c, 400.7. `counted` holds the uses of limited triggers, also of
+    // sources that have left, over every batch observed against one `before`.
+    fn observe_counted(
+        &mut self,
+        before: &World,
+        counted: &mut crate::memory::MemoryTable,
+        events: &[TriggerEvent],
+    ) -> Result<(), Interrupt> {
         for event in events {
             if event
                 .kinds
@@ -561,13 +571,14 @@ impl World {
             }
         }
         let mut memory = self.memories.clone();
+        crate::triggers::carry_limits(counted, &memory);
         self.designation_events(before, events);
         let waiting = detect_in_scope(
             &Views {
                 before,
                 after: self,
             },
-            &before.memories,
+            counted,
             &mut memory,
             self.turn_number(),
             events,
@@ -831,6 +842,7 @@ impl World {
         }
         let mut counters = BTreeMap::new();
         let mut entries = Vec::new();
+        let mut counted = before.memories.clone();
         for i in self.play.cursor..self.events.log().len() {
             let batch = &self.events.log().batches()[i];
             let mut left = vec![];
@@ -978,7 +990,7 @@ impl World {
                 crate::effects::ensure_counter_rules(self, id, &kind)?;
             }
             if !self.play.suppress_triggers {
-                self.observe(before, &events)?;
+                self.observe_counted(before, &mut counted, &events)?;
                 for (id, old, new) in crossings {
                     self.crossed(id, old, new);
                 }

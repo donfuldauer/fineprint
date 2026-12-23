@@ -83,4 +83,4 @@ pub use state::StateTriggers;
 #[cfg(doc)]
 use fineprint_dsl::ability::{EventKind, EventMatcher};
 
-pub(crate) use detect::{detect_in_scope, limited_counts};
+pub(crate) use detect::{carry_limits, detect_in_scope, limited_counts};

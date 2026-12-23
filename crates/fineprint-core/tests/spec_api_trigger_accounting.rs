@@ -269,3 +269,57 @@ fn req_event_002_cr_603_2g_damage_without_life_loss_does_not_trigger() {
     assert_eq!(v["players"][1]["life"], 20);
     assert_eq!(v["players"][0]["life"], 20, "no life loss to trigger on");
 }
+
+// =============================================================================================
+// Trigger limits across the batches of one instruction
+// =============================================================================================
+
+/// The life of player 1 after two creatures entered with a +1/+1 counter each, by one MOVE or
+/// by two, under an artifact with `limit` that gains 1 life per such counter event.
+fn two_entrants(limit: Value, together: bool) -> Value {
+    let mut ability = json!({"kind":"TRIGGERED","abilityId":"w",
+        "trigger":{"mode":"EVENT","event":{"kind":"COUNTERS_PUT",
+            "subject":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"}}},
+        "effect":[{"op":"GAIN_LIFE","player":{"ref":"CONTROLLER"},"amount":{"LITERAL":1}}]});
+    if !limit.is_null() {
+        ability["limit"] = limit;
+    }
+    let put = |n: i64| {
+        json!({"op":"MOVE","objects":{"zones":["HAND"],"pred":"IS_CREATURE",
+            "count":{"LITERAL":n}},"toZone":"BATTLEFIELD"})
+    };
+    let effect = if together {
+        json!([put(2)])
+    } else {
+        json!([put(1), put(1)])
+    };
+    let modular = json!([{"kind":"KEYWORD","abilityId":"k","keyword":"MODULAR",
+        "params":{"n":1}}]);
+    let cards = vec![
+        card("test.limited", "Artifact", json!([ability])),
+        sorcery("test.put", effect),
+        card("test.modular", "Creature", modular),
+    ];
+    let config = table(&cards, 4, false);
+    let v = play(cards, config, &[(1, "test.limited"), (1, "test.put")], 1);
+    let entered = v["zones"]["battlefield"]
+        .as_array()
+        .expect("battlefield")
+        .iter()
+        .filter(|o| o["cardDefId"] == "test.modular" && o["counters"]["+1/+1"] == 1)
+        .count();
+    assert_eq!(entered, 2, "two entrants with one counter each");
+    v["players"][0]["life"].clone()
+}
+
+/// REQ-EVENT-002 (CR 603.2c, SRS 8.2 item 8): a limit counts the triggerings of every batch
+/// observed for one instruction.
+#[test]
+fn req_event_002_cr_603_2c_limit_holds_across_simultaneous_entrants() {
+    assert_eq!(two_entrants(Value::Null, true), 22, "no limit");
+    for limit in [json!({"perTurn":1}), json!({"perGame":1})] {
+        assert_eq!(two_entrants(limit.clone(), false), 21, "separate moves");
+        assert_eq!(two_entrants(limit, true), 21, "one move");
+    }
+    assert_eq!(two_entrants(json!({"perTurn":2}), true), 22);
+}
