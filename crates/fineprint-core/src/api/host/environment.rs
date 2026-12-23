@@ -51,7 +51,7 @@ impl World {
 }
 
 impl World {
-    fn interp_env(&self) -> StateInterpEnv<'_, Board<'_>> {
+    pub(super) fn interp_env(&self) -> StateInterpEnv<'_, Board<'_>> {
         StateInterpEnv {
             game: &self.game,
             world: Board::of(self),

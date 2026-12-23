@@ -14,7 +14,7 @@ use crate::casting::{
     self, ActivateOutcome, ActivateState, AnnounceOutcome, CastKind, CastRequest, PayOutcome,
     PayState,
 };
-use crate::layers::{CostStages, RuleSet};
+use crate::layers::{CostStages, RuleEntry, RuleSet};
 use crate::mana::{ManaPool, ManaType, ManaUnit};
 use crate::resolve::StackEntry;
 use crate::triggers::PendingTrigger;
@@ -669,6 +669,7 @@ impl World {
                             ability_id: ability_id.clone(),
                         },
                     };
+                    self.play.costs = self.spell_stages(&req, *object);
                     match casting::activate(self, choices, &req)? {
                         ActivateOutcome::Activated {
                             stack_object,
@@ -744,8 +745,12 @@ impl World {
                     return None;
                 }
                 let zone = super::environment::zone(record.zone.kind());
-                crate::actions::scoped_permission(rules, p, kind, action, zone, id)
-                    .map(|_| (id, zone))
+                crate::actions::scoped_permission(rules, p, kind, action, zone, id, |e| {
+                    // The generator rechecks the chosen face.
+                    let mode = (action == crate::actions::ACTION_CAST).then_some("NORMAL");
+                    (0..=1).any(|face| self.permission_covers(e, p, id, face, mode))
+                })
+                .map(|_| (id, zone))
             })
             .collect()
     }
@@ -1042,6 +1047,30 @@ impl World {
 impl ActionHost for World {
     fn rule_set(&self) -> &RuleSet {
         &self.play.rules
+    }
+    fn permission_covers(
+        &self,
+        entry: &RuleEntry,
+        player: PlayerId,
+        object: ObjectId,
+        face_index: u32,
+        cast_mode: Option<&str>,
+    ) -> bool {
+        if !entry.modification.params.contains_key("objects") {
+            return true;
+        }
+        let mode = cast_mode.unwrap_or("NORMAL");
+        let Some(mut view) = self.proposed_view(player, object, face_index, mode) else {
+            return false;
+        };
+        // "Spells" are on the stack; a grant may instead describe the card where it is.
+        if cast_mode.is_some() && self.covers(entry, &view) {
+            return true;
+        }
+        self.zones.object(object).is_some_and(|record| {
+            view.zone = super::environment::zone(record.zone.kind());
+            self.covers(entry, &view)
+        })
     }
     fn timing(&self, player: PlayerId) -> TimingContext {
         TimingContext {

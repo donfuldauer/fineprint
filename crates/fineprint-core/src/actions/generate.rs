@@ -127,6 +127,7 @@ fn evaluate_class(
     out: &mut BTreeMap<ChoiceResponse, Legality>,
 ) {
     let ctx = Ctx {
+        host,
         rules: host.rule_set(),
         timing: host.timing(player),
         player,
@@ -199,6 +200,7 @@ fn evaluate_class(
 
 /// The facts shared by every check of one ask.
 struct Ctx<'a> {
+    host: &'a dyn ActionHost,
     rules: &'a RuleSet,
     timing: TimingContext,
     player: PlayerId,
@@ -322,6 +324,10 @@ fn check_land(ctx: &Ctx<'_>, played: i64, c: &LandCandidate) -> Legality {
         ACTION_PLAY_LAND,
         c.zone,
         c.object,
+        |e| {
+            ctx.host
+                .permission_covers(e, ctx.player, c.object, c.face_index, None)
+        },
     ) {
         basis.push(Allowance::Effect { id });
     } else if let Some(label) = &c.own_permission {
@@ -389,10 +395,16 @@ pub(crate) fn scoped_permission(
     action: &str,
     zone: Zone,
     object: ObjectId,
+    covers: impl Fn(&RuleEntry) -> bool,
 ) -> Option<EffectId> {
     rules
         .applying(kind, player)
-        .find(|e| e.action() == Some(action) && zone_matches(e, zone) && object_matches(e, object))
+        .find(|e| {
+            e.action() == Some(action)
+                && zone_matches(e, zone)
+                && object_matches(e, object)
+                && covers(e)
+        })
         .map(|e| e.id)
 }
 
@@ -420,6 +432,7 @@ pub(crate) fn cast_timing_allows(
     object: ObjectId,
 ) -> bool {
     let ctx = Ctx {
+        host,
         rules: host.rule_set(),
         timing: host.timing(player),
         player,
@@ -440,8 +453,23 @@ pub(crate) fn cast_timing_allows(
 fn check_cast(ctx: &Ctx<'_>, c: &CastCandidate) -> Legality {
     let mut reasons = Vec::new();
     let mut basis = Vec::new();
-    let permission =
-        |kind| scoped_permission(ctx.rules, ctx.player, kind, ACTION_CAST, c.zone, c.object);
+    // CR 601.3b: a grant for spells with certain qualities needs those of the proposed face.
+    let covers = |e: &RuleEntry| {
+        let mode = Some(c.cast_mode.as_str());
+        ctx.host
+            .permission_covers(e, ctx.player, c.object, c.face_index, mode)
+    };
+    let permission = |kind| {
+        scoped_permission(
+            ctx.rules,
+            ctx.player,
+            kind,
+            ACTION_CAST,
+            c.zone,
+            c.object,
+            covers,
+        )
+    };
     // CR 305.9: an object that is a land can be played only as a land, never cast.
     if c.is_land {
         reasons.push(Reason::IsLand);
