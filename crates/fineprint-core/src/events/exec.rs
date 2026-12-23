@@ -17,7 +17,7 @@ use super::types::{
     CounterTarget, DamageTarget, EventBatch, EventInstance, ExecutedBatch, ExecutedEvent,
     GameEvent, Outcome, Phase, Step, UnattachRecord,
 };
-use crate::layers::StampReason;
+use crate::layers::{CounterHolder, StampReason};
 use crate::memory::{CharacteristicsProvider, LkiStore, MemoryTable, capture_lki_on_move};
 use crate::objects::Characteristics;
 use crate::permanent::{AttachTarget, Permanents};
@@ -895,6 +895,8 @@ impl EventContext<'_> {
         }
         let held = self.held_counters(target, kind)?;
         let total = held.checked_add(amount).ok_or(EventError::Overflow)?;
+        // CR 613.7c: every counter of the kind there takes the new counter's timestamp.
+        self.game.stamp_counters(counter_holder(target), kind)?;
         self.set_counters(target, kind, total);
         Ok(Some(Outcome::Applied))
     }
@@ -918,6 +920,9 @@ impl EventContext<'_> {
             return Ok(None);
         }
         self.set_counters(target, kind, held - removed);
+        if removed == held {
+            self.game.clear_counter_stamp(counter_holder(target), kind);
+        }
         Ok(Some(Outcome::CountersRemoved { removed }))
     }
 
@@ -1169,6 +1174,14 @@ impl EventContext<'_> {
         self.zones.move_object(self.ids, object, request)?;
         self.permanents.set_face_down(object, face_down)?;
         Ok(Some(Outcome::Applied))
+    }
+}
+
+/// The ledger key of what the counters are on (CR 613.7c).
+fn counter_holder(target: CounterTarget) -> CounterHolder {
+    match target {
+        CounterTarget::Player(p) => CounterHolder::Player(p),
+        CounterTarget::Object(o) => CounterHolder::Object(o),
     }
 }
 
