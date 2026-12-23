@@ -406,17 +406,17 @@ impl World {
         self.play.error.take().map_or(Ok(()), Err)
     }
 
-    /// Whether a continuous effect could change the activated abilities of this permanent
-    /// (CR 613.1a, 613.1d, 613.1f). If not, they are those of its faces.
+    /// Whether a continuous effect could change the activated abilities of this object
+    /// (CR 613.1a, 613.1d, 613.1f). If not, they are those of its faces. A card outside the
+    /// battlefield is changed only by a resolved effect that names it (CR 611.2c).
     fn abilities_modified(&self, id: ObjectId) -> bool {
         use crate::layers::{Affected, LayerModification as M};
-        self.permanents
-            .get(id)
-            .is_some_and(|p| !p.status().phased_out)
+        let permanent = self.permanents.get(id);
+        permanent.is_none_or(|p| !p.status().phased_out)
             && self.game.effects().iter().any(|(_, e)| {
                 let here = match &e.affected {
                     Affected::Objects(set) => set.contains(&id),
-                    _ => true,
+                    _ => permanent.is_some(),
                 };
                 here && match &e.modification {
                     M::AddAbility(AbilityAST::Activated(_)) | M::RemoveAllAbilities => true,
@@ -438,7 +438,7 @@ impl World {
 
     /// The abilities `id` has after the layers, or `None` where no effect changes them. `live`
     /// is its evaluation, if the caller has it.
-    fn modified_abilities(
+    pub(super) fn modified_abilities(
         &self,
         id: ObjectId,
         live: Option<&crate::layers::Evaluated>,
@@ -446,10 +446,11 @@ impl World {
         if !self.abilities_modified(id) {
             return None;
         }
+        let Some(permanent) = self.permanents.get(id) else {
+            return Some(Board::of(self).live_value(id)?.characteristics.abilities);
+        };
         // CR 708.2. Without its layer-1b effect a face-down permanent would show its face.
-        if self.permanents.get(id)?.status().face_down
-            && !self.play.face_down_effects.contains_key(&id)
-        {
+        if permanent.status().face_down && !self.play.face_down_effects.contains_key(&id) {
             return Some(vec![]);
         }
         Some(match live {
