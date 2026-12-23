@@ -22,6 +22,10 @@ pub(super) struct Hooks {
     pub(super) revealed_draws: std::collections::BTreeSet<ObjectId>,
     pub(super) current: Option<EvalContext>,
     pub(super) flow: super::flow::Flow,
+    // Lore counters of entered Sagas, waiting for the caller that holds the choices.
+    pub(super) entry_lore: Vec<GameEvent>,
+    // Permanents already chosen to be tapped for the waterbend cost being paid (CR 701.67a).
+    pub(super) reserved: std::collections::BTreeSet<ObjectId>,
     pub(super) token_id: Option<String>,
     pub(super) token_copies: BTreeMap<CardId, (Option<crate::layers::CopiableValues>, bool)>,
     shields: Vec<(EffectId, ExpiryHook)>,
@@ -759,6 +763,7 @@ impl EffectHost for World {
                 Ok(())
             })?;
         }
+        self.place_entry_lore(choices)?;
         // A countered or moved spell no longer owns targets or a proposal.
         let left: Vec<_> = self
             .play

@@ -98,6 +98,18 @@ impl World {
         self.saga(id).map(|_| lore(id))
     }
 
+    /// CR 715.3a, 614.1c, 122.6. The counters a Saga enters with are open to replacements.
+    pub(super) fn place_entry_lore(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        let events = std::mem::take(&mut self.play.hooks.entry_lore);
+        if !events.is_empty() {
+            crate::effects::EffectHost::emit(self, choices, EventBatch::from_events(events))?;
+        }
+        Ok(())
+    }
+
     /// Queue every crossed number once, even for a single multi-counter event.
     pub(super) fn crossed(&mut self, source: ObjectId, previous: i64, current: i64) {
         let Some(saga) = self.saga(source) else {

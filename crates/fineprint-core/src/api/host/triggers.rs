@@ -900,6 +900,7 @@ impl World {
                 }
             }
             let mut events = events_from_batch_with_lki(batch, &self.lki);
+            let mut placed = Vec::new();
             for e in &mut events {
                 use fineprint_dsl::ability::{EventKind, FilterValue};
                 // CR 702.63a. Record the count immediately after this change,
@@ -916,6 +917,7 @@ impl World {
                         .entry((id, kind.clone()))
                         .or_insert_with(|| before.events.markers().counter(id, kind));
                     if put {
+                        placed.push((id, kind.clone()));
                         let after = count.saturating_add(*amount);
                         if kind == "lore" {
                             crossings.push((id, *count, after));
@@ -936,6 +938,10 @@ impl World {
                     self.play.died.push(o);
                 }
             }
+            // CR 122.1c, 122.1d, 122.1h. These counters work however they were put on.
+            for (id, kind) in placed {
+                crate::effects::ensure_counter_rules(self, id, &kind)?;
+            }
             if !self.play.suppress_triggers {
                 self.observe(before, &events)?;
                 for (id, old, new) in crossings {
@@ -947,9 +953,7 @@ impl World {
                 self.fire_hooks(crate::effects::TurnEvent::LeftBattlefield(id))?;
             }
         }
-        if !entries.is_empty() {
-            self.execute(entries)?;
-        }
+        self.play.hooks.entry_lore.append(&mut entries);
         Ok(())
     }
 
@@ -1293,6 +1297,7 @@ impl World {
         }
         if self.play.cursor != self.events.log().len() {
             self.observe_batches(&self.clone())?;
+            self.place_entry_lore(choices)?;
         }
         let mut states = std::mem::take(&mut self.play.state_triggers);
         let mut memory = self.memories.clone();

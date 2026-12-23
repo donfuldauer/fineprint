@@ -553,6 +553,10 @@ fn proliferate<H: TokenHost>(
     // CR 608.2h: the counters are read once, when the effect is applied.
     let mut object_held: BTreeMap<ObjectId, BTreeMap<String, i64>> = BTreeMap::new();
     for id in host.zones().contents(ZoneId::Battlefield) {
+        // CR 702.26b: a phased-out permanent keeps its zone record but has no view.
+        if host.object(id).is_none() {
+            continue;
+        }
         let counters: BTreeMap<String, i64> = host
             .object_counters(id)
             .into_iter()

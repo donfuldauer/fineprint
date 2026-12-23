@@ -306,6 +306,22 @@ pub trait CostHost {
         res: CostResource,
         delta: i64,
     ) -> Result<(), PayError>;
+
+    /// [`CostHost::adjust_resource`] where the payer can be asked for replacement choices
+    /// (CR 118.11, 616.1).
+    ///
+    /// # Errors
+    /// A pending decision or a host failure; the inner result is that of `adjust_resource`.
+    fn adjust_resource_with_choices(
+        &mut self,
+        _ctx: &mut ChoiceContext<'_>,
+        player: PlayerId,
+        source: ObjectId,
+        res: CostResource,
+        delta: i64,
+    ) -> Result<Result<(), PayError>, Interrupt> {
+        Ok(self.adjust_resource(player, source, res, delta))
+    }
 }
 
 /// Host seam of the whole activation: every seam of the three procedures plus the activation's
@@ -771,7 +787,15 @@ impl<S: PayState + CostHost> PayState for LoyaltyMerge<S> {
         item: &CostAST,
     ) -> Result<Result<ManaActivation, PayError>, Interrupt> {
         if has_loyalty(item) {
-            return Ok(self.pay_cost_item(player, stack_object, item));
+            let saved = self.clone();
+            let paid = match self.pay_net(ctx, player)? {
+                Ok(()) => self.pay_merged(player, stack_object, item),
+                Err(error) => Err(error),
+            };
+            if paid.is_err() {
+                *self = saved;
+            }
+            return Ok(paid);
         }
         self.inner
             .pay_cost_item_with_choices(ctx, player, stack_object, item)
@@ -815,6 +839,29 @@ impl<S: PayState + CostHost> PayState for LoyaltyMerge<S> {
 }
 
 impl<S: PayState + CostHost> LoyaltyMerge<S> {
+    /// CR 606.4, 606.5, 118.11: pays the combined change once, open to replacements.
+    fn pay_net(
+        &mut self,
+        ctx: &mut ChoiceContext<'_>,
+        player: PlayerId,
+    ) -> Result<Result<(), PayError>, Interrupt> {
+        let net = match self.net {
+            _ if self.paid => return Ok(Ok(())),
+            Some(net) if net > 0 => net,
+            // `pay_merged` pays a removal and refuses an unknown amount.
+            _ => return Ok(Ok(())),
+        };
+        let result = self.inner.adjust_resource_with_choices(
+            ctx,
+            player,
+            self.source,
+            CostResource::Loyalty,
+            net,
+        )?;
+        self.paid = result.is_ok();
+        Ok(result.map_err(|_| PayError::Unpayable))
+    }
+
     /// CR 606.5: pays an item containing LOYALTY: the combined change once, then the rest.
     fn pay_merged(
         &mut self,

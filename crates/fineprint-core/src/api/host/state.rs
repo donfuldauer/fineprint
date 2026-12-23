@@ -527,6 +527,20 @@ impl StateHost for World {
             self.play.hooks.current.as_ref().and_then(|ctx| ctx.source),
         )
     }
+    fn pay_cost_tapping(
+        &mut self,
+        c: &mut ChoiceContext<'_>,
+        payer: PlayerId,
+        cost: &[CostAST],
+        tappers: &[ObjectId],
+    ) -> Result<bool, Interrupt> {
+        let tapped = u32::try_from(tappers.len()).unwrap_or(u32::MAX);
+        let reserved = tappers.iter().copied().collect();
+        let outer = std::mem::replace(&mut self.play.hooks.reserved, reserved);
+        let paid = self.pay_cost_reduced(c, payer, cost, tapped);
+        self.play.hooks.reserved = outer;
+        paid
+    }
     fn cast_free(
         &mut self,
         c: &mut ChoiceContext<'_>,

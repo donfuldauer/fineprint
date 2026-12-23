@@ -291,6 +291,7 @@ impl World {
                     }
                     Ok(())
                 })?;
+                self.place_entry_lore(c)?;
             }
             return Ok(true);
         }
