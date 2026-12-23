@@ -1154,7 +1154,7 @@ impl ResolveState for World {
             super::triggers::bind_fields(&mut ctx, &t.bindings);
             self.follow_captured(&mut ctx, t);
         }
-        self.follow_source(&mut ctx, e);
+        self.follow_source(&mut ctx, e, index);
         for t in &check.legal {
             let i = t.slot as usize;
             if i > 4096 {

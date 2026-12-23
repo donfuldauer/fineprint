@@ -309,6 +309,9 @@ impl World {
                     }
                 }
             }
+            if event == EventKind::ZoneChange {
+                extra.extend(self.unearthed_replacement(source));
+            }
             for a in face.abilities.iter().chain(&extra) {
                 let AbilityAST::Replacement(a) = a else {
                     continue;

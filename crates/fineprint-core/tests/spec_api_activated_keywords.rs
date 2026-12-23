@@ -458,6 +458,21 @@ fn req_act_001_boast_after_attacking() {
     assert!(offers(&t).is_empty(), "a new turn");
 }
 
+/// REQ-ACT-001, CR 702.84a. The unearthed creature has haste and is exiled at the next end step.
+#[test]
+fn req_act_001_unearth() {
+    let mut t = long_table(creature("{4}", cost_only("UNEARTH")), "graveyards");
+    use_it(&mut t);
+    assert_eq!(t.count("battlefield", SUBJECT), 1);
+    let o = t.objects("battlefield", SUBJECT)[0].to_string();
+    assert!(o.contains("HASTE"), "{o}");
+    t.advance_to(2, "MAIN");
+    assert_eq!(
+        (t.count("battlefield", SUBJECT), t.count("exile", SUBJECT)),
+        (0, 1)
+    );
+}
+
 /// A sorcery with one target creature; the match below offers it the subject first.
 fn aimed(id: &str, effect: Value) -> CardDefinitionDSL {
     let targets = json!([{"slot": 0, "min": 1, "max": 1, "selector": creatures()}]);
@@ -482,6 +497,20 @@ fn after(subject: CardDefinitionDSL, how: CardDefinitionDSL) -> Table {
     assert_eq!(t.count("battlefield", "t.bear"), 1);
     assert_eq!(t.count("battlefield", SUBJECT), 0);
     t
+}
+
+/// REQ-ACT-001, CR 702.84a. An unearthed creature that would leave the battlefield is exiled
+/// instead; one that was cast is not.
+#[test]
+fn req_act_001_unearthed_creature_is_exiled_instead() {
+    let subject = || creature("{0}", cost_only("UNEARTH"));
+    assert_eq!(after(subject(), kill()).count("graveyards", SUBJECT), 1);
+    let bury = mover("t.bury", "Creature", "GRAVEYARD");
+    let mut t = Table::new(&[(subject(), 1), (bury, 1), (kill(), 1)], 2, 0);
+    t.act("t.bury", None);
+    use_it(&mut t);
+    t.act("t.kill", None);
+    assert_eq!(t.count("exile", SUBJECT), 1, "{}", t.view()["zones"]);
 }
 
 /// REQ-TRG-001, CR 702.55a, 400.7e. A creature with haunt is exiled from the graveyard.

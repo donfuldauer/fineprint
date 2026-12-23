@@ -4,11 +4,13 @@
 
 //! Keywords that stand for activated abilities: which ones the host offers, and the rules of
 //! those abilities that their DSL expansion does not state (REQ-DSL-014, REQ-ACT-001).
+use super::environment::context;
 use super::instructions::moved_key;
 use super::*;
 use crate::choice::{ChoiceContext, Interrupt};
 use crate::events::Step;
-use crate::interp::{EvalContext, Referent};
+use crate::interp::{EvalContext, InterpEnv, Referent};
+use crate::memory::ChoiceValue;
 use crate::resolve::{EntryKind, StackEntry};
 use fineprint_dsl::ability::{
     AbilityAST, ActivatedAbilityAST, EventSubject, KeywordInstanceAST, RuleKind, RuleModification,
@@ -16,16 +18,20 @@ use fineprint_dsl::ability::{
 };
 use fineprint_dsl::effect::{DurationAST, Instruction};
 use fineprint_dsl::expr::{ObjectSelectorAST, ReferenceAST};
+use std::sync::LazyLock;
 
 /// The designation of a creature that was declared as an attacker this turn (CR 702.142a).
 pub(super) const ATTACKED_THIS_TURN: &str = "attackedThisTurn";
+
+/// Entry memory: the source of the ability that its own cost or effect moved (CR 400.7j).
+const MOVED_SOURCE: &str = "source.moved";
 
 /// The binding under which the source of a leaves-the-battlefield trigger is followed.
 pub(super) const SELF_VAR: &str = "SELF";
 
 /// The keywords whose expansion has activated abilities, ascending. SOLVED has one only when
 /// the ability it wraps is activated (CR 702.169a).
-const ACTIVATED: [&str; 22] = [
+const ACTIVATED: [&str; 23] = [
     "AURA_SWAP",
     "BOAST",
     "CREW",
@@ -48,6 +54,7 @@ const ACTIVATED: [&str; 22] = [
     "STATION",
     "TRANSFIGURE",
     "TRANSMUTE",
+    "UNEARTH",
 ];
 
 /// Whether the keyword `id` can stand for an activated ability.
@@ -102,6 +109,35 @@ pub(crate) fn unsupported_keyword(keyword: &KeywordInstanceAST) -> Option<String
     };
     Some(format!("{} is unsupported: {why}", keyword.keyword))
 }
+
+/// Whether `i` moves the source of its ability.
+fn moves_source(i: &Instruction) -> bool {
+    matches!(
+        i,
+        Instruction::Move {
+            objects: ObjectSelectorAST::Ref(ReferenceAST::SelfRef),
+            ..
+        }
+    )
+}
+
+/// CR 702.84a. The replacement of an unearthed permanent. It belongs to the resolved ability, so
+/// it applies whatever abilities the permanent has.
+static UNEARTHED: LazyLock<Vec<AbilityAST>> = LazyLock::new(|| {
+    serde_json::from_value(serde_json::json!({
+        "kind": "KEYWORD", "abilityId": "unearthed", "keyword": "UNEARTH",
+        "params": {"cost": {"cost": "PAY_MANA", "mana": "{0}"}}
+    }))
+    .ok()
+    .and_then(|k| super::combat::ALL_KEYWORDS.expand(&k).ok())
+    .map(|e| {
+        e.abilities
+            .into_iter()
+            .filter(|a| matches!(a, AbilityAST::Replacement(_)))
+            .collect()
+    })
+    .unwrap_or_default()
+});
 
 impl World {
     /// CR 702.57b. A forecast ability can be activated only during an upkeep step; its timing
@@ -166,15 +202,56 @@ impl World {
         Ok(())
     }
 
-    /// CR 400.7e. Finds the object that the source of a leaves-the-battlefield trigger became, for
-    /// an instruction that moves the source; the others refer to it as it last existed.
-    pub(super) fn follow_source(&self, ctx: &mut EvalContext, e: &StackEntry) {
+    /// CR 702.84a. The "exile it instead" replacement of `source`, if it was unearthed.
+    pub(super) fn unearthed_replacement(&self, source: ObjectId) -> Vec<AbilityAST> {
+        let Some(permanent) = self.permanents.get(source) else {
+            return vec![];
+        };
+        if self.memories.get(source).is_none() {
+            return vec![];
+        }
+        let Some(view) = InterpEnv::object(self, source) else {
+            return vec![];
+        };
+        let ctx = context(permanent.controller(), source);
+        UNEARTHED
+            .iter()
+            .filter(|a| {
+                a.base().condition.as_ref().is_some_and(|c| {
+                    crate::interp::eval_predicate_object(self, &ctx, c, &view) == Ok(true)
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// CR 400.7e, 400.7j. Before instruction `index` of `e`, finds the object that the source
+    /// became: for an activated ability, when its own cost or effect moved it; for a
+    /// leaves-the-battlefield trigger, only for an instruction that moves the source, since the
+    /// others refer to it as it last existed.
+    pub(super) fn follow_source(&mut self, ctx: &mut EvalContext, e: &StackEntry, index: usize) {
         use crate::triggers::{LookBackKind, look_back_kind};
         let Some(source) = e.source else {
             return;
         };
         let present = self.zones.object(source).is_some();
         match &e.kind {
+            EntryKind::Activated if present => {
+                if moves_source(&e.instructions[index]) && index + 1 < e.instructions.len() {
+                    self.memories
+                        .get_mut_or_default(e.id)
+                        .set_choice(MOVED_SOURCE, ChoiceValue::Number(1));
+                }
+            }
+            EntryKind::Activated => {
+                let ours = self
+                    .memories
+                    .get(e.id)
+                    .is_some_and(|m| m.choice(MOVED_SOURCE).is_some());
+                if let Some(new) = self.public_successor(source).filter(|_| ours) {
+                    ctx.source = Some(new);
+                }
+            }
             EntryKind::Triggered(t) if !present => {
                 let left = matches!(
                     t.snapshot.as_ref().map(|a| &a.trigger),
