@@ -13463,6 +13463,8 @@ for filters and keep bindings deterministic too (R3).
 
 ## #60 FP-058 - Rad counters: one mill batch, then life and counters together
 
+**Superseded** by "Bug sweep — rad counters" (a card milled into any public zone counts).
+
 **Decision.** `resolve_rad_counters(host, choices, player)` mills `min(N, library)` cards from the
 top in one `ZoneChange` (cause `Mill`) batch, counts the milled cards that arrived in a graveyard
 and are not lands (read from the evaluated view at the new id), and emits one batch with
@@ -17298,3 +17300,107 @@ module follows the [published Oathbreaker rules](https://oathbreakermtg.org/rule
 **Rationale.** CR 104.3a allows conceding at any time, and the halted run cannot be resumed.
 
 **Alternatives.** Clearing the pause and starting a new turn (skips the rest of the interrupted turn).
+
+## Bug sweep — determinized fork: secretly chosen names
+
+**Decision.** Amends "#85 FP-083 — Component audit (S8)" and "Scope of the sampled pools". An unknown face-down command-zone object is sampled only from its owner's list entries with a secretly chosen name. All other unknown slots exclude persona and intrigue layouts. A prior without a fitting entry is `PoolTooSmall`. The object's memory is replaced by distinct names drawn from the public name catalog with the forked PRNG, as many as the sampled card asks for. A fork during these choices restarts the deal from its beginning with the viewer's answers, sampled names for other seats and the starting player already drawn.
+
+**Rationale.** SRS 13.4 and R12; CR 702.106b, 702.106f, 905.4. The secret name and the number of names are hidden information.
+
+**Alternatives.** Clearing the names (the revealed card would have none); leaving the object undefined when the prior is short (the engine needs characteristics for every object); a stored cursor inside the setup (more state to encode).
+
+## Bug sweep — counter replacements apply to costs
+
+**Decision.** A `COUNTERS_PUT` replacement also applies to counters put as a cost, including a positive net loyalty change. The DSL match cannot say that only counters put by an effect qualify (CR 614.16), so such a wording must not be encoded as a plain `COUNTERS_PUT` replacement until the DSL can express it.
+
+**Rationale.** CR 606.4, 118.11. `PUT_COUNTERS` costs already behaved this way, and the general wording is the only one the DSL can state.
+
+**Alternatives.** Exempting all costs (wrong for the general wording); a new DSL filter for the cause (a contract change, R2).
+
+## Bug sweep — waterbend tappers are reserved
+
+**Decision.** Permanents chosen to tap for a WATERBEND instruction are reserved while its cost is paid: mana abilities that tap or use them up are neither offered nor payable.
+
+**Rationale.** Tappers are chosen before the mana window, and one permanent must not cover two mana (CR 701.67a, 701.26a).
+
+**Alternatives.** Failing the payment afterwards (offers a choice that cannot succeed); choosing tappers after the window (changes the question order of #61).
+
+## Bug sweep — live attack keywords
+
+**Decision.** Closes these seam gaps of "#329 FP-191" and "#76 FP-074": EXTORT (life total), DETHRONE, MYRIAD, MELEE, MOBILIZE item 4 and ENLIST items 1 to 4. Tokens enter attacking through the host: the controller chooses among the legal players, luminaries and battles, and is asked only when there is more than one. Life lost this way is transient state of the current resolution and is not hashed. Attack events carry the life comparison and the number of opponents attacked, measured at declaration. Optional attack costs are offered after attackers are tapped and never gate an attack; a cost that taps one permanent is paid when that permanent is chosen. A delayed trigger's variable names all objects it captured, not only the first. Contract: CR-083.
+
+**Rationale.** CR 508.1g, 508.4, 603.7c, 702.101a, 702.105a, 702.116a, 702.121a, 702.154a. These facts are fixed at declaration or belong to one resolution, so saves and golden hashes stay the same. Link ids are per card definition, so the tap event also names the attacker the cost was paid for.
+
+**Alternatives.** Native effects per keyword (more special cases); storing the counts in memory (changes the state hash); matching the enlist trigger on the link id alone (two copies would trigger on each other's payment).
+
+## Bug sweep — events of a step that crosses a subgame boundary
+
+**Decision.** `StepResult.events` lists the events of every game the call ran, in execution order. Domain notifications cover only the game that is live after the call.
+
+**Rationale.** The events are host-trusted and documented as "executed by this call only". Notifications are projected through the live world, where another game's object ids would name the wrong objects.
+
+**Alternatives.** Projecting each game separately (needs stored per-viewer projections); reporting only the live game's events (loses events).
+
+## Bug sweep — inspecting effects whose source has left
+
+**Decision.** Extends "#82 FP-080". Inspection also identifies a source that no longer exists if it was face up in a public zone when it left, and reports the id it had there. Existing hidden sources, and sources that were hidden or face down when they left, stay withheld.
+
+**Rationale.** Everyone saw that object, and the breakdown must explain the shown values (SRS 13.2).
+
+**Alternatives.** A null source id (loses information the viewer already had); withholding the step (leaves the values unexplained).
+
+## Bug sweep — starting hand size limit
+
+**Decision.** A match refuses `startingHandSize` above `MAX_LIBRARY_CARDS` (1000) with `InvalidFormat`. `FormatConfig::check` is unchanged.
+
+**Rationale.** Each card is one executed draw, and formats arrive in untrusted replays and saves (R12).
+
+**Alternatives.** Clamping draws to the library size (hides a malformed file and changes empty-library draws).
+
+## Bug sweep — what a prohibition describes
+
+**Decision.** In a PROHIBITION, `objects` selects the spells or ability sources that are prohibited. The exception is a keyword rule that lists `players` (split second, epic): there `{"ref":"SELF"}` names the keyword's own object and restricts nothing. Malformed `exceptFrom` or `exceptManaAbilities` values prohibit nothing (R12). A spell on the stack registers its PROHIBITION rules only; its other stack rules concern its own cast. This supersedes "#49 FP-047" where it says a CAST prohibition always forbids the candidate, and closes gap 15 and the consumer half of gap 16 of "#76 FP-074".
+
+**Rationale.** Every keyword rule carries `objects: S`, and existing tests pin the epic expansion. Reading SELF as a filter would make both keywords do nothing.
+
+**Alternatives.** Dropping `objects` from the two expansions (changes pinned output).
+
+## Bug sweep — rad counters (replaces "#60 FP-058 — Rad counters: one mill batch, then life and counters together")
+
+**Decision.** `resolve_rad_counters(host, choices, player)` mills `min(N, library)` cards from the top in one `ZoneChange` (cause `Mill`) batch, counts the milled cards that arrived in any public zone and are not lands (read from the evaluated view at the new id), and emits one batch with `LifeChange{player, -k}` (omitted when `Prohibited::LoseLife(player)` holds) and `RemoveCounters{Player(player), "rad", k}`. A card a replacement sent to a hidden zone is not counted. A replaced or prevented life loss does not change the counter removal. Nothing is asked. The live host fires the ability at the beginning of the precombat main phase, once for each member of the active team with rad counters, controlled by that member.
+
+**Rationale.** CR 729.1 couples the life loss and the counter removal per nonland card milled; one batch makes them simultaneous. CR 701.17c finds a milled card in the public zone it moved to, so a mill replaced to exile still counts. CR 805.4d gives each member of the active team its own trigger.
+
+**Alternatives.** Two batches (a trigger could see the intermediate state); counting only cards that arrived in a graveyard (the earlier text, which contradicts CR 701.17c).
+
+## Bug sweep — damage that causes no life loss is an executor outcome
+
+**Decision.** The executor reports `Outcome::DamageWithoutLifeLoss` for damage to a player that caused no life loss (infect, or a player who can't lose life), and the normalizer emits no `LIFE_LOST` for it. It is encoded as `Applied`. This supersedes the infect part of "#30 FP-029 CR round 1" item 2.
+
+**Rationale.** Only the executor knows both reasons (CR 101.2, 120.3b). The encoded life totals and history already hold the difference, so existing state hashes stay valid.
+
+**Alternatives.** A flag on `GameEvent::Damage` (misses the can't-lose-life case); deriving infect again in the normalizer (same gap); a new canonical tag (changes the hashes of games with infect).
+
+## Bug sweep — remembered numbers in the loop position
+
+**Decision.** The loop position has a `conditions` component, present only when non-empty. For each live triggered ability whose intervening "if" compares a remembered number, it holds the object's rank, the ability id and the distance between the two operands. The distance is capped at 32 past the threshold, and at 32 plus the condition's literals on the way up to it.
+
+**Rationale.** A chain that such a condition will end is not a mandatory loop (CR 104.4b, 603.4). The cap keeps growing totals from hiding a real loop, as "spent ability limits in the loop position" requires; a real loop is then found at most a bounded number of rounds later.
+
+**Alternatives.** Encoding only the condition's truth (still a false draw); raw values or all memory (hides real loops); a cap exactly at the threshold (a false draw for counters that run down).
+
+## Bug sweep — token copies of departed objects
+
+**Decision.** CREATE_COPY_TOKEN copies any referenced object that left its zone from its last known information, read through layer 1 only. Filters still select present objects. BecomeCopy keeps its strict rule (#29).
+
+**Rationale.** CR 608.2h, 113.7a and 111.12. The copiable values are recomputed from the recorded permanent state and the card definition, so the LKI encoding does not change.
+
+**Alternatives.** Storing copiable values in `LkiRecord` (changes its encoding); allowing only SELF and SOURCE_LKI (misses "a copy of that creature").
+
+## Bug sweep — miracle, triggers in a hand, tapped entry and captured successors
+
+**Decision.** (1) The miracle reveal is asked after the draw executes and before it is observed, as a hidden optional question to the drawing player with default No. On Yes the card is revealed and the DRAWN event carries `miracle: true`. (2) Triggers that function in a hand are registered from turn 1 on, so opening hands do not trigger them. (3) The live host carries out MOVE `tapped: true` to the battlefield by setting the status before the entry is observed, without a Tap event; the generic effects layer still refuses it. (4) A delayed trigger matches its event with its captured bindings. Only when its subject is a captured object and the event is a look-back zone change does its MOVE act on the object's successor in a public zone. This closes the reveal half of seam gap 14 (MIRACLE) of "#76 FP-074". How long the card stays revealed (CR 702.94b) is still open.
+
+**Rationale.** CR 103.5, 400.7e, 603.2e, 603.7c, 603.10a, 702.94a.
+
+**Alternatives.** A Tap event after entry (would trigger "becomes tapped"); following captured objects for every instruction and every delayed trigger (would find objects that CR 400.7 makes new).
