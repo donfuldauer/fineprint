@@ -17577,10 +17577,11 @@ run 51089819638 evaluated the same way. A job cannot re-run the run it belongs t
 in progress; a workflow that starts after completion can. A job without a runner gives up after
 about 15 to 70 minutes, hence the long delay.
 
-**To check on the first real run.** The workflow runs only from the default branch, so it cannot be
-tried before merge. Two points are open: whether a re-run started with the workflow's own token
-raises another `workflow_run` event (if not, there is only one automatic re-run), and whether
-`rerun-failed-jobs` picks up the zero-step `cancelled` jobs.
+**Checked on the first real run.** Run 51393557019 on `main` was short of macOS runners in all three
+attempts. `main-status` reported incomplete each time and left the issue open. The workflow re-ran
+the failed jobs after attempts 1 and 2, and stopped with a notice at the limit after attempt 3. So a
+re-run started with the workflow's own token does raise another `workflow_run` event, and
+`rerun-failed-jobs` does pick up the zero-step `cancelled` jobs.
 
 **Alternatives.** Dropping the macOS jobs, or letting `golden` pass without macOS: rejected, both
 lose platform verification. Only waiting: rejected. An automatic re-run from inside `main-status`:
