@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 //! REQ-EVENT-001, REQ-API-001. Live replacement effects (CR 614.6) apply to events that come
-//! from casting costs, special actions and damage results, exactly as they
+//! from turn-based actions, casting costs, special actions and damage results, exactly as they
 //! apply to the same event proposed by an effect. Synthetic cards, public API only.
 #[path = "spec_api_support.rs"]
 mod support;
@@ -44,11 +44,24 @@ fn creature(id: &str, keyword: &str, params: Value) -> CardDefinitionDSL {
     )
 }
 
+/// How a scripted game ends.
+#[derive(Clone, Copy, PartialEq)]
+enum Until {
+    /// The script is done and a player has priority with an empty stack.
+    Resolved,
+    /// As `Resolved`, once the second turn has begun.
+    NextTurn,
+}
+
 /// Plays the listed (card, action) pairs in order on an empty stack for the first player, who
 /// draws `hand` cards at the start. Every other decision is scripted, optional ones with yes.
-/// Returns the first player's view once the script is done and priority returns on an empty
-/// stack.
-fn play(cards: Vec<CardDefinitionDSL>, hand: u32, script: &[(&str, &str)]) -> Value {
+/// Returns the first player's final view and the largest number of cards seen in exile.
+fn play(
+    cards: Vec<CardDefinitionDSL>,
+    hand: u32,
+    script: &[(&str, &str)],
+    until: Until,
+) -> (Value, usize) {
     let mut engine = RulesEngine::new();
     let mut config = cfg();
     config.starting_player = Some(FIRST);
@@ -62,7 +75,7 @@ fn play(cards: Vec<CardDefinitionDSL>, hand: u32, script: &[(&str, &str)]) -> Va
     let report = engine.register_card_definitions(all);
     assert!(report.rejected.is_empty(), "{report:?}");
     let s = start(&mut engine, config, 78);
-    let mut done = 0;
+    let (mut done, mut exiled) = (0, 0);
     for _ in 0..400 {
         let req = pending(&engine, s).expect("decision");
         let view = json!(
@@ -70,12 +83,14 @@ fn play(cards: Vec<CardDefinitionDSL>, hand: u32, script: &[(&str, &str)]) -> Va
                 .get_player_view(s, Viewer::Player(FIRST))
                 .expect("view")
         );
+        exiled = exiled.max(len(&view["zones"]["exile"]));
         let empty = len(&view["zones"]["stack"]) == 0;
         if done == script.len()
             && empty
             && matches!(req.payload, ChoicePayload::PriorityAction { .. })
+            && (until == Until::Resolved || view["turnInfo"]["turnNumber"] == 2)
         {
-            return view;
+            return (view, exiled);
         }
         let mut answer = scripted_answer(&req);
         if req.validate(&ChoiceResponse::Yes).is_ok() {
@@ -169,7 +184,7 @@ fn doubled(mut cards: Vec<CardDefinitionDSL>, script: &[(&str, &str)]) -> Value 
     let mut steps = vec![("test.doubler", "InitiateCast")];
     steps.extend(script);
     let hand = if cards.len() > 2 { 11 } else { 7 };
-    let v = play(cards, hand, &steps);
+    let (v, _) = play(cards, hand, &steps, Until::Resolved);
     let field = v["zones"]["battlefield"].as_array().expect("battlefield");
     let others: Vec<_> = field
         .iter()
@@ -270,9 +285,52 @@ fn req_event_001_infect_poison_counters_are_replaced() {
             ("test.doubler", "InitiateCast"),
             ("test.hit", "InitiateCast"),
         ];
-        let v = play(cards, 7, &script);
+        let (v, _) = play(cards, 7, &script, Until::Resolved);
         let me = &v["players"][0];
         assert_eq!(me["counters"]["poison"], poison, "{affected}: {me}");
         assert_eq!(me["life"], 20, "{affected}: {me}");
     }
+}
+
+fn graveyard(v: &Value) -> usize {
+    len(&v["zones"]["graveyards"]["PLAYER_1"])
+}
+
+/// Two eight-copy groups of madness creatures, so that an eight-card hand is all madness.
+fn madness_cards() -> Vec<CardDefinitionDSL> {
+    ["test.madness_a", "test.madness_b"]
+        .map(|id| {
+            let cost = json!({"cost":[{"cost":"PAY_MANA","mana":"{0}"}]});
+            creature(id, "MADNESS", cost)
+        })
+        .to_vec()
+}
+
+/// REQ-EVENT-001, REQ-TURN-003; CR 514.1, CR 702.35a: the discard to hand size exiles a card
+/// with madness and offers the cast, in the priority round of that cleanup step.
+#[test]
+fn req_event_001_cleanup_discard_applies_madness() {
+    let (v, exiled) = play(madness_cards(), 8, &[], Until::NextTurn);
+    assert_eq!(exiled, 1, "the discarded card is exiled");
+    assert_eq!(graveyard(&v), 0);
+    assert_eq!(len(&v["zones"]["battlefield"]), 1, "it was cast from exile");
+}
+
+/// REQ-EVENT-001, REQ-TURN-003; CR 514.1, CR 614.6: a battlefield replacement of cards going to
+/// a graveyard applies to the discard to hand size.
+#[test]
+fn req_event_001_cleanup_discard_applies_graveyard_redirect() {
+    let mut redirect = def(include_str!(
+        "../../../tests/fixtures/cards/replacement/redirect_exile.json"
+    ));
+    redirect.faces[0].mana_cost = Some(ManaCostDSL::parse("{0}").expect("cost"));
+    let redirect = redirect.seal().expect("seal");
+    let id = redirect.card_def_id.clone();
+    let cards = vec![
+        redirect,
+        card("test.plain_a", "Creature", json!([])),
+        card("test.plain_b", "Creature", json!([])),
+    ];
+    let (v, _) = play(cards, 9, &[(&id, "InitiateCast")], Until::NextTurn);
+    assert_eq!((graveyard(&v), len(&v["zones"]["exile"])), (0, 1));
 }

@@ -1299,8 +1299,11 @@ impl TurnHost for World {
         &mut self,
         _player: PlayerId,
         cards: &[ObjectId],
-        _choices: &mut ChoiceContext<'_>,
+        choices: &mut ChoiceContext<'_>,
     ) -> Result<(), Interrupt> {
+        if cards.is_empty() {
+            return Ok(());
+        }
         let events = cards
             .iter()
             .map(|&object| GameEvent::ZoneChange {
@@ -1309,7 +1312,8 @@ impl TurnHost for World {
                 cause: ZoneChangeCause::Discard,
             })
             .collect();
-        self.execute(events)
+        // CR 514.1, 614.6, 702.35a. Replacements apply to this discard as to any other.
+        crate::effects::EffectHost::emit(self, choices, EventBatch::from_events(events)).map(|_| ())
     }
 
     /// Clears damage and expires effects that end in cleanup.

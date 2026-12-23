@@ -120,7 +120,8 @@ fn req_api_002_host_turn_operations() {
         let options = w.untap_options(P1);
         w.untap(P1, &options.forced, c).expect("untap");
         let hand = TurnHost::hand(w, P1);
-        w.discard_cards(P1, &hand[..2], c).expect("discard");
+        w.discard_cards(P1, &hand[..2], &mut ChoiceContext::auto_default())
+            .expect("discard");
         (
             w.permanents.get(land).is_some_and(|p| p.status().tapped),
             w.zones.len(ZoneId::Graveyard(P1)),
