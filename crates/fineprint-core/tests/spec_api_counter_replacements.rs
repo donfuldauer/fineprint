@@ -62,7 +62,7 @@ fn gain() -> Value {
 }
 
 /// Takes the listed (card, action kind) priority actions in order, each on an empty stack, and
-/// returns the first player's view once they are done, in that turn or in turn 3.
+/// returns the first player's view once they are done, in that turn or in turn 3's main phase.
 fn drive(cards: Vec<CardDefinitionDSL>, script: &[(&str, &str)], next_turn: bool) -> Value {
     let mut engine = RulesEngine::new();
     let mut config = cfg();
@@ -91,7 +91,8 @@ fn drive(cards: Vec<CardDefinitionDSL>, script: &[(&str, &str)], next_turn: bool
         let empty = view["zones"]["stack"] == json!([])
             && matches!(req.payload, ChoicePayload::PriorityAction { .. });
         let turn = view["turnInfo"]["turnNumber"].as_u64().expect("turn");
-        if done == script.len() && empty && (!next_turn || turn == 3) {
+        let reached = turn == 3 && view["turnInfo"]["phase"] == "PRECOMBAT_MAIN";
+        if done == script.len() && empty && (!next_turn || reached) {
             return view;
         }
         let mut answer = scripted_answer(&req);
@@ -205,6 +206,27 @@ fn req_sub_002_entry_lore_counter_is_replaced_without_a_cast() {
                 .find_map(|o| o["counters"]["lore"].as_i64());
             assert_eq!(found, Some(lore), "{effect}");
         }
+    }
+}
+
+/// REQ-TURN-002, REQ-SUB-002. CR 715.3c, 702.155b: the turn-based lore counter is also put on a
+/// Saga with read ahead, whose number of entry counters was chosen.
+#[test]
+fn req_turn_002_turn_based_lore_counter_with_read_ahead() {
+    let mut read_ahead = saga(BODY);
+    read_ahead.faces[0].abilities.push(
+        serde_json::from_value(json!({"kind":"KEYWORD","abilityId":"ra","keyword":"READ_AHEAD"}))
+            .expect("keyword"),
+    );
+    let read_ahead = read_ahead.seal().expect("seal");
+    for saga in [saga(BODY), read_ahead] {
+        let lore = |next_turn| {
+            let v = drive(vec![saga.clone()], &[(BODY, "CAST")], next_turn);
+            counters(&v, BODY, "lore")
+        };
+        let entered = lore(false);
+        assert!(entered >= 1);
+        assert_eq!(lore(true), entered + 1);
     }
 }
 
