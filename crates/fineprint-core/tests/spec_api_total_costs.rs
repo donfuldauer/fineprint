@@ -382,3 +382,59 @@ fn req_cast_001_x_range_counts_tap_and_sacrifice_of_one_source() {
         assert_eq!(g.life(), 21);
     }
 }
+
+/// The mana abilities the open payment window lists.
+fn window(r: &PendingChoiceRequest) -> Vec<&str> {
+    match &r.payload {
+        ChoicePayload::PayManaAndCosts { mana_abilities, .. } => {
+            mana_abilities.iter().map(|a| a.1.as_str()).collect()
+        }
+        _ => panic!("no payment window: {r:?}"),
+    }
+}
+
+/// REQ-CAST-001, CR 601.2g, 601.2h, 702.180b: mana abilities come before the total cost, so the
+/// creature tapped for harmonize is not sacrificed for mana.
+#[test]
+fn req_cast_001_harmonize_creature_makes_no_mana() {
+    let mut g = harmonize("{2}{B}", json!([sacrifice("s", "{B}")]));
+    g.begin("cast test.spell HARMONIZE");
+    let r = g.configure(None, &[]);
+    assert_eq!(window(&r), ["t"]);
+    g.settle();
+    assert_eq!(g.life(), 22);
+    assert_eq!(g.permanent("test.body")["status"]["tapped"], true);
+    // The restriction ends with the payment.
+    assert!(g.offered("act test.body s"));
+}
+
+/// REQ-CAST-001, CR 601.2g, 601.2h, 702.194a: nor are the creatures tapped for teamwork.
+#[test]
+fn req_cast_001_teamwork_creatures_make_no_mana() {
+    let abilities = json!([keyword("TEAMWORK", json!({"n":2})), spell(one())]);
+    let mut g = Game::new(&[
+        (card("test.spell", "Sorcery", "{1}", abilities), 1),
+        (
+            card(
+                "test.body",
+                "Creature",
+                "{0}",
+                json!([sacrifice("s", "{B}")]),
+            ),
+            1,
+        ),
+        (font("test.font"), 1),
+    ]);
+    g.act("cast test.font NORMAL");
+    g.act("cast test.body NORMAL");
+    g.begin("cast test.spell NORMAL");
+    let mut r = g.configure(None, &[0]);
+    if matches!(r.payload, ChoicePayload::SelectObjectsFromZone { .. }) {
+        g.answer(scripted_answer(&r));
+        r = g.request();
+    }
+    assert_eq!(window(&r), ["t"]);
+    g.settle();
+    assert_eq!(g.life(), 21);
+    assert_eq!(g.permanent("test.body")["status"]["tapped"], true);
+}

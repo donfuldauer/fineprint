@@ -1905,11 +1905,12 @@ impl CostHost for World {
 
 impl World {
     /// Whether this mana ability taps or uses up its source while that is chosen to be tapped
-    /// for the waterbend cost being paid (CR 701.67a, 701.26a). Intrinsic abilities tap.
+    /// for the waterbend, harmonize or teamwork cost being paid (CR 601.2g, 701.67a, 701.26a).
+    /// Intrinsic abilities tap.
     fn uses_up_reserved(&self, id: ObjectId, name: &str) -> bool {
         use fineprint_dsl::expr::ReferenceAST;
         let own = |s: &ObjectSelectorAST| *s == ObjectSelectorAST::Ref(ReferenceAST::SelfRef);
-        self.play.hooks.reserved.contains(&id)
+        (self.play.hooks.reserved.contains(&id) || self.play.hooks.tapped_for_cost.contains(&id))
             && self.activation(id, name).is_none_or(|a| {
                 a.cost.iter().any(|c| match c {
                     CostAST::TapSource | CostAST::UntapSource => true,

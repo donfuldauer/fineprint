@@ -1200,6 +1200,7 @@ impl World {
                     crate::memory::ChoiceValue::Number(power),
                 );
             txn.state_mut().execute_one(GameEvent::Tap { object: id })?;
+            txn.state_mut().play.hooks.tapped_for_cost.insert(id);
         }
         for power in teamwork {
             txn.state_mut()
@@ -1223,6 +1224,7 @@ impl World {
         *self = txn
             .into_state()
             .map_err(|e| failure(format!("transaction: {e:?}")))?;
+        self.play.hooks.tapped_for_cost.clear();
         if matches!(result, PayOutcome::Committed { .. }) {
             self.finish_entry(req, stack_object, &proposal)?;
             if let Some(source) = prepared

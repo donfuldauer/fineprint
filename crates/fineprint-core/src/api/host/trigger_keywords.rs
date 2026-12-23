@@ -94,6 +94,7 @@ impl World {
         };
         self.apply_with_replacements(p, source, &CostAction::Tap, &objects, Some(c))?
             .map_err(|e| failure(format!("teamwork: {e:?}")))?;
+        self.play.hooks.tapped_for_cost.extend(objects);
         Ok(())
     }
     pub(super) fn control_history(&mut self, id: ObjectId, p: PlayerId) {
