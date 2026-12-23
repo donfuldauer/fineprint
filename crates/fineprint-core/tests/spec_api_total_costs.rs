@@ -734,3 +734,36 @@ fn req_dsl_007_untap_symbol_removes_a_stun_counter() {
         }
     }
 }
+
+/// REQ-DSL-013, CR 107.4h, 205.4g: {S} looks at whether the source is snow now, not at its
+/// printed supertypes.
+#[test]
+fn req_dsl_013_snow_mana_follows_the_current_supertype() {
+    for (printed, change) in [
+        (false, json!({"op":"ADD_TYPES","supertypes":["Snow"]})),
+        (true, json!({"op":"SET_TYPES","supertypes":[]})),
+    ] {
+        let mut rock = card("test.rock", "Artifact", "{0}", json!([tap("t", "{G}")]));
+        if printed {
+            rock.faces[0].supertypes = vec!["Snow".into()];
+        }
+        let field = json!([{"kind":"STATIC","abilityId":"n","effects":[{"type":"CHAR",
+            "layer":"4","affected":{"zones":["BATTLEFIELD"]},"modification":change}]}]);
+        let mut g = Game::new(&[
+            (rock.seal().unwrap(), 1),
+            (card("test.field", "Enchantment", "{0}", field), 1),
+            (
+                card("test.snow", "Sorcery", "{S}", json!([spell(one())])),
+                1,
+            ),
+        ]);
+        g.act("cast test.rock NORMAL");
+        assert_eq!(g.offered("cast test.snow NORMAL"), printed);
+        g.act("cast test.field NORMAL");
+        assert_eq!(g.offered("cast test.snow NORMAL"), !printed);
+        if !printed {
+            g.act("cast test.snow NORMAL");
+            assert_eq!(g.life(), 21);
+        }
+    }
+}

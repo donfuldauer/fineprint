@@ -1284,6 +1284,11 @@ impl ActivateState for World {
 }
 
 impl World {
+    /// CR 107.4h, 205.4g. Whether `id` has the snow supertype now, whatever is printed on it.
+    fn is_snow(&self, id: ObjectId) -> bool {
+        self.object(id)
+            .is_some_and(|o| o.characteristics.supertypes.contains("Snow"))
+    }
     fn output_restriction(&self, id: ObjectId, name: &str) -> Option<crate::mana::ManaRestriction> {
         let a = self.activation(id, name)?;
         matches!(a.effect.as_slice(),[fineprint_dsl::effect::Instruction::NativeEffect(n)] if n.params.get("exceptNonartifactSpells").and_then(serde_json::Value::as_bool)==Some(true))
@@ -1331,9 +1336,7 @@ impl PayState for World {
                 entry.uses_tap = self
                     .activation(id, &name)
                     .is_none_or(|a| a.cost.contains(&CostAST::TapSource));
-                entry.source_is_snow = self
-                    .face(id)
-                    .is_some_and(|f| f.supertypes.iter().any(|s| s == "Snow"));
+                entry.source_is_snow = self.is_snow(id);
                 Some(entry)
             })
             .collect();
@@ -2088,9 +2091,7 @@ impl World {
                 }
             })
             .collect();
-        let snow = self
-            .face(id)
-            .is_some_and(|f| f.supertypes.iter().any(|s| s == "Snow"));
+        let snow = self.is_snow(id);
         // The caller drops this state on an error.
         let paying = std::mem::replace(&mut self.play.source_symbol, own_symbol(id, &costs));
         let activating =
