@@ -17524,3 +17524,11 @@ module follows the [published Oathbreaker rules](https://oathbreakermtg.org/rule
 **Rationale:** CR 113.3a, 702.50a, 702.99a-c, 702.113a-b, 702.131a-d, 702.192a; the tested macro structure stays unchanged.
 
 **Alternatives:** reporting the keywords UNSUPPORTED (the changes were contained); new DSL nodes (a contract change).
+
+## Bug sweep — uses of a limited ability belong to the granted copy
+
+**Decision:** uses of a limited activated or triggered ability that an effect granted are counted under its id plus its origin: the source object of a static effect, or the effect id of a resolved one. The offered `<id>.instance.N` ids do not change.
+
+**Rationale:** CR 113.2c and 602.5c. Offered ids depend on which copies are present, so counting by them moves uses between copies.
+
+**Alternatives:** origin-based offered ids (changes the ids clients match against the view); effect ids for static grants (reissued on every board refresh).
