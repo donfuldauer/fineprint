@@ -8,6 +8,8 @@ use crate::events::{HistoryQuery, HistoryScope, HistoryStat};
 use crate::interp::{EvalContext, eval_value};
 use crate::loops::LoopComponents;
 use crate::triggers::{EventField, PendingTrigger};
+use fineprint_dsl::ability::{Trigger, TriggeredAbilityAST};
+use fineprint_dsl::effect::Instruction;
 use fineprint_dsl::expr::{PredicateAST, ValueExpressionAST};
 
 impl World {
@@ -310,7 +312,7 @@ impl World {
     }
 
     /// SRS 12.1 item 1. A number an object remembers can end a chain through an intervening "if"
-    /// (CR 603.4), so the chain is not a mandatory loop (CR 104.4b). Each comparison that reads
+    /// (CR 603.4) or a condition inside the effect of a triggered ability (CR 608.2c), so the chain is not a mandatory loop (CR 104.4b). Each comparison that reads
     /// one is kept as its distance from the threshold, never the number itself: beyond
     /// [`MEMORY_WINDOW`] the distance stops changing, so a total that grows forever cannot hide a
     /// repeated position. A remembered number that no condition reads is omitted.
@@ -333,13 +335,12 @@ impl World {
             let Some(rank) = ranks.get(&reg.source) else {
                 continue;
             };
-            let Some(condition) = &reg.ability.intervening_if else {
-                continue;
-            };
             let mut ctx = EvalContext::new(reg.controller);
             ctx.source = Some(reg.source);
             let mut distances = Vec::new();
-            self.memory_distances(&ctx, condition, &mut distances);
+            for condition in trigger_conditions(&reg.ability) {
+                self.memory_distances(&ctx, condition, &mut distances);
+            }
             if !distances.is_empty() {
                 rank.encode_canonical(&mut data);
                 reg.ability.base.ability_id.encode_canonical(&mut data);
@@ -385,6 +386,68 @@ impl World {
 /// apart. A counter that runs down to its threshold from within the window ends its chain; one
 /// that keeps moving away repeats its position after this many steps.
 const MEMORY_WINDOW: i64 = 32;
+
+/// Every condition of `ability` that decides what it does: its gate, its intervening "if" and
+/// those of its instructions.
+fn trigger_conditions(ability: &TriggeredAbilityAST) -> Vec<&PredicateAST> {
+    let mut out: Vec<_> = ability
+        .base
+        .condition
+        .iter()
+        .chain(&ability.intervening_if)
+        .collect();
+    effect_conditions(&ability.effect, &mut out);
+    for mode in ability.modes.iter().flat_map(|m| &m.modes) {
+        effect_conditions(&mode.effect, &mut out);
+    }
+    out
+}
+
+/// Every condition of `effect` and its nested bodies, in instruction order.
+fn effect_conditions<'a>(effect: &'a [Instruction], out: &mut Vec<&'a PredicateAST>) {
+    for instruction in effect {
+        match instruction {
+            Instruction::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                out.push(cond);
+                effect_conditions(then, out);
+                effect_conditions(otherwise.as_deref().unwrap_or_default(), out);
+            }
+            Instruction::RepeatWhile { cond, body, .. } => {
+                out.push(cond);
+                effect_conditions(body, out);
+            }
+            Instruction::ForEach { body, .. }
+            | Instruction::Repeat { body, .. }
+            | Instruction::May { body, .. }
+            | Instruction::Unless { body, .. } => effect_conditions(body, out),
+            Instruction::ChooseMode { modes, .. } => {
+                for mode in modes {
+                    effect_conditions(&mode.effect, out);
+                }
+            }
+            Instruction::CreateDelayedTrigger {
+                trigger, effect, ..
+            } => {
+                if let Trigger::State(condition) = trigger {
+                    out.push(condition);
+                }
+                effect_conditions(effect, out);
+            }
+            Instruction::ReflexiveTrigger {
+                if_action_taken,
+                effect,
+            } => {
+                effect_conditions(if_action_taken, out);
+                effect_conditions(effect, out);
+            }
+            _ => {}
+        }
+    }
+}
 
 /// Whether `value` reads a number the source remembers. Costs paid for a spell never change and
 /// the damage flag of the turn is already in the `turn` component.

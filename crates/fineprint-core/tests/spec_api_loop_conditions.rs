@@ -119,6 +119,35 @@ fn chain(first: i64, step: i64, condition: Value) -> (Option<String>, i64) {
 fn compare(cmp: &str, limit: i64) -> Value {
     json!({"pred":"COMPARE","cmp":cmp,"lhs":{"MEMORY":"n"},"rhs":{"LITERAL":limit}})
 }
+/// The same chain, but "back" adds 1 to n and then gains 1 through `gate`, which nests the gain
+/// in an instruction of the effect.
+fn effect_chain(first: i64, gate: impl Fn(Value) -> Value) -> (Option<String>, i64) {
+    let you = json!({"ref":"CONTROLLER"});
+    let gain = json!({"op":"GAIN_LIFE","player":you,"amount":{"LITERAL":1}});
+    let all = json!({"players":"ALL_PLAYERS"});
+    let (mut e, s) = game(vec![
+        trig(
+            "enter",
+            json!({"kind":"ENTERS","subject":{"ref":"SELF"}}),
+            json!([
+            {"op":"REMEMBER","into":"MEMORY","key":"n","value":{"LITERAL":first}}, gain]),
+        ),
+        trig(
+            "forth",
+            json!({"kind":"LIFE_GAINED","subject":all}),
+            json!([{"op":"LOSE_LIFE","player":you,"amount":{"LITERAL":1}}]),
+        ),
+        trig(
+            "back",
+            json!({"kind":"LIFE_LOST","subject":all}),
+            json!([
+            {"op":"REMEMBER","into":"MEMORY","key":"n","value":{"MATH":{"op":"ADD","lhs":{"MEMORY":"n"},"rhs":{"LITERAL":1}}}},
+            gate(gain)]),
+        ),
+    ]);
+    let over = run(&mut e, s, |_| ChoiceResponse::Yes);
+    (over, life(&e, s))
+}
 /// Control: the condition stops the chain before any position repeats.
 #[test]
 fn req_loop_001_short_chain_ends() {
@@ -148,4 +177,24 @@ fn req_loop_001_growing_total_does_not_hide_a_loop() {
         // It starts well above the threshold: the position repeats once that no longer matters.
         assert_eq!(chain(30, 1, condition).0.as_deref(), Some("Draw"));
     }
+}
+/// CR 104.4b, 608.2c: a condition inside the effect ends the chain, also in a nested body.
+#[test]
+fn req_loop_001_chain_ended_inside_the_effect_is_not_a_draw() {
+    let when = |limit: i64| move |gain: Value| json!({"op":"IF","cond":compare("LT", limit),"then":[gain]});
+    assert_eq!(effect_chain(0, when(1)), (None, 20));
+    assert_eq!(effect_chain(0, when(6)), (None, 20));
+    let nested = |gain: Value| json!({"op":"REPEAT","times":{"LITERAL":1},"body":[when(6)(gain)]});
+    assert_eq!(effect_chain(0, nested), (None, 20));
+    let otherwise = |gain: Value| {
+        json!({"op":"IF","cond":{"pred":"COMPARE","cmp":"LT","lhs":{"LITERAL":1},"rhs":{"LITERAL":0}},
+            "then":[gain],"else":[when(6)(gain.clone())]})
+    };
+    assert_eq!(effect_chain(0, otherwise), (None, 20));
+}
+/// CR 104.4b: a growing total read by such a condition does not hide an endless chain.
+#[test]
+fn req_loop_001_growing_total_inside_the_effect_does_not_hide_a_loop() {
+    let gate = |gain: Value| json!({"op":"IF","cond":compare("GE", 0),"then":[gain]});
+    assert_eq!(effect_chain(30, gate).0.as_deref(), Some("Draw"));
 }
