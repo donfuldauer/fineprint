@@ -62,3 +62,24 @@ fn ascend_on_a_spell_needs_ten_permanents() {
         assert_eq!(blessed(&t, 1), bears == 10);
     }
 }
+
+/// REQ-DSL-014, REQ-SUB-003 (CR 702.131b): with ascend on a permanent, the tenth permanent
+/// gives the blessing at once, whichever comes last. The other player gets nothing.
+#[test]
+fn ascend_on_a_permanent_applies_at_any_time() {
+    let ascending = || creature("test.ascending", json!([keyword("ASCEND", Value::Null)]));
+    let bear = || creature("test.bear", json!([]));
+    for last in ["test.ascending", "test.bear"] {
+        let mut t = Table::new(&[(ascending(), 1), (bear(), 10)], 2, 0);
+        if last == "test.bear" {
+            t.act("test.ascending", None);
+        }
+        for _ in 0..9 - usize::from(last == "test.bear") {
+            t.act("test.bear", None);
+        }
+        assert!(!blessed(&t, 1), "nine permanents");
+        t.act(last, None);
+        assert!(blessed(&t, 1), "ten permanents");
+        assert!(!blessed(&t, 2));
+    }
+}

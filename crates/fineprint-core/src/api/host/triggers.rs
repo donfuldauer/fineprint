@@ -724,7 +724,7 @@ impl World {
         if let Some(game) = game {
             self.game = game;
         }
-        Ok(())
+        self.check_ascend()
     }
 
     pub(super) fn observe_batches(&mut self, before: &World) -> Result<(), Interrupt> {
@@ -884,6 +884,7 @@ impl World {
         } else {
             self.refresh_counts()?;
         }
+        self.check_ascend()?;
         let mut counters = BTreeMap::new();
         let mut entries = Vec::new();
         let mut counted = before.memories.clone();

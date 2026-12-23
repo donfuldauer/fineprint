@@ -272,6 +272,7 @@ impl World {
             }
         }
         if !events.is_empty() {
+            self.check_ascend()?;
             self.detect_events(&events)?;
         }
         Ok(())

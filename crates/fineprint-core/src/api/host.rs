@@ -63,6 +63,7 @@ mod sagas;
 mod sandbox;
 pub(crate) mod smoke;
 mod specials;
+mod spell_keywords;
 mod stack;
 mod state;
 mod symbols;

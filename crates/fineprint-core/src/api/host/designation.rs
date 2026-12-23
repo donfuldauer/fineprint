@@ -316,7 +316,8 @@ impl DesignationHost for World {
             .filter(|&id| {
                 self.permanents
                     .get(id)
-                    .is_some_and(|s| s.controller() == p && !s.status().phased_out)
+                    .is_some_and(|s| !s.status().phased_out)
+                    && self.live_controller(id) == Some(p)
             })
             .count()
             .try_into()
