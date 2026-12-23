@@ -11,7 +11,7 @@ use crate::fork::{
 use crate::txn::Transactional;
 use fineprint_base::encode::CanonicalEncode;
 use fineprint_base::hash::sha256;
-use fineprint_base::ids::CardId;
+use fineprint_base::ids::{CardId, ObjectId};
 
 #[path = "fork/supplements.rs"]
 mod supplements;
@@ -23,9 +23,10 @@ pub struct ForkOptions {
     pub determinize_for: Option<PlayerId>,
     /// The salt used to derive the search PRNG. Defaults to zero.
     pub fork_salt: Option<u64>,
-    /// Host estimates for opponents in closed-list formats. Entries for planes, phenomena,
-    /// schemes, venues and devices describe the supplementary deck; without enough of them its
-    /// hidden cards have no definition in the fork.
+    /// Host estimates for opponents in closed-list formats. An opponent's face-down card in the
+    /// command zone needs an entry with a secretly chosen name (CR 702.106a). Entries for
+    /// planes, phenomena, schemes, venues and devices describe the supplementary deck; without
+    /// enough of them its hidden cards have no definition in the fork.
     pub unknown_card_prior: UnknownCardPrior,
 }
 
@@ -229,6 +230,7 @@ impl RulesEngine {
         world.play.knowledge = sampled.knowledge;
         world.defs = Arc::new(sampled.defs);
         let decks = supplements::sample(&mut world, live, viewer, &supplementary, &context);
+        let names = SecretNames::sample(&mut world, live, &hidden);
         prune_departed(&mut world, viewer);
         world.prune_digital(&hidden);
         world.play.domain.clear();
@@ -253,8 +255,78 @@ impl RulesEngine {
             cards.insert(name.clone(), def.clone());
         }
         World::include_tokens(&mut cards, &self.cards);
+        // CR 201.4, 702.106a. The names a player may choose are the same for every player and
+        // don't depend on the decks.
+        if live.format.format_id == "intrigue" {
+            cards.extend(live.catalog.iter().map(|(k, d)| (k.clone(), d.clone())));
+        }
         world.catalog = Arc::new(cards);
-        continuation(chunk, world, viewer, &hidden, &decks)
+        continuation(chunk, world, viewer, &hidden, &decks, &names)
+    }
+}
+
+/// Per face-down command object the viewer cannot identify, the names that replace those its
+/// owner chose secretly (CR 702.106a). Their number follows the sampled card, so it doesn't
+/// tell how many were chosen (CR 702.106f).
+struct SecretNames(BTreeMap<ObjectId, Vec<String>>);
+
+impl SecretNames {
+    /// Draws distinct names with the forked PRNG and stores them in `world`, the sampled copy
+    /// of `live`. Objects ascending; draws nothing if there is no such object.
+    fn sample(
+        world: &mut World,
+        live: &World,
+        hidden: &std::collections::BTreeSet<CardId>,
+    ) -> SecretNames {
+        let mut objects = live.zones.contents(crate::zones::ZoneId::Command);
+        objects.retain(|&id| {
+            live.zones
+                .object(id)
+                .is_some_and(|o| o.face_down && hidden.contains(&o.card))
+        });
+        objects.sort_unstable();
+        let mut names = BTreeMap::new();
+        if !objects.is_empty() {
+            let legal: Vec<_> = live.agenda_names().into_iter().collect();
+            for id in objects {
+                let count = world
+                    .zones
+                    .object(id)
+                    .and_then(|o| world.defs.get(&o.card))
+                    .map_or(0, crate::format::persona_intrigue::secret_names);
+                let mut pool = legal.clone();
+                let mut chosen = Vec::new();
+                for _ in 0..count {
+                    let index = world
+                        .game
+                        .prng_mut()
+                        .next_bounded(pool.len() as u64)
+                        .and_then(|i| usize::try_from(i).ok());
+                    chosen.extend(index.map(|i| pool.remove(i)));
+                }
+                names.insert(id, chosen);
+            }
+        }
+        let names = SecretNames(names);
+        names.apply(world);
+        names
+    }
+
+    /// Replaces the Memory of every such object `world` has. The viewer can see none of it.
+    fn apply(&self, world: &mut World) {
+        for (&id, names) in &self.0 {
+            if world.memories.get(id).is_none() {
+                continue;
+            }
+            let mut memory = crate::memory::Memory::new();
+            for (key, name) in crate::format::persona_intrigue::SECRET_NAME_KEYS
+                .into_iter()
+                .zip(names)
+            {
+                memory.set_choice(key, crate::memory::ChoiceValue::CardName(name.clone()));
+            }
+            *world.memories.get_mut_or_default(id) = memory;
+        }
     }
 }
 
@@ -477,11 +549,16 @@ fn continuation(
     viewer: PlayerId,
     hidden: &std::collections::BTreeSet<CardId>,
     decks: &supplements::Decks,
+    names: &SecretNames,
 ) -> Result<(World, Vec<ChoiceResponse>), ApiError> {
     let Some(chunk) = chunk else {
         return Ok((sampled, vec![]));
     };
+    // The choices before the opening hands have no cursor to resume from (CR 905.4). The deal
+    // starts again from the beginning, with the answers given so far.
+    let setup = unfinished_deal(&sampled);
     if (sampled.scheduler.is_none()
+        && !setup
         && sampled.play.child_seed.is_none()
         && chunk.base().play.interventions.is_empty())
         || sampled.game_over.is_some()
@@ -494,6 +571,11 @@ fn continuation(
     anchor.play.resume = None;
     anchor.play.domain.clear();
     decks.apply(&mut anchor);
+    names.apply(&mut anchor);
+    if setup {
+        // CR 103.1. Everyone already knows who plays first.
+        anchor.start.starting_player = sampled.starting_player;
+    }
     anchor.defs = sampled.defs;
     anchor.catalog = sampled.catalog;
     anchor.prune_digital(hidden);
@@ -529,21 +611,104 @@ fn continuation(
         }
     }
     anchor.play.knowledge = sampled.play.knowledge;
+    let mut source = chunk.base().clone();
+    source.play.interventions.clear();
     for mut edit in std::mem::take(&mut anchor.play.interventions) {
+        let original = edit.clone();
         if !edit.answers.is_empty() {
-            edit.answers = sampled_prefix(&anchor, viewer, &edit.answers)?
-                .answers()
-                .to_vec();
+            edit.answers = if setup {
+                setup_prefix(&anchor, &source, viewer, &edit.answers, names)?
+            } else {
+                sampled_prefix(&anchor, viewer, &edit.answers)?
+            }
+            .answers()
+            .to_vec();
         }
+        source.play.interventions.push(original);
         anchor.play.interventions.push(edit);
     }
-    let probe = sampled_prefix(&anchor, viewer, &chunk.answers()[index..])?;
+    let probe = if setup {
+        setup_prefix(&anchor, chunk.base(), viewer, chunk.answers(), names)?
+    } else {
+        sampled_prefix(&anchor, viewer, &chunk.answers()[index..])?
+    };
     let invalid = || ApiError::IllegalResponse("sample cannot resume this action".into());
     let decision = |r: &PendingChoiceRequest| (r.chooser, r.choice_type);
     if probe.pending().map(decision) != chunk.pending().map(decision) {
         return Err(invalid());
     }
     Ok((anchor, probe.answers().to_vec()))
+}
+
+/// Whether the game start waits for a choice made before the opening hands were dealt.
+fn unfinished_deal(world: &World) -> bool {
+    world.scheduler.is_none()
+        && world.play.opening.is_none()
+        && world.play.child_seed.is_none()
+        && world.game_over.is_none()
+}
+
+/// The answers that bring `anchor`, the sampled start of the deal, to the choice at which
+/// `answers` leave `source`, the true one. A sampled card can ask for another number of names
+/// than the card it replaces, so the secret choices of other seats are answered from `names`
+/// and never matched one to one (CR 702.106f).
+fn setup_prefix(
+    anchor: &World,
+    source: &World,
+    viewer: PlayerId,
+    answers: &[ChoiceResponse],
+    names: &SecretNames,
+) -> Result<Chunk, ApiError> {
+    let invalid = || ApiError::IllegalResponse("sample cannot resume this action".into());
+    let private = |r: &PendingChoiceRequest| {
+        r.hidden && r.chooser != viewer && !r.reveal_to.contains(&viewer)
+    };
+    let secret =
+        |r: &PendingChoiceRequest| r.choice_type == ChoiceType::ChooseCardName && private(r);
+    let decision = |r: &PendingChoiceRequest| (r.chooser, r.choice_type, r.reason.source);
+    let start = |world: &World| {
+        ChoiceSession::start(world.clone(), procedure(Arc::new(Mutex::new(None))))
+            .map_err(|_| invalid())
+    };
+    let mut original = start(source)?;
+    let mut kept = std::collections::VecDeque::new();
+    for answer in answers {
+        let r = original.pending().ok_or_else(invalid)?;
+        if !secret(r) {
+            kept.push_back(answer.clone());
+        }
+        let id = r.request_id;
+        original.submit(id, answer.clone()).map_err(|_| invalid())?;
+    }
+    let target = original.pending().map(decision).ok_or_else(invalid)?;
+    let mut probe = start(anchor)?;
+    let mut asked = BTreeMap::<ObjectId, usize>::new();
+    loop {
+        let r = probe.pending().ok_or_else(invalid)?;
+        if kept.is_empty() && decision(r) == target {
+            return Ok(probe);
+        }
+        let answer = if secret(r) {
+            let name = r.reason.source.and_then(|id| {
+                let n = asked.entry(id).or_default();
+                *n += 1;
+                names.0.get(&id)?.get(*n - 1).cloned()
+            });
+            name.map_or_else(
+                || r.default_on_timeout.clone(),
+                |name| ChoiceResponse::SubmitCardName { name },
+            )
+        } else {
+            let answer = kept.pop_front().ok_or_else(invalid)?;
+            if private(r) {
+                r.default_on_timeout.clone()
+            } else {
+                answer
+            }
+        };
+        let id = r.request_id;
+        probe.submit(id, answer).map_err(|_| invalid())?;
+    }
 }
 
 fn sampled_prefix(
@@ -617,6 +782,10 @@ fn root_key(
     world.starting_player.encode_canonical(&mut bytes);
     world.play.opening.encode_canonical(&mut bytes);
     world.play.suspended.encode_canonical(&mut bytes);
+    if unfinished_deal(world) {
+        // Not part of the state until the deal reaches it.
+        world.start.starting_player.encode_canonical(&mut bytes);
+    }
     u64::try_from(world.turn_state.heartbeat().pass_count())
         .map_err(internal)?
         .encode_canonical(&mut bytes);

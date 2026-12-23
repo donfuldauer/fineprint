@@ -12,6 +12,7 @@ use fineprint_base::ids::{CardId, ObjectId, PlayerId};
 use fineprint_base::prng::Pcg64Dxsm;
 
 use super::{FORK_SAMPLE_ATTEMPTS, ForkComponents, ForkContext, ForkError};
+use crate::format::persona_intrigue;
 use crate::zones::{MoveRequest, Position, ZoneId, ZoneKind};
 
 /// Per owner, `cardDefId` to a count.
@@ -69,7 +70,16 @@ pub(super) fn determinize(
     // 2. Pools, every owner before any sampling.
     let mut pools = Vec::with_capacity(hidden.slots.len());
     for (&owner, slots) in &hidden.slots {
-        pools.push((slots, pool_for(owner, slots.len(), viewer, &hidden, ctx)?));
+        let (agendas, deck): (Vec<_>, Vec<_>) = slots
+            .iter()
+            .copied()
+            .partition(|&(id, _)| is_agenda_slot(parent, id));
+        for (slots, agenda) in [(deck, false), (agendas, true)] {
+            if !slots.is_empty() {
+                let pool = pool_for(owner, slots.len(), viewer, &hidden, ctx, agenda)?;
+                pools.push((slots, pool));
+            }
+        }
     }
     let library_plans = plan_libraries(parent, &subjects, &players)?;
     // 4. Reseed.
@@ -164,13 +174,24 @@ fn classify(
     Ok(hidden)
 }
 
-/// Step 2: the constrained multiset `M_O` of `owner`, who has `needed` unknown slots.
+/// CR 702.106a, 905.4a: a face-down object in the command zone is a card that names cards
+/// secretly. It never belongs to the deck the other unknown slots are drawn from.
+fn is_agenda_slot(parent: &ForkComponents, id: ObjectId) -> bool {
+    parent
+        .zones
+        .object(id)
+        .is_some_and(|o| o.zone == ZoneId::Command && o.face_down)
+}
+
+/// Step 2: the constrained multiset of `owner`, who has `needed` unknown slots of one kind:
+/// `agenda` slots, or slots of the deck.
 fn pool_for(
     owner: PlayerId,
     needed: usize,
     viewer: PlayerId,
     hidden: &Hidden,
     ctx: &ForkContext,
+    agenda: bool,
 ) -> Result<BTreeMap<String, u64>, ForkError> {
     let exact = owner == viewer || ctx.deck_lists_open;
     let list = if exact {
@@ -197,6 +218,15 @@ fn pool_for(
     }
     let pool: BTreeMap<String, u64> = list
         .iter()
+        .filter(|(d, _)| {
+            ctx.catalog.get(*d).is_some_and(|def| {
+                if agenda {
+                    persona_intrigue::secret_names(def) > 0
+                } else {
+                    !persona_intrigue::supplementary(def)
+                }
+            })
+        })
         .map(|(d, &n)| {
             let left = u64::from(n).saturating_sub(known.get(d).copied().unwrap_or(0));
             (d.clone(), left)

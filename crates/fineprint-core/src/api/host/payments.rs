@@ -411,7 +411,11 @@ impl World {
             return vec![];
         };
         let grants = self.granted_methods(p, id);
-        let face_down = self.zones.object(id).is_some_and(|o| o.face_down);
+        // CR 406.3a. A card in exile is turned face up before it is announced.
+        let face_down = self
+            .zones
+            .object(id)
+            .is_some_and(|o| o.face_down && o.zone != ZoneId::Exile);
         [Method::Convoke, Method::Delve, Method::Improvise]
             .into_iter()
             .filter(|m| (!face_down && keyword(f, m.keyword_id())) || grants.contains(m))
@@ -1562,7 +1566,7 @@ impl PayState for World {
             self.spell_purpose(
                 id,
                 u32::from(self.play.back_faces.contains(&id)),
-                record.face_down,
+                record.face_down && record.zone != ZoneId::Exile,
             )
         } else {
             SpendPurpose::new(["ability"])

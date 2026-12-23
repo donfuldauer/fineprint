@@ -243,7 +243,9 @@ impl ObjectWorld for Board<'_> {
             // CR 707.8a. Layer one must see the selected token face, even
             // while computing the other face of a transforming copy.
             crate::objects::Characteristics::from_face(def.faces.get(1)?, self.vocab?).ok()?
-        } else if def.layout == fineprint_dsl::card::LayoutBehavior::Room {
+        } else if def.layout == fineprint_dsl::card::LayoutBehavior::Room
+            && permanent.is_none_or(|p| p.components.is_empty())
+        {
             crate::api::room_base(
                 def,
                 kind,

@@ -214,6 +214,11 @@ impl Knowledge {
         {
             record.controller = p.controller();
             record.face_down = p.status().face_down;
+            // CR 731.2a, 731.2e. The topmost component gives a merged permanent its
+            // characteristics and status, so it is the card to identify.
+            if let Some(&top) = p.components.first() {
+                record.card = top;
+            }
         }
         self.object_view(&record, subjects)
     }

@@ -285,7 +285,9 @@ documentation is the specification.
   Supply registered definition ids. Search saves depend on the originating engine's immutable
   root store. Hidden cards of planar, scheme, venue and device decks are resampled too (an
   opponent's from the prior's supplementary entries; without enough of them they stay
-  undefined). A sideboard is kept for its owner, or for all with open lists. A search inside a cast or resolution replays the unfinished action against
+  undefined). A face-down card in the command zone is drawn only from list entries with a
+  secretly chosen name, and such cards never enter a hand or library; its names are redrawn from
+  the registered card names. A sideboard is kept for its owner, or for all with open lists. A search inside a cast or resolution replays the unfinished action against
   the sampled cards. If the sample cannot reproduce that decision, the fork fails without
   changing the original. See `docs/DECISIONS.md` for resumable decisions and portability.
 
