@@ -7,6 +7,8 @@
 //! "#28 FP-027 — Suspension design: deterministic re-execution with a recorded answer list").
 
 use core::fmt;
+use std::sync::Arc;
+
 use fineprint_base::ids::{ObjectId, PlayerId};
 
 use fineprint_base::hash::Digest;
@@ -461,8 +463,9 @@ where
     S: Transactional,
     F: Fn(&mut S, &mut ChoiceContext<'_>) -> Result<O, Interrupt>,
 {
-    base: S,
-    procedure: F,
+    // Shared, so that `snapshot` costs no copy of the state.
+    base: Arc<S>,
+    procedure: Arc<F>,
     control: Option<crate::turn::PlayerControl>,
     answers: Vec<ChoiceResponse>,
     digests: Vec<Digest>,
@@ -542,8 +545,8 @@ where
     pub fn start(base: S, procedure: F) -> Result<Self, ChoiceError> {
         let status = run(&base, &procedure, &[], &[])?;
         Ok(ChoiceSession {
-            base,
-            procedure,
+            base: Arc::new(base),
+            procedure: Arc::new(procedure),
             control: None,
             answers: Vec::new(),
             digests: Vec::new(),
@@ -616,6 +619,21 @@ where
         Ok(session)
     }
 
+    /// The same session at this point, sharing its base state and procedure (REQ-API-002).
+    pub(crate) fn snapshot(&self) -> Self
+    where
+        O: Clone,
+    {
+        ChoiceSession {
+            base: Arc::clone(&self.base),
+            procedure: Arc::clone(&self.procedure),
+            control: self.control.clone(),
+            answers: self.answers.clone(),
+            digests: self.digests.clone(),
+            status: self.status.clone(),
+        }
+    }
+
     /// The current status.
     #[must_use]
     pub fn status(&self) -> &Status<S, O> {
@@ -669,7 +687,7 @@ where
         let mut digests = self.digests.clone();
         answers.push(response);
         digests.push(pending.digest());
-        let status = run(&self.base, &self.procedure, &answers, &digests)?;
+        let status = run(&*self.base, &*self.procedure, &answers, &digests)?;
         self.answers = answers;
         self.digests = digests;
         self.status = status;

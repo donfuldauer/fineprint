@@ -1499,6 +1499,11 @@ pub(super) fn read_tap(tap: &Tap) -> Option<World> {
     tap.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
+/// Empties the tap.
+pub(super) fn take_tap(tap: &Tap) -> Option<World> {
+    tap.lock().unwrap_or_else(PoisonError::into_inner).take()
+}
+
 /// Writes the tap.
 pub(super) fn write_tap(tap: &Tap, world: Option<World>) {
     *tap.lock().unwrap_or_else(PoisonError::into_inner) = world;

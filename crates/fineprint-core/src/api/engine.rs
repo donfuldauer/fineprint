@@ -18,7 +18,7 @@ use fineprint_base::ids::{IdGenerator, PlayerId};
 use fineprint_base::prng::ALGORITHM_ID;
 use fineprint_dsl::card::{CardDefinitionDSL, DSL_VERSION, SupportStatus, check_dsl_version};
 
-use super::host::{Procedure, Tap, World, procedure, read_tap, write_tap};
+use super::host::{Procedure, Tap, World, procedure, read_tap, take_tap, write_tap};
 use super::types::{
     ApiError, CardDatabaseArtifact, CoverageReport, EngineInfo, GameOverReason, MatchConfig,
     MatchSessionId, ParityLevel, ParityReport, PlayerAction, PriorityYieldConfig,
@@ -371,6 +371,20 @@ struct Session {
     live: World,
 }
 
+/// What an accepted call may change before it can still fail (REQ-API-002).
+struct Saved {
+    parents: Vec<Chunk>,
+    chunk: Option<Chunk>,
+    tap: Tap,
+    live: World,
+    sandbox: crate::sandbox::SandboxMode<Arc<World>>,
+    delta: Vec<crate::view::OmniscientEvent>,
+    departures: usize,
+    shortcut: Option<crate::loops::ShortcutRound>,
+    excluded: Option<ChoiceResponse>,
+    control: PlayerControl,
+}
+
 /// CR 730.2. Only library cards become the child's deck. Their position in
 /// this list identifies each original card even when names are duplicated.
 pub(super) fn child_world(parent: &World, seed: u64) -> Result<World, ApiError> {
@@ -636,7 +650,41 @@ impl Session {
         Ok(session)
     }
 
+    /// Runs `f`; on an error everything it changed is restored (REQ-API-002).
+    fn atomically<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
+        let saved = Saved {
+            parents: self.parents.iter().map(Chunk::snapshot).collect(),
+            chunk: self.chunk.as_ref().map(Chunk::snapshot),
+            tap: Arc::clone(&self.tap),
+            live: self.live.clone(),
+            sandbox: self.sandbox.clone(),
+            delta: self.delta.clone(),
+            departures: self.departures.len(),
+            shortcut: self.shortcut.clone(),
+            excluded: self.excluded.clone(),
+            control: self.control.clone(),
+        };
+        f(self).inspect_err(|_| {
+            self.parents = saved.parents;
+            self.chunk = saved.chunk;
+            self.tap = saved.tap;
+            // The tap holds the live world of the suspended chunk.
+            write_tap(&self.tap, Some(saved.live.clone()));
+            self.live = saved.live;
+            self.sandbox = saved.sandbox;
+            self.delta = saved.delta;
+            self.departures.truncate(saved.departures);
+            self.shortcut = saved.shortcut;
+            self.excluded = saved.excluded;
+            self.control = saved.control;
+        })
+    }
+
     /// Runs chunks until one suspends on a decision or the game ends.
+    /// An error can leave the session between chunks: callers run it in [`Self::atomically`].
     fn settle(&mut self) -> Result<Vec<super::domain::Marker>, ApiError> {
         // Re-executing the current chunk reproduces the markers already seen at
         // the previous choice. Only emit their suffix, then reset at each boundary.
@@ -795,11 +843,13 @@ impl Session {
         request
             .validate(&response)
             .map_err(ApiError::IllegalResponse)?;
-        let events = if self.shortcut.is_some() {
-            self.respond_shortcut(request.chooser, &response)?
-        } else {
-            self.play_answer(response.clone())?
-        };
+        let events = self.atomically(|s| {
+            if s.shortcut.is_some() {
+                s.respond_shortcut(request.chooser, &response)
+            } else {
+                s.play_answer(response.clone())
+            }
+        })?;
         self.answers.push(response);
         Ok(self.result(events))
     }
@@ -811,7 +861,8 @@ impl Session {
             .map(|r| (r.request_id, r.chooser))
             .ok_or(ApiError::NoPendingChoice)?;
         let logged = self.live.events.log().len();
-        let saved = read_tap(&self.tap);
+        // Every suspended run writes the tap again, so its content can move.
+        let saved = take_tap(&self.tap);
         if let Err(e) = chunk.submit(local, response) {
             write_tap(&self.tap, saved);
             return Err(match e {
@@ -846,6 +897,10 @@ impl Session {
     /// CR 800.4a. Replay the current chunk with a departure at the current
     /// decision boundary. Previously accepted choices remain unchanged.
     fn leave(&mut self, terminal: Terminal) -> Result<StepResult, ApiError> {
+        self.atomically(|s| s.depart(terminal))
+    }
+
+    fn depart(&mut self, terminal: Terminal) -> Result<StepResult, ApiError> {
         let (player, wire, reason) = match terminal {
             Terminal::Concede(p) => (
                 p,
@@ -885,6 +940,33 @@ impl Session {
         let mut next = self.live.clone();
         next.lose_seat(player)
             .map_err(|e| ApiError::Internal(format!("departure: {e:?}")))?;
+        let logged = self.live.events.log().len();
+        let markers = self.rerun_departure(player, next)?;
+        self.shortcut = None;
+        self.excluded = None;
+        self.departures
+            .push((self.answers.len(), self.edits.len(), wire));
+        self.delta = super::domain::collect(&self.live, logged, markers, Vec::new());
+        for event in &mut self.delta {
+            if let crate::view::OmniscientEvent::PlayerLeftGame {
+                player: seat,
+                reason: cause,
+            } = event
+                && *seat == player
+            {
+                *cause = reason;
+            }
+        }
+        self.record_tick();
+        Ok(self.result(Vec::new()))
+    }
+
+    /// Re-runs the current chunk with `next`, the world without `player`, at its decision.
+    fn rerun_departure(
+        &mut self,
+        player: PlayerId,
+        next: World,
+    ) -> Result<Vec<super::domain::Marker>, ApiError> {
         let chunk = self.chunk.as_ref().ok_or(ApiError::NoPendingChoice)?;
         let mut base = chunk.base().clone();
         let index = u64::try_from(chunk.answers().len()).map_err(internal)?;
@@ -907,25 +989,7 @@ impl Session {
             .map_err(internal)?;
         self.chunk = Some(chunk);
         self.tap = tap;
-        self.shortcut = None;
-        self.excluded = None;
-        self.departures
-            .push((self.answers.len(), self.edits.len(), wire));
-        let logged = self.live.events.log().len();
-        let markers = self.settle()?;
-        self.delta = super::domain::collect(&self.live, logged, markers, Vec::new());
-        for event in &mut self.delta {
-            if let crate::view::OmniscientEvent::PlayerLeftGame {
-                player: seat,
-                reason: cause,
-            } = event
-                && *seat == player
-            {
-                *cause = reason;
-            }
-        }
-        self.record_tick();
-        Ok(self.result(Vec::new()))
+        self.settle()
     }
 
     /// Ends the game outside the choice protocol.
