@@ -1073,7 +1073,7 @@ impl World {
         id: ObjectId,
         a: &ActivatedAbilityAST,
     ) -> ActivationFacts {
-        let key = (id, a.base.ability_id.clone());
+        let key = (id, self.uses_key(id, a));
         let perm = self.permanents.get(id);
         let limits = a.limits.as_ref().map(|v| ActivationLimit {
             per_turn: v.iter().filter_map(|l| l.per_turn).min(),
@@ -1115,7 +1115,10 @@ impl World {
         }
     }
     fn mark_used(&mut self, id: ObjectId, name: &str) {
-        let key = (id, name.to_owned());
+        let key = match self.activation_with_key(id, name) {
+            Some((_, _, key)) => (id, key),
+            None => (id, name.to_owned()),
+        };
         for uses in [&mut self.play.used_game, &mut self.play.used_turn] {
             let n = uses.entry(key.clone()).or_default();
             *n = n.saturating_add(1);
@@ -1708,7 +1711,7 @@ impl PayState for World {
             .play
             .activating
             .as_ref()
-            .is_some_and(|(source, _)| *source == id)
+            .is_some_and(|(source, ..)| *source == id)
         {
             return SpendPurpose::new(["ability"]);
         }
@@ -2107,8 +2110,8 @@ impl World {
         let snow = self.is_snow(id);
         // The caller drops this state on an error.
         let paying = std::mem::replace(&mut self.play.source_symbol, own_symbol(id, &costs));
-        let activating =
-            std::mem::replace(&mut self.play.activating, ability.clone().map(|a| (id, a)));
+        let activating = self.activation_with_key(id, name);
+        let activating = std::mem::replace(&mut self.play.activating, activating);
         for item in &costs {
             if let Err(error) = self.pay_cost_item_with_choices(ctx, p, id, item)? {
                 return Ok(Err(error));

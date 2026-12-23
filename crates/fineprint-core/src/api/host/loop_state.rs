@@ -286,30 +286,35 @@ impl World {
             for (name, (turn, game)) in
                 crate::triggers::limited_counts(&self.memories, id, self.game.turn().turn_number())
             {
-                // Only a limited ability is ever counted. If it is absent now it may return.
-                let used = match self.triggered(id, &name) {
-                    Some(a) => a
-                        .limit
-                        .map_or((0, 0), |l| (cap(turn, l.per_turn), cap(game, l.per_game))),
-                    None => (turn, game),
+                // Only a limited ability is ever counted. If it is absent now it may return,
+                // unless what granted it is gone.
+                let (name, used) = match self.trigger_with_uses(id, &name) {
+                    Some((shown, a)) => (
+                        shown,
+                        a.limit
+                            .map_or((0, 0), |l| (cap(turn, l.per_turn), cap(game, l.per_game))),
+                    ),
+                    None if self.grantor_gone(&name) => continue,
+                    None => (name, (turn, game)),
                 };
                 put(0, rank, &name, used);
             }
             // The turn's uses are a subset of the game's.
             let first = (id, String::new());
-            for ((_, name), &game) in self
+            for ((_, key), &game) in self
                 .play
                 .used_game
                 .range(first..)
                 .take_while(|((source, _), _)| *source == id)
             {
-                let Some(limits) = self.activation(id, name).and_then(|a| a.limits) else {
+                let (name, ability) = self.ability_with_uses(id, key);
+                let Some(limits) = ability.and_then(|a| a.limits) else {
                     continue;
                 };
                 let turn = self
                     .play
                     .used_turn
-                    .get(&(id, name.clone()))
+                    .get(&(id, key.clone()))
                     .copied()
                     .unwrap_or_default();
                 let used = (
@@ -322,7 +327,7 @@ impl World {
                         limits.iter().filter_map(|l| l.per_game).min(),
                     ),
                 );
-                put(1, rank, name, used);
+                put(1, rank, &name, used);
             }
         }
         data

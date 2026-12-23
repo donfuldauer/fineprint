@@ -94,11 +94,12 @@ impl StateTriggers {
                 continue;
             }
             if let Some(limit) = &reg.ability.limit {
-                let used = super::detect::counts(memory, reg.source, &key.1, turn);
+                let name = env.limit_key(StateView::PostEvent, reg);
+                let used = super::detect::counts(memory, reg.source, &name, turn);
                 if !super::detect::within(limit, used) {
                     continue;
                 }
-                super::detect::record(memory, reg.source, &key.1, turn, used);
+                super::detect::record(memory, reg.source, &name, turn, used);
             }
             self.outstanding.insert(key.clone());
             out.push(WaitingTrigger {

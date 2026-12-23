@@ -76,7 +76,8 @@ pub(crate) struct Play {
     pub(super) cost_actions: Option<Vec<(casting::CostAction, Vec<ObjectId>)>>,
     /// The ability being activated, as it was announced: paying its costs can remove it from its
     /// source. Set only during the activation: never encoded or hashed.
-    pub(super) activating: Option<(ObjectId, ActivatedAbilityAST)>,
+    /// With its [`World::uses_key`].
+    pub(super) activating: Option<(ObjectId, ActivatedAbilityAST, String)>,
     pub(super) announced_sacrifices: BTreeMap<ObjectId, Vec<super::payments::Sacrifice>>,
     pub(super) read_ahead: BTreeSet<ObjectId>,
     pub(super) entry_x: BTreeMap<ObjectId, i64>,
@@ -335,7 +336,7 @@ pub(super) fn encode_expiry(expiry: &crate::effects::ExpiryHook, out: &mut Vec<u
 const BASIC_LAND_TYPES: [&str; 5] = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
 
 /// The land type of an intrinsic mana ability, by the identifier the layers give it.
-fn intrinsic_type(ability_id: &str) -> Option<&'static str> {
+pub(super) fn intrinsic_type(ability_id: &str) -> Option<&'static str> {
     let name = ability_id.strip_prefix("intrinsic.")?;
     BASIC_LAND_TYPES.into_iter().find(|t| *t == name)
 }
@@ -406,17 +407,17 @@ impl World {
         self.play.error.take().map_or(Ok(()), Err)
     }
 
-    /// Whether a continuous effect could change the activated abilities of this permanent
-    /// (CR 613.1a, 613.1d, 613.1f). If not, they are those of its faces.
-    fn abilities_modified(&self, id: ObjectId) -> bool {
+    /// Whether a continuous effect could change the activated abilities of this object
+    /// (CR 613.1a, 613.1d, 613.1f). If not, they are those of its faces. A card outside the
+    /// battlefield is changed only by a resolved effect that names it (CR 611.2c).
+    pub(super) fn abilities_modified(&self, id: ObjectId) -> bool {
         use crate::layers::{Affected, LayerModification as M};
-        self.permanents
-            .get(id)
-            .is_some_and(|p| !p.status().phased_out)
+        let permanent = self.permanents.get(id);
+        permanent.is_none_or(|p| !p.status().phased_out)
             && self.game.effects().iter().any(|(_, e)| {
                 let here = match &e.affected {
                     Affected::Objects(set) => set.contains(&id),
-                    _ => true,
+                    _ => permanent.is_some(),
                 };
                 here && match &e.modification {
                     M::AddAbility(AbilityAST::Activated(_)) | M::RemoveAllAbilities => true,
@@ -438,7 +439,7 @@ impl World {
 
     /// The abilities `id` has after the layers, or `None` where no effect changes them. `live`
     /// is its evaluation, if the caller has it.
-    fn modified_abilities(
+    pub(super) fn modified_abilities(
         &self,
         id: ObjectId,
         live: Option<&crate::layers::Evaluated>,
@@ -446,10 +447,11 @@ impl World {
         if !self.abilities_modified(id) {
             return None;
         }
+        let Some(permanent) = self.permanents.get(id) else {
+            return Some(Board::of(self).live_value(id)?.characteristics.abilities);
+        };
         // CR 708.2. Without its layer-1b effect a face-down permanent would show its face.
-        if self.permanents.get(id)?.status().face_down
-            && !self.play.face_down_effects.contains_key(&id)
-        {
+        if permanent.status().face_down && !self.play.face_down_effects.contains_key(&id) {
             return Some(vec![]);
         }
         Some(match live {
@@ -459,7 +461,7 @@ impl World {
     }
 
     /// The activated abilities of `id` now, except the intrinsic ones of basic land types.
-    fn activated_abilities(
+    pub(super) fn activated_abilities(
         &self,
         id: ObjectId,
         live: Option<&crate::layers::Evaluated>,
@@ -513,7 +515,7 @@ impl World {
     }
 
     pub(super) fn activation(&self, object: ObjectId, id: &str) -> Option<ActivatedAbilityAST> {
-        if let Some((source, a)) = &self.play.activating
+        if let Some((source, a, _)) = &self.play.activating
             && *source == object
             && a.base.ability_id == id
         {
@@ -839,8 +841,7 @@ impl World {
                     self.play.source_symbol = self.source_symbol(&req);
                     // CR 113.7a, 602.2a. The ability no longer depends on its source.
                     let previous = self.play.activating.take();
-                    self.play.activating =
-                        self.activation(*object, ability_id).map(|a| (*object, a));
+                    self.play.activating = self.activation_with_key(*object, ability_id);
                     let outcome = casting::activate(self, choices, &req);
                     self.play.source_symbol = None;
                     match outcome? {

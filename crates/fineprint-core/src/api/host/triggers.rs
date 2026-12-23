@@ -83,7 +83,7 @@ enum CastKeyword {
 }
 
 #[derive(Default)]
-struct TriggerScan {
+pub(super) struct TriggerScan {
     cast_keywords: BTreeMap<String, CastKeyword>,
     rules: Option<Result<crate::layers::RuleSet, Interrupt>>,
     suppressed: BTreeMap<PlayerId, bool>,
@@ -105,7 +105,7 @@ impl TriggerScan {
         })
     }
 
-    fn combat_triggers(
+    pub(super) fn combat_triggers(
         &mut self,
         world: &World,
         id: ObjectId,
@@ -206,6 +206,9 @@ impl Views<'_> {
 }
 
 impl TriggerEnv for Views<'_> {
+    fn limit_key(&self, v: StateView, r: &TriggerRegistration) -> String {
+        self.at(v).limit_key(r.source, &r.ability.base.ability_id)
+    }
     fn registrations(&self, v: StateView) -> Vec<TriggerRegistration> {
         let w = self.at(v);
         let mut regs = w.play.injected.clone();

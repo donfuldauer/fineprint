@@ -146,13 +146,17 @@ impl World {
     /// CR 702.57b. A forecast ability can be activated only during an upkeep step; its timing
     /// already limits it to the turn of the card's owner. `true` for every other ability.
     pub(super) fn keyword_step_allows(&self, id: ObjectId, ability_id: &str) -> bool {
-        self.events.step() == Some(Step::Upkeep)
-            || !self.face(id).is_some_and(|f| {
-                f.abilities.iter().any(|a| {
-                    matches!(a, AbilityAST::Keyword(k) if k.keyword == "FORECAST"
-                        && ability_id.strip_suffix(".k0") == Some(k.base.ability_id.as_str()))
-                })
+        let forecast = |abilities: &[AbilityAST]| {
+            abilities.iter().any(|a| {
+                matches!(a, AbilityAST::Keyword(k) if k.keyword == "FORECAST"
+                    && ability_id.strip_suffix(".k0") == Some(k.base.ability_id.as_str()))
             })
+        };
+        self.events.step() == Some(Step::Upkeep)
+            || !match self.modified_abilities(id, None) {
+                Some(abilities) => forecast(&abilities),
+                None => self.face(id).is_some_and(|f| forecast(&f.abilities)),
+            }
     }
 
     /// CR 702.142a. Remembers the creatures declared as attackers, when a card in the match

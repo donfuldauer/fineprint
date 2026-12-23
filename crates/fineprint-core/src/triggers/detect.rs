@@ -23,7 +23,8 @@ use crate::memory::{ChoiceValue, Memory, MemoryTable};
 ///
 /// **Ability-instance identity.** An ability instance is identified by (`source`, the
 /// ability's `ability_id`) as supplied by [`TriggerEnv::registrations`]: `ONE_OR_MORE`
-/// grouping and the `limit` counters are keyed by it. A producer that grants two independent
+/// grouping is keyed by it, and so are the `limit` counters unless
+/// [`TriggerEnv::limit_key`] names them otherwise. A producer that grants two independent
 /// copies of one definition ability to one object must give each registration a distinct
 /// `ability_id`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,6 +83,16 @@ pub trait TriggerEnv {
         pred: &PredicateAST,
         bindings: &BTreeMap<String, EventField>,
     ) -> bool;
+
+    /// The name under which the triggerings of `reg` are counted for its `limit`. Copies of one
+    /// ability on an object are independent (CR 113.2c), so an environment whose `ability_id`
+    /// for a copy can change while the copy exists overrides it.
+    ///
+    /// Default: the `ability_id`.
+    fn limit_key(&self, view: StateView, reg: &TriggerRegistration) -> String {
+        let _ = view;
+        reg.ability.base.ability_id.clone()
+    }
 
     /// Was `object` (its pre-event id) an object all players can see (CR 603.10a, the hand or
     /// library clause)?
@@ -282,7 +293,7 @@ pub(super) fn counts(
 }
 
 /// The (this turn, this game) counts of every ability on `source` that triggered under a limit,
-/// in ability id order.
+/// in the order of their [`TriggerEnv::limit_key`].
 pub(crate) fn limited_counts(
     memory: &MemoryTable,
     source: ObjectId,
@@ -539,16 +550,17 @@ pub(crate) fn detect_in_scope(
         }
         // SRS 8.2 item 8: limits per ability instance, tracked in Memory (CR 603.2h).
         if let Some(limit) = &ability.limit {
-            let c = counts(counted, reg.source, ability_id, turn);
+            let key = env.limit_key(cand.view, reg);
+            let c = counts(counted, reg.source, &key, turn);
             if !within(limit, c) {
                 continue;
             }
-            record(counted, reg.source, ability_id, turn, c);
+            record(counted, reg.source, &key, turn, c);
             let alive = *survives
                 .entry(reg.source)
                 .or_insert_with(|| env.source_survives(reg.source));
             if alive {
-                record(memory, reg.source, ability_id, turn, c);
+                record(memory, reg.source, &key, turn, c);
             }
         }
         out.push(WaitingTrigger {
