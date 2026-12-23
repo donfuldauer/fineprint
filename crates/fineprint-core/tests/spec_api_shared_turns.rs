@@ -89,9 +89,7 @@ fn play_in(
     until: u64,
     teams: bool,
 ) -> Vec<Snap> {
-    if !cards.iter().any(|c| c.card_def_id == "test.null") {
-        cards.push(nothing());
-    }
+    cards.push(nothing());
     let mut config = cfg();
     let mut f = fineprint_core::format::preset("paired-teams").expect("preset");
     f.deck = config.format.deck.clone();

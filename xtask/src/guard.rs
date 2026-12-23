@@ -700,7 +700,8 @@ fn allows_rule(path: &str, function: &str, kind: &str) -> bool {
         ("api/host.rs", "skip_draw_step") => kind == "Skip",
         ("api/host/rules.rs", "keep_mana") => kind == "ManaRule",
         ("api/host/rules.rs", "life_prohibited") => kind == "LifeRule",
-        ("api/host/rules.rs", "draw_prohibited" | "may_reveal_draw") => kind == "DrawRule",
+        ("api/host/rules.rs", "draw_prohibited" | "offers_reveal") => kind == "DrawRule",
+        ("api/host/state.rs", "flip_prohibited") => kind == "Prohibition",
         ("api/host/rules.rs", "loss_immunity") => kind == "WinLoseRule",
         ("api/host/rules.rs", "graveyard_abilities_lost")
         | ("layers/post/rules.rs", "removes_graveyard_abilities") => kind == "ZoneRule",
