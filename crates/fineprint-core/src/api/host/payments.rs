@@ -709,6 +709,16 @@ impl World {
         // or improvise assignment would consume the only colored source.
         substitutions.sort_by_key(|(_, id)| sources.iter().any(|s| s.source == *id));
         substitutions.truncate(crate::mana::MAX_SOURCES);
+        // CR 701.67a, 701.67b. The sources must also make the waterbend mana, except the
+        // generic part paid by tapping artifacts and creatures.
+        let waterbend = waterbend_mana(total.other());
+        let max_taps = if waterbend.is_zero() {
+            0
+        } else {
+            waterbend
+                .generic
+                .min(self.waterbend_tappers(player).len() as u64)
+        };
         let mut pending = vec![(0, *cost, Vec::<(Method, ObjectId)>::new())];
         for _ in 0..4096 {
             let Some((start, remaining, selected)) = pending.pop() else {
@@ -720,9 +730,15 @@ impl World {
                 .cloned()
                 .collect();
             let limit = if other { crate::mana::MAX_SOLUTIONS } else { 1 };
-            let plans =
-                crate::mana::preview_auto_tap(pool, &available, &remaining, &purpose, limit);
-            if !other && !plans.is_empty() {
+            let mut plans = (0..=max_taps)
+                .flat_map(|taps| {
+                    let mut portion = waterbend;
+                    portion.generic -= taps;
+                    portion.add(&remaining);
+                    crate::mana::preview_auto_tap(pool, &available, &portion, &purpose, limit)
+                })
+                .peekable();
+            if !other && plans.peek().is_some() {
                 return true;
             }
             for plan in plans {

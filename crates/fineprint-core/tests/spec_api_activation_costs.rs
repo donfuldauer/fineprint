@@ -8,7 +8,7 @@
 #[path = "spec_api_support.rs"]
 mod support;
 
-use fineprint_base::ids::PlayerId;
+use fineprint_base::ids::{ObjectId, PlayerId};
 use fineprint_core::api::{IRulesEngine, MatchSessionId, RulesEngine};
 use fineprint_core::choice::{ChoicePayload, ChoiceResponse, PendingChoiceRequest};
 use fineprint_core::view::Viewer;
@@ -197,4 +197,128 @@ fn req_cast_001_sacrifice_leaves_the_source_for_its_tap_symbol() {
         {"cost":"TAP_SOURCE"}
     ]);
     assert_payable(&cost, 2, 2);
+}
+
+fn waterbend(mana: &str) -> Value {
+    json!([{"cost":"WATERBEND","mana":mana}])
+}
+
+/// The window opens for a waterbend cost; paying with the land taps only the land.
+fn assert_paid_by_the_land(card_type: &str, cost: Value, auto_pay_at_once: bool) {
+    let mut game = Game::new(permanent(card_type, cost), 1, true);
+    let offered = game.offered();
+    assert_eq!(offered.len(), 1);
+    game.answer(offered[0].clone());
+    let ChoicePayload::PayManaAndCosts {
+        mana_abilities,
+        auto_pay,
+        ..
+    } = game.request().payload
+    else {
+        panic!("no mana-ability window: {:?}", game.request());
+    };
+    assert_eq!(auto_pay, auto_pay_at_once);
+    assert_eq!(mana_abilities.len(), 1);
+    let source: ObjectId = mana_abilities[0].0;
+    game.answer(ChoiceResponse::PayCosts {
+        auto_pay: false,
+        methods: vec![],
+        mana_abilities,
+    });
+    let ChoicePayload::PayManaAndCosts { auto_pay, .. } = game.request().payload else {
+        panic!("the window stays open after an activation");
+    };
+    assert!(auto_pay, "the pool pays the waterbend cost");
+    game.answer(ChoiceResponse::PayCosts {
+        auto_pay: true,
+        methods: vec![],
+        mana_abilities: vec![],
+    });
+    let board = game.view()["zones"]["battlefield"].clone();
+    let tapped: Vec<_> = board
+        .as_array()
+        .expect("board")
+        .iter()
+        .filter(|o| o["status"]["tapped"] == true)
+        .collect();
+    assert_eq!(tapped.len(), 1, "only {source:?}: {board}");
+    assert_eq!(tapped[0]["cardDefId"], ID_LAND_GREEN);
+    assert_eq!(game.settle(), (1, 21));
+}
+
+/// REQ-CAST-001, REQ-DSL-007, CR 601.2g, 701.67a: a waterbend cost is a mana payment, so the
+/// ability is offered when an untapped land can pay and the mana-ability window opens.
+#[test]
+fn req_cast_001_waterbend_is_payable_with_mana_abilities() {
+    assert_paid_by_the_land("Enchantment", waterbend("{1}"), false);
+}
+
+/// REQ-CAST-001, REQ-DSL-007, CR 601.2g, 701.67a: the window also opens when the cost could be
+/// paid by tapping, so the player can keep the permanent untapped.
+#[test]
+fn req_cast_001_waterbend_window_opens_with_a_tapper() {
+    assert_paid_by_the_land("Artifact", waterbend("{1}"), true);
+}
+
+/// REQ-CAST-001, CR 601.2g, 701.67a: a land and a tapped artifact pay together; more generic mana
+/// than both make is not payable.
+#[test]
+fn req_cast_001_waterbend_combines_mana_and_taps() {
+    let mut game = Game::new(permanent("Artifact", waterbend("{1}{G}")), 1, true);
+    let offered = game.offered();
+    assert_eq!(offered.len(), 1);
+    game.answer(offered[0].clone());
+    let ChoicePayload::PayManaAndCosts {
+        mana_abilities,
+        auto_pay,
+        ..
+    } = game.request().payload
+    else {
+        panic!("no mana-ability window");
+    };
+    assert!(!auto_pay, "the colored mana is missing");
+    game.answer(ChoiceResponse::PayCosts {
+        auto_pay: false,
+        methods: vec![],
+        mana_abilities,
+    });
+    game.answer(ChoiceResponse::PayCosts {
+        auto_pay: true,
+        methods: vec![],
+        mana_abilities: vec![],
+    });
+    assert_eq!(game.settle(), (2, 21));
+    let game = Game::new(permanent("Artifact", waterbend("{3}")), 1, true);
+    assert!(game.offered().is_empty());
+}
+
+/// REQ-CAST-001, REQ-DSL-007, CR 601.2h, 701.67a: the source pays its own {T}, so it is not tapped
+/// for the waterbend mana listed before it.
+#[test]
+fn req_cast_001_waterbend_leaves_the_source_for_its_tap_symbol() {
+    let cost = json!([{"cost":"WATERBEND","mana":"{1}"}, {"cost":"TAP_SOURCE"}]);
+    let mut game = Game::new(permanent("Artifact", cost), 1, true);
+    let offered = game.offered();
+    assert_eq!(offered.len(), 1);
+    game.answer(offered[0].clone());
+    let ChoicePayload::PayManaAndCosts {
+        mana_abilities,
+        auto_pay,
+        ..
+    } = game.request().payload
+    else {
+        panic!("no mana-ability window");
+    };
+    assert!(!auto_pay, "only the land can pay the mana");
+    game.answer(ChoiceResponse::PayCosts {
+        auto_pay: false,
+        methods: vec![],
+        mana_abilities,
+    });
+    game.answer(ChoiceResponse::PayCosts {
+        auto_pay: true,
+        methods: vec![],
+        mana_abilities: vec![],
+    });
+    assert_eq!(game.settle(), (2, 21));
 }
