@@ -293,6 +293,7 @@ impl World {
         self.play.suppress_triggers = *bypass_triggers;
         let result = if *bypass_replacements {
             self.execute_one(event)
+                .and_then(|()| self.return_exiled(choices))
         } else {
             self.emit(choices, EventBatch::from_events(vec![event]))
                 .map(|_| ())

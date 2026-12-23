@@ -26,6 +26,9 @@ pub(super) struct Hooks {
     pub(super) token_copies: BTreeMap<CardId, (Option<crate::layers::CopiableValues>, bool)>,
     shields: Vec<(EffectId, ExpiryHook)>,
     returns: Vec<(ExileReturn, ExpiryHook)>,
+    // Returns whose "until" event happened, with the event log position after
+    // that event. Those of one event move together (CR 610.3d).
+    due: Vec<(usize, ExileReturn)>,
     pub(super) grants: Vec<(PlayPermission, ExpiryHook)>,
 }
 
@@ -369,6 +372,7 @@ impl World {
             | Proliferate { .. } => effects::execute_counter_instruction(self, choices, ctx, i)?,
         }
         self.expire_flow(None)?;
+        self.return_exiled(choices)?;
         self.check_action()
     }
     // CR 701.3a-b. The executor maintains both sides of the attachment,
@@ -546,23 +550,72 @@ impl World {
                 true
             }
         });
-        let mut returns = Vec::new();
+        let (at, due) = (self.play.cursor, &mut self.play.hooks.due);
         self.play.hooks.returns.retain(|(ret, h)| {
             if expired(h) {
-                returns.push(*ret);
+                due.push((at, *ret));
                 false
             } else {
                 true
             }
         });
-        for ret in returns {
-            if self
-                .zones
-                .object(ret.object)
-                .is_some_and(|o| o.zone == ZoneId::Exile)
-            {
-                self.move_card(ret.object, ret.return_to, None, ZoneChangeCause::Other)?;
+        Ok(())
+    }
+    // CR 610.3, 610.3c-d. The due returns of each event are one batch through
+    // the ordinary proposal path, so replacements, printed counters and Aura
+    // hosts apply (CR 614.12, 303.4f). No effect is resolving them: scope
+    // checks must not use the instruction that ended the duration.
+    pub(super) fn return_exiled(
+        &mut self,
+        choices: &mut ChoiceContext<'_>,
+    ) -> Result<(), Interrupt> {
+        // An unfinished entry is observed first; its caller comes back here.
+        if self.play.hooks.assembling_entry {
+            return Ok(());
+        }
+        while let Some(&(at, _)) = self.play.hooks.due.first() {
+            if self.game_over.is_some() {
+                break;
             }
+            let mut events = Vec::new();
+            let zones = &self.zones;
+            self.play.hooks.due.retain(|(event, ret)| {
+                if *event != at {
+                    return true;
+                }
+                if zones
+                    .object(ret.object)
+                    .is_some_and(|o| o.zone == ZoneId::Exile)
+                {
+                    events.push(GameEvent::ZoneChange {
+                        object: ret.object,
+                        request: MoveRequest::new(ret.return_to),
+                        cause: ZoneChangeCause::Other,
+                    });
+                }
+                false
+            });
+            if events.is_empty() {
+                continue;
+            }
+            let outer = self.play.hooks.current.take();
+            let result = self.emit(choices, EventBatch::from_events(events));
+            self.play.hooks.current = outer;
+            result?;
+        }
+        Ok(())
+    }
+    // Turn boundaries and departures carry no choice context. A return that
+    // needs a decision waits for the next step that can ask for one.
+    pub(super) fn return_exiled_unprompted(&mut self) -> Result<(), Interrupt> {
+        if self.play.hooks.due.is_empty() {
+            return Ok(());
+        }
+        let mut next = self.clone();
+        match next.return_exiled(&mut ChoiceContext::interactive()) {
+            Ok(()) => *self = next,
+            Err(Interrupt::Pending(_)) => (),
+            Err(e) => return Err(e),
         }
         Ok(())
     }
@@ -588,7 +641,8 @@ impl World {
             },
             ExpiryPoint::EndPhase(Phase::Combat) => {
                 self.finish_combat();
-                return self.fire_hooks(TurnEvent::CombatPhaseEnds);
+                self.fire_hooks(TurnEvent::CombatPhaseEnds)?;
+                return self.return_exiled_unprompted();
             }
             _ => return Ok(()),
         };
@@ -597,6 +651,7 @@ impl World {
                 step,
                 active_player,
             })?;
+            self.return_exiled_unprompted()?;
             self.phase_triggers(step);
         }
         Ok(())
@@ -718,6 +773,7 @@ impl EffectHost for World {
         for id in left {
             self.pop_entry(id);
         }
+        self.return_exiled(choices)?;
         Ok(report)
     }
     fn registry_mut(&mut self) -> &mut ReplacementRegistry {
