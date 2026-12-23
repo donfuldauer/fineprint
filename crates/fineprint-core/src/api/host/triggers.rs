@@ -1175,6 +1175,10 @@ impl World {
                 continue;
             }
             if k.keyword == "IMPENDING" && self.events.markers().counter(id, "time") > 0 {
+                // CR 400.7d, 702.176a. The end step ability asks how this spell was cast.
+                self.memories
+                    .get_mut_or_default(id)
+                    .set_spell_history(history.clone());
                 self.cost_layer(id, controller, "IMPENDING")?;
             }
             if !matches!(k.keyword.as_str(), "DASH" | "BLITZ" | "WARP") {
@@ -1293,47 +1297,6 @@ impl World {
         }
         if at == StepId::End {
             self.end_cost_triggers();
-            let impending = self
-                .play
-                .cost_layers
-                .iter()
-                .filter(|(_, (kind, _))| kind == "IMPENDING")
-                .map(|(&id, _)| id)
-                .collect::<Vec<_>>();
-            for source in impending {
-                if let Some(perm) = self.permanents.get(source)
-                    && !perm.status().phased_out
-                    && self.active_player() == Some(perm.controller())
-                    && let Some(f) = self.face(source)
-                {
-                    let controller = perm.controller();
-                    let mut queue = vec![];
-                    for a in &f.abilities {
-                        if let AbilityAST::Keyword(k) = a
-                            && k.keyword == "IMPENDING"
-                            && let Ok(e) = crate::keywords::KeywordRegistry::with_costs().expand(k)
-                        {
-                            for t in e.triggered() {
-                                let mut a = t.clone();
-                                a.intervening_if = None;
-                                let w = WaitingTrigger {
-                                    controller,
-                                    source,
-                                    ability_id: a.base.ability_id.clone(),
-                                    look_back: None,
-                                    event_indices: vec![],
-                                    bindings: BTreeMap::new(),
-                                };
-                                queue.push((
-                                    PendingTrigger::from_waiting(w, &a, TriggerOrigin::Event),
-                                    a,
-                                ));
-                            }
-                        }
-                    }
-                    self.play.waiting.extend(queue);
-                }
-            }
         }
         let Some(active) = self.active_player() else {
             return;
