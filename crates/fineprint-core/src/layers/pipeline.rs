@@ -494,6 +494,17 @@ pub fn evaluate(
     evaluate_with_order(effects, env, id).map(|(evaluated, _)| evaluated)
 }
 
+/// Whether the power or toughness of the object is defined by an expression that can read the
+/// whole post-layer-6 view (CR 604.3): printed, or set by an ability outside the battlefield.
+fn reads_board(base: &ObjectBase) -> bool {
+    let c = &base.characteristics;
+    c.power
+        .iter()
+        .chain(&c.toughness)
+        .any(|v| literal_of(v).is_none())
+        || !base.on_battlefield && super::statics::cda_reads_board(&c.abilities)
+}
+
 /// REQ-LAYER-005. A layer with one registered step can only have dependencies
 /// involving its counters. Keep every possible counter bearer for those layers,
 /// even when unrelated to a requested object: a dependency can delay a step
@@ -547,12 +558,7 @@ fn read_universe(
             continue;
         }
         let Some(base) = env.base(id) else { continue };
-        let c = &base.characteristics;
-        if c.power
-            .iter()
-            .chain(&c.toughness)
-            .any(|v| literal_of(v).is_none())
-        {
+        if reads_board(&base) {
             return full();
         }
         out.push((id, base));
@@ -609,15 +615,10 @@ pub fn evaluate_with_order(
     // without registered effects. Keep the same layer and order machinery.
     let universe = if effects.is_empty() {
         let base = env.base(id).ok_or(LayerError::UnknownObject(id))?;
-        let c = &base.characteristics;
-        if c.power
-            .iter()
-            .chain(&c.toughness)
-            .all(|v| literal_of(v).is_some())
-        {
-            vec![(id, base)]
-        } else {
+        if reads_board(&base) {
             universe_for(env, id)?
+        } else {
+            vec![(id, base)]
         }
     } else {
         read_universe(effects, env, &[id], Some(id), None)
@@ -835,7 +836,11 @@ pub(crate) fn intrinsic_mana(c: &mut Characteristics) {
 }
 
 /// Applies one modification to the object (CR 613.1a-g, 613.2a-b, 613.4a-d).
-fn apply_effect(state: &mut Evaluated, pt: &mut Option<(i64, i64)>, m: &LayerModification) {
+pub(super) fn apply_effect(
+    state: &mut Evaluated,
+    pt: &mut Option<(i64, i64)>,
+    m: &LayerModification,
+) {
     let c = &mut state.characteristics;
     match m {
         // CR 613.2a, 613.2b: layer 1 replaces the characteristics (CR 613.2c: copiable values);

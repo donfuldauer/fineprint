@@ -314,6 +314,10 @@ impl ObjectWorld for Board<'_> {
         self.permanents.attachments_of(AttachTarget::Permanent(id))
     }
 
+    fn owner(&self, id: ObjectId) -> Option<PlayerId> {
+        self.zones.object(id).map(|o| o.owner)
+    }
+
     fn matches(&self, selector: &ObjectSelectorAST, ctx: &MatchContext<'_>) -> bool {
         crate::layers::statics::matches(&self.static_inputs(), selector, ctx)
     }

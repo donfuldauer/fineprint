@@ -59,7 +59,7 @@
 
 use std::collections::BTreeMap;
 
-use fineprint_base::ids::{EffectId, ObjectId, Timestamp};
+use fineprint_base::ids::{EffectId, ObjectId, PlayerId, Timestamp};
 use fineprint_dsl::card::ValueExpressionAST;
 use fineprint_dsl::expr::ObjectSelectorAST;
 
@@ -105,6 +105,13 @@ pub trait ObjectWorld {
         Vec::new()
     }
 
+    /// The owner of `id`: the "you" of its abilities while it has no controller (CR 109.5).
+    /// Default: unknown.
+    fn owner(&self, id: ObjectId) -> Option<PlayerId> {
+        let _ = id;
+        None
+    }
+
     /// Whether the candidate in `ctx` matches `selector`, judged on `ctx.candidate_view`
     /// (CR 611.3a, 613.5).
     fn matches(&self, selector: &ObjectSelectorAST, ctx: &MatchContext<'_>) -> bool;
@@ -117,7 +124,7 @@ pub trait ObjectWorld {
     }
 
     /// Evaluate a characteristic-defining expression at the start of layer 7a. Battlefield
-    /// counts match the current controller and candidate characteristics, never a recursive
+    /// and graveyard counts match the current controller and candidate characteristics, never a recursive
     /// layer-7 evaluation. Other expressions keep the world's ordinary value semantics.
     fn eval_value_with_view(
         &self,
@@ -128,11 +135,17 @@ pub trait ObjectWorld {
         use fineprint_dsl::expr::Zone;
         if let ValueExpressionAST::Count(selector) = expr
             && let ObjectSelectorAST::Filter(filter) = selector.as_ref()
-            && filter.zones.as_deref().unwrap_or(&[Zone::Battlefield]) == [Zone::Battlefield]
+            && matches!(
+                filter.zones.as_deref(),
+                None | Some([Zone::Battlefield | Zone::Graveyard])
+            )
             && filter.count.is_none()
             && filter.ordering.is_none()
         {
-            let effect_controller = view.get(object)?.controller?;
+            let effect_controller = view
+                .get(object)?
+                .controller
+                .or_else(|| self.owner(object))?;
             let count = view
                 .objects()
                 .into_iter()

@@ -315,16 +315,14 @@ impl InterpEnv for StaticEnv<'_> {
     }
 }
 
-fn pt(
-    board: &Board<'_>,
-    ctx: &EvalContext,
-    text: &TextTokenStream,
-    values: Option<&CountValues>,
+/// The supported P/T operands: a number, or a count over the battlefield or the graveyards.
+fn pt_expression(
     v: Option<&PtValue>,
-) -> Result<i64, String> {
-    let expr = match v {
-        Some(PtValue::Int(n)) => return Ok(*n),
-        Some(PtValue::Expr(ValueExpressionAST::Literal(n))) => return Ok(*n),
+    text: &TextTokenStream,
+) -> Result<ValueExpressionAST, String> {
+    Ok(match v {
+        Some(PtValue::Int(n)) => ValueExpressionAST::Literal(*n),
+        Some(PtValue::Expr(ValueExpressionAST::Literal(n))) => ValueExpressionAST::Literal(*n),
         Some(PtValue::Expr(ValueExpressionAST::Count(s))) => {
             let zone = if matches!(s.as_ref(),ObjectSelectorAST::Filter(f) if f.zones.as_deref()==Some(&[Zone::Graveyard]))
             {
@@ -335,7 +333,17 @@ fn pt(
             ValueExpressionAST::Count(Box::new(selector(s, zone, text)?))
         }
         _ => return Err(unsupported("STATIC P/T value")),
-    };
+    })
+}
+
+fn pt(
+    board: &Board<'_>,
+    ctx: &EvalContext,
+    text: &TextTokenStream,
+    values: Option<&CountValues>,
+    v: Option<&PtValue>,
+) -> Result<i64, String> {
+    let expr = pt_expression(v, text)?;
     eval_value(&StaticEnv { board, values }, ctx, &expr)
         .map_err(|e| unsupported(format!("STATIC P/T: {e}")))
 }
@@ -416,6 +424,118 @@ pub(crate) fn compile_parts(
         .collect()
 }
 
+// CR 613.1d-e: type and color changes that read nothing but their own parameters.
+fn types_or_colors(m: &Modification) -> Result<LayerModification, String> {
+    let only = |allowed: &[&str]| m.params.keys().all(|k| allowed.contains(&k.as_str()));
+    let invalid = || unsupported(format!("STATIC modification {}", m.op));
+    match m.op.as_str() {
+        "ADD_TYPES" | "SET_TYPES"
+            if !m.params.is_empty() && only(&["supertypes", "cardTypes", "subtypes"]) =>
+        {
+            let supertypes = words(m, "supertypes")?;
+            let card_types = words(m, "cardTypes")?;
+            let subtypes = words(m, "subtypes")?;
+            Ok(if m.op == "SET_TYPES" {
+                LayerModification::SetTypes {
+                    supertypes,
+                    card_types,
+                    subtypes,
+                }
+            } else {
+                LayerModification::AddTypes {
+                    supertypes: supertypes.unwrap_or_default(),
+                    card_types: card_types.unwrap_or_default(),
+                    subtypes: subtypes.unwrap_or_default(),
+                }
+            })
+        }
+        "SET_COLORS" if only(&["colors"]) => {
+            let mut bits = 0;
+            for color in words(m, "colors")?.ok_or_else(invalid)? {
+                bits |= match color.as_str() {
+                    "W" => ColorBitmask::WHITE,
+                    "U" => ColorBitmask::BLUE,
+                    "B" => ColorBitmask::BLACK,
+                    "R" => ColorBitmask::RED,
+                    "G" => ColorBitmask::GREEN,
+                    _ => return Err(invalid()),
+                }
+                .bits();
+            }
+            Ok(LayerModification::SetColors(
+                ColorBitmask::new(bits).ok_or_else(invalid)?,
+            ))
+        }
+        _ => Err(invalid()),
+    }
+}
+
+/// One effect of a characteristic-defining ability of a card outside the battlefield.
+pub(super) enum CdaPart {
+    /// CR 613.1d-e, 613.3.
+    Fixed(Box<LayerModification>),
+    /// CR 613.4a: power and toughness.
+    Pt(ValueExpressionAST, ValueExpressionAST),
+}
+
+/// CR 604.3, 113.6a: the effects of `ability` that define characteristics of the object it is
+/// on, with their layers. `install` registers those of permanents; for every other object the
+/// board pass applies them itself, as it has no installed effect. Anything `install` would
+/// refuse gives nothing.
+pub(super) fn cda_parts(ability: &AbilityAST, text: &TextTokenStream) -> Vec<(Layer, CdaPart)> {
+    let AbilityAST::Static(a) = ability else {
+        return Vec::new();
+    };
+    // CR 604.3a (5), 113.6b.
+    if a.base.condition.is_some() || a.base.functions_in.is_some() {
+        return Vec::new();
+    }
+    let cdas = || {
+        a.effects.iter().filter_map(|e| match e {
+            StaticEffect::Char(c) if c.is_cda == Some(true) => Some(c),
+            _ => None,
+        })
+    };
+    let on_self = |c: &CharacteristicEffect| {
+        matches!(
+            c.affected,
+            DslAffected::Selector(ObjectSelectorAST::Ref(ReferenceAST::SelfRef))
+        )
+    };
+    cdas()
+        .filter(|c| match &c.affected {
+            DslAffected::SameAsLayer(l) => cdas().any(|o| o.layer == *l && on_self(o)),
+            DslAffected::Selector(_) => on_self(c),
+        })
+        .filter_map(|c| {
+            let m = &c.modification;
+            let part = match (c.layer, m.op.as_str()) {
+                (Layer::L4, "ADD_TYPES" | "SET_TYPES") | (Layer::L5, "SET_COLORS") => {
+                    CdaPart::Fixed(Box::new(types_or_colors(m).ok()?))
+                }
+                (Layer::L7a, "SET_BASE_PT") if m.params.is_empty() => CdaPart::Pt(
+                    pt_expression(m.power.as_ref(), text).ok()?,
+                    pt_expression(m.toughness.as_ref(), text).ok()?,
+                ),
+                _ => return None,
+            };
+            Some((c.layer, part))
+        })
+        .collect()
+}
+
+/// Whether a card outside the battlefield defines its power or toughness by reading other
+/// objects ([`cda_parts`]), so that its evaluation needs the whole board.
+pub(super) fn cda_reads_board(abilities: &[AbilityAST]) -> bool {
+    let reads = |v: &Option<PtValue>| matches!(v, Some(PtValue::Expr(e)) if !matches!(e, ValueExpressionAST::Literal(_)));
+    abilities.iter().any(|a| {
+        matches!(a, AbilityAST::Static(a) if a.effects.iter().any(|e| {
+            matches!(e, StaticEffect::Char(c) if c.is_cda == Some(true)
+                && (reads(&c.modification.power) || reads(&c.modification.toughness)))
+        }))
+    })
+}
+
 // CR 613.1c-f, 613.4: the registry also checks that each op belongs to its declared layer.
 pub(crate) fn compile(
     board: &Board<'_>,
@@ -471,43 +591,7 @@ pub(crate) fn compile(
                 LayerModification::ModifyPt { power, toughness }
             })
         }
-        "ADD_TYPES" | "SET_TYPES"
-            if !m.params.is_empty() && only(&["supertypes", "cardTypes", "subtypes"]) =>
-        {
-            let supertypes = words(m, "supertypes")?;
-            let card_types = words(m, "cardTypes")?;
-            let subtypes = words(m, "subtypes")?;
-            Ok(if m.op == "SET_TYPES" {
-                LayerModification::SetTypes {
-                    supertypes,
-                    card_types,
-                    subtypes,
-                }
-            } else {
-                LayerModification::AddTypes {
-                    supertypes: supertypes.unwrap_or_default(),
-                    card_types: card_types.unwrap_or_default(),
-                    subtypes: subtypes.unwrap_or_default(),
-                }
-            })
-        }
-        "SET_COLORS" if only(&["colors"]) => {
-            let mut bits = 0;
-            for color in words(m, "colors")?.ok_or_else(invalid)? {
-                bits |= match color.as_str() {
-                    "W" => ColorBitmask::WHITE,
-                    "U" => ColorBitmask::BLUE,
-                    "B" => ColorBitmask::BLACK,
-                    "R" => ColorBitmask::RED,
-                    "G" => ColorBitmask::GREEN,
-                    _ => return Err(invalid()),
-                }
-                .bits();
-            }
-            Ok(LayerModification::SetColors(
-                ColorBitmask::new(bits).ok_or_else(invalid)?,
-            ))
-        }
+        "ADD_TYPES" | "SET_TYPES" | "SET_COLORS" => types_or_colors(m),
         _ => Err(invalid()),
     }
 }
