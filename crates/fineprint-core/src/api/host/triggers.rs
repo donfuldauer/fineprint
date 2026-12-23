@@ -1074,6 +1074,8 @@ impl World {
             }
         }
         self.play.hooks.entry_lore.append(&mut entries);
+        // CR 704.5k. Permanents that come in one after the other do not tie.
+        self.refresh_worlds();
         Ok(())
     }
 
