@@ -664,6 +664,25 @@ impl World {
         Ok(())
     }
 
+    /// CR 611.3a, 611.3b, 702.26b. Install or remove the static effects of permanents that
+    /// changed face, door, phased status, components or controller without a zone change.
+    /// Call it before trigger detection, which reads the resulting objects.
+    pub(super) fn refresh_statics(&mut self, changed: &[ObjectId]) -> Result<(), Interrupt> {
+        // CR 611.3c. An entrant without a timestamp belongs to an entry batch that is not
+        // observed yet; `observe_batches` stamps it and compiles its static abilities.
+        let stamps = self.game.timestamps();
+        let unstamped = |id| stamps.object_timestamp(id).is_none();
+        if self.permanents.ids().into_iter().any(unstamped) {
+            return Ok(());
+        }
+        let game = crate::layers::statics::refresh(&Board::of(self).static_inputs(), changed)
+            .map_err(|e| unsupported(&e))?;
+        if let Some(game) = game {
+            self.game = game;
+        }
+        Ok(())
+    }
+
     pub(super) fn observe_batches(&mut self, before: &World) -> Result<(), Interrupt> {
         if self.play.hooks.assembling_entry {
             return Ok(());

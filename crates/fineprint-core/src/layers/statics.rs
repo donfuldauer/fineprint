@@ -576,13 +576,6 @@ fn counts_objects(ability: &AbilityAST) -> bool {
 /// counter change without a zone change left an installed count out of date; `None` if every
 /// installed effect is still correct (the state, its ids included, then stays as it is).
 pub(crate) fn recount(board: &Board<'_>) -> Result<Option<GameState>, String> {
-    let installed = |game: &GameState| -> Vec<ContinuousEffect> {
-        game.effects()
-            .iter()
-            .filter(|(_, e)| matches!(e.origin, EffectOrigin::Static { granted_at: None }))
-            .map(|(_, e)| e.clone())
-            .collect()
-    };
     if !board
         .game
         .effect_generators()
@@ -591,6 +584,43 @@ pub(crate) fn recount(board: &Board<'_>) -> Result<Option<GameState>, String> {
     {
         return Ok(None);
     }
+    reinstall(board)
+}
+
+/// CR 611.3a, 611.3b: brings the static effects up to date after `changed` permanents got
+/// another face, controller, set of components or phased status with no zone change. Recompiles
+/// only if one of them has or had a static effect, or a count may have changed. `None` as in
+/// [`recount`].
+pub(crate) fn refresh(
+    board: &Board<'_>,
+    changed: &[ObjectId],
+) -> Result<Option<GameState>, String> {
+    let had = board.game.effects().iter().any(|(_, e)| {
+        matches!(e.origin, EffectOrigin::Static { granted_at: None })
+            && e.source.is_some_and(|s| changed.contains(&s))
+    });
+    let has = |id: &ObjectId| {
+        board.world.base(*id).is_some_and(|b| {
+            let mut abilities = b.characteristics.abilities.iter();
+            abilities.any(|a| matches!(a, AbilityAST::Static(_)))
+        })
+    };
+    if had || changed.iter().any(has) {
+        reinstall(board)
+    } else {
+        recount(board)
+    }
+}
+
+/// [`rebuild`], or `None` if that installs exactly the effects installed now.
+fn reinstall(board: &Board<'_>) -> Result<Option<GameState>, String> {
+    let installed = |game: &GameState| -> Vec<ContinuousEffect> {
+        game.effects()
+            .iter()
+            .filter(|(_, e)| matches!(e.origin, EffectOrigin::Static { granted_at: None }))
+            .map(|(_, e)| e.clone())
+            .collect()
+    };
     let game = rebuild(board, false)?;
     Ok((installed(&game) != installed(board.game)).then_some(game))
 }

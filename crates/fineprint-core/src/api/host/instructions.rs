@@ -138,8 +138,18 @@ impl World {
         let mut local = ctx.clone();
         self.install_links(&mut local);
         let old = self.play.hooks.current.replace(local.clone());
+        let installed = |w: &World| {
+            let effects = w.game.effects();
+            (effects.len(), effects.iter().last().map(|(id, _)| id))
+        };
+        let before = installed(self);
         let result = self.dispatch(choices, &local, i);
         self.play.hooks.current = old;
+        // CR 611.3a, 613.5. A later instruction of the same resolution reads static counts
+        // that include the effects this one started or ended.
+        if result.is_ok() && installed(self) != before {
+            self.refresh_statics(&[])?;
+        }
         result
     }
     fn dispatch(
