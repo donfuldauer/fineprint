@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fineprint_base::ids::{CardId, IdGenerator, ObjectId, PlayerId, Timestamp};
 use fineprint_dsl::ability::{
-    AbilityBase, ActivationLimit, EventBatch as DslEventBatch, EventKind, EventMatcher,
+    AbilityBase, ActivationLimit, BatchBy, EventBatch as DslEventBatch, EventKind, EventMatcher,
     EventSubject, FilterValue, StepId, Trigger, TriggeredAbilityAST,
 };
 use fineprint_dsl::card::{ColorBitmask, TextTokenStream};
@@ -1106,6 +1106,145 @@ fn req_event_002_cr_603_2c_each_vs_one_or_more() {
             .collect::<Vec<_>>(),
         vec![(o(1), vec![1]), (o(9), vec![2, 3])]
     );
+}
+
+fn by_player(m: EventMatcher) -> EventMatcher {
+    EventMatcher {
+        batch_by: Some(BatchBy::Player),
+        ..with_batch(m, DslEventBatch::OneOrMore)
+    }
+}
+
+fn milled(player: u64, pre: u64) -> TriggerEvent {
+    zone_event(
+        vec![EventKind::Milled],
+        pre,
+        pre + 100,
+        Zone::Library,
+        Zone::Graveyard,
+    )
+    .with_player(p(player))
+    .with_field("card", EventField::Object(o(pre)))
+}
+
+// REQ-EVENT-002, CR 603.2c, CR 700.1: `batchBy: "PLAYER"` triggers once per affected player, in
+// batch order, with that player's events, bindings and reserved player binding only; without it
+// the batch is one triggering and has no such binding.
+#[test]
+fn req_event_002_cr_603_2c_batch_by_player_groups() {
+    let events = [milled(3, 1), milled(3, 2), milled(1, 3), milled(1, 4)];
+    let bound = |m| with_bind(with_bind(m, "card", "$cards"), "player", "$who");
+    let env = FakeEnv::new().post(reg(
+        9,
+        1,
+        "a1",
+        by_player(bound(matcher(EventKind::Milled))),
+    ));
+    let got = run(&env, &events);
+    assert_eq!(got.len(), 2);
+    for (t, (player, indices, cards)) in got
+        .iter()
+        .zip([(3, vec![0, 1], [1, 2]), (1, vec![2, 3], [3, 4])])
+    {
+        assert_eq!(t.event_indices, indices);
+        assert_eq!(
+            t.bindings,
+            BTreeMap::from([
+                (
+                    "$cards".to_owned(),
+                    EventField::Objects(cards.map(o).to_vec())
+                ),
+                ("$who".to_owned(), EventField::Player(p(player))),
+                (BATCH_PLAYER.to_owned(), EventField::Player(p(player))),
+            ])
+        );
+    }
+    let whole = with_batch(bound(matcher(EventKind::Milled)), DslEventBatch::OneOrMore);
+    let got = run(&FakeEnv::new().post(reg(9, 1, "a1", whole)), &events);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].event_indices, vec![0, 1, 2, 3]);
+    assert!(!got[0].bindings.contains_key(BATCH_PLAYER));
+}
+
+// REQ-EVENT-002, CR 603.2c, CR 120.3a: a player's events need not be adjacent; damage counts for
+// the player who was dealt it, and damage to a permanent affects no player.
+#[test]
+fn req_event_002_batch_by_player_affected_player() {
+    let hit = |recipient| {
+        TriggerEvent::new(vec![EventKind::DamageDealt]).with_field("recipient", recipient)
+    };
+    let events = [
+        hit(EventField::Object(o(5))),
+        hit(EventField::Player(p(2))),
+        hit(EventField::Player(p(1))),
+        hit(EventField::Player(p(2))),
+    ];
+    let players: Vec<_> = events.iter().map(TriggerEvent::affected_player).collect();
+    assert_eq!(players, vec![None, Some(p(2)), Some(p(1)), Some(p(2))]);
+    let env = FakeEnv::new().post(reg(9, 1, "a1", by_player(matcher(EventKind::DamageDealt))));
+    let indices = |events: &[TriggerEvent]| -> Vec<Vec<usize>> {
+        run(&env, events)
+            .into_iter()
+            .map(|t| t.event_indices)
+            .collect()
+    };
+    assert_eq!(indices(&events), vec![vec![1, 3], vec![2]]);
+    assert!(indices(&events[..1]).is_empty());
+}
+
+// REQ-EVENT-002, REQ-CORE-001, CR 603.2h: the groups use a limit up in batch order.
+#[test]
+fn req_event_002_batch_by_player_limit_in_batch_order() {
+    let events = [milled(2, 1), milled(3, 2), milled(1, 3)];
+    let limit = |turn, game| {
+        let r = reg(9, 1, "a1", by_player(matcher(EventKind::Milled)));
+        run(&FakeEnv::new().post(limited(r, turn, game)), &events)
+            .iter()
+            .map(|t| t.bindings[BATCH_PLAYER].clone())
+            .collect::<Vec<_>>()
+    };
+    let players = |ids: &[u64]| -> Vec<EventField> {
+        ids.iter().map(|&n| EventField::Player(p(n))).collect()
+    };
+    assert_eq!(limit(None, None), players(&[2, 3, 1]));
+    assert_eq!(limit(Some(1), None), players(&[2]));
+    assert_eq!(limit(None, Some(2)), players(&[2, 3]));
+}
+
+// REQ-EVENT-002, CR 603.7b: the groups are the occurrences a one-shot delayed trigger's
+// controller chooses between; with a duration it triggers once per group. The group's player
+// comes from the event.
+#[test]
+fn req_event_002_cr_603_7b_batch_by_player_delayed() {
+    let events = [milled(2, 1), milled(1, 2), milled(1, 3)];
+    let ability = ability("d", Trigger::Event(by_player(matcher(EventKind::Milled))));
+    for one_shot in [true, false] {
+        let mut delayed = DelayedTriggers::new();
+        let captured = BTreeMap::from([("$held".to_owned(), EventField::Object(o(7)))]);
+        delayed.register(o(9), p(1), ability.clone(), captured, one_shot);
+        let mut env = FakeEnv::new();
+        for r in delayed.registrations() {
+            env = env.post(r);
+        }
+        let waiting = run(&env, &events);
+        let got = delayed.take_triggered(&env, 1, &waiting);
+        let players: Vec<Vec<EventField>> = got
+            .iter()
+            .map(|t| {
+                std::iter::once(&t.bindings)
+                    .chain(&t.occurrences)
+                    .map(|b| b[BATCH_PLAYER].clone())
+                    .collect()
+            })
+            .collect();
+        let (two, one) = (EventField::Player(p(2)), EventField::Player(p(1)));
+        if one_shot {
+            assert_eq!(players, vec![vec![two, one]]);
+        } else {
+            assert_eq!(players, vec![vec![two], vec![one]]);
+        }
+        assert_eq!(delayed.is_empty(), one_shot);
+    }
 }
 
 // REQ-EVENT-002: output is ordered by (first event index, source, ability id).

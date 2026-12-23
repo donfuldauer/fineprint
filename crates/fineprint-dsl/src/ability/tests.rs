@@ -496,6 +496,8 @@ fn req_dsl_006_007_009_small_closed_sets() {
         ["EACH", "ONE_OR_MORE"]
     );
     check_wire_enum(EventBatch::ALL, EventBatch::as_str, EventBatch::from_wire);
+    assert_eq!(BatchBy::ALL.len(), 1);
+    check_wire_enum(BatchBy::ALL, BatchBy::as_str, BatchBy::from_wire);
     assert_eq!(ActivationTiming::ALL.len(), 5);
     assert_eq!(
         ActivationTiming::ALL
@@ -949,9 +951,31 @@ fn req_dsl_006_event_matcher_members() {
         r#"{"kind":"DIES","bind":[]}"#,
         r#"{"kind":"DIES","batch":"ALL"}"#,
         r#"{"kind":"DIES","batch":null}"#,
+        r#"{"kind":"DIES","batchBy":"PLAYER"}"#,
+        r#"{"kind":"DIES","batch":"EACH","batchBy":"PLAYER"}"#,
+        r#"{"kind":"DIES","batch":"ONE_OR_MORE","batchBy":"player"}"#,
+        r#"{"kind":"DIES","batch":"ONE_OR_MORE","batchBy":"CONTROLLER"}"#,
+        r#"{"kind":"DIES","batch":"ONE_OR_MORE","batchBy":null}"#,
+        r#"{"kind":"DIES","batch":"ONE_OR_MORE","batchBy":["PLAYER"]}"#,
         r#"{"kind":"DIES","subject":{"players":"ALL_PLAYERS","zones":["HAND"]}}"#,
     ] {
         reject::<EventMatcher>(doc);
+    }
+}
+
+/// REQ-DSL-006: `batchBy` is decoded and written only with a `ONE_OR_MORE` batch; it is omitted
+/// when absent, so older definitions keep their canonical bytes.
+#[test]
+fn req_dsl_006_event_matcher_batch_by() {
+    let doc = r#"{"kind":"MILLED","batch":"ONE_OR_MORE","batchBy":"PLAYER"}"#;
+    let m: EventMatcher = accept(doc);
+    assert_eq!(m.batch_by, Some(BatchBy::Player));
+    assert_eq!(serde_json::to_string(&m).expect("writes"), doc);
+    let plain: EventMatcher = accept(r#"{"kind":"MILLED","batch":"ONE_OR_MORE"}"#);
+    assert_eq!(plain.batch_by, None);
+    for batch in [None, Some(EventBatch::Each)] {
+        let bad = EventMatcher { batch, ..m.clone() };
+        assert!(serde_json::to_string(&bad).is_err());
     }
 }
 

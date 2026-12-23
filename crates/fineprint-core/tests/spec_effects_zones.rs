@@ -134,6 +134,55 @@ fn search(count: i64, to: Zone, choice: Option<ChoiceSpec>) -> Instruction {
     }
 }
 
+/// The APNAP order of three players for each active player (CR 101.4).
+const APNAP: [(PlayerId, [PlayerId; 3]); 3] =
+    [(P1, [P1, P2, P3]), (P2, [P2, P3, P1]), (P3, [P3, P1, P2])];
+
+/// The events of the only batch with events that `r` emitted.
+fn only_batch(r: &Run) -> Vec<GameEvent> {
+    let mut batches: Vec<_> = r.emitted_events();
+    batches.retain(|b| !b.is_empty());
+    assert_eq!(batches.len(), 1, "one simultaneous batch: {batches:?}");
+    batches.remove(0)
+}
+
+/// The moved objects of `events`, in order.
+fn moved(events: &[GameEvent]) -> Vec<ObjectId> {
+    zone_changes(events).iter().map(|z| z.0).collect()
+}
+
+/// The owner of every moved object of `events`, in order.
+fn owners(r: &Run, events: &[GameEvent]) -> Vec<PlayerId> {
+    moved(events)
+        .iter()
+        .map(|o| r.before.zones.object(*o).expect("before").owner)
+        .collect()
+}
+
+/// Every player searches their own library.
+fn search_all(count: i64, to: Zone, position: Option<DslPosition>) -> Instruction {
+    Instruction::SearchLibrary {
+        player: all_players(),
+        selector: creatures_in_library(),
+        count: lit(count),
+        to_zone: to,
+        position,
+        choice: None,
+    }
+}
+
+/// Whether each request selects (`S`) or orders (`O`), with its chooser.
+fn asked(r: &Run) -> Vec<(char, PlayerId)> {
+    r.requests
+        .iter()
+        .map(|q| match &q.payload {
+            ChoicePayload::SelectObjectsFromZone { .. } => ('S', q.chooser),
+            ChoicePayload::OrderCards { .. } => ('O', q.chooser),
+            other => panic!("unexpected request {other:?}"),
+        })
+        .collect()
+}
+
 fn draws_of(batches: &[Vec<GameEvent>]) -> Vec<PlayerId> {
     batches
         .iter()
@@ -301,7 +350,7 @@ fn z2_mill_top_cards_one_batch_top_first() {
     let lib = h.library(P1, &[Card::Land, Card::Instant, Card::Artifact]);
     let r = ordered_zone(h, &ctx(P1), &mill(you(), 2), None, &lib[..2]);
     let batches = r.emitted_events();
-    assert_eq!(batches.len(), 1, "one batch per player");
+    assert_eq!(batches.len(), 1, "one batch");
     let zc = zone_changes(&batches[0]);
     assert_eq!(zc.len(), 2);
     assert_eq!(zc[0].0, lib[0]);
@@ -342,22 +391,118 @@ fn z2_mill_five_from_three_card_library_mills_three() {
     assert_eq!(r.after.contents(ZoneId::Graveyard(P1)).len(), 3);
 }
 
-/// REQ-DSL-010, REQ-CORE-006: several players mill one batch each, in APNAP order.
+/// REQ-DSL-010, REQ-EVENT-001, REQ-CORE-006: several players mill in ONE batch, listed by
+/// player in APNAP order (P3 active: P3, P1, P2) and top card first within a player.
 #[test]
-fn z2_mill_apnap_one_batch_per_player() {
-    // CR 608.2f: APNAP order is used to make the primary determination.
+fn z2_mill_all_players_one_batch_in_apnap_order() {
+    // CR 101.4, CR 608.2f: the actions happen simultaneously; APNAP order is the primary
+    // determination of the order. CR 404.3: each owner arranges their own milled cards.
     let mut h = Host::three(P3);
     let mut libs = Vec::new();
     for p in [P1, P2, P3] {
-        libs.push(h.library(p, &[Card::Land, Card::Land]));
+        libs.push(h.library(p, &[Card::Land, Card::Instant, Card::Land]));
     }
-    let r = run(h, ZONE, &ctx(P1), &mill(all_players(), 1)).ok();
-    let batches = r.emitted_events();
-    let nonempty: Vec<&Vec<GameEvent>> = batches.iter().filter(|b| !b.is_empty()).collect();
-    assert_eq!(nonempty.len(), 3);
-    let firsts: Vec<ObjectId> = nonempty.iter().map(|b| zone_changes(b)[0].0).collect();
-    // P3 active: P3, P1, P2.
-    assert_eq!(firsts, vec![libs[2][0], libs[0][0], libs[1][0]]);
+    let r = run(h.clone(), ZONE, &ctx(P1), &mill(all_players(), 1)).ok();
+    assert_eq!(
+        moved(&only_batch(&r)),
+        vec![libs[2][0], libs[0][0], libs[1][0]]
+    );
+    assert!(
+        zone_changes(&only_batch(&r))
+            .iter()
+            .all(|z| z.2 == ZoneChangeCause::Mill && z.1.to == ZoneKind::Graveyard)
+    );
+
+    // Two each: one ordering question per owner, in the same order, answered bottom card first.
+    let answers: Vec<_> = [2, 0, 1]
+        .map(|i: usize| graveyard_order(&[libs[i][1], libs[i][0]]))
+        .into();
+    let r = run_with(h, ZONE, &ctx(P1), &mill(all_players(), 2), &answers).ok();
+    let want: Vec<ObjectId> = [2, 0, 1]
+        .iter()
+        .flat_map(|i| libs[*i][..2].to_vec())
+        .collect();
+    assert_eq!(
+        moved(&only_batch(&r)),
+        want,
+        "top card first within a player"
+    );
+    for (i, (p, lib)) in [(P3, &libs[2]), (P1, &libs[0]), (P2, &libs[1])]
+        .iter()
+        .enumerate()
+    {
+        check_order(&r, i, *p, &[lib[1], lib[0]]);
+    }
+}
+
+/// REQ-DSL-010, REQ-EVENT-001: the batch order follows the active player, also for a player
+/// reference that lists some of the players in another order.
+#[test]
+fn z2_mill_batch_order_for_every_active_player() {
+    // CR 101.4, CR 608.2f.
+    for (active, order) in APNAP {
+        let mut h = Host::three(active);
+        for p in [P1, P2, P3] {
+            h.library(p, &[Card::Land, Card::Land]);
+        }
+        let r = run(h.clone(), ZONE, &ctx(P1), &mill(all_players(), 1)).ok();
+        assert_eq!(owners(&r, &only_batch(&r)), order, "active {active:?}");
+
+        let c = bind(ctx(P1), "ps", rp(&[P3, P1]));
+        let r = run(h, ZONE, &c, &mill(psel("ps"), 1)).ok();
+        let want: Vec<PlayerId> = order.into_iter().filter(|p| *p != P2).collect();
+        assert_eq!(owners(&r, &only_batch(&r)), want, "active {active:?}");
+    }
+}
+
+/// REQ-DSL-010: in an each-player mill a player with a short library mills what they have, one
+/// with an empty library nothing, and the others are not affected.
+#[test]
+fn z2_mill_all_players_short_and_empty_libraries() {
+    // CR 701.17b: they mill as many as possible.
+    let mut h = Host::three(P2);
+    let one = h.library(P3, &[Card::Land]);
+    let three = h.library(P1, &[Card::Land, Card::Instant, Card::Artifact]);
+    let r = run_with(
+        h,
+        ZONE,
+        &ctx(P1),
+        &mill(all_players(), 2),
+        &[graveyard_order(&three[..2])],
+    )
+    .ok();
+    assert_eq!(moved(&only_batch(&r)), vec![one[0], three[0], three[1]]);
+    check_order(&r, 0, P1, &three[..2]);
+    assert!(r.after.contents(ZoneId::Graveyard(P2)).is_empty());
+    assert_eq!(r.after.contents(ZoneId::Library(P1)).len(), 1);
+
+    let empty = Host::three(P2);
+    let r = run(empty, ZONE, &ctx(P1), &mill(all_players(), 2)).ok();
+    assert!(r.executed_events().is_empty());
+    r.assert_world_unchanged();
+}
+
+/// REQ-DSL-010, REQ-EVENT-001: a mill replacement applies to every player's cards of the one
+/// batch.
+#[test]
+fn z2_mill_all_players_replacement_applies_to_every_card() {
+    // CR 101.4, CR 608.2f.
+    let mut h = Host::three(P2);
+    let mut top = Vec::new();
+    for p in [P1, P2, P3] {
+        top.extend(h.library(p, &[Card::Land, Card::Land, Card::Land])[..2].to_vec());
+    }
+    h.register(fx(
+        1,
+        m_cause(ZoneChangeCause::Mill),
+        Action::Modify(Modification::SetDestination(ZoneKind::Exile)),
+    ));
+    let r = run(h, ZONE, &ctx(P1), &mill(all_players(), 2)).ok();
+    assert_eq!(only_batch(&r).len(), 6);
+    assert_eq!(r.applications(), vec![eid(1); 6]);
+    for o in top {
+        assert_eq!(r.after.zone_of_card(o), Some(ZoneId::Exile));
+    }
 }
 
 /// REQ-DSL-010, REQ-EVENT-001: a replacement of milled cards' zone change applies.
@@ -559,6 +704,126 @@ fn z3_discard_choice_protocol() {
     assert_eq!(q.chooser, P1);
     assert_eq!((q.min, q.max), (2, 2));
     assert_eq!(after.contents(ZoneId::Hand(P1)), vec![a]);
+}
+
+/// REQ-DSL-010, REQ-CORE-001, REQ-ZONE-001: when every player discards, every selection is asked
+/// before anything moves, in APNAP order; then the cards leave in ONE batch listed by player in
+/// APNAP order; then each owner orders their own cards, in APNAP order.
+#[test]
+fn z3_discard_all_players_choose_first_then_one_batch() {
+    // CR 101.4, CR 608.2e: the choices are made in APNAP order, then the action is processed
+    // simultaneously. CR 701.9b, CR 404.3.
+    for (active, order) in APNAP {
+        let mut h = Host::three(active);
+        for p in [P1, P2, P3] {
+            for c in [Card::Land, Card::Instant, Card::Artifact] {
+                h.add(ZoneKind::Hand, p, c);
+            }
+        }
+        let hand = |p: PlayerId| h.contents(ZoneId::Hand(p));
+        // One card each: only the three selections. Everyone discards their last card.
+        let answers = order.map(|p| pick(&[hand(p)[2]]));
+        let instr = discard(all_players(), 1, None);
+        let r = run_with(h.clone(), ZONE, &ctx(P1), &instr, &answers).ok();
+        assert_eq!(asked(&r), order.map(|p| ('S', p)));
+        for (q, p) in r.requests.iter().zip(order) {
+            assert_eq!((q.min, q.max), (1, 1));
+            assert_eq!(candidates(q), sorted(&hand(p)), "nobody has discarded yet");
+        }
+        let batch = only_batch(&r);
+        assert_eq!(moved(&batch), order.map(|p| hand(p)[2]));
+        assert!(
+            zone_changes(&batch)
+                .iter()
+                .all(|z| z.2 == ZoneChangeCause::Discard)
+        );
+        // Bounds, rejection, and the same result answered in one go.
+        let bad = pick(&[hand(order[1])[0]]);
+        let (_, after) = protocol_check(h.clone(), ZONE, &ctx(P1), &instr, &answers, &bad);
+        assert_eq!(after.hash(), r.hash);
+
+        // Two cards each: three selections, then three orderings.
+        let mut answers: Vec<_> = order
+            .iter()
+            .map(|p| pick(&[hand(*p)[0], hand(*p)[2]]))
+            .collect();
+        answers.extend(
+            order
+                .iter()
+                .map(|p| graveyard_order(&[hand(*p)[2], hand(*p)[0]])),
+        );
+        let instr = discard(all_players(), 2, None);
+        let r = run_with(h.clone(), ZONE, &ctx(P1), &instr, &answers).ok();
+        let mut want: Vec<_> = order.iter().map(|p| ('S', *p)).collect();
+        want.extend(order.iter().map(|p| ('O', *p)));
+        assert_eq!(asked(&r), want);
+        assert_eq!(
+            owners(&r, &only_batch(&r)),
+            order.iter().flat_map(|p| [*p; 2]).collect::<Vec<_>>()
+        );
+        for (i, p) in order.iter().enumerate() {
+            check_order(&r, 3 + i, *p, &[hand(*p)[2], hand(*p)[0]]);
+        }
+    }
+}
+
+/// REQ-DSL-010: players who must discard their whole hand are not asked, players without cards
+/// discard nothing, and all of it is still one batch in APNAP order.
+#[test]
+fn z3_discard_all_players_uneven_hands_one_batch() {
+    // CR 101.4, CR 701.9b.
+    let mut h = Host::three(P2);
+    let a = h.add(ZoneKind::Hand, P1, Card::Land);
+    let b = h.add(ZoneKind::Hand, P2, Card::Land);
+    let c = h.add(ZoneKind::Hand, P2, Card::Instant);
+    let instr = discard(all_players(), 1, None);
+    let r = run_with(h, ZONE, &ctx(P1), &instr, &[pick(&[c])]).ok();
+    assert_eq!(asked(&r), vec![('S', P2)]);
+    assert_eq!(moved(&only_batch(&r)), vec![c, a]);
+    assert_eq!(r.after.contents(ZoneId::Hand(P2)), vec![b]);
+}
+
+/// REQ-DSL-010, REQ-CORE-001, REQ-CORE-006: a random discard by every player draws from the
+/// state's PRNG player by player in APNAP order, exactly as the same discards one player at a
+/// time, moves the cards in one batch, and is the same on a clone.
+#[test]
+fn z3_discard_all_players_random_uses_the_prng_in_apnap_order() {
+    // CR 701.9b: a random discard. CR 101.4, CR 608.2f.
+    let mut s = spec(you(), ChoiceKind::Objects);
+    s.random = Some(true);
+    for (active, order) in APNAP {
+        for seed in 0..12 {
+            let mut h = Host::with(3, active, seed);
+            for (p, n) in [(P1, 5), (P2, 7), (P3, 9)] {
+                for _ in 0..n {
+                    h.add(ZoneKind::Hand, p, Card::Land);
+                }
+            }
+            let together = discard(all_players(), 1, Some(s.clone()));
+            let r = run(h.clone(), ZONE, &ctx(P1), &together).ok();
+            assert_eq!(owners(&r, &only_batch(&r)), order);
+            assert!(!r.after.random_calls.is_empty(), "random_below was used");
+            let again = run(h.clone(), ZONE, &ctx(P1), &together).ok();
+            assert_eq!(again.hash, r.hash, "deterministic on a clone");
+
+            let mut one = h;
+            let mut picked = Vec::new();
+            for p in order {
+                let c = bind(ctx(P1), "p", rp(&[p]));
+                let single = discard(psel("p"), 1, Some(s.clone()));
+                let r = run(one, ZONE, &c, &single).ok();
+                picked.extend(moved(&only_batch(&r)));
+                one = r.after;
+            }
+            assert_eq!(moved(&only_batch(&r)), picked, "seed {seed}");
+            assert_eq!(r.after.random_calls, one.random_calls, "seed {seed}");
+            assert_eq!(
+                r.after.game.state_hash(),
+                one.game.state_hash(),
+                "the PRNG ends in the same state"
+            );
+        }
+    }
 }
 
 // =============================================================================================
@@ -932,6 +1197,227 @@ fn z5_search_choice_protocol() {
     assert_eq!(q.chooser, P1);
     assert_eq!((q.min, q.max), (0, 1));
     assert_eq!(after.zone_of_card(lib[1]), Some(ZoneId::Hand(P1)));
+}
+
+/// REQ-DSL-010, REQ-CORE-001: when every player searches, each looks at their own library, all
+/// decide first in APNAP order, and the found cards move in ONE batch in APNAP order.
+#[test]
+fn z5_search_all_players_choose_first_then_one_batch() {
+    // CR 701.23i: the players look at the same time, then decide in APNAP order. CR 101.4.
+    for (active, order) in APNAP {
+        let mut h = Host::three(active);
+        for p in [P1, P2, P3] {
+            h.library(p, &[Card::Creature(1, 1), Card::Land, Card::Creature(2, 2)]);
+        }
+        let lib = |p: PlayerId| h.contents(ZoneId::Library(p));
+        let instr = search_all(1, Zone::Hand, None);
+        let answers = order.map(|p| pick(&[lib(p)[2]]));
+        let r = run_with(h.clone(), ZONE, &ctx(P1), &instr, &answers).ok();
+        assert_eq!(asked(&r), order.map(|p| ('S', p)));
+        for (q, p) in r.requests.iter().zip(order) {
+            assert_eq!((q.min, q.max), (0, 1));
+            assert_eq!(candidates(q), sorted(&[lib(p)[0], lib(p)[2]]));
+        }
+        assert_eq!(moved(&only_batch(&r)), order.map(|p| lib(p)[2]));
+        for p in order {
+            assert_eq!(
+                r.after.cards_in(ZoneId::Hand(p)),
+                vec![card(&r.before, lib(p)[2])]
+            );
+            for o in r.after.contents(ZoneId::Library(p)) {
+                assert_eq!(r.after.known_to(o), [p].into(), "only the searcher knows");
+            }
+        }
+        let bad = pick(&[lib(order[1])[0]]);
+        let (_, after) = protocol_check(h.clone(), ZONE, &ctx(P1), &instr, &answers, &bad);
+        assert_eq!(after.hash(), r.hash);
+
+        // The second player finds nothing: the others still move together.
+        let mut answers = answers;
+        answers[1] = pick(&[]);
+        let r = run_with(h.clone(), ZONE, &ctx(P1), &instr, &answers).ok();
+        assert_eq!(
+            moved(&only_batch(&r)),
+            vec![lib(order[0])[2], lib(order[2])[2]]
+        );
+    }
+}
+
+/// REQ-DSL-010, REQ-ZONE-001: several players each putting two searched cards into a graveyard
+/// order them after every search, in APNAP order.
+#[test]
+fn z5_search_all_players_to_graveyard_orders_in_apnap_order() {
+    // CR 404.3, CR 101.4, CR 701.23i.
+    let order = [P3, P1, P2];
+    let mut h = Host::three(P3);
+    for p in [P1, P2, P3] {
+        h.library(p, &[Card::Creature(1, 1), Card::Land, Card::Creature(2, 2)]);
+    }
+    let two = |p: PlayerId| {
+        let l = h.contents(ZoneId::Library(p));
+        [l[0], l[2]]
+    };
+    let mut answers: Vec<_> = order.iter().map(|p| pick(&two(*p))).collect();
+    answers.extend(order.iter().map(|p| graveyard_order(&two(*p))));
+    let instr = search_all(2, Zone::Graveyard, None);
+    let r = run_with(h.clone(), ZONE, &ctx(P1), &instr, &answers).ok();
+    assert_eq!(
+        asked(&r),
+        [
+            ('S', P3),
+            ('S', P1),
+            ('S', P2),
+            ('O', P3),
+            ('O', P1),
+            ('O', P2)
+        ]
+    );
+    assert_eq!(only_batch(&r).len(), 6);
+    for (i, p) in order.iter().enumerate() {
+        check_order(&r, 3 + i, *p, &two(*p));
+    }
+}
+
+/// REQ-DSL-010, REQ-ZONE-001: several players each putting two searched cards on top (or on the
+/// bottom) of their library arrange them after every search, in APNAP order.
+#[test]
+fn z5_search_all_players_to_library_orders_in_apnap_order() {
+    // CR 401.4: the owner may arrange the cards in any order. CR 101.4, CR 701.23i.
+    for (active, order) in APNAP {
+        for bottom in [false, true] {
+            let mut h = Host::three(active);
+            for p in [P1, P2, P3] {
+                h.library(p, &[Card::Land, Card::Creature(1, 1), Card::Creature(2, 2)]);
+            }
+            let lib = |p: PlayerId| h.contents(ZoneId::Library(p));
+            let position = if bottom {
+                DslPosition::Bottom
+            } else {
+                DslPosition::Top
+            };
+            // Each player arranges the lower creature first.
+            let preferred: Vec<ObjectId> = order
+                .iter()
+                .flat_map(|p| [lib(*p)[2], lib(*p)[1]])
+                .collect();
+            let r = drive(
+                h.clone(),
+                ZONE,
+                &ctx(P1),
+                &search_all(2, Zone::Library, Some(position)),
+                |_, q| match &q.payload {
+                    ChoicePayload::SelectObjectsFromZone { .. } => pick(&candidates(q)),
+                    _ => order_answer(q, &preferred),
+                },
+            )
+            .ok();
+            let mut want: Vec<_> = order.iter().map(|p| ('S', *p)).collect();
+            want.extend(order.iter().map(|p| ('O', *p)));
+            assert_eq!(asked(&r), want, "active {active:?} bottom {bottom}");
+            assert_eq!(only_batch(&r).len(), 6);
+            for (q, p) in r.requests[3..].iter().zip(order) {
+                assert_eq!(q.reason.cr, "CR 401.4");
+                assert_eq!(order_cards(q), sorted(&lib(p)[1..]));
+                let l = lib(p);
+                let want = if bottom {
+                    [l[0], l[2], l[1]]
+                } else {
+                    [l[2], l[1], l[0]]
+                };
+                assert_eq!(
+                    r.after.cards_in(ZoneId::Library(p)),
+                    cards(&r.before, &want)
+                );
+            }
+        }
+    }
+}
+
+/// REQ-DSL-010, REQ-EVENT-001, REQ-CORE-001: for 200 seeded random three-player boards, an
+/// each-player MILL, DISCARD (chosen or random) or SEARCH emits at most one batch, listed by
+/// player in APNAP order, asks every selection before every ordering, and leaves every zone and
+/// the PRNG as the same instruction applied to one player after another does.
+#[test]
+fn zone_property_all_players_batch_equals_one_player_after_another() {
+    // CR 101.4, CR 608.2e, CR 608.2f, CR 701.23i, CR 404.3.
+    let kinds = [Card::Land, Card::Instant, Card::Creature(1, 1)];
+    for seed in 0..200_u64 {
+        let mut rng = Lcg::new(seed ^ 0x0381);
+        let (active, order) = rng.pick(&APNAP);
+        let mut h = Host::with(3, active, seed);
+        for p in [P1, P2, P3] {
+            for _ in 0..rng.below(5) {
+                h.add(ZoneKind::Library, p, rng.pick(&kinds));
+            }
+            for _ in 0..rng.below(5) {
+                h.add(ZoneKind::Hand, p, rng.pick(&kinds));
+            }
+        }
+        let n = rng.range(0, 4);
+        let which = rng.below(4);
+        let to = rng.pick(&[Zone::Hand, Zone::Graveyard, Zone::Library, Zone::Exile]);
+        let instr = |player: PlayerSelectorAST| match which {
+            0 => mill(player, n),
+            1 => discard(player, n, None),
+            2 => {
+                let mut s = spec(you(), ChoiceKind::Objects);
+                s.random = Some(true);
+                discard(player, n, Some(s))
+            }
+            _ => Instruction::SearchLibrary {
+                player,
+                selector: creatures_in_library(),
+                count: lit(n),
+                to_zone: to,
+                position: None,
+                choice: None,
+            },
+        };
+        // Selections take the first offered cards up to the maximum; orderings the default.
+        let answer = |_: usize, q: &PendingChoiceRequest| match &q.payload {
+            ChoicePayload::SelectObjectsFromZone { .. } => pick(&candidates(q)[..q.max as usize]),
+            _ => q.default_on_timeout.clone(),
+        };
+        let r = drive(h.clone(), ZONE, &ctx(P1), &instr(all_players()), answer).ok();
+        let batches: Vec<_> = r
+            .emitted_events()
+            .into_iter()
+            .filter(|b| !b.is_empty())
+            .collect();
+        assert!(batches.len() <= 1, "seed {seed}: {batches:?}");
+        let rank = |p: &PlayerId| order.iter().position(|o| o == p).expect("a player");
+        let moved_by: Vec<usize> = owners(&r, &batches.concat()).iter().map(rank).collect();
+        assert!(moved_by.is_sorted(), "seed {seed}: {moved_by:?}");
+        // ('S', _) before ('O', _), each group in APNAP order.
+        let keys: Vec<_> = asked(&r)
+            .iter()
+            .map(|(k, p)| (*k == 'O', rank(p)))
+            .collect();
+        assert!(keys.is_sorted(), "seed {seed}: {keys:?}");
+
+        let mut one = h;
+        for p in order {
+            let c = bind(ctx(P1), "p", rp(&[p]));
+            one = drive(one, ZONE, &c, &instr(psel("p")), answer).ok().after;
+        }
+        for p in [P1, P2, P3] {
+            for z in [ZoneId::Library(p), ZoneId::Hand(p), ZoneId::Graveyard(p)] {
+                assert_eq!(r.after.cards_in(z), one.cards_in(z), "seed {seed}: {z:?}");
+            }
+        }
+        assert_eq!(
+            r.after.cards_in(ZoneId::Exile),
+            one.cards_in(ZoneId::Exile),
+            "seed {seed}"
+        );
+        assert_eq!(r.after.random_calls, one.random_calls, "seed {seed}");
+        assert_eq!(
+            r.after.game.state_hash(),
+            one.game.state_hash(),
+            "seed {seed}"
+        );
+        r.after.assert_zones_consistent();
+    }
 }
 
 // =============================================================================================

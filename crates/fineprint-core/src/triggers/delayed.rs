@@ -250,7 +250,8 @@ impl DelayedTriggers {
     ///
     /// Each element whose (source, ability id) is a delayed registration is considered with
     /// the event bindings overlaid by the captured bindings (the captured value wins on a name
-    /// clash). If the stored ability has an intervening "if", it is checked here with
+    /// clash; [`BATCH_PLAYER`](super::BATCH_PLAYER) can't be captured, so it is always the
+    /// event's). If the stored ability has an intervening "if", it is checked here with
     /// [`TriggerEnv::condition_holds`] and those overlaid bindings, in the view detection used
     /// for that element ([`StateView::PreEvent`] if `look_back` is set, else
     /// [`StateView::PostEvent`]), for a registration whose ability id is `delayed#<n>` (as in
@@ -270,7 +271,8 @@ impl DelayedTriggers {
     /// [`TriggerOrigin::Delayed`], the `delayed#<n>` ability id, the overlaid bindings, and
     /// option, targets and modes as [`PendingTrigger::from_waiting`]. A one-shot registration
     /// yields at most one pending trigger, holding the passing occurrences for its controller to
-    /// choose before placement (CR 603.7b). A dropped element does not consume it. A registration with a stated duration yields one per passing element and
+    /// choose before placement (CR 603.7b); the groups of a `batchBy: "PLAYER"` matcher are such
+    /// occurrences, one per affected player. A dropped element does not consume it. A registration with a stated duration yields one per passing element and
     /// stays. Other elements are ignored.
     pub fn take_triggered<E: TriggerEnv + ?Sized>(
         &mut self,

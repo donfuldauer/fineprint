@@ -452,6 +452,7 @@ fn event(
         filters,
         bind,
         batch: None,
+        batch_by: None,
     })
 }
 
