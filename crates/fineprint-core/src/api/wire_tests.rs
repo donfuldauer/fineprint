@@ -8,11 +8,17 @@
 use fineprint_base::ids::{ObjectId, PlayerId};
 use fineprint_base::prng::Pcg64Dxsm;
 
-use super::test_support::{P1, P2, play, started};
+use super::test_support::{GREEN, P1, P2, config, engine, play, started, variant};
 use super::wire::{AnswerWire, SessionWire, TerminalWire};
-use super::{ApiError, IRulesEngine, MatchSessionId, PriorityYieldConfig, RulesEngine, YieldPoint};
+use super::{
+    ApiError, ForkOptions, IRulesEngine, MatchConfig, MatchSessionId, PriorityYieldConfig,
+    RulesEngine, YieldPoint,
+};
 use crate::choice::{ChoiceResponse, ChoiceTarget, ChoiceValue};
-use crate::format::TimeoutPolicy;
+use crate::format::{PolicyAction, TimeoutPolicy};
+use crate::sandbox::{PlayerMutation, SandboxCommand, SandboxRequest};
+use crate::zones::{Position, ZoneId};
+use fineprint_dsl::card::{CardDefinitionDSL, LayoutBehavior, SupportStatus};
 
 /// Restores `id` of `e` into `e` and checks the round trip: same pending choice, byte-stable
 /// re-serialization; then plays both sessions on and compares every result.
@@ -366,4 +372,354 @@ fn req_api_005_legacy_answer_fields_are_strict() {
         .expect("object")
         .remove("harmonize");
     assert!(from_value::<ResponseWire>(value).is_err());
+}
+
+const BUILDER: &str = "test.drone_builder";
+const TOKEN: &str = "test.drone_token";
+const VAULT: &str = "test.vault";
+/// Sorts before every other synthetic id.
+const VAULT_2: &str = "test.a_vault";
+
+/// A card that creates [`TOKEN`], then that token.
+fn builder_and_token() -> [CardDefinitionDSL; 2] {
+    [
+        include_bytes!("../../../../tests/fixtures/cards/demo/drone_builder.json").as_slice(),
+        include_bytes!("../../../../tests/fixtures/cards/demo/drone_token.json").as_slice(),
+    ]
+    .map(|b| CardDefinitionDSL::from_json(b).expect("fixture loads"))
+}
+
+/// A dungeon: every match that opens with it issues each player a card of it.
+fn dungeon(id: &str) -> CardDefinitionDSL {
+    let mut d = variant(id, SupportStatus::AutoParsed);
+    d.layout = LayoutBehavior::Dungeon;
+    let face = &mut d.faces[0];
+    face.name = id.to_owned();
+    face.card_types = vec!["Dungeon".to_owned()];
+    face.abilities = serde_json::from_value(serde_json::json!([
+        {"kind":"KEYWORD","abilityId":"layout","keyword":"DUNGEON_LAYOUT","params":{"rooms":[
+            {"id":"hall","exits":["vault"]},{"id":"vault","exits":[]}]}}
+    ]))
+    .expect("rooms");
+    d.seal().expect("seals")
+}
+
+fn register(e: &mut RulesEngine, defs: impl IntoIterator<Item = CardDefinitionDSL>) {
+    let report = e.register_card_definitions(defs.into_iter().collect());
+    assert!(report.rejected.is_empty(), "{report:?}");
+}
+
+fn command(command: SandboxCommand) -> SandboxRequest {
+    SandboxRequest {
+        command,
+        run_sba_and_triggers_after: false,
+    }
+}
+
+fn spawn(card: &str, zone: ZoneId) -> SandboxRequest {
+    command(SandboxCommand::SpawnCard {
+        card_def_id: card.to_owned(),
+        zone,
+        position: Position::Bottom,
+        owner: P1,
+        controller: P1,
+        face_down: false,
+    })
+}
+
+fn run(e: &mut RulesEngine, id: MatchSessionId, request: &SandboxRequest) {
+    e.execute_sandbox_command(id, request).expect("edit");
+}
+
+fn set_life(n: i64) -> SandboxRequest {
+    command(SandboxCommand::MutatePlayer {
+        player: P1,
+        mutations: vec![PlayerMutation::SetLife(n)],
+    })
+}
+
+/// The recorded late entries of a session.
+fn late(e: &RulesEngine, id: MatchSessionId) -> Vec<(usize, Vec<String>)> {
+    let bytes = e.serialize_state(id).expect("bytes");
+    SessionWire::from_bytes(&bytes).expect("decodes").late_cards
+}
+
+fn entry(at: usize, ids: &[&str]) -> (usize, Vec<String>) {
+    (at, ids.iter().map(|&i| i.to_owned()).collect())
+}
+
+fn has_field(bytes: &[u8]) -> bool {
+    bytes.windows(9).any(|w| w == b"lateCards")
+}
+
+/// A config that also admits dungeons, whose definitions register as UNSUPPORTED.
+fn open_config() -> MatchConfig {
+    let mut c = config(TimeoutPolicy::AutoPass);
+    c.format.card_policy.on_unsupported = PolicyAction::Warn;
+    c
+}
+
+/// A started match, two decisions in, on an engine that learns `late` only then.
+fn learned(late: impl IntoIterator<Item = CardDefinitionDSL>) -> (RulesEngine, MatchSessionId) {
+    let mut e = engine();
+    let id = e.create_match(open_config(), 53).expect("match");
+    play(&mut e, id, 2);
+    register(&mut e, late);
+    (e, id)
+}
+
+/// Edits: 0 life, 1 late card with its token, 2 opening card, 3 late dungeon.
+fn two_late_spawns() -> (RulesEngine, MatchSessionId) {
+    let [builder, token] = builder_and_token();
+    let (mut e, id) = learned([builder, token, dungeon(VAULT)]);
+    run(&mut e, id, &set_life(17));
+    run(&mut e, id, &spawn(BUILDER, ZoneId::Battlefield));
+    run(&mut e, id, &spawn(GREEN, ZoneId::Battlefield));
+    play(&mut e, id, 3);
+    run(&mut e, id, &spawn(VAULT, ZoneId::Command));
+    (e, id)
+}
+
+/// REQ-API-002: a save without late cards has no `lateCards` member and keeps its bytes.
+#[test]
+fn req_api_002_saves_without_late_cards_are_unchanged() {
+    let (mut e, id) = learned([dungeon(VAULT)]);
+    for request in [
+        None,
+        Some(set_life(9)),
+        Some(spawn(GREEN, ZoneId::Hand(P1))),
+    ] {
+        if let Some(request) = request {
+            run(&mut e, id, &request);
+        }
+        assert!(!has_field(&e.serialize_state(id).expect("bytes")));
+        assert_eq!(late(&e, id), []);
+        check_round_trip(&mut e, id, 2);
+    }
+    // A rejected late spawn records nothing.
+    let nobody = command(SandboxCommand::SpawnCard {
+        card_def_id: VAULT.to_owned(),
+        zone: ZoneId::Command,
+        position: Position::Bottom,
+        owner: PlayerId::new(9),
+        controller: PlayerId::new(9),
+        face_down: false,
+    });
+    let before = e.serialize_state(id).expect("bytes");
+    e.execute_sandbox_command(id, &nobody).expect_err("nobody");
+    assert_eq!(e.serialize_state(id).expect("bytes"), before);
+}
+
+/// REQ-API-002, REQ-API-003, REQ-CORE-001: a dungeon first added by a sandbox spawn gets no
+/// opening cards when its save is restored.
+#[test]
+fn req_api_002_late_dungeon_round_trips() {
+    let (mut e, id) = learned([dungeon(VAULT)]);
+    run(&mut e, id, &spawn(VAULT, ZoneId::Command));
+    assert_eq!(late(&e, id), [entry(0, &[VAULT])]);
+    let bytes = e.serialize_state(id).expect("bytes");
+    assert!(has_field(&bytes));
+    // The same save as an older engine wrote it was never restorable, and still is not.
+    let legacy = edited(&bytes, |w| w.late_cards.clear());
+    assert!(matches!(
+        e.deserialize_state(&legacy),
+        Err(ApiError::CorruptState(_))
+    ));
+    // A second spawn adds no definition, and so no entry.
+    run(&mut e, id, &spawn(VAULT, ZoneId::Command));
+    assert_eq!(late(&e, id), [entry(0, &[VAULT])]);
+    check_round_trip(&mut e, id, 12);
+}
+
+/// REQ-API-002, REQ-API-003, REQ-CORE-001: each entry has the position of its edit and every id
+/// that edit added, tokens included; a restored session goes on recording.
+#[test]
+fn req_api_002_two_late_spawns_round_trip() {
+    let (mut e, id) = two_late_spawns();
+    let expected = [entry(1, &[BUILDER, TOKEN]), entry(3, &[VAULT])];
+    assert_eq!(late(&e, id), expected);
+    check_round_trip(&mut e, id, 4);
+
+    let bytes = e.serialize_state(id).expect("bytes");
+    let copy = e.deserialize_state(&bytes).expect("restores");
+    register(&mut e, [dungeon(VAULT_2)]);
+    for session in [id, copy] {
+        run(&mut e, session, &spawn(VAULT_2, ZoneId::Command));
+        assert_eq!(late(&e, session)[..2], expected);
+        assert_eq!(late(&e, session)[2..], [entry(4, &[VAULT_2])]);
+    }
+    assert_eq!(e.serialize_state(id), e.serialize_state(copy));
+    check_round_trip(&mut e, copy, 6);
+}
+
+/// REQ-API-002: an old save with a late card that is no dungeon restores as before.
+#[test]
+fn req_api_002_old_save_with_a_late_card_restores() {
+    let (mut e, id) = learned(builder_and_token());
+    run(&mut e, id, &spawn(BUILDER, ZoneId::Battlefield));
+    let bytes = e.serialize_state(id).expect("bytes");
+    let legacy = edited(&bytes, |w| w.late_cards.clear());
+    let copy = e.deserialize_state(&legacy).expect("restores");
+    assert_eq!(e.serialize_state(copy).expect("bytes"), legacy);
+    assert_eq!(e.get_pending_choice(copy), e.get_pending_choice(id));
+}
+
+/// REQ-API-002, REQ-API-003: an entry also lists the token of an opening card that was
+/// registered only after the match began. A restore takes both definitions from the save.
+#[test]
+fn req_api_002_late_token_of_an_opening_card() {
+    let [builder, token] = builder_and_token();
+    let mut e = engine();
+    register(&mut e, [builder]);
+    let mut c = open_config();
+    c.decks[0].main[0].card_def_id = BUILDER.to_owned();
+    let id = e.create_match(c, 53).expect("match");
+    register(&mut e, [token, dungeon(VAULT)]);
+    run(&mut e, id, &spawn(VAULT, ZoneId::Command));
+    assert_eq!(late(&e, id), [entry(0, &[TOKEN, VAULT])]);
+    check_round_trip(&mut e, id, 5);
+
+    // An engine whose definitions of the same ids differ.
+    let mut other = RulesEngine::new();
+    register(
+        &mut other,
+        [TOKEN, VAULT].map(|id| variant(id, SupportStatus::AutoParsed)),
+    );
+    let bytes = e.serialize_state(id).expect("bytes");
+    let copy = other.deserialize_state(&bytes).expect("restores");
+    assert_eq!(other.serialize_state(copy).expect("bytes"), bytes);
+}
+
+/// REQ-API-002, REQ-API-003: a rewind past the spawn keeps the entry and the save restores.
+#[test]
+fn req_api_002_late_card_survives_a_rewind() {
+    let mut e = engine();
+    let mut c = open_config();
+    c.format.allow_engine_undo = true;
+    let id = e.create_match(c, 53).expect("match");
+    play(&mut e, id, 3);
+    register(&mut e, [dungeon(VAULT)]);
+    let command_zone = |e: &RulesEngine, id| {
+        let state = e.get_omniscient_state(id).expect("state");
+        state.zones.command.len()
+    };
+    run(&mut e, id, &spawn(VAULT, ZoneId::Command));
+    assert_eq!(command_zone(&e, id), 1);
+    play(&mut e, id, 2);
+    run(
+        &mut e,
+        id,
+        &command(SandboxCommand::RewindToSnapshot { ticks: 3 }),
+    );
+    assert_eq!(command_zone(&e, id), 0, "rewound past the spawn");
+    assert_eq!(late(&e, id), [entry(0, &[VAULT])]);
+    check_round_trip(&mut e, id, 0);
+    run(&mut e, id, &spawn(VAULT, ZoneId::Command));
+    assert_eq!(late(&e, id), [entry(0, &[VAULT])]);
+    check_round_trip(&mut e, id, 6);
+}
+
+/// REQ-API-002, REQ-API-003: a late spawn round-trips in both kinds of forks, before and after
+/// the branch.
+#[test]
+fn req_api_002_late_cards_round_trip_in_forks() {
+    let (mut e, id) = two_late_spawns();
+    register(&mut e, [dungeon(VAULT_2)]);
+    for (determinize_for, before) in [(None, 2), (Some(P1), 0)] {
+        let options = ForkOptions {
+            determinize_for,
+            unknown_card_prior: crate::fork::UnknownCardPrior {
+                lists: [(P2, [(super::test_support::RED.to_owned(), 5)].into())].into(),
+            },
+            ..ForkOptions::default()
+        };
+        let child = e.fork_match(id, options).expect("fork");
+        assert_eq!(late(&e, child).len(), before);
+        run(&mut e, child, &spawn(VAULT_2, ZoneId::Command));
+        assert_eq!(late(&e, child).len(), before + 1);
+        let bytes = e.serialize_state(child).expect("bytes");
+        let copy = e.deserialize_state(&bytes).expect("restores");
+        assert_eq!(e.serialize_state(copy).expect("bytes"), bytes);
+        assert_eq!(play(&mut e, copy, 4), play(&mut e, child, 4));
+    }
+}
+
+/// REQ-API-002, R12: every malformed `lateCards` list is refused.
+#[test]
+fn req_api_002_tampered_late_cards_are_refused() {
+    let (mut e, id) = two_late_spawns();
+    let bytes = e.serialize_state(id).expect("bytes");
+    let good = edited(&bytes, |_| {});
+    assert_eq!(good, bytes);
+    assert!(e.deserialize_state(&good).is_ok());
+    let first = || entry(1, &[BUILDER, TOKEN]);
+    let last = || entry(3, &[VAULT]);
+    let (order, unknown) = ("not in edit order", "of an unknown edit");
+    let (kind, without) = ("spawns no card", "without the spawned card");
+    let (ids, saved) = ("not ascending", "not saved or is listed twice");
+    let refused = [
+        (order, vec![last(), first()]),
+        (order, vec![first(), first(), last()]),
+        (
+            order,
+            vec![entry(1, &[BUILDER]), entry(1, &[TOKEN]), last()],
+        ),
+        (unknown, vec![first(), last(), entry(4, &[GREEN])]),
+        (unknown, vec![first(), entry(4, &[VAULT])]),
+        (unknown, vec![first(), entry(usize::MAX, &[VAULT])]),
+        // An empty list.
+        (without, vec![entry(1, &[]), last()]),
+        (without, vec![first(), entry(2, &[]), last()]),
+        (ids, vec![entry(1, &[TOKEN, BUILDER]), last()]),
+        (ids, vec![entry(1, &[BUILDER, BUILDER, TOKEN]), last()]),
+        (
+            saved,
+            vec![entry(1, &[BUILDER, TOKEN, "test.unsaved"]), last()],
+        ),
+        (saved, vec![first(), entry(3, &[TOKEN, VAULT])]),
+        (kind, vec![entry(0, &[GREEN]), first(), last()]),
+        (kind, vec![entry(0, &[BUILDER, TOKEN]), last()]),
+        (without, vec![entry(1, &[TOKEN]), last()]),
+        (without, vec![first(), entry(2, &[VAULT])]),
+        // The configuration check runs without the late cards, so a deck card cannot be one.
+        (GREEN, vec![first(), entry(2, &[GREEN]), last()]),
+    ];
+    for (i, (reason, list)) in refused.into_iter().enumerate() {
+        let payload = edited(&bytes, |w| w.late_cards = list);
+        match e.deserialize_state(&payload) {
+            Err(ApiError::CorruptState(why)) => assert!(why.contains(reason), "{i}: {why}"),
+            other => panic!("{i}: {other:?}"),
+        }
+    }
+    // An indexed edit that is no sandbox request at all.
+    for json in ["", "{", "null", "[[[["] {
+        let payload = edited(&bytes, |w| w.edits[3].1 = json.to_owned());
+        assert!(matches!(
+            e.deserialize_state(&payload),
+            Err(ApiError::CorruptState(_))
+        ));
+    }
+    // The spawned card's definition is missing from the save.
+    let payload = edited(&bytes, |w| w.cards.retain(|c| !c.contains(VAULT)));
+    assert!(matches!(
+        e.deserialize_state(&payload),
+        Err(ApiError::CorruptState(_))
+    ));
+}
+
+/// REQ-API-002: the wire form is an array of `[editIndex, [cardDefId, ...]]` pairs (CR-088).
+#[test]
+fn req_api_002_late_cards_wire_shape() {
+    let (e, id) = two_late_spawns();
+    let bytes = e.serialize_state(id).expect("bytes");
+    let wire = SessionWire::from_bytes(&bytes).expect("decodes");
+    assert_eq!(
+        serde_json::to_value(&wire).expect("json")["lateCards"],
+        serde_json::json!([[1, [BUILDER, TOKEN]], [3, [VAULT]]])
+    );
+    // Fixed arrays and integers, straight after the member name.
+    let mut member = b"\xa9lateCards\x92\x92\x01\x92".to_vec();
+    member.push(0xa0 | u8::try_from(BUILDER.len()).expect("short"));
+    member.extend_from_slice(BUILDER.as_bytes());
+    assert!(bytes.windows(member.len()).any(|w| w == member));
 }

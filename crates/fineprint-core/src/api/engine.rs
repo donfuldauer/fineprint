@@ -354,6 +354,8 @@ struct Session {
     root: Option<Arc<fork::Root>>,
     sandbox: crate::sandbox::SandboxMode<Arc<World>>,
     edits: Vec<(usize, String)>,
+    /// The definitions each edit added to `origin.cards`: its index in `edits`, then their ids.
+    late_cards: Vec<(usize, Vec<String>)>,
     departures: Vec<(usize, usize, TerminalWire)>,
     delta: Vec<crate::view::OmniscientEvent>,
     journal: Option<Journal>,
@@ -655,6 +657,7 @@ impl Session {
             root,
             sandbox: crate::sandbox::SandboxMode::with_default_capacity(),
             edits: Vec::new(),
+            late_cards: Vec::new(),
             departures: Vec::new(),
             delta: Vec::new(),
             journal: None,
@@ -1180,6 +1183,7 @@ impl Session {
             cards,
             sandboxed: self.sandbox.sandboxed(),
             edits: self.edits.clone(),
+            late_cards: self.late_cards.clone(),
             departures: self.departures.clone(),
             answers: self.answers.iter().map(AnswerWire::from).collect(),
             shortcuts: self
@@ -1327,6 +1331,47 @@ fn check_config(
         }
     }
     Ok(())
+}
+
+/// The definitions one edit added, by `cardDefId`, with the edit's index.
+type LateCards = (usize, BTreeMap<String, CardDefinitionDSL>);
+
+/// Moves the definitions that `late` lists from `cards` to their edits (REQ-API-002). The
+/// entries are untrusted (R12): the indexes and each id list must be strictly ascending, every id
+/// must name a saved definition of no other entry, and each index must be that of a card spawn
+/// whose card the entry lists.
+fn split_late_cards(
+    late: Vec<(usize, Vec<String>)>,
+    edits: &[(usize, String)],
+    cards: &mut BTreeMap<String, CardDefinitionDSL>,
+) -> Result<Vec<LateCards>, String> {
+    if !late.is_sorted_by(|a, b| a.0 < b.0) {
+        return Err("late card entries are not in edit order".to_owned());
+    }
+    late.into_iter()
+        .map(|(at, ids)| {
+            let (_, json) = edits.get(at).ok_or("late cards of an unknown edit")?;
+            let request: crate::sandbox::SandboxRequest =
+                serde_json::from_str(json).map_err(|e| e.to_string())?;
+            let crate::sandbox::SandboxCommand::SpawnCard { card_def_id, .. } = request.command
+            else {
+                return Err("late cards of an edit that spawns no card".to_owned());
+            };
+            // An empty list fails here too.
+            if !ids.contains(&card_def_id) {
+                return Err("late cards without the spawned card".to_owned());
+            }
+            if !ids.is_sorted_by(|a, b| a < b) {
+                return Err("late card ids are not ascending".to_owned());
+            }
+            let defs = ids
+                .into_iter()
+                .map(|id| cards.remove_entry(&id))
+                .collect::<Option<_>>()
+                .ok_or("a late card is not saved or is listed twice")?;
+            Ok((at, defs))
+        })
+        .collect()
 }
 
 /// The concrete engine (REQ-API-001, REQ-API-002): the card registry, the ban lists and the
@@ -1480,6 +1525,8 @@ impl RulesEngine {
                 return Err("a card definition is listed twice".to_owned());
             }
         }
+        // The match opens without the definitions that a later edit added.
+        let late = split_late_cards(wire.late_cards, &wire.edits, &mut cards)?;
         let starting_player = wire.starting_player.map(PlayerId::new);
         // The ban list was checked when the match was created; the other deck checks, the
         // card support policy included, run again on the embedded definitions.
@@ -1516,6 +1563,7 @@ impl RulesEngine {
                 .map(|_| ())
                 .map_err(|e| e.to_string())
         };
+        let mut late = late.into_iter().peekable();
         let mut edits = wire.edits.into_iter().peekable();
         let mut departures = wire.departures.into_iter().peekable();
         let mut shortcuts = wire.shortcuts.into_iter().peekable();
@@ -1546,6 +1594,12 @@ impl RulesEngine {
                     break;
                 };
                 let request = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+                if let Some((at, defs)) = late.next_if(|(at, _)| *at == session.edits.len()) {
+                    session
+                        .late_cards
+                        .push((at, defs.keys().cloned().collect()));
+                    Arc::make_mut(&mut session.origin.cards).extend(defs);
+                }
                 session.edit(&request, json).map_err(|e| e.to_string())?;
             }
             if shortcuts.peek().is_some_and(|p| {
