@@ -694,18 +694,32 @@ impl World {
 
     pub(super) fn available_pool(&self, p: PlayerId, exclude: Option<ObjectId>) -> ManaPool {
         let mut pool = self.mana_pool(p).clone();
+        // CR 118.3, 605.3a. One source can be tapped for mana once and then sacrificed for mana
+        // by another ability, unless one ability does both.
         let mut largest = BTreeMap::new();
         for (id, a) in self.available_mana_abilities(p) {
             if Some(id) != exclude
                 && let Some(units) = self.production(id, &a)
             {
-                let best = largest.entry(id).or_insert_with(Vec::new);
+                let taps = self
+                    .activation(id, &a)
+                    .is_none_or(|a| a.cost.contains(&CostAST::TapSource));
+                let [tap, sacrifice, both]: &mut [Vec<_>; 3] = largest.entry(id).or_default();
+                let best = match (taps, self.mana_ability_uses_up_source(p, id, &a)) {
+                    (true, true) => both,
+                    (false, true) => sacrifice,
+                    (_, false) => tap,
+                };
                 if units.len() > best.len() {
                     *best = units;
                 }
             }
         }
-        for (id, units) in largest {
+        for (id, [mut units, sacrifice, both]) in largest {
+            units.extend(sacrifice);
+            if both.len() > units.len() {
+                units = both;
+            }
             for t in units {
                 pool.add(ManaUnit::new(t, id));
             }

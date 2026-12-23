@@ -353,3 +353,32 @@ fn req_cast_001_x_range_counts_the_sacrifice_reduction() {
         assert_eq!(g.life(), 21, "{word}");
     }
 }
+
+/// REQ-CAST-001, CR 107.3a, 605.3a: a source that can be tapped for mana and then sacrificed for
+/// mana counts twice in the range of X.
+#[test]
+fn req_cast_001_x_range_counts_tap_and_sacrifice_of_one_source() {
+    let both = [
+        json!({"cost":"TAP_SOURCE"}),
+        json!({"cost":"SACRIFICE","selector":{"ref":"SELF"},"count":one()}),
+    ];
+    for (abilities, most) in [
+        (json!([tap("a", "{G}"), sacrifice("b", "{G}")]), 2),
+        // One ability uses the source up, or the two both tap it.
+        (
+            json!([mana("a", json!(both), "{G}{G}{G}"), tap("b", "{G}")]),
+            3,
+        ),
+        (json!([tap("a", "{G}"), tap("b", "{G}")]), 1),
+    ] {
+        let mut g = Game::new(&[
+            (card("test.rock", "Artifact", "{0}", abilities), 1),
+            (card("test.x", "Sorcery", "{X}", json!([spell(one())])), 1),
+        ]);
+        g.act("cast test.rock NORMAL");
+        assert_eq!(x_range(&g.begin("cast test.x NORMAL")), Some((0, most)));
+        g.configure(Some(most), &[]);
+        g.settle();
+        assert_eq!(g.life(), 21);
+    }
+}
