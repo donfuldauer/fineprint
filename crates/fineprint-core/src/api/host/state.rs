@@ -93,6 +93,12 @@ impl World {
         }
         // CR 702.26a: a single event, with one pre-event board for lookback.
         let before = self.clone();
+        let changed: Vec<_> = leaving
+            .iter()
+            .chain(&indirect)
+            .chain(&returning)
+            .copied()
+            .collect();
         let mut events = Vec::new();
         for id in leaving.union(&indirect).copied() {
             self.apply_phase_out(id, indirect.contains(&id), before.live_controller(id))?;
@@ -109,6 +115,7 @@ impl World {
             events
                 .push(TriggerEvent::new(vec![EventKind::PhasedIn]).with_object(Some(id), Some(id)));
         }
+        self.refresh_statics(&changed)?;
         self.observe(&before, &events)
     }
 
@@ -258,6 +265,7 @@ impl StateHost for World {
             .stamp_object(id, crate::layers::StampReason::TransformedOrConverted)
             .map_err(err)?;
         *self.play.flips.entry(id).or_default() += 1;
+        self.refresh_statics(&[id]).map_err(err)?;
         self.changed(
             if convert {
                 EventKind::Converted
@@ -332,6 +340,7 @@ impl StateHost for World {
     fn phase_out(&mut self, id: ObjectId, indirect: bool) -> Result<(), ChoiceError> {
         let before = self.clone();
         self.apply_phase_out(id, indirect, before.live_controller(id))?;
+        self.refresh_statics(&[id]).map_err(err)?;
         self.observe(
             &before,
             &[TriggerEvent::new(vec![EventKind::PhasedOut]).with_object(Some(id), Some(id))],
@@ -452,6 +461,8 @@ impl StateHost for World {
             self.expire_face_down().map_err(err)?;
         }
         self.pop_entry(spell);
+        // CR 702.140e: the merged permanent has the abilities of every component.
+        self.refresh_statics(&[spell, onto]).map_err(err)?;
         Ok(onto)
     }
     fn note_keyword_action(&mut self, action: KeywordAction) -> Result<(), ChoiceError> {
@@ -780,6 +791,40 @@ mod transition_tests {
         };
         assert_eq!(state.play.waiting.len(), 1);
         assert_eq!(state.play.waiting[0].0.source, Some(target));
+    }
+
+    #[test]
+    // REQ-LAYER-001, CR 702.140e, 611.3b. A merged component brings its static abilities.
+    fn req_layer_001_merge_installs_the_component_static() {
+        for on_top in [false, true] {
+            let (mut w, target) = world(1, 0);
+            w.game
+                .stamp_object(target, crate::layers::StampReason::EntersZone)
+                .unwrap();
+            let card = w.library(P1)[0];
+            let spell = w
+                .move_card(card, ZoneKind::Stack, Some(P1), ZoneChangeCause::Other)
+                .unwrap();
+            let card = w.zones.object(spell).unwrap().card;
+            Arc::make_mut(&mut w.defs).get_mut(&card).unwrap().faces[0].abilities = vec![
+                serde_json::from_value(json!({
+                    "kind":"STATIC","abilityId":"anthem","effects":[{"type":"CHAR","layer":"7c",
+                        "affected":{"zones":["BATTLEFIELD"],"pred":"IS_CREATURE"},
+                        "modification":{"op":"MODIFY_PT","power":1,"toughness":1}}]
+                }))
+                .unwrap(),
+            ];
+            let from = |w: &World| {
+                w.game
+                    .effects()
+                    .iter()
+                    .filter(|(_, e)| e.source == Some(target))
+                    .count()
+            };
+            assert_eq!(from(&w), 0);
+            w.merge(spell, target, on_top).unwrap();
+            assert_eq!(from(&w), 1);
+        }
     }
 
     #[test]

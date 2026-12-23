@@ -205,6 +205,18 @@ fn inline(f: &TokenFaceSpec) -> Result<CardFaceDSL, ChoiceError> {
     })
 }
 
+/// The characteristics a face-down permanent was given (CR 701.58a, 702.168a, 708.2a).
+fn face_down_profile(p: &crate::permanent::Permanent) -> crate::layouts::FaceDownProfile {
+    match p.designation("faceDownProfile") {
+        Some(crate::state::DesignationValue::Text(t))
+            if matches!(t.as_str(), "CLOAK" | "DISGUISE") =>
+        {
+            crate::layouts::FaceDownProfile::with_ward_2()
+        }
+        _ => crate::layouts::FaceDownProfile::default_2_2(),
+    }
+}
+
 fn copy_face(v: &CopiableValues) -> CardFaceDSL {
     let c = &v.characteristics;
     CardFaceDSL {
@@ -332,26 +344,47 @@ impl TokenHost for World {
         source: ObjectId,
         exceptions: &[CopyException],
     ) -> Result<Option<CardId>, ChoiceError> {
-        let Some(record) = self.zones.object(source) else {
-            return Ok(None);
+        // CR 608.2h. A source that left its zone is copied as it last existed there.
+        let departed = match self.zones.object(source) {
+            Some(_) => None,
+            None => match self.lki.get(source) {
+                Some(record) => Some(record.clone()),
+                None => return Ok(None),
+            },
+        };
+        let physical = match &departed {
+            Some(record) => record.permanent(),
+            None => self.permanents.get(source),
+        }
+        .cloned();
+        let card = match &departed {
+            Some(record) => Some(record.card()),
+            None => self.zones.object(source).map(|o| o.card),
         };
         // CR 707.2, 707.9. Freeze layer one only. Never clone the hidden
         // definition, counters or physical status of the original object.
-        let snapshot = |world: &World| {
-            let board = Board::of(world);
+        let snapshot = |world: &World, permanent: Option<&crate::permanent::Permanent>| {
+            let mut board = Board::of(world);
+            board.departed = departed
+                .as_ref()
+                .map(|record| Departed { record, permanent });
             let env = GameEnvironment::new(&world.game, &board);
-            let values = copiable_values(world.game.effects(), &env, source)
-                .map_err(|e| ChoiceError::Procedure(e.to_string()))?;
+            let values = match permanent.filter(|p| departed.is_some() && p.status().face_down) {
+                // CR 708.2, 708.2a. The layer 1b effect ended when the permanent left.
+                Some(p) => CopiableValues::plain(face_down_profile(p).characteristics().clone()),
+                None => copiable_values(world.game.effects(), &env, source)
+                    .map_err(|e| ChoiceError::Procedure(e.to_string()))?,
+            };
             Ok::<_, ChoiceError>(values.copy_with(&values.characteristics, exceptions))
         };
-        let values = snapshot(self)?;
+        let values = snapshot(self, physical.as_ref())?;
         let mut front = copy_face(&values);
         let mut back = None;
         let mut transformed = false;
         // CR 707.8a: a copy of a transforming permanent copies both faces.
-        if let Some(perm) = self.permanents.get(source)
+        if let Some(mut perm) = physical
             && !perm.status().face_down
-            && self.defs.get(&record.card).is_some_and(|d| {
+            && card.and_then(|c| self.defs.get(&c)).is_some_and(|d| {
                 matches!(
                     d.layout,
                     LayoutBehavior::DfcNonmodal | LayoutBehavior::DfcToken
@@ -359,13 +392,12 @@ impl TokenHost for World {
             })
         {
             transformed = perm.transformed;
+            perm.transformed = !transformed;
             let mut other = self.clone();
-            other
-                .permanents
-                .get_mut(source)
-                .map_err(|e| ChoiceError::Procedure(e.to_string()))?
-                .transformed = !transformed;
-            let mut other_face = copy_face(&snapshot(&other)?);
+            if let Ok(live) = other.permanents.get_mut(source) {
+                live.transformed = !transformed;
+            }
+            let mut other_face = copy_face(&snapshot(&other, Some(&perm))?);
             if transformed {
                 std::mem::swap(&mut front, &mut other_face)
             }
@@ -561,6 +593,59 @@ mod tests {
                 source = copy;
             }
         });
+    }
+
+    #[test]
+    // REQ-SUB-001, REQ-CORE-003. CR 608.2h, 707.8a: the back face was up when it left.
+    fn req_sub_001_departed_transformed_source_keeps_its_face_up() {
+        let (mut w, id) = world(0, 0);
+        let card = w.zones.object(id).unwrap().card;
+        let d = Arc::make_mut(&mut w.defs).get_mut(&card).unwrap();
+        d.layout = LayoutBehavior::DfcNonmodal;
+        let front = d.faces[0].name.clone();
+        let mut back = d.faces[0].clone();
+        back.name = "test.back".into();
+        back.face_kind = FaceKind::Back;
+        d.faces.push(back);
+        w.permanents.get_mut(id).unwrap().transformed = true;
+        w.move_card(id, ZoneKind::Graveyard, None, ZoneChangeCause::Other)
+            .unwrap();
+        with_choices(w, |w, c| {
+            let ctx = super::super::environment::context(P1, id);
+            w.instruction(
+                c,
+                &ctx,
+                &Instruction::CreateCopyToken {
+                    of: ObjectSelectorAST::Ref(fineprint_dsl::expr::ReferenceAST::SelfRef),
+                    except: None,
+                },
+            )
+            .unwrap();
+            let copy = w.permanents.ids().into_iter().max().unwrap();
+            let def = &w.defs[&w.zones.object(copy).unwrap().card];
+            assert_eq!(def.faces[0].name, front);
+            assert_eq!(def.faces[1].name, "test.back");
+            assert_eq!(w.face(copy).unwrap().name, "test.back");
+        });
+    }
+
+    #[test]
+    // REQ-SUB-001, REQ-CORE-003. CR 608.2h, 708.2: a face-down permanent that left is copied
+    // as it last existed, never as the revealed card.
+    fn req_sub_001_departed_face_down_source_is_copied_face_down() {
+        use crate::effects::StateHost;
+        let (mut w, id) = world(0, 0);
+        let hidden = w.face(id).unwrap().name.clone();
+        w.permanents.set_face_down(id, true).unwrap();
+        w.set_face_down_profile(id, "CLOAK").unwrap();
+        w.move_card(id, ZoneKind::Graveyard, None, ZoneChangeCause::Other)
+            .unwrap();
+        let card = w.copy_token_card(id, &[]).unwrap().unwrap();
+        let face = &w.defs[&card].faces[0];
+        assert_ne!(face.name, hidden);
+        assert_eq!(face.power, Some(ValueExpressionAST::Literal(2)));
+        assert_eq!(face.card_types, ["Creature"]);
+        assert_eq!(face.abilities.len(), 1, "ward {{2}}");
     }
 
     #[test]

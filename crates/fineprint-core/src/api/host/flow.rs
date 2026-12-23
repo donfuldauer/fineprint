@@ -328,7 +328,8 @@ impl World {
                 .expiry
                 .insert(id, (hook.clone(), ctx.clone()));
         }
-        Ok(())
+        // CR 611.3a, 613.5. Counts of "creatures you control" change at once.
+        self.refresh_statics(&[]).map_err(err)
     }
 }
 

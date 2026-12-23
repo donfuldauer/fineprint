@@ -22,8 +22,8 @@ use fineprint_dsl::expr::{
 
 use super::continuous::ContinuousHost;
 use super::{
-    apnap, effective_spec, env, failure, first_player, interp_err, objects_of, players_of,
-    random_index, reveal_to_of, u64_of, unsupported, value_of, wrong_family,
+    Prohibited, apnap, effective_spec, env, failure, first_player, interp_err, objects_of,
+    players_of, random_index, reveal_to_of, u64_of, unsupported, value_of, wrong_family,
 };
 use crate::choice::{
     ChoiceContext, ChoiceError, ChoiceReason, ChoiceResponse, Generated, Interrupt,
@@ -365,6 +365,18 @@ fn may<H: FlowHost>(
     let Some(decider) = first_player(host, ctx, player)? else {
         return Ok(());
     };
+    // CR 121.3, 121.3a, 608.2d: a draw by a player who can't draw can't be chosen, whoever
+    // decides. An empty library does not prevent the choice.
+    if let Some(Instruction::Draw { player, .. }) = body.first() {
+        let drawing = players_of(host, ctx, player)?;
+        if !drawing.is_empty()
+            && drawing
+                .iter()
+                .all(|&p| host.prohibited(&Prohibited::Draw(p)))
+        {
+            return Ok(());
+        }
+    }
     if ask_yes_no(choices, ctx, decider, "CR 608.2d")? {
         run_body(host, choices, ctx, body)?;
     }

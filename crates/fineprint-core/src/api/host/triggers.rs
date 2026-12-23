@@ -413,6 +413,15 @@ impl World {
         }
     }
 
+    /// The triggered abilities that can trigger now.
+    pub(super) fn trigger_registrations(&self) -> Vec<TriggerRegistration> {
+        Views {
+            before: self,
+            after: self,
+        }
+        .registrations(StateView::PostEvent)
+    }
+
     pub(super) fn trigger_condition(&self, e: &StackEntry) -> bool {
         let EntryKind::Triggered(t) = &e.kind else {
             return true;
@@ -676,6 +685,25 @@ impl World {
     /// that moved no object, such as the start or end of a control or type effect.
     pub(super) fn refresh_counts(&mut self) -> Result<(), Interrupt> {
         let game = crate::layers::statics::recount(&Board::of(self).static_inputs())
+            .map_err(|e| unsupported(&e))?;
+        if let Some(game) = game {
+            self.game = game;
+        }
+        Ok(())
+    }
+
+    /// CR 611.3a, 611.3b, 702.26b. Install or remove the static effects of permanents that
+    /// changed face, door, phased status, components or controller without a zone change.
+    /// Call it before trigger detection, which reads the resulting objects.
+    pub(super) fn refresh_statics(&mut self, changed: &[ObjectId]) -> Result<(), Interrupt> {
+        // CR 611.3c. An entrant without a timestamp belongs to an entry batch that is not
+        // observed yet; `observe_batches` stamps it and compiles its static abilities.
+        let stamps = self.game.timestamps();
+        let unstamped = |id| stamps.object_timestamp(id).is_none();
+        if self.permanents.ids().into_iter().any(unstamped) {
+            return Ok(());
+        }
+        let game = crate::layers::statics::refresh(&Board::of(self).static_inputs(), changed)
             .map_err(|e| unsupported(&e))?;
         if let Some(game) = game {
             self.game = game;

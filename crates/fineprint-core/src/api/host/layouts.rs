@@ -133,6 +133,7 @@ impl World {
         self.permanents
             .set_designation(id, unlock_kind(half), crate::state::DesignationValue::Flag)
             .map_err(|e| failure(e.to_string()))?;
+        self.refresh_statics(&[id])?;
         let events: Vec<_> = unlock_triggers(&change)
             .into_iter()
             .map(|trigger| {
