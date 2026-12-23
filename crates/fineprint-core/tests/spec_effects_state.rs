@@ -751,7 +751,8 @@ fn s7_attach_to_none_or_two_does_nothing_req_dsl_010_cr_701_3b() {
 // ---------------------------------------------------------------------------------------------
 
 /// S8 (REQ-DSL-010, REQ-ZONE-001, CR 613.1b, CR 611.2c, CR 302.6): one change_control call
-/// for the selected permanents not already controlled by `ctx.controller`, ascending.
+/// for the selected permanents, ascending, those `ctx.controller` already controls included
+/// (CR 611.2a, CR 613.7b: this effect has its own duration and timestamp).
 #[test]
 fn s8_gain_control_one_call_req_dsl_010_req_zone_001_cr_613_1b_cr_611_2c() {
     let mut h = SHost::new();
@@ -772,11 +773,18 @@ fn s8_gain_control_one_call_req_dsl_010_req_zone_001_cr_613_1b_cr_611_2c() {
     let r = srun(h.clone(), &cx_src(P1, src, &[e, d, c, b, a]), &i).ok();
     assert_eq!(
         r.calls(),
-        vec![Call::Control(vec![(a, P1), (c, P1)], dur, Some(src))]
+        vec![Call::Control(
+            vec![(a, P1), (b, P1), (c, P1)],
+            dur.clone(),
+            Some(src)
+        )]
     );
-    // Everything already theirs: no call.
+    // Everything already theirs: the effect still applies.
     let r = srun(h, &cx_src(P1, src, &[b, src]), &i).ok();
-    assert!(r.calls().is_empty());
+    assert_eq!(
+        r.calls(),
+        vec![Call::Control(vec![(src, P1), (b, P1)], dur, Some(src))]
+    );
 }
 
 /// S8 (REQ-DSL-010, CR 613.1b): `player: Some(..)`: the first named player gains control.

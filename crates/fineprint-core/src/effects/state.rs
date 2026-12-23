@@ -644,9 +644,10 @@ fn attach<H: StateHost>(
     Ok(())
 }
 
-/// GAIN_CONTROL (CR 613.1b, CR 611.2a, CR 611.2c, CR 302.6, CR 506.4): the new controller is
-/// the first player of `player`, else the ability's controller; the selected permanents it does
-/// not control already form the affected set, fixed now, and change control in one call.
+/// GAIN_CONTROL (CR 613.1b, CR 611.2a, CR 611.2c, CR 613.7b): the new controller is the first
+/// player of `player`, else the ability's controller; the selected permanents form the affected
+/// set, fixed now, and change control in one call. A permanent that player already controls is
+/// affected too, since this effect can outlast the one that gives control now.
 fn gain_control<H: StateHost>(
     host: &mut H,
     ctx: &EvalContext,
@@ -665,11 +666,9 @@ fn gain_control<H: StateHost>(
     if host.duration_already_ended(duration, ctx.source) {
         return Ok(());
     }
-    // CR 611.2c: the affected set is determined now. A permanent the player already controls
-    // is left out (no restart of its continuous-control tracking, CR 302.6).
+    // CR 611.2c: the affected set is determined now.
     let changes: Vec<(ObjectId, PlayerId)> = permanents_of(host, ctx, objects)?
         .into_iter()
-        .filter(|id| host.object(*id).is_some_and(|v| v.controller != Some(new)))
         .map(|id| (id, new))
         .collect();
     if changes.is_empty() {

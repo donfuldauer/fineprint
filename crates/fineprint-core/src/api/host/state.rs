@@ -353,9 +353,15 @@ impl StateHost for World {
         duration: &DurationAST,
         source: Option<ObjectId>,
     ) -> Result<(), ChoiceError> {
+        let held = |w: &World, id| w.permanents.get(id).map(|p| p.controller());
+        let before: Vec<_> = changes.iter().map(|&(id, _)| held(self, id)).collect();
         self.change_controllers(changes, duration, source)?;
+        // An effect that gives a player what they already control is no control change.
         let events = changes
             .iter()
+            .zip(before)
+            .filter(|&(&(id, _), old)| held(self, id) != old)
+            .map(|(change, _)| change)
             .map(|&(id, p)| {
                 TriggerEvent::new(vec![EventKind::ControlChanged])
                     .with_object(Some(id), Some(id))

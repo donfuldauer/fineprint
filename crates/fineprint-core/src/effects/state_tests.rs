@@ -1064,10 +1064,11 @@ fn attach_to_nothing_or_two_things() {
 // ---------------------------------------------------------------------------------------------
 
 /// REQ-DSL-010, REQ-ZONE-001 (CR 613.1b, CR 611.2c, CR 302.6): GAIN_CONTROL makes one
-/// change_control call with the permanents the new controller does not control yet, ascending;
-/// the continuous-control turn restarts.
+/// change_control call with every selected permanent, ascending, those the new controller already
+/// controls included (CR 611.2a, CR 613.7b: this effect has its own duration and timestamp); the
+/// continuous-control turn restarts only for a permanent whose controller changes.
 #[test]
-fn gain_control_one_call_without_already_controlled() {
+fn gain_control_one_call_with_already_controlled() {
     let mut h = SHost::new();
     h.t.h.game.set_turn_number(3);
     let x = h.creature(2);
@@ -1079,26 +1080,31 @@ fn gain_control_one_call_without_already_controlled() {
     assert_eq!(
         out.control_calls,
         vec![(
-            vec![(x, p(1)), (y, p(1))],
+            vec![(x, p(1)), (y, p(1)), (mine, p(1))],
             DurationAST::UntilEndOfTurn,
             Some(mine)
         )]
     );
+    let since = |h: &SHost, id| h.t.h.permanents.get(id).unwrap().controlled_since_turn();
+    assert_eq!(since(&out, mine), since(&h, mine));
     assert_eq!(out.view(x).controller, Some(p(1)));
     assert_eq!(
         out.t.h.permanents.get(x).unwrap().controlled_since_turn(),
         3
     );
     assert!(out.submitted().is_empty());
-    // Every one already controlled: no call.
-    let none = run(
+    // Every one already controlled: the effect still applies.
+    let kept = run(
         &h,
         &cx(1, &[mine], &[]),
         &gain(DurationAST::Permanent, None),
         &[],
     )
     .done();
-    assert!(none.control_calls.is_empty());
+    assert_eq!(
+        kept.control_calls,
+        vec![(vec![(mine, p(1))], DurationAST::Permanent, None)]
+    );
 }
 
 /// REQ-DSL-010 (CR 613.1b, CR 611.2a): the `player` selector names the new controller; a
@@ -1113,7 +1119,11 @@ fn gain_control_player_and_ended_duration() {
     let out = run(&h, &ctx, &gain(DurationAST::Permanent, Some(opp)), &[]).done();
     assert_eq!(
         out.control_calls,
-        vec![(vec![(mine, p(2))], DurationAST::Permanent, None)]
+        vec![(
+            vec![(mine, p(2)), (theirs, p(2))],
+            DurationAST::Permanent,
+            None
+        )]
     );
     let nobody = PlayerSelectorAST::Ref(ReferenceAST::ThatPlayer);
     let out = run(&h, &ctx, &gain(DurationAST::Permanent, Some(nobody)), &[]).done();
