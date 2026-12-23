@@ -6,7 +6,7 @@
 #[path = "spec_api_support.rs"]
 mod support;
 use fineprint_core::api::{IRulesEngine, MatchSessionId, RulesEngine, StepResult};
-use fineprint_core::choice::{ChoicePayload, ChoiceResponse, PendingChoiceRequest};
+use fineprint_core::choice::{ChoicePayload, ChoiceResponse, ChoiceType, PendingChoiceRequest};
 use fineprint_core::events::{ExecutedEvent, GameEvent};
 use fineprint_dsl::mana::ManaCostDSL;
 use serde_json::{Value, json};
@@ -245,4 +245,38 @@ fn req_api_001_events_of_a_resolution_split_by_a_child_and_a_choice() {
     assert!(q.validate(&ChoiceResponse::Yes).is_ok(), "{q:?}");
     let done = respond(&mut e, id, q.chooser, q.request_id, ChoiceResponse::Yes).unwrap();
     assert_eq!(life_changes(&done.events), [1]);
+}
+
+/// REQ-LOOP-001, REQ-API-002 (CR 730.1b, 733.2b): a shortcut proposed in a child game ends with
+/// it when a player concedes.
+#[test]
+fn req_loop_001_child_departure_drops_its_shortcut() {
+    let (mut e, id) = inner(life("LOSE_LIFE", 2), life("GAIN_LIFE", 1));
+    enter(&mut e, id, 0);
+    let q = run_until(&mut e, id, |q| {
+        matches!(
+            q.payload,
+            ChoicePayload::PriorityAction {
+                can_propose_shortcut: true,
+                ..
+            }
+        )
+    });
+    assert!(in_child(&q));
+    let plain = e.deserialize_state(&bytes(&e, id)).unwrap();
+    let expected = e.concede(plain, q.chooser).unwrap().pending.unwrap();
+    assert!(!in_child(&expected));
+    let steps = vec![(q.chooser, ChoiceResponse::PassPriority)];
+    let proposed = e.propose_shortcut(id, q.chooser, steps).unwrap();
+    assert_eq!(
+        proposed.pending.unwrap().choice_type,
+        ChoiceType::ShortcutResponse
+    );
+    let next = e.concede(id, q.chooser).unwrap().pending.unwrap();
+    assert_eq!(
+        (next.choice_type, next.chooser, &next.payload),
+        (expected.choice_type, expected.chooser, &expected.payload)
+    );
+    let copy = e.deserialize_state(&bytes(&e, id)).unwrap();
+    assert_eq!(pending(&e, copy).unwrap(), next);
 }

@@ -976,6 +976,9 @@ impl Session {
                 <= 2
         {
             if !self.parents.is_empty() {
+                // CR 730.1b. A proposal in the child means nothing to the parent.
+                self.shortcut = None;
+                self.excluded = None;
                 let seen = self.resume_parent(self.live.subgame_exclusions())?;
                 self.departures
                     .push((self.answers.len(), self.edits.len(), wire));
