@@ -46,6 +46,9 @@ pub(crate) struct Play {
     pub(crate) child_seed: Option<u64>,
     pub(crate) inline_subgames: bool,
     pub(crate) returned_children: std::collections::VecDeque<BTreeSet<CardId>>,
+    /// How much of the log and of `domain` precedes the last child that returned in this
+    /// chunk. Only used to report the events after it: never encoded or hashed.
+    pub(in crate::api) resumed: Option<crate::api::domain::Reported>,
     pub(crate) parent_cards: BTreeMap<CardId, CardId>,
     pub(in crate::api) variants: super::variants::Supplements,
     pub(super) agenda_reveals: BTreeMap<PlayerId, Vec<String>>,
