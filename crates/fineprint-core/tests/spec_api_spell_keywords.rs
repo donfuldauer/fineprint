@@ -352,3 +352,35 @@ fn epic_copies_choose_new_targets() {
     t.advance_to(3, "MAIN");
     assert_eq!(t.count("graveyards", "test.bear"), 2, "{:?}", t.asked);
 }
+
+/// REQ-DSL-014 (CR 702.192a): the first resolved spell of its name is exiled and copied in each
+/// of its controller's precombat main phases. A later one is exiled and adds nothing.
+#[test]
+fn paradigm_copies_the_spell_each_main_phase() {
+    let mut t = Table::new(&[(spell("PARADIGM"), 14)], 2, 7);
+    t.act("test.spell", None);
+    t.act("test.spell", None);
+    assert_eq!(t.life(1), 22);
+    assert_eq!(t.count("exile", "test.spell"), 2);
+    for (turn, life) in [(3, 23), (5, 24)] {
+        t.advance_to(turn, "POST");
+        assert_eq!(t.life(1), life, "turn {turn}");
+        assert_eq!(
+            t.count("exile", "test.spell"),
+            2,
+            "the copy ceased to exist"
+        );
+        assert_eq!(t.life(2), 20);
+    }
+}
+
+/// REQ-DSL-014 (CR 702.192a, 704.5e): the copy need not be cast; it then ceases to exist.
+#[test]
+fn paradigm_copy_is_optional() {
+    let mut t = Table::new(&[(spell("PARADIGM"), 14)], 2, 7);
+    t.act("test.spell", None);
+    t.accept = false;
+    t.advance_to(3, "POST");
+    assert_eq!(t.life(1), 21);
+    assert_eq!(t.count("exile", "test.spell"), 1);
+}

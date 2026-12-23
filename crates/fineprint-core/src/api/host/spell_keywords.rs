@@ -5,6 +5,8 @@
 //! Keywords that stand for spell abilities, and ascend on a permanent (REQ-DSL-014).
 use super::*;
 use crate::effects::{EffectHost, FlowHost, Remembered};
+use crate::interp::InterpEnv;
+use crate::memory::ChoiceValue;
 use crate::resolve::{EntryKind, StackEntry};
 use crate::triggers::EventField;
 use fineprint_dsl::ability::{AbilityAST, Layer, StaticEffect, TriggeredAbilityAST};
@@ -15,6 +17,11 @@ use fineprint_dsl::expr::ReferenceAST;
 const ENCODED: &str = "encoded";
 /// The capture of the spell that an epic ability copies (CR 702.50a).
 const EPIC_SPELL: &str = "$epicSpell";
+/// The capture of the object that a paradigm ability copies (CR 702.192a).
+const PARADIGM_OBJECT: &str = "$paradigmObject";
+/// Whether a spell with this name and controller resolved before (CR 702.192a).
+const PARADIGM_RESOLVED: &str = "paradigm.sameNameResolvedBefore";
+
 /// A card encoded on a permanent, by the exiled card (CR 702.99b): the permanent, and the
 /// effect that gives it the card's ability. Both follow from the linked memory of the card and
 /// from the registered effects, which are part of the state hash.
@@ -89,7 +96,24 @@ impl World {
                 self.encode_card(choices, e, &link, ability)?;
                 Ok(true)
             }
-            EntryKind::Triggered(_) | EntryKind::Activated => Ok(false),
+            EntryKind::Triggered(t) => {
+                let Some(EventField::Object(spell)) = t.bindings.get(PARADIGM_OBJECT) else {
+                    return Ok(false);
+                };
+                let Instruction::CreateCopyToken {
+                    except: Some(except),
+                    ..
+                } = &e.instructions[index]
+                else {
+                    return Ok(false);
+                };
+                let Some(key) = except.get("rememberAs").and_then(|v| v.as_str()) else {
+                    return Ok(false);
+                };
+                self.copy_paradigm_object(e, *spell, key)?;
+                Ok(true)
+            }
+            EntryKind::Activated => Ok(false),
         }
     }
 
@@ -253,6 +277,76 @@ impl World {
                 .face(id)
                 .is_some_and(|f| has_keyword(&f.abilities, "CIPHER")))
         .then_some(id)
+    }
+
+    /// CR 702.192a. Creates the copy in exile. The copied object may have moved or ceased to
+    /// exist, so its definition is read from last known information (CR 608.2h).
+    fn copy_paradigm_object(
+        &mut self,
+        e: &StackEntry,
+        spell: ObjectId,
+        key: &str,
+    ) -> Result<(), Interrupt> {
+        let card = self
+            .zones
+            .object(spell)
+            .map(|o| o.card)
+            .or_else(|| self.lki.get(spell).map(|r| r.card()));
+        let Some(def) = card.and_then(|card| self.defs.get(&card)).cloned() else {
+            return Err(failure("missing paradigm object".into()));
+        };
+        let card = self
+            .game
+            .issue_card_id()
+            .map_err(|e| failure(e.to_string()))?;
+        Arc::make_mut(&mut self.defs).insert(card, def);
+        let copy = self
+            .with_context(|ctx| ctx.create_card_copy(card, e.controller, ZoneKind::Exile, None))
+            .map_err(|e| failure(e.to_string()))?;
+        self.remember(
+            e.source,
+            key,
+            MemoryStore::Memory,
+            Remembered::Objects(vec![copy]),
+        )?;
+        Ok(())
+    }
+
+    /// CR 702.192a. The names under which the resolving spell `id` counts for paradigm: only
+    /// the names of cards with paradigm are followed. Tells the spell whether it is the first.
+    pub(super) fn begin_paradigm_name(
+        &mut self,
+        id: ObjectId,
+        controller: PlayerId,
+    ) -> Vec<(PlayerId, String)> {
+        let followed: std::collections::BTreeSet<&str> = self
+            .defs
+            .values()
+            .flat_map(|d| &d.faces)
+            .filter(|f| has_keyword(&f.abilities, "PARADIGM"))
+            .map(|f| f.name.as_str())
+            .collect();
+        if followed.is_empty() {
+            return vec![];
+        }
+        let Some(view) = InterpEnv::object(self, id) else {
+            return vec![];
+        };
+        let entries: Vec<_> = view
+            .characteristics
+            .names
+            .iter()
+            .filter(|name| followed.contains(name.as_str()))
+            .map(|name| (controller, name.clone()))
+            .collect();
+        if !entries.is_empty() {
+            let resolved = &self.play.hooks.resolved_names;
+            let before = i64::from(entries.iter().any(|entry| resolved.contains(entry)));
+            self.memories
+                .get_mut_or_default(id)
+                .set_choice(PARADIGM_RESOLVED, ChoiceValue::Number(before));
+        }
+        entries
     }
 
     /// Whether a delayed trigger will copy the spell `id` (CR 702.50a), which must then stay

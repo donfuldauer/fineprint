@@ -20,6 +20,9 @@ pub(super) struct Hooks {
     pub(super) storm: BTreeMap<ObjectId, super::stack::StormSnapshot>,
     pub(super) active_storm: Option<ObjectId>,
     pub(super) encoded: super::spell_keywords::Encoded,
+    // The spells that resolved, by controller and name, among the names of cards with
+    // paradigm (CR 702.192a).
+    pub(super) resolved_names: std::collections::BTreeSet<(PlayerId, String)>,
     pub(super) assembling_entry: bool,
     pub(super) revealed_draws: std::collections::BTreeSet<ObjectId>,
     // The spell whose final move into a graveyard ends its resolution (CR 608.2n), and the
@@ -82,6 +85,10 @@ impl Hooks {
                 effect.encode_canonical(out);
                 super::play::encode_expiry(expiry, out);
             }
+        }
+        if !self.resolved_names.is_empty() {
+            out.extend_from_slice(b"resolved-names");
+            self.resolved_names.encode_canonical(out);
         }
     }
 }
