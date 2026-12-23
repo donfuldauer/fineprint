@@ -469,7 +469,6 @@ impl World {
                 // CR 305.9. A land is never cast.
                 if super::play::has_type(face, "Land")
                     || !self.may_cast_as(&self.play.rules, caster, zone, object, (face_index, mode))
-                    || !self.spell_supported(caster, object, face)
                 {
                     return None;
                 }
@@ -481,7 +480,7 @@ impl World {
                         cast_mode: mode.into(),
                     },
                 };
-                self.affordable(&req).then(|| (face.name.clone(), req))
+                self.castable(&req, face).then(|| (face.name.clone(), req))
             })
             .collect()
     }

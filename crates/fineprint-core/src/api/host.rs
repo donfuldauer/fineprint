@@ -705,6 +705,29 @@ impl Transactional for World {
         // CR 734.1. Carry only the committed activation into the restored
         // world, independent of reversible payments made before it.
         use crate::casting::PayState;
+        // The spell was on the stack meanwhile, not on top of the library it was cast from.
+        let cast = restored.zones.players().into_iter().find_map(|p| {
+            let top = *restored.library(p).first()?;
+            let card = restored.zones.object(top)?.card;
+            let now = before.zones.object(before.zones.object_of_card(card)?)?;
+            (now.zone == ZoneId::Stack).then_some(top)
+        });
+        let place = |w: &mut Self, position| {
+            if let Some(top) = cast
+                && let Err(e) = w.zones.move_object(
+                    &mut w.ids,
+                    top,
+                    MoveRequest {
+                        position,
+                        ..MoveRequest::new(ZoneKind::Library)
+                    },
+                )
+            {
+                w.play.error = Some(failure(format!("reversed cast: {e}")));
+            }
+        };
+        place(&mut restored, Position::Bottom);
+        restored.play.returning = cast;
         for ((id, name), uses) in &after.play.used_game {
             if before
                 .play
@@ -727,6 +750,8 @@ impl Transactional for World {
                 ));
             }
         }
+        restored.play.returning = None;
+        place(&mut restored, Position::Top);
         restored
     }
 }
@@ -1189,7 +1214,7 @@ impl HeartbeatHost for World {
         choices: &mut ChoiceContext<'_>,
     ) -> Result<TriggerPlacement, Interrupt> {
         self.check_action()?;
-        self.play.rules = self.live_rules()?;
+        self.refresh_rules()?;
         self.stack_waiting(apnap, choices)
     }
 
@@ -1709,3 +1734,6 @@ mod state_tests;
 
 #[cfg(test)]
 mod transformed_tests;
+
+#[cfg(test)]
+mod casting_leads_tests;

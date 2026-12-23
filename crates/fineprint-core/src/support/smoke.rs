@@ -15,7 +15,7 @@ use crate::zones::{MoveRequest, ZoneKind, Zones, ZonesConfig};
 use fineprint_base::ids::{IdGenerator, PlayerId};
 use fineprint_dsl::card::{AbilityAST, CardDefinitionDSL};
 use fineprint_dsl::card::{FaceKind, LayoutBehavior, ValueExpressionAST};
-use fineprint_dsl::expr::Zone;
+use fineprint_dsl::expr::{ObjectSelectorAST, PredicateAST, Zone};
 use fineprint_dsl::vocab::RulesVocabulary;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -35,6 +35,8 @@ pub struct Plan {
     pub result: Characteristics,
     /// A synthetic permanent for a required battlefield target.
     pub target: Option<CardDefinitionDSL>,
+    /// Whether the player who casts the spell has to control one of those permanents.
+    own_target: bool,
 }
 
 fn placement(d: &CardDefinitionDSL) -> Option<ZoneKind> {
@@ -102,18 +104,28 @@ pub(crate) fn characteristics(
 // A test-only target derived from the subject so the scenario is self-contained.
 // Never install this helper in the card database.
 pub(crate) fn target(d: &CardDefinitionDSL, kind: &str) -> Result<CardDefinitionDSL, String> {
+    target_of(d, &[kind])
+}
+
+/// As [`target`], for one object with every one of these card types.
+pub(crate) fn target_of(
+    d: &CardDefinitionDSL,
+    kinds: &[&str],
+) -> Result<CardDefinitionDSL, String> {
     let mut t = d.clone();
     t.card_def_id = format!("smoke-target-{}", d.definition_hash);
     t.faces.truncate(1);
     let f = t.faces.first_mut().ok_or("missing subject face")?;
     f.name = "Synthetic target".into();
     f.face_kind = FaceKind::Main;
-    f.card_types = vec![kind.into()];
+    f.card_types = kinds.iter().map(|&k| k.into()).collect();
     f.supertypes.clear();
     f.subtypes.clear();
     f.abilities.clear();
     f.text = fineprint_dsl::text::TextTokenStream::new(vec![]).map_err(|e| e.to_string())?;
-    f.power = (kind == "Creature").then_some(ValueExpressionAST::Literal(1));
+    f.power = kinds
+        .contains(&"Creature")
+        .then_some(ValueExpressionAST::Literal(1));
     f.toughness = f.power.clone();
     f.defense = None;
     f.loyalty = None;
@@ -249,6 +261,7 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
             destination,
             result,
             target: None,
+            own_target: false,
         });
     }
     let land = if d.layout == LayoutBehavior::DfcModal {
@@ -283,21 +296,26 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
         }
         k.params.as_ref()?.get("object")
     });
+    let mut own_target = false;
     let target = if c.subtypes.contains("Aura") && enchant.and_then(|s| s.get("player")).is_none() {
-        let pred = enchant.and_then(|s| s.get("pred"));
-        let kind = match pred.and_then(|p| p.as_str()) {
-            Some("IS_LAND") => "Land",
-            _ => pred
-                .filter(|p| p.get("op").and_then(|op| op.as_str()) == Some("HAS_CARD_TYPE"))
-                .and_then(|p| p.get("value"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("Creature"),
-        };
-        Some(target(d, kind)?)
-    } else if c.abilities.iter().any(requires_creature) {
-        Some(target(d, "Creature")?)
+        let what = enchant
+            .and_then(|s| serde_json::from_value::<ObjectSelectorAST>(s.clone()).ok())
+            .and_then(|s| Wanted::of(&s))
+            .filter(|w| !w.types.is_empty());
+        let types = what.as_ref().map_or(vec!["Creature"], |w| w.types.clone());
+        Some(target_of(d, &types)?)
     } else {
-        None
+        let wanted = required_permanents(&c.abilities);
+        own_target = wanted.iter().any(|w| w.own);
+        let types: std::collections::BTreeSet<_> = wanted
+            .iter()
+            .flat_map(|w| w.types.iter().copied())
+            .collect();
+        if types.is_empty() {
+            None
+        } else {
+            Some(target_of(d, &types.into_iter().collect::<Vec<_>>())?)
+        }
     };
     let mut result = chars(destination)?;
     crate::layers::intrinsic_mana(&mut result);
@@ -310,22 +328,86 @@ fn plan_face(d: &CardDefinitionDSL, index: u32) -> Result<Plan, String> {
         destination,
         result,
         target,
+        own_target,
     })
 }
 
-// Supply the ordinary cast's required creature even if an alternate cost
+/// What a target slot asks of an object: its card types and whose it is.
+pub(crate) struct Wanted {
+    /// The card types it needs all of. Empty if the selector names none.
+    pub(crate) types: Vec<&'static str>,
+    /// Whether it has to be controlled or owned by the player who chooses it.
+    pub(crate) own: bool,
+}
+
+impl Wanted {
+    /// The requirements that every object the filter `selector` admits meets.
+    pub(crate) fn of(selector: &ObjectSelectorAST) -> Option<Self> {
+        let ObjectSelectorAST::Filter(filter) = selector else {
+            return None;
+        };
+        let mut out = Wanted {
+            types: vec![],
+            own: false,
+        };
+        out.add(filter.predicate.as_deref()?);
+        Some(out)
+    }
+
+    fn add(&mut self, predicate: &PredicateAST) {
+        use fineprint_dsl::expr::{PlayerSelectorAST, ReferenceAST, WordRef};
+        let word = match predicate {
+            PredicateAST::And(all) => {
+                all.iter().for_each(|p| self.add(p));
+                return;
+            }
+            PredicateAST::ControlledBy { player } | PredicateAST::OwnedBy { player } => {
+                self.own |= *player == PlayerSelectorAST::Ref(ReferenceAST::Controller);
+                return;
+            }
+            PredicateAST::IsCreature => "Creature",
+            PredicateAST::IsLand => "Land",
+            PredicateAST::HasCardType {
+                value: WordRef::Name(name),
+            } => name,
+            _ => return,
+        };
+        if let Some(kind) = HELPER_TYPES.into_iter().find(|k| *k == word)
+            && !self.types.contains(&kind)
+        {
+            self.types.push(kind);
+        }
+    }
+}
+
+/// The permanent types a synthetic helper can have.
+const HELPER_TYPES: [&str; 6] = [
+    "Artifact",
+    "Battle",
+    "Creature",
+    "Enchantment",
+    "Land",
+    "Luminary",
+];
+
+// Supply the ordinary cast's required permanents even if an alternate cost
 // would remove targeting. Stack targets are provided by SpellTrial itself.
-fn requires_creature(ability: &AbilityAST) -> bool {
-    use fineprint_dsl::expr::{ObjectSelectorAST, PredicateAST};
-    let AbilityAST::Spell(spell) = ability else {
-        return false;
-    };
-    spell.targets.iter().flatten().any(|slot| {
-        slot.min > 0
-            && matches!(&slot.selector, ObjectSelectorAST::Filter(filter)
-            if matches!(filter.predicate.as_deref(), Some(PredicateAST::IsCreature))
-                && filter.zones.as_ref().is_none_or(|z| z.contains(&Zone::Battlefield)))
-    })
+fn required_permanents(abilities: &[AbilityAST]) -> Vec<Wanted> {
+    abilities
+        .iter()
+        .filter_map(|a| match a {
+            AbilityAST::Spell(spell) => spell.targets.as_ref(),
+            _ => None,
+        })
+        .flatten()
+        .filter(|slot| {
+            slot.min > 0
+                && matches!(&slot.selector, ObjectSelectorAST::Filter(f)
+                    if f.zones.as_ref().is_none_or(|z| z.contains(&Zone::Battlefield)))
+        })
+        .filter_map(|slot| Wanted::of(&slot.selector))
+        .filter(|w| !w.types.is_empty())
+        .collect()
 }
 
 fn check(d: &CardDefinitionDSL) -> Result<(), String> {
@@ -342,6 +424,7 @@ fn check_face(d: &CardDefinitionDSL, face_index: u32) -> Result<(), String> {
         land,
         destination: expected,
         target,
+        own_target,
         ..
     } = plan_face(d, face_index)?;
     let player = PlayerId::new(1);
@@ -390,7 +473,7 @@ fn check_face(d: &CardDefinitionDSL, face_index: u32) -> Result<(), String> {
     }
     let mut permanents = crate::permanent::Permanents::default();
     if let Some(target) = target {
-        let owner = if expected == ZoneKind::Graveyard {
+        let owner = if expected == ZoneKind::Graveyard && !own_target {
             PlayerId::new(2)
         } else {
             player
