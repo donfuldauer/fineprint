@@ -209,6 +209,10 @@ impl World {
         if result.is_ok() && installed(self) != before {
             self.refresh_statics(&[])?;
         }
+        // CR 702.145c, 702.145d. Immediately, before the next instruction.
+        if result.is_ok() {
+            self.apply_daybound()?;
+        }
         result
     }
     fn dispatch(

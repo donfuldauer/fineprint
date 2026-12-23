@@ -107,8 +107,18 @@ impl InterpEnv for World {
         ids
     }
     fn object(&self, id: ObjectId) -> Option<ObjectView> {
-        self.interp_env()
-            .object_with(id, |board| board.live_value(id))
+        let mut view = self
+            .interp_env()
+            .object_with(id, |board| board.live_value(id))?;
+        // CR 732.1. The game's own designation, which a condition reads through any object.
+        if let Some(day) = match self.play.day_night {
+            Some(crate::designations::DayNight::Day) => Some("dayNight.DAY"),
+            Some(crate::designations::DayNight::Night) => Some("dayNight.NIGHT"),
+            _ => None,
+        } {
+            view.designations.insert(day.into());
+        }
+        Some(view)
     }
     fn lki(&self, id: ObjectId) -> Option<ObjectView> {
         self.interp_env().lki(id)

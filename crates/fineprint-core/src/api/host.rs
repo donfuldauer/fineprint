@@ -905,6 +905,7 @@ impl HeartbeatHost for World {
             }
         }
         self.return_exiled(choices)?;
+        self.apply_daybound()?;
         let returned =
             self.carnival_sba(choices)? | self.variant_sba()? | self.command_returns(choices)?;
         self.refresh_dungeons();
@@ -1249,6 +1250,7 @@ impl TurnHost for World {
                 .copied()
                 .unwrap_or_default();
             crate::designations::apply_untap_day_night_check(self, &[n]);
+            self.apply_daybound()?;
         }
         self.check_action()
     }

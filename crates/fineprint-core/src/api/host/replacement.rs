@@ -26,6 +26,10 @@ struct Rule {
 
 impl Rule {
     fn tier(&self) -> Tier {
+        // CR 616.1d.
+        if self.transforms() {
+            return Tier::BackFaceEtb;
+        }
         tier_from_ability(self.ability.is_self_replacement, self.ability.tier_hint)
     }
     fn field(&self, key: &str) -> Option<&Field> {
@@ -33,6 +37,10 @@ impl Rule {
             ReplacementOp::ModifyEvent { set } => set.get(key),
             _ => None,
         })
+    }
+    /// Whether the permanent enters transformed (CR 701.27j, 702.145b).
+    fn transforms(&self) -> bool {
+        matches!(self.field("transformed"), Some(Field::Bool(true)))
     }
     fn filter(&self, key: &str) -> Option<&Field> {
         self.ability.matcher.filters.as_ref()?.get(key)
@@ -231,6 +239,8 @@ pub(super) struct Entry {
     pub(super) controller: Option<PlayerId>,
     pub(super) loyalty_reduction: i64,
     copy: Option<(ObjectId, crate::layers::CopiableValues)>,
+    /// It enters with its back face up.
+    transformed: bool,
     values: Vec<(String, String)>,
     counters: Vec<(String, i64)>,
     counts: BTreeMap<String, i64>,
@@ -238,7 +248,7 @@ pub(super) struct Entry {
 
 impl World {
     fn rules_for(&self, event: EventKind) -> Vec<Rule> {
-        self.rules_for_entrant(event, None)
+        self.rules_for_entrant(event, None, false)
     }
     /// The keyword abilities that replace `event` from the one zone they function in, read from
     /// the live characteristics of the objects there (CR 113.6b, 702.52a, 702.88a, 702.89a).
@@ -487,7 +497,13 @@ impl World {
         Ok(added)
     }
 
-    fn rules_for_entrant(&self, event: EventKind, entrant: Option<ObjectId>) -> Vec<Rule> {
+    /// `transformed`: `entrant` enters with its back face up, which supplies its abilities.
+    fn rules_for_entrant(
+        &self,
+        event: EventKind,
+        entrant: Option<ObjectId>,
+        transformed: bool,
+    ) -> Vec<Rule> {
         let mut rules: Vec<_> = self
             .play
             .injected_replacements
@@ -524,7 +540,12 @@ impl World {
             {
                 continue;
             }
-            let Some(face) = self.face(source) else {
+            let face = if transformed && Some(source) == entrant {
+                self.defs.get(&o.card).and_then(|d| d.faces.get(1))
+            } else {
+                self.face(source)
+            };
+            let Some(face) = face else {
                 continue;
             };
             // CR 702.43a: the generated enters-with modification participates in the same
@@ -549,6 +570,7 @@ impl World {
                                 | "RAVENOUS"
                                 | "READ_AHEAD"
                                 | "REMADE"
+                                | "DAYBOUND_AND_NIGHTBOUND"
                         )
                         && let Ok(e) = crate::keywords::KeywordRegistry::with_all().expand(k)
                     {
@@ -1100,7 +1122,7 @@ impl World {
         object: ObjectId,
         mut controller: PlayerId,
     ) -> Result<Entry, Interrupt> {
-        let rules = self.rules_for_entrant(EventKind::Enters, Some(object));
+        let mut rules = self.rules_for_entrant(EventKind::Enters, Some(object), false);
         let mut plan = Entry::default();
         let mut used = BTreeSet::new();
         loop {
@@ -1134,6 +1156,13 @@ impl World {
             if self.play.back_faces.contains(&object) || self.play.play_back == Some(object) {
                 projected.play.back_faces.insert(entrant);
             }
+            if plan.transformed {
+                projected
+                    .permanents
+                    .get_mut(entrant)
+                    .map_err(|e| failure(e.to_string()))?
+                    .transformed = true;
+            }
             if let Some((_, values)) = &plan.copy {
                 projected.install_entry_copy(entrant, values)?;
             }
@@ -1143,7 +1172,16 @@ impl World {
             let pool = rules
                 .iter()
                 .filter(|r| {
-                    if used.contains(&(r.source, &r.ability.base.ability_id)) {
+                    if used.contains(&(r.source, r.ability.base.ability_id.clone())) {
+                        return false;
+                    }
+                    // CR 702.145b, 712.11a. Only a double-faced card enters transformed.
+                    if r.transforms()
+                        && (plan.transformed
+                            || self.defs.get(&card).is_none_or(|d| {
+                                d.layout != fineprint_dsl::card::LayoutBehavior::DfcNonmodal
+                            }))
+                    {
                         return false;
                     }
                     if r.self_only() {
@@ -1196,7 +1234,14 @@ impl World {
             let Some((rule, accepted)) = select(self, c, controller, &event, pool)? else {
                 break;
             };
-            used.insert((rule.source, &rule.ability.base.ability_id));
+            used.insert((rule.source, rule.ability.base.ability_id.clone()));
+            if accepted && rule.transforms() {
+                // CR 614.12, 616.1f. The back face's own abilities apply from here on.
+                plan.transformed = true;
+                used.retain(|(source, _)| *source != object);
+                rules = self.rules_for_entrant(EventKind::Enters, Some(object), true);
+                continue;
+            }
             if let Some(Field::Name(key)) = rule.field("remember") {
                 plan.counts.insert(key.clone(), i64::from(accepted));
             }
@@ -1343,6 +1388,13 @@ impl World {
         id: ObjectId,
         plan: Entry,
     ) -> Result<(), Interrupt> {
+        if plan.transformed {
+            // CR 701.27h. It enters with its back face up; it does not transform.
+            self.permanents
+                .get_mut(id)
+                .map_err(|e| failure(e.to_string()))?
+                .transformed = true;
+        }
         if let Some((copied, values)) = plan.copy {
             self.install_entry_copy(id, &values)?;
             self.execute_one(GameEvent::BecomeCopy { object: id, copied })?;
