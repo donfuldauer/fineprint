@@ -1303,6 +1303,9 @@ impl ResolveState for World {
         self.play.equip_luminaries.remove(&id);
         self.pop_entry(id);
     }
+    fn spell_resolved(&mut self, id: ObjectId) {
+        self.play.hooks.resolved_spell = Some(id);
+    }
     fn finish_spell(
         &mut self,
         choices: &mut ChoiceContext<'_>,
@@ -1363,6 +1366,7 @@ impl ResolveState for World {
         if let Some(effect) = temporary {
             self.replacements.remove(effect);
         }
+        self.play.hooks.resolved_spell = None;
         result?;
         self.pop_entry(id);
         if let Some(entry) = entry

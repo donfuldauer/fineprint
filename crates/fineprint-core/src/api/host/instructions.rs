@@ -20,6 +20,9 @@ pub(super) struct Hooks {
     pub(super) active_storm: Option<ObjectId>,
     pub(super) assembling_entry: bool,
     pub(super) revealed_draws: std::collections::BTreeSet<ObjectId>,
+    // The spell whose final move into a graveyard ends its resolution (CR 608.2n). It marks
+    // the event that is observed next, so it does not outlive one emitted batch.
+    pub(super) resolved_spell: Option<ObjectId>,
     pub(super) current: Option<EvalContext>,
     pub(super) flow: super::flow::Flow,
     // Lore counters of entered Sagas, waiting for the caller that holds the choices.

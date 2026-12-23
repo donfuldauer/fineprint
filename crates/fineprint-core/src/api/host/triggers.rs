@@ -938,6 +938,16 @@ impl World {
             }
             for e in &mut events {
                 use fineprint_dsl::ability::{EventKind, FilterValue};
+                // CR 702.55a. Only the last step of its resolution, not being countered.
+                if e.kinds.contains(&EventKind::ZoneChange)
+                    && e.subject_pre.is_some()
+                    && e.subject_pre == self.play.hooks.resolved_spell
+                {
+                    e.fields.insert(
+                        "resolving".into(),
+                        EventField::Value(FilterValue::Bool(true)),
+                    );
+                }
                 // CR 702.63a. Record the count immediately after this change,
                 // even when other events in the same execution touch it again.
                 let put = e.kinds.contains(&EventKind::CountersPut);
