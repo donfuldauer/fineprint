@@ -108,7 +108,7 @@
 
 mod activate;
 mod announce;
-pub(crate) use announce::targeting_allows;
+pub(crate) use announce::{PROBE_BUDGET, targeting_allows};
 mod copies;
 mod cost;
 mod pay;

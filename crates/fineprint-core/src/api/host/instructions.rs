@@ -1179,7 +1179,9 @@ impl EffectHost for World {
         // CR 733.6. The optional payment is an alternative to the loop,
         // even when it is affordable. Restore the scope on suspension too.
         let outer = std::mem::replace(&mut choices.paying_unless, true);
+        let resolving = std::mem::replace(&mut self.play.paying_on_resolution, true);
         let result = optional_payment(self, choices, p, source, &cost);
+        self.play.paying_on_resolution = resolving;
         choices.paying_unless = outer;
         result
     }

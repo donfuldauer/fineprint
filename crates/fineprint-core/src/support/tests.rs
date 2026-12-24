@@ -537,3 +537,135 @@ fn smoke_respects_host_keyword_forms() {
         assert_eq!(result.is_ok(), ok, "{name}: {result:?}");
     }
 }
+
+/// An instant that marks 1 damage on, or does nothing to, one target `selector` picks.
+fn targeting(selector: serde_json::Value, effect: serde_json::Value) -> CardDefinitionDSL {
+    let mut d = card();
+    let f = &mut d.faces[0];
+    f.card_types = vec!["Instant".into()];
+    f.subtypes.clear();
+    f.power = None;
+    f.toughness = None;
+    f.abilities = vec![
+        serde_json::from_value(json!({"kind":"SPELL","abilityId":"run",
+            "targets":[{"slot":0,"min":1,"max":1,"selector":selector}],"effect":[effect]}))
+        .unwrap(),
+    ];
+    d.seal().unwrap()
+}
+
+fn has_type(name: &str) -> serde_json::Value {
+    json!({"pred":"HAS_CARD_TYPE","value":{"name":name}})
+}
+
+fn zoned(zone: &str, mut pred: serde_json::Value) -> serde_json::Value {
+    pred["zones"] = json!([zone]);
+    pred
+}
+
+/// REQ-ING-010a, CR 601.2c. A creature target is the same requirement written either way,
+/// alone or inside a conjunction, for a permanent and for a spell.
+#[test]
+fn req_ing_010a_smoke_recognises_creature_targets() {
+    let small = json!({"pred":"POWER","cmp":"LE","value":{"LITERAL":3}});
+    for creature in [json!({"pred":"IS_CREATURE"}), has_type("Creature")] {
+        let nested = json!({"op":"AND","conditions":[creature, small]});
+        for pred in [
+            creature.clone(),
+            json!({"op":"AND","conditions":[creature, small]}),
+            json!({"op":"AND","conditions":[small, nested]}),
+            json!({"op":"AND","conditions":[
+                creature, {"pred":"CONTROLLED_BY","player":{"ref":"CONTROLLER"}}]}),
+        ] {
+            for (zone, op) in [("BATTLEFIELD", "DESTROY"), ("STACK", "COUNTER_SPELL")] {
+                let d = targeting(
+                    zoned(zone, pred.clone()),
+                    json!({"op":op,"objects":{"ref":"TARGET","slot":0}}),
+                );
+                assert_eq!(smoke::run(&d), Ok(()), "{zone} {pred}");
+            }
+        }
+    }
+}
+
+/// REQ-ING-010a, CR 601.2c, 303.4a. Every other permanent type gets a permanent of that type,
+/// for a spell and for an Aura.
+#[test]
+fn req_ing_010a_smoke_supplies_other_permanent_types() {
+    for kind in ["Artifact", "Battle", "Enchantment", "Land", "Luminary"] {
+        let destroy = json!({"op":"DESTROY","objects":{"ref":"TARGET","slot":0}});
+        let d = targeting(zoned("BATTLEFIELD", has_type(kind)), destroy);
+        assert_eq!(smoke::run(&d), Ok(()), "{kind}");
+        let mut aura = card();
+        let f = &mut aura.faces[0];
+        f.card_types = vec!["Enchantment".into()];
+        f.subtypes = vec!["Aura".into()];
+        f.power = None;
+        f.toughness = None;
+        f.abilities = vec![
+            serde_json::from_value(
+                json!({"kind":"KEYWORD","abilityId":"on","keyword":"ENCHANT",
+                "params":{"object":zoned("BATTLEFIELD", has_type(kind))}}),
+            )
+            .unwrap(),
+        ];
+        assert_eq!(smoke::run(&aura.seal().unwrap()), Ok(()), "Aura on {kind}");
+    }
+    // Two types at once need one permanent with both.
+    let both = json!({"op":"AND","conditions":[has_type("Artifact"),{"pred":"IS_CREATURE"}]});
+    let destroy = json!({"op":"DESTROY","objects":{"ref":"TARGET","slot":0}});
+    let d = targeting(zoned("BATTLEFIELD", both), destroy);
+    assert_eq!(smoke::run(&d), Ok(()));
+}
+
+/// REQ-ING-010a, CR 601.2c, 305.9. What no helper can satisfy is still rejected: a land is never
+/// a spell, and the helper creature has power 1.
+#[test]
+fn req_ing_010a_smoke_rejects_unsupported_targets() {
+    let counter = json!({"op":"COUNTER_SPELL","objects":{"ref":"TARGET","slot":0}});
+    let large = json!({"op":"AND","conditions":[
+        has_type("Creature"),{"pred":"POWER","cmp":"GE","value":{"LITERAL":9}}]});
+    for selector in [
+        zoned("STACK", json!({"pred":"IS_LAND"})),
+        zoned("STACK", has_type("Land")),
+        zoned("STACK", large.clone()),
+        zoned("BATTLEFIELD", large),
+        zoned("BATTLEFIELD", has_type("Unknown")),
+        zoned(
+            "BATTLEFIELD",
+            json!({"op":"NOT","condition":{"pred":"IS_CREATURE"}}),
+        ),
+    ] {
+        let result = smoke::run(&targeting(selector.clone(), counter.clone()));
+        assert!(
+            result.as_ref().is_err_and(|e| e.contains("target")),
+            "{selector}: {result:?}"
+        );
+    }
+}
+
+/// REQ-ING-010a, REQ-CAST-001; CR 601.2b, 601.2c, 608.2b. The registration smoke test announces
+/// X = 1, and X = 0 if that has no legal target. The helper has power 1 and mana value 0.
+#[test]
+fn req_ing_010a_smoke_announces_x_for_targets() {
+    let compare = |what: &str, cmp: &str| {
+        zoned(
+            "BATTLEFIELD",
+            json!({"op":"AND","conditions":[
+                {"pred":"IS_CREATURE"},{"pred":what,"cmp":cmp,"value":"X"}]}),
+        )
+    };
+    let destroy = json!({"op":"DESTROY","objects":{"ref":"TARGET","slot":0}});
+    for (selector, cost, ok) in [
+        (compare("POWER", "LE"), "{X}{G}", true),
+        (compare("POWER", "EQ"), "{X}{G}", true),
+        (compare("MANA_VALUE", "EQ"), "{X}{G}", true),
+        (compare("POWER", "LT"), "{X}{G}", false),
+        (compare("POWER", "LE"), "{1}{G}", false),
+    ] {
+        let mut d = targeting(selector.clone(), destroy.clone());
+        d.faces[0].mana_cost = fineprint_dsl::mana::ManaCostDSL::parse(cost).ok();
+        let result = smoke::run(&d.seal().unwrap());
+        assert_eq!(result.is_ok(), ok, "{selector} {cost}: {result:?}");
+    }
+}
