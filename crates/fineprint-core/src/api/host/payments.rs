@@ -41,7 +41,7 @@ fn optional_payment(r: &RuleModification) -> bool {
 
 /// CR 113.6b. Whether a cost rule of a card changes the cost of that card itself: a selector
 /// other than SELF describes the spells it applies to once its source is on the battlefield.
-fn own_cost(r: &RuleModification) -> bool {
+pub(super) fn own_cost(r: &RuleModification) -> bool {
     r.params
         .get("objects")
         .is_none_or(|v| *v == serde_json::json!({"ref":"SELF"}))
@@ -1835,6 +1835,27 @@ impl PayState for World {
     }
 }
 
+impl World {
+    /// The X of the instruction whose cost is offered or paid now (CR 118.12).
+    pub(super) fn payment_x(&self) -> Option<i64> {
+        self.play.hooks.current.as_ref().and_then(|ctx| ctx.x)
+    }
+    /// The context for a part of a cost, or `None` for an X that has no value: only an {X} is
+    /// announced for a spell or an ability (CR 107.3a), so its other costs can't use one.
+    fn cost_context(
+        &self,
+        p: PlayerId,
+        source: ObjectId,
+        part: &impl serde::Serialize,
+    ) -> Option<EvalContext> {
+        let mut ctx = context(p, source);
+        if self.play.paying_on_resolution {
+            ctx.x = self.payment_x();
+        }
+        (ctx.x.is_some() || !super::undefined_x::uses_x(part)).then_some(ctx)
+    }
+}
+
 /// The first `{T}` or `{Q}` item of an activation cost, also inside COMPOSITE, with its source.
 fn own_symbol(source: ObjectId, costs: &[CostAST]) -> Option<(ObjectId, CostAST)> {
     costs.iter().find_map(|c| match c {
@@ -1846,7 +1867,7 @@ fn own_symbol(source: ObjectId, costs: &[CostAST]) -> Option<(ObjectId, CostAST)
 
 impl CostHost for World {
     fn amount(&self, p: PlayerId, source: ObjectId, e: &ValueExpressionAST) -> Option<i64> {
-        eval_value(self, &context(p, source), e).ok()
+        eval_value(self, &self.cost_context(p, source, e)?, e).ok()
     }
     fn eligible(
         &self,
@@ -1857,7 +1878,9 @@ impl CostHost for World {
     ) -> Vec<ObjectId> {
         let ids = match selector {
             None => vec![source],
-            Some(s) => select_objects(self, &context(p, source), s)
+            Some(s) => self
+                .cost_context(p, source, s)
+                .and_then(|ctx| select_objects(self, &ctx, s).ok())
                 .map(|r| r.items)
                 .unwrap_or_default(),
         };

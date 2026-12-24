@@ -179,6 +179,23 @@ impl Script {
             })
             .collect()
     }
+    fn uses_x_for(&self, i: &Instruction) -> bool {
+        matches!(i, Instruction::DealDamage { amount, .. }
+            if divided_slot(i, &self.slots).is_some() && super::undefined_x::uses_x(amount))
+    }
+    /// Whether what is announced after the choice of modes needs X (CR 601.2c, 601.2d).
+    pub(super) fn announces_x(&self) -> bool {
+        super::undefined_x::uses_x(&self.slots) || self.effect.iter().any(|i| self.uses_x_for(i))
+    }
+    /// Whether the legal targets, in some mode, depend on X.
+    fn targets_use_x(&self) -> bool {
+        super::undefined_x::uses_x(&self.slots)
+            || self
+                .modes
+                .iter()
+                .flat_map(|set| &set.modes)
+                .any(|m| super::undefined_x::uses_x(&m.targets))
+    }
     fn supported(&self) -> bool {
         self.effect
             .iter()
@@ -383,14 +400,17 @@ impl World {
         out
     }
     /// The value of X mode `mode` sees, or the script outside its modes: `x`, if a cost announces
-    /// one then (CR 107.3a).
+    /// one then (CR 107.3a), or if only a cost for another way to cast the face has the {X}.
     pub(super) fn announced_x(
         &self,
         req: &CastRequest,
         modes: &[u32],
         x: Option<u64>,
     ) -> Option<u64> {
-        x.filter(|_| self.announced_spec(req, modes).x_range.is_some())
+        let announces = |modes: &[u32]| self.announced_spec(req, modes).x_range.is_some();
+        // A match never tries an X for a cast that announces none in any mode; only a trial does.
+        let elsewhere = || self.cost_has_x(req) && !announces(&self.all_modes(req));
+        x.filter(|_| announces(modes) || elsewhere())
     }
 
     /// CR 601.2c, 700.2a. What announcing `x` leaves to choose from.
@@ -426,6 +446,7 @@ impl World {
                     .announced_x(req, &[*i], x)
                     .and_then(|x| i64::try_from(x).ok());
                 m.targets.iter().flatten().all(|s| fill(&ctx, s, &m.effect))
+                    && self.mode_allows_x(req, *i, x)
             })
             .map(|(i, _)| i)
             .collect();
@@ -433,6 +454,36 @@ impl World {
             return Announce::NoTargets;
         }
         Announce::Legal(legal)
+    }
+
+    /// CR 107.3f. Whether the controller chooses, on announcement, an X that no cost has.
+    pub(super) fn announces_undefined_x(&self, req: &CastRequest, modes: &[u32]) -> bool {
+        self.needs_announced_x(req, modes) && self.cost_announcement(req, modes).x_range.is_none()
+    }
+
+    /// Whether some cost to cast the spell of `req` has an {X}, paid or not.
+    fn cost_has_x(&self, req: &CastRequest) -> bool {
+        self.request_face(req)
+            .is_some_and(super::undefined_x_limits::casting_cost_has_x)
+    }
+
+    /// Whether the announced targets or division need an X that no cost to cast the spell has.
+    pub(super) fn needs_announced_x(&self, req: &CastRequest, modes: &[u32]) -> bool {
+        if face_down_cast(req).is_some() {
+            return false;
+        }
+        // CR 702.96c. An overloaded spell has no targets.
+        if matches!(&req.kind, CastKind::Spell { cast_mode, .. } if cast_mode == "OVERLOAD") {
+            return false;
+        }
+        let script = self.script(req);
+        let effect = script.effect.clone();
+        script.select(modes).announces_x()
+            && match &req.kind {
+                // CR 107.3f. An {X} in a cost that isn't paid leaves nothing to choose either.
+                CastKind::Spell { .. } => !self.cost_has_x(req),
+                CastKind::Ability { .. } => self.chooses_x(req.object, &effect),
+            }
     }
 
     fn all_modes(&self, req: &CastRequest) -> Vec<u32> {
@@ -449,23 +500,35 @@ impl World {
         pay: impl Fn(u64, Option<&[u32]>) -> bool,
         legal: impl Fn(Option<u64>) -> Announce,
     ) -> bool {
-        match legal(None) {
+        let depends = self.script(req).targets_use_x();
+        let unannounced = match legal(None) {
             Announce::Unsupported => return false,
             // The targets do not depend on X, and no X costs less than the smallest.
-            Announce::Legal(_) => return pay(0, None),
-            Announce::NoTargets => {}
-        }
-        let Some((lo, hi)) = self.announced_spec(req, &self.all_modes(req)).x_range else {
-            return false;
+            Announce::Legal(_) if !depends => return pay(0, None),
+            found => matches!(found, Announce::Legal(_)),
         };
+        let every = self.all_modes(req);
+        let Some((lo, mut hi)) = self.announced_spec(req, &every).x_range else {
+            // CR 107.3j. An X that is neither announced nor chosen is 0.
+            return unannounced && pay(0, None);
+        };
+        let free = self.announces_undefined_x(req, &every);
+        if free {
+            hi = self.greatest_x_of_modes(req, &every, hi);
+        }
         if hi.saturating_sub(lo) >= PROBE_BUDGET as u64 {
             return pay(lo, None);
         }
         let mut checked = false;
+        let mut refused: Option<Vec<u32>> = None;
         for x in lo..=hi {
             let Announce::Legal(modes) = legal(Some(x)) else {
                 continue;
             };
+            // An X that no cost has does not change what is paid.
+            if free && refused.as_ref() == Some(&modes) {
+                continue;
+            }
             if pay(x, Some(&modes)) {
                 return true;
             }
@@ -473,6 +536,7 @@ impl World {
                 return false;
             }
             checked = true;
+            refused = Some(modes);
         }
         false
     }
@@ -672,7 +736,10 @@ impl World {
                 None
             };
         }
-        self.play.proposals.insert(id, proposal.clone());
+        let zero = self.play.proposals.get(&id).and_then(|p| p.costs.x);
+        let mut announced = proposal.clone();
+        announced.costs.x = announced.costs.x.or(zero);
+        self.play.proposals.insert(id, announced);
         self.bind(id, script, &proposal.targets)?;
         // CR 702.21a. A single object is targeted once even across multiple slots.
         let targets: std::collections::BTreeSet<_> = proposal
@@ -855,6 +922,16 @@ impl World {
             has_intervening_if: false,
             instructions: vec![],
         });
+        // CR 107.3j. Decided while the source is still there. Payments can remove it.
+        if matches!(req.kind, CastKind::Ability { .. }) {
+            let script = self.script(req);
+            if (super::undefined_x::uses_x(&script.effect)
+                || super::undefined_x::uses_x(&script.modes))
+                && !self.chooses_x(source, &script.effect)
+            {
+                self.play.proposals.entry(id).or_default().costs.x = Some(0);
+            }
+        }
         Ok(id)
     }
 
@@ -1153,6 +1230,14 @@ impl CastState for World {
     ) -> Result<(), Interrupt> {
         self.announce_sacrifices(ctx, req, stack_object, costs)
     }
+    fn paid_x(&self, req: &CastRequest, modes: &[u32], costs: &CostChoice) -> Option<u64> {
+        let x = costs.x.filter(|x| *x > 0)?;
+        let mut nodes = self.cost_nodes(req, costs.alternative);
+        nodes.extend(self.extra_nodes(req, modes, costs));
+        let paid =
+            super::symbols::has_x(&nodes) || self.cost_announcement(req, modes).x_range.is_none();
+        Some(if paid { x } else { 0 })
+    }
     fn symbol_slots(
         &self,
         req: &CastRequest,
@@ -1438,11 +1523,16 @@ impl ResolveState for World {
         ctx.x = self
             .memory(e.id)
             .and_then(|m| m.spell_history())
-            .and_then(|h| h.x_value);
+            .and_then(|h| h.x_value)
+            .or_else(|| {
+                let x = self.play.proposals.get(&e.id)?.costs.x?;
+                i64::try_from(x).ok()
+            });
         if let EntryKind::Triggered(t) = &e.kind {
             super::triggers::bind_fields(&mut ctx, &t.bindings);
             self.follow_captured(&mut ctx, t);
         }
+        self.begin_undefined_x(choices, &mut ctx, e, &e.instructions[index])?;
         self.follow_source(&mut ctx, e, index);
         self.follow_host(&mut ctx, e);
         for t in &check.legal {
@@ -1512,10 +1602,17 @@ impl ResolveState for World {
             if self.prohibited(&Prohibited::Counter(*target)) {
                 return Ok(());
             }
-            if let Some(items) = unless
-                && self.pay_unless_cost(choices, entry.controller, items, e.source)?
-            {
-                return Ok(());
+            if let Some(items) = unless {
+                // The cost can use the X of this ability.
+                let outer = self.play.hooks.current.clone();
+                if ctx.x.is_some() {
+                    self.play.hooks.current = Some(ctx.clone());
+                }
+                let paid = self.pay_unless_cost(choices, entry.controller, items, e.source);
+                self.play.hooks.current = outer;
+                if paid? {
+                    return Ok(());
+                }
             }
             if matches!(entry.kind, EntryKind::Spell(_)) {
                 self.finish_spell(choices, *target, SpellDestination::Graveyard)?;

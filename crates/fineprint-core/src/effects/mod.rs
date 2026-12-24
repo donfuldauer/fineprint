@@ -88,6 +88,7 @@ pub use continuous::{
 pub use counters::{ensure_counter_rules, execute_counter_instruction, resolve_rad_counters};
 pub(crate) use damage::announced_damage;
 pub use damage::{REGENERATION_SHIELD, execute_damage_instruction};
+pub(crate) use flow::MAX_REPEAT;
 pub(crate) use flow::ask_yes_no;
 pub use flow::{FlowHost, Remembered, VoteChoice, execute_flow_instruction};
 pub use state::{DoubleFaced, KeywordAction, StateHost, execute_state_instruction};
@@ -265,7 +266,7 @@ pub trait EffectHost: InterpEnv {
 
 /// The most events one instruction may emit by repetition (one `DRAW` card per bus call). A
 /// larger count is refused rather than truncated (R3: no unbounded work).
-const MAX_REPEATED_EVENTS: i64 = 4096;
+pub(crate) const MAX_REPEATED_EVENTS: i64 = 4096;
 
 /// The pinned error for a part this unit does not support yet.
 fn unsupported(what: &str) -> Interrupt {

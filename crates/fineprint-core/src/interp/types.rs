@@ -246,6 +246,12 @@ pub trait InterpEnv {
     fn life_lost_this_way(&self) -> i64 {
         0
     }
+    /// What a number that can't be determined is: an X without a value, or the result of a
+    /// division by zero. `None` makes it an error. A host on the real game state uses 0
+    /// (CR 107.2), so that no definition can stop a match.
+    fn undetermined(&self) -> Option<i64> {
+        None
+    }
     /// Whether `object` has left its zone since the effect being carried out began (CR 608.2h),
     /// for `ATTR` only. The default knows no such effect.
     fn left_during_effect(&self, _object: ObjectId) -> bool {
