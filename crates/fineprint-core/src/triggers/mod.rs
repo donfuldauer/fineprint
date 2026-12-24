@@ -11,7 +11,8 @@
 //! to a player is also the life loss it caused), carrying every [`EventKind`] it is an instance of, the
 //! subject object's pre-event and post-event ids, the subject player and named fields for
 //! `filters` and `bind`. [`events_from_batch_with_lki`] also reads the batch's last known
-//! information (a sacrifice's controller).
+//! information (a sacrifice's controller). One table, `subject_shape`, says which kinds have a
+//! subject player that a reference such as `CONTROLLER` can name, and which have no object.
 //!
 //! **Views.** Normally triggers are matched against the state immediately after the event; the
 //! look-back triggers of CR 603.10a-g are matched against the state immediately before it, with
@@ -73,8 +74,8 @@ pub use detect::{
     BATCH_PLAYER, TriggerEnv, TriggerRegistration, WaitingTrigger, detect,
     detect_with_pre_event_memory,
 };
-pub(crate) use event::unattached_event;
 pub use event::{EventField, TriggerEvent, events_from_batch, events_from_batch_with_lki};
+pub(crate) use event::{PlayerSubject, subject_shape, unattached_event};
 pub use lookback::{LookBackKind, StateView, look_back_kind};
 pub use place::{
     PendingTrigger, PlacementEnv, RemovedReason, RemovedTrigger, StackedTrigger, TriggerOrigin,

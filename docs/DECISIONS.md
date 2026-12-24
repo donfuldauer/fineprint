@@ -18305,6 +18305,26 @@ A well-formed name that no keyword has, such as "x", is accepted as before. A ma
 
 **Alternatives:** resolving every ability in the smoke test (a separate, much larger item); a second validator of keyword names (it could disagree with play); refusing the name in the DSL schema (`inline` is opaque there, and this would be a contract change); only returning the error in play (the card would be reported as usable).
 
+## #407 — Player references as the subject of an event
+
+**Decision:** a reference subject also matches the player who acted in the event or was affected by it, if the matcher's own kind has such a player. One table, `subject_shape` in `triggers/event.rs`, says so for every event kind, and detection and registration both read it.
+
+- **Kinds with a subject player:** DRAWN, DISCARDED, CYCLED (who cycled the card), MILLED, SACRIFICED, TOKEN_CREATED (the creator), CAST, ACTIVATED, RESOLVED, LIFE_GAINED, LIFE_LOST, COUNTERS_PUT, COUNTERS_REMOVED, CONTROL_CHANGED (the new controller), DESIGNATION_GAINED, SCRY, SURVEIL, EXPLORE, VENTURE, BLIGHT, WATERBEND, MUTATED, ROLLED_DIE and TRAVELED. Counters and designations of an object have no player, so a player reference doesn't match those.
+- **References:** CONTROLLER, OWNER, ACTIVE_PLAYER, DEFENDING_PLAYER, EACH_OPPONENT (once for each opponent), ENCHANTED, ATTACHED_TO, REMEMBERED, and BOUND if the delayed trigger captures the variable. LINKED and CHOSEN name objects only, so they never match the player. They are read in the view that detection uses for the event. A reference to an object matches as before.
+- **Other kinds:** the creator of a token that enters, or the player whose card changes zones, is no subject of ENTERS or ZONE_CHANGE. The subject of DAMAGE_DEALT is the source. Player groups match as before on every kind.
+- **Registration** refuses a subject that no event of the kind can match, with the kind and the subject in the fault: THAT_PLAYER, TARGET or an uncaptured BOUND on any kind; a player reference on a kind without one; a player group on a kind whose events never have a player; and SELF, SOURCE_LKI, EQUIPPED, LINKED, CHOSEN or a filter on a kind whose events never have an object (LIFE_GAINED, SCRY, SURVEIL, VENTURE, WATERBEND).
+- **References nothing supplies:** THAT_PLAYER, TARGET and an uncaptured BOUND name nothing before an ability triggers, whatever its kind. Detection has no targets, and it knows only the variables that the delayed trigger captured. A test asks the live host for every event kind.
+- **Links:** detection knows the links of the source (CR 607.1), such as the partner of a pair, a haunted creature or what REMEMBER stored. LINKED names all the objects of a link and CHOSEN the first of them that is still there, so both are accepted on every kind whose events have an object. The engine links objects only; no instruction links a player. REMEMBERED names the same objects, or a player whom the source stored, such as a voter, so it is accepted on every kind.
+- **Limit:** registration doesn't check whether the card ever fills the link or the key, nor whether the link can name the object of this kind of event. An object that changes zones is a new object (CR 400.7), so on ENTERS, for example, a link made before the event names the old one and doesn't match. Such a subject is accepted without a report.
+- The check reads the JSON form of each ability, so it sees granted abilities, delayed triggers, inline tokens and the expansion of keywords. The parameters of a native effect are that effect's own data and are not judged.
+- No event of eight kinds is reported yet: COPIED, TRIGGERED, DAMAGE_DEALT_BATCH, SEARCHED_LIBRARY, SHUFFLED, FLIPPED_COIN, PLAYER_LOST and SPECIAL_ACTION_TAKEN. A player subject on them is refused; an object subject is not, because some of them will have an object.
+
+**Rationale:** CR 603.2, 603.2c, 109.5, 119.3, 119.9 and 120.3a; REQ-DSL-006 allows a player selector as a subject. An ability that can never trigger must be reported, not accepted in silence (REQ-ING-010).
+
+**Alternatives:** a special case for the life events, like the former one for DRAWN (the other kinds keep the defect); matching the player whenever an event has one (CONTROLLER on ENTERS would match tokens but not cards); a lint in the DSL crate (it doesn't know what the engine's events carry).
+
+**Captured players:** `captures` also stores the players that a reference names, as `EventField::Player`, fixed when the delayed trigger is created (CR 603.7c). This extends "#63 FP-061 - Delayed-trigger capture naming": the objects keep their keys, order and values, and the players follow them in the same `name`, `name#k` numbering, by ascending id and each once. BOUND names all of them, as it does for objects, so a trigger on a captured EACH_OPPONENT hears each of those opponents. A player who has left the game is not named. A capture of objects only is stored as before, so its state hash doesn't change. A captured player can appear in the label that tells two like triggers of one player apart when that player orders them; no choice of a player is secret in this engine.
+
 ## #424 — Definitions the engine derived are confirmed by playback
 
 **Decision:** `load_replay_log` leaves the definitions that the engine derived during the match out of the drift check before playback and confirms them after it.

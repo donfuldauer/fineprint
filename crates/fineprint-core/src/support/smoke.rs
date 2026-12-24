@@ -445,6 +445,7 @@ fn required_permanents(abilities: &[AbilityAST]) -> Vec<Wanted> {
 
 fn check(d: &CardDefinitionDSL) -> Result<(), String> {
     crate::api::check_chosen_x(d)?;
+    crate::api::check_event_subjects(d)?;
     let modal = d.layout == LayoutBehavior::DfcModal;
     let plan = plan_face(d, 0)?;
     // REQ-ING-010a. The trial resolves only the spell, so the tokens of every other ability are

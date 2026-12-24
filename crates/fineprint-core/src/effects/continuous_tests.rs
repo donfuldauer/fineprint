@@ -1457,6 +1457,58 @@ fn delayed_trigger_without_captures_and_gone_objects() {
     assert_eq!(out.delayed[0].3, expected);
 }
 
+/// REQ-DSL-010, REQ-EVENT-002; CR 603.7c: the players that a capture names are fixed now, after
+/// its objects and by ascending id, each once.
+#[test]
+fn delayed_trigger_captures_players_now() {
+    let mut h = CHost::new();
+    let src = h.creature(1);
+    let gone = h.creature(1);
+    let kept = h.creature(1);
+    h.kill(gone);
+    let mut c = sctx(1, Some(src), &[]);
+    let player = |n| Referent::Player(p(n));
+    c.bindings.insert(
+        "$mixed".to_owned(),
+        vec![
+            player(2),
+            Referent::Object(gone),
+            player(1),
+            Referent::Object(kept),
+            player(2),
+        ],
+    );
+    let bound = |var: &str| ReferenceAST::Bound {
+        var: var.to_owned(),
+    };
+    let captures = BTreeMap::from([
+        ("$all".to_owned(), ObjectSelectorAST::Ref(bound("$mixed"))),
+        (
+            "$me".to_owned(),
+            ObjectSelectorAST::Ref(ReferenceAST::Controller),
+        ),
+    ]);
+    let (out, r) = cdirect(
+        &h,
+        &c,
+        &Instruction::CreateDelayedTrigger {
+            trigger: test_trigger(),
+            effect: vec![gain(1)],
+            captures: Some(captures),
+            one_shot: true,
+        },
+    );
+    r.unwrap();
+    let expected = BTreeMap::from([
+        ("$all".to_owned(), EventField::Object(kept)),
+        ("$all#1".to_owned(), EventField::Object(gone)),
+        ("$all#2".to_owned(), EventField::Player(p(1))),
+        ("$all#3".to_owned(), EventField::Player(p(2))),
+        ("$me".to_owned(), EventField::Player(p(1))),
+    ]);
+    assert_eq!(out.delayed[0].3, expected);
+}
+
 /// REQ-DSL-010, REQ-EVENT-002: a delayed trigger needs a source (CR 603.7d-e).
 #[test]
 fn delayed_trigger_needs_a_source() {
