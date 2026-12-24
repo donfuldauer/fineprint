@@ -18125,14 +18125,14 @@ This narrows "Bug sweep — spell keywords in the live host", under which every 
 
 - Only cards still in that exile visit count. Tokens and copies of cards never count, nor does a card that a replacement sent elsewhere.
 - Every card exiled for the activation cost counts, also one exiled for the [cost] part. Each card of a merged permanent counts.
-- The link ends when the permanent leaves the battlefield. A permanent that entered in another way, or a copy of the crafted one, has none. Two CRAFT abilities have separate links.
+- The link ends when the permanent leaves the battlefield. A permanent that entered in another way, or a permanent that is a copy of the crafted one, has none. Two CRAFT abilities have separate links.
 - The permanent has the link while it enters, so its own entry replacements and enters triggers can read it.
 
 **Rationale:** CR 702.167c: the reference is to "cards in exile that were exiled to pay the activation cost of the craft ability that put this permanent onto the battlefield." This closes "craft references to the exiled materials" of "Bug sweep — activated abilities of keywords in the live host".
 
 **Alternatives:** a new reference kind (a contract change for the same meaning); remembering the characteristics of the materials (wrong once a card leaves exile).
 
-**Known limit:** a copy of a craft ability on the stack links nothing, because no cost was paid for it.
+**Copies of the ability:** a copy of a craft ability on the stack uses the cards exiled for the original. If the copy returns the card, the permanent has the link, and the original leaving the stack does not change that. CR 707.10: "If an effect of the copy refers to objects used to pay its costs, it uses the objects used to pay the costs of the original spell or ability." The alternative, no link because nothing was paid for the copy, contradicts that rule.
 
 ## #382 — Haunt: triggers from exile
 
