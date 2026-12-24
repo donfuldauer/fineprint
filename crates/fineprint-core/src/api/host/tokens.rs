@@ -8,7 +8,11 @@ use super::*;
 use crate::effects::{TokenFaceSpec, TokenHost, TokenSpec};
 use crate::layers::{CopiableValues, CopyException, EffectOrigin, copiable_values};
 use fineprint_dsl::ability::{AbilityAST, AbilityBase, KeywordInstanceAST};
-use fineprint_dsl::card::{CardFaceDSL, ColorBitmask, FaceKind, LayoutBehavior};
+use fineprint_dsl::canonical::CanonicalError;
+use fineprint_dsl::card::{
+    CardFaceDSL, ColorBitmask, DSL_VERSION, FaceKind, LayoutBehavior, Origin, ProvenanceDSL,
+    SupportStatus,
+};
 use fineprint_dsl::effect::{Instruction, TokenSource};
 use fineprint_dsl::expr::ValueExpressionAST;
 
@@ -243,24 +247,50 @@ fn definition(
     front: CardFaceDSL,
     back: Option<CardFaceDSL>,
 ) -> Result<CardDefinitionDSL, ChoiceError> {
-    let error = |e: String| ChoiceError::Procedure(format!("invalid token: {e}"));
+    // Definition data can hold what the DSL refuses to write, such as the keyword name of an inline
+    // ability phrase. Hashing and sealing report it (REQ-DSL-010).
+    let error = |e: CanonicalError| ChoiceError::Procedure(format!("invalid token: {e}"));
     let colors = front.color_indicator.unwrap_or(ColorBitmask::NONE);
-    let mut def:CardDefinitionDSL=serde_json::from_value(serde_json::json!({
-        "cardDefId":"inline","definitionHash":"","dslVersion":fineprint_dsl::card::DSL_VERSION,
-        "source":{"rulesTextHash":"0".repeat(64),"origin":"PARSER","rulesBaseline":crate::format::RULES_BASELINE},
-        "supportStatus":"AUTO_PARSED","layout":layout,"colorIdentity":colors,"digitalOnly":false,"legalities":{},
-        "faces":[front]
-    })).map_err(|e|error(e.to_string()))?;
+    let mut def = CardDefinitionDSL {
+        card_def_id: "inline".into(),
+        dsl_version: DSL_VERSION.into(),
+        definition_hash: String::new(),
+        source: ProvenanceDSL {
+            rules_text_hash: "0".repeat(64),
+            origin: Origin::Parser,
+            parser_version: None,
+            override_source: None,
+            verified_by: None,
+            rules_baseline: crate::format::RULES_BASELINE.into(),
+        },
+        support_status: SupportStatus::AutoParsed,
+        known_gaps: None,
+        layout,
+        faces: vec![front],
+        meld_partner: None,
+        color_identity: colors,
+        leader_eligibility: None,
+        legalities: BTreeMap::new(),
+        digital_only: false,
+        related_tokens: None,
+    };
     if let Some(mut other) = back {
         other.face_kind = FaceKind::Back;
         def.layout = LayoutBehavior::DfcNonmodal;
         def.faces.push(other);
     }
-    def.card_def_id = format!(
-        "inline.{}",
-        def.compute_hash().map_err(|e| error(e.to_string()))?
-    );
-    def.seal().map_err(|e| error(e.to_string()))
+    def.card_def_id = format!("inline.{}", def.compute_hash().map_err(error)?);
+    def.seal().map_err(error)
+}
+
+/// The definition of a token with these characteristics (CR 111.3). Play and the check at
+/// registration ([`super::inline_tokens`]) both use it.
+pub(super) fn token_card(spec: &TokenSpec) -> Result<CardDefinitionDSL, ChoiceError> {
+    definition(
+        LayoutBehavior::Token,
+        inline(&spec.front)?,
+        spec.back.as_ref().map(inline).transpose()?,
+    )
 }
 
 impl TokenHost for World {
@@ -340,11 +370,7 @@ impl TokenHost for World {
                 .get(id)
                 .cloned()
                 .ok_or_else(|| ChoiceError::Procedure("unknown token".into()))?,
-            None => definition(
-                LayoutBehavior::Token,
-                inline(&spec.front)?,
-                spec.back.as_ref().map(inline).transpose()?,
-            )?,
+            None => token_card(spec)?,
         };
         self.issue_token(def)
     }
@@ -532,6 +558,8 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::effects::token_spec_from_vocabulary;
+    use fineprint_dsl::vocab::PredefinedToken;
 
     use crate::api::host::host_tests::{with_choices, world};
     use crate::api::test_support::P1;
@@ -735,6 +763,53 @@ mod tests {
                 .map(|a| &a.base().ability_id)
                 .collect::<std::collections::BTreeSet<_>>();
             assert_eq!(ids.len(), 2 * abilities.len());
+        }
+    }
+
+    #[test]
+    // REQ-DSL-010. A valid token has the definition, and so the id, that decoding the same JSON
+    // gives.
+    fn req_dsl_010_valid_tokens_keep_their_definition() {
+        let mut faces: Vec<_> = RulesVocabulary::bundled()
+            .unwrap()
+            .predefined_tokens
+            .iter()
+            .flat_map(|t| &t.faces)
+            .map(|f| {
+                let token = PredefinedToken {
+                    faces: vec![f.clone()],
+                    ..RulesVocabulary::bundled().unwrap().predefined_tokens[0].clone()
+                };
+                token_spec_from_vocabulary(&token).front
+            })
+            .collect();
+        for phrase in ["flying", "first strike", "x"] {
+            let mut face = faces[0].clone();
+            face.abilities = vec![phrase.into()];
+            face.colors = vec!["red".into()];
+            (face.power, face.toughness) = (Some(2), Some(-1));
+            faces.push(face);
+        }
+        for (i, face) in faces.iter().enumerate() {
+            let front = inline(face).unwrap();
+            let back = (i % 2 == 1).then(|| inline(&faces[0]).unwrap());
+            let mut old: CardDefinitionDSL = serde_json::from_value(serde_json::json!({
+                "cardDefId":"inline","definitionHash":"","dslVersion":DSL_VERSION,
+                "source":{"rulesTextHash":"0".repeat(64),"origin":"PARSER",
+                    "rulesBaseline":crate::format::RULES_BASELINE},
+                "supportStatus":"AUTO_PARSED","layout":LayoutBehavior::Token,
+                "colorIdentity":front.color_indicator.unwrap_or(ColorBitmask::NONE),
+                "digitalOnly":false,"legalities":{},"faces":[front]
+            }))
+            .unwrap();
+            if let Some(mut other) = back.clone() {
+                other.face_kind = FaceKind::Back;
+                old.layout = LayoutBehavior::DfcNonmodal;
+                old.faces.push(other);
+            }
+            old.card_def_id = format!("inline.{}", old.compute_hash().unwrap());
+            let new = definition(LayoutBehavior::Token, front, back).unwrap();
+            assert_eq!(new, old.seal().unwrap());
         }
     }
 }

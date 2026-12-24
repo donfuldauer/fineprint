@@ -18203,3 +18203,13 @@ The keyword of an activation is taken from the ability itself, printed or grante
 **Rationale:** REQ-CORE-006, REQ-API-004. A second store would have to be copied in each of those places.
 
 **Alternatives:** a record beside `Knowledge` in the host state; matching ability identifiers against the printed face (misses granted abilities).
+
+## #426 — Inline tokens are built statically at registration
+
+**Decision:** the smoke test builds every inline token that a definition states, on every face and in every kind of ability, before the trial resolution. It walks the serialized abilities with an explicit stack and expands keywords, as the search for unplayable keywords does. Each token is built by the two functions that play uses (`inline_spec` and `token_card`), so the check has no rules of its own about what a token may say. Any failure is a fault that names the ability of the card. A parsed definition becomes UNSUPPORTED and an override is refused. The check is not narrowed to malformed names: a token without card types, with an unknown member or with an unknown color can't be created either, and no fixture, existing test or ingested definition that was run needs one. Faults that planning finds (duplicate ids, zones, unplayable keywords) are still reported first. A token that reaches play without the check is an error, not a panic.
+
+A well-formed name that no keyword has, such as "x", is accepted as before. A malformed name in `ADD_KEYWORD` is outside this check: it causes errors but no panic.
+
+**Rationale:** REQ-ING-007, REQ-ING-008, REQ-ING-010a. The trial resolves only the spell, whose costs are paid beforehand. It never resolves an activated ability, or a triggered ability that the resolution doesn't trigger, and it returns earlier for lands and placed cards. Resolving those abilities would need costs, targets, conditions and zones for each of them.
+
+**Alternatives:** resolving every ability in the smoke test (a separate, much larger item); a second validator of keyword names (it could disagree with play); refusing the name in the DSL schema (`inline` is opaque there, and this would be a contract change); only returning the error in play (the card would be reported as usable).
