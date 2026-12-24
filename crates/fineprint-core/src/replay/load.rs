@@ -130,12 +130,16 @@ pub(crate) fn stage_replay(
     }
     let actual = engine.export_replay_log(session)?;
     let made = &actual.header.definition_hashes;
-    let (derived_drift, unmade) = confirm(&derived, made, n == len);
+    // An older exporter pinned an edited definition with the hash it had after the edit.
+    let held = engine.replay_held(session)?;
+    let confirmed = |id: &str, hash: &str| held.contains(&(id.to_owned(), hash.to_owned()));
+    let (derived_drift, unmade) = confirm(&derived, made, confirmed, n == len);
     if !derived_drift.is_empty() {
         return Ok(refused(derived_drift));
     }
     for (id, hash) in made {
-        if log.header.definition_hashes.get(id) != Some(hash) {
+        let pin = log.header.definition_hashes.get(id);
+        if pin != Some(hash) && !pin.is_some_and(|pin| confirmed(id, pin)) {
             return Err(ReplayError::Malformed(format!(
                 "missing or incorrect replay pin for {id}"
             )));
@@ -196,21 +200,25 @@ fn derived_pins<'a>(
 }
 
 /// Compares the `derived` pins with the definitions the replayed match `made`: the drift, and the
-/// ids a prefix has not made yet. Both ascending by id.
+/// ids a prefix has not made yet. Both ascending by id. `held` tells whether a definition of the
+/// match has had this id and hash.
 fn confirm(
     derived: &BTreeMap<&str, &str>,
     made: &BTreeMap<String, String>,
+    held: impl Fn(&str, &str) -> bool,
     complete: bool,
 ) -> (DriftReport, Vec<String>) {
     let mut entries = Vec::new();
     let mut unmade = Vec::new();
     for (&id, &recorded) in derived {
         match made.get(id) {
-            Some(hash) if hash != recorded => entries.push(DriftEntry::DefinitionChanged {
-                card_def_id: id.to_owned(),
-                recorded: recorded.to_owned(),
-                loaded: hash.clone(),
-            }),
+            Some(hash) if hash != recorded && !held(id, recorded) => {
+                entries.push(DriftEntry::DefinitionChanged {
+                    card_def_id: id.to_owned(),
+                    recorded: recorded.to_owned(),
+                    loaded: hash.clone(),
+                })
+            }
             Some(_) => {}
             None if complete => entries.push(DriftEntry::DefinitionMissing {
                 card_def_id: id.to_owned(),

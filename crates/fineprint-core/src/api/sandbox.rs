@@ -209,12 +209,8 @@ impl Session {
                     .cloned(),
             );
             journal.native_start = next.game.native_records().len();
-            journal.rewound.extend(
-                self.live
-                    .defs
-                    .values()
-                    .map(|d| (d.card_def_id.clone(), d.definition_hash.clone())),
-            );
+            journal.rewound.extend(self.live.definition_pins());
+            journal.rewound_held.extend(self.live.held_definitions());
         }
         self.excluded = None;
         self.chunk = chunk;

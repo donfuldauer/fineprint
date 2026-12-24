@@ -21,7 +21,7 @@ use crate::api::{
     ApiError, ForkOptions, IRulesEngine, MatchConfig, MatchSessionId, PlayerAction, RulesEngine,
 };
 use crate::choice::{ChoicePayload, ChoiceResponse, RequestId};
-use crate::format::{DeckEntry, TimeoutPolicy};
+use crate::format::{DeckEntry, PolicyAction, TimeoutPolicy};
 use crate::sandbox::{SandboxCommand, SandboxRequest};
 
 /// A recorded game played to its end.
@@ -907,4 +907,240 @@ fn prior() -> crate::fork::UnknownCardPrior {
     let seats: [(PlayerId, &str); 2] = [(P1, ONE), (P2, TWO)];
     prior.lists.extend(seats.map(|(p, id)| (p, list(id))));
     prior
+}
+
+// ---------------------------------------------------------------------------------------------
+// Perpetual edits (#424). An edit changes the definition of one card and keeps its id.
+// ---------------------------------------------------------------------------------------------
+
+/// A card that is in no deck.
+const EXTRA: &str = "test.extra";
+
+fn extra(name: &str) -> CardDefinitionDSL {
+    let mut def = defs().remove(0);
+    def.card_def_id = EXTRA.to_owned();
+    def.faces[0].name = name.to_owned();
+    def.seal().expect("seals")
+}
+
+fn digital(params: Value) -> Value {
+    json!({"op":"NATIVE_EFFECT","id":"native.digital","version":1,"params":params})
+}
+
+/// Edits every permanent.
+fn edit_all() -> Value {
+    let all = json!({"zones":["BATTLEFIELD"]});
+    digital(json!({"kind":"PERPETUAL","objects":all,"power":1,"toughness":1}))
+}
+
+fn create_thing() -> Value {
+    json!({"op":"CREATE_TOKEN","count":{"LITERAL":1},
+        "inline":{"name":"Thing","cardTypes":["Creature"],"power":1,"toughness":1}})
+}
+
+/// A free sorcery `id` with the instructions `effect`.
+fn script(id: &str, effect: Value) -> CardDefinitionDSL {
+    let digital_only = effect.to_string().contains("native.digital");
+    let run = json!({"kind":"SPELL","abilityId":"run","effect":effect});
+    let mut def = free_card(id, "Sorcery", run);
+    def.digital_only = digital_only;
+    def.seal().expect("seals")
+}
+
+fn editor() -> CardDefinitionDSL {
+    script("test.editor", json!([edit_all()]))
+}
+
+/// A match with digital cards and undo, not played yet.
+fn digital_match(cards: &[CardDefinitionDSL]) -> (RulesEngine, MatchSessionId) {
+    let mut e = RulesEngine::new();
+    let report = e.register_card_definitions(cards.to_vec());
+    assert!(report.rejected.is_empty(), "{report:?}");
+    let mut c = token_config(cards);
+    c.format.digital_extensions.enabled = true;
+    c.format.card_policy.allow_digital_only = true;
+    // The trial at registration does not know the cards that another card conjures.
+    c.format.card_policy.on_unsupported = PolicyAction::Warn;
+    c.format.allow_engine_undo = true;
+    let id = e.create_match(c, 7).expect("match");
+    (e, id)
+}
+
+/// `cards` as the engine registered them: its trial may have changed the support status.
+fn registered(e: &RulesEngine, cards: &[CardDefinitionDSL]) -> Vec<CardDefinitionDSL> {
+    let get = |d: &CardDefinitionDSL| e.card_definition(&d.card_def_id).expect("registered");
+    cards.iter().map(|d| get(d).clone()).collect()
+}
+
+/// The definitions of `log` that had another hash than their pin, because of an edit.
+fn edited(e: &RulesEngine, id: MatchSessionId, log: &ReplayLog) -> Vec<(String, String)> {
+    let pins = &log.header.definition_hashes;
+    let held = e.replay_held(id).expect("journal").into_iter();
+    held.filter(|(id, hash)| pins[id] != *hash).collect()
+}
+
+/// Every prefix of `log` loads without drift, and the whole log confirms every definition.
+fn every_prefix_loads(log: &ReplayLog, database: &[CardDefinitionDSL]) {
+    for n in (0..=log.actions.len()).rev() {
+        let r = load(log, database, Some(n)).unwrap_or_else(|e| panic!("after {n}: {e}"));
+        assert!(r.drift.is_empty(), "after {n}: {}", r.drift);
+        assert!(n < log.actions.len() || r.unconfirmed_definitions.is_empty());
+    }
+}
+
+/// REQ-API-005, REQ-FMT-004: a match with edited inline tokens loads, and so does every prefix.
+/// Two tokens share one id, and one of them, the first or the last, is edited.
+#[test]
+fn req_api_005_edited_tokens_load() {
+    let destroy = json!({"op":"DESTROY","objects":{"zones":["BATTLEFIELD"]}});
+    let last = json!([create_thing(), destroy, create_thing(), edit_all()]);
+    let first = json!([create_thing(), edit_all(), create_thing()]);
+    let filler = defs().remove(0);
+    for cards in [
+        vec![maker(ONE, 1), editor()],
+        vec![script("test.last", last), filler.clone()],
+        vec![script("test.first", first), filler],
+    ] {
+        let (mut e, id) = digital_match(&cards);
+        play_all(&mut e, id, 40);
+        let log = e.export_replay_log(id).expect("export");
+        let derived = unknown_ids(&log, &cards);
+        assert_eq!(derived.len(), 1);
+        every_prefix_loads(&log, &registered(&e, &cards));
+        let edits = edited(&e, id, &log);
+        assert!(!edits.is_empty() && edits.iter().all(|(id, _)| *id == derived[0]));
+    }
+}
+
+/// REQ-API-005, REQ-FMT-004: a conjured or spawned card that no deck has keeps the pin of its
+/// definition when it is edited. The log loads with that definition, and another one is drift.
+#[test]
+fn req_api_005_edited_cards_outside_decks_load() {
+    let conjure = digital(json!({"kind":"CONJURE","definition":EXTRA,"zone":"BATTLEFIELD"}));
+    let filler = defs().remove(0);
+    for spawn in [false, true] {
+        let first = if spawn {
+            editor()
+        } else {
+            script("test.conjurer", json!([conjure, edit_all()]))
+        };
+        let cards = [first, extra("Extra"), filler.clone()];
+        let (mut e, id) = digital_match(&cards);
+        play_all(&mut e, id, 3);
+        if spawn {
+            let request = SandboxRequest {
+                command: SandboxCommand::SpawnCard {
+                    card_def_id: EXTRA.to_owned(),
+                    zone: crate::zones::ZoneId::Battlefield,
+                    position: crate::zones::Position::Bottom,
+                    owner: P1,
+                    controller: P1,
+                    face_down: false,
+                },
+                run_sba_and_triggers_after: false,
+            };
+            e.execute_sandbox_command(id, &request).expect("spawns");
+        }
+        play_all(&mut e, id, 30);
+        let log = e.export_replay_log(id).expect("export");
+        let mut db = registered(&e, &cards);
+        every_prefix_loads(&log, &db);
+        let edits = edited(&e, id, &log);
+        assert!(!edits.is_empty() && edits.iter().all(|(id, _)| id == EXTRA));
+        let hash = db[1].definition_hash.clone();
+        assert_eq!(log.header.definition_hashes[EXTRA], hash);
+        db[1] = extra("Other");
+        let drift = differs(EXTRA, &hash, &db[1].definition_hash);
+        expect_drift(&log, &db, vec![drift]);
+    }
+}
+
+/// REQ-API-005, REQ-API-003: an edit on a timeline that was rewound leaves no edited pin behind,
+/// for a token, a card outside the decks and a card of a deck.
+#[test]
+fn req_api_005_rewound_edits_load() {
+    let conjure =
+        |id: &str| digital(json!({"kind":"CONJURE","definition":id,"zone":"BATTLEFIELD"}));
+    let effect = json!([create_thing(), conjure(EXTRA), conjure(GREEN), edit_all()]);
+    let cards = [script("test.all", effect), extra("Extra"), defs().remove(0)];
+    let (mut e, id) = digital_match(&cards);
+    play_all(&mut e, id, 20);
+    let rewind = SandboxRequest {
+        command: SandboxCommand::RewindToSnapshot { ticks: 19 },
+        run_sba_and_triggers_after: false,
+    };
+    e.execute_sandbox_command(id, &rewind).expect("rewinds");
+    let log = e.export_replay_log(id).expect("export");
+    every_prefix_loads(&log, &registered(&e, &cards));
+    let edits = edited(&e, id, &log);
+    let mut ids: Vec<_> = edits.iter().map(|(id, _)| id.as_str()).collect();
+    ids.dedup();
+    assert_eq!(ids.len(), 3, "{ids:?}");
+}
+
+/// REQ-API-005: a log of an older exporter pins an edited token with the hash after the edit.
+/// Playback confirms it. Any other hash is still drift.
+#[test]
+fn req_api_005_older_pins_of_edited_tokens_load() {
+    let cards = [maker(ONE, 1), editor()];
+    let (mut e, id) = digital_match(&cards);
+    play_all(&mut e, id, 40);
+    let new = e.export_replay_log(id).expect("export");
+    let cards = registered(&e, &cards);
+    for (token, hash) in edited(&e, id, &new) {
+        let mut old = new.clone();
+        let pins = &mut old.header.definition_hashes;
+        pins.insert(token.clone(), hash);
+        let r = load(&old, &cards, None).expect("loads");
+        assert!(r.session.is_some(), "{}", r.drift);
+        assert!(r.unconfirmed_definitions.is_empty());
+        let wrong = "b".repeat(64);
+        old.header
+            .definition_hashes
+            .insert(token.clone(), wrong.clone());
+        let good = &new.header.definition_hashes[&token];
+        expect_drift(&old, &cards, vec![differs(&token, &wrong, good)]);
+    }
+}
+
+/// REQ-API-005, REQ-ZONE-002: a match loads after a subgame in which a token was made.
+#[test]
+fn req_api_005_subgame_tokens_load() {
+    let start = json!({"op":"NATIVE_EFFECT","id":"native.subgame.start","version":1,"params":{}});
+    let cards = [script("test.nest", json!([start])), maker(ONE, 1)];
+    let mut e = RulesEngine::new();
+    e.register_card_definitions(cards.to_vec());
+    let mut c = token_config(&cards);
+    c.format.format_id = "subgame".to_owned();
+    c.format.deck.max_copies = 20;
+    for deck in &mut c.decks {
+        deck.main[0].count = 20;
+    }
+    let id = e.create_match(c, 7).expect("match");
+    let inside = |e: &RulesEngine| {
+        let q = e.get_pending_choice(id).expect("session").expect("pending");
+        q.reason.cr.starts_with("Subgame ")
+    };
+    // Player 1 starts the subgame; in it only player 2 casts.
+    while !inside(&e) {
+        play_all(&mut e, id, 1);
+    }
+    let pins = |e: &RulesEngine| unknown_ids(&e.export_replay_log(id).expect("export"), &cards);
+    while pins(&e).is_empty() {
+        let q = e.get_pending_choice(id).expect("session").expect("pending");
+        if q.chooser == P2 {
+            play_all(&mut e, id, 1);
+        } else {
+            let (player, action) = scripted(&e, id).expect("pending");
+            e.submit_action(id, player, action).expect("answer");
+        }
+    }
+    assert!(inside(&e));
+    let during = e.export_replay_log(id).expect("export");
+    every_prefix_loads(&during, &cards);
+    e.concede(id, P2).expect("concedes");
+    assert!(!inside(&e));
+    let log = e.export_replay_log(id).expect("export");
+    let r = load(&log, &cards, None).expect("loads");
+    assert!(r.session.is_some(), "{}", r.drift);
 }

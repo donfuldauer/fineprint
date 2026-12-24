@@ -2070,7 +2070,12 @@ one that was never made is `DefinitionMissing` after a full replay. After a
 prefix, the ids not made yet are listed, ascending, in the new member. It is
 empty after a full replay and on any drift.
 
-The replay format, the exported header and the drift entries do not change.
+The replay format and the drift entries do not change. The exported header
+changes only for a match with perpetual edits (EXT-DIGITAL): it pins the
+definition without the edit, where it could pin the edited hash under the same
+id. Such a pin of a derived id in an older log is accepted if playback made a
+definition with that id and hash. One of an ordinary card is `DefinitionChanged`
+as before; record the match again.
 
 Why: REQ-API-005, REQ-API-002. A host cannot supply derived definitions, so the
 log of any match that created such a token was refused.

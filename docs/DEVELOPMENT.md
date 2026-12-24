@@ -224,6 +224,7 @@ drift check above and compared with the pins of the replayed match after playbac
 result. After a prefix (`up_to` below the number of actions) an id not made yet can't be judged and
 is listed in `ReplayLoadResult::unconfirmed_definitions` (`unconfirmedDefinitions` in the
 bindings), which is empty otherwise. A changed token template is drift of the card that holds it.
+A perpetual edit keeps the id of its card, so the header pins the definition without the edit.
 
 Replay headers include the sandbox flag and the hashes of instantiated definitions.
 Sessions restored by `deserialize_state` do not retain an export journal.

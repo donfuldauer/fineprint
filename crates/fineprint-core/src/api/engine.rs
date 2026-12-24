@@ -11,7 +11,7 @@ pub(crate) mod inspect;
 mod shortcut;
 
 use core::fmt;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use fineprint_base::ids::{IdGenerator, PlayerId};
@@ -342,6 +342,8 @@ type Chunk = ChoiceSession<World, (), Procedure>;
 struct Journal {
     // Definitions used by a now-rewound timeline still matter to strict replay.
     rewound: BTreeMap<String, String>,
+    // Every id and hash that timeline held, edited definitions included.
+    rewound_held: BTreeSet<(String, String)>,
     // The replay keeps all branches; the live state contains just the active one.
     native_archive: Vec<crate::native::NativeRecord>,
     native_start: usize,
@@ -1686,6 +1688,43 @@ impl RulesEngine {
         s.sandbox.latch();
         Ok(())
     }
+
+    /// Every id and hash that a definition of the match has had, in the current state and before
+    /// each rewind. Unlike the pins, this includes definitions with perpetual edits.
+    pub(crate) fn replay_held(
+        &self,
+        id: MatchSessionId,
+    ) -> Result<BTreeSet<(String, String)>, ReplayError> {
+        let s = self.session(id).map_err(ReplayError::Api)?;
+        let journal = s.journal.as_ref().ok_or(ReplayError::NotRecorded)?;
+        let mut held = journal.rewound_held.clone();
+        held.extend(s.live.held_definitions());
+        Ok(held)
+    }
+}
+
+impl World {
+    /// `cardDefId -> definitionHash` of the definitions in this state, without perpetual edits.
+    /// An edit changes the definition of one card but keeps its id (docs/EXT-DIGITAL.md), so the
+    /// edited hash is not the one a database has. The catalog knows every definition but the
+    /// derived ones. Of those, the first card is not a copy of an edited one.
+    fn definition_pins(&self) -> BTreeMap<String, String> {
+        let mut pins = BTreeMap::new();
+        for (&card, def) in self.defs.iter() {
+            let id = &def.card_def_id;
+            let known = self.catalog.get(id).or_else(|| self.printed_card(card));
+            let hash = &known.unwrap_or(def).definition_hash;
+            pins.entry(id.clone()).or_insert_with(|| hash.clone());
+        }
+        pins
+    }
+
+    /// The id and hash of every definition in this state, edits included.
+    fn held_definitions(&self) -> impl Iterator<Item = (String, String)> {
+        self.defs
+            .values()
+            .map(|d| (d.card_def_id.clone(), d.definition_hash.clone()))
+    }
 }
 
 impl IRulesEngine for RulesEngine {
@@ -1772,9 +1811,8 @@ impl IRulesEngine for RulesEngine {
             .filter(|_| s.origin.format.format_id == "intrigue");
         let definition_hashes = s
             .live
-            .defs
-            .values()
-            .map(|d| (d.card_def_id.clone(), d.definition_hash.clone()))
+            .definition_pins()
+            .into_iter()
             .chain(
                 submitted
                     .chain(names)
@@ -1994,6 +2032,7 @@ impl IRulesEngine for RulesEngine {
         let mut session = Session::open(origin)?;
         session.journal = Some(Journal {
             rewound: BTreeMap::new(),
+            rewound_held: BTreeSet::new(),
             native_archive: Vec::new(),
             native_start: 0,
             actions: Vec::new(),
