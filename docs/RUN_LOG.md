@@ -1173,3 +1173,6 @@ merges get their own rows. Fable uses carry the classifier's evidence in Notes.
 | — | #424 | Implementer | Opus 5.5 | 1 | done | targeted replay, sandbox, fork, save and bindings tests pass; fmt, clippy, guards clean | T2 (work-classifier), very-high: validation of untrusted replay logs. CR-101 (additive). Owner-requested bug without a plan ID; routine PR. No Fable (allowance unknown) |
 | — | #424 | Independent Tester | Sonnet 5.5 | 1 | done | 28 black-box tests pass (25 core, 3 bindings) | T1 (work-classifier). Filed: #433 |
 | — | #424 | Fixer | Opus 5.5 | 2 | done | perpetual edits: pins without the edit; 77 replay tests pass | T2. Filed: #437 (prefix inside a subgame) |
+| — | #420 | Implementer | Opus 5.5 | 1 | done | 4040 core unit tests pass; clippy and guards clean | T2 (work-classifier): determinized forking. A departure at a nested question was lost too |
+| — | #420 | Independent Tester | Opus 5.5 | 1 | done | 21 black-box tests pass; 16 failed before the change | T2 (work-classifier) |
+| — | #420 | Fixer | Opus 5.5 | 2 | done | 4041 core unit tests pass | T2. A random result that does not recur no longer refuses the fork. Filed: #438 |
